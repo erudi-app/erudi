@@ -5,6 +5,7 @@ import { withNotices } from "./answerNotices";
 import { responseError } from "./apiErrors";
 import { buildConversationMarkdown } from "./conversationMarkdown";
 import { withCuratedTurn } from "./curatedTurns";
+import { splitInterruptedAnswer } from "./interruptedAnswer";
 
 // The renderer's half of "Export as Markdown" (#430), shared by the history row
 // and the conversation header. It fetches the conversation, writes its Markdown
@@ -25,9 +26,20 @@ export function exportLabels(conversation, t) {
     compaction: (count) =>
       count > 0 ? t("chat:export.compaction", { count }) : t("chat:export.compactionNoCount"),
     // An answer as the conversation shows it: its notes (#764) and its
-    // curated line (#690) in the interface language.
-    answer: (content, trace) => withCuratedTurn(withNotices(content, trace), trace),
+    // curated line (#690) in the interface language, and an interrupted
+    // answer's label in place of its stored line.
+    answer: (content, trace) => exportedAnswer(content, trace, t),
   };
+}
+
+function exportedAnswer(content, trace, t) {
+  const interrupted = splitInterruptedAnswer(content, trace);
+  if (!interrupted.interrupted) {
+    return withCuratedTurn(withNotices(content, trace), trace);
+  }
+  const label = `*${t("chat:message.interrupted")}*`;
+  const notes = withNotices(interrupted.content, trace);
+  return notes ? `${notes}\n\n${label}` : label;
 }
 
 /**

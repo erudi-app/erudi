@@ -633,6 +633,11 @@ async def query_and_respond(
         StreamingResponse: NDJSON event stream (application/x-ndjson), one event
             per line as the turn produces it, for real-time display in frontend.
 
+    Raises:
+        StateConflictException: 409 (``reason: turn_id_reused``) when the
+            payload's ``client_turn_id`` already names a turn of this
+            conversation; nothing is written.
+
     Example:
         ::
 
@@ -654,6 +659,9 @@ async def query_and_respond(
     # tool_result / error / done). The renderer splits the body on newlines and
     # parses each line. The arena streams NDJSON too; generate_title keeps the
     # plain-text protocol.
+    # A turn name already used in this conversation is a 409 before the
+    # stream starts: nothing is written.
+    await service.refuse_reused_turn_id(conversation_id, payload.client_turn_id)
     return StreamingResponse(
         service.query_and_respond_stream(conversation_id, payload),
         media_type="application/x-ndjson",

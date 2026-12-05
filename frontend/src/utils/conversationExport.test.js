@@ -107,4 +107,25 @@ describe("exportLabels", () => {
       "*Ce modèle ne prend pas en charge les images : votre image a été ignorée.*\n\nUn carré."
     );
   });
+
+  it("writes an interrupted answer as the interface's label, never the stored line", () => {
+    const answer = exportLabels(conversation, tr).answer("[The answer was interrupted.]", null);
+
+    expect(answer).toBe("*chat:message.interrupted*");
+  });
+
+  it("keeps the notes that opened an interrupted answer, then the label", async () => {
+    await i18n.changeLanguage("fr");
+    const english = "This model doesn't support images — your image was ignored.";
+    const trace = [{ t: "notice", kind: "images_ignored", params: {} }];
+
+    const answer = exportLabels(conversation, i18n.t).answer(
+      `*${english}*\n\n[The answer was interrupted.]`,
+      trace
+    );
+
+    expect(answer).toBe(
+      "*Ce modèle ne prend pas en charge les images : votre image a été ignorée.*\n\n*Réponse interrompue*"
+    );
+  });
 });
