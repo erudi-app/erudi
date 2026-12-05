@@ -377,13 +377,18 @@ class ConversationQuery(BaseModel):
             as the id of the question's ``HumanMessage`` in the checkpointer
             thread; the ``turn`` event echoes it. Left out, the row has none
             and the thread's question gets a generated id.
-        regenerate: Answer the conversation's last question again, as a new
-            turn named ``client_turn_id`` (required, a new name): the server
-            removes that question and everything after it from both stores
-            and rebuilds it from its stored row (text, images, documents).
-            The request carries no question of its own: ``question`` is left
-            out or empty, and ``images``, ``image_paths`` and
-            ``attachments`` are left out (anything else is a 422).
+        regenerate: Answer a question again, as a new turn named
+            ``client_turn_id`` (required, a new name): the question is the
+            user row ``regenerate_user_message_id`` (required), which must
+            still be the conversation's last question. The server removes it
+            and everything after it from both stores and rebuilds it from its
+            stored row (text, images, documents). The request carries no
+            question of its own: ``question`` is left out or empty, and
+            ``images``, ``image_paths`` and ``attachments`` are left out
+            (anything else is a 422).
+        regenerate_user_message_id: With ``regenerate``, the row id of the
+            question whose answer the user asked to regenerate; refused when
+            another question came after it meanwhile.
 
     Example:
         ::
@@ -431,14 +436,24 @@ class ConversationQuery(BaseModel):
         ),
     )
 
+    regenerate_user_message_id: Optional[int] = Field(
+        default=None,
+        description=("With regenerate: the row id of the question whose answer is regenerated"),
+    )
+
     @model_validator(mode="after")
     def _check_regenerate(self):
         if not self.regenerate:
             if "question" not in self.model_fields_set:
                 raise ValueError("question is required")
+            if self.regenerate_user_message_id is not None:
+                raise ValueError("regenerate_user_message_id goes with regenerate")
             return self
-        if self.client_turn_id is None:
-            raise ValueError("a regenerate needs a new client_turn_id")
+        if self.client_turn_id is None or self.regenerate_user_message_id is None:
+            raise ValueError(
+                "a regenerate needs a new client_turn_id and the regenerate_user_message_id "
+                "of its question"
+            )
         if self.question or self.images or self.image_paths or self.attachments:
             raise ValueError(
                 "a regenerate carries no question, images or attachments: "

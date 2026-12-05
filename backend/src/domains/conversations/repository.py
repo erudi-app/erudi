@@ -491,9 +491,10 @@ class MessageRepository:
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
 
-    def get_last_question_tail(self, conversation_id: int) -> List[Message]:
-        """The conversation's last user row and every row written after it,
-        in insertion order; ``[]`` when it holds no user row.
+    def get_question_tail(self, conversation_id: int, message_id: int) -> List[Message]:
+        """The user row ``message_id`` of the conversation and every row
+        written after it, in insertion order; ``[]`` when the conversation
+        holds no such user row.
 
         The user row is locked (``FOR UPDATE``) until the transaction ends,
         as ``get_turn_tail`` locks it: an answer being written for it
@@ -502,8 +503,11 @@ class MessageRepository:
         try:
             question = (
                 self.db.query(Message.id)
-                .filter(Message.conversation_id == conversation_id, Message.sender == "user")
-                .order_by(Message.id.desc())
+                .filter(
+                    Message.id == message_id,
+                    Message.conversation_id == conversation_id,
+                    Message.sender == "user",
+                )
                 .with_for_update()
                 .first()
             )

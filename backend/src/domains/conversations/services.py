@@ -50,12 +50,24 @@ from src.agents.runner import (
     ERROR_MESSAGE,
     ERROR_SENTINEL,
     INTERRUPTED_ANSWER_MESSAGE,
+    NOT_LAST_TURN,
     not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversation_defaults
 from src.domains.llms.repository import detect_supports_vision
+from src.domains.conversations.regenerate import (
+    NOTHING_TO_REGENERATE,
+    REFUSAL_MESSAGES,
+    TURN_IN_PROGRESS,
+    StoredQuestion,
+    UserRow,
+    locate,
+    neutralize_markers,
+    rebuild,
+    regenerate_conflict,
+)
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.turns import conversation_turns
 from src.engines.base_engine import wait_shielded
@@ -74,18 +86,12 @@ from src.core.request_context import get_request_id
 from src.launcher.runtime_paths import pasted_images_dir
 from src.utils.attachment_utils import (
     AttachmentIssue,
-    is_sent_question,
     prepend_attachment_block,
     resolve_attachments,
 )
 from src.utils.image_files import read_image_data_url
 from src.utils.kb_utils import KbExcerpt, retrieve_kb_excerpts
-from src.utils.pasted_images import (
-    PastedImage,
-    decode_marker_path,
-    pasted_images_in,
-    remove_pasted_images,
-)
+from src.utils.pasted_images import PastedImage, pasted_images_in, remove_pasted_images
 from src.utils.prompt_utils import get_prompting_strategy
 
 
@@ -121,69 +127,6 @@ TURN_ID_REUSED_MESSAGE = (
     f"{ERROR_SENTINEL} This message was already sent in this conversation; "
     f"it was not sent again."
 )
-
-
-# A regenerate the conversation gives nothing to answer again: it holds no
-# question (``nothing_to_regenerate``), or its thread holds a question after
-# its last row (``not_last_turn``: the stores disagree). A 409 from the
-# endpoint, or this ``refused`` reason on the stream's ``error`` event when
-# the conversation changed after the endpoint looked; nothing is written.
-NOTHING_TO_REGENERATE = "nothing_to_regenerate"
-NOTHING_TO_REGENERATE_MESSAGE = (
-    f"{ERROR_SENTINEL} There is no answer to regenerate in this conversation; "
-    f"nothing was changed."
-)
-
-# The run of attachment markers ``ConversationService._user_display_content``
-# appends after the question's words, and one marker of it.
-_TRAILING_MARKERS = re.compile(
-    r"(?:\s*(?:\[image_path:[^\]]*\]|\[image\]|\[file_path:[^\]]*\]))+\s*$"
-)
-_MARKER = re.compile(r"\[image_path:([^\]]*)\]|\[image\]|\[file_path:([^\]]*)\]")
-
-
-def nothing_to_regenerate_conflict() -> StateConflictException:
-    """The 409 of a regenerate in a conversation that holds no question."""
-    return StateConflictException(
-        "This conversation has no message to answer again.",
-        status_code=409,
-        detail={"reason": NOTHING_TO_REGENERATE},
-    )
-
-
-@dataclasses.dataclass(frozen=True)
-class StoredQuestion:
-    """A user row read back as the question it was sent as: the inverse of
-    ``ConversationService._user_display_content``.
-
-    ``question``: the words, without the markers; ``image_paths``: one entry
-    per image marker, in order, ``""`` for a bare ``[image]`` (no file was
-    kept); ``attachment_paths``: the documents' paths. Only the run of
-    markers at the end of the content is read, where they were written: a
-    marker-like text inside the words stays in them.
-    """
-
-    question: str
-    image_paths: tuple[str, ...] = ()
-    attachment_paths: tuple[str, ...] = ()
-
-    @classmethod
-    def parse(cls, content: str) -> "StoredQuestion":
-        trailing = _TRAILING_MARKERS.search(content)
-        if trailing is None:
-            return cls(question=content)
-        images: list[str] = []
-        files: list[str] = []
-        for marker in _MARKER.finditer(trailing.group(0)):
-            if marker.group(2) is not None:
-                files.append(decode_marker_path(marker.group(2)))
-            else:
-                images.append(decode_marker_path(marker.group(1) or ""))
-        return cls(
-            question=content[: trailing.start()].rstrip(),
-            image_paths=tuple(images),
-            attachment_paths=tuple(files),
-        )
 
 
 def _read_stored_images(paths) -> tuple[list[str], list[AttachmentIssue]]:
@@ -768,82 +711,104 @@ class ConversationService:
             )
 
     # ============ Regenerate the answer (both stores, before the turn runs) ============
-    async def refuse_nothing_to_regenerate(
+    async def refuse_stale_regenerate(
         self, conversation_id: int, payload: ConversationQuery
     ) -> None:
         """Before a regenerate's stream starts: an unknown conversation is
-        ``ConversationNotFoundException`` (404), one that holds no question
-        a 409 (``reason: nothing_to_regenerate``); nothing is written. Any
-        other query passes."""
+        ``ConversationNotFoundException`` (404); a named question that is no
+        user row of it (taken back meanwhile) a 409 ``nothing_to_regenerate``,
+        one followed by another question a 409 ``not_last_turn``; nothing is
+        written. Any other query passes."""
         if not payload.regenerate:
             return
         await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
-        last = await run_in_threadpool(self.message_repo.get_last_message, conversation_id, "user")
-        if last is None:
-            raise nothing_to_regenerate_conflict()
+        reason = await run_in_threadpool(
+            self._stale_regenerate_reason, conversation_id, payload.regenerate_user_message_id
+        )
+        if reason is not None:
+            raise regenerate_conflict(reason)
+
+    def _stale_regenerate_reason(self, conversation_id: int, message_id: int) -> Optional[str]:
+        question = self.db.get(Message, message_id)
+        if question is None or question.conversation_id != conversation_id:
+            return NOTHING_TO_REGENERATE
+        if question.sender != "user":
+            return NOTHING_TO_REGENERATE
+        last = self.message_repo.get_last_message(conversation_id, sender="user")
+        return None if last is not None and last.id == question.id else NOT_LAST_TURN
 
     async def _take_back_for_regenerate(
         self,
         conversation_id: int,
         turn: asyncio.Event,
+        section: Optional[asyncio.Event],
+        message_id: int,
         client_turn_id: str,
         adopt_question,
     ) -> tuple[StoredQuestion, bool]:
-        """Remove the conversation's last question and everything after it
-        from both stores, and write the question again as the new turn
-        ``client_turn_id``; returns the question as it was stored
-        (``StoredQuestion``) and whether the conversation holds messages
-        before it. ``adopt_question`` is called with the new row's id as
-        soon as it is committed.
+        """Remove the named question (the user row ``message_id``) and
+        everything after it from both stores, and write the question again
+        as the new turn ``client_turn_id``; returns the question to send
+        again (``regenerate.rebuild``) and whether the conversation holds
+        messages before it. ``adopt_question`` is called with the new row's
+        id as soon as it is committed.
 
-        Runs in the conversation's exclusive section on behalf of the turn
-        ``turn`` -- already registered work on the conversation, so the
-        section waits for the work registered before it only, never for
-        itself (``ConversationTurns.exclusive``, ``exclude``). A
-        conversation being deleted is ``ConversationNotFoundException``; one
-        with no question, or whose thread holds a question after its last
-        row, a ``StateConflictException`` -- nothing written either way. The
-        writes run to their end whatever cancellation is in flight
+        Runs in the conversation's exclusive section, which the turn
+        registered together with itself (``ConversationTurns.begin_section``):
+        the section waits for the work registered before the turn only, and
+        everything registered after the turn -- a title, a compaction, a
+        query -- waits for the section. A conversation being deleted is
+        ``ConversationNotFoundException``. Refused with
+        ``StateConflictException`` (``regenerate_conflict``), nothing
+        written: an earlier turn or section still open past the bounded
+        waits (``turn_in_progress``: it could write after the rewrite); the
+        question gone (``nothing_to_regenerate``) or followed by another one,
+        in the table or in the thread (``not_last_turn``); a question without
+        a turn name the thread cannot be aligned with (``history_unclear``).
+        The writes run to their end whatever cancellation is in flight
         (``wait_shielded``)."""
-        async with conversation_turns.exclusive(conversation_id, exclude=turn) as section:
-            if section is None:
+        async with conversation_turns.exclusive(
+            conversation_id, exclude=turn, section=section
+        ) as held:
+            if held is None:
                 raise ConversationNotFoundException(conversation_id)
+            still_open = conversation_turns.open_before(conversation_id, turn)
+            if any(kind in ("turn", "exclusive") for kind in still_open):
+                raise regenerate_conflict(TURN_IN_PROGRESS)
             task = asyncio.get_running_loop().create_task(
-                self._regenerate_rewrite(conversation_id, client_turn_id, adopt_question)
+                self._regenerate_rewrite(
+                    conversation_id, message_id, client_turn_id, adopt_question
+                )
             )
             if await wait_shielded(task):
                 raise asyncio.CancelledError()
             return task.result()
 
     async def _regenerate_rewrite(
-        self, conversation_id: int, client_turn_id: str, adopt_question
+        self, conversation_id: int, message_id: int, client_turn_id: str, adopt_question
     ) -> tuple[StoredQuestion, bool]:
-        """The body of ``_take_back_for_regenerate``. The last user row stays
+        """The body of ``_take_back_for_regenerate``. The question's row stays
         locked from the read to the table's commit; the thread is written
-        first, by the question's identity, never by position:
-
-        * a row that carries a ``client_turn_id``: the ``HumanMessage`` of
-          that id and everything after it (``AgentRunner.aremove_turn``),
-          nothing when the question never reached the thread;
-        * a row without one (written before turn names existed, or by a
-          client that sent none): the thread's last question, only when its
-          text is the stored question's (``_remove_unnamed_question``).
-
-        Then, in one transaction: the compaction markers of the removed
-        answers move to the answer before; the question's row and every row
-        after it are deleted; the question is written again, word for word,
-        as the new turn (its star kept). Its pasted images are not touched:
-        the question uses them again. The title is left as it is.
+        first, by the question's identity, never by position: where the
+        question is in the thread (``regenerate.locate``: by its turn name,
+        or by aligning the thread with the rows for a row without one), and
+        nothing at all when it never reached the thread. Then, in one
+        transaction: the compaction markers of the removed answers move to
+        the answer before; the question's row and every row after it are
+        deleted; the question is written again, word for word, as the new
+        turn (its star kept). Its pasted images are not touched: the
+        question uses them again. The title is left as it is.
         """
         thread_id = str(conversation_id)
-        tail, stored, previous, has_earlier = await run_in_threadpool(
-            self._lock_last_question, conversation_id
+        tail, rows, has_earlier = await run_in_threadpool(
+            self._lock_question, conversation_id, message_id
         )
         try:
-            if tail[0].client_turn_id is not None:
-                removed = await self.runner.aremove_turn(thread_id, tail[0].client_turn_id)
-            else:
-                removed = await self._remove_unnamed_question(thread_id, stored, previous)
+            reached = locate(await self.runner.athread_questions(thread_id), rows)
+            stored = rebuild(rows[-1], reached)
+            removed = (
+                await self.runner.aremove_turn(thread_id, reached.id) if reached is not None else 0
+            )
         except BaseException:
             await run_in_threadpool(self.db.rollback)
             raise
@@ -856,63 +821,33 @@ class ConversationService:
         )
         return stored, has_earlier
 
-    def _lock_last_question(
-        self, conversation_id: int
-    ) -> tuple[list, StoredQuestion, Optional[StoredQuestion], bool]:
-        """The last question's rows (``get_last_question_tail``, its user row
-        locked), the question as stored, the question before it (None when
-        there is none) and whether any row precedes it; a conversation with
-        no question is ``nothing_to_regenerate_conflict`` (lock released)."""
+    def _lock_question(
+        self, conversation_id: int, message_id: int
+    ) -> tuple[list, list[UserRow], bool]:
+        """The named question's rows (``get_question_tail``, its user row
+        locked), the conversation's user rows up to it, and whether any row
+        precedes it. Refused (lock released): a question that is gone, or
+        followed by another one."""
         try:
-            tail = self.message_repo.get_last_question_tail(conversation_id)
+            tail = self.message_repo.get_question_tail(conversation_id, message_id)
             if not tail:
-                raise nothing_to_regenerate_conflict()
-            before = self.message_repo.get_last_message(
-                conversation_id, sender="user", before_id=tail[0].id
-            )
-            has_earlier = (
-                self.message_repo.get_last_message(conversation_id, before_id=tail[0].id)
-                is not None
-            )
-            return (
-                tail,
-                StoredQuestion.parse(tail[0].content),
-                StoredQuestion.parse(before.content) if before is not None else None,
-                has_earlier,
-            )
+                raise regenerate_conflict(NOTHING_TO_REGENERATE)
+            if any(row.sender == "user" for row in tail[1:]):
+                raise regenerate_conflict(NOT_LAST_TURN)
+            earlier = [
+                row
+                for row in self.message_repo.get_messages_by_conversation(conversation_id)
+                if row.id < tail[0].id
+            ]
+            rows = [
+                UserRow(content=row.content, client_turn_id=row.client_turn_id)
+                for row in [*earlier, tail[0]]
+                if row.sender == "user"
+            ]
+            return tail, rows, bool(earlier)
         except Exception:
             self.db.rollback()
             raise
-
-    async def _remove_unnamed_question(
-        self,
-        thread_id: str,
-        stored: StoredQuestion,
-        previous: Optional[StoredQuestion],
-    ) -> int:
-        """Remove a question stored without a turn name from the thread:
-        the thread's last question and everything after it, only when that
-        question's text is the stored one (``is_sent_question``); 0 and no
-        write otherwise -- the question never reached the thread, and the
-        last one there belongs to the exchange before.
-
-        When the question before reads the same (the same words and files
-        asked twice), the thread's last question may be either: nothing is
-        removed, so the exchange before is never lost (the thread may then
-        keep the question twice)."""
-        found = await self.runner.alast_question(thread_id)
-        if found is None:
-            return 0
-        message_id, sent = found
-        if not is_sent_question(sent, stored.question, stored.attachment_paths):
-            return 0
-        if previous == stored:
-            logger.info(
-                f"Conversation {thread_id}: the question to regenerate reads like the one "
-                f"before it; the thread is left as it is"
-            )
-            return 0
-        return await self.runner.aremove_turn(thread_id, message_id)
 
     def _write_question_again(
         self, conversation_id: int, tail: list, client_turn_id: str, adopt_question
@@ -1026,15 +961,20 @@ class ConversationService:
             yield _ndjson({"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()})
             yield _ndjson(_done_event(None, None))
             return
+        # A regenerate rewrites the conversation: its exclusive section is
+        # registered with the turn, before anything can come between them.
+        section = conversation_turns.begin_section(conversation_id) if payload.regenerate else None
         try:
             # ``aclosing``: closing this generator closes the turn's first, so
             # its ``finally`` (the persistence) has run when the turn ends.
             async with contextlib.aclosing(
-                self._stream_turn(conversation_id, payload, turn)
+                self._stream_turn(conversation_id, payload, turn, section)
             ) as lines:
                 async for line in lines:
                     yield line
         finally:
+            if section is not None:
+                conversation_turns.end(conversation_id, section)
             conversation_turns.end(conversation_id, turn)
 
     async def _stream_turn(
@@ -1042,6 +982,7 @@ class ConversationService:
         conversation_id: int,
         payload: ConversationQuery,
         turn: asyncio.Event,
+        section: Optional[asyncio.Event] = None,
     ) -> AsyncGenerator[str, None]:
         """Stream the agent's turn as NDJSON events (``application/x-ndjson``).
 
@@ -1052,13 +993,13 @@ class ConversationService:
         rows keep the order of the exchanges.
 
         A regenerate (``payload.regenerate``) writes no new question: the
-        conversation's last question and everything after it leave both
-        stores and the question is written again under the turn's name
-        (``_take_back_for_regenerate``), then runs as sent -- its words, its
-        images read back from disk, its documents read again -- through the
-        same pipeline. Nothing to regenerate is an ``error`` event carrying
-        ``refused`` (``nothing_to_regenerate`` or ``not_last_turn``), then
-        ``done`` with no ids, and nothing is written.
+        named question and everything after it leave both stores and the
+        question is written again under the turn's name
+        (``_take_back_for_regenerate``), then runs as sent -- its words, the
+        images and documents its send attached, read again -- through the
+        same pipeline. A refused regenerate is an ``error`` event carrying
+        ``refused`` (``regenerate.REFUSAL_MESSAGES``), then ``done`` with no
+        ids, and nothing is written.
 
         One JSON object per line: ``turn`` (the question is persisted:
         ``user_message_id``, and the ``client_turn_id`` the request carried or
@@ -1235,7 +1176,12 @@ class ConversationService:
                 # images read back from disk, its documents read again.
                 try:
                     stored, has_turns = await self._take_back_for_regenerate(
-                        conversation_id, turn, payload.client_turn_id, _adopt_question
+                        conversation_id,
+                        turn,
+                        section,
+                        payload.regenerate_user_message_id,
+                        payload.client_turn_id,
+                        _adopt_question,
                     )
                 except StateConflictException as exc:
                     reason = (exc.detail or {}).get("reason", NOTHING_TO_REGENERATE)
@@ -1243,7 +1189,7 @@ class ConversationService:
                     yield _ndjson(
                         {
                             "t": "error",
-                            "text": NOTHING_TO_REGENERATE_MESSAGE,
+                            "text": f"{ERROR_SENTINEL} {REFUSAL_MESSAGES[reason]}",
                             "refused": reason,
                             "request_id": get_request_id(),
                         }
@@ -1692,7 +1638,12 @@ class ConversationService:
         shows WHAT was attached without carrying the whole document forever.
 
         Both marker paths are percent-encoded by ``_encode_marker_path``; the
-        frontend decodes them in ``messageContent.js``."""
+        frontend decodes them in ``messageContent.js``. The markers follow
+        the words one space apart, images first: the exact shape a
+        regenerate reads back (``regenerate.StoredQuestion.exact``). A
+        marker-like text in the words is neutralized
+        (``regenerate.neutralize_markers``), so every marker of the row is
+        an attachment."""
         markers = []
         encode = ConversationService._encode_marker_path
         paths = list(image_paths or [])
@@ -1701,6 +1652,9 @@ class ConversationService:
             markers.append(f"[image_path:{encode(p)}]" if p else "[image]")
         for p in attachment_paths or []:
             markers.append(f"[file_path:{encode(p)}]")
+        # A marker-like text the user typed is never read as an attachment
+        # (``regenerate.neutralize_markers``): it shows as typed.
+        question = neutralize_markers(question)
         if not markers:
             return question
         marker_str = " ".join(markers)

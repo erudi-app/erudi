@@ -9,8 +9,9 @@ never sent to a model either.
 
 * the real path (symlinks resolved) must carry an image extension;
 * the file is opened once, without following a symlink where the system can
-  refuse one, and that handle must be a regular file within
-  ``MAX_IMAGE_BYTES``;
+  refuse one and without blocking (a FIFO named ``*.png`` never holds the
+  turn), and that handle must be a regular file within ``MAX_IMAGE_BYTES``
+  before a byte is read;
 * its first bytes must be a JPEG, PNG, GIF, WebP or BMP signature, which
   gives the MIME type.
 
@@ -54,26 +55,39 @@ def read_image_data_url(path: str) -> tuple[Optional[str], Optional[str]]:
     (``src.utils.attachment_utils.REASON_TEXT``)."""
     try:
         real = Path(path).resolve(strict=True)
-    except (OSError, RuntimeError):
+    except FileNotFoundError:
         return None, "missing"
+    except (OSError, RuntimeError):
+        # A symlink loop (ELOOP), a path the user may not read.
+        return None, "unreadable"
     if real.suffix.lower() not in IMAGE_EXTENSIONS:
         return None, "unreadable"
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
-        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+        fd = os.open(real, flags)
     except FileNotFoundError:
         return None, "missing"
     except OSError:
         # ELOOP: the path became a symlink after it was resolved.
         return None, "unreadable"
     try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_IMAGE_BYTES:
+            return None, "unreadable"
         with os.fdopen(fd, "rb") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_IMAGE_BYTES:
-                return None, "unreadable"
+            fd = None
             # One byte past the cap tells a file that grew since it was measured.
             data = handle.read(MAX_IMAGE_BYTES + 1)
     except OSError:
         return None, "unreadable"
+    finally:
+        if fd is not None:
+            os.close(fd)
     if len(data) > MAX_IMAGE_BYTES:
         return None, "unreadable"
     mime = sniff_image_type(data[:16])

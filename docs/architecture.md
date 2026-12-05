@@ -47,8 +47,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 
 - **Responsibility**: chat sessions, streaming generation, message persistence
 - **Endpoints**: `POST /erudi/conversations/`, `GET /erudi/conversations/`,
-  `POST /erudi/conversations/{id}/query` (`regenerate: true` answers the last question again,
-  rebuilt from its stored row), `PATCH /erudi/conversations/{id}`,
+  `POST /erudi/conversations/{id}/query` (`regenerate: true` answers the named last question
+  again, rebuilt from its stored row), `PATCH /erudi/conversations/{id}`,
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,
@@ -747,9 +747,9 @@ endpoints.query_and_respond (a reused client_turn_id: 409) → StreamingResponse
 ConversationService.query_and_respond_stream
   ↓  waits for the conversation's earlier work (ConversationTurns.wait_for_open, 15 s bound)
   ↓  user message persisted (client_turn_id kept) → {"t": "turn"}
-  ↓  (regenerate: the last question and what follows leave both stores in an exclusive
-  ↓   section, the question is written again under the new client_turn_id → {"t": "turn"},
-  ↓   then its images and documents are read again from the paths its row records)
+  ↓  (regenerate: the named question and what follows leave both stores in an exclusive
+  ↓   section registered with the turn, the question is written again under the new
+  ↓   client_turn_id → {"t": "turn"}, then the attachments its send carried are read again)
 AgentRunner: create_agent(thread_id, checkpointer, summarization)
   ↓  history restored from the checkpointer; KB retrieval agentic or systematic
 engine child server /v1/chat/completions (SSE)
