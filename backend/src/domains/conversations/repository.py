@@ -1,13 +1,13 @@
 """
 Repository layer for conversation domain.
-Handles all database operations.
+Handles all database operations: conversations, messages, queued messages.
 """
 
 from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.agents.runner import ERROR_SENTINEL
 from src.agents.reasoning_effort import DEFAULT_REASONING_EFFORT
@@ -18,6 +18,7 @@ from src.database.generation_hints import (
     FALLBACK_TOP_P,
 )
 from src.entities.Conversation import Conversation
+from src.entities.ConversationQueueItem import ConversationQueueItem
 from src.entities.Message import Message
 from src.entities.Llm import Llm
 from src.core.logging import logger
@@ -681,3 +682,146 @@ class MessageRepository:
             raise
         except SQLAlchemyError as e:
             raise DatabaseException("Failed to unstar message", trace=str(e))
+
+
+class ConversationQueueRepository:
+    """Database operations on the queued messages (``conversation_queue``).
+
+    Every write flushes and never commits: the service owns the transaction,
+    so a hand-off or a settle writes its message rows and deletes the queued
+    ones in one commit.
+    """
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get(self, queue_id: str, for_update: bool = False) -> Optional[ConversationQueueItem]:
+        """The queued message ``queue_id``, or None. ``for_update`` reads it
+        locked until the transaction ends (and fresh, never from the session):
+        a hand-off or a settle that takes it meanwhile is waited for, and the
+        row it deleted reads as None."""
+        try:
+            if not for_update:
+                return self.db.get(ConversationQueueItem, queue_id)
+            return (
+                self.db.query(ConversationQueueItem)
+                .filter(ConversationQueueItem.id == queue_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued message", trace=str(e))
+
+    def list_for(
+        self, conversation_id: int, for_update: bool = False
+    ) -> List[ConversationQueueItem]:
+        """The conversation's queued messages, in queue order. ``for_update``
+        locks them until the transaction ends: a hand-off of one of them
+        waits, then finds it gone."""
+        try:
+            query = (
+                self.db.query(ConversationQueueItem)
+                .filter(ConversationQueueItem.conversation_id == conversation_id)
+                .order_by(
+                    ConversationQueueItem.position,
+                    ConversationQueueItem.created_at,
+                    ConversationQueueItem.id,
+                )
+            )
+            if for_update:
+                query = query.with_for_update()
+            return query.all()
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued messages", trace=str(e))
+
+    def conversation_ids(self) -> List[int]:
+        """The ids of the conversations holding queued messages, ascending."""
+        try:
+            rows = (
+                self.db.query(ConversationQueueItem.conversation_id)
+                .distinct()
+                .order_by(ConversationQueueItem.conversation_id)
+                .all()
+            )
+            return [row.conversation_id for row in rows]
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued messages", trace=str(e))
+
+    def add(
+        self,
+        conversation_id: int,
+        queue_id: str,
+        question: str,
+        image_paths: Optional[list] = None,
+        attachments: Optional[list] = None,
+    ) -> ConversationQueueItem:
+        """Queue a message at the end of the conversation's queue (the
+        largest position plus one)."""
+        try:
+            last = (
+                self.db.query(func.max(ConversationQueueItem.position))
+                .filter(ConversationQueueItem.conversation_id == conversation_id)
+                .scalar()
+            )
+            item = ConversationQueueItem(
+                id=queue_id,
+                conversation_id=conversation_id,
+                position=(last or 0) + 1,
+                question=question,
+                image_paths=image_paths,
+                attachments=attachments,
+            )
+            self.db.add(item)
+            self.db.flush()
+            return item
+        except IntegrityError:
+            # The caller tells a name taken meanwhile from a conversation
+            # deleted meanwhile.
+            raise
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not queue the message", trace=str(e))
+
+    def delete(self, queue_id: str) -> bool:
+        """Delete the queued message; whether it existed."""
+        try:
+            deleted = (
+                self.db.query(ConversationQueueItem)
+                .filter(ConversationQueueItem.id == queue_id)
+                .delete(synchronize_session=False)
+            )
+            self.db.flush()
+            return deleted == 1
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not delete the queued message", trace=str(e))
+
+    def consume(self, conversation_id: int, queue_id: str) -> bool:
+        """Delete the conversation's queued message ``queue_id`` as it is
+        sent; whether it was still queued there. Two consumers of one message
+        (a hand-off and a settle) are ordered by the row lock: the second
+        finds nothing."""
+        try:
+            deleted = (
+                self.db.query(ConversationQueueItem)
+                .filter(
+                    ConversationQueueItem.id == queue_id,
+                    ConversationQueueItem.conversation_id == conversation_id,
+                )
+                .delete(synchronize_session=False)
+            )
+            self.db.flush()
+            return deleted == 1
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not consume the queued message", trace=str(e))
+
+    def image_paths(self) -> List[str]:
+        """The image paths every queued message holds, in every conversation."""
+        try:
+            rows = (
+                self.db.query(ConversationQueueItem.image_paths)
+                .filter(ConversationQueueItem.image_paths.isnot(None))
+                .all()
+            )
+            return [path for row in rows for path in (row.image_paths or []) if path]
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued messages", trace=str(e))
