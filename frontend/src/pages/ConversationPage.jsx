@@ -19,6 +19,7 @@ import UnloadModelButton from "../components/UnloadModelButton";
 import FreeGraphicsCardButton from "../components/FreeGraphicsCardButton";
 import CommandPopups from "../components/CommandPopups";
 import CommandNotice from "../components/CommandNotice";
+import JumpToBottomButton from "../components/JumpToBottomButton";
 import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
@@ -346,6 +347,20 @@ export default function ConversationPage() {
   // it did (the effect depended on it), so toggling it near the bottom snapped
   // the view back down and the user could not scroll freely.
   const userScrolledUpRef = useRef(false);
+  // The ref's state twin, for the "back to the latest message" button: set
+  // only by the debounced position check, so it never flickers mid-scroll.
+  const [scrolledUp, setScrolledUp] = useState(false);
+  // Another conversation opens at its own bottom: it does not inherit the
+  // scrolled-up state of the previous one.
+  const [scrollSeenId, setScrollSeenId] = useState(id);
+  if (scrollSeenId !== id) {
+    setScrollSeenId(id);
+    setScrolledUp(false);
+  }
+  useEffect(() => {
+    clearTimeout(scrollCheckTimerRef.current);
+    userScrolledUpRef.current = false;
+  }, [id]);
   // The pending 100 ms re-check of the scroll position. Held in a ref so that
   // sending a message can cancel it: a re-check that fires after the send
   // would mark the view as scrolled up again.
@@ -526,6 +541,7 @@ export default function ConversationPage() {
       // answer again, and a pending scroll re-check must not undo that.
       clearTimeout(scrollCheckTimerRef.current);
       userScrolledUpRef.current = false;
+      setScrolledUp(false);
 
       const isFirstMessage = messagesLengthRef.current === 0;
 
@@ -1186,6 +1202,7 @@ export default function ConversationPage() {
 
         // Only mark as scrolled up if user is significantly away from bottom
         userScrolledUpRef.current = !isAtBottom;
+        setScrolledUp(!isAtBottom);
       }, 100); // Small delay to debounce
     };
 
@@ -1195,6 +1212,14 @@ export default function ConversationPage() {
       scrollContainer.removeEventListener("scroll", handleScroll);
     };
   }, []);
+
+  // "Back to the latest message": go to the bottom and follow the answer again.
+  const backToBottom = () => {
+    clearTimeout(scrollCheckTimerRef.current);
+    userScrolledUpRef.current = false;
+    setScrolledUp(false);
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  };
 
   // A /context panel or the /compact status row the user just asked for
   // shows at the end of the thread: bring it into view. Only when the thread
@@ -1780,7 +1805,8 @@ export default function ConversationPage() {
           </div>
         </div>
         <div className="sticky bottom-0 left-0 right-0 px-10 py-10 backdrop-blur-md flex justify-center w-full">
-          <div className="w-full max-w-lg">
+          <div className="relative w-full max-w-lg">
+            <JumpToBottomButton visible={scrolledUp} onClick={backToBottom} />
             {/* "KB present, embedding model missing" is a state, not a turn
                 error (#594): the assistant's document search cannot embed
                 until the model is back on disk, so say it here, with the
@@ -1837,6 +1863,7 @@ export default function ConversationPage() {
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <QuestionInput
+              draftKey={id}
               onSend={sendMessage}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact

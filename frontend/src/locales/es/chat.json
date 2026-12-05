@@ -204,7 +204,11 @@
     },
     "attachmentAlt": "adjunto {{index}}",
     "copy": "Copiar mensaje",
+    "copyCode": "Copiar el código",
     "star": "Destacar mensaje"
+  },
+  "thread": {
+    "backToBottom": "Volver al último mensaje"
   },
   "conversation": {
     "untitled": "Nueva conversación",

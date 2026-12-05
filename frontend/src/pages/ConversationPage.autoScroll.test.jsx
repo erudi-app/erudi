@@ -7,10 +7,11 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-libra
 // must NOT follow the stream; sending a message is the user's explicit return
 // to the bottom, so the view jumps there and follows the answer again.
 
-const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, locationMock, route } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   locationMock: { pathname: "/conversation/7", state: null },
+  route: { id: "7" },
 }));
 
 vi.mock("../services/api/client", () => ({
@@ -20,7 +21,7 @@ vi.mock("../services/api/client", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
-  useParams: () => ({ id: "7" }),
+  useParams: () => ({ id: route.id }),
   useNavigate: () => navigateMock,
   useLocation: () => locationMock,
 }));
@@ -129,6 +130,7 @@ const scrollUp = (pane) => {
 let scrollToMock;
 
 beforeEach(() => {
+  route.id = "7";
   scrollToMock = vi.fn();
   Element.prototype.scrollTo = scrollToMock;
   tracedFetchMock.mockReset();
@@ -222,5 +224,109 @@ describe("auto-scroll after the user scrolled up (Conversation spec)", () => {
     });
     await settle();
     expect(scrollToMock).toHaveBeenCalledWith(expect.objectContaining({ top: HISTORY_HEIGHT }));
+  });
+});
+
+describe("back to the latest message button", () => {
+  const BUTTON = { name: "Back to the latest message" };
+
+  it("shows after scrolling up and hides at the bottom", async () => {
+    const { container } = render(<ConversationPage />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    await screen.findByText("message 5");
+    const pane = scrollPane(container);
+
+    pane.scrollTop = HISTORY_HEIGHT - VIEW_HEIGHT;
+    fireEvent.scroll(pane);
+    await waitMs(150);
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
+
+    scrollUp(pane);
+    await waitMs(150);
+    expect(screen.getByRole("button", BUTTON)).toBeTruthy();
+  });
+
+  it("a click goes to the bottom and the thread follows a stream already open", async () => {
+    const ctrl = makeControlledStream();
+    tracedFetchMock.mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("/query")) return ctrl.response;
+      if (u.includes("generate_title")) return doneStream();
+      if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
+      if (u.includes("fetch_messages")) return { ok: true, json: async () => longHistory };
+      return { ok: true, json: async () => [] };
+    });
+    const { container } = render(<ConversationPage />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    await screen.findByText("message 5");
+    const pane = scrollPane(container);
+
+    // An answer is being written; the user scrolls up and stops following it.
+    await act(async () => {
+      fireEvent.click(screen.getByText("SEND"));
+    });
+    await settle();
+    scrollUp(pane);
+    await waitMs(150);
+    scrollToMock.mockClear();
+    await act(async () => {
+      ctrl.push('{"t":"answer","text":"Chunk while scrolled up"}\n');
+    });
+    await settle();
+    expect(scrollToMock).not.toHaveBeenCalled();
+
+    // The click alone (no new send) resumes following.
+    fireEvent.click(screen.getByRole("button", BUTTON));
+    expect(scrollToMock).toHaveBeenCalledWith(
+      expect.objectContaining({ top: HISTORY_HEIGHT, behavior: "smooth" })
+    );
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
+    scrollToMock.mockClear();
+    await act(async () => {
+      ctrl.push('{"t":"answer","text":" and one after the click"}\n');
+    });
+    await settle();
+    await waitMs(150);
+    expect(scrollToMock).toHaveBeenCalledWith(expect.objectContaining({ top: HISTORY_HEIGHT }));
+  });
+
+  it("does not carry the scrolled-up state over to another conversation", async () => {
+    tracedFetchMock.mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("generate_title")) return doneStream();
+      if (/\/conversations\/\d+$/.test(u))
+        return { ok: true, json: async () => conversationDetail };
+      if (u.includes("fetch_messages")) return { ok: true, json: async () => longHistory };
+      return { ok: true, json: async () => [] };
+    });
+    const { container, rerender } = render(<ConversationPage />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    await screen.findByText("message 5");
+    const pane = scrollPane(container);
+    scrollUp(pane);
+    await waitMs(150);
+    expect(screen.getByRole("button", BUTTON)).toBeTruthy();
+
+    route.id = "8";
+    rerender(<ConversationPage />);
+    await settle();
+
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
+  });
+
+  it("hides again when the user returns to the bottom by scrolling", async () => {
+    const { container } = render(<ConversationPage />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    await screen.findByText("message 5");
+    const pane = scrollPane(container);
+
+    scrollUp(pane);
+    await waitMs(150);
+    expect(screen.getByRole("button", BUTTON)).toBeTruthy();
+
+    pane.scrollTop = HISTORY_HEIGHT - VIEW_HEIGHT;
+    fireEvent.scroll(pane);
+    await waitMs(150);
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
   });
 });

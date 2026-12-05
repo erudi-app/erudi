@@ -204,7 +204,11 @@
     },
     "attachmentAlt": "attachment {{index}}",
     "copy": "Copy message",
+    "copyCode": "Copy code",
     "star": "Star message"
+  },
+  "thread": {
+    "backToBottom": "Back to the latest message"
   },
   "conversation": {
     "untitled": "New Conversation",
