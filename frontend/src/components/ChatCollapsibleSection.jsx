@@ -300,6 +300,7 @@ export default function ChatCollapsibleSection({
                     e.stopPropagation();
                   }
                   if (e.key === "Escape") {
+                    e.preventDefault();
                     setEditingId(null);
                   }
                 }}
@@ -440,6 +441,7 @@ export default function ChatCollapsibleSection({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
+                  e.preventDefault();
                   setQuery("");
                 }
               }}

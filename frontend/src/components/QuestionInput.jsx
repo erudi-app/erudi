@@ -1,6 +1,6 @@
 import React, { forwardRef, useState, useRef, useEffect, useId, useImperativeHandle } from "react";
 import PropTypes from "prop-types";
-import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, X } from "lucide-react";
+import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { matchCommands, parseSlashCommand } from "../utils/slashCommands";
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from "../utils/imageLimits";
@@ -61,6 +61,8 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   {
     placeholder,
     onSend,
+    onStop,
+    answering = false,
     disabled = false,
     className = "",
     canAttachImages = true,
@@ -145,6 +147,7 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   const highlighted = menuOpen ? matches[Math.min(highlight, matches.length - 1)] : null;
   const optionId = (name) => `${listId}-${name}`;
 
+  const stopMode = answering && typeof onStop === "function";
   const canSend = !disabled && (value.trim() !== "" || images.length > 0 || attachments.length > 0);
 
   // Clipboard images have no source path, so persist their bytes to a real file
@@ -706,6 +709,7 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
           aria-activedescendant={highlighted ? optionId(highlighted.name) : undefined}
           onPaste={handlePaste}
           disabled={disabled}
+          data-composer-input=""
           style={{ maxHeight: "160px" }}
           className={[
             "w-full bg-transparent px-3 md:px-4 py-3 md:py-4",
@@ -717,18 +721,31 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
         />
 
         <div className="pr-0 md:pr-2 flex items-center">
-          <button
-            onClick={handleSend}
-            disabled={!canSend}
-            className={[
-              "inline-flex items-center justify-center",
-              "p-2",
-              "text-white/70 hover:text-white disabled:opacity-50 transition",
-            ].join(" ")}
-            aria-label={t("common:actions.send")}
-          >
-            <ArrowRight className="w-6 h-6" />
-          </button>
+          {stopMode ? (
+            // While this conversation answers, the one button stops it and
+            // keeps the partial answer; Enter still sends (and queues).
+            <button
+              onClick={onStop}
+              className="inline-flex items-center justify-center p-2 text-white/70 hover:text-white transition"
+              aria-label={t("chat:composer.stop")}
+              title={t("chat:composer.stop")}
+            >
+              <Square className="w-5 h-5" fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              onClick={handleSend}
+              disabled={!canSend}
+              className={[
+                "inline-flex items-center justify-center",
+                "p-2",
+                "text-white/70 hover:text-white disabled:opacity-50 transition",
+              ].join(" ")}
+              aria-label={t("common:actions.send")}
+            >
+              <ArrowRight className="w-6 h-6" />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -747,6 +764,8 @@ const questionInputPropTypes = {
   draftKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   placeholder: PropTypes.string,
   onSend: PropTypes.func.isRequired,
+  onStop: PropTypes.func,
+  answering: PropTypes.bool,
   disabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,

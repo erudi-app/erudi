@@ -99,7 +99,8 @@ describe("ChatCollapsibleSection rename", () => {
 
     const input = startEditing();
     fireEvent.change(input, { target: { value: "Renamed chat" } });
-    fireEvent.keyDown(input, { key: "Escape" });
+    // Consumed (preventDefault), so the page's Stop-on-Escape leaves it alone.
+    expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
 
     expect(patchCalls()).toHaveLength(0);
     expect(screen.queryByRole("textbox")).toBeNull();
