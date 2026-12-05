@@ -13,6 +13,7 @@ vi.mock("../services/api/client", () => ({ tracedFetch: tracedFetchMock }));
 import EphemeralConversationGuard from "./EphemeralConversationGuard";
 import { markEphemeral, resetEphemeralConversations } from "../utils/ephemeralConversations";
 import { configureTurnStore, getSnapshot, send } from "../shared/turns/turnStore";
+import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
 
 // Starts a turn for `id` through the turn store, on its own injected fetch so
 // the DELETE assertions below see only the guard's requests. Returns the
@@ -80,6 +81,7 @@ const deletes = () =>
 
 beforeEach(() => {
   resetEphemeralConversations();
+  resetComposerDrafts();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockResolvedValue({ ok: true, status: 200 });
 });
@@ -94,6 +96,20 @@ describe("EphemeralConversationGuard", () => {
 
     expect(deletes()).toHaveLength(1);
     expect(String(deletes()[0][0])).toMatch(/\/conversations\/5$/);
+  });
+
+  it("drops the draft of the ephemeral conversation it leaves, and keeps a regular one's", async () => {
+    const empty = { images: [], imagePaths: [], attachments: [] };
+    setDraft("5", { ...empty, text: "unsent in 5" });
+    setDraft("6", { ...empty, text: "unsent in 6" });
+    markEphemeral(5);
+    renderAt("/erudi/conversations/5");
+
+    await act(async () => navigate("/erudi/conversations/6"));
+    expect(getDraft("5").text).toBe("");
+
+    await act(async () => navigate("/erudi/chat"));
+    expect(getDraft("6").text).toBe("unsent in 6");
   });
 
   it.each([["/erudi/chat"], ["/erudi/settings"]])(

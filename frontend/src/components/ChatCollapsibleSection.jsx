@@ -25,6 +25,7 @@ import {
   dropConversation,
 } from "../shared/turns/turnStore";
 import useTurnStatuses from "../shared/turns/useTurnStatuses";
+import { dropDraft } from "../shared/composerDrafts";
 const log = createLogger("ChatCollapsibleSection");
 // Route of the new-chat screen (mirrors the Sidebar link).
 const CHAT_PATH = "/erudi/chat";
@@ -215,6 +216,7 @@ export default function ChatCollapsibleSection({
       }
 
       dropConversation(id);
+      dropDraft(id);
       changeResults((rows) => rows.filter((c) => c.id !== id));
       onDelete?.(id);
     } catch (err) {

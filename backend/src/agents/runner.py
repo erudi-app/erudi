@@ -111,7 +111,16 @@ from src.core.exceptions import (
 )
 from src.core.logging import logger
 from src.core.request_context import get_request_id
-from src.engines.base_engine import BaseEngine, run_reset_shielded, wait_shielded
+from src.engines.base_engine import (
+    HOLDER_ARENA,
+    HOLDER_COMPACT,
+    HOLDER_CONVERSATION,
+    HOLDER_TITLE,
+    BaseEngine,
+    GenerationHolder,
+    run_reset_shielded,
+    wait_shielded,
+)
 from src.engines.memory_brake import (
     NOTICE_ACTED,
     NOTICE_EXTERNAL,
@@ -402,6 +411,15 @@ _BRAKE_WARNINGS = {
 # under pressure, or a respawn with a smaller window). The idle delay and the
 # Unload button carry theirs on the engine's record (``take_idle_reload``).
 RELOAD_REASON_MEMORY = "memory"
+
+
+def _conversation_id_of(thread_id: Any) -> Optional[int]:
+    """The conversation id a thread id names (the app's threads are
+    ``str(conversation_id)``); None for anything else."""
+    try:
+        return int(thread_id)
+    except (TypeError, ValueError):
+        return None
 
 
 def _adopt_loaded_model(engine: Any, llm: Any) -> None:
@@ -2447,7 +2465,12 @@ class AgentRunner:
         if stateful:
             run_config["configurable"] = {"thread_id": thread_id}
 
-        async with engine.generation_guard():
+        async with engine.generation_guard(
+            GenerationHolder(
+                HOLDER_CONVERSATION if stateful else HOLDER_ARENA,
+                _conversation_id_of(thread_id) if stateful else None,
+            )
+        ):
             try:
                 # The loaded child may serve this turn's weights under a
                 # sibling id (a KB assistant and its base, #755): re-key it
@@ -3180,6 +3203,7 @@ class AgentRunner:
         temperature: float,
         top_p: float,
         max_tokens: int,
+        conversation_id: Optional[int] = None,
     ) -> AsyncIterator[str]:
         """Stateless one-shot stream (no agent/checkpointer), e.g. title generation.
 
@@ -3193,7 +3217,7 @@ class AgentRunner:
         from langchain_core.messages import HumanMessage
 
         engine = config.LLM_Engine
-        async with engine.generation_guard():
+        async with engine.generation_guard(GenerationHolder(HOLDER_TITLE, conversation_id)):
             try:
                 model = await run_in_threadpool(
                     build_chat_model,
@@ -3324,7 +3348,9 @@ class AgentRunner:
         messages = await self._committed_messages(run_config)
         if manual_compaction_cutoff(_closed_thread(messages), compaction_threshold) <= 0:
             return nothing
-        async with engine.try_generation_guard():
+        async with engine.try_generation_guard(
+            GenerationHolder(HOLDER_COMPACT, _conversation_id_of(thread_id))
+        ):
             # The loaded child may serve this compaction's weights under a
             # sibling id (a KB assistant and its base, #755): re-key it
             # first, like a turn, so the brake sample below is not skipped.

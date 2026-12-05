@@ -210,7 +210,11 @@
     },
     "attachmentAlt": "附件 {{index}}",
     "copy": "复制消息",
+    "copyCode": "复制代码",
     "star": "收藏消息"
+  },
+  "thread": {
+    "backToBottom": "回到最新消息"
   },
   "conversation": {
     "untitled": "新对话",

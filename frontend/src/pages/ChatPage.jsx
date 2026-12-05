@@ -5,6 +5,7 @@ import Sidebar from "../components/Sidebar";
 import ChatCollapsibleSection from "../components/ChatCollapsibleSection";
 import GradientBox from "../components/GradientBox";
 import QuestionInput from "../components/QuestionInput";
+import { NEW_CONVERSATION_DRAFT_KEY } from "../shared/composerDrafts";
 import ConversationHeader from "../components/ConversationHeader";
 import UnloadModelButton from "../components/UnloadModelButton";
 import CommandPopups from "../components/CommandPopups";
@@ -391,6 +392,7 @@ export default function ChatPage() {
             <div className="mt-6">
               <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
               <QuestionInput
+                draftKey={NEW_CONVERSATION_DRAFT_KEY}
                 onSend={handleAsk}
                 disabled={!selectedModel}
                 placeholder={t("chat:composer.placeholderNew")}

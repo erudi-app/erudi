@@ -26,6 +26,7 @@ vi.mock("react-router-dom", () => ({
 
 import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
 import { getSnapshot, resetTurnStore, send } from "../shared/turns/turnStore";
+import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
 
 const items = [{ id: "7", name: "My chat" }];
 
@@ -34,6 +35,7 @@ const deleteCalls = () =>
 
 beforeEach(() => {
   resetTurnStore();
+  resetComposerDrafts();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(async () => ({ ok: true }));
 });
@@ -55,6 +57,26 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     expect(deleteCalls()).toHaveLength(1);
     expect(String(deleteCalls()[0][0])).toContain("/conversations/7");
     expect(onDelete).toHaveBeenCalledWith("7");
+  });
+
+  it("drops the unsent draft of the deleted conversation, only once the delete succeeded", async () => {
+    const empty = { images: [], imagePaths: [], attachments: [] };
+    setDraft("7", { ...empty, text: "unsent" });
+    tracedFetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    vi.spyOn(window, "alert").mockImplementation(() => {});
+    const onDelete = vi.fn();
+    render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
+
+    fireEvent.click(screen.getByLabelText("Delete conversation"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(window.alert).toHaveBeenCalled());
+    expect(getDraft("7").text).toBe("unsent");
+
+    tracedFetchMock.mockResolvedValue({ ok: true });
+    fireEvent.click(screen.getByLabelText("Delete conversation"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+    expect(getDraft("7").text).toBe("");
   });
 
   it("aborts the answer the conversation is streaming, so the delete is not held by it", async () => {

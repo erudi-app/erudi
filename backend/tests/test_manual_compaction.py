@@ -761,3 +761,30 @@ async def test_a_respawn_from_the_start_sample_is_consumed_like_a_turns(monkeypa
 
     assert "brake_respawned" not in handle
     assert handle["brake"].turn_happened is True
+
+
+async def test_the_status_names_a_manual_compaction_and_its_conversation(monkeypatch):
+    _Builds(monkeypatch, _ScriptedSummaryModel(messages=iter([])))
+    cp = InMemorySaver()
+    await _seed(cp, "77", _two_exchanges())
+    seen = []
+    original = _BrakeEngine.brake_point.__func__
+
+    def _spy(cls, point, *, llm_id=None):
+        seen.append({"holder": _holder_now()})
+        return original(cls, point, llm_id=llm_id)
+
+    monkeypatch.setattr(_BrakeEngine, "brake_point", classmethod(_spy))
+
+    await _compact(AgentRunner(checkpointer=cp), "77")
+
+    assert seen
+    assert all(s["holder"] == {"kind": "compact", "conversation_id": 77} for s in seen)
+
+
+def _holder_now():
+    """The lock's holder label read off the lock itself: the model is built
+    and the brake sampled on worker threads, where ``generation_status``
+    (which needs the running loop) cannot answer."""
+    holder = BaseEngine._generation_lock.holder
+    return {"kind": holder.kind, "conversation_id": holder.conversation_id} if holder else None

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import Sidebar from "../components/Sidebar";
 import GradientBox from "../components/GradientBox";
 import QuestionInput from "../components/QuestionInput";
+import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
 import { askArena } from "../services/arenaService.js";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { defaultsFor } from "../utils/samplingDefaults";
@@ -551,6 +552,7 @@ export default function ArenaPage() {
                 selected panel model supports vision — the backend safety net
                 (#133) strips images per model for the text-only panels. */}
             <QuestionInput
+              draftKey={ARENA_DRAFT_KEY}
               onSend={handleAsk}
               disabled={loading}
               severalModels

@@ -1,9 +1,11 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useRef } from "react";
+import PropTypes from "prop-types";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import CodeCopyButton from "./CodeCopyButton";
 
 // Renders markdown safely with GitHub-flavored features (tables, lists, code blocks)
 // Tailwind Typography is used for nice defaults on dark backgrounds
@@ -190,23 +192,41 @@ export function convertTexDelimiters(text) {
 // a component function recreated per render is a new element type, which
 // remounts every code block, link and table of the message at each token.
 const REHYPE_PLUGINS = [rehypeKatex];
-const MARKDOWN_COMPONENTS = {
-  code({ node: _node, inline, className, children, ...props }) {
-    const match = /language-(\w+)/.exec(className || "");
-    if (inline) {
-      return (
-        <code className="px-1 py-0.5 rounded bg-neutral-800 text-emerald-200" {...props}>
-          {children}
-        </code>
-      );
-    }
-    return (
-      <pre className="p-3 rounded bg-neutral-900 overflow-x-auto">
-        <code className={match ? `language-${match[1]}` : undefined} {...props}>
-          {children}
-        </code>
+
+// A fenced block: the code, and a button copying exactly its text.
+function CodeBlock({ children }) {
+  const preRef = useRef(null);
+  return (
+    <div className="relative group/code my-4">
+      <pre
+        ref={preRef}
+        className="p-3 pr-12 rounded bg-neutral-900 overflow-x-auto [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"
+      >
+        {children}
       </pre>
+      <CodeCopyButton getText={() => (preRef.current?.textContent ?? "").replace(/\n$/, "")} />
+    </div>
+  );
+}
+CodeBlock.propTypes = { children: PropTypes.node };
+
+const MARKDOWN_COMPONENTS = {
+  // react-markdown 10 no longer tells `code` whether it is inline: `code`
+  // styles the span only, and the fenced block is the `pre` around it.
+  code({ node: _node, className, children, ...props }) {
+    return (
+      <code
+        className={["px-1 py-0.5 rounded bg-neutral-800 text-emerald-200", className]
+          .filter(Boolean)
+          .join(" ")}
+        {...props}
+      >
+        {children}
+      </code>
     );
+  },
+  pre({ node: _node, children }) {
+    return <CodeBlock>{children}</CodeBlock>;
   },
   a({ children, ...props }) {
     return (
@@ -257,7 +277,7 @@ function MarkdownRenderer({ content }) {
     [converted]
   );
   return (
-    <div className="prose prose-invert max-w-none whitespace-normal">
+    <div className="prose prose-invert max-w-none whitespace-normal prose-code:before:content-none prose-code:after:content-none">
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={REHYPE_PLUGINS}
