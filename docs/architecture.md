@@ -73,7 +73,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `GET|PUT /erudi/llms/{llm_id}/conversation_defaults` (the conversation values saved for a
   model with `/config global`, read by conversation creation, the model switch and the Arena),
   `GET /erudi/llms/loaded` and `POST /erudi/llms/loaded/unload` (the model in memory and the
-  header's Unload button)
+  header's Unload button),
+  `GET /erudi/llms/generation/status` (who holds the generation lock and how many wait)
 - **Entities**: `Llm`, `DownloadJob`, `ModelDefaults`
 - **Features**: Hugging Face integration, download of pre-built quants only, KB attachment
 - [Reference](reference/llms.md)
@@ -671,6 +672,17 @@ A tick with nothing to reap returns without touching the lock; one that finds an
 takes the same lock as `generation_guard`, so it waits for a generation in flight to release
 it — and the guard refreshes `_last_used` on release — which is what keeps a model from being
 reaped mid-stream.
+
+Generation lock holder: every acquisition of the generation lock (`generation_guard`,
+`try_generation_guard`, `_acquire_generation_lock`) carries an optional `GenerationHolder`
+label (`kind`: `conversation`, `arena`, `title`, `compact`, `unload` or `maintenance`, plus the
+`conversation_id` when the work belongs to a conversation). The label is set once the lock is
+held and cleared when the holder leaves, whether its body ends, raises or is cancelled; a
+`try_generation_guard` that is refused changes nothing. Unlabelled takers (the idle, memory
+and contention ticks) read as `maintenance`. `GET /erudi/llms/generation/status` answers
+`{"busy", "holder", "waiting"}` from the lock's label and its demand counter, taking no lock
+and reading no database, so the renderer can say what a queued message waits behind, including
+work it did not start.
 
 The conversation header's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
 names) unloads that model on demand through `BaseEngine.unload`, under `try_generation_guard`:
