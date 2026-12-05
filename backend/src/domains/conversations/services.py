@@ -924,17 +924,6 @@ class ConversationService:
             raise
         adopt_question(question_id)
 
-    def store_error_message(self, conversation_id: int) -> int:
-        """Persist a fallback error message (called by the frontend on failure)."""
-        logger.info(f"Storing error message for conversation {conversation_id}")
-        message = self.message_repo.create_message(
-            conversation_id=conversation_id,
-            content=ERROR_MESSAGE,
-            sender="llm",
-        )
-        self.conversation_repo.update_last_message_time(conversation_id)
-        return message.id
-
     # ===================== Streaming generation =====================
     def _retrieve_kb_excerpts(self, llm: Llm, query: str) -> list[KbExcerpt]:
         """Adaptive KB excerpts for this question, or [] (no KB / disabled / error).

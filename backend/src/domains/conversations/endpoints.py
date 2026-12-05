@@ -906,55 +906,6 @@ async def get_context_usage(
     return await service.context_usage(conversation_id)
 
 
-@router.post("/{conversation_id}/store_error_message")
-async def store_error_message(
-    conversation_id: int,
-    service: ConversationService = Depends(get_conversation_service),
-    db: Session = Depends(get_db),
-):
-    """Store an error message when AI generation fails (fallback mechanism).
-
-    Used by frontend to record generation failures (OOM, timeout, model crash).
-    Ensures conversation history remains consistent even after errors.
-
-    Args:
-        conversation_id: ID of the conversation where error occurred.
-        service: Injected conversation service.
-        db: Database session for transaction control.
-
-    Returns:
-        dict: ID of the created error message record.
-
-    Example:
-        ::
-
-            POST /erudi/conversations/42/store_error_message
-            → {"error_message_id": 567}
-
-    Note:
-        Error messages are stored with role="assistant" and content indicating
-        failure (e.g., "Generation failed due to system error").
-    """
-    """Store an error message in the conversation when generation fails."""
-    try:
-        error_message_id = await run_in_threadpool(
-            service.store_error_message,
-            conversation_id,
-        )
-        db.commit()
-        logger.info(
-            f"Error message stored: conversation_id={conversation_id}, "
-            f"error_message_id={error_message_id}"
-        )
-        return {
-            "message": "Error message stored successfully",
-            "error_message_id": error_message_id,
-        }
-    except Exception:
-        db.rollback()
-        raise
-
-
 @router.post("/star_message")
 async def star_message(
     payload: MessageStarRequest,

@@ -1358,15 +1358,6 @@ loaded model is read once: its handle is checked to serve this conversation's mo
 allocated window, the memory bound and the memory ceiling all come from that one snapshot, so a
 model swapped meanwhile never lends its window to the panel.
 
-### Record a failed generation
-
-```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/store_error_message
-```
-
-Used by the frontend when generation fails outside the stream, so the history stays consistent.
-Returns `{"message": ..., "error_message_id": <id>}`.
-
 ### Take back a turn
 
 ```bash

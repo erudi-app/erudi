@@ -60,21 +60,6 @@ class TestConversationEndpointGaps:
         resp = client.patch("/erudi/conversations/987654", json={"name": "X"})
         assert resp.status_code == 404
 
-    def test_store_error_message_persists_fallback_row(self, client, test_db_session, mock_llm):
-        conv = _conversation(test_db_session, mock_llm.id)
-        resp = client.post(f"/erudi/conversations/{conv.id}/store_error_message")
-        assert resp.status_code == 200
-        body = resp.json()
-        message = test_db_session.get(Message, body["error_message_id"])
-        assert message.sender == "llm"
-        assert message.content == ERROR_MESSAGE
-
-    def test_store_error_message_unknown_conversation_rolls_back(self, client):
-        # No existence check before the insert: the FK violation is wrapped as
-        # a DatabaseException (500) after the endpoint's rollback.
-        resp = client.post("/erudi/conversations/987654/store_error_message")
-        assert resp.status_code == 500
-
     def test_star_and_unstar_roundtrip(self, client, test_db_session, mock_llm):
         conv = _conversation(test_db_session, mock_llm.id)
         message = Message(conversation_id=conv.id, content="hi", sender="llm")
