@@ -47,8 +47,27 @@ describe("MarkdownRenderer code", () => {
     const button = screen.getByRole("button", { name: "Copy code" });
     fireEvent.click(button);
 
-    expect(writeText).toHaveBeenCalledWith("print('a')\nprint('b')\n");
+    expect(writeText).toHaveBeenCalledWith("print('a')\nprint('b')");
     await waitFor(() => expect(button.getAttribute("title")).toBe("Copied"));
+  });
+
+  it("announces the copy to screen readers in a polite live region", async () => {
+    mockClipboard();
+    const { container } = render(<MarkdownRenderer content={"```\ncode\n```"} />);
+    const region = container.querySelector('[aria-live="polite"]');
+    expect(region.textContent).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    await waitFor(() => expect(region.textContent).toBe("Copied"));
+  });
+
+  it("keeps the button clear of the first line and hides typography's backticks", () => {
+    const { container } = render(<MarkdownRenderer content={"`x`\n\n```\ncode\n```"} />);
+
+    expect(container.querySelector("pre").className).toContain("pr-12");
+    const prose = container.firstChild.className;
+    expect(prose).toContain("prose-code:before:content-none");
+    expect(prose).toContain("prose-code:after:content-none");
   });
 
   it("gives each block its own copy button", () => {
@@ -58,6 +77,6 @@ describe("MarkdownRenderer code", () => {
     const buttons = screen.getAllByRole("button", { name: "Copy code" });
     expect(buttons).toHaveLength(2);
     fireEvent.click(buttons[1]);
-    expect(writeText).toHaveBeenCalledWith("two\n");
+    expect(writeText).toHaveBeenCalledWith("two");
   });
 });

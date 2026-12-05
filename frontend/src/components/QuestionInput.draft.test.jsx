@@ -11,6 +11,10 @@ import QuestionInput from "./QuestionInput.jsx";
 import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
 
 const IMG = "data:image/png;base64,AAAA";
+// A real PNG signature plus filler: enough for the composer's byte check.
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
 const box = () => screen.getByRole("textbox");
 const type = (text) => fireEvent.change(box(), { target: { value: text } });
 
@@ -23,6 +27,7 @@ afterEach(() => {
   cleanup();
   delete window.electron;
   delete window.imageAPI;
+  vi.unstubAllGlobals();
 });
 
 describe("QuestionInput drafts", () => {
@@ -96,7 +101,8 @@ describe("QuestionInput restore()", () => {
       await ref.current.restore({
         text: "take me back",
         images: [IMG],
-        imagePaths: ["/data/pasted-old.png"],
+        // The backend deleted the pasted file: the caller passes no path.
+        imagePaths: [""],
         attachments: [{ name: "r.pdf", path: "/docs/r.pdf" }],
       });
     });
@@ -104,7 +110,6 @@ describe("QuestionInput restore()", () => {
     expect(box().value).toBe("take me back");
     expect(screen.getByAltText("attachment 1")).toBeTruthy();
     expect(screen.getByText("r.pdf")).toBeTruthy();
-    // Every image is saved again: the preload cannot tell whether a path exists.
     expect(window.imageAPI.savePasted).toHaveBeenCalledWith(IMG);
 
     fireEvent.click(screen.getByLabelText("Send"));
@@ -116,16 +121,29 @@ describe("QuestionInput restore()", () => {
     );
   });
 
-  it("keeps the old path when the image cannot be saved again", async () => {
+  it("never copies an image that comes with its path (picked from disk)", async () => {
+    window.imageAPI = { savePasted: vi.fn(async () => "/data/copy.png") };
+    const { ref, onSend } = renderWithRef();
+
+    await act(async () => {
+      await ref.current.restore({ text: "t", images: [IMG], imagePaths: ["/photos/me.png"] });
+    });
+    fireEvent.click(screen.getByLabelText("Send"));
+
+    expect(window.imageAPI.savePasted).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith("t", [IMG], ["/photos/me.png"], []);
+  });
+
+  it("leaves the path empty when a pasted image cannot be saved again", async () => {
     window.imageAPI = { savePasted: vi.fn(async () => null) };
     const { ref, onSend } = renderWithRef();
 
     await act(async () => {
-      await ref.current.restore({ text: "t", images: [IMG], imagePaths: ["/old.png"] });
+      await ref.current.restore({ text: "t", images: [IMG], imagePaths: [] });
     });
     fireEvent.click(screen.getByLabelText("Send"));
 
-    expect(onSend).toHaveBeenCalledWith("t", [IMG], ["/old.png"], []);
+    expect(onSend).toHaveBeenCalledWith("t", [IMG], [""], []);
   });
 
   it("merges with a draft: restored text above, documents and images appended", async () => {
@@ -142,7 +160,7 @@ describe("QuestionInput restore()", () => {
       await ref.current.restore({
         text: "taken back",
         images: [IMG],
-        imagePaths: ["/a.png"],
+        imagePaths: [""],
         attachments: [{ name: "a.pdf", path: "/a.pdf" }],
       });
     });
@@ -157,14 +175,97 @@ describe("QuestionInput restore()", () => {
     );
   });
 
-  it("does not enforce the caps: a send is where they are checked", async () => {
-    window.imageAPI = { savePasted: vi.fn(async () => "/p.png") };
-    const { ref } = renderWithRef({ maxImages: 1 });
+  it("does not enforce the caps at restore, but a send refuses past them", async () => {
+    const { ref, onSend } = renderWithRef({ maxImages: 1, maxAttachments: 1 });
 
     await act(async () => {
-      await ref.current.restore({ text: "t", images: [IMG, IMG], imagePaths: ["/1", "/2"] });
+      await ref.current.restore({
+        text: "t",
+        images: [IMG, IMG],
+        imagePaths: ["/1", "/2"],
+        attachments: [
+          { name: "a.pdf", path: "/a.pdf" },
+          { name: "b.pdf", path: "/b.pdf" },
+        ],
+      });
+    });
+    expect(screen.getAllByAltText(/attachment/)).toHaveLength(2);
+
+    fireEvent.click(screen.getByLabelText("Send"));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(/1/);
+
+    fireEvent.click(screen.getAllByLabelText(/remove/i)[0]);
+    fireEvent.click(screen.getByLabelText("Send"));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("merges into the original conversation's draft when it ends after the switch", async () => {
+    let release;
+    window.imageAPI = {
+      savePasted: vi.fn(() => new Promise((resolve) => (release = () => resolve("/new.png")))),
+    };
+    const ref = createRef();
+    const { rerender } = render(<QuestionInput ref={ref} draftKey="A" onSend={vi.fn()} />);
+    type("typed in A");
+
+    let pending;
+    await act(async () => {
+      pending = ref.current.restore({
+        text: "taken back",
+        images: [IMG],
+        imagePaths: [""],
+        attachments: [{ name: "a.pdf", path: "/a.pdf" }],
+      });
+    });
+    // The user switches conversation while the image is being saved.
+    rerender(<QuestionInput ref={ref} draftKey="B" onSend={vi.fn()} />);
+    await act(async () => {
+      release();
+      await pending;
     });
 
-    expect(screen.getAllByAltText(/attachment/)).toHaveLength(2);
+    expect(box().value).toBe("");
+    expect(screen.queryByText("a.pdf")).toBeNull();
+    expect(getDraft("A")).toEqual({
+      text: "taken back\n\ntyped in A",
+      images: [IMG],
+      imagePaths: ["/new.png"],
+      attachments: [{ name: "a.pdf", path: "/a.pdf" }],
+    });
+    expect(getDraft("B").text).toBe("");
+  });
+});
+
+describe("QuestionInput pasted images read after a switch", () => {
+  it("lands in the draft of the conversation it was pasted in", async () => {
+    let release;
+    window.imageAPI = {
+      savePasted: vi.fn(() => new Promise((resolve) => (release = () => resolve("/p.png")))),
+    };
+    const { rerender } = render(<QuestionInput draftKey="A" onSend={vi.fn()} />);
+    const png = new File([PNG_BYTES], "p.png", { type: "image/png" });
+
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ close() {} }))
+    );
+    window.electron = { getFilePath: () => "" };
+    await act(async () => {
+      fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [png] } });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(window.imageAPI.savePasted).toHaveBeenCalled();
+
+    rerender(<QuestionInput draftKey="B" onSend={vi.fn()} />);
+    await act(async () => {
+      release();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(screen.queryByAltText("attachment 1")).toBeNull();
+    expect(getDraft("A").images).toHaveLength(1);
+    expect(getDraft("A").imagePaths).toEqual(["/p.png"]);
+    expect(getDraft("B").images).toEqual([]);
   });
 });

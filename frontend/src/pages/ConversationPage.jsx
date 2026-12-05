@@ -350,6 +350,17 @@ export default function ConversationPage() {
   // The ref's state twin, for the "back to the latest message" button: set
   // only by the debounced position check, so it never flickers mid-scroll.
   const [scrolledUp, setScrolledUp] = useState(false);
+  // Another conversation opens at its own bottom: it does not inherit the
+  // scrolled-up state of the previous one.
+  const [scrollSeenId, setScrollSeenId] = useState(id);
+  if (scrollSeenId !== id) {
+    setScrollSeenId(id);
+    setScrolledUp(false);
+  }
+  useEffect(() => {
+    clearTimeout(scrollCheckTimerRef.current);
+    userScrolledUpRef.current = false;
+  }, [id]);
   // The pending 100 ms re-check of the scroll position. Held in a ref so that
   // sending a message can cancel it: a re-check that fires after the send
   // would mark the view as scrolled up again.

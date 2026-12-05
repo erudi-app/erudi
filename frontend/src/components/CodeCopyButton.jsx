@@ -27,15 +27,21 @@ export default function CodeCopyButton({ getText }) {
   };
 
   return (
-    <button
-      type="button"
-      onClick={copy}
-      aria-label={t("chat:message.copyCode")}
-      title={copied ? t("common:actions.copied") : t("chat:message.copyCode")}
-      className="absolute top-2 right-2 rounded p-1 text-gray-400 hover:text-white bg-neutral-800/80 opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 transition"
-    >
-      {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={copy}
+        aria-label={t("chat:message.copyCode")}
+        title={copied ? t("common:actions.copied") : t("chat:message.copyCode")}
+        className="absolute top-2 right-2 rounded p-1 text-gray-400 hover:text-white bg-neutral-800/80 opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 transition"
+      >
+        {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+      </button>
+      {/* Heard by a screen reader once the copy is done. */}
+      <span aria-live="polite" className="sr-only">
+        {copied ? t("common:actions.copied") : ""}
+      </span>
+    </>
   );
 }
 

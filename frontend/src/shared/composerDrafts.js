@@ -11,6 +11,10 @@
 export const NEW_CONVERSATION_DRAFT_KEY = "new";
 export const ARENA_DRAFT_KEY = "arena";
 
+// A draft can hold images as data URLs: only the most recently written ones
+// are kept.
+export const MAX_DRAFTS = 20;
+
 const drafts = new Map();
 
 const key = (draftKey) => String(draftKey);
@@ -48,7 +52,13 @@ export function setDraft(draftKey, draft) {
   if (isEmpty(next)) {
     drafts.delete(key(draftKey));
   } else {
+    // Delete first so the key moves to the end: the Map's order is the order
+    // of the last write, and the oldest write is evicted past the bound.
+    drafts.delete(key(draftKey));
     drafts.set(key(draftKey), next);
+    while (drafts.size > MAX_DRAFTS) {
+      drafts.delete(drafts.keys().next().value);
+    }
   }
 }
 

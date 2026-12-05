@@ -96,6 +96,33 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   useEffect(() => {
     setDraft(draftKey, { text: value, images, imagePaths, attachments });
   }, [draftKey, value, images, imagePaths, attachments]);
+
+  // An image read or a restore can finish after the user switched
+  // conversation (this composer is gone by then): what it brings is merged
+  // into the draft of the conversation it started in, never into the state of
+  // a composer that no longer exists.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const appendImage = (dataUrl, path) => {
+    if (mountedRef.current) {
+      setImages((prev) => (prev.length >= maxImages ? prev : [...prev, dataUrl]));
+      setImagePaths((prev) => (prev.length >= maxImages ? prev : [...prev, path]));
+      return;
+    }
+    const draft = getDraft(draftKey);
+    if (draft.images.length < maxImages) {
+      setDraft(draftKey, {
+        ...draft,
+        images: [...draft.images, dataUrl],
+        imagePaths: [...draft.imagePaths, path],
+      });
+    }
+  };
   const [dragging, setDragging] = useState(false);
   const [attachError, setAttachError] = useState("");
   // A refusal belongs to the model it was said for: reset it during render
@@ -244,8 +271,12 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
       const knownPath = window.electron?.getFilePath?.(file) || "";
       // No source path (clipboard paste) -> persist to disk to obtain one.
       const filePath = knownPath || (await persistPastedImage(result));
-      setImages((prev) => (prev.length >= maxImages ? prev : [...prev, result]));
-      setImagePaths((prev) => (prev.length >= maxImages ? prev : [...prev, filePath]));
+      appendImage(result, filePath);
+    }
+
+    // The composer is gone (another conversation): nobody reads the message.
+    if (!mountedRef.current) {
+      return;
     }
 
     // One message: the budget outranks an unreadable file, which outranks an
@@ -273,10 +304,11 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   // Put a message back in the composer (taking a message back, a queued
   // message returning). The text goes above what is already typed, separated
   // by a blank line; images and documents are appended. The caps are not
-  // applied here: sending checks them again. Each image is saved again as a
-  // pasted image to get a path that exists: the preload offers no way to test
-  // a file, and the file a path named may have been removed. A failed save
-  // keeps the path it came with.
+  // applied here: sending checks them. An image comes with the path it was
+  // sent from; only an image with no path (a pasted image the backend no
+  // longer holds) is saved again as a pasted image, to get one. An image
+  // picked from disk keeps its own path and is never copied. A failed save
+  // leaves the path empty.
   useImperativeHandle(ref, () => ({
     async restore({
       text = "",
@@ -285,15 +317,25 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
       attachments: restoredAttachments = [],
     } = {}) {
       const paths = await Promise.all(
-        restoredImages.map(async (dataUrl, i) => {
-          const saved = await persistPastedImage(dataUrl);
-          return saved || restoredPaths[i] || "";
-        })
+        restoredImages.map(async (dataUrl, i) =>
+          restoredPaths[i] ? restoredPaths[i] : await persistPastedImage(dataUrl)
+        )
       );
+      const added = restoredAttachments.map((a) => ({ ...a }));
+      if (!mountedRef.current) {
+        const draft = getDraft(draftKey);
+        setDraft(draftKey, {
+          text: mergeRestoredText(draft.text, text),
+          images: [...draft.images, ...restoredImages],
+          imagePaths: [...draft.imagePaths, ...paths],
+          attachments: [...draft.attachments, ...added],
+        });
+        return;
+      }
       setValue((current) => mergeRestoredText(current, text));
       setImages((current) => [...current, ...restoredImages]);
       setImagePaths((current) => [...current, ...paths]);
-      setAttachments((current) => [...current, ...restoredAttachments.map((a) => ({ ...a }))]);
+      setAttachments((current) => [...current, ...added]);
       setDismissedFor(null);
       textareaRef.current?.focus();
     },
@@ -331,6 +373,16 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
       onUnavailableCommand?.(unavailable);
       updateValue("");
       setDismissedFor(null);
+      return;
+    }
+    // The caps bind a send, wherever the content came from (a restore adds
+    // past them).
+    if (images.length > maxImages) {
+      setAttachError(t("chat:composer.errors.tooMany", { count: maxImages }));
+      return;
+    }
+    if (attachments.length > maxAttachments) {
+      setAttachError(t("chat:composer.errors.tooManyFiles", { count: maxAttachments }));
       return;
     }
     onSend?.(
@@ -691,7 +743,7 @@ const QuestionInput = forwardRef(function QuestionInput(props, ref) {
 
 export default QuestionInput;
 
-QuestionInput.propTypes = {
+const questionInputPropTypes = {
   draftKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   placeholder: PropTypes.string,
   onSend: PropTypes.func.isRequired,
@@ -716,3 +768,6 @@ QuestionInput.propTypes = {
   ),
   onUnavailableCommand: PropTypes.func,
 };
+
+QuestionInputBody.propTypes = questionInputPropTypes;
+QuestionInput.propTypes = questionInputPropTypes;

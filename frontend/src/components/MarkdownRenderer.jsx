@@ -200,11 +200,11 @@ function CodeBlock({ children }) {
     <div className="relative group/code my-4">
       <pre
         ref={preRef}
-        className="p-3 rounded bg-neutral-900 overflow-x-auto [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"
+        className="p-3 pr-12 rounded bg-neutral-900 overflow-x-auto [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit"
       >
         {children}
       </pre>
-      <CodeCopyButton getText={() => preRef.current?.textContent ?? ""} />
+      <CodeCopyButton getText={() => (preRef.current?.textContent ?? "").replace(/\n$/, "")} />
     </div>
   );
 }
@@ -277,7 +277,7 @@ function MarkdownRenderer({ content }) {
     [converted]
   );
   return (
-    <div className="prose prose-invert max-w-none whitespace-normal">
+    <div className="prose prose-invert max-w-none whitespace-normal prose-code:before:content-none prose-code:after:content-none">
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={REHYPE_PLUGINS}

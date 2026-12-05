@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   dropDraft,
   getDraft,
+  MAX_DRAFTS,
   mergeRestoredText,
   resetComposerDrafts,
   setDraft,
@@ -47,6 +48,18 @@ describe("composerDrafts", () => {
     setDraft("b", { ...empty, text: "y" });
     dropDraft("b");
     expect(getDraft("b")).toEqual(empty);
+  });
+
+  it("keeps at most MAX_DRAFTS drafts, evicting the least recently written", () => {
+    for (let i = 0; i < MAX_DRAFTS; i++) setDraft(`c${i}`, { ...empty, text: `t${i}` });
+    // c0 is written again: it is now the most recent, c1 the oldest.
+    setDraft("c0", { ...empty, text: "again" });
+    setDraft("extra", { ...empty, text: "new" });
+
+    expect(getDraft("c1").text).toBe("");
+    expect(getDraft("c0").text).toBe("again");
+    expect(getDraft("extra").text).toBe("new");
+    expect(getDraft("c2").text).toBe("t2");
   });
 
   it("ignores a missing key", () => {
