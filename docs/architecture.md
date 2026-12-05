@@ -250,9 +250,9 @@ single native cancellation instead, and the runner waits for it, shielded. Wheth
 consumer closes the stream or a disconnect cancels it, the in-flight model call is closed
 before the generation guard is released. Starlette never closes a body iterator itself:
 a disconnect noticed while a chunk is being sent leaves the service generator suspended,
-still holding the guard, until its finalization closes it the same way. The service's own
-write after a disconnect (the answer of a turn the client left) runs in a task of its own,
-waited for shielded, so the re-delivered cancellation cannot skip it. Titles have no
+still holding the guard, until its finalization closes it the same way. The service writes
+a turn's question and its answer in a task of their own, waited for shielded, so a
+client that leaves never makes the re-delivered cancellation skip one. Titles have no
 LangGraph: a title cut short flags the inference child, so the next prefix-cache reset
 sends a barrier first.
 
@@ -721,7 +721,7 @@ is memoized on its text, so only the message being written is parsed again.
 ```text
 POST /erudi/conversations/{id}/query  {"question": "..."}
   ↓
-endpoints.query_and_respond → StreamingResponse(application/x-ndjson)
+endpoints.query_and_respond (a reused client_turn_id: 409) → StreamingResponse(application/x-ndjson)
   ↓
 ConversationService.query_and_respond_stream
   ↓  waits for the conversation's earlier work (ConversationTurns.wait_for_open, 15 s bound)

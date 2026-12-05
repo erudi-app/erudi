@@ -19,7 +19,17 @@ Example:
     )
 """
 
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Boolean, Text, JSON
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 from src.database.core import Base
@@ -55,6 +65,16 @@ class Message(Base):
     """
 
     __tablename__ = "messages"
+    # A client's turn name names one turn of its conversation: a reused one
+    # would replace a question in place in the thread. NULLs never collide.
+    __table_args__ = (
+        Index(
+            "ix_messages_conversation_id_client_turn_id",
+            "conversation_id",
+            "client_turn_id",
+            unique=True,
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     conversation_id = Column(
@@ -70,10 +90,11 @@ class Message(Base):
     # Nullable: user messages and turns with no thinking, tool or compaction
     # have none (an error turn keeps its compactions and error_detail only).
     trace = Column(JSON, nullable=True)
-    # The client's name for the turn, on its user row: the same string is the
-    # id of the question's HumanMessage in the checkpointer thread, so a turn
-    # is found in both stores by identity, never by position.
-    client_turn_id = Column(String(64), nullable=True, index=True)
+    # The client's name for the turn (a lowercase UUID), on its user row: the
+    # same string is the id of the question's HumanMessage in the checkpointer
+    # thread, so a turn is found in both stores by identity, never by
+    # position. One turn per name in a conversation (``__table_args__``).
+    client_turn_id = Column(String(36), nullable=True)
 
     # Relationships
     conversation = relationship("Conversation", back_populates="messages")

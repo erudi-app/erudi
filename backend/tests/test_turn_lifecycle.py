@@ -46,6 +46,10 @@ from tests.test_ephemeral_conversations import checkpointer_tables  # noqa: F401
 
 pytestmark = pytest.mark.integration
 
+TURN_1 = "6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40"
+TURN_2 = "a3d8f0c1-5b2e-4f69-9e7a-0c4b1d2e3f56"
+TURN_3 = "e2b7c4a9-1f3d-4c8e-b5a6-7d9f0e1c2b38"
+
 
 class _FakeEngine(BaseEngine):
     """Engine stub exposing the generation guard without a real model."""
@@ -142,7 +146,7 @@ class TestWire:
             [
                 chunk
                 async for chunk in service.query_and_respond_stream(
-                    conversation.id, ConversationQuery(question="Hi", client_turn_id="turn-1")
+                    conversation.id, ConversationQuery(question="Hi", client_turn_id=TURN_1)
                 )
             ]
         )
@@ -152,7 +156,7 @@ class TestWire:
         assert events[0] == {
             "t": "turn",
             "user_message_id": user.id,
-            "client_turn_id": "turn-1",
+            "client_turn_id": TURN_1,
         }
         assert events[-1] == {
             "t": "done",
@@ -271,7 +275,7 @@ class TestWire:
                     chunk
                     async for chunk in service.query_and_respond_stream(
                         conversation.id,
-                        ConversationQuery(question="Hi", client_turn_id="pg-turn-1"),
+                        ConversationQuery(question="Hi", client_turn_id=TURN_2),
                     )
                 ]
                 thread = await _thread(saver, conversation.id)
@@ -279,11 +283,24 @@ class TestWire:
                 await saver.adelete_thread(str(conversation.id))
 
         assert thread[0].type == "human"
-        assert thread[0].id == "pg-turn-1"
+        assert thread[0].id == TURN_2
 
     @pytest.mark.parametrize(
         "bad",
-        ["", "has space", "semi;colon", "a" * 65, "under_score", "slash/x"],
+        [
+            "",
+            "has space",
+            "semi;colon",
+            "a" * 65,
+            "under_score",
+            "slash/x",
+            "turn-1",
+            "erudi-next-request",
+            "0b6f2f5e2a434f7e9a517c3d2b1e9f00",
+            "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f0",
+            "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00-x",
+            "zb6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00",
+        ],
     )
     def test_an_invalid_client_turn_id_is_rejected(self, client, mock_llm, bad):
         conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
@@ -295,11 +312,11 @@ class TestWire:
 
         assert response.status_code == 422
 
-    def test_a_uuid_client_turn_id_is_accepted(self):
+    def test_a_uuid_client_turn_id_is_accepted_in_its_lowercase_form(self):
         query = ConversationQuery(
             question="Hi", client_turn_id="0B6F2F5E-2A43-4F7E-9A51-7C3D2B1E9F00"
         )
-        assert query.client_turn_id == "0B6F2F5E-2A43-4F7E-9A51-7C3D2B1E9F00"
+        assert query.client_turn_id == "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00"
 
 
 # =====================================================================
@@ -321,7 +338,7 @@ class TestStop:
         task, holder = _consume(
             service,
             conversation.id,
-            ConversationQuery(question="A long one", client_turn_id="stop-1"),
+            ConversationQuery(question="A long one", client_turn_id=TURN_3),
             events,
         )
         await asyncio.wait_for(called.wait(), 5)
@@ -337,7 +354,7 @@ class TestStop:
             ("human", "A long one"),
             ("ai", INTERRUPTED_ANSWER_MESSAGE),
         ]
-        assert thread[0].id == "stop-1"
+        assert thread[0].id == TURN_3
         # The stream never reached its end: no done, the turn event did go out.
         assert [e["t"] for e in events] == ["turn"]
         # /compact no longer finds an unanswered question.
@@ -487,6 +504,164 @@ class TestStop:
         assert [e["t"] for e in events] == ["error", "done"]
         assert events[-1]["user_message_id"] is None
         assert events[-1]["assistant_message_id"] is None
+
+
+class TestLeavingAtTheEnd:
+    """A client that leaves while the turn writes its answer (after the last
+    token, before ``done``) still leaves the answer in the table: the write is
+    never skipped by the cancellation, nor retried as interrupted."""
+
+    async def test_a_client_leaving_during_the_final_write_keeps_the_answer(
+        self, test_db_session, mock_llm, engine
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        events: list = []
+
+        async def fake_stream(**kwargs):
+            yield {"t": "answer", "text": "The whole answer."}
+            # The client leaves as the generation ends: the cancellation is
+            # pending when the service writes the answer.
+            holder["scope"].cancel()
+
+        service.runner.astream_text = fake_stream
+        task, holder_ = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
+        holder = holder_  # the scope the consumer opens, read when the stream runs
+        await asyncio.wait_for(task, 10)
+
+        assert _rows(service, conversation.id) == [
+            ("user", "Q"),
+            ("llm", "The whole answer."),
+        ]
+
+    async def test_a_client_leaving_during_the_error_write_keeps_the_failure(
+        self, test_db_session, mock_llm, engine
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+
+        async def fake_stream(**kwargs):
+            yield {"t": "answer", "text": "Half"}
+            holder["scope"].cancel()
+            raise ValueError("kaput")
+
+        service.runner.astream_text = fake_stream
+        task, holder_ = _consume(service, conversation.id, ConversationQuery(question="Q"), [])
+        holder = holder_  # the scope the consumer opens, read when the stream runs
+        await asyncio.wait_for(task, 10)
+
+        assert _rows(service, conversation.id) == [
+            ("user", "Q"),
+            ("llm", f"Half\n\n{agent_runner.ERROR_MESSAGE}"),
+        ]
+
+
+# =====================================================================
+# A client_turn_id names one turn of its conversation
+# =====================================================================
+
+
+class TestReusedTurnId:
+    def test_a_reused_client_turn_id_is_a_409_and_writes_nothing(
+        self, client, mock_llm, test_db_session, monkeypatch
+    ):
+        from src.entities.Message import Message
+
+        monkeypatch.setattr(
+            agent_runner,
+            "build_chat_model",
+            lambda llm, **kw: ToolableFakeChatModel(messages=iter([AIMessage(content="A1.")])),
+        )
+        conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        url = f"/erudi/conversations/{conversation['id']}/query"
+
+        first = client.post(url, json={"question": "q1", "client_turn_id": TURN_1})
+        again = client.post(url, json={"question": "q2", "client_turn_id": TURN_1.upper()})
+
+        assert first.status_code == 200
+        assert again.status_code == 409
+        body = again.json()
+        assert body["error"]["type"] == "STATE_CONFLICT"
+        assert body["error"]["detail"] == {"reason": "turn_id_reused"}
+        rows = (
+            test_db_session.query(Message)
+            .filter(Message.conversation_id == conversation["id"])
+            .order_by(Message.id)
+            .all()
+        )
+        assert [(m.sender, m.content) for m in rows] == [("user", "q1"), ("llm", "A1.")]
+
+    def test_the_same_id_on_another_conversation_is_another_turn(
+        self, client, mock_llm, monkeypatch
+    ):
+        monkeypatch.setattr(
+            agent_runner,
+            "build_chat_model",
+            lambda llm, **kw: ToolableFakeChatModel(messages=iter([AIMessage(content="A.")])),
+        )
+        one = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        two = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+
+        for conversation in (one, two):
+            response = client.post(
+                f"/erudi/conversations/{conversation['id']}/query",
+                json={"question": "q", "client_turn_id": TURN_1},
+            )
+            assert response.status_code == 200
+
+    async def test_a_reuse_that_slips_past_the_endpoint_is_refused_in_the_stream(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Two requests with one id, the second checked before the first wrote
+        its question: the stream checks again once the earlier turn has ended
+        and refuses without writing anything -- the thread keeps the first
+        question, never replaced in place."""
+        _model(monkeypatch, lambda: _SlowModel(messages=iter([])))
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        second: list = []
+
+        one, _ = _consume(
+            service, conversation.id, ConversationQuery(question="q1", client_turn_id=TURN_1), []
+        )
+        await asyncio.sleep(0.05)
+        two, _ = _consume(
+            service,
+            conversation.id,
+            ConversationQuery(question="q2", client_turn_id=TURN_1),
+            second,
+        )
+        await asyncio.wait_for(asyncio.gather(one, two), 10)
+
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "answer q1")]
+        assert [e["t"] for e in second] == ["error", "done"]
+        assert second[0]["refused"] == "turn_id_reused"
+        assert second[-1]["user_message_id"] is None
+        assert second[-1]["assistant_message_id"] is None
+        thread = await _thread(checkpointer, conversation.id)
+        assert [(m.type, m.content) for m in thread] == [("human", "q1"), ("ai", "answer q1")]
+        assert thread[0].id == TURN_1
+
+    def test_the_table_holds_one_row_per_turn_id_and_conversation(self, test_db_session, mock_llm):
+        import sqlalchemy.exc
+
+        from src.entities.Message import Message
+
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        for content in ("a", "b"):
+            test_db_session.add(
+                Message(
+                    conversation_id=conversation.id,
+                    sender="user",
+                    content=content,
+                    client_turn_id=TURN_1,
+                )
+            )
+        with pytest.raises(sqlalchemy.exc.IntegrityError):
+            test_db_session.flush()
+        test_db_session.rollback()
 
 
 # =====================================================================
@@ -641,6 +816,27 @@ class TestWaitForOpen:
         # Still open: the wait never refuses nor ends anyone's work.
         assert not stuck.is_set()
         turns.end(7, stuck)
+        turns.end(7, mine)
+
+    @pytest.mark.parametrize("kind", ["title", "compact"])
+    async def test_waiting_out_a_title_or_a_compaction_is_said_at_info(self, caplog, kind):
+        """A title or a manual compaction writes no message row: waiting it
+        out puts no row out of order, so the line is an INFO."""
+        turns = ConversationTurns()
+        other = turns.begin(7, kind=kind)
+        mine = turns.begin(7)
+
+        with caplog.at_level(logging.INFO):
+            await turns.wait_for_open(7, exclude=mine, timeout=0.05)
+
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+        lines = [
+            r.getMessage() for r in caplog.records if "conversation 7" in r.getMessage().lower()
+        ]
+        assert len(lines) == 1
+        assert "row" not in lines[0]
+        assert lines[0].isascii()
+        turns.end(7, other)
         turns.end(7, mine)
 
     async def test_the_default_bound_is_fifteen_seconds(self):

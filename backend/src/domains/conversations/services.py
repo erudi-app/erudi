@@ -97,6 +97,17 @@ _TITLE_EXAMPLE_FR = "combien de pommes me reste-t-il -> Compte De Pommes\n"
 # stored name stays right when the interface language changes.
 DEFAULT_CONVERSATION_NAME = "New Conversation"
 
+# A query whose ``client_turn_id`` already names a turn of its conversation:
+# refused before anything is written (a 409 from the endpoint, or this
+# ``refused`` reason on the stream's ``error`` event when the earlier turn
+# wrote its question after the endpoint looked). The interface translates the
+# reason (``chat:errors.turnIdReused``); the English line is for other clients.
+TURN_ID_REUSED = "turn_id_reused"
+TURN_ID_REUSED_MESSAGE = (
+    f"{ERROR_SENTINEL} This message was already sent in this conversation; "
+    f"it was not sent again."
+)
+
 
 def _ndjson(event: dict) -> str:
     """Serialize one stream event as a single NDJSON line.
@@ -106,6 +117,27 @@ def _ndjson(event: dict) -> str:
     ``JSON.parse``.
     """
     return json.dumps(event) + "\n"
+
+
+async def _write_shielded(write, *args):
+    """Run the blocking database write ``write(*args)`` in the threadpool to
+    its end, whatever cancellation is in flight; returns its result and
+    raises its exception.
+
+    Starlette ends the stream of a client that left by cancelling the task
+    group that drives it (an anyio scope, re-delivered at every await): an
+    awaited threadpool call is then cancelled before its thread starts, and a
+    turn would keep its question without its answer. The write runs in a task
+    of its own, waited for shielded (``wait_shielded``); a native cancellation
+    absorbed meanwhile is raised again once the write has run.
+    """
+    task = asyncio.ensure_future(run_in_threadpool(write, *args))
+    if await wait_shielded(task):
+        if not task.cancelled() and task.exception() is not None:
+            # The cancellation wins and would hide the failure: recorded here.
+            logger.error("A turn's database write failed", exc_info=task.exception())
+        raise asyncio.CancelledError()
+    return task.result()
 
 
 def _done_event(user_message_id: Optional[int], assistant_message_id: Optional[int]) -> dict:
@@ -525,6 +557,25 @@ class ConversationService:
             )
             return []
 
+    async def refuse_reused_turn_id(
+        self, conversation_id: int, client_turn_id: Optional[str]
+    ) -> None:
+        """Refuse a query whose ``client_turn_id`` already names a turn of the
+        conversation, before its stream starts: a 409 (``reason:
+        turn_id_reused``), nothing written. A reused name would replace the
+        earlier question in place in the thread (``add_messages`` replaces by
+        id) and give the table two questions for one turn."""
+        if client_turn_id is None:
+            return
+        if await run_in_threadpool(
+            self.message_repo.has_client_turn_id, conversation_id, client_turn_id
+        ):
+            raise StateConflictException(
+                "This message was already sent in this conversation.",
+                status_code=409,
+                detail={"reason": TURN_ID_REUSED},
+            )
+
     async def query_and_respond_stream(
         self,
         conversation_id: int,
@@ -626,6 +677,25 @@ class ConversationService:
             f"{truncate_for_log(payload.question, 2000)}"
         )
         await conversation_turns.wait_for_open(conversation_id, exclude=turn)
+        if payload.client_turn_id is not None and await run_in_threadpool(
+            self.message_repo.has_client_turn_id, conversation_id, payload.client_turn_id
+        ):
+            # The earlier turn of that name wrote its question after the
+            # endpoint looked (``refuse_reused_turn_id``): the same refusal,
+            # on the stream, still before anything is written.
+            logger.info(
+                f"Query refused: its turn id was already used in conversation {conversation_id}"
+            )
+            yield _ndjson(
+                {
+                    "t": "error",
+                    "text": TURN_ID_REUSED_MESSAGE,
+                    "refused": TURN_ID_REUSED,
+                    "request_id": get_request_id(),
+                }
+            )
+            yield _ndjson(_done_event(None, None))
+            return
 
         try:
             conversation, llm = await run_in_threadpool(
@@ -657,14 +727,20 @@ class ConversationService:
         user_message_id: Optional[int] = None
         assistant_message_id: Optional[int] = None
 
+        # The two writes of the turn run in the threadpool, each to its end
+        # whatever cancellation is in flight (``_write_shielded``), and record
+        # their row id there, as soon as the row is committed: a client that
+        # leaves while they run never leaves a question without its answer.
         def _persist_question(content: str) -> None:
-            # Runs in the threadpool: the id is recorded there as soon as the
-            # row is committed, however the awaiting side then unwinds (a
-            # cancellation delivered at the end of the threadpool call), so
-            # the safety net below never misses a question that was written.
             nonlocal user_message_id
             user_message_id = self._persist_user_message(
                 conversation_id, content, payload.client_turn_id
+            )
+
+        def _persist_answer(content: str, persist_trace: Optional[list]) -> None:
+            nonlocal assistant_message_id
+            assistant_message_id = self._persist_assistant_message(
+                conversation_id, content, persist_trace
             )
 
         async def _persist_assistant_once(interrupted: bool = False) -> None:
@@ -672,8 +748,10 @@ class ConversationService:
             # assistant row must be committed before that event goes out, or
             # the refetch races the insert and returns rows without the answer.
             # Idempotent so the finally-block safety net (client disconnect
-            # mid-stream) never double-writes.
-            nonlocal persisted, assistant_message_id
+            # mid-stream) never double-writes: once ``persisted`` is set, the
+            # write runs to its end, so the net never skips a write that a
+            # cancellation stopped.
+            nonlocal persisted
             if persisted:
                 return
             persisted = True
@@ -685,7 +763,9 @@ class ConversationService:
             if interrupted and ERROR_SENTINEL not in content and not model_answer.strip():
                 # Left before the model wrote a word: the thread closure's
                 # line (``runner._interrupted_answer``), after any notice, so
-                # the row is never empty and both stores say the same.
+                # the row is never empty. The thread holds the same line only
+                # when the agent had started; a turn stopped before (waiting
+                # for the lock, loading the model) left the thread untouched.
                 content += INTERRUPTED_ANSWER_MESSAGE
             # An error turn persists only its compactions (checkpointed before
             # the model call failed, so their marker must survive a reload) and
@@ -694,12 +774,7 @@ class ConversationService:
                 persist_trace = _cap_trace([e for e in trace if _is_pinned(e)])
             else:
                 persist_trace = _cap_trace(trace)
-            assistant_message_id = await run_in_threadpool(
-                self._persist_assistant_message,
-                conversation_id,
-                content,
-                persist_trace,
-            )
+            await _write_shielded(_persist_answer, content, persist_trace)
 
         try:
             # Documents attached to this question (#492): read on this machine
@@ -712,7 +787,7 @@ class ConversationService:
             # Read BEFORE the user message is persisted: a new conversation
             # shows its first-reply hint, not the idle-reload notice.
             has_turns = await run_in_threadpool(self.message_repo.has_messages, conversation_id)
-            await run_in_threadpool(
+            await _write_shielded(
                 _persist_question,
                 self._user_display_content(
                     payload.question,
@@ -922,34 +997,15 @@ class ConversationService:
             # was none (no-op when done already persisted, and when the
             # question was never written).
             if not persisted:
-                await self._persist_shielded(
-                    conversation_id, _persist_assistant_once(interrupted=True)
-                )
-
-    @staticmethod
-    async def _persist_shielded(conversation_id: int, persist) -> None:
-        """Run the safety net's write ``persist`` to its end, whatever
-        cancellation is in flight.
-
-        Starlette ends the stream of a client that left by cancelling the
-        task group that drives it (an anyio scope, re-delivered at every
-        await): an await of the turn's ``finally`` would be cancelled before
-        the write starts. The write runs in a task of its own, waited for
-        shielded (``wait_shielded``); a native cancellation absorbed meanwhile
-        is raised again once the row is written. A write that fails is
-        recorded here, where it is handled: the client is gone, so nothing
-        else would say it.
-        """
-        task = asyncio.ensure_future(persist)
-        cancelled = await wait_shielded(task)
-        if not task.cancelled() and task.exception() is not None:
-            logger.error(
-                f"Could not save the answer of conversation {conversation_id} "
-                f"after the client left",
-                exc_info=task.exception(),
-            )
-        if cancelled:
-            raise asyncio.CancelledError()
+                try:
+                    await _persist_assistant_once(interrupted=True)
+                except Exception:
+                    # Recorded here, where it is handled: the client is gone,
+                    # so nothing else would say it.
+                    logger.exception(
+                        f"Could not save the answer of conversation {conversation_id} "
+                        f"after the client left"
+                    )
 
     async def generate_title_stream(
         self,
@@ -961,7 +1017,7 @@ class ConversationService:
         Registered as work on the conversation like a turn: a delete waits
         for the title to be saved, and a conversation being deleted gets no
         title. An ephemeral conversation (#428) never gets one."""
-        turn = conversation_turns.begin(conversation_id)
+        turn = conversation_turns.begin(conversation_id, kind="title")
         if turn is None:
             logger.info(
                 f"Title generation skipped: conversation {conversation_id} is being deleted"
@@ -1252,7 +1308,7 @@ class ConversationService:
         Registered as work on the conversation like a turn: a delete waits
         for it, and a conversation being deleted is a 404.
         """
-        turn = conversation_turns.begin(conversation_id)
+        turn = conversation_turns.begin(conversation_id, kind="compact")
         if turn is None:
             raise ConversationNotFoundException(conversation_id)
         try:

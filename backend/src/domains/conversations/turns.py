@@ -31,7 +31,10 @@ caller only -- never the caller itself, never the work that came after it --
 so two turns sent together cannot wait for each other. It is bounded
 (``OPEN_WORK_WAIT_S``): a turn whose end never comes (a stream closed only
 when its generator is finalized) costs the next one that long, never the
-conversation.
+conversation. Each piece of work is registered with its kind (``turn``,
+``title``, ``compact``): only a turn writes message rows, so only an earlier
+turn still open past the bound can put rows out of order (a WARNING); a title
+or a compaction still running is an INFO.
 
 One registry per process, on the event loop: no lock is needed, since
 ``begin`` and the start of ``closing`` run without awaiting. Each turn's
@@ -42,7 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import AsyncIterator, Dict, Optional
+from typing import AsyncIterator, Dict, Literal, Optional
 
 from src.core.logging import logger
 
@@ -52,25 +55,30 @@ from src.core.logging import logger
 # bounded at 10 s, then its answer is persisted -- or a title.
 OPEN_WORK_WAIT_S = 15.0
 
+# What a registered piece of work is: a turn (``query_and_respond_stream``,
+# the only one that writes message rows), a title or a manual compaction.
+WorkKind = Literal["turn", "title", "compact"]
+_KIND_NAMES = {"title": "title", "compact": "manual compaction"}
+
 
 class ConversationTurns:
     """Registry of the work in flight per conversation id."""
 
     def __init__(self) -> None:
-        # The work in flight per conversation, in registration order (a dict
-        # used as an ordered set): ``wait_for_open`` waits for what came
-        # before its caller only.
-        self._open: Dict[int, Dict[asyncio.Event, None]] = {}
+        # The work in flight per conversation and its kind, in registration
+        # order: ``wait_for_open`` waits for what came before its caller only.
+        self._open: Dict[int, Dict[asyncio.Event, WorkKind]] = {}
         # Conversations a delete is closing, with the number of deletes
         # closing each (two DELETEs of one id may overlap).
         self._closing: Dict[int, int] = {}
 
-    def begin(self, conversation_id: int) -> Optional[asyncio.Event]:
-        """Register work on the conversation; ``None`` while it is closing."""
+    def begin(self, conversation_id: int, kind: WorkKind = "turn") -> Optional[asyncio.Event]:
+        """Register work of ``kind`` on the conversation; ``None`` while it is
+        closing."""
         if conversation_id in self._closing:
             return None
         turn = asyncio.Event()
-        self._open.setdefault(conversation_id, {})[turn] = None
+        self._open.setdefault(conversation_id, {})[turn] = kind
         return turn
 
     def is_closing(self, conversation_id: int) -> bool:
@@ -98,26 +106,39 @@ class ConversationTurns:
         (all of it when ``exclude`` is None or not registered) to end.
 
         Never refuses and never ends anyone's work: past ``timeout`` seconds
-        it logs one WARNING and returns, and the caller goes on. A caller
-        cancelled while it waits is cancelled (nothing is logged).
+        it logs one line and returns, and the caller goes on -- a WARNING when
+        an earlier turn is still open (its rows may land after the caller's),
+        an INFO when only a title or a compaction is (they write no message
+        row; the generation lock orders the model calls). A caller cancelled
+        while it waits is cancelled (nothing is logged).
         """
-        open_turns = list(self._open.get(conversation_id, ()))
-        if exclude in open_turns:
-            open_turns = open_turns[: open_turns.index(exclude)]
-        earlier = [turn for turn in open_turns if not turn.is_set()]
+        registered = self._open.get(conversation_id, {})
+        open_work = list(registered.items())
+        if exclude in registered:
+            open_work = open_work[: list(registered).index(exclude)]
+        earlier = [(work, kind) for work, kind in open_work if not work.is_set()]
         if not earlier:
             return
         try:
             async with asyncio.timeout(timeout):
-                for turn in earlier:
-                    await turn.wait()
+                for work, _ in earlier:
+                    await work.wait()
         except TimeoutError:
-            still_open = sum(1 for turn in earlier if not turn.is_set())
-            logger.warning(
-                f"Conversation {conversation_id}: {still_open} earlier turn(s) still open "
-                f"after {timeout:g} s; the new turn goes on without waiting for them "
-                f"(its rows may land before theirs)"
-            )
+            still_open = [kind for work, kind in earlier if not work.is_set()]
+            turns = still_open.count("turn")
+            if turns:
+                logger.warning(
+                    f"Conversation {conversation_id}: {turns} earlier turn(s) still open "
+                    f"after {timeout:g} s; the new turn goes on without waiting for them "
+                    f"(its rows may land before theirs)"
+                )
+            else:
+                names = " and ".join(sorted({_KIND_NAMES[kind] for kind in still_open}))
+                logger.info(
+                    f"Conversation {conversation_id}: its {names} still runs after "
+                    f"{timeout:g} s; the new turn goes on (the generation lock orders "
+                    f"the model calls)"
+                )
 
     @contextlib.asynccontextmanager
     async def closing(self, conversation_id: int) -> AsyncIterator[None]:

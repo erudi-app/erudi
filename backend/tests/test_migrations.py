@@ -614,13 +614,13 @@ def test_download_error_code_lands_null_on_a_populated_database(fresh_cluster):
     assert column["nullable"] is True
 
 
-def _messages_columns_and_indexes(url: str) -> tuple[dict, set]:
+def _messages_columns_and_indexes(url: str) -> tuple[dict, dict]:
     engine = create_engine(url)
     try:
         with engine.connect() as conn:
             inspector = inspect(conn)
             columns = {c["name"]: c for c in inspector.get_columns("messages")}
-            indexes = {i["name"] for i in inspector.get_indexes("messages")}
+            indexes = {i["name"]: i for i in inspector.get_indexes("messages")}
     finally:
         engine.dispose()
     return columns, indexes
@@ -630,7 +630,9 @@ def _messages_columns_and_indexes(url: str) -> tuple[dict, set]:
 def test_client_turn_id_lands_null_on_a_populated_database_and_goes_back_down(fresh_cluster):
     # 1.4.0: the client names each turn so a later operation finds it by
     # identity. A message stored before the column existed has no name: the
-    # column is nullable, indexed, and nothing is guessed for the old rows.
+    # column is nullable and nothing is guessed for the old rows. A name is
+    # one turn of its conversation: unique per conversation (the NULLs of the
+    # old rows, the answers and the unnamed turns never collide).
     url = fresh_cluster.sqlalchemy_url
     cfg = _alembic_config(url)
     command.upgrade(cfg, "b2d6f8a4c3e9")
@@ -672,14 +674,16 @@ def test_client_turn_id_lands_null_on_a_populated_database_and_goes_back_down(fr
     assert row == ("Old question", None)
     columns, indexes = _messages_columns_and_indexes(url)
     assert columns["client_turn_id"]["nullable"] is True
-    assert str(columns["client_turn_id"]["type"]) == "VARCHAR(64)"
-    assert "ix_messages_client_turn_id" in indexes
+    assert str(columns["client_turn_id"]["type"]) == "VARCHAR(36)"
+    index = indexes["ix_messages_conversation_id_client_turn_id"]
+    assert index["unique"] is True
+    assert index["column_names"] == ["conversation_id", "client_turn_id"]
 
     command.downgrade(cfg, "b2d6f8a4c3e9")
 
     columns, indexes = _messages_columns_and_indexes(url)
     assert "client_turn_id" not in columns
-    assert "ix_messages_client_turn_id" not in indexes
+    assert "ix_messages_conversation_id_client_turn_id" not in indexes
     engine = create_engine(url)
     try:
         with engine.connect() as conn:

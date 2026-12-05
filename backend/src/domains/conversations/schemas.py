@@ -50,7 +50,7 @@ Note:
 """
 Pydantic schemas for conversation-related data validation.
 """
-from pydantic import BaseModel, Field, validator
+from pydantic import AfterValidator, BaseModel, Field, validator
 from datetime import datetime
 from typing import Annotated, List, Optional
 
@@ -67,9 +67,15 @@ TopP = Annotated[float, Field(ge=TOP_P_MIN, le=TOP_P_MAX)]
 # their bound (an oversized prompt gets the honest overflow answer, #599), and
 # instructions stored before the per-model defaults may be of any length.
 CustomPrompt = str
-# The client's name for a turn: a UUID it generates (letters, digits and
-# hyphens, at most 64 characters -- the ``messages.client_turn_id`` column).
-ClientTurnId = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9-]+$")]
+# The client's name for a turn: a UUID it generates, in its canonical
+# 8-4-4-4-12 hexadecimal form (either case, kept in lowercase so one UUID is
+# one name). Nothing else is accepted, the app's own message ids included
+# (``erudi-next-request``): the name becomes the question's id in the thread.
+ClientTurnId = Annotated[
+    str,
+    Field(pattern=r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"),
+    AfterValidator(str.lower),
+]
 
 
 class MessageBase(BaseModel):
@@ -361,12 +367,13 @@ class ConversationQuery(BaseModel):
         custom_prompt: Optional system prompt override for this query only;
             left out (None), the conversation's stored instructions apply, and
             an explicit "" runs the turn without any.
-        client_turn_id: Optional name the client gives the turn (a UUID it
-            generates: letters, digits and hyphens, at most 64 characters).
-            Kept on the user row and used as the id of the question's
-            ``HumanMessage`` in the checkpointer thread; the ``turn`` event
-            echoes it. Left out, the row has none and the thread's question
-            gets a generated id.
+        client_turn_id: Optional name the client gives the turn: a UUID it
+            generates, in the canonical 8-4-4-4-12 hexadecimal form (either
+            case; kept in lowercase). One turn of its conversation: a name
+            already used there is refused (409). Kept on the user row and used
+            as the id of the question's ``HumanMessage`` in the checkpointer
+            thread; the ``turn`` event echoes it. Left out, the row has none
+            and the thread's question gets a generated id.
 
     Example:
         ::

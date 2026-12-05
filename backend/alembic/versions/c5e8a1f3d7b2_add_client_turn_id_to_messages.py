@@ -10,7 +10,10 @@ on the turn's user row, as it is on the question's ``HumanMessage`` in the
 checkpointer thread: an operation on a turn after it ended finds the turn in
 both stores by identity, never by position. Nullable with no default: a
 message stored before this revision, an assistant row and a turn sent without
-a name have none. Indexed: the turn is looked up by it.
+a name have none. The name is a UUID (36 characters, kept in lowercase), and
+it names one turn of its conversation: a reused one would replace a question
+in place in the thread, so ``(conversation_id, client_turn_id)`` is unique
+(the NULLs never collide), which also serves the lookup by name.
 """
 
 from typing import Sequence, Union
@@ -27,12 +30,15 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column("messages", sa.Column("client_turn_id", sa.String(length=64), nullable=True))
+    op.add_column("messages", sa.Column("client_turn_id", sa.String(length=36), nullable=True))
     op.create_index(
-        op.f("ix_messages_client_turn_id"), "messages", ["client_turn_id"], unique=False
+        "ix_messages_conversation_id_client_turn_id",
+        "messages",
+        ["conversation_id", "client_turn_id"],
+        unique=True,
     )
 
 
 def downgrade() -> None:
-    op.drop_index(op.f("ix_messages_client_turn_id"), table_name="messages")
+    op.drop_index("ix_messages_conversation_id_client_turn_id", table_name="messages")
     op.drop_column("messages", "client_turn_id")
