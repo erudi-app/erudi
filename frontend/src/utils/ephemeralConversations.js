@@ -1,6 +1,7 @@
 import { matchPath } from "react-router-dom";
 import { API_BASE_URL } from "../config/api.js";
 import { tracedFetch } from "../services/api/client";
+import { dropDraft } from "../shared/composerDrafts";
 import { abortTurns, resetConversationTurns } from "./conversationTurns";
 import { createLogger } from "./logger";
 
@@ -52,6 +53,7 @@ export async function leaveConversation(id, { fetcher = tracedFetch, keepalive =
   const k = key(id);
   if (!ephemeralIds.delete(k)) return false;
   abortTurns(k);
+  dropDraft(k);
   const url = `${API_BASE_URL}/conversations/${k}`;
   if (keepalive) {
     // The page is going away: the backend's sweeps delete it if this request

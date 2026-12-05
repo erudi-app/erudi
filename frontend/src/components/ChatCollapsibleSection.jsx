@@ -20,6 +20,7 @@ import { conversationPath } from "../utils/routes";
 import { exportConversation } from "../utils/conversationExport";
 import { failureForLog, requestErrorText, responseError } from "../utils/apiErrors";
 import { abortTurns } from "../utils/conversationTurns";
+import { dropDraft } from "../shared/composerDrafts";
 const log = createLogger("ChatCollapsibleSection");
 // Route of the new-chat screen (mirrors the Sidebar link).
 const CHAT_PATH = "/erudi/chat";
@@ -179,6 +180,7 @@ export default function ChatCollapsibleSection({
         throw await responseError(res);
       }
 
+      dropDraft(id);
       changeResults((rows) => rows.filter((c) => c.id !== id));
       onDelete?.(id);
     } catch (err) {
