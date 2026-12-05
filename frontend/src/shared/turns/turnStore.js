@@ -63,8 +63,20 @@ const EMPTY_SNAPSHOT = Object.freeze({
   endedSeq: 0,
 });
 
-const newTurnId = () =>
-  globalThis.crypto?.randomUUID?.() ?? `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+// A v4 UUID for `client_turn_id` (the backend validates the format): through
+// randomUUID when the runtime has it, hand-rolled from getRandomValues
+// otherwise.
+const newTurnId = () => {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 
 const notify = () => {
   listeners.forEach((listener) => listener());
@@ -92,6 +104,9 @@ function ensureRecord(id) {
       // While a DELETE is in flight (beginConversationDelete), queued items
       // wait on this gate instead of posting.
       deleteGate: null,
+      // The highest persisted row id the backend has named for this
+      // conversation (`turn` / `done` ids), raising queued turns' baselines.
+      maxKnownRowId: null,
     };
     records.set(key, record);
   }
@@ -418,18 +433,17 @@ async function runTurn(record, item) {
     } else if (await isReusedTurnRefusal(res)) {
       // Refused before anything was written: nothing to store, not a defect.
       log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+      live.persistedNothing = true;
       acc.refusedTurnReuse();
       paint.now();
     } else {
+      // The backend refused the request outright (500/503/404/422): it
+      // persisted NOTHING — no user row, no answer. The red failure lives in
+      // the store's tail alone until a refetch lands; writing an error row
+      // from here (the old store_error_message POST) would store an orphan
+      // answer with no question.
       log.error("Server error during response generation", { status: res.status });
-      try {
-        await request(`${API_BASE_URL}/conversations/${id}/store_error_message`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-        });
-      } catch (storeError) {
-        log.error("Failed to store error message", storeError);
-      }
+      live.persistedNothing = true;
       acc.httpFailure();
       paint.now();
     }
@@ -452,7 +466,7 @@ function finalizeTurn(record, item, aborted) {
   if (!record.live || record.live.item !== item) {
     return;
   }
-  const { acc, turnId, streamed } = record.live;
+  const { acc, turnId, streamed, persistedNothing } = record.live;
   const final = acc.finalView();
   record.live = null;
   engineVersionCounter += 1;
@@ -460,6 +474,15 @@ function finalizeTurn(record, item, aborted) {
   // exchange any more, whatever the title stream produced.
   if (streamed) {
     record.probeSettled = true;
+  }
+  // The persisted row ids the backend named: a later queued turn's coverage
+  // baseline starts above them (an earlier identical message never covers it).
+  if (final.userMessageId !== null || final.assistantMessageId !== null) {
+    record.maxKnownRowId = Math.max(
+      record.maxKnownRowId ?? 0,
+      final.userMessageId ?? 0,
+      final.assistantMessageId ?? 0
+    );
   }
   if (record.dropped) {
     // The conversation is gone (deleted, or an ephemeral one left): nothing
@@ -478,15 +501,24 @@ function finalizeTurn(record, item, aborted) {
     },
     userMessageId: final.userMessageId,
     assistantMessageId: final.assistantMessageId,
+    // Ended without `done` (stopped, connection lost): what the backend
+    // persisted for the answer is authoritative and never matches the
+    // accumulated text — the page covers it by position, not content.
+    completed: final.sawDone,
+    // The backend persisted nothing at all (a refusal before the stream):
+    // the page releases this settled turn at the first refetch.
+    transient: Boolean(persistedNothing),
   };
-  // A STREAMED turn that carried no memory warning clears the amber block:
-  // the margin recovered (compaction sufficed, or the model changed). A turn
-  // the backend refused, or that never reached it, says nothing about the
-  // machine and leaves the warning alone.
-  if (streamed && !final.sawMemoryWarning) {
+  // A turn that REALLY ended (`done`, no error) with no memory warning
+  // clears the amber block: the margin recovered (compaction sufficed, or
+  // the model changed). A refusal, a stop or a lost connection says nothing
+  // about the machine and leaves the warning alone.
+  if (final.sawDone && !final.sawError && !final.sawMemoryWarning) {
     record.memoryWarning = null;
   }
-  record.endedSeq += 1;
+  if (!persistedNothing) {
+    record.endedSeq += 1;
+  }
   // The turn ended out of sight (another conversation, another page, a
   // hidden window): the sidebar says so until the conversation is viewed. A
   // turn the user aborted is not an unseen answer.
@@ -508,6 +540,12 @@ async function dispatch(record, item) {
     return;
   }
   record.queue = record.queue.filter((queued) => queued !== item);
+  // A queued item was sent before the earlier turns persisted their rows:
+  // its coverage baseline rises to the ids they reported, so an earlier
+  // identical message never covers this one's bubbles.
+  if (record.maxKnownRowId !== undefined && record.maxKnownRowId !== null) {
+    item.baselineRowId = Math.max(item.baselineRowId ?? 0, record.maxKnownRowId);
+  }
   record.live = {
     item,
     turnId: item.turnId,
@@ -515,6 +553,7 @@ async function dispatch(record, item) {
     acc: createTurnAccumulator({ conversationId: record.id }),
     firstReply: false,
     streamed: false,
+    persistedNothing: false,
   };
   publish(record.id);
   try {

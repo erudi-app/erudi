@@ -132,7 +132,11 @@ afterEach(() => {
 });
 
 describe("ConversationPage send failure paths", () => {
-  it("stores an error row and shows the apology bubble on a non-OK /query", async () => {
+  it("shows the apology in the tail alone on a non-OK /query, and writes no error row", async () => {
+    // The backend refused outright: it persisted nothing — no user row, no
+    // answer — so the renderer stores nothing either (an error row written
+    // from here would be an orphan answer with no question). The red failure
+    // lives in the store's tail, released at the first refetch that lands.
     tracedFetchMock.mockImplementation(
       routeFetch({ "/query": () => ({ ok: false, status: 500 }) })
     );
@@ -141,15 +145,29 @@ describe("ConversationPage send failure paths", () => {
     fireEvent.click(screen.getByText("SEND"));
 
     await screen.findByText(/I apologize, but I encountered an error/);
+    expect(
+      tracedFetchMock.mock.calls.some(([u]) => String(u).includes("store_error_message"))
+    ).toBe(false);
+
+    // A refetch lands (here: the next turn's end): the transient failure goes
+    // and the real rows stand alone.
+    tracedFetchMock.mockImplementation(
+      routeFetch({
+        "/query": () => streamOf('{"t":"answer","text":"Back."}\n', '{"t":"done"}\n'),
+        fetch_messages: () => ({
+          ok: true,
+          json: async () => [
+            { id: 21, sender: "user", content: "hi" },
+            { id: 22, sender: "llm", content: "Back." },
+          ],
+        }),
+      })
+    );
+    fireEvent.click(screen.getByText("SEND"));
     await waitFor(() =>
-      expect(
-        tracedFetchMock.mock.calls.some(([u]) => String(u).includes("store_error_message"))
-      ).toBe(true)
+      expect(screen.queryByText(/I apologize, but I encountered an error/)).toBeNull()
     );
-    const storeCall = tracedFetchMock.mock.calls.find(([u]) =>
-      String(u).includes("store_error_message")
-    );
-    expect(storeCall[1].method).toBe("POST");
+    expect(screen.getAllByText("Back.").length).toBeGreaterThan(0);
   });
 
   it("appends the connection-interrupted sentinel when the stream dies mid-answer", async () => {

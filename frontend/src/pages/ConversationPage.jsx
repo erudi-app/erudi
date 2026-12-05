@@ -237,7 +237,8 @@ const isNewRow = (row, baselineRowId) =>
   baselineRowId === undefined ||
   (typeof row.id === "number" && row.id > baselineRowId);
 
-// A row covers at most ONE tail bubble: claimed rows are spent.
+// A row covers at most ONE tail bubble: claimed rows are spent. Returns the
+// covering row, or null.
 const claimCoveringRow = (rows, used, baselineRowId, sender, content, messageId) => {
   for (const row of rows) {
     if (used.has(row.id) || !isNewRow(row, baselineRowId)) {
@@ -245,41 +246,59 @@ const claimCoveringRow = (rows, used, baselineRowId, sender, content, messageId)
     }
     if (rowMatches(row, sender, content, messageId)) {
       used.add(row.id);
-      return true;
+      return row;
     }
   }
-  return false;
+  return null;
 };
 
 // A settled assistant with nothing to show: a turn aborted before the model
-// wrote a word. Its bubble is never rendered or matched — the persisted row
-// (the interrupted marker, B1) says what happened, with different text.
+// wrote a word. Its bubble is never rendered — the persisted row (the
+// interrupted marker, B1) says what happened.
 const settledAssistantEmpty = (settled) =>
   !settled.assistant.content && !settled.assistant.trace?.length;
 
-// Whether a refetch covers the settled turn (what releases it): its user row,
-// and its assistant row unless the assistant has nothing to show.
-const settledCoveredBy = (rows, settled) => {
-  const used = new Set();
-  return (
-    claimCoveringRow(
+// What covers a settled turn's ASSISTANT. A completed turn (`done`) matches
+// by id, then by content. A turn that ended without `done` (stopped, lost
+// connection) never matches by content — the backend persisted something
+// else: the tokens in flight, or the notes and the interrupted marker — so
+// the DB is authoritative: the first assistant row after the turn's own user
+// row covers it.
+const claimSettledAssistantRow = (rows, used, settled, userRow) => {
+  if (settled.completed) {
+    return claimCoveringRow(
       rows,
       used,
       settled.baselineRowId,
-      "user",
-      settled.user.content,
-      settled.userMessageId
-    ) &&
-    (settledAssistantEmpty(settled) ||
-      claimCoveringRow(
-        rows,
-        used,
-        settled.baselineRowId,
-        "llm",
-        settled.assistant.content,
-        settled.assistantMessageId
-      ))
+      "llm",
+      settled.assistant.content,
+      settled.assistantMessageId
+    );
+  }
+  const floor = typeof userRow?.id === "number" ? userRow.id : settled.baselineRowId;
+  for (const row of rows) {
+    if (used.has(row.id) || row.sender !== "llm" || !isNewRow(row, floor)) {
+      continue;
+    }
+    used.add(row.id);
+    return row;
+  }
+  return null;
+};
+
+// Whether a refetch covers the settled turn (what releases it): its user row
+// first, then its assistant row by the rule above.
+const settledCoveredBy = (rows, settled) => {
+  const used = new Set();
+  const userRow = claimCoveringRow(
+    rows,
+    used,
+    settled.baselineRowId,
+    "user",
+    settled.user.content,
+    settled.userMessageId
   );
+  return Boolean(userRow && claimSettledAssistantRow(rows, used, settled, userRow));
 };
 
 // The thread the page renders is the fetched DB rows PLUS the turn store's
@@ -300,29 +319,19 @@ const turnTail = (snapshot, fetched) => {
   });
   const { settled, live, queue } = snapshot;
   if (settled) {
-    if (
-      !claimCoveringRow(
-        fetched,
-        used,
-        settled.baselineRowId,
-        "user",
-        settled.user.content,
-        settled.userMessageId
-      )
-    ) {
+    const userRow = claimCoveringRow(
+      fetched,
+      used,
+      settled.baselineRowId,
+      "user",
+      settled.user.content,
+      settled.userMessageId
+    );
+    if (!userRow) {
       tail.push(userBubble(settled.turnId, settled.user));
     }
-    if (
-      !settledAssistantEmpty(settled) &&
-      !claimCoveringRow(
-        fetched,
-        used,
-        settled.baselineRowId,
-        "llm",
-        settled.assistant.content,
-        settled.assistantMessageId
-      )
-    ) {
+    const assistantRow = claimSettledAssistantRow(fetched, used, settled, userRow);
+    if (!assistantRow && !settledAssistantEmpty(settled)) {
       tail.push({
         id: `turn-${settled.turnId}-assistant`,
         sender: "llm",
@@ -766,10 +775,26 @@ export default function ConversationPage() {
 
   // The refetch covered the settled turn (#303): the store may forget it.
   // Only rows newer than the turn's baseline count — an old identical row
-  // never releases it.
+  // never releases it. A transient settled turn (the backend persisted
+  // nothing: a refused request) has no row to wait for — the first refetch
+  // that lands after it releases it.
+  const settledSeenRef = useRef({ turnId: null, rows: null });
   useEffect(() => {
     const settled = turnSnapshot.settled;
-    if (settled && settledCoveredBy(messages, settled)) {
+    if (!settled) {
+      settledSeenRef.current = { turnId: null, rows: null };
+      return;
+    }
+    if (settledSeenRef.current.turnId !== settled.turnId) {
+      settledSeenRef.current = { turnId: settled.turnId, rows: messages };
+    }
+    if (settled.transient) {
+      if (settledSeenRef.current.rows !== messages) {
+        acknowledgeSettled(id);
+      }
+      return;
+    }
+    if (settledCoveredBy(messages, settled)) {
       acknowledgeSettled(id);
     }
   }, [messages, turnSnapshot.settled, id]);

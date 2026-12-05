@@ -41,18 +41,21 @@ vi.mock("../components/QuestionInput", () => ({
 
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
-import { resetTurnStore } from "../shared/turns/turnStore";
+import { resetTurnStore, stop } from "../shared/turns/turnStore";
 
 const encoder = new TextEncoder();
 
 function controlledStream() {
   const queue = [];
   let waiting = null;
+  let rejectWaiting = null;
   let ended = false;
+  let failure = null;
   const deliver = (chunk) => {
     if (waiting) {
       const resolve = waiting;
       waiting = null;
+      rejectWaiting = null;
       resolve(chunk);
     } else {
       queue.push(chunk);
@@ -64,10 +67,14 @@ function controlledStream() {
       body: {
         getReader: () => ({
           read: () =>
-            new Promise((resolve) => {
-              if (queue.length) resolve(queue.shift());
+            new Promise((resolve, reject) => {
+              if (failure) reject(failure);
+              else if (queue.length) resolve(queue.shift());
               else if (ended) resolve({ done: true, value: undefined });
-              else waiting = resolve;
+              else {
+                waiting = resolve;
+                rejectWaiting = reject;
+              }
             }),
         }),
       },
@@ -77,22 +84,37 @@ function controlledStream() {
       ended = true;
       deliver({ done: true, value: undefined });
     },
+    // Real fetch rejects a pending read when the request's signal aborts.
+    bindSignal: (signal) =>
+      signal?.addEventListener("abort", () => {
+        failure = Object.assign(new Error("Aborted"), { name: "AbortError" });
+        if (rejectWaiting) {
+          const reject = rejectWaiting;
+          waiting = null;
+          rejectWaiting = null;
+          reject(failure);
+        }
+      }),
   };
 }
 
 let rows;
 let queryStreams;
 let queries;
+let querySignals;
 // Resolvers for refetch reads held open: holdFetch[n] gates the n-th
 // fetch_messages call (1-based).
 let fetchCount;
 let heldFetches;
 
-const routeFetch = async (url) => {
+const routeFetch = async (url, options = {}) => {
   const u = String(url);
   if (u.includes("/query")) {
     queries += 1;
-    return queryStreams[queries - 1].response;
+    const stream = queryStreams[queries - 1];
+    stream.bindSignal(options.signal);
+    querySignals.push(options.signal);
+    return stream.response;
   }
   if (u.includes("/fetch_messages")) {
     fetchCount += 1;
@@ -139,6 +161,7 @@ beforeEach(() => {
   resetTurnStore();
   rows = [];
   queries = 0;
+  querySignals = [];
   fetchCount = 0;
   heldFetches = new Map();
   queryStreams = [controlledStream(), controlledStream()];
@@ -271,6 +294,44 @@ describe("tail coverage against old identical rows", () => {
     });
     await waitFor(() => expect(userBubbles("ping")).toHaveLength(2));
     expect(answers().filter((t) => t === "pong")).toHaveLength(2);
+  });
+});
+
+describe("a settled turn without done", () => {
+  it("is covered by what the backend persisted, trace included: the first assistant row after its user row", async () => {
+    rows = [
+      { id: 1, sender: "user", content: "earlier" },
+      { id: 2, sender: "llm", content: "before" },
+    ];
+    askPayload.current = ["go on", [], []];
+    await renderAndSettle();
+
+    fireEvent.click(screen.getByText("SEND"));
+    // The model reasons, writes no word, and the turn is stopped: the
+    // accumulated text ("") with a trace never matches what the backend
+    // persisted (the interrupted marker).
+    await act(async () => {
+      queryStreams[0].push('{"t":"turn","user_message_id":3}');
+      queryStreams[0].push('{"t":"thinking","text":"weighing it"}');
+    });
+    await waitFor(() => expect(screen.queryByText(/^Reasoning/)).toBeTruthy());
+
+    // The backend persists the user row and the marker before the stop's
+    // refetch reads them.
+    rows = [
+      ...rows,
+      { id: 3, sender: "user", content: "go on" },
+      { id: 4, sender: "llm", content: "[The answer was interrupted.]", trace: null },
+    ];
+    await act(async () => {
+      stop("7");
+    });
+
+    // The persisted rows are authoritative: the tail's reasoning-strip bubble
+    // goes, the muted label stands alone, the settled turn is released.
+    await screen.findByText("Answer interrupted");
+    await waitFor(() => expect(screen.queryByText(/^Reasoning/)).toBeNull());
+    expect(userBubbles("go on")).toHaveLength(1);
   });
 });
 

@@ -487,10 +487,54 @@ describe("the memory warning across turn outcomes", () => {
     expect(getSnapshot("7").memoryWarning?.reason).toBe("bound");
 
     // The next turn is refused outright: it says nothing about the machine's
-    // margin, so the warning stays.
+    // margin, so the warning stays — and nothing was persisted, so no refetch
+    // is signalled (`endedSeq` holds) and the settled turn is transient.
     send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").settled?.transient).toBe(true));
+    expect(getSnapshot("7").live).toBe(null);
+    expect(getSnapshot("7").endedSeq).toBe(1);
+    expect(getSnapshot("7").memoryWarning?.reason).toBe("bound");
+    expect(fetcher.urls().some((u) => u.includes("store_error_message"))).toBe(false);
+  });
+
+  it("is kept by a failed or aborted turn; only a clean done clears it", async () => {
+    const streams = [controlledStream(), controlledStream(), controlledStream()];
+    let queries = 0;
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (id, options) => {
+        const stream = streams[queries++];
+        stream.bindSignal(options.signal);
+        return stream.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+
+    // Turn 1 carries the warning.
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    streams[0].push('{"t":"memory_warning","reason":"bound","footprint_bytes":9}\n');
+    streams[0].push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    streams[0].end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    expect(getSnapshot("7").memoryWarning?.reason).toBe("bound");
+
+    // Turn 2 FAILS in-stream (no warning of its own): the margin did not
+    // recover — the warning stays.
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    streams[1].push('{"t":"error","text":"[ERROR_MESSAGE_SYSTEM] boom"}\n{"t":"done"}\n');
+    streams[1].end();
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
     expect(getSnapshot("7").memoryWarning?.reason).toBe("bound");
+
+    // Turn 3 ends with a clean done and no warning: cleared.
+    send("7", { question: "better" });
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    streams[2].push('{"t":"answer","text":"ok"}\n{"t":"done"}\n');
+    streams[2].end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(3));
+    expect(getSnapshot("7").memoryWarning).toBe(null);
   });
 });
 
@@ -605,6 +649,37 @@ describe("the engine slot orders turns across conversations", () => {
     await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
     expect(getSnapshot("9").settled.assistant.content).toBe("B");
     expect(engineVersion()).toBe(2);
+  });
+
+  it("raises a queued item's baseline to the ids the earlier turn persisted", async () => {
+    // "continue" sent twice — one live, one queued with the same send-time
+    // baseline: once the first turn reports its row ids, the queued turn's
+    // baseline rises above them, so the first turn's row can never cover the
+    // second's bubble.
+    const ctrl1 = controlledStream();
+    const ctrl2 = controlledStream();
+    let queries = 0;
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: () => (++queries === 1 ? ctrl1.response : ctrl2.response),
+    });
+    configureTurnStore({ fetcher });
+
+    send("7", { question: "continue", baselineRowId: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    send("7", { question: "continue", baselineRowId: 2 });
+
+    ctrl1.push('{"t":"turn","user_message_id":10}\n');
+    ctrl1.push('{"t":"answer","text":"going"}\n');
+    ctrl1.push('{"t":"done","user_message_id":10,"assistant_message_id":11}\n');
+    ctrl1.end();
+
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    expect(getSnapshot("7").live.baselineRowId).toBe(11);
+    ctrl2.push('{"t":"done"}\n');
+    ctrl2.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
   });
 
   it("a second send in the same conversation queues here and runs after", async () => {

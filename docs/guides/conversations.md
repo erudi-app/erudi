@@ -1262,8 +1262,10 @@ model swapped meanwhile never lends its window to the panel.
 curl -X POST http://127.0.0.1:27182/erudi/conversations/42/store_error_message
 ```
 
-Used by the frontend when generation fails outside the stream, so the history stays consistent.
-Returns `{"message": ..., "error_message_id": <id>}`.
+Writes an error row. Returns `{"message": ..., "error_message_id": <id>}`. The app no longer calls
+it: a request the backend refused outright persisted nothing — no user row — so an error row
+written here would be an orphan answer; the failure shows in the turn store's tail instead, until
+the next read of the conversation.
 
 ### Delete
 
