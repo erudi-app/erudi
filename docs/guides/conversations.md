@@ -748,7 +748,9 @@ is back. For each conversation, in queue order:
 
 Nothing runs: no answer, no title, no compaction. The conversation ends on unanswered user
 messages, and `/compact` refuses it (409 `unanswered_question`, see
-[Compact a conversation now](#compact-a-conversation-now)) until one is answered. The next
+[Compact a conversation now](#compact-a-conversation-now)) until one is answered — once there is
+something to compact: a conversation too short for a summary still answers `{"summarized": 0}`,
+decided before the last message is read. The next
 question is sent after them and the model sees them all; for a model whose chat template requires
 strict user/assistant alternation, the request separates them with empty answers (see
 [How conversation state is kept](#how-conversation-state-is-kept)). An ephemeral conversation's
