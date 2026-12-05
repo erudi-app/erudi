@@ -1,20 +1,18 @@
 // The renderer's view of the single generation slot. One model answers one
 // request at a time (the backend's generation lock is the real serializer);
-// this mutex makes that order visible and honest in the interface. It carries
-// two scopes — "chat" and "arena" — whose queues are isolated in content and
-// UI but share the slot, granted strictly by arrival time across both: a chat
-// message sent after an Arena run would otherwise race it on the backend lock
-// and the waiting status would lie.
+// this mutex makes that order visible and honest in the interface. Requests
+// carry a scope naming their holder — "chat" for the conversations' turn
+// store, the only holder today; "arena" is reserved for the Arena's store —
+// and the slot is granted strictly by arrival time across scopes, so the
+// waiting statuses never lie about who answers next.
 
 // Requests waiting for the slot, in arrival order: { scope, key, grant }.
 const waiters = [];
 // The request holding the slot, or null.
 let current = null;
 const listeners = new Set();
-let version = 0;
 
 const notify = () => {
-  version += 1;
   listeners.forEach((listener) => listener());
 };
 
@@ -53,24 +51,15 @@ export function requestSlot(scope, key) {
   });
 }
 
-/** What holds the slot now: `{ scope, key }`, or null. */
-export function slotHolder() {
-  return current ? { scope: current.scope, key: current.key } : null;
-}
-
-/** Whether any turn holds the slot (chat or Arena). */
+/** Whether any turn holds the slot. */
 export function isEngineBusy() {
   return current !== null;
 }
 
-/** useSyncExternalStore's contract: `subscribe` + a version snapshot. */
+/** useSyncExternalStore's contract: notified on every grant and release. */
 export function subscribeEngineSlot(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
-}
-
-export function engineSlotVersion() {
-  return version;
 }
 
 /** Test helper: forget the hold and every waiter. */

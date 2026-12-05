@@ -154,6 +154,9 @@ describe("ChatPage send flow", () => {
       imagePaths: ["/tmp/img.png"],
       // Documents attached to the very first question go the same way (#492).
       attachments: [],
+      // A just-created conversation has no rows: every persisted row is the
+      // turn's own (#303 coverage baseline).
+      baselineRowId: 0,
     });
     expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/123");
   });

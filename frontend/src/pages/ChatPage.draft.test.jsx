@@ -136,6 +136,7 @@ describe("the new-conversation page", () => {
       images: [],
       imagePaths: [],
       attachments: [],
+      baselineRowId: 0,
     });
     expect(navigateMock.mock.calls[0][0]).toContain("123");
   });

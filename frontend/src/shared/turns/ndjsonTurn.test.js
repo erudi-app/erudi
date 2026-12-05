@@ -27,9 +27,9 @@ describe("createTurnAccumulator", () => {
   it("accumulates answer text and coalesces it, the first text painting at once", () => {
     const a = acc();
     const first = a.apply({ t: "answer", text: "Hello " });
-    expect(first).toEqual({ flush: "coalesce", immediate: true });
+    expect(first).toEqual({ flush: "coalesce", immediate: true, done: false });
     const second = a.apply({ t: "answer", text: "world" });
-    expect(second).toEqual({ flush: "coalesce", immediate: false });
+    expect(second).toEqual({ flush: "coalesce", immediate: false, done: false });
     const view = a.view();
     expect(view.content).toBe("Hello world");
     expect(view.firstEventSeen).toBe(true);
@@ -150,7 +150,8 @@ describe("createTurnAccumulator", () => {
 
   it("done is terminal and carries the persisted ids when the backend sends them", () => {
     const a = acc();
-    a.apply({ t: "done", user_message_id: 7, assistant_message_id: 8 });
+    const result = a.apply({ t: "done", user_message_id: 7, assistant_message_id: 8 });
+    expect(result.done).toBe(true);
     const view = a.view();
     expect(view.sawDone).toBe(true);
     expect(view.userMessageId).toBe(7);

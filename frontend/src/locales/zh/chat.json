@@ -17,7 +17,9 @@
     "noResults": "没有匹配的对话。",
     "searchFailed": "搜索失败，请重试。",
     "badge": {
-      "answering": "正在回答"
+      "answering": "正在回答",
+      "ready": "回答已就绪",
+      "failed": "回答失败"
     }
   },
   "export": {

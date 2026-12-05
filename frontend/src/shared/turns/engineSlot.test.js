@@ -1,12 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import {
-  engineSlotVersion,
-  isEngineBusy,
-  requestSlot,
-  resetEngineSlot,
-  slotHolder,
-  subscribeEngineSlot,
-} from "./engineSlot";
+import { isEngineBusy, requestSlot, resetEngineSlot, subscribeEngineSlot } from "./engineSlot";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -15,14 +8,12 @@ beforeEach(() => {
 });
 
 describe("engineSlot", () => {
-  it("grants at once when free and reports the holder", async () => {
+  it("grants at once when free and frees on release", async () => {
     expect(isEngineBusy()).toBe(false);
     const release = await requestSlot("chat", 7);
     expect(isEngineBusy()).toBe(true);
-    expect(slotHolder()).toEqual({ scope: "chat", key: "7" });
     release();
     expect(isEngineBusy()).toBe(false);
-    expect(slotHolder()).toBe(null);
   });
 
   it("grants strictly by arrival time across the chat and arena scopes", async () => {
@@ -42,19 +33,19 @@ describe("engineSlot", () => {
 
     const releaseA = await first;
     await tick();
-    // The Arena arrived before chat-b: it waits its turn, chat-b behind it.
+    // The arena request arrived before chat-b: it waits its turn, chat-b
+    // behind it.
     expect(order).toEqual(["chat-a"]);
     releaseA();
     const releaseArena = await second;
     await tick();
     expect(order).toEqual(["chat-a", "arena"]);
-    expect(slotHolder()).toEqual({ scope: "arena", key: "arena" });
     releaseArena();
     await third;
     expect(order).toEqual(["chat-a", "arena", "chat-b"]);
   });
 
-  it("a chat request behind an Arena hold waits for its release", async () => {
+  it("a chat request behind an arena hold waits for its release", async () => {
     const releaseArena = await requestSlot("arena", "arena");
     let granted = false;
     const pending = requestSlot("chat", "1").then((r) => {
@@ -74,10 +65,10 @@ describe("engineSlot", () => {
     release1();
     release1();
     const release2 = await second;
-    expect(slotHolder()).toEqual({ scope: "chat", key: "2" });
+    expect(isEngineBusy()).toBe(true);
     // The stale first release must not free the second hold either.
     release1();
-    expect(slotHolder()).toEqual({ scope: "chat", key: "2" });
+    expect(isEngineBusy()).toBe(true);
     release2();
     expect(isEngineBusy()).toBe(false);
   });
@@ -87,11 +78,9 @@ describe("engineSlot", () => {
     const unsubscribe = subscribeEngineSlot(() => {
       seen += 1;
     });
-    const before = engineSlotVersion();
     const release = await requestSlot("chat", "1");
     release();
     expect(seen).toBeGreaterThanOrEqual(2);
-    expect(engineSlotVersion()).toBeGreaterThan(before);
     unsubscribe();
   });
 });

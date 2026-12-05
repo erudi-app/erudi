@@ -23,7 +23,7 @@ vi.mock("react-router-dom", () => ({
 }));
 
 import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
-import { configureTurnStore, resetTurnStore, send } from "../shared/turns/turnStore";
+import { configureTurnStore, resetTurnStore, send, setViewing } from "../shared/turns/turnStore";
 
 const encoder = new TextEncoder();
 
@@ -71,7 +71,8 @@ const storeRoutes =
     if (u.includes("/query")) return query.response;
     if (u.includes("generate_title")) return title ? title.response : { ok: false, status: 500 };
     if (u.includes("fetch_messages")) return { ok: true, json: async () => rows };
-    return { ok: true, json: async () => detail };
+    // The detail endpoint carries the rows: the store's probe reads it alone.
+    return { ok: true, json: async () => ({ ...detail, messages: rows }) };
   };
 
 const items = [
@@ -87,7 +88,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the history rows' answering indicator", () => {
-  it("shows on the answering conversation's row, with its translated label, and ends with the turn", async () => {
+  it("shows answering, then answer-ready until the conversation is seen", async () => {
     const query = controlledStream();
     configureTurnStore({
       fetcher: storeRoutes({
@@ -108,12 +109,60 @@ describe("the history rows' answering indicator", () => {
     expect(screen.getByText("Named chat").parentElement.contains(badge)).toBe(true);
     expect(screen.getAllByRole("status")).toHaveLength(1);
 
+    // The turn ends while nobody views the conversation: the dot says an
+    // answer waits, until the conversation is opened.
     await act(async () => {
       query.push('{"t":"answer","text":"ok"}');
       query.push('{"t":"done"}');
       query.end();
     });
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("status").getAttribute("aria-label")).toBe("Answer ready")
+    );
+    await act(async () => {
+      setViewing("7");
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows answer-failed after an error, and seeing the window again clears it", async () => {
+    const query = controlledStream();
+    configureTurnStore({
+      fetcher: storeRoutes({
+        detail: { id: 7, name: "Named chat" },
+        rows: [{ id: 1, sender: "user", content: "earlier" }],
+        query,
+      }),
+    });
+    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+
+    // The page shows the conversation, but the window is hidden: the end
+    // still marks it unseen.
+    setViewing("7");
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    try {
+      await act(async () => {
+        send("7", { question: "hi" });
+      });
+      await screen.findByRole("status");
+      await act(async () => {
+        query.push('{"t":"error","text":"[ERROR_MESSAGE_SYSTEM] failed"}');
+        query.push('{"t":"done"}');
+        query.end();
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("status").getAttribute("aria-label")).toBe("Answer failed")
+      );
+
+      // The window comes back to it: the answer is seen.
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    }
   });
 
   it("shows the title as it streams on a row still at the default name; a real name wins", async () => {

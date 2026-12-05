@@ -17,7 +17,9 @@
     "noResults": "Ninguna conversación coincide.",
     "searchFailed": "La búsqueda ha fallado. Inténtalo de nuevo.",
     "badge": {
-      "answering": "Respondiendo"
+      "answering": "Respondiendo",
+      "ready": "Respuesta lista",
+      "failed": "La respuesta ha fallado"
     }
   },
   "export": {

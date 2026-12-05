@@ -19,7 +19,11 @@ import { createLogger } from "../utils/logger";
 import { conversationPath } from "../utils/routes";
 import { exportConversation } from "../utils/conversationExport";
 import { failureForLog, requestErrorText, responseError } from "../utils/apiErrors";
-import { dropConversation } from "../shared/turns/turnStore";
+import {
+  beginConversationDelete,
+  conversationDeleteFailed,
+  dropConversation,
+} from "../shared/turns/turnStore";
 import useTurnStatuses from "../shared/turns/useTurnStatuses";
 const log = createLogger("ChatCollapsibleSection");
 // Route of the new-chat screen (mirrors the Sidebar link).
@@ -34,9 +38,23 @@ const DEFAULT_CONVERSATION_NAME = "New Conversation";
 // How long the search field waits for a pause in the typing before it asks the
 // backend (#429).
 export const SEARCH_DEBOUNCE_MS = 300;
-// The turn statuses a row shows its "answering" indicator for: an answer is
-// being prepared or written for that conversation, wherever the user is.
-const ANSWERING_STATUSES = new Set(["waiting", "loading-model", "streaming"]);
+// What a row's indicator says of its conversation's turn: an answer is being
+// prepared or written (a pulsing dot), or one ended out of sight and waits to
+// be seen — ready (a solid emerald dot) or failed (a solid red dot), cleared
+// when the conversation is opened or the window comes back to it.
+const TURN_INDICATORS = {
+  waiting: { labelKey: "chat:history.badge.answering", className: "bg-emerald-400 animate-pulse" },
+  "loading-model": {
+    labelKey: "chat:history.badge.answering",
+    className: "bg-emerald-400 animate-pulse",
+  },
+  streaming: {
+    labelKey: "chat:history.badge.answering",
+    className: "bg-emerald-400 animate-pulse",
+  },
+  "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
+  "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
+};
 
 ChatCollapsibleSection.propTypes = {
   title: PropTypes.string.isRequired,
@@ -182,7 +200,10 @@ export default function ChatCollapsibleSection({
   const deleteConversation = async (id) => {
     if (deletesInFlight.has(String(id))) return;
     deletesInFlight.add(String(id));
-    dropConversation(id);
+    // The live answer is aborted first (the backend deletes only once the
+    // turn has ended); the queued messages hold, and are dropped only once
+    // the delete succeeded — a failed delete loses nothing queued.
+    beginConversationDelete(id);
     try {
       const res = await tracedFetch(`${API_BASE_URL}/conversations/${id}`, {
         method: "DELETE",
@@ -193,9 +214,11 @@ export default function ChatCollapsibleSection({
         throw await responseError(res);
       }
 
+      dropConversation(id);
       changeResults((rows) => rows.filter((c) => c.id !== id));
       onDelete?.(id);
     } catch (err) {
+      conversationDeleteFailed(id);
       log.error("Conversation delete failed", failureForLog(err));
       alert(t("chat:history.deleteFailed", { error: requestErrorText(err) }));
     } finally {
@@ -247,7 +270,7 @@ export default function ChatCollapsibleSection({
       return shown.map((conv) => {
         const isSelected = selectedId === conv.id;
         const isEditing = editingId === conv.id;
-        const answering = ANSWERING_STATUSES.has(turnStatuses.get(String(conv.id))?.status);
+        const indicator = TURN_INDICATORS[turnStatuses.get(String(conv.id))?.status];
 
         return (
           <div
@@ -286,14 +309,14 @@ export default function ChatCollapsibleSection({
               <span>{rowName(conv)}</span>
             )}
 
-            {/* An answer is being written for this conversation (wherever the
-                user is): a small pulsing dot, yielding to the action icons on
-                hover or focus. */}
-            {answering && !isEditing && (
+            {/* An answer is being written for this conversation, or ended
+                unseen (wherever the user is): a small dot, yielding to the
+                action icons on hover or focus. */}
+            {indicator && !isEditing && (
               <span
                 role="status"
-                aria-label={t("chat:history.badge.answering")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 h-2 w-2 rounded-full bg-emerald-400 animate-pulse group-hover:opacity-0 group-focus-within:opacity-0"
+                aria-label={t(indicator.labelKey)}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 h-2 w-2 rounded-full group-hover:opacity-0 group-focus-within:opacity-0 ${indicator.className}`}
               />
             )}
 

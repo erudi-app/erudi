@@ -139,7 +139,8 @@ const settle = async () => {
 };
 
 /** Routes every call; `title` answers generate_title. The message rows exist
- * once a turn ran, so a later message is not a first message. */
+ * once a turn ran, so a later message is not a first message (the detail
+ * endpoint carries the rows the store's probe reads). */
 const routeFetch = (title) => {
   let queriesSent = 0;
   const turnRows = [
@@ -153,7 +154,12 @@ const routeFetch = (title) => {
       queriesSent += 1;
       return answerStream();
     }
-    if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
+    if (u.endsWith("/conversations/7")) {
+      return {
+        ok: true,
+        json: async () => ({ ...conversationDetail, messages: queriesSent > 0 ? turnRows : [] }),
+      };
+    }
     if (u.includes("fetch_messages")) {
       return { ok: true, json: async () => (queriesSent > 0 ? turnRows : []) };
     }
@@ -245,9 +251,10 @@ describe("first message: title before chat", () => {
     expect(calls("generate_title")).toBe(1);
   });
 
-  it("titles again at the next send when the title never came out", async () => {
-    // A conversation still at the default name — the first title streamed
-    // nothing, or its first exchange was taken back — is titled again.
+  it("never titles again while rows exist, even at the default name (a greeting)", async () => {
+    // The first title streamed nothing (a greeting keeps the default name):
+    // the next sends still run on a conversation that HAS rows, so no title
+    // request — and no KV eviction — per turn.
     tracedFetchMock.mockImplementation(routeFetch(emptyStream));
     await renderAndSettle();
 
@@ -257,6 +264,6 @@ describe("first message: title before chat", () => {
 
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(calls("/query")).toBe(2));
-    expect(calls("generate_title")).toBe(2);
+    expect(calls("generate_title")).toBe(1);
   });
 });

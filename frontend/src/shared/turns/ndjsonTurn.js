@@ -24,12 +24,14 @@ export const joinFailure = (partial, failure) => {
 };
 
 /**
- * One turn's accumulator. `apply(evt)` reduces a parsed stream event and says
- * how to paint it: `{ flush: "coalesce" | "now", immediate }` — plain answer
- * and reasoning text are the high-rate events and coalesce (#618), with an
- * immediate paint for the first answer text of the turn (it ends the live
- * trace strip and the typing indicator); anything else changes what the
- * bubble shows besides text and flushes now.
+ * One turn's accumulator. `apply(evt)` reduces a parsed stream event in O(1)
+ * and says how to paint it: `{ flush: "coalesce" | "now", immediate, done }` —
+ * plain answer and reasoning text are the high-rate events and coalesce
+ * (#618), with an immediate paint for the first answer text of the turn (it
+ * ends the live trace strip and the typing indicator); anything else changes
+ * what the bubble shows besides text and flushes now; `done` ends the read.
+ * `view()` copies the trace: the store reads it once per coalesced publish,
+ * never per stream line.
  */
 export function createTurnAccumulator({ conversationId } = {}) {
   let content = "";
@@ -61,7 +63,7 @@ export function createTurnAccumulator({ conversationId } = {}) {
 
   const apply = (evt) => {
     if (!evt || typeof evt !== "object") {
-      return { flush: "now", immediate: false };
+      return { flush: "now", immediate: false, done: false };
     }
     // The first answer text of the turn ends the live trace strip (it
     // collapses) and replaces the typing indicator: a state change the user
@@ -188,7 +190,7 @@ export function createTurnAccumulator({ conversationId } = {}) {
     // reasoning model streams thousands of thinking tokens); anything else
     // flushes now (and carries the text received so far with it).
     const coalesce = (evt.t === "answer" && !evt.curated_error) || evt.t === "thinking";
-    return { flush: coalesce ? "coalesce" : "now", immediate: startsAnswer };
+    return { flush: coalesce ? "coalesce" : "now", immediate: startsAnswer, done: sawDone };
   };
 
   // The connection dropped mid-stream (not an abort the user asked for):

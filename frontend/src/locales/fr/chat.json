@@ -17,7 +17,9 @@
     "noResults": "Aucune conversation ne correspond.",
     "searchFailed": "La recherche a échoué. Réessayez.",
     "badge": {
-      "answering": "Réponse en cours"
+      "answering": "Réponse en cours",
+      "ready": "Réponse prête",
+      "failed": "La réponse a échoué"
     }
   },
   "export": {

@@ -68,8 +68,9 @@ import apiClient from "../services/api/client";
 
 const conversationDetail = {
   id: 7,
-  // Still at the default name: what makes the next send title it.
+  // Still at the default name, with no rows: a first message titles it.
   name: "New Conversation",
+  messages: [],
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,

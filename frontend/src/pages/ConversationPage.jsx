@@ -208,12 +208,12 @@ const bubbleClassFor = (isUser, isError) => {
   return isError ? "text-red-400 mr-auto rounded-tl-none" : " text-white mr-auto rounded-tl-none";
 };
 
-// Whether a fetched DB row covers a bubble the turn store still holds (#303):
-// by persisted id when the backend sent one (the `turn` and `done` events),
-// by content otherwise — the raw text, or the readable text with the internal
-// attachment markers stripped (a stored user row carries them, the optimistic
-// bubble does not).
-const rowCovers = (row, sender, content, messageId) => {
+// Whether a fetched DB row matches a bubble the turn store still holds
+// (#303): by persisted id when the backend sent one (the `turn` and `done`
+// events), by content otherwise — the raw text, or the readable text with the
+// internal attachment markers stripped (a stored user row carries them, the
+// optimistic bubble does not).
+const rowMatches = (row, sender, content, messageId) => {
   if (messageId !== null && messageId !== undefined) {
     return row.id === messageId;
   }
@@ -225,8 +225,52 @@ const rowCovers = (row, sender, content, messageId) => {
   return stored === local || getDisplayContent(stored).trim() === local;
 };
 
-const coveredBy = (rows, sender, content, messageId) =>
-  rows.some((row) => rowCovers(row, sender, content, messageId));
+// Only a row persisted AFTER the turn was sent may cover its bubbles: each
+// turn carries the highest row id its sender saw (`baselineRowId`), so an old
+// row with the same text (a re-sent "continue", a second image-only message)
+// never hides the new bubble and never releases a settled turn. Without a
+// baseline (none was known at send time) any row may cover, as before.
+const isNewRow = (row, baselineRowId) =>
+  baselineRowId === null ||
+  baselineRowId === undefined ||
+  (typeof row.id === "number" && row.id > baselineRowId);
+
+// A row covers at most ONE tail bubble: claimed rows are spent.
+const claimCoveringRow = (rows, used, baselineRowId, sender, content, messageId) => {
+  for (const row of rows) {
+    if (used.has(row.id) || !isNewRow(row, baselineRowId)) {
+      continue;
+    }
+    if (rowMatches(row, sender, content, messageId)) {
+      used.add(row.id);
+      return true;
+    }
+  }
+  return false;
+};
+
+// Whether a refetch covers BOTH rows of the settled turn (what releases it).
+const settledCoveredBy = (rows, settled) => {
+  const used = new Set();
+  return (
+    claimCoveringRow(
+      rows,
+      used,
+      settled.baselineRowId,
+      "user",
+      settled.user.content,
+      settled.userMessageId
+    ) &&
+    claimCoveringRow(
+      rows,
+      used,
+      settled.baselineRowId,
+      "llm",
+      settled.assistant.content,
+      settled.assistantMessageId
+    )
+  );
+};
 
 // The thread the page renders is the fetched DB rows PLUS the turn store's
 // tail: the settled turn a refetch does not cover yet (its DB insert raced,
@@ -235,6 +279,7 @@ const coveredBy = (rows, sender, content, messageId) =>
 // the fetched rows only ever cover them away.
 const turnTail = (snapshot, fetched) => {
   const tail = [];
+  const used = new Set();
   const userBubble = (turnId, user) => ({
     id: `turn-${turnId}-user`,
     sender: "user",
@@ -245,10 +290,28 @@ const turnTail = (snapshot, fetched) => {
   });
   const { settled, live, queue } = snapshot;
   if (settled) {
-    if (!coveredBy(fetched, "user", settled.user.content, settled.userMessageId)) {
+    if (
+      !claimCoveringRow(
+        fetched,
+        used,
+        settled.baselineRowId,
+        "user",
+        settled.user.content,
+        settled.userMessageId
+      )
+    ) {
       tail.push(userBubble(settled.turnId, settled.user));
     }
-    if (!coveredBy(fetched, "llm", settled.assistant.content, settled.assistantMessageId)) {
+    if (
+      !claimCoveringRow(
+        fetched,
+        used,
+        settled.baselineRowId,
+        "llm",
+        settled.assistant.content,
+        settled.assistantMessageId
+      )
+    ) {
       tail.push({
         id: `turn-${settled.turnId}-assistant`,
         sender: "llm",
@@ -260,7 +323,16 @@ const turnTail = (snapshot, fetched) => {
     }
   }
   if (live) {
-    if (!coveredBy(fetched, "user", live.user.content, live.userMessageId)) {
+    if (
+      !claimCoveringRow(
+        fetched,
+        used,
+        live.baselineRowId,
+        "user",
+        live.user.content,
+        live.userMessageId
+      )
+    ) {
       tail.push(userBubble(live.turnId, live.user));
     }
     tail.push({
@@ -555,34 +627,59 @@ export default function ConversationPage() {
   }, []);
 
   // The session-only image bytes of a turn the store ran (the data URLs the
-  // user attached): a fetched row that covers that turn's user message
+  // user attached): the fetched row that covers that turn's user message
   // inherits them, so the picture never flickers away when the refetch
   // replaces the store's bubble (the disk restore would only bring it back a
-  // beat later, and never in the same session for file-picked images).
-  const sessionImagesFor = useCallback(
-    (row) => {
+  // beat later, and never in the same session for file-picked images). Only
+  // the NEWEST row above the turn's baseline gets them: an older image-only
+  // message with the same (empty) text never inherits another turn's image.
+  const sessionImageRows = useCallback(
+    (rows) => {
       const snapshot = getSnapshot(id);
+      const decorated = new Map();
       const candidates = [
         snapshot.settled && {
           user: snapshot.settled.user,
           messageId: snapshot.settled.userMessageId,
+          baselineRowId: snapshot.settled.baselineRowId,
         },
-        snapshot.live && { user: snapshot.live.user, messageId: snapshot.live.userMessageId },
+        snapshot.live && {
+          user: snapshot.live.user,
+          messageId: snapshot.live.userMessageId,
+          baselineRowId: snapshot.live.baselineRowId,
+        },
       ];
       for (const candidate of candidates) {
-        if (
-          candidate?.user.images?.length &&
-          rowCovers(row, "user", candidate.user.content, candidate.messageId)
-        ) {
-          return candidate.user.images;
+        if (!candidate?.user.images?.length) {
+          continue;
+        }
+        let newest = null;
+        for (const row of rows) {
+          if (decorated.has(row.id) || !isNewRow(row, candidate.baselineRowId)) {
+            continue;
+          }
+          if (rowMatches(row, "user", candidate.user.content, candidate.messageId)) {
+            if (newest === null || row.id > newest.id) {
+              newest = row;
+            }
+          }
+        }
+        if (newest) {
+          decorated.set(newest.id, candidate.user.images);
         }
       }
-      return undefined;
+      return decorated;
     },
     [id]
   );
 
+  // Readers of the message rows take a sequence number when they start; only
+  // the latest reader may write, so a slow older refetch never overwrites a
+  // newer one with stale rows.
+  const readSeqRef = useRef(0);
+
   const fetchMessagesAndConversations = useCallback(async () => {
+    const seq = ++readSeqRef.current;
     try {
       const [msgRes, convRes] = await Promise.all([
         tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
@@ -595,8 +692,9 @@ export default function ConversationPage() {
       convs.sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time));
       setConversations(convs);
       // The rows of a conversation the page has left (or a page that is
-      // gone) land nowhere: they would replace the other conversation's.
-      if (idRef.current !== id) return;
+      // gone) land nowhere, and neither do the rows of a read that a newer
+      // one has overtaken: they would replace fresher rows.
+      if (idRef.current !== id || readSeqRef.current !== seq) return;
       // initialize starred state from backend
       const starredMap = {};
       msgs.forEach((m) => {
@@ -605,11 +703,12 @@ export default function ConversationPage() {
         }
       });
       setStarredIds(starredMap);
+      const decoratedImages = sessionImageRows(msgs);
       setMessages((prev) => {
         const sameConv = loadedConvIdRef.current === id;
         return msgs.map((m, i) => ({
           ...m,
-          images: (sameConv && prev[i]?.images) || sessionImagesFor(m) || m.images,
+          images: (sameConv && prev[i]?.images) || decoratedImages.get(m.id) || m.images,
           imageRefusals: (sameConv && prev[i]?.imageRefusals) || m.imageRefusals,
         }));
       });
@@ -617,7 +716,7 @@ export default function ConversationPage() {
     } catch (err) {
       log.error("Failed to fetch messages and conversations", err);
     }
-  }, [id, sessionImagesFor]);
+  }, [id, sessionImageRows]);
 
   // The page's part of a turn: register the settings flush — a turn dispatched
   // for this conversation awaits it, so a change still within its save delay
@@ -641,13 +740,11 @@ export default function ConversationPage() {
   }, [id, turnSnapshot.endedSeq, fetchMessagesAndConversations, clearContextPanels]);
 
   // The refetch covered the settled turn (#303): the store may forget it.
+  // Only rows newer than the turn's baseline count — an old identical row
+  // never releases it.
   useEffect(() => {
     const settled = turnSnapshot.settled;
-    if (
-      settled &&
-      coveredBy(messages, "user", settled.user.content, settled.userMessageId) &&
-      coveredBy(messages, "llm", settled.assistant.content, settled.assistantMessageId)
-    ) {
+    if (settled && settledCoveredBy(messages, settled)) {
       acknowledgeSettled(id);
     }
   }, [messages, turnSnapshot.settled, id]);
@@ -693,6 +790,7 @@ export default function ConversationPage() {
     let cancelled = false;
 
     const loadConversationData = async () => {
+      const seq = ++readSeqRef.current;
       try {
         // A row older than a save or a /model made while it loads is dropped,
         // and so is a row of a conversation the page has left.
@@ -710,23 +808,26 @@ export default function ConversationPage() {
         convs.sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time));
         setConversations(convs);
 
-        // Load messages
-        const starredMap = {};
-        msgs.forEach((m) => {
-          if (m.starred) {
-            starredMap[m.id] = true;
-          }
-        });
-        setStarredIds(starredMap);
-        setMessages((prev) => {
-          const sameConv = loadedConvIdRef.current === id;
-          return msgs.map((m, i) => ({
-            ...m,
-            images: (sameConv && prev[i]?.images) || sessionImagesFor(m) || m.images,
-            imageRefusals: (sameConv && prev[i]?.imageRefusals) || m.imageRefusals,
-          }));
-        });
-        loadedConvIdRef.current = id;
+        // Load messages — unless a newer read has overtaken this one.
+        if (readSeqRef.current === seq) {
+          const starredMap = {};
+          msgs.forEach((m) => {
+            if (m.starred) {
+              starredMap[m.id] = true;
+            }
+          });
+          setStarredIds(starredMap);
+          const decoratedImages = sessionImageRows(msgs);
+          setMessages((prev) => {
+            const sameConv = loadedConvIdRef.current === id;
+            return msgs.map((m, i) => ({
+              ...m,
+              images: (sameConv && prev[i]?.images) || decoratedImages.get(m.id) || m.images,
+              imageRefusals: (sameConv && prev[i]?.imageRefusals) || m.imageRefusals,
+            }));
+          });
+          loadedConvIdRef.current = id;
+        }
 
         // Load the conversation's model and settings. `max_tokens` is
         // deliberately not read: the output budget is computed backend-side
@@ -752,7 +853,7 @@ export default function ConversationPage() {
       // re-check the rows once the settings row above was adopted).
       try {
         const msgs = await apiClient.get(`/conversations/${id}/fetch_messages`);
-        if (cancelled) return;
+        if (cancelled || readSeqRef.current !== seq) return;
         const starredMap = {};
         msgs.forEach((m) => {
           if (m.starred) {
@@ -760,6 +861,7 @@ export default function ConversationPage() {
           }
         });
         setStarredIds(starredMap);
+        const decoratedImages = sessionImageRows(msgs);
         setMessages((prev) => {
           const sameConv = loadedConvIdRef.current === id;
           const imagesByContent = sameConv
@@ -767,7 +869,7 @@ export default function ConversationPage() {
             : new Map();
           return msgs.map((m) => ({
             ...m,
-            images: imagesByContent.get(m.content) || sessionImagesFor(m) || m.images,
+            images: imagesByContent.get(m.content) || decoratedImages.get(m.id) || m.images,
           }));
         });
         loadedConvIdRef.current = id;
@@ -780,7 +882,7 @@ export default function ConversationPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, adopt, loadStamp, loadAttempt, sessionImagesFor]);
+  }, [id, adopt, loadStamp, loadAttempt, sessionImageRows]);
 
   const retryLoad = () => {
     setLoadFailed(false);
@@ -1101,7 +1203,15 @@ export default function ConversationPage() {
     userScrolledUpRef.current = false;
     clearContextPanels();
     setCommandNotice(null);
-    sendTurn(id, { question, images, imagePaths, attachments: attachmentPaths });
+    sendTurn(id, {
+      question,
+      images,
+      imagePaths,
+      attachments: attachmentPaths,
+      // The newest persisted row the page knows of: only rows the turn
+      // itself creates may cover its bubbles (#303).
+      baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+    });
   };
 
   return (
@@ -1464,7 +1574,8 @@ export default function ConversationPage() {
                   <FreeGraphicsCardButton
                     llmId={llmId}
                     // Unloading answers 409 while the engine is busy — any
-                    // conversation's turn or the Arena's, not just this one's.
+                    // conversation's turn, not just this one's (a busy engine
+                    // elsewhere, the Arena's run, still answers the 409 copy).
                     disabled={engineBusy || compactingHere}
                     onFreed={cardFreed}
                   />

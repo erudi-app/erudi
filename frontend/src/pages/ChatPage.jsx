@@ -234,6 +234,9 @@ export default function ChatPage() {
           images,
           imagePaths,
           attachments: attachmentPaths,
+          // A just-created conversation has no rows: every persisted row is
+          // the turn's own.
+          baselineRowId: 0,
         });
         navigate(conversationPath(conversation.id));
       } catch (err) {

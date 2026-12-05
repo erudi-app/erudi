@@ -18,9 +18,11 @@ vi.mock("../../services/api/client", () => ({
 
 import {
   acknowledgeSettled,
+  beginConversationDelete,
   clearEngineFailure,
   clearMemoryWarning,
   configureTurnStore,
+  conversationDeleteFailed,
   dropConversation,
   engineVersion,
   getSnapshot,
@@ -29,6 +31,7 @@ import {
   resetTurnStore,
   send,
   setViewing,
+  stop,
   subscribe,
 } from "./turnStore";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
@@ -137,8 +140,14 @@ function makeFetcher({ conversations = {}, onQuery, onTitle }) {
   return fetcher;
 }
 
+// The detail endpoint carries the rows: the probe reads it alone.
 const NOT_FIRST = {
-  detail: { id: 7, name: "Named chat", ephemeral: false },
+  detail: {
+    id: 7,
+    name: "Named chat",
+    ephemeral: false,
+    messages: [{ id: 1, sender: "user", content: "earlier" }],
+  },
   rows: [{ id: 1, sender: "user", content: "earlier" }],
 };
 
@@ -157,8 +166,7 @@ describe("turnStore.send", () => {
     const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
     configureTurnStore({ fetcher });
 
-    const { placement } = send("7", { question: "hi" });
-    expect(placement).toBe("started");
+    send("7", { question: "hi" });
     expect(getSnapshot("7").status).toBe("queued");
 
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
@@ -175,7 +183,6 @@ describe("turnStore.send", () => {
     const snapshot = getSnapshot("7");
     expect(snapshot.live).toBe(null);
     expect(snapshot.settled.assistant.content).toBe("Hello world");
-    expect(snapshot.settled.assistant.error).toBe(false);
     expect(engineVersion()).toBe(1);
     expect(isEngineBusy()).toBe(false);
   });
@@ -216,7 +223,7 @@ describe("turnStore.send", () => {
     const ctrlB = controlledStream();
     const fetcher = makeFetcher({
       conversations: {
-        7: { detail: { id: 7, name: "New Conversation", ephemeral: false }, rows: [] },
+        7: { detail: { id: 7, name: "New Conversation", ephemeral: false, messages: [] } },
         9: NOT_FIRST,
       },
       onQuery: (id) => (id === "7" ? ctrl.response : ctrlB.response),
@@ -230,8 +237,8 @@ describe("turnStore.send", () => {
     );
     // The title holds the slot with the query: another conversation's send
     // posts nothing until BOTH are done.
-    const { placement } = send("9", { question: "yo" });
-    expect(placement).toBe("queuedBehind");
+    send("9", { question: "yo" });
+    expect(getSnapshot("9").status).toBe("queued");
 
     title.push("A good");
     await vi.waitFor(() => expect(getSnapshot("7").titleDraft).toBe("A good"));
@@ -273,10 +280,11 @@ describe("turnStore.send", () => {
     const ctrl = controlledStream();
     const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
     configureTurnStore({ fetcher });
-    const { turnId } = send("7", { question: "hi" });
+    send("7", { question: "hi" });
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
     const query = fetcher.calls.find((c) => c.url.includes("/query"));
-    expect(JSON.parse(query.options.body).client_turn_id).toBe(turnId);
+    const turnId = JSON.parse(query.options.body).client_turn_id;
+    expect(turnId).toBe(getSnapshot("7").live.turnId);
 
     ctrl.push(`{"t":"turn","user_message_id":41,"client_turn_id":"${turnId}"}\n`);
     await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(41));
@@ -335,7 +343,6 @@ describe("turn ends", () => {
     ctrl.push('{"t":"done"}\n');
     ctrl.end();
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("error-unseen"));
-    expect(getSnapshot("7").settled.assistant.error).toBe(true);
     expect(getSnapshot("7").engineFailure).toEqual({ code: "GPU_TOO_OLD", raw: "line" });
     clearEngineFailure("7");
     expect(getSnapshot("7").engineFailure).toBe(null);
@@ -430,6 +437,149 @@ describe("dropConversation", () => {
   });
 });
 
+describe("stop", () => {
+  it("aborts the live turn silently and keeps the partial text; no unseen mark", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (id, options) => {
+        ctrl.bindSignal(options.signal);
+        return ctrl.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"Partial"}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.assistant.content).toBe("Partial"));
+
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    const snapshot = getSnapshot("7");
+    expect(snapshot.live).toBe(null);
+    // The partial answer stays as the answer, with no red line.
+    expect(snapshot.settled.assistant.content).toBe("Partial");
+    // A turn the user stopped is not an unseen answer.
+    expect(snapshot.status).toBe("idle");
+    expect(logMock.error).not.toHaveBeenCalled();
+    expect(logMock.info).toHaveBeenCalled();
+    expect(isEngineBusy()).toBe(false);
+  });
+});
+
+describe("the memory warning across turn outcomes", () => {
+  it("is kept when the backend refuses the turn (non-OK HTTP): only a streamed turn clears it", async () => {
+    const ctrl = controlledStream();
+    let queries = 0;
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: () => (++queries === 1 ? ctrl.response : { ok: false, status: 500 }),
+    });
+    configureTurnStore({ fetcher });
+
+    // A streamed turn carries the warning.
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"memory_warning","reason":"bound","footprint_bytes":9}\n');
+    ctrl.push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    expect(getSnapshot("7").memoryWarning?.reason).toBe("bound");
+
+    // The next turn is refused outright: it says nothing about the machine's
+    // margin, so the warning stays.
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+    expect(getSnapshot("7").memoryWarning?.reason).toBe("bound");
+  });
+});
+
+describe("deleting a conversation", () => {
+  it("holds the queue while the DELETE runs: a failed delete loses nothing", async () => {
+    const ctrl = controlledStream();
+    const ctrl2 = controlledStream();
+    let queries = 0;
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (id, options) => {
+        queries += 1;
+        if (queries === 1) {
+          ctrl.bindSignal(options.signal);
+          return ctrl.response;
+        }
+        return ctrl2.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "one" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    send("7", { question: "two" });
+    expect(getSnapshot("7").queue).toHaveLength(1);
+
+    // The DELETE goes out: the live turn is aborted at once, the queued
+    // message holds instead of posting.
+    beginConversationDelete("7");
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(queries).toBe(1);
+    expect(getSnapshot("7").queue).toHaveLength(1);
+
+    // The DELETE failed: the queued message dispatches, nothing was lost.
+    conversationDeleteFailed("7");
+    await vi.waitFor(() => expect(queries).toBe(2));
+    await vi.waitFor(() => expect(getSnapshot("7").live?.user.content).toBe("two"));
+    ctrl2.push('{"t":"done"}\n');
+    ctrl2.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+  });
+
+  it("drops the held queue once the delete succeeded", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (id, options) => {
+        ctrl.bindSignal(options.signal);
+        return ctrl.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "one" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    send("7", { question: "two" });
+
+    beginConversationDelete("7");
+    dropConversation("7");
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(getSnapshot("7").queue).toHaveLength(0);
+    expect(fetcher.urls().filter((u) => u.includes("/query"))).toHaveLength(1);
+  });
+});
+
+describe("a long reasoning stream", () => {
+  it("reduces a few thousand thinking events in linear-ish time", async () => {
+    const COUNT = 3000;
+    const lines = Array.from(
+      { length: COUNT },
+      (_, i) => `{"t":"thinking","text":"step ${i} "}`
+    ).join("\n");
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+
+    const started = Date.now();
+    ctrl.push(`${lines}\n{"t":"done"}\n`);
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1), { timeout: 10_000 });
+    const elapsed = Date.now() - started;
+    expect(getSnapshot("7").settled.assistant.trace).toHaveLength(COUNT);
+    // Generous bound: the reduction is O(1) per line and the snapshot is
+    // built once per coalesced publish, so thousands of events stay cheap.
+    expect(elapsed).toBeLessThan(2000);
+  });
+});
+
 describe("the engine slot orders turns across conversations", () => {
   it("FIFO between two conversations: B waits for A and dispatches with no page", async () => {
     const ctrlA = controlledStream();
@@ -440,9 +590,9 @@ describe("the engine slot orders turns across conversations", () => {
     });
     configureTurnStore({ fetcher });
 
-    expect(send("7", { question: "a" }).placement).toBe("started");
+    send("7", { question: "a" });
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
-    expect(send("9", { question: "b" }).placement).toBe("queuedBehind");
+    send("9", { question: "b" });
     expect(getSnapshot("9").status).toBe("queued");
     expect(getSnapshot("9").queue).toHaveLength(1);
 
@@ -468,7 +618,7 @@ describe("the engine slot orders turns across conversations", () => {
     configureTurnStore({ fetcher });
     send("7", { question: "one" });
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
-    expect(send("7", { question: "two" }).placement).toBe("queuedHere");
+    send("7", { question: "two" });
     expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["two"]);
 
     ctrl1.push('{"t":"done"}\n');

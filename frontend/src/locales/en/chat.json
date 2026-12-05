@@ -17,7 +17,9 @@
     "noResults": "No conversation matches.",
     "searchFailed": "The search failed. Try again.",
     "badge": {
-      "answering": "Answering"
+      "answering": "Answering",
+      "ready": "Answer ready",
+      "failed": "Answer failed"
     }
   },
   "export": {
