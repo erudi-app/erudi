@@ -62,6 +62,7 @@ import json
 import logging
 import math
 import time
+import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, AsyncIterator, Optional, Protocol
@@ -2357,6 +2358,7 @@ class AgentRunner:
         effort_plan: Optional[EffortPlan] = None,
         compaction_threshold: Optional[int] = None,
         announce_idle_reload: bool = False,
+        turn_id: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """The turn's event stream (:meth:`_astream_events`), closed with its
         consumer.
@@ -2379,6 +2381,15 @@ class AgentRunner:
         hint). The engine's unload record is consumed either way, before the
         model is resolved, so a turn cancelled before the load loses the
         notice.
+
+        ``turn_id``: the id the question's ``HumanMessage`` enters the thread
+        with (the client's ``client_turn_id``); a generated UUID when None,
+        so every question in a thread has an id known before it is written.
+        ``add_messages`` keeps a provided id, and so do the checkpointer and
+        a compaction (the kept tail is re-added as is): a later operation on
+        the turn finds its question by that id. The question enters the
+        thread only when the agent starts, so a turn stopped before (waiting
+        for the generation lock, loading the model) has none there.
         """
         # ``aclosing``: closing THIS generator closes the capture loop (and,
         # through it, LangGraph) right away, inside the generation guard.
@@ -2398,6 +2409,7 @@ class AgentRunner:
                 effort_plan=effort_plan,
                 compaction_threshold=compaction_threshold,
                 announce_idle_reload=announce_idle_reload,
+                turn_id=turn_id,
             )
         ) as events:
             async for event in events:
@@ -2420,6 +2432,7 @@ class AgentRunner:
         effort_plan: Optional[EffortPlan] = None,
         compaction_threshold: Optional[int] = None,
         announce_idle_reload: bool = False,
+        turn_id: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """The single capture loop: structured events for the whole turn (#90).
 
@@ -2459,6 +2472,8 @@ class AgentRunner:
 
         engine = config.LLM_Engine
         stateful = thread_id is not None and self.checkpointer is not None
+        # The question's id in the thread (``astream_text``, ``turn_id``).
+        question_id = turn_id or str(uuid.uuid4())
         # recursion_limit bounds a runaway agent (#277); it rides at the top level
         # of the run config, alongside (not inside) ``configurable``.
         run_config: dict = {"recursion_limit": AGENT_RECURSION_LIMIT}
@@ -2739,7 +2754,7 @@ class AgentRunner:
                 async with contextlib.aclosing(
                     isolated_stream(
                         lambda: agent.astream(
-                            {"messages": [HumanMessage(user_message)]},
+                            {"messages": [HumanMessage(user_message, id=question_id)]},
                             config=run_config,
                             context=context,
                             # ``custom`` carries the compaction middleware's

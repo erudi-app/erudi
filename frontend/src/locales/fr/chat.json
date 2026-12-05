@@ -204,7 +204,8 @@
     },
     "attachmentAlt": "pièce jointe {{index}}",
     "copy": "Copier le message",
-    "star": "Mettre le message en favori"
+    "star": "Mettre le message en favori",
+    "interrupted": "Réponse interrompue"
   },
   "conversation": {
     "untitled": "Nouvelle conversation",
@@ -317,7 +318,8 @@
     "startConversation": "Impossible de démarrer la conversation : {{error}}",
     "createConversation": "La création de la conversation a échoué",
     "generationFailed": "Je suis désolé, une erreur est survenue lors de la génération de la réponse. Veuillez reposer votre question.",
-    "connectionInterrupted": "Connexion interrompue pendant la génération de la réponse."
+    "connectionInterrupted": "Connexion interrompue pendant la génération de la réponse.",
+    "turnIdReused": "Ce message a déjà été envoyé dans cette conversation ; il n'a pas été renvoyé."
   },
   "curated": {
     "context_overflow": "Cette conversation ne tient plus dans la fenêtre de contexte du modèle (la requête demande environ {{prompt_tokens}} tokens ; la fenêtre en contient {{context_tokens}}). Démarrez une nouvelle conversation ou envoyez moins de texte à la fois.",
