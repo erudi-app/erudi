@@ -15,6 +15,13 @@ const log = createLogger("ndjsonTurn");
 // any other reason reads as the memory brake's.
 const RELOAD_REASONS = ["memory", "idle", "manual"];
 
+// A query whose `client_turn_id` already names a turn of its conversation is
+// refused before anything is written (`TURN_ID_REUSED` in
+// backend/src/domains/conversations/services.py): this `refused` reason on
+// the stream's `error` event, or a 409 whose detail says it (the store's
+// `isReusedTurnRefusal`).
+export const TURN_ID_REUSED = "turn_id_reused";
+
 // The red line of a failed turn goes below whatever the model had already
 // written, as the backend stores it (a paragraph of its own).
 export const joinFailure = (partial, failure) => {
@@ -123,6 +130,17 @@ export function createTurnAccumulator({ conversationId } = {}) {
         sawError = true;
         reloading = false;
         compacting = false;
+        // Refused before anything was written: the turn's id already names a
+        // turn of this conversation (TURN_ID_REUSED in
+        // backend/src/domains/conversations/services.py). The app's own
+        // answer, not a defect (WARNING), said in the interface language.
+        if (evt.refused === TURN_ID_REUSED) {
+          log.warn(
+            `Message to conversation ${conversationId} refused: its turn id was already used`
+          );
+          content = joinFailure(content, `${ERROR_SENTINEL} ${i18n.t("chat:errors.turnIdReused")}`);
+          break;
+        }
         // The backend has the traceback; this side records that the turn
         // failed, on which conversation, and the engine's reason. A curated
         // turn (a prompt that does not fit, a timeout, the loop limit) is
@@ -215,6 +233,16 @@ export function createTurnAccumulator({ conversationId } = {}) {
     content = `${ERROR_SENTINEL} ${i18n.t("chat:errors.generationFailed")}`;
   };
 
+  // A 409 before anything was written: the turn's id already names a turn of
+  // this conversation. Nothing was stored, not a defect.
+  const refusedTurnReuse = () => {
+    sawError = true;
+    reloading = false;
+    compacting = false;
+    traceErased = true;
+    content = `${ERROR_SENTINEL} ${i18n.t("chat:errors.turnIdReused")}`;
+  };
+
   const view = () => ({
     content,
     trace: trace.slice(),
@@ -241,5 +269,5 @@ export function createTurnAccumulator({ conversationId } = {}) {
     compacting: false,
   });
 
-  return { apply, view, finalView, connectionLost, httpFailure };
+  return { apply, view, finalView, connectionLost, httpFailure, refusedTurnReuse };
 }

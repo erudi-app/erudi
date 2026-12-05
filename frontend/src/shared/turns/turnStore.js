@@ -10,7 +10,7 @@ import { tracedFetch } from "../../services/api/client";
 import { API_BASE_URL } from "../../config/api.js";
 import { createLogger } from "../../utils/logger";
 import { baseName } from "../../utils/messageContent";
-import { createTurnAccumulator } from "./ndjsonTurn";
+import { createTurnAccumulator, TURN_ID_REUSED } from "./ndjsonTurn";
 import { readNdjson } from "./readNdjson";
 import { requestSlot, resetEngineSlot } from "./engineSlot";
 
@@ -310,6 +310,23 @@ async function streamTitle(record, question, signal) {
 
 // ---------------------------------------------------------------------------
 
+// A 409 whose detail says the turn's `client_turn_id` already names a turn of
+// its conversation (`TURN_ID_REUSED` in
+// backend/src/domains/conversations/services.py): refused before anything was
+// written.
+async function isReusedTurnRefusal(response) {
+  if (response.status !== 409 || typeof response.json !== "function") {
+    return false;
+  }
+  try {
+    const body = await response.json();
+    return body?.error?.detail?.reason === TURN_ID_REUSED;
+  } catch {
+    // An unreadable body is not this refusal: the generic failure path says it.
+    return false;
+  }
+}
+
 async function runTurn(record, item) {
   const id = record.id;
   const live = record.live;
@@ -398,6 +415,11 @@ async function runTurn(record, item) {
           paint.now();
         }
       }
+    } else if (await isReusedTurnRefusal(res)) {
+      // Refused before anything was written: nothing to store, not a defect.
+      log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+      acc.refusedTurnReuse();
+      paint.now();
     } else {
       log.error("Server error during response generation", { status: res.status });
       try {

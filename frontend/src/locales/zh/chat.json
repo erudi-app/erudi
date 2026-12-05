@@ -211,7 +211,8 @@
     "attachmentAlt": "附件 {{index}}",
     "copy": "复制消息",
     "copyCode": "复制代码",
-    "star": "收藏消息"
+    "star": "收藏消息",
+    "interrupted": "回答已中断"
   },
   "thread": {
     "backToBottom": "回到最新消息"
@@ -327,7 +328,8 @@
     "startConversation": "开始对话失败：{{error}}",
     "createConversation": "创建对话失败",
     "generationFailed": "抱歉，生成回复时出现错误。请重新提问。",
-    "connectionInterrupted": "生成回复时连接中断。"
+    "connectionInterrupted": "生成回复时连接中断。",
+    "turnIdReused": "此消息已在本对话中发送过，未再次发送。"
   },
   "curated": {
     "context_overflow": "此对话已超出模型的上下文窗口（请求约需 {{prompt_tokens}} 个 token；窗口可容纳 {{context_tokens}} 个）。请开始新对话，或一次少发送一些内容。",

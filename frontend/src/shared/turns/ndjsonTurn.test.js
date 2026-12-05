@@ -142,6 +142,35 @@ describe("createTurnAccumulator", () => {
     expect(logMock.error).not.toHaveBeenCalled();
   });
 
+  it("a refused turn (its id already used) says so in the interface language, as a WARNING", () => {
+    logMock.warn.mockClear();
+    logMock.error.mockClear();
+    const a = acc();
+    a.apply({
+      t: "error",
+      text: `${ERROR_SENTINEL} This message was already sent in this conversation; it was not sent again.`,
+      refused: "turn_id_reused",
+    });
+    const view = a.view();
+    expect(view.sawError).toBe(true);
+    // The interface's sentence, not the stored English line.
+    expect(view.content).toBe(
+      `${ERROR_SENTINEL} This message was already sent in this conversation; it was not sent again.`
+    );
+    expect(logMock.warn).toHaveBeenCalled();
+    expect(logMock.error).not.toHaveBeenCalled();
+    expect(view.engineFailure).toBe(null);
+  });
+
+  it("refusedTurnReuse (the 409 path) replaces the bubble with the refusal and erases the trace", () => {
+    const a = acc();
+    a.refusedTurnReuse();
+    const final = a.finalView();
+    expect(final.sawError).toBe(true);
+    expect(final.content).toContain(ERROR_SENTINEL);
+    expect(final.trace).toBe(null);
+  });
+
   it("an engine code raises the failure the store's dialog acts on", () => {
     const a = acc();
     a.apply({ t: "error", code: "GPU_TOO_OLD", raw: "raw line" });
