@@ -1408,6 +1408,25 @@ def _compaction_paused(messages: list, paused_at: Optional[str]) -> bool:
 
 
 @lru_cache(maxsize=1)
+def _thread_editor_model_class():
+    """The chat model of a graph built only to write a thread's state as the
+    ``model`` node (``AgentRunner.aremove_turn``): never called, so a turn's
+    thread can be edited without resolving or loading any model. Built
+    lazily (LangChain is not imported at boot, #160) and cached."""
+    from langchain_core.language_models.chat_models import BaseChatModel
+
+    class _Thread_Editor_Model(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "erudi-thread-editor"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise RuntimeError("The thread editor never calls a model")
+
+    return _Thread_Editor_Model
+
+
+@lru_cache(maxsize=1)
 def _summarization_middleware_class():
     """The per-turn compaction middleware class, built lazily (LangChain is
     not imported at boot, #160) and cached."""
@@ -3536,6 +3555,68 @@ class AgentRunner:
             if failure is not None:
                 _record_unanswered_failure(thread_id, failure)
             raise
+
+    async def aremove_turn(self, thread_id: str, turn_id: str) -> int:
+        """Remove a turn from the thread: its question -- the ``HumanMessage``
+        whose id is ``turn_id`` (``astream_text``) -- and every message after
+        it; returns how many messages were removed.
+
+        Found by identity on the COMMITTED checkpoint (``_committed_messages``),
+        never by position: a question that never entered the thread (its turn
+        was stopped while it waited for the generation lock or loaded the
+        model) is 0 and no write at all -- removing "from the last question"
+        would remove the exchange before it. Otherwise one ``aupdate_state``
+        as the ``model`` node, a ``RemoveMessage`` per id (``add_messages``
+        removes by id), like the turn's own surgical writes
+        (``_repair_alternation``), on a graph of the compaction state schema
+        built for the write (its model is never called). The other state
+        values are left as they are. A summary never holds the question: the
+        cutoff never passes the current question and never lands on it
+        (``compaction_cutoff``, rules 2 and 3), so the thread still starts
+        with the summary and the answer before the question.
+
+        Not under the generation lock: the caller holds the conversation
+        alone (``ConversationTurns.exclusive``), and a turn of another
+        conversation never reads this thread. The engine's prefix cache, when
+        it is this conversation's, is only marked stale (``forget_prefix``):
+        the next claim resets it, under the lock.
+        """
+        if self.checkpointer is None:
+            return 0
+        from langchain.agents import create_agent
+        from langchain_core.messages import RemoveMessage
+
+        from src.agents.middleware import CompactionState
+
+        run_config = {"configurable": {"thread_id": thread_id}}
+        messages = await self._committed_messages(run_config)
+        start = next(
+            (
+                index
+                for index, message in enumerate(messages)
+                if getattr(message, "type", None) == "human"
+                and getattr(message, "id", None) == turn_id
+            ),
+            None,
+        )
+        if start is None:
+            return 0
+        removed = messages[start:]
+        agent = create_agent(
+            _thread_editor_model_class()(),
+            tools=[],
+            checkpointer=self.checkpointer,
+            state_schema=CompactionState,
+        )
+        await agent.aupdate_state(
+            run_config,
+            {"messages": [RemoveMessage(id=message.id) for message in removed]},
+            as_node="model",
+        )
+        engine = config.LLM_Engine
+        if _engine_overrides(engine, "forget_prefix"):
+            engine.forget_prefix(f"conv:{thread_id}")
+        return len(removed)
 
     async def acontext_usage(
         self,

@@ -88,11 +88,11 @@ says the conversation cannot be read.
 The delete removes the row, its messages, its checkpointer thread and its pasted images (see
 [Delete](#delete)). It waits for the turn in flight: the renderer's abort reaches the backend as a
 disconnect, possibly after the DELETE, and the turn persists its partial answer in its `finally`,
-after the generation lock is released. Each turn, title and manual compaction is registered as
-work on its conversation from its first statement to its last write
+after the generation lock is released. Each turn, title, manual compaction and take-back is
+registered as work on its conversation from its first statement to its last write
 (`backend/src/domains/conversations/turns.py`); the delete marks the conversation as closing, waits
 for that work to end, and only then deletes. While it closes, a new turn is refused (`error` then
-`done`, nothing written), a title is skipped, `/compact` is a 404, and `GET
+`done`, nothing written), a title is skipped, `/compact` and a take-back are a 404, and `GET
 /erudi/conversations/{id}` is a 404 as for a deleted conversation (a page navigated back to during the
 wait does not reload it). Nothing can therefore write a row or a thread after the delete.
 
@@ -616,10 +616,12 @@ and the rows keep the order of the exchanges (a Stop followed at once by a new q
 question, stopped answer, question, answer). The wait never refuses: past 15 s
 (`OPEN_WORK_WAIT_S`) the turn goes on, so a turn whose end never comes costs the next one 15 s,
 never the conversation. The registry knows each piece of work's kind (`turn`, `title`,
-`compact`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier turn(s) still
-open after 15 s; ...`), since its answer may land after the new question; a title or a manual
-compaction still running is one `INFO` line, since neither writes a message row and the
-generation lock orders the model calls.
+`compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
+turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
+or a manual compaction still running is one `INFO` line, since neither writes a message row and
+the generation lock orders the model calls. A [take-back](#take-back-a-turn) under way
+(`exclusive`) is waited for without that bound, by a turn, a title and a `/compact` alike: its
+own wait is bounded, and it writes a few rows and one checkpoint.
 
 A reused `client_turn_id` is checked twice, before anything is written: by the endpoint (the 409
 above), and again by the stream once the earlier work has ended, for a turn of that name whose
@@ -1249,6 +1251,58 @@ curl -X POST http://127.0.0.1:27182/erudi/conversations/42/store_error_message
 
 Used by the frontend when generation fails outside the stream, so the history stays consistent.
 Returns `{"message": ..., "error_message_id": <id>}`.
+
+### Take back a turn
+
+```bash
+curl -X POST http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
+→ {"removed": true, "title_reset": false}
+```
+
+"Take back my message": removes the turn the client named `client_turn_id` on its
+[query](#asking-a-question) — its question and everything after it — from both stores. The client
+aborts the turn's stream first, then sends this; the endpoint never stops a turn itself. The id is
+the same UUID as on the query (any other form is a 422; either case names the same turn), and an
+unknown conversation, or one being deleted, is a 404.
+
+The retract runs in an **exclusive section** of the conversation
+(`ConversationTurns.exclusive`, `backend/src/domains/conversations/turns.py`): it first waits for
+the work the conversation already runs — the stopped turn persisting its answer, a title — bounded
+at 15 s like a new turn's wait (an earlier turn still open past it is one `WARNING`, and the
+retract goes on). New work on the conversation is never refused for it: a query sent meanwhile (the
+taken-back message sent again at once), a title or a `/compact` waits for the section to end, so
+the new question is written after the removal. A delete waits for it like for any work. The
+section takes no generation lock: another conversation answering never delays it.
+
+Then, by the turn's identity, never by position:
+
+- **The checkpointer thread** loses the `HumanMessage` whose id is the turn's name and every
+  message after it (the answer, tool calls and results, reasoning), on the committed checkpoint,
+  in one `aupdate_state` as the `model` node with a `RemoveMessage` per id
+  (`AgentRunner.aremove_turn`). A question that never reached the thread — the turn was stopped
+  while it waited for the generation lock or its model loaded — means no thread write at all: the
+  thread still ends on the previous answer, which stays. A summary never holds the taken-back
+  question (the compaction cutoff never passes the current question, see
+  [Compact a conversation now](#compact-a-conversation-now)), so it is left as it is.
+- **The `messages` table** loses the user row carrying that `client_turn_id` and every row after
+  it: its answer, an interrupted marker, an error row. An automatic compaction that ran during the
+  turn left its marker in the removed answer's trace; it moves to the trace of the answer before
+  the question (where `/compact` saves its separator), since the thread keeps the summary.
+- **The title**: a conversation left with no message takes the default name back (`New
+  Conversation`, translated by the interface), and `title_reset` is true; the next first message
+  titles it again.
+- **Pasted images** referenced by the removed question are deleted, under the rule of
+  [Delete](#delete): a picked file, or an image another message still shows, never.
+- **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale
+  (`forget_prefix`): the next claim resets it under the generation lock. llama.cpp reuses the
+  longest common prefix of its slot by itself and needs nothing.
+
+The thread is written before the table, so a failure between the two leaves the turn's rows, and
+taking it back again finishes the job. `removed` is false when neither store held the turn (the
+abort landed before the question was written, or the turn was already taken back): nothing is
+changed. The backend accepts a finished turn too; the interface offers the action only while the
+turn runs. An ephemeral conversation is taken back the same way. `backend.log` shows one `Turn
+taken back in conversation N: rows_removed=..., thread_messages_removed=..., title_reset=...` line.
 
 ### Delete
 

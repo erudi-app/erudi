@@ -418,14 +418,20 @@ class MessageRepository:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
 
     def get_last_message(
-        self, conversation_id: int, sender: Optional[str] = None
+        self,
+        conversation_id: int,
+        sender: Optional[str] = None,
+        before_id: Optional[int] = None,
     ) -> Optional[Message]:
         """The conversation's newest message (by insertion order), only
-        among ``sender``'s when given, or ``None``."""
+        among ``sender``'s when given and only among the rows written before
+        the row ``before_id`` when given, or ``None``."""
         try:
             query = self.db.query(Message).filter(Message.conversation_id == conversation_id)
             if sender is not None:
                 query = query.filter(Message.sender == sender)
+            if before_id is not None:
+                query = query.filter(Message.id < before_id)
             return query.order_by(Message.id.desc()).first()
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
@@ -455,6 +461,39 @@ class MessageRepository:
             )
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def get_turn_tail(self, conversation_id: int, client_turn_id: str) -> List[Message]:
+        """The user row the client named ``client_turn_id`` and every row of
+        the conversation written after it, in insertion order; ``[]`` when no
+        row carries that name."""
+        try:
+            question = (
+                self.db.query(Message.id)
+                .filter(
+                    Message.conversation_id == conversation_id,
+                    Message.client_turn_id == client_turn_id,
+                )
+                .first()
+            )
+            if question is None:
+                return []
+            return (
+                self.db.query(Message)
+                .filter(Message.conversation_id == conversation_id, Message.id >= question.id)
+                .order_by(Message.id)
+                .all()
+            )
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def delete_messages(self, messages: List[Message]) -> None:
+        """Delete ``messages`` (flushed, no commit)."""
+        try:
+            for message in messages:
+                self.db.delete(message)
+            self.db.flush()
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not delete messages", trace=str(e))
 
     def get_starred_messages(self, conversation_id: int) -> List[str]:
         """

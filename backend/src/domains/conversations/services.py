@@ -456,8 +456,8 @@ class ConversationService:
         (``src.utils.pasted_images``), never a file the user picked from the
         disk, and never one another conversation still references.
 
-        Nothing is deleted while a turn, a title or a compaction still writes
-        to the conversation: the delete closes it first
+        Nothing is deleted while a turn, a title, a compaction or a take-back
+        still writes to the conversation: the delete closes it first
         (``src.domains.conversations.turns``), waiting for that work to end and
         refusing new work, so no write lands after it -- an ephemeral
         conversation left mid-answer included, whose turn persists its partial
@@ -472,11 +472,14 @@ class ConversationService:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
-        contents = [
-            m.content
-            for m in self.message_repo.get_messages_by_conversation(conversation_id)
-            if m.sender == "user"
-        ]
+        return self._pasted_images_in_rows(
+            self.message_repo.get_messages_by_conversation(conversation_id)
+        )
+
+    @staticmethod
+    def _pasted_images_in_rows(rows) -> list[PastedImage]:
+        """The pasted images the user rows among ``rows`` reference."""
+        contents = [m.content for m in rows if m.sender == "user"]
         if not any("[image_path:" in c for c in contents):
             return []
         return pasted_images_in(contents, pasted_images_dir())
@@ -510,6 +513,113 @@ class ConversationService:
             logger.exception(
                 f"Failed to purge checkpointer thread for conversation {conversation_id}"
             )
+
+    # ============ Take back a turn (both stores, title, pasted images) ============
+    async def retract_turn(self, conversation_id: int, client_turn_id: str) -> dict:
+        """Take back the turn the client named ``client_turn_id`` (its
+        question and everything after it); returns ``{"removed",
+        "title_reset"}``.
+
+        The client stops the turn's stream first, then asks for this. It runs
+        in an exclusive section of the conversation
+        (``ConversationTurns.exclusive``): it waits -- bounded -- for the work
+        already open on it, the stopped turn persisting its answer included,
+        and new work on it (a query sent right after, a title, a
+        compaction) waits for it instead of being refused. A conversation
+        being deleted, or unknown, is ``ConversationNotFoundException``.
+
+        Then, by the turn's identity, never by position:
+
+        * the thread loses the question (the ``HumanMessage`` whose id is the
+          turn's name) and every message after it, or is not written at all
+          when the question never reached it (``AgentRunner.aremove_turn``,
+          which also marks a prefix cache this conversation owns as stale);
+        * the table loses the user row carrying the name and every row after
+          it (the answer, an interrupted marker, an error); a compaction marker
+          one of the removed answers carried moves to the trace of the
+          answer before the question, where ``/compact`` saves its separator,
+          because the thread keeps the summary;
+        * a conversation left with no message takes the default name back
+          (``title_reset``);
+        * the pasted images the removed questions referenced are deleted, a
+          picked file never (``_remove_pasted_images``).
+
+        ``removed`` is False when neither store held the turn (the client
+        stopped it before its question was written, or it was already taken
+        back): nothing is changed. The thread is written before the table, so
+        a failure between the two leaves the turn in the table, and taking it
+        back again finishes the job. The writes run to their end whatever
+        cancellation is in flight (``wait_shielded``).
+        """
+        async with conversation_turns.exclusive(conversation_id) as held:
+            if not held:
+                # The user deleted it, or left it (an ephemeral conversation):
+                # an outcome the client asked for, not a defect.
+                logger.info(f"Retract refused: conversation {conversation_id} is being deleted")
+                raise ConversationNotFoundException(conversation_id)
+            task = asyncio.get_running_loop().create_task(
+                self._retract(conversation_id, client_turn_id)
+            )
+            if await wait_shielded(task):
+                raise asyncio.CancelledError()
+            return task.result()
+
+    async def _retract(self, conversation_id: int, client_turn_id: str) -> dict:
+        await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        thread_removed = await self.runner.aremove_turn(str(conversation_id), client_turn_id)
+        rows_removed, images, title_reset = await run_in_threadpool(
+            self._retract_rows, conversation_id, client_turn_id
+        )
+        if images:
+            await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
+        logger.info(
+            f"Turn taken back in conversation {conversation_id}: rows_removed={rows_removed}, "
+            f"thread_messages_removed={thread_removed}, title_reset={title_reset}"
+        )
+        return {"removed": bool(rows_removed or thread_removed), "title_reset": title_reset}
+
+    def _retract_rows(
+        self, conversation_id: int, client_turn_id: str
+    ) -> tuple[int, list[PastedImage], bool]:
+        """Delete the turn's rows (the named user row and every row after it)
+        and commit; returns how many, the pasted images they referenced and
+        whether the conversation took the default name back."""
+        try:
+            tail = self.message_repo.get_turn_tail(conversation_id, client_turn_id)
+            if not tail:
+                return 0, [], False
+            images = self._pasted_images_in_rows(tail)
+            markers = [
+                event
+                for row in tail
+                if row.sender != "user"
+                for event in (row.trace or [])
+                if _is_compaction(event)
+            ]
+            if markers:
+                previous = self.message_repo.get_last_message(
+                    conversation_id, sender="llm", before_id=tail[0].id
+                )
+                if previous is not None:
+                    previous.trace = [*(previous.trace or []), *markers]
+                else:
+                    # Never expected: a compaction summarizes the history
+                    # before a question, so an answer precedes it.
+                    logger.warning(
+                        f"Conversation {conversation_id}: no answer before the taken-back "
+                        f"turn to hold its {len(markers)} compaction marker(s); they go with it"
+                    )
+            self.message_repo.delete_messages(tail)
+            title_reset = not self.message_repo.has_messages(conversation_id)
+            if title_reset:
+                self.conversation_repo.get_conversation_by_id(
+                    conversation_id
+                ).name = DEFAULT_CONVERSATION_NAME
+            self.db.commit()
+            return len(tail), images, title_reset
+        except Exception:
+            self.db.rollback()
+            raise
 
     def store_error_message(self, conversation_id: int) -> int:
         """Persist a fallback error message (called by the frontend on failure)."""
@@ -1016,7 +1126,8 @@ class ConversationService:
 
         Registered as work on the conversation like a turn: a delete waits
         for the title to be saved, and a conversation being deleted gets no
-        title. An ephemeral conversation (#428) never gets one."""
+        title. A take-back under way (``retract_turn``) is waited for first.
+        An ephemeral conversation (#428) never gets one."""
         turn = conversation_turns.begin(conversation_id, kind="title")
         if turn is None:
             logger.info(
@@ -1024,6 +1135,9 @@ class ConversationService:
             )
             return
         try:
+            # A retract under way rewrites the conversation alone; the title
+            # follows it.
+            await conversation_turns.wait_for_sections(conversation_id, exclude=turn)
             async with contextlib.aclosing(self._title_stream(conversation_id, question)) as chunks:
                 async for chunk in chunks:
                     yield chunk
@@ -1307,12 +1421,16 @@ class ConversationService:
         ``CompactionSeparatorException`` (the history stays summarized).
 
         Registered as work on the conversation like a turn: a delete waits
-        for it, and a conversation being deleted is a 404.
+        for it, and a conversation being deleted is a 404. A take-back under
+        way (``retract_turn``) is waited for first.
         """
         turn = conversation_turns.begin(conversation_id, kind="compact")
         if turn is None:
             raise ConversationNotFoundException(conversation_id)
         try:
+            # A retract under way rewrites the thread alone; the compaction
+            # follows it.
+            await conversation_turns.wait_for_sections(conversation_id, exclude=turn)
             return await self._compact(conversation_id)
         finally:
             conversation_turns.end(conversation_id, turn)
