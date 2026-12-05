@@ -197,7 +197,10 @@ export function createTurnAccumulator({ conversationId } = {}) {
     sawError = true;
     reloading = false;
     compacting = false;
-    content = joinFailure(content, `${ERROR_SENTINEL} ${i18n.t("chat:errors.connectionInterrupted")}`);
+    content = joinFailure(
+      content,
+      `${ERROR_SENTINEL} ${i18n.t("chat:errors.connectionInterrupted")}`
+    );
   };
 
   // The backend refused the turn (non-OK HTTP): the bubble is the generic

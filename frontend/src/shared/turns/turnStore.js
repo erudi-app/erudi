@@ -65,8 +65,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
 });
 
 const newTurnId = () =>
-  globalThis.crypto?.randomUUID?.() ??
-  `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  globalThis.crypto?.randomUUID?.() ?? `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const notify = () => {
   listeners.forEach((listener) => listener());
@@ -459,8 +458,7 @@ function finalizeTurn(record, item, aborted) {
   // The turn ended out of sight (another conversation, another page, a
   // hidden window): the sidebar says so until the conversation is viewed. A
   // turn the user aborted is not an unseen answer.
-  const seen =
-    viewing === record.id && !(typeof document !== "undefined" && document.hidden);
+  const seen = viewing === record.id && !(typeof document !== "undefined" && document.hidden);
   record.unseen = seen || aborted ? null : final.sawError ? "error" : "done";
   publish(record.id);
 }

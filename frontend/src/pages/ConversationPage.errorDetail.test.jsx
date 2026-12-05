@@ -219,9 +219,9 @@ describe("a generic failure, live", () => {
     await send();
 
     await waitFor(() =>
-      expect(
-        screen.getByText(/Connection interrupted while generating response/).textContent
-      ).toBe(expected)
+      expect(screen.getByText(/Connection interrupted while generating response/).textContent).toBe(
+        expected
+      )
     );
   });
 

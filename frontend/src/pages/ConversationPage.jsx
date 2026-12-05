@@ -1143,11 +1143,7 @@ export default function ConversationPage() {
             onPickModel={pickModel}
             commands={COMMANDS}
             disabledCommands={
-              compactingHere
-                ? ALL_COMMAND_NAMES
-                : liveHere
-                  ? COMMANDS_DISABLED_WHILE_ANSWERING
-                  : []
+              compactingHere ? ALL_COMMAND_NAMES : liveHere ? COMMANDS_DISABLED_WHILE_ANSWERING : []
             }
             onCommand={runCommand}
             onExport={ephemeral ? undefined : exportThisConversation}

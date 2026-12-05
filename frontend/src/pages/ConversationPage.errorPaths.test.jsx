@@ -38,21 +38,20 @@ vi.mock("../components/Sidebar", () => ({ default: () => null }));
 vi.mock("../components/ChatCollapsibleSection", async () => {
   const { default: React } = await import("react");
   const { default: useTurnStatuses } = await import("../shared/turns/useTurnStatuses");
-  return {
-    default: ({ items, onDelete }) => {
-      const statuses = useTurnStatuses();
-      return (
-        <div>
-          <ul data-testid="history">
-            {items.map((c) => (
-              <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
-            ))}
-          </ul>
-          <button onClick={() => onDelete(7)}>delete-open</button>
-        </div>
-      );
-    },
-  };
+  function HistoryStandIn({ items, onDelete }) {
+    const statuses = useTurnStatuses();
+    return (
+      <div>
+        <ul data-testid="history">
+          {items.map((c) => (
+            <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
+          ))}
+        </ul>
+        <button onClick={() => onDelete(7)}>delete-open</button>
+      </div>
+    );
+  }
+  return { default: HistoryStandIn };
 });
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));

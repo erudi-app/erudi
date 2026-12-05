@@ -199,7 +199,9 @@ describe("a curated failure, live", () => {
 
     // The store paints each event as it lands: wait for the final text.
     await waitFor(() =>
-      expect(screen.getByText(/Media respuesta/).textContent).toBe(`Media respuesta\n\n❌ ${MEMORY_ES}`)
+      expect(screen.getByText(/Media respuesta/).textContent).toBe(
+        `Media respuesta\n\n❌ ${MEMORY_ES}`
+      )
     );
   });
 });

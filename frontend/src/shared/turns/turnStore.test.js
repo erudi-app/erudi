@@ -166,9 +166,7 @@ describe("turnStore.send", () => {
 
     ctrl.push('{"t":"answer","text":"Hello "}\n');
     ctrl.push('{"t":"answer","text":"world"}\n');
-    await vi.waitFor(() =>
-      expect(getSnapshot("7").live.assistant.content).toBe("Hello world")
-    );
+    await vi.waitFor(() => expect(getSnapshot("7").live.assistant.content).toBe("Hello world"));
     expect(getSnapshot("7").status).toBe("streaming");
 
     ctrl.push('{"t":"done"}\n');

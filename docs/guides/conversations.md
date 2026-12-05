@@ -596,9 +596,17 @@ for (;;) {
 }
 ```
 
-The renderer's own implementation lives in `frontend/src/` and goes through
-`frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID` correlation
-described in [Logging & Traceability](../logging.md).
+The renderer's own implementation lives in `frontend/src/shared/turns/` — the turn belongs to the
+app, not to the page that shows it. A session store (`turnStore.js`) owns the fetch, the event
+accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line splitting
+(`readNdjson.js`, shared with the Arena) and the title stream, and serializes turns through a
+renderer-side engine slot (`engineSlot.js`, the image of the backend's generation lock: one FIFO
+across conversations and the Arena, by arrival). The conversation page renders the rows it fetched
+plus the store's tail (the live bubbles, and the just-ended turn until a refetch covers it), so an
+answer keeps being written when the user looks elsewhere, the sidebar shows an "answering" dot on
+its conversation, and coming back reattaches to the accumulated text. The requests go through
+`frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID`
+correlation described in [Logging & Traceability](../logging.md).
 
 ### Persistence of a turn
 
@@ -716,14 +724,17 @@ button keeps the keyboard focus when the pick ends it. The list is drawn beside 
 inside it; it closes when the conversation changes, and a picker locked while open hands the focus
 to the settings icon. The composer also stays blocked until the conversation's
 values are loaded, so no turn goes out without them; when the conversation cannot be read, an error
-line with a Retry button shows above the composer and runs the load again. Model and Context are
-disabled from the moment a message is sent until its answer starts, and a context panel opened
-while the answer streams goes when the turn ends (it describes a request already sent).
+line with a Retry button shows above the composer and runs the load again. Model, Context and
+Compact are unavailable while this conversation's turn is live — from the send to the end of the
+stream, in the header and in the composer alike (typed in full they run nothing and a notice says
+to wait for the answer; the drop-up leaves them out) — and enabled again the moment it ends; a
+turn in another conversation disables nothing here. A context panel drawn earlier goes the moment
+a message is sent (it describes a request now sent).
 
 While a model is loaded, the panel (here and on the new-conversation page) also shows a small red
 **Unload <model>** button naming the model in memory, whichever conversation loaded it; it asks
-`GET /erudi/llms/loaded` when the panel opens, when an answer starts streaming, once a turn has
-completed (after the page reloads the conversation, so a model the turn reloaded is named), when
+`GET /erudi/llms/loaded` when the panel opens, when this conversation's turn starts, once a turn
+has completed in any conversation (the loaded model may have changed), when
 the conversation's model changes and after an unload, and is absent when nothing is loaded. Any of
 these reads clears a refusal message shown earlier. Pressing it unloads the model it names
 (`POST /erudi/llms/loaded/unload` with its `llm_id`) and the button goes; while an answer is being
@@ -803,8 +814,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   row (a reload of the window forgets it; the backend still refuses a second run); when that run
   ends, the page re-reads the conversation. While it runs a status row at the end of the thread
   reads "Summarizing earlier messages to make room…", and the composer, the commands and every
-  header button are disabled; another conversation stays free, and the header's Compact button
-  stays usable while an answer streams, so the backend can answer that the model is busy. What
+  header button are disabled; another conversation stays free. While this conversation's answer is
+  being written, Compact waits for it like Model and Context; when the engine is busy elsewhere,
+  the backend still answers that the model is busy, with its own sentence. What
   follows the answer happens only while the page still shows that conversation:
   - A summary re-reads the conversation, the separator appears below the last answer, and the
     `/context` panels go. The status row waits for that re-read at most a minute, so the
@@ -1505,7 +1517,8 @@ the prompt names it
    drops the notice once `active` is false; a failed poll, or `active: null` (no reading),
    keeps it. The notice carries **Free the graphics card**: it unloads the conversation's model
    (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the header's Unload
-   button), is disabled while an answer is being written, says why on a `409` ("The model is
+   button), is disabled while any turn holds the engine (this conversation's, another's or the
+   Arena's), says why on a `409` ("The model is
    busy; try again in a moment." or "Another model is loaded now.") and keeps the notice then,
    and drops the notice once the model is unloaded (the header's Unload button then reads the
    loaded model again). Said before the answer, the notice leaves the typing indicator up for
