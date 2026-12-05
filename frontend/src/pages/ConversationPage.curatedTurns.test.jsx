@@ -50,6 +50,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 import i18n from "../i18n";
 import { GENERIC_ERROR_LINE } from "../utils/messageContent";
@@ -132,6 +133,7 @@ const turn = (content, trace) => [
 ];
 
 beforeEach(() => {
+  resetTurnStore();
   vi.clearAllMocks();
   Element.prototype.scrollTo = () => {};
   apiClient.get.mockImplementation(async () => []);
@@ -195,8 +197,10 @@ describe("a curated failure, live", () => {
 
     fireEvent.click(screen.getByText("SEND"));
 
-    const bubble = await screen.findByText(/Media respuesta/);
-    expect(bubble.textContent).toBe(`Media respuesta\n\n❌ ${MEMORY_ES}`);
+    // The store paints each event as it lands: wait for the final text.
+    await waitFor(() =>
+      expect(screen.getByText(/Media respuesta/).textContent).toBe(`Media respuesta\n\n❌ ${MEMORY_ES}`)
+    );
   });
 });
 
@@ -236,8 +240,11 @@ describe("an empty-answer line, live", () => {
 
     fireEvent.click(screen.getByText("SEND"));
 
-    const bubble = await screen.findByText(/Le modèle a terminé son tour/);
-    expect(bubble.textContent).toBe(`${STOP_FR}\n\n❌ ${APOLOGY_FR}`);
+    await waitFor(() =>
+      expect(screen.getByText(/Le modèle a terminé son tour/).textContent).toBe(
+        `${STOP_FR}\n\n❌ ${APOLOGY_FR}`
+      )
+    );
   });
 
   it("keeps the line of a stream dropped after it", async () => {
@@ -257,9 +264,10 @@ describe("an empty-answer line, live", () => {
 
     fireEvent.click(screen.getByText("SEND"));
 
-    const bubble = await screen.findByText(/Le modèle a terminé son tour/);
-    expect(bubble.textContent).toBe(
-      `${STOP_FR}\n\n❌ Connexion interrompue pendant la génération de la réponse.`
+    await waitFor(() =>
+      expect(screen.getByText(/Le modèle a terminé son tour/).textContent).toBe(
+        `${STOP_FR}\n\n❌ Connexion interrompue pendant la génération de la réponse.`
+      )
     );
   });
 });

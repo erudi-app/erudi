@@ -71,7 +71,7 @@ export function createTurnAccumulator({ conversationId } = {}) {
       case "turn":
         // The user row is persisted (backend contract): its id is what the
         // refetch coverage matches on.
-        if (evt.user_message_id != null) {
+        if (evt.user_message_id !== null && evt.user_message_id !== undefined) {
           userMessageId = evt.user_message_id;
         }
         break;
@@ -170,10 +170,10 @@ export function createTurnAccumulator({ conversationId } = {}) {
         sawDone = true;
         reloading = false;
         compacting = false;
-        if (evt.user_message_id != null) {
+        if (evt.user_message_id !== null && evt.user_message_id !== undefined) {
           userMessageId = evt.user_message_id;
         }
-        if (evt.assistant_message_id != null) {
+        if (evt.assistant_message_id !== null && evt.assistant_message_id !== undefined) {
           assistantMessageId = evt.assistant_message_id;
         }
         break;

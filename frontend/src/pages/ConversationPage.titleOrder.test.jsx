@@ -29,15 +29,24 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: ({ items }) => (
-    <ul data-testid="history">
-      {items.map((c) => (
-        <li key={c.id}>{c.name}</li>
-      ))}
-    </ul>
-  ),
-}));
+// The history list shows the title as it streams: the real component reads the
+// turn store's title draft, and this stand-in reads it the same way.
+vi.mock("../components/ChatCollapsibleSection", async () => {
+  const { default: React } = await import("react");
+  const { default: useTurnStatuses } = await import("../shared/turns/useTurnStatuses");
+  return {
+    default: ({ items }) => {
+      const statuses = useTurnStatuses();
+      return (
+        <ul data-testid="history">
+          {items.map((c) => (
+            <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
+          ))}
+        </ul>
+      );
+    },
+  };
+});
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -49,9 +58,12 @@ vi.mock("../components/QuestionInput", () => ({
 
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
+import { resetTurnStore } from "../shared/turns/turnStore";
 
 const conversationDetail = {
   id: 7,
+  // Still at the default name: what makes the next send title it.
+  name: "New Conversation",
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -100,6 +112,15 @@ const emptyStream = () => ({
   body: { getReader: () => ({ read: async () => ({ done: true, value: undefined }) }) },
 });
 
+/** A title stream that produces a name. */
+const titledStream = () => {
+  const queue = [
+    { done: false, value: encoder.encode("A fine title") },
+    { done: true, value: undefined },
+  ];
+  return { ok: true, body: { getReader: () => ({ read: async () => queue.shift() }) } };
+};
+
 /** Finite NDJSON stream for the chat answer. */
 const answerStream = () => {
   const queue = [
@@ -118,15 +139,28 @@ const settle = async () => {
   });
 };
 
-/** Routes every call; `title` answers generate_title. */
-const routeFetch = (title) => async (url) => {
-  const u = String(url);
-  if (u.includes("generate_title")) return title(u);
-  if (u.includes("/query")) return answerStream();
-  if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
-  if (u.includes("fetch_messages")) return { ok: true, json: async () => [] };
-  // The history list must contain conversation 7 so the live retitle is visible.
-  return { ok: true, json: async () => [convRow] };
+/** Routes every call; `title` answers generate_title. The message rows exist
+ * once a turn ran, so a later message is not a first message. */
+const routeFetch = (title) => {
+  let queriesSent = 0;
+  const turnRows = [
+    { id: 101, sender: "user", content: "hi" },
+    { id: 102, sender: "llm", content: "ok" },
+  ];
+  return async (url) => {
+    const u = String(url);
+    if (u.includes("generate_title")) return title(u);
+    if (u.includes("/query")) {
+      queriesSent += 1;
+      return answerStream();
+    }
+    if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
+    if (u.includes("fetch_messages")) {
+      return { ok: true, json: async () => (queriesSent > 0 ? turnRows : []) };
+    }
+    // The history list must contain conversation 7 so the live retitle is visible.
+    return { ok: true, json: async () => [convRow] };
+  };
 };
 
 const calls = (needle) =>
@@ -141,6 +175,7 @@ const renderAndSettle = async () => {
 
 beforeEach(() => {
   Element.prototype.scrollTo = () => {};
+  resetTurnStore();
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
   apiClient.get.mockImplementation(async () => []);
@@ -156,9 +191,8 @@ describe("first message: title before chat", () => {
     await renderAndSettle();
 
     fireEvent.click(screen.getByText("SEND"));
-    await settle();
+    await waitFor(() => expect(calls("generate_title")).toBe(1));
 
-    expect(calls("generate_title")).toBe(1);
     expect(calls("/query")).toBe(0);
 
     // The name updates live while the title streams; the chat still waits.
@@ -200,7 +234,7 @@ describe("first message: title before chat", () => {
   });
 
   it("issues no title request for a later message", async () => {
-    tracedFetchMock.mockImplementation(routeFetch(emptyStream));
+    tracedFetchMock.mockImplementation(routeFetch(titledStream));
     await renderAndSettle();
 
     fireEvent.click(screen.getByText("SEND"));
@@ -210,5 +244,20 @@ describe("first message: title before chat", () => {
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(calls("/query")).toBe(2));
     expect(calls("generate_title")).toBe(1);
+  });
+
+  it("titles again at the next send when the title never came out", async () => {
+    // A conversation still at the default name — the first title streamed
+    // nothing, or its first exchange was taken back — is titled again.
+    tracedFetchMock.mockImplementation(routeFetch(emptyStream));
+    await renderAndSettle();
+
+    fireEvent.click(screen.getByText("SEND"));
+    await waitFor(() => expect(calls("/query")).toBe(1));
+    await screen.findByText("ok");
+
+    fireEvent.click(screen.getByText("SEND"));
+    await waitFor(() => expect(calls("/query")).toBe(2));
+    expect(calls("generate_title")).toBe(2);
   });
 });

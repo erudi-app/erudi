@@ -77,9 +77,10 @@ macOS closing the window does not quit the app). `EphemeralConversationGuard`
 (`frontend/src/components/`, mounted once inside the router in `App.jsx`) watches the route, not a
 page unmounting (the conversation page stays mounted from one conversation to the next), and the
 `pagehide` event, and calls `leaveConversation` (`frontend/src/utils/ephemeralConversations.js`).
-It aborts the answer the conversation is streaming, if any (`abortTurns`,
-`frontend/src/utils/conversationTurns.js`, where the conversation page registers every answer it
-streams), then sends `DELETE /erudi/conversations/{id}` without asking; on `pagehide` the request
+It drops the conversation from the renderer's turn store (`dropConversation`,
+`frontend/src/shared/turns/turnStore.js`, which owns every answer streaming and every queued
+message — an ephemeral conversation never answers in the background), then sends
+`DELETE /erudi/conversations/{id}` without asking; on `pagehide` the request
 is sent with `keepalive` so it outlives the page. The abandoned answer is neither an error record nor
 a red bubble. A conversation is deleted once, whatever the route does next, and a regular
 conversation is never touched. A window reloaded on an ephemeral conversation then finds it gone and

@@ -57,6 +57,7 @@ vi.mock("../components/MarkdownRenderer", () => ({
 vi.mock("../components/modals/EngineFailureModal", () => ({ default: () => null }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore, send as sendTurn } from "../shared/turns/turnStore";
 import { resetCompacting } from "../shared/compactingConversations";
 import { GENERIC_ERROR_LINE } from "../utils/messageContent";
 
@@ -202,6 +203,7 @@ const confirmCompact = async () => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   detail = { ...DETAIL };
   messages = HISTORY;
@@ -634,7 +636,10 @@ describe("a /compact already running", () => {
     expect(composer().disabled).toBe(false);
   });
 
-  it("leaves Compact usable while an answer streams, so the backend can say it is busy", async () => {
+  it("disables Compact while this conversation answers; the busy refusal keeps its copy", async () => {
+    // The history /compact rewrites is being written: the command waits for
+    // the answer. The backend can still say it is busy (another
+    // conversation's turn holds the engine), with its own sentence.
     const stream = openStream();
     tracedFetchMock.mockImplementation(async (url, opts) =>
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
@@ -643,16 +648,17 @@ describe("a /compact already running", () => {
       appError(409, "ENGINE_BUSY", "The model is busy; try again in a moment.");
     await renderPage();
     typeAndEnter("A long answer please");
-    await waitFor(() => expect(composer().disabled).toBe(true));
+    await screen.findByText("Long");
     openSettings();
-    const compact = screen.getByRole("button", { name: /^Compact/ });
-    expect(compact.disabled).toBe(false);
-    fireEvent.click(compact);
+    expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(true);
+    stream.end();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(false)
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Compact/ }));
     const dialog = await screen.findByRole("dialog", { name: "Summarize earlier messages?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Summarize" }));
     expect(await screen.findByText("The model is busy; try again in a moment.")).toBeTruthy();
-    stream.end();
-    await waitFor(() => expect(composer().disabled).toBe(false));
   });
 });
 
@@ -886,7 +892,7 @@ describe("an answer that ends after a switch to another conversation", () => {
   it("refreshes the history list and loads the conversation now shown", async () => {
     const { stream, rerender } = await streamingOnA();
     typeAndEnter("A long answer please");
-    await waitFor(() => expect(composer().disabled).toBe(true));
+    await screen.findByText("Long");
 
     switchTo(rerender, "8");
     conversationList = [
@@ -903,12 +909,15 @@ describe("an answer that ends after a switch to another conversation", () => {
     await waitFor(() => expect(composer().disabled).toBe(false));
   });
 
-  it("never sends the user back to the first question's conversation", async () => {
-    locationMock.state = { initialQuestion: "First question" };
+  it("never navigates by itself when the turn ends after a switch", async () => {
+    // The first question reaches the page through the turn store (no router
+    // state, ChatPage.send.test.jsx): the turn's end, wherever the user is,
+    // moves nothing.
     const stream = openStream();
     tracedFetchMock.mockImplementation(async (url, opts) =>
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
     );
+    sendTurn("7", { question: "First question" });
     const { rerender } = render(<ConversationPage />);
     await waitFor(() =>
       expect(tracedFetchMock.mock.calls.some(([u]) => String(u).includes("/query"))).toBe(true)
@@ -918,46 +927,45 @@ describe("an answer that ends after a switch to another conversation", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(navigateMock).not.toHaveBeenCalled();
   });
-
-  it("consumes the first question from its own entry when the page stayed", async () => {
-    locationMock.state = { initialQuestion: "First question" };
-    render(<ConversationPage />);
-    await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith("/conversation/7", { replace: true, state: {} })
-    );
-  });
 });
 
 describe("/context while an answer streams", () => {
-  it("waits, like Model, until the answer starts", async () => {
+  it("waits, like Model, until the answer ends — in the header and the composer", async () => {
     const stream = openStream({ started: false });
     tracedFetchMock.mockImplementation(async (url, opts) =>
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
     );
     await renderPage();
     typeAndEnter("A long answer please");
-    await waitFor(() => expect(composer().disabled).toBe(true));
     openSettings();
-    expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(true)
+    );
+    // Typed in full in the composer, it runs nothing and says to wait.
+    typeAndEnter("/context");
+    expect(contextReads()).toHaveLength(0);
+    expect(await screen.findByText("Wait for the answer to end to use /context.")).toBeTruthy();
     stream.end();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(false)
     );
   });
 
-  it("drops a snapshot taken mid-answer once the turn ends", async () => {
+  it("drops a panel drawn earlier the moment a message is sent", async () => {
+    // A snapshot describes the NEXT request: once one is sent, the panel is
+    // stale and goes at the send (a turn cannot snapshot mid-answer any more:
+    // /context waits for the answer).
     const stream = openStream();
     tracedFetchMock.mockImplementation(async (url, opts) =>
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
     );
     await renderPage();
-    typeAndEnter("A long answer please");
-    await screen.findByText("Long");
     openSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Context/ }));
     await screen.findByRole("region", { name: "Context usage" });
-    stream.end();
+    typeAndEnter("A long answer please");
     await waitFor(() => expect(contextPanel()).toBeNull());
+    stream.end();
   });
 });
 

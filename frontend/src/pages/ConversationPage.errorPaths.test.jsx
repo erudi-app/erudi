@@ -33,18 +33,27 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: ({ items, onDelete }) => (
-    <div>
-      <ul data-testid="history">
-        {items.map((c) => (
-          <li key={c.id}>{c.name}</li>
-        ))}
-      </ul>
-      <button onClick={() => onDelete(7)}>delete-open</button>
-    </div>
-  ),
-}));
+// The history list shows the title as it streams: the real component reads
+// the turn store's title draft, and this stand-in reads it the same way.
+vi.mock("../components/ChatCollapsibleSection", async () => {
+  const { default: React } = await import("react");
+  const { default: useTurnStatuses } = await import("../shared/turns/useTurnStatuses");
+  return {
+    default: ({ items, onDelete }) => {
+      const statuses = useTurnStatuses();
+      return (
+        <div>
+          <ul data-testid="history">
+            {items.map((c) => (
+              <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
+            ))}
+          </ul>
+          <button onClick={() => onDelete(7)}>delete-open</button>
+        </div>
+      );
+    },
+  };
+});
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -55,10 +64,13 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
   id: 7,
+  // Still at the default name: what makes the next send title it.
+  name: "New Conversation",
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -108,6 +120,7 @@ const settle = async () => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   navigateMock.mockReset();
   tracedFetchMock.mockReset();

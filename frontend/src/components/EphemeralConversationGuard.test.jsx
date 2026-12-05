@@ -12,7 +12,49 @@ vi.mock("../services/api/client", () => ({ tracedFetch: tracedFetchMock }));
 
 import EphemeralConversationGuard from "./EphemeralConversationGuard";
 import { markEphemeral, resetEphemeralConversations } from "../utils/ephemeralConversations";
-import { trackTurn } from "../utils/conversationTurns";
+import { configureTurnStore, getSnapshot, send } from "../shared/turns/turnStore";
+
+// Starts a turn for `id` through the turn store, on its own injected fetch so
+// the DELETE assertions below see only the guard's requests. Returns the
+// /query signal once the stream is open.
+async function startStreamingTurn(id) {
+  let signal = null;
+  configureTurnStore({
+    fetcher: async (url, options = {}) => {
+      const u = String(url);
+      if (u.includes("/query")) {
+        signal = options.signal;
+        return {
+          ok: true,
+          body: {
+            getReader: () => ({
+              read: () =>
+                new Promise((_, reject) =>
+                  options.signal.addEventListener("abort", () =>
+                    reject(Object.assign(new Error("Aborted"), { name: "AbortError" }))
+                  )
+                ),
+            }),
+          },
+        };
+      }
+      if (u.includes("fetch_messages")) {
+        return { ok: true, json: async () => [{ id: 1, sender: "user", content: "earlier" }] };
+      }
+      return { ok: true, json: async () => ({ id, name: "Named chat" }) };
+    },
+  });
+  send(String(id), { question: "hi" });
+  await act(async () => {
+    while (getSnapshot(String(id)).live === null) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    while (signal === null) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  });
+  return () => signal;
+}
 
 let navigate;
 const keepNavigate = (fn) => {
@@ -102,32 +144,30 @@ describe("EphemeralConversationGuard", () => {
 
   it("aborts the answer streaming in the conversation before the delete", async () => {
     markEphemeral(5);
-    const controller = new AbortController();
-    trackTurn(5, controller);
+    const streamSignal = await startStreamingTurn(5);
     let abortedAtDelete = null;
     tracedFetchMock.mockImplementation(async () => {
-      abortedAtDelete = controller.signal.aborted;
+      abortedAtDelete = streamSignal().aborted;
       return { ok: true, status: 200 };
     });
     renderAt("/erudi/conversations/5");
 
     await act(async () => navigate("/erudi/conversations/6"));
 
-    expect(controller.signal.aborted).toBe(true);
+    expect(streamSignal().aborted).toBe(true);
     expect(abortedAtDelete).toBe(true);
   });
 
   it("deletes the open ephemeral conversation, kept alive, when the window closes or reloads", async () => {
     markEphemeral(5);
-    const controller = new AbortController();
-    trackTurn(5, controller);
+    const streamSignal = await startStreamingTurn(5);
     renderAt("/erudi/conversations/5");
 
     await act(async () => {
       window.dispatchEvent(new Event("pagehide"));
     });
 
-    expect(controller.signal.aborted).toBe(true);
+    expect(streamSignal().aborted).toBe(true);
     expect(deletes()).toHaveLength(1);
     const [url, options] = deletes()[0];
     expect(String(url)).toMatch(/\/conversations\/5$/);

@@ -9,16 +9,22 @@ import { MemoryRouter } from "react-router-dom";
 // the backend; the creation sends only the values the user set, and the first
 // turn reads the conversation as created (nothing rides in the router state).
 
-const { tracedFetchMock, navigateMock, getMock, putMock } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, getMock, putMock, sendMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   getMock: vi.fn(),
   putMock: vi.fn(),
+  sendMock: vi.fn(),
 }));
 
 vi.mock("../services/api/client", () => ({
   default: { get: getMock, put: putMock, patch: vi.fn() },
   tracedFetch: tracedFetchMock,
+}));
+
+// The store is the turn's owner; this suite pins the creation payloads.
+vi.mock("../shared/turns/turnStore", () => ({
+  send: sendMock,
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -124,14 +130,14 @@ describe("the new-conversation page", () => {
     typeAndEnter("What is the sun?");
     await waitFor(() => expect(navigateMock).toHaveBeenCalledTimes(1));
     expect(createBody()).toEqual({ llm_id: 7 });
-    const [path, { state }] = navigateMock.mock.calls[0];
-    expect(path).toContain("123");
-    expect(state).toEqual({
-      initialQuestion: "What is the sun?",
-      initialImages: [],
-      initialImagePaths: [],
-      initialAttachments: [],
+    // The first turn goes to the turn store; the router carries no question.
+    expect(sendMock).toHaveBeenCalledWith("123", {
+      question: "What is the sun?",
+      images: [],
+      imagePaths: [],
+      attachments: [],
     });
+    expect(navigateMock.mock.calls[0][0]).toContain("123");
   });
 
   it("creates the conversation with the values set through /effort and /config", async () => {

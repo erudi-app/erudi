@@ -25,7 +25,7 @@ vi.mock("react-router-dom", () => ({
 }));
 
 import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
-import { resetConversationTurns, trackTurn } from "../utils/conversationTurns";
+import { resetTurnStore, send } from "../shared/turns/turnStore";
 
 const items = [{ id: "7", name: "My chat" }];
 
@@ -33,7 +33,7 @@ const deleteCalls = () =>
   tracedFetchMock.mock.calls.filter(([, opts]) => opts?.method === "DELETE");
 
 beforeEach(() => {
-  resetConversationTurns();
+  resetTurnStore();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(async () => ({ ok: true }));
 });
@@ -58,18 +58,46 @@ describe("ChatCollapsibleSection delete (#228)", () => {
   });
 
   it("aborts the answer the conversation is streaming, so the delete is not held by it", async () => {
-    // The backend answers the DELETE only once the conversation's turn has
-    // ended: here, once the answer's fetch is aborted.
-    const streaming = new AbortController();
-    trackTurn(7, streaming);
-    tracedFetchMock.mockImplementation(
-      (_url, opts) =>
-        new Promise((resolve) => {
-          if (opts?.method !== "DELETE") return resolve({ ok: true });
-          if (streaming.signal.aborted) return resolve({ ok: true });
-          streaming.signal.addEventListener("abort", () => resolve({ ok: true }));
-        })
-    );
+    // The turn store streams an answer for conversation 7; the backend
+    // answers the DELETE only once the conversation's turn has ended: here,
+    // once the answer's fetch is aborted.
+    let streamingSignal = null;
+    tracedFetchMock.mockImplementation((url, opts) => {
+      const u = String(url);
+      if (opts?.method === "DELETE") {
+        return new Promise((resolve) => {
+          if (streamingSignal?.aborted) return resolve({ ok: true });
+          streamingSignal?.addEventListener("abort", () => resolve({ ok: true }));
+        });
+      }
+      if (u.includes("/query")) {
+        streamingSignal = opts.signal;
+        // A stream that ends only when the turn is aborted.
+        return {
+          ok: true,
+          body: {
+            getReader: () => ({
+              read: () =>
+                new Promise((_, reject) =>
+                  opts.signal.addEventListener("abort", () =>
+                    reject(Object.assign(new Error("Aborted"), { name: "AbortError" }))
+                  )
+                ),
+            }),
+          },
+        };
+      }
+      if (u.includes("fetch_messages")) {
+        return { ok: true, json: async () => [{ id: 1, sender: "user", content: "earlier" }] };
+      }
+      if (u.endsWith("/conversations/7")) {
+        return { ok: true, json: async () => ({ id: 7, name: "My chat" }) };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    send("7", { question: "hi" });
+    await waitFor(() => expect(streamingSignal).not.toBe(null));
+
     const onDelete = vi.fn();
     render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
 
@@ -77,7 +105,7 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith("7"));
-    expect(streaming.signal.aborted).toBe(true);
+    expect(streamingSignal.aborted).toBe(true);
   });
 
   it("sends no second DELETE while the first one is on its way", async () => {

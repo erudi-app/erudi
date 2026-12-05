@@ -54,10 +54,12 @@ import {
   leaveConversation,
   resetEphemeralConversations,
 } from "../utils/ephemeralConversations";
-import { abortTurns } from "../utils/conversationTurns";
+import { dropConversation } from "../shared/turns/turnStore";
 
 const detail = (ephemeral) => ({
   id: 7,
+  // Still at the default name: only `ephemeral` may skip the title.
+  name: "New Conversation",
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -169,7 +171,9 @@ describe("ConversationPage, ephemeral conversation", () => {
     expect(querySignal.aborted).toBe(true);
     expect(calls("store_error_message")).toBe(0);
     await act(async () => {});
-    const answers = screen.getAllByTestId("answer").map((a) => a.textContent);
+    // The conversation is dropped from the turn store (the route has already
+    // left it in the real app): no bubble remains, and none was ever red.
+    const answers = screen.queryAllByTestId("answer").map((a) => a.textContent);
     expect(answers.join(" ")).not.toContain("ERROR");
     expect(logMock.error).not.toHaveBeenCalled();
   });
@@ -186,7 +190,7 @@ describe("ConversationPage, ephemeral conversation", () => {
 
     // What the history row does before its DELETE.
     await act(async () => {
-      abortTurns("7");
+      dropConversation("7");
     });
 
     expect(querySignal.aborted).toBe(true);

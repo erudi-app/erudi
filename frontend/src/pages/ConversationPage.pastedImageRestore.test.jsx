@@ -34,6 +34,7 @@ vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({ default: () => null }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const PASTED_PATH = "C:\\Users\\me\\AppData\\Local\\erudi\\pasted-images\\paste-1.png";
@@ -54,6 +55,7 @@ const conversationDetail = {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   window.fsAPI = {
     readImageAsDataURL: vi.fn(async () => ({ ok: true, dataUrl: RESTORED_DATA_URL })),

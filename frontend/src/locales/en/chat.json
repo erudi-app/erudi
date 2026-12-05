@@ -15,7 +15,10 @@
     "searchLabel": "Search conversations",
     "clearSearch": "Clear search",
     "noResults": "No conversation matches.",
-    "searchFailed": "The search failed. Try again."
+    "searchFailed": "The search failed. Try again.",
+    "badge": {
+      "answering": "Answering"
+    }
   },
   "export": {
     "action": "Export as Markdown",
@@ -88,7 +91,8 @@
       "description": "Show how much of the model's context this conversation uses"
     },
     "needsConversation": "{{command}} works once the conversation exists: send a first message.",
-    "pickModelFirst": "This conversation has no model: pick one with Model first."
+    "pickModelFirst": "This conversation has no model: pick one with Model first.",
+    "waitForAnswer": "Wait for the answer to end to use /{{command}}."
   },
   "config": {
     "title": "Conversation settings",

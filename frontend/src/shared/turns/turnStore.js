@@ -8,7 +8,6 @@
 // a queued one dispatches, with no subscriber at all.
 import { tracedFetch } from "../../services/api/client";
 import { API_BASE_URL } from "../../config/api.js";
-import i18n from "../../i18n";
 import { createLogger } from "../../utils/logger";
 import { baseName } from "../../utils/messageContent";
 import { createTurnAccumulator } from "./ndjsonTurn";
@@ -32,9 +31,13 @@ export const ANSWER_FLUSH_MS = 33;
 const DEFAULT_CONVERSATION_NAME = "New Conversation";
 
 // Test seam: the stream tests inject their fetch. Product code never calls it.
-let fetcher = tracedFetch;
+let injectedFetcher = null;
+// The fetch used for every request: the injected one in tests, tracedFetch
+// otherwise — read at call time, so a test that partially mocks the API
+// client without streaming never touches it.
+const request = (...args) => (injectedFetcher ?? tracedFetch)(...args);
 export function configureTurnStore({ fetcher: injected } = {}) {
-  fetcher = injected ?? tracedFetch;
+  injectedFetcher = injected ?? null;
 }
 
 // id -> mutable record (internal). Snapshots are immutable per id: a flush
@@ -239,8 +242,8 @@ async function probeConversation(record, signal) {
   }
   try {
     const [convRes, msgRes] = await Promise.all([
-      fetcher(`${API_BASE_URL}/conversations/${record.id}`, { signal }),
-      fetcher(`${API_BASE_URL}/conversations/${record.id}/fetch_messages`, { signal }),
+      request(`${API_BASE_URL}/conversations/${record.id}`, { signal }),
+      request(`${API_BASE_URL}/conversations/${record.id}/fetch_messages`, { signal }),
     ]);
     const conversation = convRes.ok ? await convRes.json() : null;
     const rows = msgRes.ok ? await msgRes.json() : null;
@@ -270,7 +273,7 @@ async function probeConversation(record, signal) {
 // preparation. The sidebar reads the title as it streams (`titleDraft`).
 async function streamTitle(record, question, signal) {
   try {
-    const res = await fetcher(`${API_BASE_URL}/conversations/${record.id}/generate_title`, {
+    const res = await request(`${API_BASE_URL}/conversations/${record.id}/generate_title`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question }),
@@ -332,7 +335,7 @@ async function runTurn(record, item) {
 
     live.phase = "query";
     publish(id);
-    const res = await fetcher(`${API_BASE_URL}/conversations/${id}/query`, {
+    const res = await request(`${API_BASE_URL}/conversations/${id}/query`, {
       method: "POST",
       signal: controller.signal,
       headers: { "Content-Type": "application/json" },
@@ -394,7 +397,7 @@ async function runTurn(record, item) {
     } else {
       log.error("Server error during response generation", { status: res.status });
       try {
-        await fetcher(`${API_BASE_URL}/conversations/${id}/store_error_message`, {
+        await request(`${API_BASE_URL}/conversations/${id}/store_error_message`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
         });
@@ -546,7 +549,7 @@ export function dropConversation(id) {
  * mounted): what decides a turn ends seen, and what clears the unseen state.
  */
 export function setViewing(id) {
-  viewing = id == null ? null : String(id);
+  viewing = id === null || id === undefined ? null : String(id);
   const record = viewing ? records.get(viewing) : null;
   if (record && record.unseen) {
     record.unseen = null;
@@ -643,7 +646,7 @@ export function resetTurnStore() {
   statusesCache = new Map();
   viewing = null;
   engineVersionCounter = 0;
-  fetcher = tracedFetch;
+  injectedFetcher = null;
   resetEngineSlot();
   notify();
 }

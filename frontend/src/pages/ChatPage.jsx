@@ -24,6 +24,7 @@ import useConversationSettings, { DRAFT } from "../shared/hooks/useConversationS
 import CommandNotice from "../components/CommandNotice";
 import ToggleSwitch from "../components/ToggleSwitch";
 import { markEphemeral } from "../utils/ephemeralConversations";
+import { send } from "../shared/turns/turnStore";
 import { requestErrorText } from "../utils/apiErrors";
 
 const log = createLogger("ChatPage");
@@ -225,16 +226,16 @@ export default function ChatPage() {
         // Leaving it deletes it (EphemeralConversationGuard).
         if (conversation.ephemeral) markEphemeral(conversation.id);
 
-        // 2. Hand the question over: the conversation page reads the created
-        // conversation and sends the first turn on its values.
-        navigate(conversationPath(conversation.id), {
-          state: {
-            initialQuestion: question,
-            initialImages: images,
-            initialImagePaths: imagePaths,
-            initialAttachments: attachmentPaths,
-          },
+        // 2. Hand the first turn to the session store — it runs on the values
+        // the conversation was created with, titles it first, and keeps
+        // running wherever the user goes — then show the conversation.
+        send(String(conversation.id), {
+          question,
+          images,
+          imagePaths,
+          attachments: attachmentPaths,
         });
+        navigate(conversationPath(conversation.id));
       } catch (err) {
         log.error("Failed to start conversation:", err);
         setErrorMessage(t("chat:errors.startConversation", { error: requestErrorText(err) }));

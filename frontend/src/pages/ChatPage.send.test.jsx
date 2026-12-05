@@ -6,18 +6,24 @@ import { MemoryRouter } from "react-router-dom";
 
 // Main send flow of ChatPage: asking a question creates a conversation from
 // the draft (the picked model and the values the user set; POST payload
-// pinned) and hands the question over to ConversationPage through router
-// state. Failures surface in the error modal instead of navigating. Also
+// pinned) and hands the first turn to the turn store — the router carries no
+// question. Failures surface in the error modal instead of navigating. Also
 // covers the history sidebar wiring (sorting, rename/delete/refresh).
 
-const { tracedFetchMock, navigateMock } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, sendMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
+  sendMock: vi.fn(),
 }));
 
 vi.mock("../services/api/client", () => ({
   default: { get: vi.fn() },
   tracedFetch: tracedFetchMock,
+}));
+
+// The store is the turn's owner; this suite pins only what the page hands it.
+vi.mock("../shared/turns/turnStore", () => ({
+  send: sendMock,
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -111,6 +117,7 @@ const renderPage = () =>
 
 beforeEach(() => {
   navigateMock.mockReset();
+  sendMock.mockReset();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockResolvedValue({ ok: true, json: async () => ({ id: 123 }) });
   apiClient.get.mockReset();
@@ -121,7 +128,7 @@ afterEach(() => {
 });
 
 describe("ChatPage send flow", () => {
-  it("creates a conversation from the model alone and navigates with the ask in state", async () => {
+  it("creates a conversation from the model alone, sends through the store, then navigates", async () => {
     renderPage();
     await waitFor(() =>
       expect(apiClient.get).toHaveBeenCalledWith("/llms/7/conversation_defaults")
@@ -138,17 +145,17 @@ describe("ChatPage send flow", () => {
     // did not set is resolved by the backend for that model (#609).
     expect(JSON.parse(options.body)).toEqual({ llm_id: 7 });
 
-    const [path, { state }] = navigateMock.mock.calls[0];
-    expect(path).toBe("/erudi/conversations/123");
-    // The settings do not ride along: the conversation page reads the
-    // created conversation and sends the first turn on its values.
-    expect(state).toEqual({
-      initialQuestion: "What is the sun?",
-      initialImages: ["data:img"],
-      initialImagePaths: ["/tmp/img.png"],
-      // Documents attached to the very first question ride the same state (#492).
-      initialAttachments: [],
+    // The first turn goes to the turn store — it runs on the values the
+    // conversation was created with, and keeps running wherever the user
+    // goes. The router carries no question.
+    expect(sendMock).toHaveBeenCalledWith("123", {
+      question: "What is the sun?",
+      images: ["data:img"],
+      imagePaths: ["/tmp/img.png"],
+      // Documents attached to the very first question go the same way (#492).
+      attachments: [],
     });
+    expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/123");
   });
 
   it("sends the picked model and the values set through the header's commands", async () => {

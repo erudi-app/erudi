@@ -15,7 +15,10 @@
     "searchLabel": "Buscar conversaciones",
     "clearSearch": "Borrar la búsqueda",
     "noResults": "Ninguna conversación coincide.",
-    "searchFailed": "La búsqueda ha fallado. Inténtalo de nuevo."
+    "searchFailed": "La búsqueda ha fallado. Inténtalo de nuevo.",
+    "badge": {
+      "answering": "Respondiendo"
+    }
   },
   "export": {
     "action": "Exportar como Markdown",
@@ -88,7 +91,8 @@
       "description": "Ver cuánto del contexto del modelo ocupa esta conversación"
     },
     "needsConversation": "{{command}} funciona cuando la conversación ya existe: envía un primer mensaje.",
-    "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero con Modelo."
+    "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero con Modelo.",
+    "waitForAnswer": "Espera a que termine la respuesta para usar /{{command}}."
   },
   "config": {
     "title": "Ajustes de la conversación",
