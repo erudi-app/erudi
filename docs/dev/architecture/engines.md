@@ -928,13 +928,14 @@ dialogue model).
 
 The `mlx_vlm.server` child keeps an Automatic Prefix Cache pool, sized from the window at
 spawn. It holds **one conversation at a time**; the ownership lives on the engine handle
-(`prefix_owner`) and is driven by four `BaseEngine` hooks that are no-ops everywhere but
+(`prefix_owner`) and is driven by five `BaseEngine` hooks that are no-ops everywhere but
 `MLX_Engine` (the llama.cpp engines write nothing):
 
 | Hook | Called by | MLX behaviour |
 |---|---|---|
 | `claim_prefix(owner)` | the runner, every conversation (`conv:<id>`) or Arena (`arena`) turn, after the model is resolved | Same owner: nothing. A freshly spawned child (`<fresh>`, empty pool): records the owner without a reset. Anything else: reset, then record the owner. |
 | `on_history_rewritten()` | the compaction middleware, when it rewrote the history | Reset; the owner is kept. |
+| `forget_prefix(owner)` | the runner, when a take-back removed a turn from the thread (`AgentRunner.aremove_turn`), outside the generation lock | When `owner` holds the cache: the owner becomes `<dirty>`, so the next claim resets it under the lock (a reset now could overlap another holder's request). No request to the child. |
 | `note_stream_abandoned(handle)` | the `abandon_hook` the model factory binds to the handle at build time, called by the chat client when a stream did not end normally and by the runner when a turn, a title or a `/compact` ended abnormally | Sets `abandoned` on the handle the stream was built against, with the time of this abandon. |
 | `note_stream_completed(handle, started_at)` | the chat client (`complete_hook`, bound at build time), when a stream ended normally — a call whose preflight rejection was retried and completed included | Clears `abandoned` when it was set before `started_at`, the time taken before the stream's request was sent. |
 
