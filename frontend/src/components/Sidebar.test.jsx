@@ -17,6 +17,13 @@ vi.mock("../shared/hooks/useBugCounter", () => ({
   default: () => mockBugCounter,
 }));
 
+// The Arena entry's badge reads the Arena store's status; what sets it is
+// tested in shared/turns/arenaStore.test.js.
+const mockArenaStatus = { value: "idle" };
+vi.mock("../shared/turns/useArena", () => ({
+  useArenaStatus: () => mockArenaStatus.value,
+}));
+
 import Sidebar from "./Sidebar";
 
 function renderAt(path, props = {}) {
@@ -32,6 +39,7 @@ afterEach(() => {
   mockDownloadModal.isDownloading = false;
   mockBugCounter.count = 0;
   mockBugCounter.label = "";
+  mockArenaStatus.value = "idle";
   vi.restoreAllMocks();
 });
 
@@ -57,9 +65,32 @@ describe("Sidebar", () => {
     expect(screen.getByLabelText("Chat").className).toContain("border-green-500");
   });
 
-  it("disables pointer events when disabled", () => {
-    const { container } = renderAt("/erudi/models", { disabled: true });
-    expect(container.firstChild.className).toContain("pointer-events-none");
+  it("is never greyed out, even while a comparison runs", () => {
+    mockArenaStatus.value = "streaming";
+    const { container } = renderAt("/erudi/models");
+    expect(container.firstChild.className).not.toContain("pointer-events-none");
+    expect(screen.getByLabelText("Arena").querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("marks the Arena entry when a comparison ended out of sight", () => {
+    mockArenaStatus.value = "done-unseen";
+    renderAt("/erudi/models");
+    const badge = screen.getByLabelText("Arena").querySelector('[role="status"]');
+    expect(badge.getAttribute("aria-label")).toBe("Answer ready");
+  });
+
+  it("marks the Arena entry as failed when a comparison failed out of sight", () => {
+    mockArenaStatus.value = "error-unseen";
+    renderAt("/erudi/models");
+    const badge = screen.getByLabelText("Arena").querySelector('[role="status"]');
+    expect(badge.getAttribute("aria-label")).toBe("Answer failed");
+    expect(badge.className).toContain("bg-red-400");
+  });
+
+  it("shows no Arena badge when nothing is unseen", () => {
+    mockArenaStatus.value = "idle";
+    renderAt("/erudi/models");
+    expect(screen.getByLabelText("Arena").querySelector('[role="status"]')).toBeNull();
   });
 
   it("replaces the chat link with a toggle button when showCollapsible is set", () => {
