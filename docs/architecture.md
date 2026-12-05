@@ -51,6 +51,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,
+  `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` (take the last turn back from
+  both stores, in an exclusive section of the conversation),
   `POST /erudi/conversations/star_message` and `/unstar_message`
 - **Entities**: `Conversation`, `Message`
 - **Conversation state**: held by the LangGraph checkpointer, not rebuilt from the
@@ -241,7 +243,8 @@ Conversations and Arena share one streaming primitive, `AgentRunner`
 
 Each conversation or Arena turn claims the engine's prefix cache for itself
 (`claim_prefix`); on Apple Silicon the cache holds one conversation at a time and is
-reset on a conversation change and after a compaction (see
+reset on a conversation change, after a compaction and at the next claim after a turn is taken
+back (see
 [Engines](dev/architecture/engines.md#prefix-cache-mlx)). The generators between the
 service and LangGraph are consumed under `contextlib.aclosing`, and the runner iterates
 LangGraph itself from a child task (`agents/isolated_stream.py`). Starlette delivers a
@@ -251,7 +254,9 @@ single native cancellation instead, and the runner waits for it, shielded. Wheth
 consumer closes the stream or a disconnect cancels it, the in-flight model call is closed
 before the generation guard is released. Starlette never closes a body iterator itself:
 a disconnect noticed while a chunk is being sent leaves the service generator suspended,
-still holding the guard, until its finalization closes it the same way. Titles have no
+still holding the guard, until its finalization closes it the same way. The service writes
+a turn's question and its answer in a task of their own, waited for shielded, so a
+client that leaves never makes the re-delivered cancellation skip one. Titles have no
 LangGraph: a title cut short flags the inference child, so the next prefix-cache reset
 sends a barrier first.
 
@@ -718,8 +723,10 @@ Linux it never acts (see [the CUDA brake](dev/architecture/engines.md#the-memory
 ### Streaming
 
 Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event per
-line, typed `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`,
-or `done`. Arena queries stream NDJSON as well, limited to `answer` and `error` events.
+line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`,
+or `done`. `turn` opens the turn once its question is persisted (its row id and the
+request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
+(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer` and `error` events.
 Title generation keeps a plain-text stream.
 
 The renderer keeps the cost of a streamed answer flat in the length of the conversation:
@@ -734,17 +741,18 @@ is memoized on its text, so only the message being written is parsed again.
 ```text
 POST /erudi/conversations/{id}/query  {"question": "..."}
   ↓
-endpoints.query_and_respond → StreamingResponse(application/x-ndjson)
+endpoints.query_and_respond (a reused client_turn_id: 409) → StreamingResponse(application/x-ndjson)
   ↓
 ConversationService.query_and_respond_stream
-  ↓
+  ↓  waits for the conversation's earlier work (ConversationTurns.wait_for_open, 15 s bound)
+  ↓  user message persisted (client_turn_id kept) → {"t": "turn"}
 AgentRunner: create_agent(thread_id, checkpointer, summarization)
   ↓  history restored from the checkpointer; KB retrieval agentic or systematic
 engine child server /v1/chat/completions (SSE)
   ↓
 structured events → one JSON line each → renderer
   ↓
-user + assistant messages persisted after the stream completes
+assistant message persisted before `done` (or, when the client left, in the turn's finally)
 ```
 
 ### Model download

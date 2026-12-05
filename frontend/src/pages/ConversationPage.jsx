@@ -55,6 +55,7 @@ import {
 import { formatBytes } from "../utils/formatBytes";
 import { withCuratedTurn } from "../utils/curatedTurns";
 import { withNotices } from "../utils/answerNotices";
+import { splitInterruptedAnswer } from "../utils/interruptedAnswer";
 import { apiErrorCodeMessage, failureForLog, requestErrorText } from "../utils/apiErrors";
 import {
   automaticCompactions,
@@ -193,6 +194,23 @@ function compactOutcome(ok, body) {
     after: AFTER_COMPACT.REREAD,
   };
 }
+// A query whose `client_turn_id` already names a turn of its conversation is
+// refused before anything is written (`TURN_ID_REUSED` in
+// backend/src/domains/conversations/services.py): a 409 whose detail says
+// this reason, or this `refused` reason on the stream's `error` event.
+const TURN_ID_REUSED = "turn_id_reused";
+const isReusedTurnRefusal = async (response) => {
+  if (response.status !== 409 || typeof response.json !== "function") {
+    return false;
+  }
+  try {
+    const body = await response.json();
+    return body?.error?.detail?.reason === TURN_ID_REUSED;
+  } catch {
+    // An unreadable body is not this refusal: the generic failure path says it.
+    return false;
+  }
+};
 const alignmentClassFor = (isUser) => (isUser ? "items-end" : "items-start");
 const bubbleClassFor = (isUser, isError) => {
   if (isUser) {
@@ -799,6 +817,17 @@ export default function ConversationPage() {
                 sawError = true;
                 reloading = false;
                 compacting = false;
+                // Refused before anything was written: the turn's id already
+                // names a turn of this conversation. The app's own answer, not
+                // a defect (WARNING), said in the interface language.
+                if (evt.refused === TURN_ID_REUSED) {
+                  log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+                  answerText = joinFailure(
+                    answerText,
+                    `${ERROR_SENTINEL} ${t("chat:errors.turnIdReused")}`
+                  );
+                  break;
+                }
                 // The backend has the traceback; this side records that the
                 // turn failed, on which conversation, and the engine's reason.
                 // A curated turn (a prompt that does not fit, a timeout, the
@@ -876,6 +905,12 @@ export default function ConversationPage() {
                 parseWarned = true;
                 log.warn(`Skipping an unparseable stream line (${line.length} chars)`, parseError);
               }
+              return;
+            }
+            // `turn` says the question is persisted (its row id, the turn's
+            // client id): not the model speaking, so the typing indicator and
+            // the first-reply hint stay up, and nothing on the page changes.
+            if (evt?.t === "turn") {
               return;
             }
             // The first answer text of the turn ends the live trace strip (it
@@ -969,6 +1004,25 @@ export default function ConversationPage() {
               )
             );
           }
+        } else if (await isReusedTurnRefusal(responseRes)) {
+          // A 409 before anything was written: the turn's id already names a
+          // turn of this conversation. Nothing to store, not a defect.
+          log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+          assistantMessage.content = `${ERROR_SENTINEL} ${t("chat:errors.turnIdReused")}`;
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMessage.id
+                ? {
+                    ...msg,
+                    content: assistantMessage.content,
+                    trace: null,
+                    streaming: false,
+                    reloading: false,
+                    compacting: false,
+                  }
+                : msg
+            )
+          );
         } else {
           log.error("Server error during response generation", { status: responseRes.status });
 
@@ -1612,9 +1666,19 @@ export default function ConversationPage() {
               // (#764): their sentences in the interface language, from the
               // kinds the trace carries, in place of the stored English
               // lines; a turn without them shows as stored.
+              // A turn stopped before the model wrote a word: its stored line
+              // gives way to the muted "Answer interrupted" label, in place
+              // of the answer bubble; the notes that opened it stay (and are
+              // all the copy action takes: the label is not the answer).
+              const interrupted =
+                isUser || isError ? null : splitInterruptedAnswer(msg.content, msg.trace);
+              const isInterrupted = !!interrupted?.interrupted;
               const content = isUser
                 ? msg.content
-                : withCuratedTurn(withNotices(msg.content, msg.trace), msg.trace);
+                : withCuratedTurn(
+                    withNotices(isInterrupted ? interrupted.content : msg.content, msg.trace),
+                    msg.trace
+                  );
               const displayText = getDisplayContent(content, failureHeadline);
 
               return (
@@ -1661,84 +1725,95 @@ export default function ConversationPage() {
 
                   {/* Text bubble. Skipped for an attachment-only user message so
                       no empty bubble shows beneath the picture or the chips. */}
-                  {((!hasImages && !hasAttachments) ||
-                    displayText ||
-                    msg.imageRefusals?.length > 0 ||
-                    showTypingIndicator) && (
-                    <div
-                      className={`break-words w-fit max-w-[75%] p-4 rounded-2xl overflow-wrap break-word ${bubbleClass}`}
-                    >
-                      {showTypingIndicator ? (
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-start pt-1">
-                            <TypingIndicator size={8} className="-mt-1" />
-                          </div>
-                          {firstReplyPending && (
-                            <div className="text-xs text-gray-400 italic mt-1">
-                              {t("chat:message.firstReplyHint")}
+                  {/* An interrupted answer with nothing before its line has
+                      no bubble: the label below takes its place. */}
+                  {!(isInterrupted && !displayText) &&
+                    ((!hasImages && !hasAttachments) ||
+                      displayText ||
+                      msg.imageRefusals?.length > 0 ||
+                      showTypingIndicator) && (
+                      <div
+                        className={`break-words w-fit max-w-[75%] p-4 rounded-2xl overflow-wrap break-word ${bubbleClass}`}
+                      >
+                        {showTypingIndicator ? (
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-start pt-1">
+                              <TypingIndicator size={8} className="-mt-1" />
                             </div>
-                          )}
-                        </div>
-                      ) : isUser || msg.content.includes(ERROR_SENTINEL) ? (
-                        // Keep user messages and error messages as plain text.
-                        <div className="flex flex-col gap-2">
-                          {/* Reloaded sessions without image bytes: placeholder
+                            {firstReplyPending && (
+                              <div className="text-xs text-gray-400 italic mt-1">
+                                {t("chat:message.firstReplyHint")}
+                              </div>
+                            )}
+                          </div>
+                        ) : isUser || msg.content.includes(ERROR_SENTINEL) ? (
+                          // Keep user messages and error messages as plain text.
+                          <div className="flex flex-col gap-2">
+                            {/* Reloaded sessions without image bytes: placeholder
                               markers, only when there are no real images above. */}
-                          {msg.imageRefusals?.map((reason, i) => (
-                            <span
-                              key={`refused-${i}`}
-                              className="inline-flex items-center gap-1 text-xs text-[var(--ink-faint)] border border-[var(--line)] rounded px-2 py-0.5 w-fit"
-                            >
-                              {t(IMAGE_REFUSAL_KEYS[reason])}
-                            </span>
-                          ))}
-                          {!hasImages &&
-                            (() => {
-                              const fallbackCount =
-                                (msg.content.match(/\[image\]|\[image_path:[^\]]*\]/g) || [])
-                                  .length - (msg.imageRefusals?.length || 0);
-                              return Array.from({ length: Math.max(0, fallbackCount) }, (_, i) => (
-                                <span
-                                  key={i}
-                                  className="inline-flex items-center gap-1 text-xs text-[var(--ink-faint)] border border-[var(--line)] rounded px-2 py-0.5 w-fit"
-                                >
-                                  {t("chat:message.imagePlaceholder")}
-                                </span>
-                              ));
-                            })()}
-                          {displayText && (
-                            <pre className="whitespace-pre-wrap font-sans">{displayText}</pre>
-                          )}
-                          {failureDetail && <ErrorDetails detail={failureDetail} />}
-                        </div>
-                      ) : (
-                        // Assistant normal messages: render markdown
-                        (msg.content || (!showReload && !showCompacting)) && (
-                          <MarkdownRenderer content={content} />
-                        )
-                      )}
-                      {showReload && (
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-start pt-1">
-                            <TypingIndicator size={8} className="-mt-1" />
+                            {msg.imageRefusals?.map((reason, i) => (
+                              <span
+                                key={`refused-${i}`}
+                                className="inline-flex items-center gap-1 text-xs text-[var(--ink-faint)] border border-[var(--line)] rounded px-2 py-0.5 w-fit"
+                              >
+                                {t(IMAGE_REFUSAL_KEYS[reason])}
+                              </span>
+                            ))}
+                            {!hasImages &&
+                              (() => {
+                                const fallbackCount =
+                                  (msg.content.match(/\[image\]|\[image_path:[^\]]*\]/g) || [])
+                                    .length - (msg.imageRefusals?.length || 0);
+                                return Array.from(
+                                  { length: Math.max(0, fallbackCount) },
+                                  (_, i) => (
+                                    <span
+                                      key={i}
+                                      className="inline-flex items-center gap-1 text-xs text-[var(--ink-faint)] border border-[var(--line)] rounded px-2 py-0.5 w-fit"
+                                    >
+                                      {t("chat:message.imagePlaceholder")}
+                                    </span>
+                                  )
+                                );
+                              })()}
+                            {displayText && (
+                              <pre className="whitespace-pre-wrap font-sans">{displayText}</pre>
+                            )}
+                            {failureDetail && <ErrorDetails detail={failureDetail} />}
                           </div>
-                          <div className="text-xs text-gray-400 italic mt-1">
-                            {t(RELOAD_COPY[msg.reloading])}
-                          </div>
-                        </div>
-                      )}
-                      {showCompacting && (
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-start pt-1">
-                            <TypingIndicator size={8} className="-mt-1" />
-                          </div>
-                          {showCompactingText && (
-                            <div className="text-xs text-gray-400 italic mt-1">
-                              {t("chat:message.compacting")}
+                        ) : (
+                          // Assistant normal messages: render markdown
+                          (msg.content || (!showReload && !showCompacting)) && (
+                            <MarkdownRenderer content={content} />
+                          )
+                        )}
+                        {showReload && (
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-start pt-1">
+                              <TypingIndicator size={8} className="-mt-1" />
                             </div>
-                          )}
-                        </div>
-                      )}
+                            <div className="text-xs text-gray-400 italic mt-1">
+                              {t(RELOAD_COPY[msg.reloading])}
+                            </div>
+                          </div>
+                        )}
+                        {showCompacting && (
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-start pt-1">
+                              <TypingIndicator size={8} className="-mt-1" />
+                            </div>
+                            {showCompactingText && (
+                              <div className="text-xs text-gray-400 italic mt-1">
+                                {t("chat:message.compacting")}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  {isInterrupted && (
+                    <div className="mr-auto px-1 text-xs italic text-[var(--ink-faint)]">
+                      {t("chat:message.interrupted")}
                     </div>
                   )}
                   <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100">
@@ -1747,16 +1822,11 @@ export default function ConversationPage() {
                       onClick={() => {
                         // Copy the readable text the user sees, not the raw
                         // stored content with internal attachment markers.
-                        navigator.clipboard
-                          .writeText(getDisplayContent(content, failureHeadline))
-                          .then(() => {
-                            setCopiedMessageId(msg.id);
-                            clearTimeout(copiedTimerRef.current);
-                            copiedTimerRef.current = setTimeout(
-                              () => setCopiedMessageId(null),
-                              1000
-                            );
-                          });
+                        navigator.clipboard.writeText(displayText).then(() => {
+                          setCopiedMessageId(msg.id);
+                          clearTimeout(copiedTimerRef.current);
+                          copiedTimerRef.current = setTimeout(() => setCopiedMessageId(null), 1000);
+                        });
                       }}
                       className="text-gray-400 hover:text-white transition-colors"
                       title={t("chat:message.copy")}

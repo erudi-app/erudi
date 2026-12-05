@@ -205,7 +205,8 @@
     "attachmentAlt": "attachment {{index}}",
     "copy": "Copy message",
     "copyCode": "Copy code",
-    "star": "Star message"
+    "star": "Star message",
+    "interrupted": "Answer interrupted"
   },
   "thread": {
     "backToBottom": "Back to the latest message"
@@ -321,7 +322,8 @@
     "startConversation": "Failed to start conversation: {{error}}",
     "createConversation": "Failed to create conversation",
     "generationFailed": "I apologize, but I encountered an error while generating a response. Please try asking your question again.",
-    "connectionInterrupted": "Connection interrupted while generating response."
+    "connectionInterrupted": "Connection interrupted while generating response.",
+    "turnIdReused": "This message was already sent in this conversation; it was not sent again."
   },
   "curated": {
     "context_overflow": "This conversation no longer fits the model's context window (the request needs about {{prompt_tokens}} tokens; the window holds {{context_tokens}}). Start a new conversation or send less at once.",

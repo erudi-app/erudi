@@ -633,6 +633,17 @@ class MLX_Engine(BaseChatServerEngine):
         cls._restart_memory_window(handle)
 
     @classmethod
+    def forget_prefix(cls, owner: str) -> None:
+        """A retract rewrote ``owner``'s history outside the generation lock:
+        when the cache is ``owner``'s, its owner becomes ``<dirty>``, so the
+        next claim -- under the lock, never overlapping a request -- resets it,
+        as after a failed reset. Another owner's cache is left alone (the
+        conversation's next claim resets it anyway). No request to the child."""
+        handle = cls._model
+        if isinstance(handle, dict) and handle.get("prefix_owner") == owner:
+            handle["prefix_owner"] = cls._PREFIX_OWNER_DIRTY
+
+    @classmethod
     def note_stream_abandoned(cls, handle: Any) -> None:
         """Flag ``handle`` -- the child the stream was BUILT against, never the
         one loaded now -- so its next reset sends a barrier first. The flag's

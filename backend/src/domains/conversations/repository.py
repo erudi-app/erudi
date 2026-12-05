@@ -418,14 +418,20 @@ class MessageRepository:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
 
     def get_last_message(
-        self, conversation_id: int, sender: Optional[str] = None
+        self,
+        conversation_id: int,
+        sender: Optional[str] = None,
+        before_id: Optional[int] = None,
     ) -> Optional[Message]:
         """The conversation's newest message (by insertion order), only
-        among ``sender``'s when given, or ``None``."""
+        among ``sender``'s when given and only among the rows written before
+        the row ``before_id`` when given, or ``None``."""
         try:
             query = self.db.query(Message).filter(Message.conversation_id == conversation_id)
             if sender is not None:
                 query = query.filter(Message.sender == sender)
+            if before_id is not None:
+                query = query.filter(Message.id < before_id)
             return query.order_by(Message.id.desc()).first()
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
@@ -439,6 +445,90 @@ class MessageRepository:
             )
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def has_client_turn_id(self, conversation_id: int, client_turn_id: str) -> bool:
+        """Whether a turn of the conversation already carries this client
+        name (read-only, one row)."""
+        try:
+            return (
+                self.db.query(Message.id)
+                .filter(
+                    Message.conversation_id == conversation_id,
+                    Message.client_turn_id == client_turn_id,
+                )
+                .first()
+                is not None
+            )
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def get_turn_tail(self, conversation_id: int, client_turn_id: str) -> List[Message]:
+        """The user row the client named ``client_turn_id`` and every row of
+        the conversation written after it, in insertion order; ``[]`` when no
+        row carries that name.
+
+        The user row is locked (``FOR UPDATE``) until the transaction ends:
+        an answer being written for it (``create_answer``) is committed
+        first and read here, or waits and then finds its question gone."""
+        try:
+            question = (
+                self.db.query(Message.id)
+                .filter(
+                    Message.conversation_id == conversation_id,
+                    Message.client_turn_id == client_turn_id,
+                )
+                .with_for_update()
+                .first()
+            )
+            if question is None:
+                return []
+            return (
+                self.db.query(Message)
+                .filter(Message.conversation_id == conversation_id, Message.id >= question.id)
+                .order_by(Message.id)
+                .all()
+            )
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def create_answer(
+        self,
+        conversation_id: int,
+        question_id: int,
+        content: str,
+        trace: Optional[list] = None,
+    ) -> Optional[Message]:
+        """Write the answer to the user row ``question_id``, only while that
+        row exists; ``None`` (nothing written) once it is gone -- a turn
+        taken back while its answer was still on its way.
+
+        The question is locked (``FOR UPDATE``) in the transaction that
+        inserts the answer, so a take-back (``get_turn_tail``, the same lock)
+        either sees the answer and removes it with its question, or runs
+        first and leaves no question to answer. Flushed, no commit."""
+        try:
+            question = (
+                self.db.query(Message.id)
+                .filter(Message.id == question_id, Message.conversation_id == conversation_id)
+                .with_for_update()
+                .first()
+            )
+            if question is None:
+                return None
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+        return self.create_message(
+            conversation_id=conversation_id, content=content, sender="llm", trace=trace
+        )
+
+    def delete_messages(self, messages: List[Message]) -> None:
+        """Delete ``messages`` (flushed, no commit)."""
+        try:
+            for message in messages:
+                self.db.delete(message)
+            self.db.flush()
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not delete messages", trace=str(e))
 
     def get_starred_messages(self, conversation_id: int) -> List[str]:
         """
@@ -479,6 +569,7 @@ class MessageRepository:
         content: str,
         sender: str,
         trace: Optional[list] = None,
+        client_turn_id: Optional[str] = None,
     ) -> Message:
         """
         Create a new message.
@@ -490,6 +581,8 @@ class MessageRepository:
             trace: Optional list of the assistant turn's non-answer stream events
                 (thinking / tool_call / tool_result, and the compaction ``done``
                 events, #614) for replay on reload (#90).
+            client_turn_id: The client's name for the turn, on its user row
+                (also the id of the question in the checkpointer thread).
 
         Returns:
             The created Message object
@@ -503,6 +596,7 @@ class MessageRepository:
                 content=content,
                 sender=sender,
                 trace=trace,
+                client_turn_id=client_turn_id,
             )
             self.db.add(message)
             self.db.flush()  # Flush to get ID, no commit

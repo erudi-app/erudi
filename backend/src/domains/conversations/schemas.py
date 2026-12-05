@@ -50,7 +50,7 @@ Note:
 """
 Pydantic schemas for conversation-related data validation.
 """
-from pydantic import BaseModel, Field, validator
+from pydantic import AfterValidator, BaseModel, Field, validator
 from datetime import datetime
 from typing import Annotated, List, Optional
 
@@ -67,6 +67,18 @@ TopP = Annotated[float, Field(ge=TOP_P_MIN, le=TOP_P_MAX)]
 # their bound (an oversized prompt gets the honest overflow answer, #599), and
 # instructions stored before the per-model defaults may be of any length.
 CustomPrompt = str
+# The client's name for a turn: a UUID it generates, in its canonical
+# 8-4-4-4-12 hexadecimal form (either case, kept in lowercase so one UUID is
+# one name). Nothing else is accepted, the app's own message ids included
+# (``erudi-next-request``): the name becomes the question's id in the thread.
+CLIENT_TURN_ID_PATTERN = (
+    r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+)
+ClientTurnId = Annotated[
+    str,
+    Field(pattern=CLIENT_TURN_ID_PATTERN),
+    AfterValidator(str.lower),
+]
 
 
 class MessageBase(BaseModel):
@@ -112,6 +124,8 @@ class MessageResponse(MessageBase):
         trace: Optional list of the assistant turn's non-answer stream events
             (thinking / tool_call / tool_result, and the compaction ``done``
             events, #614) for replay on reload (#90).
+        client_turn_id: The client's name for the turn, on its user row
+            (``ConversationQuery.client_turn_id``); None otherwise.
     """
 
     """Schema for message responses."""
@@ -125,6 +139,10 @@ class MessageResponse(MessageBase):
             "Assistant turn's non-answer stream events (thinking/tool activity, "
             "compaction markers), for replay (#90, #614)"
         ),
+    )
+    client_turn_id: Optional[str] = Field(
+        default=None,
+        description="The client's name for the turn, on its user row (None otherwise)",
     )
 
     class Config:
@@ -352,6 +370,13 @@ class ConversationQuery(BaseModel):
         custom_prompt: Optional system prompt override for this query only;
             left out (None), the conversation's stored instructions apply, and
             an explicit "" runs the turn without any.
+        client_turn_id: Optional name the client gives the turn: a UUID it
+            generates, in the canonical 8-4-4-4-12 hexadecimal form (either
+            case; kept in lowercase). One turn of its conversation: a name
+            already used there is refused (409). Kept on the user row and used
+            as the id of the question's ``HumanMessage`` in the checkpointer
+            thread; the ``turn`` event echoes it. Left out, the row has none
+            and the thread's question gets a generated id.
 
     Example:
         ::
@@ -382,6 +407,13 @@ class ConversationQuery(BaseModel):
     top_p: Optional[TopP] = None
     max_new_tokens: Optional[int] = None
     custom_prompt: Optional[CustomPrompt] = None
+    client_turn_id: Optional[ClientTurnId] = Field(
+        default=None,
+        description=(
+            "The client's name for this turn (a UUID it generates), kept on the "
+            "user row and as the question's id in the checkpointer thread"
+        ),
+    )
 
 
 class MessageStarRequest(BaseModel):
@@ -415,6 +447,20 @@ class CompactionResponse(BaseModel):
     summarized: int
     reason: Optional[str] = None
     summary: Optional[str] = None
+
+
+class TurnRetractResponse(BaseModel):
+    """What taking back a turn did
+    (``POST /conversations/{id}/turns/{client_turn_id}/retract``).
+
+    ``removed``: the turn was found and removed (its rows, its messages in
+    the checkpointer thread, or both); False when neither store held it, and
+    then nothing was removed. ``title_reset``: no message is left in the
+    conversation, and its name is the default one again.
+    """
+
+    removed: bool
+    title_reset: bool
 
 
 class ContextCategories(BaseModel):

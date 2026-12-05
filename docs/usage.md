@@ -209,7 +209,7 @@ curl -N -X POST http://127.0.0.1:27182/erudi/conversations/1/query \
   -d '{"question": "What is the capital of France?"}'
 ```
 
-The response is `application/x-ndjson`: one JSON event per line, typed `answer`,
+The response is `application/x-ndjson`: one JSON event per line, typed `turn`, `answer`,
 `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`, or `done`. See the
 [Conversations guide](guides/conversations.md).
 
