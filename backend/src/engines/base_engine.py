@@ -35,6 +35,7 @@ Examples:
 """
 
 import asyncio
+from dataclasses import dataclass
 import platform
 import os
 import time
@@ -83,6 +84,25 @@ UNLOAD_REASON_IDLE = "idle"
 UNLOAD_REASON_MANUAL = "manual"
 
 
+# Who can hold the generation lock (``GenerationHolder.kind``).
+HOLDER_CONVERSATION = "conversation"
+HOLDER_ARENA = "arena"
+HOLDER_TITLE = "title"
+HOLDER_COMPACT = "compact"
+HOLDER_UNLOAD = "unload"
+HOLDER_MAINTENANCE = "maintenance"
+
+
+@dataclass(frozen=True)
+class GenerationHolder:
+    """Label of whoever holds the generation lock, read by
+    ``GET /erudi/llms/generation/status``. Unlabelled takers (the monitor
+    ticks) are ``maintenance``."""
+
+    kind: str = HOLDER_MAINTENANCE
+    conversation_id: Optional[int] = None
+
+
 class _GenerationLock(asyncio.Lock):
     """The engine's generation lock, with its ``demand``: how many holders
     and waiters it has right now (raised before every acquisition through
@@ -94,6 +114,13 @@ class _GenerationLock(asyncio.Lock):
     def __init__(self) -> None:
         super().__init__()
         self.demand = 0
+        # Who holds it now (None while free): set after the acquisition,
+        # cleared when the holder leaves, whatever way it leaves.
+        self.holder: Optional[GenerationHolder] = None
+        # Labelled, non-maintenance acquisitions queued for it: what the
+        # status endpoint reports as ``waiting`` (the monitor ticks queue on
+        # the lock too and raise ``demand``, but are not work anyone waits on).
+        self.waiting = 0
 
 
 def _log_monitor_death(task: "asyncio.Task") -> None:
@@ -1034,7 +1061,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
 
     @classmethod
     @asynccontextmanager
-    async def _acquire_generation_lock(cls):
+    async def _acquire_generation_lock(cls, holder: Optional[GenerationHolder] = None):
         """THE way to take the generation lock: acquire, then drain.
 
         Used by ``generation_guard``, ``try_generation_guard`` and the idle
@@ -1051,16 +1078,59 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         """
         lock = cls._generation_lock_for_running_loop()
         lock.demand += 1
+        counted = holder is not None and holder.kind != HOLDER_MAINTENANCE
+        if counted:
+            lock.waiting += 1
         try:
             async with lock:
-                await drain_pending_reset()
-                yield
+                if counted:
+                    lock.waiting = max(0, lock.waiting - 1)
+                    counted = False
+                lock.holder = holder or GenerationHolder()
+                try:
+                    await drain_pending_reset()
+                    yield
+                finally:
+                    lock.holder = None
         finally:
             lock.demand = max(0, lock.demand - 1)
+            if counted:
+                # Cancelled while queued: it never reached the holder branch.
+                lock.waiting = max(0, lock.waiting - 1)
+
+    @classmethod
+    def generation_status(cls) -> dict:
+        """Who holds the generation lock and how many wait for it.
+
+        Takes nothing and changes nothing: it reads the lock and its loop
+        as they are, and answers "not busy" when there is no lock yet or it
+        belongs to another loop. ``waiting`` counts the labelled
+        acquisitions other than ``maintenance`` (the ticks queue on the lock
+        too but are not work anyone waits on). A ``maintenance`` hold lasts
+        well under a second: treat it as transient. ``busy`` with a null
+        ``holder`` can show for a moment between two holders (the lock is
+        handed to the next waiter, which has not run yet).
+        """
+        lock = BaseEngine._generation_lock
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if lock is None or BaseEngine._generation_lock_loop is not loop:
+            return {"busy": False, "holder": None, "waiting": 0}
+        holder = lock.holder
+        busy = lock.locked() or lock.demand > 0
+        return {
+            "busy": busy,
+            "holder": (
+                {"kind": holder.kind, "conversation_id": holder.conversation_id} if holder else None
+            ),
+            "waiting": lock.waiting if busy else 0,
+        }
 
     @classmethod
     @asynccontextmanager
-    async def generation_guard(cls):
+    async def generation_guard(cls, holder: Optional[GenerationHolder] = None):
         """Serialize a full generation and suppress idle cleanup for its duration.
 
         The agent layer wraps model resolution + the entire token stream in this
@@ -1084,7 +1154,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         # holds the lock right now — measure how long this request waits.
         wait_start_s = time.perf_counter()
         contended = lock.locked()
-        async with cls._acquire_generation_lock():
+        async with cls._acquire_generation_lock(holder):
             if contended:
                 wait_ms = (time.perf_counter() - wait_start_s) * 1000
                 logger.debug(
@@ -1107,7 +1177,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
 
     @classmethod
     @asynccontextmanager
-    async def try_generation_guard(cls):
+    async def try_generation_guard(cls, holder: Optional[GenerationHolder] = None):
         """``generation_guard`` for an action that must not queue behind one.
 
         The engine is busy while the lock is held OR anyone waits for it
@@ -1138,7 +1208,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
             if remaining <= 0:
                 raise EngineBusyException()
             await asyncio.sleep(min(_GENERATION_BUSY_POLL_S, remaining))
-        async with cls._acquire_generation_lock():
+        async with cls._acquire_generation_lock(holder):
             logger.info(f"[{cls.__name__}] try_generation_guard acquired (model={cls._model_id})")
             held_start_s = time.perf_counter()
             refused = False
@@ -1309,7 +1379,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
             The unloaded model's id, or None when nothing was loaded (a no-op
             that leaves any earlier record alone).
         """
-        async with cls.try_generation_guard():
+        async with cls.try_generation_guard(GenerationHolder(HOLDER_UNLOAD)):
             if cls._model is None:
                 return None
             cls.adopt_loaded_model(llm_id, link)

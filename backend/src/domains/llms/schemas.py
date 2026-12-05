@@ -404,6 +404,24 @@ class LoadedModelResponse(BaseModel):
     name: str
 
 
+class GenerationHolderResponse(BaseModel):
+    """Who holds the generation lock: ``kind`` is conversation, arena, title,
+    compact, unload or maintenance; ``conversation_id`` only when it belongs
+    to a conversation."""
+
+    kind: Literal["conversation", "arena", "title", "compact", "unload", "maintenance"]
+    conversation_id: Optional[int] = None
+
+
+class GenerationStatusResponse(BaseModel):
+    """GET /llms/generation/status: whether the engine is busy, who holds it,
+    and how many acquisitions queue behind the holder."""
+
+    busy: bool
+    holder: Optional[GenerationHolderResponse] = None
+    waiting: int
+
+
 class UnloadRequest(BaseModel):
     """Body for POST /llms/loaded/unload (#619): the model the Unload button
     names. Strict: a string, a bool or a float is refused."""

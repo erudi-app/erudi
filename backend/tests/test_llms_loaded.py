@@ -244,3 +244,48 @@ def test_unload_while_the_engine_is_busy_is_a_409(client, mock_llm, monkeypatch)
     assert error["message"] == "The model is busy; try again in a moment."
     assert _Engine._model is not None
     assert _Engine.cleanups == 0
+
+
+STATUS = "/erudi/llms/generation/status"
+
+
+def test_generation_status_route_is_declared_before_every_id_route(client):
+    paths = [r.path for r in client.app.routes if isinstance(r, APIRoute)]
+    first_id_route = min(
+        i
+        for i, path in enumerate(paths)
+        if path.startswith("/erudi/llms/{") and path != "/erudi/llms/{"
+    )
+    assert paths.index(STATUS) < first_id_route
+
+
+def test_generation_status_when_idle(client):
+    response = client.get(STATUS)
+    assert response.status_code == 200
+    assert response.json() == {"busy": False, "holder": None, "waiting": 0}
+
+
+def test_generation_status_names_the_holder(client):
+    from src.engines.base_engine import GenerationHolder
+
+    release = None
+
+    async def _hold():
+        nonlocal release
+        release = asyncio.Event()
+        async with _Engine.generation_guard(GenerationHolder("conversation", 42)):
+            await release.wait()
+
+    portal = client.portal
+    portal.start_task_soon(_hold)
+    portal.call(asyncio.sleep, 0.05)
+    response = client.get(STATUS)
+    portal.call(release.set)
+    portal.call(asyncio.sleep, 0.05)
+
+    assert response.json() == {
+        "busy": True,
+        "holder": {"kind": "conversation", "conversation_id": 42},
+        "waiting": 0,
+    }
+    assert client.get(STATUS).json()["busy"] is False
