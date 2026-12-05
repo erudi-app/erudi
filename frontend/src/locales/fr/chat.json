@@ -213,7 +213,9 @@
     "copy": "Copier le message",
     "copyCode": "Copier le code",
     "star": "Mettre le message en favori",
-    "interrupted": "Réponse interrompue"
+    "interrupted": "Réponse interrompue",
+    "takeBack": "Reprendre mon message",
+    "takeBackFailed": "La reprise n'a pas pu être confirmée. Votre message est revenu dans la zone de saisie ; l'ancienne copie peut rester dans la conversation."
   },
   "thread": {
     "backToBottom": "Retour au dernier message"

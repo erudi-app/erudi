@@ -17,6 +17,7 @@ import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import useConversationTurn from "../shared/turns/useConversationTurn";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
+import { getDraft, mergeRestoredText, setDraft } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
   clearEngineFailure,
@@ -24,6 +25,7 @@ import {
   engineVersion,
   getSnapshot,
   registerFlusher,
+  retract as retractTurn,
   send as sendTurn,
   setViewing,
   stop as stopTurn,
@@ -40,7 +42,7 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import ErrorModal from "../components/modals/ErrorModal";
-import { AlertTriangle, Copy, Check, FileText, Star } from "lucide-react";
+import { AlertTriangle, Copy, Check, FileText, Pencil, Star } from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import TraceStrip from "../components/TraceStrip";
@@ -81,6 +83,29 @@ import {
 } from "../utils/traceEvents";
 
 const log = createLogger("ConversationPage");
+
+// What the composer's `restore` takes for messages put back, in order: the
+// texts joined by a blank line, the images and the documents appended.
+const composerContentOf = (items) => ({
+  text: items
+    .map((item) => item.question)
+    .filter((text) => text.trim() !== "")
+    .join("\n\n"),
+  images: items.flatMap((item) => item.images),
+  imagePaths: items.flatMap((item) => item.imagePaths),
+  attachments: items.flatMap((item) =>
+    item.attachments.map((path) => ({ name: baseName(path), path }))
+  ),
+});
+
+// A clipboard image the app saved lives in the data folder's `pasted-images`
+// folder (main's image:savePasted; the folder name is pinned with the backend
+// in backend/tests/fixtures/runtime_paths_layout.json). The renderer is not
+// told the data folder's location, so the folder is recognized by its name,
+// as the last folder of the path.
+const PASTED_IMAGES_FOLDER = "pasted-images";
+const isPastedImagePath = (path) =>
+  typeof path === "string" && path.split(/[\\/]/).slice(-2, -1)[0] === PASTED_IMAGES_FOLDER;
 
 // Presentation-only tokens kept out of the JSX tree (they are class names and
 // CSS, not copy).
@@ -809,6 +834,13 @@ export default function ConversationPage() {
   // while rendering, like the conversation-switch resets above; the epoch
   // moves in the effect.
   const liveTurnId = turnSnapshot.live?.turnId ?? null;
+  // The live turn's user message: the store's bubble, or the persisted row
+  // that already covers it.
+  const liveUserMessageId = turnSnapshot.live?.userMessageId ?? null;
+  const isLiveUserMessage = (msg) =>
+    liveTurnId !== null &&
+    (msg.id === `turn-${liveTurnId}-user` ||
+      (liveUserMessageId !== null && msg.id === liveUserMessageId));
   const [seenTurnId, setSeenTurnId] = useState(liveTurnId);
   if (seenTurnId !== liveTurnId) {
     setSeenTurnId(liveTurnId);
@@ -1267,19 +1299,44 @@ export default function ConversationPage() {
     const taken = takeQueued(id);
     stopTurn(id);
     if (taken.length === 0) return;
-    composerRef.current?.restore({
-      text: taken
-        .map((item) => item.question)
-        .filter((text) => text.trim() !== "")
-        .join("\n\n"),
-      images: taken.flatMap((item) => item.images),
-      imagePaths: taken.flatMap((item) => item.imagePaths),
-      attachments: taken.flatMap((item) =>
-        item.attachments.map((path) => ({ name: baseName(path), path }))
-      ),
-    });
+    composerRef.current?.restore(composerContentOf(taken));
   };
   useStopOnEscape(liveHere, handleStop);
+
+  // Take back my message (1.4.0): the live turn is aborted and its exchange
+  // removed, and the composer gets the message back with its images and
+  // documents, followed by the messages queued behind it, in order and above
+  // anything typed meanwhile. Whatever the backend answers, nothing typed is
+  // lost: a refusal or a lost connection only adds a notice.
+  const handleTakeBack = async () => {
+    const conversationId = id;
+    const result = await retractTurn(conversationId);
+    if (!result) return;
+    // A pasted image's file went with the exchange: restored with an empty
+    // path, the composer saves it again from its bytes. An image picked from
+    // disk keeps its path (the backend never touches it).
+    const taken = [result.user, ...result.queued].map((item) => ({
+      ...item,
+      imagePaths: item.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
+    }));
+    const content = composerContentOf(taken);
+    if (String(idRef.current) === String(conversationId) && composerRef.current) {
+      composerRef.current.restore(content);
+    } else {
+      // The user went to another conversation while the backend answered:
+      // the content joins the draft of the conversation it came from.
+      const draft = getDraft(conversationId);
+      setDraft(conversationId, {
+        text: mergeRestoredText(draft.text, content.text),
+        images: [...draft.images, ...content.images],
+        imagePaths: [...draft.imagePaths, ...content.imagePaths],
+        attachments: [...draft.attachments, ...content.attachments],
+      });
+    }
+    if (result.failed && String(idRef.current) === String(conversationId)) {
+      setCommandNotice(errorNotice("chat:message.takeBackFailed"));
+    }
+  };
 
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the
@@ -1582,7 +1639,19 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
-                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100">
+                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                    {/* Take back my message: only on the message whose
+                        answer is being written. */}
+                    {isUser && liveHere && isLiveUserMessage(msg) && (
+                      <button
+                        type="button"
+                        onClick={handleTakeBack}
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                      >
+                        <Pencil size={14} aria-hidden />
+                        {t("chat:message.takeBack")}
+                      </button>
+                    )}
                     {/* Copy button */}
                     <button
                       onClick={() => {

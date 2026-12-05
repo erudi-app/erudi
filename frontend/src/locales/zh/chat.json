@@ -213,7 +213,9 @@
     "copy": "复制消息",
     "copyCode": "复制代码",
     "star": "收藏消息",
-    "interrupted": "回答已中断"
+    "interrupted": "回答已中断",
+    "takeBack": "收回我的消息",
+    "takeBackFailed": "无法确认收回。你的消息已回到输入框；原来的那条可能仍在对话中。"
   },
   "thread": {
     "backToBottom": "回到最新消息"

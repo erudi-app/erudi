@@ -466,10 +466,19 @@ function finalizeTurn(record, item, aborted) {
   if (!record.live || record.live.item !== item) {
     return;
   }
-  const { acc, turnId, streamed, persistedNothing } = record.live;
+  const { acc, turnId, streamed, persistedNothing, retracted } = record.live;
   const final = acc.finalView();
   record.live = null;
   engineVersionCounter += 1;
+  if (retracted) {
+    // The user took this message back (`retract`): nothing of the turn
+    // settles into the thread, it is not an exchange that ran (the title
+    // probe stays armed) and `retract` raises the refetch signal itself once
+    // the backend has removed the rows.
+    record.unseen = null;
+    publish(record.id);
+    return;
+  }
   // A turn that posted /query ran on the conversation: it is no first
   // exchange any more, whatever the title stream produced.
   if (streamed) {
@@ -600,6 +609,66 @@ export function send(
 export function stop(id) {
   const record = records.get(String(id));
   record?.live?.controller.abort();
+}
+
+/**
+ * Takes back the live message: the turn is aborted (the title stream
+ * included), this conversation's queued messages leave the queue, and the
+ * backend removes the exchange by the turn's id (`POST .../turns/{id}/retract`,
+ * harmless when nothing was persisted yet). Resolves with what the composer
+ * gets back, the taken-back message first and the queued ones after it in
+ * order: `{ user, queued, failed }`, each item as `takeQueued` returns it.
+ * `failed` says the backend did not confirm (the exchange may remain in the
+ * thread): the content is returned all the same, nothing typed is ever lost.
+ * Resolves null when this conversation has no live turn. When the removal
+ * emptied the conversation (`title_reset`) the next first message is titled
+ * again.
+ */
+export async function retract(id) {
+  const record = records.get(String(id));
+  const live = record?.live;
+  if (!live) {
+    return null;
+  }
+  const { item, turnId } = live;
+  // Before the abort: the slot the turn frees must not start a queued item.
+  const queued = takeQueued(id);
+  live.retracted = true;
+  live.controller.abort();
+  record.titleDraft = null;
+  publish(record.id);
+  const user = {
+    question: item.question,
+    images: item.images,
+    imagePaths: item.imagePaths,
+    attachments: item.attachmentPaths,
+  };
+  let failed = false;
+  try {
+    const res = await request(
+      `${API_BASE_URL}/conversations/${record.id}/turns/${turnId}/retract`,
+      {
+        method: "POST",
+      }
+    );
+    if (res.ok) {
+      const body = await res.json().catch(() => ({}));
+      if (body?.title_reset) {
+        record.probeSettled = false;
+        record.titleDraft = null;
+      }
+    } else {
+      failed = true;
+      log.warn(`Taking back the message of conversation ${record.id} failed (HTTP ${res.status})`);
+    }
+  } catch (error) {
+    failed = true;
+    log.warn(`Taking back the message of conversation ${record.id} failed`, error);
+  }
+  // The page reads the rows again either way (and the sidebar its name).
+  record.endedSeq += 1;
+  publish(record.id);
+  return { user, queued, failed };
 }
 
 /**

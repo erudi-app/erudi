@@ -213,7 +213,9 @@
     "copy": "Copiar mensaje",
     "copyCode": "Copiar el código",
     "star": "Destacar mensaje",
-    "interrupted": "Respuesta interrumpida"
+    "interrupted": "Respuesta interrumpida",
+    "takeBack": "Retirar mi mensaje",
+    "takeBackFailed": "No se pudo confirmar la retirada. Tu mensaje ha vuelto al cuadro de texto; la copia anterior puede seguir en la conversación."
   },
   "thread": {
     "backToBottom": "Volver al último mensaje"

@@ -213,7 +213,9 @@
     "copy": "Copy message",
     "copyCode": "Copy code",
     "star": "Star message",
-    "interrupted": "Answer interrupted"
+    "interrupted": "Answer interrupted",
+    "takeBack": "Take back my message",
+    "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread."
   },
   "thread": {
     "backToBottom": "Back to the latest message"
