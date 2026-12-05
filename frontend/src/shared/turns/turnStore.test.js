@@ -1,0 +1,503 @@
+// The turn store owns the turn: it streams with no page, reattaches, orders
+// turns across conversations through the engine slot, and signals the ends.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const { logMock } = vi.hoisted(() => ({
+  logMock: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+vi.mock("../../utils/logger", () => ({
+  createLogger: () => logMock,
+  log: logMock,
+}));
+vi.mock("../../services/api/client", () => ({
+  default: { get: vi.fn(async () => []) },
+  tracedFetch: vi.fn(async () => {
+    throw new Error("tracedFetch must not be called: the test injects its fetcher");
+  }),
+}));
+
+import {
+  acknowledgeSettled,
+  clearEngineFailure,
+  clearMemoryWarning,
+  configureTurnStore,
+  dropConversation,
+  engineVersion,
+  getSnapshot,
+  getStatuses,
+  isEngineBusy,
+  resetTurnStore,
+  send,
+  setViewing,
+  subscribe,
+} from "./turnStore";
+import { ERROR_SENTINEL } from "../../utils/messageContent";
+
+const enc = new TextEncoder();
+
+/** A streaming Response whose body reader is fed chunks on demand. */
+function controlledStream() {
+  const queue = [];
+  let waiting = null;
+  let ended = false;
+  const push = (str) => {
+    const chunk = { done: false, value: enc.encode(str) };
+    if (waiting) {
+      const resolve = waiting;
+      waiting = null;
+      resolve(chunk);
+    } else {
+      queue.push(chunk);
+    }
+  };
+  const end = () => {
+    ended = true;
+    if (waiting) {
+      const resolve = waiting;
+      waiting = null;
+      resolve({ done: true, value: undefined });
+    }
+  };
+  let failure = null;
+  let failWaiting = null;
+  const fail = (error) => {
+    failure = error;
+    if (failWaiting) {
+      const reject = failWaiting;
+      failWaiting = null;
+      waiting = null;
+      reject(error);
+    }
+  };
+  const read = () =>
+    new Promise((resolve, reject) => {
+      if (failure) {
+        reject(failure);
+      } else if (queue.length) {
+        resolve(queue.shift());
+      } else if (ended) {
+        resolve({ done: true, value: undefined });
+      } else {
+        waiting = resolve;
+        failWaiting = reject;
+      }
+    });
+  // Real fetch rejects a pending read when the request's signal aborts; the
+  // store relies on it to unwind an abandoned turn.
+  const bindSignal = (signal) =>
+    signal?.addEventListener("abort", () =>
+      fail(Object.assign(new Error("Aborted"), { name: "AbortError" }))
+    );
+  return {
+    response: { ok: true, body: { getReader: () => ({ read }) } },
+    push,
+    end,
+    fail,
+    bindSignal,
+  };
+}
+
+const doneStream = () => ({
+  ok: true,
+  body: { getReader: () => ({ read: async () => ({ done: true, value: undefined }) }) },
+});
+
+const jsonResponse = (data) => ({ ok: true, json: async () => data });
+
+/**
+ * A fetcher routing by URL substring. `conversations` maps id ->
+ * { detail, rows }; `onQuery(id, options)` returns the /query response.
+ */
+function makeFetcher({ conversations = {}, onQuery, onTitle }) {
+  const calls = [];
+  const fetcher = vi.fn(async (url, options = {}) => {
+    const u = String(url);
+    calls.push({ url: u, options });
+    const idOf = (re) => u.match(re)?.[1];
+    let id;
+    if ((id = idOf(/conversations\/(\w+)\/query/))) {
+      return onQuery(id, options);
+    }
+    if ((id = idOf(/conversations\/(\w+)\/generate_title/))) {
+      return onTitle ? onTitle(id, options) : doneStream();
+    }
+    if ((id = idOf(/conversations\/(\w+)\/fetch_messages/))) {
+      return jsonResponse(conversations[id]?.rows ?? []);
+    }
+    if ((id = idOf(/conversations\/(\w+)\/store_error_message/))) {
+      return { ok: true, json: async () => ({}) };
+    }
+    if ((id = idOf(/conversations\/(\w+)$/))) {
+      return jsonResponse(conversations[id]?.detail ?? { id: Number(id), name: "Named chat" });
+    }
+    return jsonResponse([]);
+  });
+  fetcher.calls = calls;
+  fetcher.urls = () => calls.map((c) => c.url);
+  return fetcher;
+}
+
+const NOT_FIRST = {
+  detail: { id: 7, name: "Named chat", ephemeral: false },
+  rows: [{ id: 1, sender: "user", content: "earlier" }],
+};
+
+beforeEach(() => {
+  resetTurnStore();
+  logMock.error.mockClear();
+  logMock.info.mockClear();
+});
+afterEach(() => {
+  resetTurnStore();
+});
+
+describe("turnStore.send", () => {
+  it("streams into the snapshot, coalescing tokens, and settles with the exact text", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+
+    const { placement } = send("7", { question: "hi" });
+    expect(placement).toBe("started");
+    expect(getSnapshot("7").status).toBe("queued");
+
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    expect(getSnapshot("7").live.user.content).toBe("hi");
+
+    ctrl.push('{"t":"answer","text":"Hello "}\n');
+    ctrl.push('{"t":"answer","text":"world"}\n');
+    await vi.waitFor(() =>
+      expect(getSnapshot("7").live.assistant.content).toBe("Hello world")
+    );
+    expect(getSnapshot("7").status).toBe("streaming");
+
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    const snapshot = getSnapshot("7");
+    expect(snapshot.live).toBe(null);
+    expect(snapshot.settled.assistant.content).toBe("Hello world");
+    expect(snapshot.settled.assistant.error).toBe(false);
+    expect(engineVersion()).toBe(1);
+    expect(isEngineBusy()).toBe(false);
+  });
+
+  it("keeps accumulating with no subscriber, and a late subscriber reads it all", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+
+    const seen = vi.fn();
+    const unsubscribe = subscribe(seen);
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    unsubscribe();
+
+    // The page left: the turn keeps running.
+    ctrl.push('{"t":"answer","text":"written while away"}\n');
+    await vi.waitFor(() =>
+      expect(getSnapshot("7").live.assistant.content).toBe("written while away")
+    );
+
+    // The page is back: it reads the accumulated text and keeps receiving.
+    const again = vi.fn();
+    subscribe(again);
+    ctrl.push('{"t":"answer","text":" and more"}\n');
+    await vi.waitFor(() =>
+      expect(getSnapshot("7").live.assistant.content).toBe("written while away and more")
+    );
+    expect(again).toHaveBeenCalled();
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+  });
+
+  it("derives the first message itself: default name and no rows run the title before /query, as one slot hold", async () => {
+    const title = controlledStream();
+    const ctrl = controlledStream();
+    const ctrlB = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: {
+        7: { detail: { id: 7, name: "New Conversation", ephemeral: false }, rows: [] },
+        9: NOT_FIRST,
+      },
+      onQuery: (id) => (id === "7" ? ctrl.response : ctrlB.response),
+      onTitle: () => title.response,
+    });
+    configureTurnStore({ fetcher });
+
+    send("7", { question: "hi" });
+    await vi.waitFor(() =>
+      expect(fetcher.urls().some((u) => u.includes("generate_title"))).toBe(true)
+    );
+    // The title holds the slot with the query: another conversation's send
+    // posts nothing until BOTH are done.
+    const { placement } = send("9", { question: "yo" });
+    expect(placement).toBe("queuedBehind");
+
+    title.push("A good");
+    await vi.waitFor(() => expect(getSnapshot("7").titleDraft).toBe("A good"));
+    title.push(" title");
+    title.end();
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/7/query"))).toBe(true));
+    expect(getSnapshot("7").titleDraft).toBe("A good title");
+    expect(getSnapshot("7").live.firstReply).toBe(true);
+    expect(fetcher.urls().some((u) => u.includes("/9/query"))).toBe(false);
+    expect(getSnapshot("9").status).toBe("queued");
+
+    // The title ran before /query.
+    const order = fetcher.urls().filter((u) => u.includes("title") || u.includes("/7/query"));
+    expect(order[0]).toContain("generate_title");
+    expect(order[1]).toContain("/7/query");
+
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/9/query"))).toBe(true));
+    ctrlB.push('{"t":"done"}\n');
+    ctrlB.end();
+    await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
+  });
+
+  it("runs no title for a conversation that has rows or a name", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/7/query"))).toBe(true));
+    expect(fetcher.urls().some((u) => u.includes("generate_title"))).toBe(false);
+    expect(getSnapshot("7").live.firstReply).toBe(false);
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+  });
+
+  it("sends the client_turn_id and reads the persisted ids from turn and done", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    const { turnId } = send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    const query = fetcher.calls.find((c) => c.url.includes("/query"));
+    expect(JSON.parse(query.options.body).client_turn_id).toBe(turnId);
+
+    ctrl.push(`{"t":"turn","user_message_id":41,"client_turn_id":"${turnId}"}\n`);
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(41));
+    // The turn event does not end the waiting state.
+    expect(getSnapshot("7").status).toBe("waiting");
+
+    ctrl.push('{"t":"answer","text":"hi"}\n');
+    ctrl.push('{"t":"done","user_message_id":41,"assistant_message_id":42}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    expect(getSnapshot("7").settled.userMessageId).toBe(41);
+    expect(getSnapshot("7").settled.assistantMessageId).toBe(42);
+  });
+});
+
+describe("turn ends", () => {
+  it("marks an end done-unseen when the conversation is not viewed, idle when it is", async () => {
+    const ctrl = controlledStream();
+    const ctrl2 = controlledStream();
+    let queries = 0;
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: () => (++queries === 1 ? ctrl.response : ctrl2.response),
+    });
+    configureTurnStore({ fetcher });
+
+    // Nobody views it: the end is an unseen answer.
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("done-unseen"));
+
+    // Viewing clears it.
+    setViewing("7");
+    expect(getSnapshot("7").status).toBe("idle");
+
+    // Viewed while it ends: never marked unseen.
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    ctrl2.push('{"t":"answer","text":"y"}\n{"t":"done"}\n');
+    ctrl2.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+    expect(getSnapshot("7").status).toBe("idle");
+  });
+
+  it("marks a failed turn error-unseen and raises the engine failure", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push(
+      `{"t":"error","text":"${ERROR_SENTINEL} failed","code":"GPU_TOO_OLD","raw":"line"}\n`
+    );
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("error-unseen"));
+    expect(getSnapshot("7").settled.assistant.error).toBe(true);
+    expect(getSnapshot("7").engineFailure).toEqual({ code: "GPU_TOO_OLD", raw: "line" });
+    clearEngineFailure("7");
+    expect(getSnapshot("7").engineFailure).toBe(null);
+  });
+
+  it("acknowledgeSettled drops the covered turn from the snapshot", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").settled).not.toBe(null));
+    acknowledgeSettled("7");
+    expect(getSnapshot("7").settled).toBe(null);
+  });
+
+  it("keeps the memory warning the turn carried and clears it by reason", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"memory_warning","reason":"gpu_contention"}\n');
+    await vi.waitFor(() =>
+      expect(getSnapshot("7").memoryWarning).toEqual({
+        reason: "gpu_contention",
+        footprintBytes: undefined,
+      })
+    );
+    // Still the waiting state: a memory warning is not the model speaking.
+    expect(getSnapshot("7").status).toBe("waiting");
+    ctrl.push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    // The turn carried a warning: it stays after the end.
+    expect(getSnapshot("7").memoryWarning?.reason).toBe("gpu_contention");
+    clearMemoryWarning("7", { reason: "bound" });
+    expect(getSnapshot("7").memoryWarning?.reason).toBe("gpu_contention");
+    clearMemoryWarning("7", { reason: "gpu_contention" });
+    expect(getSnapshot("7").memoryWarning).toBe(null);
+  });
+});
+
+describe("dropConversation", () => {
+  it("aborts the live turn silently: no red bubble, no ERROR record, slot freed", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (id, options) => {
+        ctrl.bindSignal(options.signal);
+        return ctrl.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"Partial"}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.assistant.content).toBe("Partial"));
+
+    const query = fetcher.calls.find((c) => c.url.includes("/query"));
+    dropConversation("7");
+    expect(query.options.signal.aborted).toBe(true);
+
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(getSnapshot("7").status).toBe("idle");
+    expect(getSnapshot("7").live).toBe(null);
+    expect(getStatuses().has("7")).toBe(false);
+    expect(fetcher.urls().some((u) => u.includes("store_error_message"))).toBe(false);
+    expect(logMock.error).not.toHaveBeenCalled();
+    expect(logMock.info).toHaveBeenCalled();
+  });
+
+  it("drops a queued turn before it ever posts", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST, 9: NOT_FIRST },
+      onQuery: () => ctrl.response,
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    send("9", { question: "queued" });
+    expect(getSnapshot("9").status).toBe("queued");
+    dropConversation("9");
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(fetcher.urls().some((u) => u.includes("/9/query"))).toBe(false);
+  });
+});
+
+describe("the engine slot orders turns across conversations", () => {
+  it("FIFO between two conversations: B waits for A and dispatches with no page", async () => {
+    const ctrlA = controlledStream();
+    const ctrlB = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST, 9: NOT_FIRST },
+      onQuery: (id) => (id === "7" ? ctrlA.response : ctrlB.response),
+    });
+    configureTurnStore({ fetcher });
+
+    expect(send("7", { question: "a" }).placement).toBe("started");
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    expect(send("9", { question: "b" }).placement).toBe("queuedBehind");
+    expect(getSnapshot("9").status).toBe("queued");
+    expect(getSnapshot("9").queue).toHaveLength(1);
+
+    ctrlA.push('{"t":"answer","text":"A"}\n{"t":"done"}\n');
+    ctrlA.end();
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/9/query"))).toBe(true));
+    await vi.waitFor(() => expect(getSnapshot("9").status).toBe("waiting"));
+    ctrlB.push('{"t":"answer","text":"B"}\n{"t":"done"}\n');
+    ctrlB.end();
+    await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
+    expect(getSnapshot("9").settled.assistant.content).toBe("B");
+    expect(engineVersion()).toBe(2);
+  });
+
+  it("a second send in the same conversation queues here and runs after", async () => {
+    const ctrl1 = controlledStream();
+    const ctrl2 = controlledStream();
+    let queries = 0;
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: () => (++queries === 1 ? ctrl1.response : ctrl2.response),
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "one" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    expect(send("7", { question: "two" }).placement).toBe("queuedHere");
+    expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["two"]);
+
+    ctrl1.push('{"t":"done"}\n');
+    ctrl1.end();
+    await vi.waitFor(() => expect(getSnapshot("7").live?.user.content).toBe("two"));
+    ctrl2.push('{"t":"done"}\n');
+    ctrl2.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+  });
+});
+
+describe("statuses for the sidebar", () => {
+  it("keeps the map identity across token flushes and changes it on a status change", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"a"}\n');
+    await vi.waitFor(() => expect(getStatuses().get("7").status).toBe("streaming"));
+    const map = getStatuses();
+    ctrl.push('{"t":"answer","text":"b"}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.assistant.content).toBe("ab"));
+    expect(getStatuses()).toBe(map);
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getStatuses().get("7").status).toBe("done-unseen"));
+    expect(getStatuses()).not.toBe(map);
+  });
+});
