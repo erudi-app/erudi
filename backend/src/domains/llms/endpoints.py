@@ -741,8 +741,12 @@ async def get_generation_status() -> GenerationStatusResponse:
 
     Cheap: no lock is taken and no database is read. ``holder.kind`` is
     ``conversation``, ``arena``, ``title``, ``compact``, ``unload`` or
-    ``maintenance`` (the idle, memory and contention ticks, model deletion);
+    ``maintenance`` (the idle, memory and contention ticks, and the re-key
+    before an assistant delete; a model delete is ``unload``);
     ``conversation_id`` is set for the three that belong to a conversation.
+    ``maintenance`` holds last well under a second: treat them as transient.
+    ``waiting`` counts the queued work other than those ticks. ``busy`` with
+    a null ``holder`` can show for a moment between two holders.
 
     Example:
         GET /erudi/llms/generation/status ->

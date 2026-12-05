@@ -679,10 +679,15 @@ label (`kind`: `conversation`, `arena`, `title`, `compact`, `unload` or `mainten
 `conversation_id` when the work belongs to a conversation). The label is set once the lock is
 held and cleared when the holder leaves, whether its body ends, raises or is cancelled; a
 `try_generation_guard` that is refused changes nothing. Unlabelled takers (the idle, memory
-and contention ticks) read as `maintenance`. `GET /erudi/llms/generation/status` answers
-`{"busy", "holder", "waiting"}` from the lock's label and its demand counter, taking no lock
-and reading no database, so the renderer can say what a queued message waits behind, including
-work it did not start.
+and contention ticks) read as `maintenance`, as does the re-key before an assistant delete; a
+model delete is `unload`. `GET /erudi/llms/generation/status` answers
+`{"busy", "holder", "waiting"}` from the lock's label and counters, taking no lock, creating
+none and reading no database (no lock, or one of another loop, reads as not busy), so the
+renderer can say what a queued message waits behind, including work it did not start.
+`waiting` counts the queued acquisitions other than `maintenance` ones (the ticks queue on the
+lock too, but nobody waits on them); a `maintenance` hold lasts well under a second and is
+transient. `busy: true` with `holder: null` can show for a moment between two holders, while
+the lock is handed to the next waiter.
 
 The conversation header's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
 names) unloads that model on demand through `BaseEngine.unload`, under `try_generation_guard`:

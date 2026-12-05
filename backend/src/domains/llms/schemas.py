@@ -409,7 +409,7 @@ class GenerationHolderResponse(BaseModel):
     compact, unload or maintenance; ``conversation_id`` only when it belongs
     to a conversation."""
 
-    kind: str
+    kind: Literal["conversation", "arena", "title", "compact", "unload", "maintenance"]
     conversation_id: Optional[int] = None
 
 

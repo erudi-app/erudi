@@ -117,6 +117,10 @@ class _GenerationLock(asyncio.Lock):
         # Who holds it now (None while free): set after the acquisition,
         # cleared when the holder leaves, whatever way it leaves.
         self.holder: Optional[GenerationHolder] = None
+        # Labelled, non-maintenance acquisitions queued for it: what the
+        # status endpoint reports as ``waiting`` (the monitor ticks queue on
+        # the lock too and raise ``demand``, but are not work anyone waits on).
+        self.waiting = 0
 
 
 def _log_monitor_death(task: "asyncio.Task") -> None:
@@ -1074,8 +1078,14 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         """
         lock = cls._generation_lock_for_running_loop()
         lock.demand += 1
+        counted = holder is not None and holder.kind != HOLDER_MAINTENANCE
+        if counted:
+            lock.waiting += 1
         try:
             async with lock:
+                if counted:
+                    lock.waiting = max(0, lock.waiting - 1)
+                    counted = False
                 lock.holder = holder or GenerationHolder()
                 try:
                     await drain_pending_reset()
@@ -1084,12 +1094,30 @@ class BaseEngine(ABC, metaclass=EngineMeta):
                     lock.holder = None
         finally:
             lock.demand = max(0, lock.demand - 1)
+            if counted:
+                # Cancelled while queued: it never reached the holder branch.
+                lock.waiting = max(0, lock.waiting - 1)
 
     @classmethod
     def generation_status(cls) -> dict:
-        """Who holds the generation lock and how many wait for it. Takes
-        nothing: reads the lock's holder label and demand counter."""
-        lock = cls._generation_lock_for_running_loop()
+        """Who holds the generation lock and how many wait for it.
+
+        Takes nothing and changes nothing: it reads the lock and its loop
+        as they are, and answers "not busy" when there is no lock yet or it
+        belongs to another loop. ``waiting`` counts the labelled
+        acquisitions other than ``maintenance`` (the ticks queue on the lock
+        too but are not work anyone waits on). A ``maintenance`` hold lasts
+        well under a second: treat it as transient. ``busy`` with a null
+        ``holder`` can show for a moment between two holders (the lock is
+        handed to the next waiter, which has not run yet).
+        """
+        lock = BaseEngine._generation_lock
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if lock is None or BaseEngine._generation_lock_loop is not loop:
+            return {"busy": False, "holder": None, "waiting": 0}
         holder = lock.holder
         busy = lock.locked() or lock.demand > 0
         return {
@@ -1097,7 +1125,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
             "holder": (
                 {"kind": holder.kind, "conversation_id": holder.conversation_id} if holder else None
             ),
-            "waiting": max(0, lock.demand - 1) if busy else 0,
+            "waiting": lock.waiting if busy else 0,
         }
 
     @classmethod

@@ -801,3 +801,78 @@ async def test_refused_try_guard_leaves_the_holder_alone(monkeypatch):
             "conversation_id": 3,
         }
     assert _GuardEngine.generation_status()["holder"] is None
+
+
+# ───────────────────── waiting counts only labelled waiters ─────────────────────
+
+
+async def test_a_maintenance_tick_waiting_is_not_a_waiter():
+    from src.engines.base_engine import GenerationHolder
+
+    release = asyncio.Event()
+    inside = asyncio.Event()
+
+    async def _turn():
+        async with _GuardEngine.generation_guard(GenerationHolder("conversation", 1)):
+            inside.set()
+            await release.wait()
+
+    async def _tick():
+        async with _GuardEngine._acquire_generation_lock():
+            pass
+
+    t1 = asyncio.create_task(_turn())
+    await inside.wait()
+    t2 = asyncio.create_task(_tick())
+    await asyncio.sleep(0.01)
+    status = _GuardEngine.generation_status()
+    assert status["busy"] is True
+    assert status["waiting"] == 0
+    release.set()
+    await asyncio.gather(t1, t2)
+
+
+async def test_a_second_conversation_waiting_counts_and_cancel_lowers_it():
+    from src.engines.base_engine import GenerationHolder
+
+    release = asyncio.Event()
+    inside = asyncio.Event()
+
+    async def _turn():
+        async with _GuardEngine.generation_guard(GenerationHolder("conversation", 1)):
+            inside.set()
+            await release.wait()
+
+    async def _other():
+        async with _GuardEngine.generation_guard(GenerationHolder("conversation", 2)):
+            pass
+
+    t1 = asyncio.create_task(_turn())
+    await inside.wait()
+    t2 = asyncio.create_task(_other())
+    await asyncio.sleep(0.01)
+    assert _GuardEngine.generation_status()["waiting"] == 1
+    t2.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t2
+    assert _GuardEngine.generation_status()["waiting"] == 0
+    release.set()
+    await t1
+
+
+async def test_status_has_no_side_effect_without_a_lock():
+    BaseEngine._generation_lock = None
+    BaseEngine._generation_lock_loop = None
+    assert _GuardEngine.generation_status() == {"busy": False, "holder": None, "waiting": 0}
+    assert BaseEngine._generation_lock is None
+
+
+async def test_status_ignores_a_lock_of_another_loop():
+    from src.engines.base_engine import _GenerationLock
+
+    stale = _GenerationLock()
+    stale.demand = 3
+    BaseEngine._generation_lock = stale
+    BaseEngine._generation_lock_loop = object()
+    assert _GuardEngine.generation_status() == {"busy": False, "holder": None, "waiting": 0}
+    assert BaseEngine._generation_lock is stale
