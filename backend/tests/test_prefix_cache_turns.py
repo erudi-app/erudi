@@ -76,9 +76,9 @@ class _RecEngine(BaseEngine):
 
     @classmethod
     @asynccontextmanager
-    async def generation_guard(cls):
+    async def generation_guard(cls, holder=None):
         try:
-            async with super().generation_guard():
+            async with super().generation_guard(holder):
                 cls.events.append(("guard-acquired", None))
                 yield
         finally:
@@ -708,3 +708,69 @@ async def test_a_disconnect_during_the_compaction_reset_holds_every_next_acquire
     assert _index(("rewrite-end", None)) < _index(("next-proceeded", acquirer))
     if acquirer == "turn":
         assert _index(("rewrite-end", None)) < _index(("claim-start", "conv:next"))
+
+
+# ===================== the generation status names the holder =====================
+
+
+def _spy_build(monkeypatch, model):
+    seen = []
+
+    def _build(llm, **kw):
+        seen.append({"holder": _holder_now()})
+        return model
+
+    monkeypatch.setattr(runner_module, "build_chat_model", _build)
+    return seen
+
+
+async def test_the_status_names_a_conversation_turn_and_its_id(monkeypatch):
+    seen = _spy_build(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content="ok")])))
+
+    _ = [e async for e in _stream(AgentRunner(checkpointer=InMemorySaver()), thread_id="42")]
+
+    assert seen[0]["holder"] == {"kind": "conversation", "conversation_id": 42}
+
+
+async def test_the_status_names_an_arena_run(monkeypatch):
+    seen = _spy_build(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content="d")])))
+
+    _ = [
+        t
+        async for t in AgentRunner(checkpointer=None).astream_text(
+            llm=_Llm(),
+            user_message="hi",
+            system_prompt="s",
+            params=_PARAMS,
+            thread_id=None,
+            summarize=False,
+        )
+    ]
+
+    assert seen[0]["holder"] == {"kind": "arena", "conversation_id": None}
+
+
+async def test_the_status_names_a_title_stream_and_its_conversation(monkeypatch):
+    seen = _spy_build(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content="T")])))
+
+    _ = [
+        t
+        async for t in AgentRunner(checkpointer=None).astream_oneshot(
+            llm=_Llm(),
+            prompt_text="p",
+            temperature=0.5,
+            top_p=0.9,
+            max_tokens=12,
+            conversation_id=9,
+        )
+    ]
+
+    assert seen[0]["holder"] == {"kind": "title", "conversation_id": 9}
+
+
+def _holder_now():
+    """The lock's holder label read off the lock itself: the model is built
+    and the brake sampled on worker threads, where ``generation_status``
+    (which needs the running loop) cannot answer."""
+    holder = BaseEngine._generation_lock.holder
+    return {"kind": holder.kind, "conversation_id": holder.conversation_id} if holder else None

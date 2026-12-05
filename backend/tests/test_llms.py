@@ -42,7 +42,7 @@ class _FakeEngine:
         self.adoptions = []
 
     @contextlib.asynccontextmanager
-    async def generation_guard(self):
+    async def generation_guard(self, holder=None):
         yield
 
     def serves_artifact_under(self, link):

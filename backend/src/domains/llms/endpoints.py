@@ -118,6 +118,7 @@ from src.domains.llms.schemas import (
     DependentsResponse,
     RebindRequest,
     LoadedModelResponse,
+    GenerationStatusResponse,
     UnloadRequest,
     ConversationDefaultsResponse,
     ConversationDefaultsUpdate,
@@ -130,6 +131,7 @@ from src.domains.llms.services import (
     cancel_download_job,
     download_llm,
     download_task_running,
+    get_generation_status_snapshot,
     track_download,
 )
 from src.domains.llms.hf_search import search_huggingface
@@ -149,6 +151,7 @@ from src.utils.hf_model_metadata import (
 
 from src.core.logging import logger
 from src.core import config
+from src.engines.base_engine import GenerationHolder, HOLDER_MAINTENANCE, HOLDER_UNLOAD
 from src.database.generation_hints import (
     capture_generation_hints,
     read_local_generation_hints,
@@ -732,6 +735,26 @@ async def get_loaded_llm(llm_repo: Llm_Repository = Depends(get_llm_repository))
     return LoadedModelResponse(llm_id=llm.id, name=llm.name)
 
 
+@router.get("/generation/status", response_model=GenerationStatusResponse)
+async def get_generation_status() -> GenerationStatusResponse:
+    """Who holds the engine's single generation lock, and how many wait.
+
+    Cheap: no lock is taken and no database is read. ``holder.kind`` is
+    ``conversation``, ``arena``, ``title``, ``compact``, ``unload`` or
+    ``maintenance`` (the idle, memory and contention ticks, and the re-key
+    before an assistant delete; a model delete is ``unload``);
+    ``conversation_id`` is set for the three that belong to a conversation.
+    ``maintenance`` holds last well under a second: treat them as transient.
+    ``waiting`` counts the queued work other than those ticks. ``busy`` with
+    a null ``holder`` can show for a moment between two holders.
+
+    Example:
+        GET /erudi/llms/generation/status ->
+        {"busy": true, "holder": {"kind": "conversation", "conversation_id": 42}, "waiting": 1}
+    """
+    return GenerationStatusResponse(**get_generation_status_snapshot())
+
+
 @router.post("/loaded/unload", status_code=http_status.HTTP_204_NO_CONTENT)
 async def unload_loaded_llm(
     payload: UnloadRequest,
@@ -965,7 +988,7 @@ async def _unload_if_resident(llm_id: int, weights: Optional[str] = None) -> Non
     by_id = str(getattr(engine, "_model_id", None)) == str(llm_id)
     if not by_id and not (weights and engine.serves_artifact_under(Path(weights))):
         return
-    async with engine.generation_guard():
+    async with engine.generation_guard(GenerationHolder(HOLDER_UNLOAD)):
         await asyncio.to_thread(engine.cleanup)
     logger.info(f"Unloaded model {llm_id} before deleting it")
 
@@ -990,7 +1013,7 @@ async def _rekey_or_unload_before_assistant_delete(llm: Llm, llm_repo: Llm_Repos
         return
     siblings = llm_repo.get_weight_siblings(llm)
     adopt = getattr(engine, "adopt_loaded_model", None)
-    async with engine.generation_guard():
+    async with engine.generation_guard(GenerationHolder(HOLDER_MAINTENANCE)):
         if str(getattr(engine, "_model_id", None)) != str(llm.id):
             return
         for sibling in siblings:
