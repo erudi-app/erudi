@@ -71,6 +71,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const CONTENTION =
@@ -185,6 +186,7 @@ const httpError = (status, type) =>
   });
 
 beforeEach(() => {
+  resetTurnStore();
   vi.clearAllMocks();
   postMock.mockReset();
   patchMock.mockReset();

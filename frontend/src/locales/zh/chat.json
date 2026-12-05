@@ -15,7 +15,12 @@
     "searchLabel": "搜索对话",
     "clearSearch": "清除搜索",
     "noResults": "没有匹配的对话。",
-    "searchFailed": "搜索失败，请重试。"
+    "searchFailed": "搜索失败，请重试。",
+    "badge": {
+      "answering": "正在回答",
+      "ready": "回答已就绪",
+      "failed": "回答失败"
+    }
   },
   "export": {
     "action": "导出为 Markdown",
@@ -88,7 +93,8 @@
       "description": "查看此对话占用了模型上下文的多少"
     },
     "needsConversation": "{{command}} 需在对话创建后才能使用：请先发送第一条消息。",
-    "pickModelFirst": "此对话没有模型：请先通过“模型”选择一个。"
+    "pickModelFirst": "此对话没有模型：请先通过“模型”选择一个。",
+    "waitForAnswer": "请等待回答结束后再使用 /{{command}}。"
   },
   "config": {
     "title": "对话设置",

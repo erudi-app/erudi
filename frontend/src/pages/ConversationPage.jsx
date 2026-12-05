@@ -1,20 +1,33 @@
 import React, {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useState,
   useCallback,
   useRef,
   useSyncExternalStore,
 } from "react";
-import { useParams, useNavigate, useLocation } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import Sidebar from "../components/Sidebar";
 import ChatCollapsibleSection from "../components/ChatCollapsibleSection";
 import QuestionInput from "../components/QuestionInput";
 import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
-import { isEphemeral, markEphemeral } from "../utils/ephemeralConversations";
-import { trackTurn } from "../utils/conversationTurns";
+import { markEphemeral } from "../utils/ephemeralConversations";
+import useConversationTurn from "../shared/turns/useConversationTurn";
+import {
+  acknowledgeSettled,
+  clearEngineFailure,
+  clearMemoryWarning,
+  engineVersion,
+  getSnapshot,
+  registerFlusher,
+  send as sendTurn,
+  setViewing,
+  subscribe as subscribeTurns,
+} from "../shared/turns/turnStore";
+import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
 import FreeGraphicsCardButton from "../components/FreeGraphicsCardButton";
 import CommandPopups from "../components/CommandPopups";
@@ -46,7 +59,6 @@ import {
 } from "../shared/compactingConversations";
 import {
   ERROR_SENTINEL,
-  baseName,
   getAttachmentNames,
   getDisplayContent,
   getImagePaths,
@@ -60,29 +72,15 @@ import { apiErrorCodeMessage, failureForLog, requestErrorText } from "../utils/a
 import {
   automaticCompactions,
   errorDetailOf,
-  errorTurnTrace,
   hasStripEvents,
   manualCompactions,
 } from "../utils/traceEvents";
 
 const log = createLogger("ConversationPage");
 
-// The red line of a failed turn goes below whatever the model had already
-// written, as the backend stores it (a paragraph of its own).
-const joinFailure = (partial, failure) => {
-  // Exactly one blank line: a notice already ends with one.
-  const head = partial.replace(/\n+$/, "");
-  return head ? `${head}\n\n${failure}` : failure;
-};
-
 // Presentation-only tokens kept out of the JSX tree (they are class names and
 // CSS, not copy).
 const HIDE_SCROLLBAR_CSS = "::-webkit-scrollbar { display: none; }";
-// Streamed answer and thinking text reaches the page at most once per this many
-// milliseconds (about 30 renders a second): a burst of tokens costs one render
-// of the message being written (#618). A timer rather than an animation frame
-// so that a hidden or minimized window, where frames stop, keeps receiving.
-const ANSWER_FLUSH_MS = 33;
 
 // The amber memory warning's copy, by the `reason` the backend sends.
 const MEMORY_WARNING_KEYS = {
@@ -109,9 +107,19 @@ const GPU_CONTENTION_STATUS_PATH = "/hardware/gpu_contention/status";
 const GPU_CONTENTION_POLL_MS = 10_000;
 // The slash commands a conversation offers, in the composer and the header.
 const COMMANDS = commandsFor(COMMAND_SCOPES.CONVERSATION);
-// While an answer streams, switching model waits for it to end, and so does
-// /context (a snapshot taken mid-turn would outlive the turn as if current).
-const COMMANDS_DISABLED_WHILE_ANSWERING = ["model", "context"];
+// While THIS conversation's turn is live — from the send to the end of the
+// stream — switching model waits for it to end (the header would name a model
+// other than the one answering), and so do /context (a snapshot taken
+// mid-turn would outlive the turn as if current) and /compact (the history it
+// rewrites is being written). Applied in the header and in the composer.
+const COMMANDS_DISABLED_WHILE_ANSWERING = ["model", "context", "compact"];
+// What the composer's drop-up offers while this conversation answers.
+const COMMANDS_WHILE_ANSWERING = COMMANDS.filter(
+  (command) => !COMMANDS_DISABLED_WHILE_ANSWERING.includes(command.name)
+);
+const COMMANDS_GATED_WHILE_ANSWERING = COMMANDS.filter((command) =>
+  COMMANDS_DISABLED_WHILE_ANSWERING.includes(command.name)
+);
 // Every command waits while /compact runs.
 const ALL_COMMAND_NAMES = COMMANDS.map((command) => command.name);
 // A /compact the backend has not answered after this long is given up (the
@@ -194,23 +202,6 @@ function compactOutcome(ok, body) {
     after: AFTER_COMPACT.REREAD,
   };
 }
-// A query whose `client_turn_id` already names a turn of its conversation is
-// refused before anything is written (`TURN_ID_REUSED` in
-// backend/src/domains/conversations/services.py): a 409 whose detail says
-// this reason, or this `refused` reason on the stream's `error` event.
-const TURN_ID_REUSED = "turn_id_reused";
-const isReusedTurnRefusal = async (response) => {
-  if (response.status !== 409 || typeof response.json !== "function") {
-    return false;
-  }
-  try {
-    const body = await response.json();
-    return body?.error?.detail?.reason === TURN_ID_REUSED;
-  } catch {
-    // An unreadable body is not this refusal: the generic failure path says it.
-    return false;
-  }
-};
 const alignmentClassFor = (isUser) => (isUser ? "items-end" : "items-start");
 const bubbleClassFor = (isUser, isError) => {
   if (isUser) {
@@ -219,34 +210,184 @@ const bubbleClassFor = (isUser, isError) => {
   return isError ? "text-red-400 mr-auto rounded-tl-none" : " text-white mr-auto rounded-tl-none";
 };
 
-// Reconcile a fetched message list with the current one (#303). Fetched DB rows
-// win, but trailing LOCAL messages the fetch does not cover yet are kept: the
-// in-flight streaming bubble, or a just-finished turn whose DB insert the
-// refetch raced. A blind replacement here erased streamed answers (the later
-// flushes match by message id and silently no-op once the bubble is gone).
-// Kept messages are matched away by content on a later refetch.
-const mergeFetchedMessages = (prev, fetched) => {
-  const covered = (m) =>
-    fetched.some(
-      (f) => f.sender === m.sender && (f.content || "").trim() === (m.content || "").trim()
-    );
-  const tail = [];
-  for (let i = prev.length - 1; i >= 0; i--) {
-    const m = prev[i];
-    if (m.streaming || (m.local && !covered(m))) {
-      tail.unshift(m);
-    } else {
-      break;
+// Whether a fetched DB row matches a bubble the turn store still holds
+// (#303): by persisted id when the backend sent one (the `turn` and `done`
+// events), by content otherwise — the raw text, or the readable text with the
+// internal attachment markers stripped (a stored user row carries them, the
+// optimistic bubble does not).
+const rowMatches = (row, sender, content, messageId) => {
+  if (messageId !== null && messageId !== undefined) {
+    return row.id === messageId;
+  }
+  if (row.sender !== sender) {
+    return false;
+  }
+  const stored = (row.content || "").trim();
+  const local = (content || "").trim();
+  return stored === local || getDisplayContent(stored).trim() === local;
+};
+
+// Only a row persisted AFTER the turn was sent may cover its bubbles: each
+// turn carries the highest row id its sender saw (`baselineRowId`), so an old
+// row with the same text (a re-sent "continue", a second image-only message)
+// never hides the new bubble and never releases a settled turn. Without a
+// baseline (none was known at send time) any row may cover, as before.
+const isNewRow = (row, baselineRowId) =>
+  baselineRowId === null ||
+  baselineRowId === undefined ||
+  (typeof row.id === "number" && row.id > baselineRowId);
+
+// A row covers at most ONE tail bubble: claimed rows are spent. Returns the
+// covering row, or null.
+const claimCoveringRow = (rows, used, baselineRowId, sender, content, messageId) => {
+  for (const row of rows) {
+    if (used.has(row.id) || !isNewRow(row, baselineRowId)) {
+      continue;
+    }
+    if (rowMatches(row, sender, content, messageId)) {
+      used.add(row.id);
+      return row;
     }
   }
-  return [...fetched, ...tail];
+  return null;
+};
+
+// A settled assistant with nothing to show: a turn aborted before the model
+// wrote a word. Its bubble is never rendered — the persisted row (the
+// interrupted marker, B1) says what happened.
+const settledAssistantEmpty = (settled) =>
+  !settled.assistant.content && !settled.assistant.trace?.length;
+
+// What covers a settled turn's ASSISTANT. A completed turn (`done`) matches
+// by id, then by content. A turn that ended without `done` (stopped, lost
+// connection) never matches by content — the backend persisted something
+// else: the tokens in flight, or the notes and the interrupted marker — so
+// the DB is authoritative: the first assistant row after the turn's own user
+// row covers it.
+const claimSettledAssistantRow = (rows, used, settled, userRow) => {
+  if (settled.completed) {
+    return claimCoveringRow(
+      rows,
+      used,
+      settled.baselineRowId,
+      "llm",
+      settled.assistant.content,
+      settled.assistantMessageId
+    );
+  }
+  const floor = typeof userRow?.id === "number" ? userRow.id : settled.baselineRowId;
+  for (const row of rows) {
+    if (used.has(row.id) || row.sender !== "llm" || !isNewRow(row, floor)) {
+      continue;
+    }
+    used.add(row.id);
+    return row;
+  }
+  return null;
+};
+
+// Whether a refetch covers the settled turn (what releases it): its user row
+// first, then its assistant row by the rule above.
+const settledCoveredBy = (rows, settled) => {
+  const used = new Set();
+  const userRow = claimCoveringRow(
+    rows,
+    used,
+    settled.baselineRowId,
+    "user",
+    settled.user.content,
+    settled.userMessageId
+  );
+  return Boolean(userRow && claimSettledAssistantRow(rows, used, settled, userRow));
+};
+
+// The thread the page renders is the fetched DB rows PLUS the turn store's
+// tail: the settled turn a refetch does not cover yet (its DB insert raced,
+// #303), the live turn's bubbles, then the queued messages. A blind list
+// replacement here once erased streamed answers; now the store owns them and
+// the fetched rows only ever cover them away.
+const turnTail = (snapshot, fetched) => {
+  const tail = [];
+  const used = new Set();
+  const userBubble = (turnId, user) => ({
+    id: `turn-${turnId}-user`,
+    sender: "user",
+    content: user.content,
+    images: user.images,
+    attachmentNames: user.attachmentNames,
+    local: true,
+  });
+  const { settled, live, queue } = snapshot;
+  if (settled) {
+    const userRow = claimCoveringRow(
+      fetched,
+      used,
+      settled.baselineRowId,
+      "user",
+      settled.user.content,
+      settled.userMessageId
+    );
+    if (!userRow) {
+      tail.push(userBubble(settled.turnId, settled.user));
+    }
+    const assistantRow = claimSettledAssistantRow(fetched, used, settled, userRow);
+    if (!assistantRow && !settledAssistantEmpty(settled)) {
+      tail.push({
+        id: `turn-${settled.turnId}-assistant`,
+        sender: "llm",
+        content: settled.assistant.content,
+        trace: settled.assistant.trace,
+        streaming: false,
+        local: true,
+      });
+    }
+  }
+  if (live) {
+    if (
+      !claimCoveringRow(
+        fetched,
+        used,
+        live.baselineRowId,
+        "user",
+        live.user.content,
+        live.userMessageId
+      )
+    ) {
+      tail.push(userBubble(live.turnId, live.user));
+    }
+    tail.push({
+      id: `turn-${live.turnId}-assistant`,
+      sender: "llm",
+      content: live.assistant.content,
+      trace: live.assistant.trace,
+      streaming: true,
+      reloading: live.assistant.reloading,
+      compacting: live.assistant.compacting,
+      local: true,
+    });
+  }
+  for (const queued of queue) {
+    tail.push(userBubble(queued.turnId, queued.user));
+  }
+  return tail;
 };
 
 export default function ConversationPage() {
   const { t } = useTranslation();
   const { id } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
+
+  // This conversation's turn, owned by the session store (shared/turns): it
+  // keeps running when the page shows another conversation, and the page
+  // reattaches to it by subscribing. `messages` below holds the fetched DB
+  // rows only; the snapshot's tail is appended at render.
+  const turnSnapshot = useConversationTurn(id);
+  const liveHere = turnSnapshot.live !== null;
+  // Whether ANY turn holds the engine (this conversation, another one, the
+  // Arena): what gates "Free the graphics card" and pauses the contention poll.
+  const engineBusy = useSyncExternalStore(subscribeEngineSlot, isEngineBusy);
+  // +1 at each turn end, any conversation: the loaded model may have changed.
+  const turnsEnded = useSyncExternalStore(subscribeTurns, engineVersion);
 
   const [messages, setMessages] = useState([]);
   const [copiedMessageId, setCopiedMessageId] = useState(null);
@@ -261,13 +402,9 @@ export default function ConversationPage() {
 
   // A turn that died because the graphics card could not run the model carries
   // an engine code on its error event. The red bubble stays as it is; the code
-  // additionally opens the decision dialog, which is the only place the user
-  // can act on it.
-  const [engineFailure, setEngineFailure] = useState(null);
-  const [initialHandled, setInitialHandled] = useState(false);
-  const [loading, setLoading] = useState(false);
-  // Turns completed on this page; bumped once each turn is over.
-  const [turnsEnded, setTurnsEnded] = useState(0);
+  // additionally opens the decision dialog — held by the store, shown when the
+  // page displays this conversation (it names the conversation's model).
+  const engineFailure = turnSnapshot.engineFailure;
   // Unloads asked from the GPU contention notice: the header's Unload button
   // reads the loaded model again after each.
   const [cardsFreed, setCardsFreed] = useState(0);
@@ -280,7 +417,7 @@ export default function ConversationPage() {
   // the command popups and the send path. Hydrated from the conversation row,
   // every change saved as it is made.
   const conversationSettings = useConversationSettings(id);
-  const { adopt, loadStamp, flush, getValues, changeModel } = conversationSettings;
+  const { adopt, loadStamp, flush, changeModel } = conversationSettings;
   // The command being run (its popup is open), or null.
   const [openCommand, setOpenCommand] = useState(null);
   // The conversation could not be read: an error with a Retry, which runs
@@ -288,14 +425,18 @@ export default function ConversationPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
-  const [firstReplyPending, setFirstReplyPending] = useState(false);
+  // The first exchange's answer takes longer (the model loads cold): the
+  // store derives it and clears it at the first stream event.
+  const firstReplyPending = turnSnapshot.live?.firstReply ?? false;
   // An ephemeral conversation (#428): badged, never exported, never titled,
   // deleted when the route leaves it (EphemeralConversationGuard).
   const [ephemeral, setEphemeral] = useState(false);
   // The amber memory warning (1.1.2): the LATEST turn's `memory_warning`
   // stream event, or null. Transient by design — never persisted, never in
-  // the message content — and cleared by the next turn that carries none.
-  const [memoryWarning, setMemoryWarning] = useState(null);
+  // the message content — held per conversation by the turn store, cleared
+  // by the next turn that carries none, when the page leaves the
+  // conversation, and when its model changes.
+  const memoryWarning = turnSnapshot.memoryWarning;
   // /compact (#585): whether one runs for this conversation (the session's
   // store, so leaving the page and coming back still shows it locked), the
   // runs this page started, and the one-line outcome of a command above the
@@ -330,15 +471,12 @@ export default function ConversationPage() {
     };
   }, [id]);
 
-  // A memory warning is about ONE conversation on THIS machine right now:
-  // switching conversations must never show conversation A's warning over B.
-  // The state starts over while rendering, so no render shows the previous
-  // conversation's warning or notice under the new id; the usage epoch moves
-  // in the effect.
+  // The page-local notices start over while rendering, so no render shows the
+  // previous conversation's state under the new id; the usage epoch moves in
+  // the effect.
   const [seenConversationId, setSeenConversationId] = useState(id);
   if (seenConversationId !== id) {
     setSeenConversationId(id);
-    setMemoryWarning(null);
     setOpenCommand(null);
     setLoadFailed(false);
     setCommandNotice(null);
@@ -348,18 +486,37 @@ export default function ConversationPage() {
   useEffect(() => {
     contextEpochRef.current += 1;
   }, [id]);
+  // The store is told what the page shows: a turn ending here ends seen (no
+  // sidebar badge), and a memory warning is a statement about ONE
+  // conversation on THIS machine right now — leaving the conversation clears
+  // its warning, so coming back never shows a stale one (today's "never A's
+  // warning over B" rule, kept).
+  useEffect(() => {
+    setViewing(id);
+    return () => {
+      setViewing(null);
+      clearMemoryWarning(id);
+    };
+  }, [id]);
   // A memory warning is about the conversation's model too: when the user
   // picks another one, it no longer applies (and the GPU contention notice's
   // action would name a model that is not loaded). The first value read for
   // a conversation is not a change.
   const conversationLlmId = conversationSettings.values.llm_id;
-  const [seenLlmId, setSeenLlmId] = useState(conversationLlmId);
-  if (seenLlmId !== conversationLlmId) {
-    setSeenLlmId(conversationLlmId);
-    if (seenLlmId !== null && seenLlmId !== undefined) {
-      setMemoryWarning(null);
+  const seenLlmRef = useRef(null);
+  useEffect(() => {
+    const seen = seenLlmRef.current;
+    seenLlmRef.current = { id, llmId: conversationLlmId };
+    if (
+      seen &&
+      seen.id === id &&
+      seen.llmId !== null &&
+      seen.llmId !== undefined &&
+      seen.llmId !== conversationLlmId
+    ) {
+      clearMemoryWarning(id);
     }
-  }
+  }, [id, conversationLlmId]);
   // A ref, not state: the scroll handler updates it on every scroll event, and
   // reading it from the auto-scroll effect must NOT re-run that effect. As state
   // it did (the effect depended on it), so toggling it near the bottom snapped
@@ -388,30 +545,21 @@ export default function ConversationPage() {
   const copiedTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(copiedTimerRef.current), []);
 
-  // Refs to avoid putting messages.length in useCallback deps, which
-  // would cascade into the loadConversationData useEffect and overwrite
-  // in-flight streaming state with stale DB data.
-  const messagesLengthRef = useRef(0);
-  useLayoutEffect(() => {
-    messagesLengthRef.current = messages.length;
-  }, [messages.length]);
-  const isStreamingRef = useRef(false);
-
   // The `gpu_contention` notice says another app is taking the graphics card
   // NOW: while it shows, the cached contention state is polled about every
   // 10 s (a setTimeout chain), and the notice drops once the contention
   // ended (`active === false`; `null`, no reading, is not an end). The chain
-  // pauses while a turn runs -- its end re-evaluates the notice -- and a
-  // failed poll keeps the notice. The clear is functional
-  // and touches a gpu_contention notice only, never a warning of another
+  // pauses while the engine is busy (any conversation, the Arena) -- a turn's
+  // end re-evaluates the notice -- and a failed poll keeps the notice. The
+  // clear touches a gpu_contention notice only, never a warning of another
   // reason that replaced it meanwhile.
   const contentionShown = memoryWarning?.reason === "gpu_contention";
   // The contention notice goes: the contention ended, or the user freed the
   // graphics card (the notice's action unloaded the model; the next message
   // shows the reload state).
   const dropContentionNotice = useCallback(() => {
-    setMemoryWarning((current) => (current?.reason === "gpu_contention" ? null : current));
-  }, []);
+    clearMemoryWarning(id, { reason: "gpu_contention" });
+  }, [id]);
   const cardFreed = useCallback(() => {
     dropContentionNotice();
     setCardsFreed((count) => count + 1);
@@ -422,7 +570,7 @@ export default function ConversationPage() {
     let warned = false;
     let timer = null;
     const poll = async () => {
-      if (!isStreamingRef.current) {
+      if (!isEngineBusy()) {
         try {
           const status = await apiClient.get(GPU_CONTENTION_STATUS_PATH, { silentFailure: true });
           if (cancelled) return;
@@ -512,7 +660,60 @@ export default function ConversationPage() {
       });
   }, []);
 
+  // The session-only image bytes of a turn the store ran (the data URLs the
+  // user attached): the fetched row that covers that turn's user message
+  // inherits them, so the picture never flickers away when the refetch
+  // replaces the store's bubble (the disk restore would only bring it back a
+  // beat later, and never in the same session for file-picked images). Only
+  // the NEWEST row above the turn's baseline gets them: an older image-only
+  // message with the same (empty) text never inherits another turn's image.
+  const sessionImageRows = useCallback(
+    (rows) => {
+      const snapshot = getSnapshot(id);
+      const decorated = new Map();
+      const candidates = [
+        snapshot.settled && {
+          user: snapshot.settled.user,
+          messageId: snapshot.settled.userMessageId,
+          baselineRowId: snapshot.settled.baselineRowId,
+        },
+        snapshot.live && {
+          user: snapshot.live.user,
+          messageId: snapshot.live.userMessageId,
+          baselineRowId: snapshot.live.baselineRowId,
+        },
+      ];
+      for (const candidate of candidates) {
+        if (!candidate?.user.images?.length) {
+          continue;
+        }
+        let newest = null;
+        for (const row of rows) {
+          if (decorated.has(row.id) || !isNewRow(row, candidate.baselineRowId)) {
+            continue;
+          }
+          if (rowMatches(row, "user", candidate.user.content, candidate.messageId)) {
+            if (newest === null || row.id > newest.id) {
+              newest = row;
+            }
+          }
+        }
+        if (newest) {
+          decorated.set(newest.id, candidate.user.images);
+        }
+      }
+      return decorated;
+    },
+    [id]
+  );
+
+  // Readers of the message rows take a sequence number when they start; only
+  // the latest reader may write, so a slow older refetch never overwrites a
+  // newer one with stale rows.
+  const readSeqRef = useRef(0);
+
   const fetchMessagesAndConversations = useCallback(async () => {
+    const seq = ++readSeqRef.current;
     try {
       const [msgRes, convRes] = await Promise.all([
         tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
@@ -525,8 +726,9 @@ export default function ConversationPage() {
       convs.sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time));
       setConversations(convs);
       // The rows of a conversation the page has left (or a page that is
-      // gone) land nowhere: they would replace the other conversation's.
-      if (idRef.current !== id) return;
+      // gone) land nowhere, and neither do the rows of a read that a newer
+      // one has overtaken: they would replace fresher rows.
+      if (idRef.current !== id || readSeqRef.current !== seq) return;
       // initialize starred state from backend
       const starredMap = {};
       msgs.forEach((m) => {
@@ -535,561 +737,101 @@ export default function ConversationPage() {
         }
       });
       setStarredIds(starredMap);
+      const decoratedImages = sessionImageRows(msgs);
       setMessages((prev) => {
         const sameConv = loadedConvIdRef.current === id;
-        const fetched = msgs.map((m, i) => ({
+        return msgs.map((m, i) => ({
           ...m,
-          images: (sameConv && prev[i]?.images) || m.images,
+          images: (sameConv && prev[i]?.images) || decoratedImages.get(m.id) || m.images,
           imageRefusals: (sameConv && prev[i]?.imageRefusals) || m.imageRefusals,
         }));
-        return sameConv ? mergeFetchedMessages(prev, fetched) : fetched;
       });
       loadedConvIdRef.current = id;
     } catch (err) {
       log.error("Failed to fetch messages and conversations", err);
     }
-  }, [id]);
+  }, [id, sessionImageRows]);
 
-  const handleAsk = useCallback(
-    async (question, images = [], imagePaths = [], attachmentPaths = []) => {
-      setLoading(true);
-      isStreamingRef.current = true;
+  // The page's part of a turn: register the settings flush — a turn dispatched
+  // for this conversation awaits it, so a change still within its save delay
+  // is on the turn (the backend reads the stored values).
+  useEffect(() => registerFlusher(id, flush), [id, flush]);
 
-      // Sending is the user's return to the bottom: the view follows the
-      // answer again, and a pending scroll re-check must not undo that.
-      clearTimeout(scrollCheckTimerRef.current);
-      userScrolledUpRef.current = false;
-      setScrolledUp(false);
-
-      const isFirstMessage = messagesLengthRef.current === 0;
-
-      if (isFirstMessage) {
-        setFirstReplyPending(true);
-      }
-
-      // `local: true` marks optimistic entries a refetch may not know about
-      // yet, so mergeFetchedMessages keeps them instead of erasing them (#303).
-      const userMessage = {
-        id: Date.now(),
-        sender: "user",
-        content: question,
-        images,
-        // Names of the documents attached to this turn (#492): shown as chips
-        // right away; after a reload they come back from the stored markers.
-        attachmentNames: attachmentPaths.map(baseName),
-        local: true,
-      };
-
-      const assistantMessage = {
-        id: Date.now() + 1,
-        sender: "llm",
-        content: "",
-        // Live NDJSON trace (#90): thinking / tool_call / tool_result events
-        // collected as they stream, replayed by the TraceStrip above the bubble,
-        // and the compaction markers (#614) rendered above the strip.
-        // `streaming` gates the strip's expanded-while-only-content behavior.
-        trace: [],
-        streaming: true,
-        local: true,
-      };
-
-      setMessages((prev) => [...prev, userMessage, assistantMessage]);
-
-      // Leaving an ephemeral conversation, or deleting this one, aborts this
-      // answer (#428): the user asked for it, so the abort is neither an error
-      // nor a red bubble.
-      const turnController = new AbortController();
-      const untrackTurn = trackTurn(id, turnController);
-      const leftByUser = () => turnController.signal.aborted;
-
-      try {
-        // A change made just before sending (a slider still within its save
-        // delay, a save on its way) is saved first, so this turn runs on it.
-        await flush();
-        const current = getValues();
-        // The title runs BEFORE the chat, and the chat starts once the title
-        // stream has ended (success, HTTP error or network failure alike).
-        // llama.cpp runs one slot with no prompt cache, so a title that ran
-        // after the first turn would overwrite the conversation's KV and the
-        // second message would re-read the whole conversation. Both requests
-        // already serialize on the backend's generation lock, so awaiting adds
-        // only the title's own time (the prefill of the question, plus the
-        // model load when the model is cold) before the chat request starts
-        // its attachment and Knowledge Base preparation.
-        if (isFirstMessage && !isEphemeral(id)) {
-          await (async () => {
-            try {
-              const titleRes = await tracedFetch(
-                `${API_BASE_URL}/conversations/${id}/generate_title`,
-                {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ question }),
-                }
-              );
-
-              if (titleRes.ok) {
-                const reader = titleRes.body.getReader();
-                const decoder = new TextDecoder("utf-8");
-                let fullTitle = "";
-
-                let titleDone = false;
-                while (!titleDone) {
-                  const { done, value } = await reader.read();
-                  titleDone = done;
-                  if (done) {
-                    break;
-                  }
-
-                  const chunk = decoder.decode(value, { stream: true });
-                  fullTitle += chunk;
-
-                  const name = fullTitle.trim() || t("chat:conversation.untitled");
-                  setConversations((prevConvs) =>
-                    prevConvs.map((conv) => (conv.id === Number(id) ? { ...conv, name } : conv))
-                  );
-                }
-              }
-            } catch (err) {
-              log.error("Title generation failed", err);
-            }
-          })();
-        }
-
-        // Stream response using fetch + ReadableStream
-        const responseRes = await tracedFetch(`${API_BASE_URL}/conversations/${id}/query`, {
-          method: "POST",
-          signal: turnController.signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            question,
-            images,
-            image_paths: imagePaths,
-            attachments: attachmentPaths,
-            // The conversation's values, once loaded (the backend uses the
-            // stored ones otherwise); the instructions only reach the model
-            // through the turn.
-            ...(current.temperature === null ? {} : { temperature: current.temperature }),
-            ...(current.top_p === null ? {} : { top_p: current.top_p }),
-            ...(current.custom_prompt === null ? {} : { custom_prompt: current.custom_prompt }),
-          }),
-        });
-
-        if (responseRes.ok) {
-          // NDJSON reader (#90): the body is one JSON event per line
-          // (application/x-ndjson). We split on "\n" and carry the trailing
-          // partial line across reads. Answer events stream into the bubble
-          // exactly as raw text did before; thinking / tool_call / tool_result
-          // and compaction `done` accrue into the message's live trace;
-          // compaction `start` is a transient state; error maps to the red bubble;
-          // done is terminal. Unknown event types are ignored (forward compat).
-          // NOTE: the title-gen reader above is a SEPARATE plain-text loop.
-          const reader = responseRes.body.getReader();
-          const decoder = new TextDecoder("utf-8");
-          let buffer = ""; // partial-line carry across reads
-          let answerText = ""; // accumulated answer bubble text
-          const traceEvents = []; // ordered thinking / tool / compaction-done events
-          let gotFirstEvent = false;
-          let parseWarned = false;
-          let sawError = false;
-          let sawDone = false;
-          let sawMemoryWarning = false;
-          // The memory brake, the idle delay or the user's Unload button
-          // (`reason`) unloaded the model and this turn reloads it
-          // (`memory_reload`): shown in
-          // the pending bubble until the model speaks (its first answer,
-          // thinking or tool event), an error, or the end of the turn. Notices the backend streams as answer text
-          // come BEFORE it, so they never end it. Never persisted.
-          let reloading = false;
-          // A compaction in the pending bubble (#614): "during" from its
-          // `start` (typing indicator + "Summarizing earlier messages..."),
-          // "after" from its `done` (the indicator alone: the separator
-          // already says what was summarized, and the model still re-reads
-          // the shortened conversation -- clearing it outright would leave a
-          // blank bubble). The model speaking (its first answer, thinking or
-          // tool event), an error, or the end of the turn ends either.
-          let compacting = false;
-
-          // Push the current accumulators onto the streaming assistant message.
-          const flushMessage = () => {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessage.id
-                  ? {
-                      ...msg,
-                      content: answerText,
-                      trace: traceEvents.slice(),
-                      reloading,
-                      compacting,
-                    }
-                  : msg
-              )
-            );
-          };
-
-          // Answer and thinking text are pushed to the page at most once per
-          // ANSWER_FLUSH_MS (#618): the first token shows at once, tokens
-          // that arrive inside the window wait for its end, and one render
-          // carries them all. The accumulators above already hold the
-          // events in order, so a late flush loses nothing; every other
-          // event, the end of the turn and a dropped connection flush
-          // immediately.
-          let flushWindow = null; // timer of the window in progress
-          let flushPending = false; // answer text received inside the window
-          const flushNow = () => {
-            flushPending = false;
-            flushMessage();
-          };
-          const closeFlushWindow = () => {
-            clearTimeout(flushWindow);
-            flushWindow = null;
-          };
-          const openFlushWindow = () => {
-            flushWindow = setTimeout(() => {
-              flushWindow = null;
-              if (flushPending) {
-                flushNow();
-                openFlushWindow();
-              }
-            }, ANSWER_FLUSH_MS);
-          };
-          // `immediate` flushes inside a window already open and leaves it
-          // running, so the tokens that follow still coalesce.
-          const flushAnswer = (immediate = false) => {
-            if (flushWindow !== null && !immediate) {
-              flushPending = true;
-              return;
-            }
-            flushNow();
-            if (flushWindow === null) {
-              openFlushWindow();
-            }
-          };
-
-          const handleEvent = (evt) => {
-            if (!evt || typeof evt !== "object") {
-              return;
-            }
-            switch (evt.t) {
-              case "memory_reload":
-                // Why the model reloads picks the copy (RELOAD_COPY): "idle"
-                // (the idle delay unloaded it), "manual" (the user did) or
-                // "memory" (the memory brake did; also any other reason).
-                reloading = Object.hasOwn(RELOAD_COPY, evt.reason) ? evt.reason : "memory";
-                break;
-              case "compaction":
-                // `start` is the transient state; `done` is the marker the
-                // trace keeps (persisted, replayed on reload).
-                if (evt.phase === "start") {
-                  reloading = false;
-                  compacting = "during";
-                } else if (evt.phase === "done") {
-                  compacting = "after";
-                  traceEvents.push(evt);
-                }
-                break;
-              case "answer":
-                reloading = false;
-                compacting = false;
-                answerText += evt.text || "";
-                // An empty-answer line (#554) or a note opening the answer
-                // (#764): its kind, what it is translated from at display,
-                // joins the trace as persisted.
-                if (evt.curated_error) {
-                  traceEvents.push({ t: "curated_error", ...evt.curated_error });
-                }
-                if (evt.notice) {
-                  traceEvents.push({ t: "notice", ...evt.notice });
-                }
-                break;
-              case "thinking":
-              case "tool_call":
-              case "tool_result":
-                reloading = false;
-                compacting = false;
-                traceEvents.push(evt);
-                break;
-              case "error":
-                // The wire error event replaces the old in-band sentinel; map it
-                // back to the SAME red bubble the persisted sentinel produces
-                // (getDisplayContent / bubbleClass detect the sentinel substring).
-                // The backend error text is already sentinel-prefixed.
-                sawError = true;
-                reloading = false;
-                compacting = false;
-                // Refused before anything was written: the turn's id already
-                // names a turn of this conversation. The app's own answer, not
-                // a defect (WARNING), said in the interface language.
-                if (evt.refused === TURN_ID_REUSED) {
-                  log.warn(`Message to conversation ${id} refused: its turn id was already used`);
-                  answerText = joinFailure(
-                    answerText,
-                    `${ERROR_SENTINEL} ${t("chat:errors.turnIdReused")}`
-                  );
-                  break;
-                }
-                // The backend has the traceback; this side records that the
-                // turn failed, on which conversation, and the engine's reason.
-                // A curated turn (a prompt that does not fit, a timeout, the
-                // loop limit) is the app's own answer, not a defect: WARNING,
-                // so it does not badge the bug counter. A generic one is ERROR.
-                (evt.curated ? log.warn : log.error)(`Generation failed for conversation ${id}`, {
-                  code: evt.code || null,
-                  raw: evt.raw || null,
-                });
-                // Text streamed before the failure stays above the red line.
-                answerText = joinFailure(
-                  answerText,
-                  evt.text || `${ERROR_SENTINEL} ${t("chat:errors.generationFailed")}`
-                );
-                if (evt.detail) {
-                  traceEvents.push({
-                    t: "error_detail",
-                    text: evt.detail,
-                    request_id: evt.request_id || null,
-                  });
-                }
-                // A curated turn's kind and numbers (#690): its sentence is
-                // shown in the interface language, as after a reload.
-                if (evt.curated_error) {
-                  traceEvents.push({ t: "curated_error", ...evt.curated_error });
-                }
-                // The engine identified WHY it failed (a card the bundled CUDA
-                // build cannot drive, a driver too old, VRAM exhaustion): raise
-                // the dialog that offers the matching remedy. Untyped failures
-                // stay a red bubble and nothing else, as they always have.
-                // A command popup open meanwhile closes first: the dialog
-                // takes the screen and the keyboard.
-                if (evt.code) {
-                  setOpenCommand(null);
-                  setEngineFailure({ code: evt.code, raw: evt.raw });
-                }
-                break;
-              case "memory_warning":
-                // Statement about NOW (this machine, this load): page state
-                // only — never appended to the answer text or the trace, so
-                // it survives neither the copy path nor a reload.
-                // The copy follows `reason` (`bound` / `pressure` /
-                // `pressure_external` / `gpu_contention`); `bound` alone
-                // quotes a size.
-                sawMemoryWarning = true;
-                setMemoryWarning({
-                  reason: evt.reason,
-                  // Conversation + loaded model: what the `bound` copy quotes.
-                  footprintBytes: evt.footprint_bytes,
-                });
-                break;
-              case "done":
-                sawDone = true;
-                reloading = false;
-                compacting = false;
-                break;
-              default:
-                // Unknown event type: ignore for forward compatibility.
-                break;
-            }
-          };
-
-          const processLine = (rawLine) => {
-            const line = rawLine.trim();
-            if (!line) {
-              return;
-            }
-            let evt;
-            try {
-              evt = JSON.parse(line);
-            } catch (parseError) {
-              // The line is skipped and the stream goes on: degraded, once
-              // per turn so a garbled stream cannot flood the log.
-              if (!parseWarned) {
-                parseWarned = true;
-                log.warn(`Skipping an unparseable stream line (${line.length} chars)`, parseError);
-              }
-              return;
-            }
-            // `turn` says the question is persisted (its row id, the turn's
-            // client id): not the model speaking, so the typing indicator and
-            // the first-reply hint stay up, and nothing on the page changes.
-            if (evt?.t === "turn") {
-              return;
-            }
-            // The first answer text of the turn ends the live trace strip (it
-            // collapses) and replaces the typing indicator: a state change the
-            // user sees at once, whatever window thinking opened.
-            const startsAnswer = evt.t === "answer" && answerText === "";
-            handleEvent(evt);
-            // A memory warning is a statement about the machine, not the
-            // model's reply: said before the answer (the GPU contention
-            // notice at a turn's start), it leaves the typing indicator and
-            // the first-reply hint up for the prefill.
-            if (!gotFirstEvent && evt.t !== "memory_warning") {
-              gotFirstEvent = true;
-              setLoading(false);
-              setFirstReplyPending(false);
-            }
-            // Plain answer text and reasoning text are the high-rate events
-            // (a reasoning model streams thousands of thinking tokens);
-            // anything else changes what the bubble shows besides text, so it
-            // flushes now (and carries the text received so far with it).
-            if ((evt.t === "answer" && !evt.curated_error) || evt.t === "thinking") {
-              flushAnswer(startsAnswer);
-            } else {
-              flushNow();
-            }
-          };
-
-          try {
-            let responseDone = false;
-            while (!responseDone && !sawDone) {
-              const { done, value } = await reader.read();
-              responseDone = done;
-              if (done) {
-                break;
-              }
-
-              buffer += decoder.decode(value, { stream: true });
-              let newlineIdx;
-              while (!sawDone && (newlineIdx = buffer.indexOf("\n")) !== -1) {
-                const rawLine = buffer.slice(0, newlineIdx);
-                buffer = buffer.slice(newlineIdx + 1);
-                processLine(rawLine);
-              }
-            }
-            // Defensive flush of any trailing line (NDJSON ends every line with
-            // "\n", so this normally no-ops).
-            if (!sawDone && buffer.trim()) {
-              processLine(buffer);
-              buffer = "";
-            }
-          } catch (streamError) {
-            if (leftByUser()) {
-              log.info(`Answer of conversation ${id} abandoned: the user left or deleted it`);
-            } else {
-              log.error("Streaming error during response generation", streamError);
-              answerText = joinFailure(
-                answerText,
-                `${ERROR_SENTINEL} ${t("chat:errors.connectionInterrupted")}`
-              );
-              sawError = true;
-              flushNow();
-            }
-          } finally {
-            // The final update below carries everything received: the
-            // window in progress has nothing left to say.
-            closeFlushWindow();
-            flushPending = false;
-            assistantMessage.content = answerText;
-            // A completed turn that carried no memory warning clears the amber
-            // block: the margin recovered (compaction sufficed, or the model
-            // changed), so a stale warning must not linger.
-            if (!sawMemoryWarning) {
-              setMemoryWarning(null);
-            }
-            // Turn is over: stop the live strip (it settles to the collapsed
-            // summary) and keep only the compactions and the failure's cause
-            // of an error turn's trace to match persisted history (the backend
-            // persists nothing else for error turns).
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantMessage.id
-                  ? {
-                      ...msg,
-                      content: answerText,
-                      trace: sawError ? errorTurnTrace(traceEvents) : traceEvents.slice(),
-                      streaming: false,
-                      reloading: false,
-                      compacting: false,
-                    }
-                  : msg
-              )
-            );
-          }
-        } else if (await isReusedTurnRefusal(responseRes)) {
-          // A 409 before anything was written: the turn's id already names a
-          // turn of this conversation. Nothing to store, not a defect.
-          log.warn(`Message to conversation ${id} refused: its turn id was already used`);
-          assistantMessage.content = `${ERROR_SENTINEL} ${t("chat:errors.turnIdReused")}`;
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMessage.id
-                ? {
-                    ...msg,
-                    content: assistantMessage.content,
-                    trace: null,
-                    streaming: false,
-                    reloading: false,
-                    compacting: false,
-                  }
-                : msg
-            )
-          );
-        } else {
-          log.error("Server error during response generation", { status: responseRes.status });
-
-          try {
-            await tracedFetch(`${API_BASE_URL}/conversations/${id}/store_error_message`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-            });
-          } catch (storeError) {
-            log.error("Failed to store error message", storeError);
-          }
-
-          assistantMessage.content = `${ERROR_SENTINEL} ${t("chat:errors.generationFailed")}`;
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantMessage.id
-                ? {
-                    ...msg,
-                    content: assistantMessage.content,
-                    trace: null,
-                    streaming: false,
-                    reloading: false,
-                    compacting: false,
-                  }
-                : msg
-            )
-          );
-        }
-      } catch (err) {
-        if (leftByUser()) {
-          log.info(`Message to conversation ${id} abandoned: the user left or deleted it`);
-        } else {
-          log.error("Failed to send message", err);
-        }
-      } finally {
-        untrackTurn();
-      }
-
-      isStreamingRef.current = false;
-      await fetchMessagesAndConversations();
-      // The turn is over (the model it loaded is up): the header's Unload
-      // button reads the loaded model again.
-      setTurnsEnded((count) => count + 1);
-      // The page moved to another conversation while this turn ran: its load
-      // waited for the turn (it never overwrites a streaming answer), so it
-      // runs now and the page shows what it names.
-      if (idRef.current !== null && idRef.current !== id) {
-        setLoadAttempt((n) => n + 1);
-      }
-
-      if (isFirstMessage) {
-        setFirstReplyPending(false);
-      }
-
-      setLoading(false);
-    },
-    [id, fetchMessagesAndConversations, t, flush, getValues]
-  );
-
-  // Load conversation data when ID changes
+  // A turn ended for this conversation (on screen or while the user looked
+  // elsewhere): read the DB rows again — the persisted turn covers the
+  // store's tail — and refresh the sidebar's order and title.
+  const endedSeenRef = useRef({ id, seq: turnSnapshot.endedSeq });
   useEffect(() => {
-    if (!id) {
+    const seen = endedSeenRef.current;
+    endedSeenRef.current = { id, seq: turnSnapshot.endedSeq };
+    if (seen.id !== id || seen.seq === turnSnapshot.endedSeq) {
       return;
     }
+    // Context is usable again once the turn is over (like Model): a snapshot
+    // taken while it streamed would describe a request already sent.
+    clearContextPanels();
+    fetchMessagesAndConversations();
+  }, [id, turnSnapshot.endedSeq, fetchMessagesAndConversations, clearContextPanels]);
 
-    // Don't overwrite in-flight streaming state with stale DB data
-    if (isStreamingRef.current) {
+  // The refetch covered the settled turn (#303): the store may forget it.
+  // Only rows newer than the turn's baseline count — an old identical row
+  // never releases it. A transient settled turn (the backend persisted
+  // nothing: a refused request) has no row to wait for — the first refetch
+  // that lands after it releases it.
+  const settledSeenRef = useRef({ turnId: null, rows: null });
+  useEffect(() => {
+    const settled = turnSnapshot.settled;
+    if (!settled) {
+      settledSeenRef.current = { turnId: null, rows: null };
+      return;
+    }
+    if (settledSeenRef.current.turnId !== settled.turnId) {
+      settledSeenRef.current = { turnId: settled.turnId, rows: messages };
+    }
+    if (settled.transient) {
+      if (settledSeenRef.current.rows !== messages) {
+        acknowledgeSettled(id);
+      }
+      return;
+    }
+    if (settledCoveredBy(messages, settled)) {
+      acknowledgeSettled(id);
+    }
+  }, [messages, turnSnapshot.settled, id]);
+
+  // A turn starts (sent here, or a queued one the store dispatched): the
+  // /context panels describe a request that is now sent, so they go. Applied
+  // while rendering, like the conversation-switch resets above; the epoch
+  // moves in the effect.
+  const liveTurnId = turnSnapshot.live?.turnId ?? null;
+  const [seenTurnId, setSeenTurnId] = useState(liveTurnId);
+  if (seenTurnId !== liveTurnId) {
+    setSeenTurnId(liveTurnId);
+    if (liveTurnId) {
+      setContextPanels([]);
+    }
+  }
+  useEffect(() => {
+    if (liveTurnId) {
+      contextEpochRef.current += 1;
+    }
+  }, [liveTurnId]);
+
+  // The turn failed for a reason the app can act on: the dialog takes the
+  // screen and the keyboard, so a command popup open meanwhile closes first.
+  const [seenFailure, setSeenFailure] = useState(engineFailure);
+  if (seenFailure !== engineFailure) {
+    setSeenFailure(engineFailure);
+    if (engineFailure) {
+      setOpenCommand(null);
+    }
+  }
+
+  // Load conversation data when ID changes. It always runs: the old thread is
+  // never shown under the new URL, whatever turn runs where (the store's tail
+  // carries the live bubbles; the fetched rows are this conversation's own).
+  useEffect(() => {
+    if (!id) {
       return;
     }
 
@@ -1098,11 +840,7 @@ export default function ConversationPage() {
     let cancelled = false;
 
     const loadConversationData = async () => {
-      // Re-check inside async in case streaming started between effect trigger and execution
-      if (isStreamingRef.current) {
-        return;
-      }
-
+      const seq = ++readSeqRef.current;
       try {
         // A row older than a save or a /model made while it loads is dropped,
         // and so is a row of a conversation the page has left.
@@ -1120,24 +858,26 @@ export default function ConversationPage() {
         convs.sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time));
         setConversations(convs);
 
-        // Load messages
-        const starredMap = {};
-        msgs.forEach((m) => {
-          if (m.starred) {
-            starredMap[m.id] = true;
-          }
-        });
-        setStarredIds(starredMap);
-        setMessages((prev) => {
-          const sameConv = loadedConvIdRef.current === id;
-          const fetched = msgs.map((m, i) => ({
-            ...m,
-            images: (sameConv && prev[i]?.images) || m.images,
-            imageRefusals: (sameConv && prev[i]?.imageRefusals) || m.imageRefusals,
-          }));
-          return sameConv ? mergeFetchedMessages(prev, fetched) : fetched;
-        });
-        loadedConvIdRef.current = id;
+        // Load messages — unless a newer read has overtaken this one.
+        if (readSeqRef.current === seq) {
+          const starredMap = {};
+          msgs.forEach((m) => {
+            if (m.starred) {
+              starredMap[m.id] = true;
+            }
+          });
+          setStarredIds(starredMap);
+          const decoratedImages = sessionImageRows(msgs);
+          setMessages((prev) => {
+            const sameConv = loadedConvIdRef.current === id;
+            return msgs.map((m, i) => ({
+              ...m,
+              images: (sameConv && prev[i]?.images) || decoratedImages.get(m.id) || m.images,
+              imageRefusals: (sameConv && prev[i]?.imageRefusals) || m.imageRefusals,
+            }));
+          });
+          loadedConvIdRef.current = id;
+        }
 
         // Load the conversation's model and settings. `max_tokens` is
         // deliberately not read: the output budget is computed backend-side
@@ -1159,50 +899,32 @@ export default function ConversationPage() {
         setLoadFailed(true);
       }
 
-      // The first message from the new-conversation page: it runs on the
-      // values of the conversation as created, adopted just above.
-      if (location.state && location.state.initialQuestion && !initialHandled) {
-        setInitialHandled(true);
-        await handleAsk(
-          location.state.initialQuestion,
-          location.state.initialImages || [],
-          location.state.initialImagePaths || [],
-          location.state.initialAttachments || []
-        );
-        // The question is consumed from the history entry, but only while
-        // the page still shows this conversation: after a switch during the
-        // first turn, the current entry is the other conversation's, and
-        // replacing it with this path would bring the user back here.
-        if (idRef.current === id) {
-          navigate(location.pathname, { replace: true, state: {} });
-        }
-      } else if (!location.state || !location.state.initialQuestion) {
-        try {
-          const msgs = await apiClient.get(`/conversations/${id}/fetch_messages`);
-          if (cancelled) return;
-          // initialize starred state on initial load
-          const starredMap = {};
-          msgs.forEach((m) => {
-            if (m.starred) {
-              starredMap[m.id] = true;
-            }
-          });
-          setStarredIds(starredMap);
-          setMessages((prev) => {
-            const sameConv = loadedConvIdRef.current === id;
-            const imagesByContent = sameConv
-              ? new Map(prev.filter((m) => m.images?.length > 0).map((m) => [m.content, m.images]))
-              : new Map();
-            const fetched = msgs.map((m) => ({
-              ...m,
-              images: imagesByContent.get(m.content) || m.images,
-            }));
-            return sameConv ? mergeFetchedMessages(prev, fetched) : fetched;
-          });
-          loadedConvIdRef.current = id;
-        } catch (err) {
-          log.error("Failed to fetch messages", err);
-        }
+      // Second read: initialize the starred state on the initial load (and
+      // re-check the rows once the settings row above was adopted).
+      try {
+        const msgs = await apiClient.get(`/conversations/${id}/fetch_messages`);
+        if (cancelled || readSeqRef.current !== seq) return;
+        const starredMap = {};
+        msgs.forEach((m) => {
+          if (m.starred) {
+            starredMap[m.id] = true;
+          }
+        });
+        setStarredIds(starredMap);
+        const decoratedImages = sessionImageRows(msgs);
+        setMessages((prev) => {
+          const sameConv = loadedConvIdRef.current === id;
+          const imagesByContent = sameConv
+            ? new Map(prev.filter((m) => m.images?.length > 0).map((m) => [m.content, m.images]))
+            : new Map();
+          return msgs.map((m) => ({
+            ...m,
+            images: imagesByContent.get(m.content) || decoratedImages.get(m.id) || m.images,
+          }));
+        });
+        loadedConvIdRef.current = id;
+      } catch (err) {
+        log.error("Failed to fetch messages", err);
       }
     };
 
@@ -1210,17 +932,7 @@ export default function ConversationPage() {
     return () => {
       cancelled = true;
     };
-  }, [
-    id,
-    location.state,
-    handleAsk,
-    adopt,
-    loadStamp,
-    navigate,
-    location.pathname,
-    initialHandled,
-    loadAttempt,
-  ]);
+  }, [id, adopt, loadStamp, loadAttempt, sessionImageRows]);
 
   const retryLoad = () => {
     setLoadFailed(false);
@@ -1307,17 +1019,25 @@ export default function ConversationPage() {
     });
   }, []);
 
-  // Auto-scroll only when streaming is done or user hasn't scrolled up
+  // The thread the page renders: the fetched DB rows, then the turn store's
+  // tail (reattach shows the text accumulated while the page was elsewhere,
+  // and the stream keeps growing it).
+  const displayedMessages = useMemo(
+    () => [...messages, ...turnTail(turnSnapshot, messages)],
+    [messages, turnSnapshot]
+  );
+
+  // Auto-scroll only when the user hasn't scrolled up. It follows the
+  // rendered list — the store's tail changes on every flush — so coming back
+  // to a streaming conversation lands at the bottom too.
   useEffect(() => {
-    // Only auto-scroll if user hasn't manually scrolled up
-    // OR if loading just finished (scroll once to final position)
     if (scrollRef.current && !userScrolledUpRef.current) {
       scrollRef.current.scrollTo({
         top: scrollRef.current.scrollHeight,
         behavior: "smooth",
       });
     }
-  }, [messages]);
+  }, [displayedMessages]);
 
   // Export this conversation as Markdown (#430): the save dialog is main's; a
   // cancelled dialog is not a failure.
@@ -1381,8 +1101,6 @@ export default function ConversationPage() {
   // false) can only fail, so it blocks the same way; undefined/null
   // weights_available (remote or older backend) never blocks.
   const llmId = conversationSettings.values.llm_id;
-  // An answer is being written (its bubble streams): the engine is busy.
-  const answerStreaming = messages.some((m) => m.streaming);
   const assignedModel = models.find((m) => m.id === llmId);
   const isModelOrphaned =
     conversationSettings.loaded &&
@@ -1505,8 +1223,23 @@ export default function ConversationPage() {
   // panel; every other one opens its popup (/compact: its confirmation). A
   // conversation without a usable model is told to pick one for /compact and
   // /context, which would only fail.
+  // Why /model, /context or /compact did nothing while this conversation's
+  // answer is being written.
+  const sayWaitForAnswer = (command) =>
+    setCommandNotice({
+      tone: "info",
+      text: t("chat:commands.waitForAnswer", { command: command.name }),
+    });
+
   const runCommand = (command) => {
     setCommandNotice(null);
+    // The header greys these and the composer never offers them while this
+    // conversation's turn is live; a path around both (a popup chaining into
+    // another command) still lands here, so the gate holds either way.
+    if (liveHere && COMMANDS_DISABLED_WHILE_ANSWERING.includes(command.name)) {
+      sayWaitForAnswer(command);
+      return;
+    }
     if ((command.name === "compact" || command.name === "context") && isModelOrphaned) {
       setCommandNotice(errorNotice("chat:commands.pickModelFirst"));
       return;
@@ -1519,25 +1252,31 @@ export default function ConversationPage() {
   };
 
   // A sent message makes the /context snapshots stale, and drops any still
-  // on its way.
-  const sendMessage = async (...args) => {
-    const conversationId = id;
+  // on its way. The turn itself belongs to the session store: it starts at
+  // once when the engine is free, waits its turn otherwise, and keeps running
+  // wherever the user goes.
+  const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
+    // Sending is the user's return to the bottom: the view follows the
+    // answer again, and a pending scroll re-check must not undo that.
+    clearTimeout(scrollCheckTimerRef.current);
+    userScrolledUpRef.current = false;
+    setScrolledUp(false);
     clearContextPanels();
     setCommandNotice(null);
-    await handleAsk(...args);
-    // Context is usable again once the answer starts (like Model): a
-    // snapshot taken while it streamed describes a request already sent.
-    if (idRef.current === conversationId) clearContextPanels();
+    sendTurn(id, {
+      question,
+      images,
+      imagePaths,
+      attachments: attachmentPaths,
+      // The newest persisted row the page knows of: only rows the turn
+      // itself creates may cover its bubbles (#303).
+      baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+    });
   };
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <Sidebar
-        disabled={loading}
-        showCollapsible={true}
-        onToggleSidebar={toggleSidebar}
-        collapsed={collapsed}
-      />
+      <Sidebar showCollapsible={true} onToggleSidebar={toggleSidebar} collapsed={collapsed} />
 
       <aside
         className={`relative bg-[#272727] text-white transition-all duration-300 ease-in-out ${
@@ -1547,9 +1286,9 @@ export default function ConversationPage() {
         {!collapsed && (
           <>
             <h1 className="text-3xl font-bold mb-6 flex-shrink-0">{t("chat:history.title")}</h1>
-            {/*<ChatCollapsibleSection title="Hot Chats"
-              disabled={loading}
-            />} coming in next version*/}
+            {/* The history stays usable while an answer is written (#604):
+                navigating away never interrupts the turn, which the session
+                store owns. */}
             <div className="flex-1 mb-4 overflow-hidden">
               <ChatCollapsibleSection
                 title={t("chat:history.previousChats")}
@@ -1558,7 +1297,6 @@ export default function ConversationPage() {
                 onSelect={handleConversationClick}
                 onRename={handleRename}
                 onDelete={handleDelete}
-                disabled={loading}
               />
             </div>
           </>
@@ -1575,18 +1313,19 @@ export default function ConversationPage() {
             onPickModel={pickModel}
             commands={COMMANDS}
             disabledCommands={
-              compactingHere ? ALL_COMMAND_NAMES : loading ? COMMANDS_DISABLED_WHILE_ANSWERING : []
+              compactingHere ? ALL_COMMAND_NAMES : liveHere ? COMMANDS_DISABLED_WHILE_ANSWERING : []
             }
             onCommand={runCommand}
             onExport={ephemeral ? undefined : exportThisConversation}
             ephemeral={ephemeral}
-            exportDisabled={loading || compactingHere}
+            exportDisabled={compactingHere}
             saveFailed={conversationSettings.saveFailed}
           >
-            {/* Re-read the loaded model when a turn has completed (turnsEnded),
-                when one starts streaming (loading), when the model changes and
-                when the GPU contention notice unloaded it (cardsFreed). */}
-            <UnloadModelButton refreshKey={`${turnsEnded}:${loading}:${llmId}:${cardsFreed}`} />
+            {/* Re-read the loaded model when a turn has completed anywhere
+                (turnsEnded), when this conversation's turn starts (liveHere),
+                when the model changes and when the GPU contention notice
+                unloaded it (cardsFreed). */}
+            <UnloadModelButton refreshKey={`${turnsEnded}:${liveHere}:${llmId}:${cardsFreed}`} />
           </ConversationHeader>
         </div>
 
@@ -1600,7 +1339,7 @@ export default function ConversationPage() {
         >
           <style>{HIDE_SCROLLBAR_CSS}</style>
           <div className="flex flex-col gap-6">
-            {messages.map((msg) => {
+            {displayedMessages.map((msg) => {
               const isUser = msg.sender === "user";
               const isError = !isUser && msg.content.includes(ERROR_SENTINEL);
               const alignmentClass = alignmentClassFor(isUser);
@@ -1620,11 +1359,12 @@ export default function ConversationPage() {
               const compactions = !isUser ? automaticCompactions(traceEvents) : [];
               const manualRuns = !isUser ? manualCompactions(traceEvents) : [];
 
-              // Show TypingIndicator for assistant messages that are loading, but
-              // not once the live trace strip has taken over the pre-answer wait.
+              // Show TypingIndicator on the streaming assistant bubble before
+              // its first content, but not once the live trace strip has taken
+              // over the pre-answer wait.
               const showTypingIndicator =
                 !isUser &&
-                loading &&
+                !!msg.streaming &&
                 !msg.content &&
                 !showTrace &&
                 !msg.reloading &&
@@ -1910,7 +1650,10 @@ export default function ConversationPage() {
                 {memoryWarning.reason === "gpu_contention" && (
                   <FreeGraphicsCardButton
                     llmId={llmId}
-                    disabled={loading || answerStreaming || compactingHere}
+                    // Unloading answers 409 while the engine is busy — any
+                    // conversation's turn, not just this one's (a busy engine
+                    // elsewhere, the Arena's run, still answers the 409 copy).
+                    disabled={engineBusy || compactingHere}
                     onFreed={cardFreed}
                   />
                 )}
@@ -1937,14 +1680,18 @@ export default function ConversationPage() {
               onSend={sendMessage}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
-              // runs too, its commands with it.
-              disabled={
-                loading || compactingHere || isModelOrphaned || !conversationSettings.loaded
-              }
+              // runs too, its commands with it. NEVER locked by an answer
+              // being written (#604): sending then waits its turn.
+              disabled={compactingHere || isModelOrphaned || !conversationSettings.loaded}
               canAttachImages={canAttachImages(assignedModel)}
               maxImages={maxImagesForModel(assignedModel)}
-              commands={COMMANDS}
+              // While this conversation's turn is live, /model, /context and
+              // /compact leave the drop-up; typed in full they run nothing
+              // and the notice says to wait for the answer.
+              commands={liveHere ? COMMANDS_WHILE_ANSWERING : COMMANDS}
               onCommand={runCommand}
+              unavailableCommands={liveHere ? COMMANDS_GATED_WHILE_ANSWERING : []}
+              onUnavailableCommand={sayWaitForAnswer}
             />
           </div>
         </div>
@@ -1956,7 +1703,9 @@ export default function ConversationPage() {
         command={openCommand}
         onClose={() => setOpenCommand(null)}
         onCommand={runCommand}
-        saveDefaultsDisabled={compactingHere || loading}
+        // Saving defaults reads this conversation's values: they are being
+        // consumed while its answer is written, so the save waits for it.
+        saveDefaultsDisabled={compactingHere || liveHere}
         settings={conversationSettings}
         model={assignedModel}
         models={models}
@@ -1968,7 +1717,7 @@ export default function ConversationPage() {
       <ErrorModal errorMessage={exportError} onClose={() => setExportError("")} />
 
       {/* The turn failed for a reason the app can act on. */}
-      <EngineFailureModal notice={engineFailure} onDismiss={() => setEngineFailure(null)} />
+      <EngineFailureModal notice={engineFailure} onDismiss={() => clearEngineFailure(id)} />
     </div>
   );
 }

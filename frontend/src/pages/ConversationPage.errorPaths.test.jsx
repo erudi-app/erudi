@@ -33,18 +33,26 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: ({ items, onDelete }) => (
-    <div>
-      <ul data-testid="history">
-        {items.map((c) => (
-          <li key={c.id}>{c.name}</li>
-        ))}
-      </ul>
-      <button onClick={() => onDelete(7)}>delete-open</button>
-    </div>
-  ),
-}));
+// The history list shows the title as it streams: the real component reads
+// the turn store's title draft, and this stand-in reads it the same way.
+vi.mock("../components/ChatCollapsibleSection", async () => {
+  const { default: React } = await import("react");
+  const { default: useTurnStatuses } = await import("../shared/turns/useTurnStatuses");
+  function HistoryStandIn({ items, onDelete }) {
+    const statuses = useTurnStatuses();
+    return (
+      <div>
+        <ul data-testid="history">
+          {items.map((c) => (
+            <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
+          ))}
+        </ul>
+        <button onClick={() => onDelete(7)}>delete-open</button>
+      </div>
+    );
+  }
+  return { default: HistoryStandIn };
+});
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -55,10 +63,14 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
   id: 7,
+  // Still at the default name, with no rows: a first message titles it.
+  name: "New Conversation",
+  messages: [],
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -108,6 +120,7 @@ const settle = async () => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   navigateMock.mockReset();
   tracedFetchMock.mockReset();
@@ -119,7 +132,11 @@ afterEach(() => {
 });
 
 describe("ConversationPage send failure paths", () => {
-  it("stores an error row and shows the apology bubble on a non-OK /query", async () => {
+  it("shows the apology in the tail alone on a non-OK /query, and writes no error row", async () => {
+    // The backend refused outright: it persisted nothing — no user row, no
+    // answer — so the renderer stores nothing either (an error row written
+    // from here would be an orphan answer with no question). The red failure
+    // lives in the store's tail, released at the first refetch that lands.
     tracedFetchMock.mockImplementation(
       routeFetch({ "/query": () => ({ ok: false, status: 500 }) })
     );
@@ -128,15 +145,29 @@ describe("ConversationPage send failure paths", () => {
     fireEvent.click(screen.getByText("SEND"));
 
     await screen.findByText(/I apologize, but I encountered an error/);
+    expect(
+      tracedFetchMock.mock.calls.some(([u]) => String(u).includes("store_error_message"))
+    ).toBe(false);
+
+    // A refetch lands (here: the next turn's end): the transient failure goes
+    // and the real rows stand alone.
+    tracedFetchMock.mockImplementation(
+      routeFetch({
+        "/query": () => streamOf('{"t":"answer","text":"Back."}\n', '{"t":"done"}\n'),
+        fetch_messages: () => ({
+          ok: true,
+          json: async () => [
+            { id: 21, sender: "user", content: "hi" },
+            { id: 22, sender: "llm", content: "Back." },
+          ],
+        }),
+      })
+    );
+    fireEvent.click(screen.getByText("SEND"));
     await waitFor(() =>
-      expect(
-        tracedFetchMock.mock.calls.some(([u]) => String(u).includes("store_error_message"))
-      ).toBe(true)
+      expect(screen.queryByText(/I apologize, but I encountered an error/)).toBeNull()
     );
-    const storeCall = tracedFetchMock.mock.calls.find(([u]) =>
-      String(u).includes("store_error_message")
-    );
-    expect(storeCall[1].method).toBe("POST");
+    expect(screen.getAllByText("Back.").length).toBeGreaterThan(0);
   });
 
   it("appends the connection-interrupted sentinel when the stream dies mid-answer", async () => {

@@ -19,7 +19,12 @@ import { createLogger } from "../utils/logger";
 import { conversationPath } from "../utils/routes";
 import { exportConversation } from "../utils/conversationExport";
 import { failureForLog, requestErrorText, responseError } from "../utils/apiErrors";
-import { abortTurns } from "../utils/conversationTurns";
+import {
+  beginConversationDelete,
+  conversationDeleteFailed,
+  dropConversation,
+} from "../shared/turns/turnStore";
+import useTurnStatuses from "../shared/turns/useTurnStatuses";
 import { dropDraft } from "../shared/composerDrafts";
 const log = createLogger("ChatCollapsibleSection");
 // Route of the new-chat screen (mirrors the Sidebar link).
@@ -34,6 +39,23 @@ const DEFAULT_CONVERSATION_NAME = "New Conversation";
 // How long the search field waits for a pause in the typing before it asks the
 // backend (#429).
 export const SEARCH_DEBOUNCE_MS = 300;
+// What a row's indicator says of its conversation's turn: an answer is being
+// prepared or written (a pulsing dot), or one ended out of sight and waits to
+// be seen — ready (a solid emerald dot) or failed (a solid red dot), cleared
+// when the conversation is opened or the window comes back to it.
+const TURN_INDICATORS = {
+  waiting: { labelKey: "chat:history.badge.answering", className: "bg-emerald-400 animate-pulse" },
+  "loading-model": {
+    labelKey: "chat:history.badge.answering",
+    className: "bg-emerald-400 animate-pulse",
+  },
+  streaming: {
+    labelKey: "chat:history.badge.answering",
+    className: "bg-emerald-400 animate-pulse",
+  },
+  "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
+  "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
+};
 
 ChatCollapsibleSection.propTypes = {
   title: PropTypes.string.isRequired,
@@ -75,8 +97,18 @@ export default function ChatCollapsibleSection({
   disabled = false,
 }) {
   const { t } = useTranslation();
+  // The per-conversation turn statuses (shared/turns): the "answering"
+  // indicator, and the title as it streams. Read here, not passed as props,
+  // so every page hosting the list shows them with no wiring.
+  const turnStatuses = useTurnStatuses();
   const displayName = (name) =>
     name === DEFAULT_CONVERSATION_NAME ? t("chat:conversation.untitled") : name;
+  // The title while it streams fills the default name only: a fetched real
+  // name (or a rename) always wins over the session's draft.
+  const rowName = (conv) => {
+    const draft = turnStatuses.get(String(conv.id))?.titleDraft;
+    return conv.name === DEFAULT_CONVERSATION_NAME && draft ? draft : displayName(conv.name);
+  };
   const [open, setOpen] = useState(true);
   const [editingId, setEditingId] = useState(null);
   const [tempName, setTempName] = useState("");
@@ -169,7 +201,10 @@ export default function ChatCollapsibleSection({
   const deleteConversation = async (id) => {
     if (deletesInFlight.has(String(id))) return;
     deletesInFlight.add(String(id));
-    abortTurns(id);
+    // The live answer is aborted first (the backend deletes only once the
+    // turn has ended); the queued messages hold, and are dropped only once
+    // the delete succeeded — a failed delete loses nothing queued.
+    beginConversationDelete(id);
     try {
       const res = await tracedFetch(`${API_BASE_URL}/conversations/${id}`, {
         method: "DELETE",
@@ -180,10 +215,12 @@ export default function ChatCollapsibleSection({
         throw await responseError(res);
       }
 
+      dropConversation(id);
       dropDraft(id);
       changeResults((rows) => rows.filter((c) => c.id !== id));
       onDelete?.(id);
     } catch (err) {
+      conversationDeleteFailed(id);
       log.error("Conversation delete failed", failureForLog(err));
       alert(t("chat:history.deleteFailed", { error: requestErrorText(err) }));
     } finally {
@@ -235,6 +272,7 @@ export default function ChatCollapsibleSection({
       return shown.map((conv) => {
         const isSelected = selectedId === conv.id;
         const isEditing = editingId === conv.id;
+        const indicator = TURN_INDICATORS[turnStatuses.get(String(conv.id))?.status];
 
         return (
           <div
@@ -270,7 +308,18 @@ export default function ChatCollapsibleSection({
                 className="w-full bg-transparent focus:outline-none focus:ring-0 focus:shadow-none focus:border-transparent border-b border-emerald-400"
               />
             ) : (
-              <span>{displayName(conv.name)}</span>
+              <span>{rowName(conv)}</span>
+            )}
+
+            {/* An answer is being written for this conversation, or ended
+                unseen (wherever the user is): a small dot, yielding to the
+                action icons on hover or focus. */}
+            {indicator && !isEditing && (
+              <span
+                role="status"
+                aria-label={t(indicator.labelKey)}
+                className={`absolute right-2 top-1/2 -translate-y-1/2 h-2 w-2 rounded-full group-hover:opacity-0 group-focus-within:opacity-0 ${indicator.className}`}
+              />
             )}
 
             <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">

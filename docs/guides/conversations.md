@@ -77,9 +77,10 @@ macOS closing the window does not quit the app). `EphemeralConversationGuard`
 (`frontend/src/components/`, mounted once inside the router in `App.jsx`) watches the route, not a
 page unmounting (the conversation page stays mounted from one conversation to the next), and the
 `pagehide` event, and calls `leaveConversation` (`frontend/src/utils/ephemeralConversations.js`).
-It aborts the answer the conversation is streaming, if any (`abortTurns`,
-`frontend/src/utils/conversationTurns.js`, where the conversation page registers every answer it
-streams), then sends `DELETE /erudi/conversations/{id}` without asking; on `pagehide` the request
+It drops the conversation from the renderer's turn store (`dropConversation`,
+`frontend/src/shared/turns/turnStore.js`, which owns every answer streaming and every queued
+message — an ephemeral conversation never answers in the background), then sends
+`DELETE /erudi/conversations/{id}` without asking; on `pagehide` the request
 is sent with `keepalive` so it outlives the page. The abandoned answer is neither an error record nor
 a red bubble. A conversation is deleted once, whatever the route does next, and a regular
 conversation is never touched. A window reloaded on an ephemeral conversation then finds it gone and
@@ -600,9 +601,19 @@ for (;;) {
 }
 ```
 
-The renderer's own implementation lives in `frontend/src/` and goes through
-`frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID` correlation
-described in [Logging & Traceability](../logging.md).
+The renderer's own implementation lives in `frontend/src/shared/turns/` — the turn belongs to the
+app, not to the page that shows it. A session store (`turnStore.js`) owns the fetch, the event
+accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line splitting
+(`readNdjson.js`, shared with the Arena's reader) and the title stream, and serializes the
+conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
+backend's generation lock: one FIFO by arrival; the Arena streams outside it and serializes on the
+backend's lock alone). The conversation page renders the rows it fetched plus the store's tail (the
+live bubbles, and the just-ended turn until a refetch of rows newer than the turn covers it), so an
+answer keeps being written when the user looks elsewhere, the sidebar marks its conversation —
+answering while it writes, then answer ready or failed until the conversation is seen again — and
+coming back reattaches to the accumulated text. The requests go through
+`frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID`
+correlation described in [Logging & Traceability](../logging.md).
 
 ### Persistence of a turn
 
@@ -773,14 +784,17 @@ button keeps the keyboard focus when the pick ends it. The list is drawn beside 
 inside it; it closes when the conversation changes, and a picker locked while open hands the focus
 to the settings icon. The composer also stays blocked until the conversation's
 values are loaded, so no turn goes out without them; when the conversation cannot be read, an error
-line with a Retry button shows above the composer and runs the load again. Model and Context are
-disabled from the moment a message is sent until its answer starts, and a context panel opened
-while the answer streams goes when the turn ends (it describes a request already sent).
+line with a Retry button shows above the composer and runs the load again. Model, Context and
+Compact are unavailable while this conversation's turn is live — from the send to the end of the
+stream, in the header and in the composer alike (typed in full they run nothing and a notice says
+to wait for the answer; the drop-up leaves them out) — and enabled again the moment it ends; a
+turn in another conversation disables nothing here. A context panel drawn earlier goes the moment
+a message is sent (it describes a request now sent).
 
 While a model is loaded, the panel (here and on the new-conversation page) also shows a small red
 **Unload <model>** button naming the model in memory, whichever conversation loaded it; it asks
-`GET /erudi/llms/loaded` when the panel opens, when an answer starts streaming, once a turn has
-completed (after the page reloads the conversation, so a model the turn reloaded is named), when
+`GET /erudi/llms/loaded` when the panel opens, when this conversation's turn starts, once a turn
+has completed in any conversation (the loaded model may have changed), when
 the conversation's model changes and after an unload, and is absent when nothing is loaded. Any of
 these reads clears a refusal message shown earlier. Pressing it unloads the model it names
 (`POST /erudi/llms/loaded/unload` with its `llm_id`) and the button goes; while an answer is being
@@ -860,8 +874,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   row (a reload of the window forgets it; the backend still refuses a second run); when that run
   ends, the page re-reads the conversation. While it runs a status row at the end of the thread
   reads "Summarizing earlier messages to make room…", and the composer, the commands and every
-  header button are disabled; another conversation stays free, and the header's Compact button
-  stays usable while an answer streams, so the backend can answer that the model is busy. What
+  header button are disabled; another conversation stays free. While this conversation's answer is
+  being written, Compact waits for it like Model and Context; when the engine is busy elsewhere,
+  the backend still answers that the model is busy, with its own sentence. What
   follows the answer happens only while the page still shows that conversation:
   - A summary re-reads the conversation, the separator appears below the last answer, and the
     `/context` panels go. The status row waits for that re-read at most a minute, so the
@@ -1251,8 +1266,10 @@ model swapped meanwhile never lends its window to the panel.
 curl -X POST http://127.0.0.1:27182/erudi/conversations/42/store_error_message
 ```
 
-Used by the frontend when generation fails outside the stream, so the history stays consistent.
-Returns `{"message": ..., "error_message_id": <id>}`.
+Writes an error row. Returns `{"message": ..., "error_message_id": <id>}`. The app no longer calls
+it: a request the backend refused outright persisted nothing — no user row — so an error row
+written here would be an orphan answer; the failure shows in the turn store's tail instead, until
+the next read of the conversation.
 
 ### Take back a turn
 
@@ -1636,7 +1653,9 @@ the prompt names it
    drops the notice once `active` is false; a failed poll, or `active: null` (no reading),
    keeps it. The notice carries **Free the graphics card**: it unloads the conversation's model
    (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the header's Unload
-   button), is disabled while an answer is being written, says why on a `409` ("The model is
+   button), is disabled while a conversation's turn holds the engine (this one's or another's;
+   an Arena run is not on the renderer's slot — the backend then refuses the same way), says
+   why on a `409` ("The model is
    busy; try again in a moment." or "Another model is loaded now.") and keeps the notice then,
    and drops the notice once the model is unloaded (the header's Unload button then reads the
    loaded model again). Said before the answer, the notice leaves the typing indicator up for

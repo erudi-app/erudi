@@ -53,6 +53,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import i18n from "../i18n";
 
 const MARKER = "[The answer was interrupted.]";
@@ -60,6 +61,9 @@ const NOTICE_EN = "*This model doesn't support images — your image was ignored
 
 const conversationDetail = {
   id: 7,
+  // Still at the default name, with no rows: the first-reply hint shows.
+  name: "New Conversation",
+  messages: [],
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -119,6 +123,7 @@ const turn = (content, trace = null) => [
 ];
 
 beforeEach(() => {
+  resetTurnStore();
   vi.clearAllMocks();
   Element.prototype.scrollTo = () => {};
   apiClient.get.mockImplementation(async () => []);

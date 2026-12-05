@@ -61,6 +61,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
@@ -164,6 +165,7 @@ const LENGTH_12 =
   "12 earlier messages were summarized to keep the conversation within the model's context";
 
 beforeEach(() => {
+  resetTurnStore();
   vi.clearAllMocks();
   Element.prototype.scrollTo = () => {};
   apiClient.get.mockImplementation(async () => []);

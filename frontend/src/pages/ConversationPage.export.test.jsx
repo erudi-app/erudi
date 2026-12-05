@@ -41,6 +41,7 @@ vi.mock("../components/ConversationHeader", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
@@ -53,6 +54,7 @@ const conversationDetail = {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(async (url) => ({
