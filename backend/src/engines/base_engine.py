@@ -433,9 +433,10 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     #
     # The MLX child keeps a prefix cache that must hold ONLY the current
     # conversation; the llama.cpp engines manage theirs elsewhere and write
-    # nothing here. All four hooks are synchronous (the first two may do
+    # nothing here. All five hooks are synchronous (the first two may do
     # blocking HTTP): the agent layer runs the first two through
-    # ``run_reset_shielded``.
+    # ``run_reset_shielded``; ``forget_prefix`` only marks the owner, so it
+    # is called outside the generation lock.
 
     @classmethod
     def claim_prefix(cls, owner: str) -> None:
@@ -448,6 +449,14 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     def on_history_rewritten(cls) -> None:
         """The conversation history was rewritten (compaction): the cached
         prefix is garbage. No-op here."""
+        return None
+
+    @classmethod
+    def forget_prefix(cls, owner: str) -> None:
+        """The history of ``owner`` was rewritten without the generation lock
+        (a retract): the cached prefix may hold what was removed, and a reset
+        now could overlap another holder's request, so the next claim -- under
+        the lock -- resets it. Synchronous and non-blocking. No-op here."""
         return None
 
     @classmethod
