@@ -110,7 +110,8 @@ describe("ChatCollapsibleSection search", () => {
 
     type("air");
     await waitFor(() => expect(screen.queryByText("Cooking")).toBeNull());
-    fireEvent.keyDown(field(), { key: "Escape" });
+    // Consumed (preventDefault), so the page's Stop-on-Escape leaves it alone.
+    expect(fireEvent.keyDown(field(), { key: "Escape" })).toBe(false);
     expect(field().value).toBe("");
     expect(screen.getByText("Cooking")).toBeTruthy();
   });

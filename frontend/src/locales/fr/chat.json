@@ -171,6 +171,7 @@
     "empty": "Aucun modèle installé n'est utilisable. Ouvrez Modèles pour en télécharger un."
   },
   "composer": {
+    "stop": "Arrêter — garder la réponse",
     "placeholder": "Posez une question…",
     "placeholderNew": "Demandez-moi ce que vous voulez...",
     "attachImage": "Joindre une image",

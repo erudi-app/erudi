@@ -171,6 +171,7 @@
     "empty": "No se puede usar ningún modelo instalado. Abre Modelos para descargar uno."
   },
   "composer": {
+    "stop": "Detener — conservar la respuesta",
     "placeholder": "Haz una pregunta…",
     "placeholderNew": "Pregúntame lo que quieras...",
     "attachImage": "Adjuntar imagen",

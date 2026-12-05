@@ -66,6 +66,7 @@ function ModelCard({
     if (!rebindOpen) return undefined;
     const onKey = (e) => {
       if (e.key === "Escape" && rebindRootRef.current?.contains(document.activeElement)) {
+        e.preventDefault();
         e.stopPropagation();
         closeRebind(true);
       }

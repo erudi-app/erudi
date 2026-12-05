@@ -25,7 +25,10 @@ export default function UpdateNoticeDialog({ notice, onDismiss }) {
     if (!notice) return undefined;
     closeRef.current?.focus();
     const onKeyDown = (event) => {
-      if (event.key === "Escape") onDismiss();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onDismiss();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
