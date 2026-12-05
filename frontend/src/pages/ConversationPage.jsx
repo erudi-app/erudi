@@ -16,6 +16,7 @@ import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import useConversationTurn from "../shared/turns/useConversationTurn";
+import useStopOnEscape from "../shared/turns/useStopOnEscape";
 import {
   acknowledgeSettled,
   clearEngineFailure,
@@ -25,7 +26,9 @@ import {
   registerFlusher,
   send as sendTurn,
   setViewing,
+  stop as stopTurn,
   subscribe as subscribeTurns,
+  takeQueued,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
@@ -59,6 +62,7 @@ import {
 } from "../shared/compactingConversations";
 import {
   ERROR_SENTINEL,
+  baseName,
   getAttachmentNames,
   getDisplayContent,
   getImagePaths,
@@ -374,6 +378,7 @@ export default function ConversationPage() {
   // rows only; the snapshot's tail is appended at render.
   const turnSnapshot = useConversationTurn(id);
   const liveHere = turnSnapshot.live !== null;
+  const composerRef = useRef(null);
   // Whether ANY turn holds the engine (this conversation, another one, the
   // Arena): what gates "Free the graphics card" and pauses the contention poll.
   const engineBusy = useSyncExternalStore(subscribeEngineSlot, isEngineBusy);
@@ -1230,6 +1235,27 @@ export default function ConversationPage() {
   // on its way. The turn itself belongs to the session store: it starts at
   // once when the engine is free, waits its turn otherwise, and keeps running
   // wherever the user goes.
+  // Stop keeps the partial answer (the backend persists it). Messages still
+  // queued here leave the queue and come back into this conversation's
+  // composer, in order, above what is typed; nothing is sent by itself.
+  const handleStop = () => {
+    const taken = takeQueued(id);
+    stopTurn(id);
+    if (taken.length === 0) return;
+    composerRef.current?.restore({
+      text: taken
+        .map((item) => item.question)
+        .filter((text) => text.trim() !== "")
+        .join("\n\n"),
+      images: taken.flatMap((item) => item.images),
+      imagePaths: taken.flatMap((item) => item.imagePaths),
+      attachments: taken.flatMap((item) =>
+        item.attachments.map((path) => ({ name: baseName(path), path }))
+      ),
+    });
+  };
+  useStopOnEscape(liveHere, handleStop);
+
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the
     // answer again, and a pending scroll re-check must not undo that.
@@ -1651,8 +1677,11 @@ export default function ConversationPage() {
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <QuestionInput
+              ref={composerRef}
               draftKey={id}
               onSend={sendMessage}
+              onStop={handleStop}
+              answering={liveHere}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
               // runs too, its commands with it. NEVER locked by an answer

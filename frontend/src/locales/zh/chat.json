@@ -171,6 +171,7 @@
     "empty": "没有可用的已安装模型。请打开“模型”下载一个。"
   },
   "composer": {
+    "stop": "停止 — 保留回答",
     "placeholder": "提出一个问题…",
     "placeholderNew": "有什么想问的...",
     "attachImage": "附加图片",

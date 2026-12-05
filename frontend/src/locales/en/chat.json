@@ -171,6 +171,7 @@
     "empty": "No installed model can be used. Open Models to download one."
   },
   "composer": {
+    "stop": "Stop — keep the answer",
     "placeholder": "Ask a question…",
     "placeholderNew": "Ask me anything...",
     "attachImage": "Attach image",
