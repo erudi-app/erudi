@@ -592,7 +592,9 @@ One database, three tenants:
 - **Llm** — catalog and local models (name, link, `local`, `quantized`, `param_size`,
   `is_base`, `supports_tools`, KB binding)
 - **Conversation** — chat sessions (llm_id, temperature, top_p, max_tokens, custom_prompt)
-- **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id)
+- **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id;
+  `attachments` on a user row: what its question carried — the words as typed, the images' and
+  documents' paths — which a regenerate sends again)
 - **ConversationQueueItem** — the `conversation_queue` table: a message queued behind an answer
   (`queue_id`, conversation_id, position, question, image and attachment paths), deleted with
   its conversation

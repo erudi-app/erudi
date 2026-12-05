@@ -68,7 +68,7 @@ from src.domains.conversations.regenerate import (
     StoredQuestion,
     UserRow,
     locate,
-    neutralize_markers,
+    question_record,
     rebuild,
     regenerate_conflict,
 )
@@ -534,7 +534,7 @@ class ConversationService:
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
         contents = [
-            m.content
+            self._image_markers_of(m)
             for m in self.message_repo.get_messages_by_conversation(conversation_id)
             if m.sender == "user"
         ]
@@ -550,8 +550,19 @@ class ConversationService:
     def _pasted_images_in_rows(rows) -> list[PastedImage]:
         """The pasted images the user rows among ``rows`` reference."""
         return ConversationService._pasted_images_in_contents(
-            [m.content for m in rows if m.sender == "user"]
+            [ConversationService._image_markers_of(m) for m in rows if m.sender == "user"]
         )
+
+    @staticmethod
+    def _image_markers_of(row) -> str:
+        """The image markers of a user row: from what its question carried
+        (``messages.attachments``) when it is recorded -- a marker-like text
+        the user typed is never an image of theirs -- else its content."""
+        record = row.attachments
+        if record is None:
+            return row.content
+        paths = [path for path in record.get("image_paths") or [] if path]
+        return ConversationService._user_display_content("", paths, paths)
 
     @staticmethod
     def _pasted_images_in_contents(contents: list[str]) -> list[PastedImage]:
@@ -887,11 +898,7 @@ class ConversationService:
                 for row in self.message_repo.get_messages_by_conversation(conversation_id)
                 if row.id < tail[0].id
             ]
-            rows = [
-                UserRow(content=row.content, client_turn_id=row.client_turn_id)
-                for row in [*earlier, tail[0]]
-                if row.sender == "user"
-            ]
+            rows = [UserRow.of(row) for row in [*earlier, tail[0]] if row.sender == "user"]
             return tail, rows, bool(earlier)
         except Exception:
             self.db.rollback()
@@ -906,7 +913,7 @@ class ConversationService:
         new row's id to ``adopt_question``."""
         try:
             question = tail[0]
-            content, starred = question.content, question.starred
+            content, starred, record = question.content, question.starred, question.attachments
             self._move_compaction_markers(conversation_id, tail)
             self.message_repo.delete_messages(tail)
             message = self.message_repo.create_message(
@@ -914,6 +921,7 @@ class ConversationService:
                 sender="user",
                 content=content,
                 client_turn_id=client_turn_id,
+                attachments=record,
             )
             message.starred = starred
             question_id = message.id
@@ -1202,10 +1210,10 @@ class ConversationService:
         # whatever cancellation is in flight (``_write_shielded``), and record
         # their row id there, as soon as the row is committed: a client that
         # leaves while they run never leaves a question without its answer.
-        def _persist_question(content: str) -> None:
+        def _persist_question(content: str, record: dict) -> None:
             nonlocal user_message_id
             user_message_id = self._persist_user_message(
-                conversation_id, content, payload.client_turn_id, payload.queue_id
+                conversation_id, content, payload.client_turn_id, payload.queue_id, record
             )
 
         def _adopt_question(question_id: int) -> None:
@@ -1310,6 +1318,9 @@ class ConversationService:
                             images,
                             payload.image_paths or [],
                             attachments.paths,
+                        ),
+                        question_record(
+                            question, len(images or []), payload.image_paths, attachments.paths
                         ),
                     )
                 except _QueueItemGone:
@@ -1735,12 +1746,9 @@ class ConversationService:
         shows WHAT was attached without carrying the whole document forever.
 
         Both marker paths are percent-encoded by ``_encode_marker_path``; the
-        frontend decodes them in ``messageContent.js``. The markers follow
-        the words one space apart, images first: the exact shape a
-        regenerate reads back (``regenerate.StoredQuestion.exact``). A
-        marker-like text in the words is neutralized
-        (``regenerate.neutralize_markers``), so every marker of the row is
-        an attachment."""
+        frontend decodes them in ``messageContent.js``. The content is for
+        display only: what the question carried is recorded apart
+        (``question_record``), since a typed text can imitate a marker."""
         markers = []
         encode = ConversationService._encode_marker_path
         paths = list(image_paths or [])
@@ -1749,9 +1757,6 @@ class ConversationService:
             markers.append(f"[image_path:{encode(p)}]" if p else "[image]")
         for p in attachment_paths or []:
             markers.append(f"[file_path:{encode(p)}]")
-        # A marker-like text the user typed is never read as an attachment
-        # (``regenerate.neutralize_markers``): it shows as typed.
-        question = neutralize_markers(question)
         if not markers:
             return question
         marker_str = " ".join(markers)
@@ -1763,8 +1768,11 @@ class ConversationService:
         content: str,
         client_turn_id: Optional[str] = None,
         queue_id: Optional[str] = None,
+        record: Optional[dict] = None,
     ) -> int:
-        """Write the turn's question; returns its row id.
+        """Write the turn's question, with ``record`` -- what it carried
+        (``question_record``) -- in ``messages.attachments``; returns its row
+        id.
 
         With ``queue_id``, the queued message it sends is deleted in the
         same transaction (one commit): the message is never both queued and
@@ -1781,6 +1789,7 @@ class ConversationService:
                 sender="user",
                 content=content,
                 client_turn_id=client_turn_id,
+                attachments=record,
             )
             self.conversation_repo.update_last_message_time(conversation_id)
             self.db.commit()

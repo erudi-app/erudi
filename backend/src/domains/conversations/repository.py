@@ -602,6 +602,7 @@ class MessageRepository:
         sender: str,
         trace: Optional[list] = None,
         client_turn_id: Optional[str] = None,
+        attachments: Optional[dict] = None,
     ) -> Message:
         """
         Create a new message.
@@ -615,6 +616,9 @@ class MessageRepository:
                 events, #614) for replay on reload (#90).
             client_turn_id: The client's name for the turn, on its user row
                 (also the id of the question in the checkpointer thread).
+            attachments: What a user row's question carried
+                (``{"question", "image_paths", "attachments"}``), on its user
+                row.
 
         Returns:
             The created Message object
@@ -629,6 +633,7 @@ class MessageRepository:
                 sender=sender,
                 trace=trace,
                 client_turn_id=client_turn_id,
+                attachments=attachments,
             )
             self.db.add(message)
             self.db.flush()  # Flush to get ID, no commit

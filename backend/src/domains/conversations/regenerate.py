@@ -12,18 +12,16 @@ and from the checkpointer thread -- never by position alone:
   question then belongs to the exchange before -- it must never be removed.
   Anything that cannot be told apart is refused, never guessed;
 * **what the question carried** (``rebuild``): its words, and the images and
-  documents a send attached -- never a marker-like text the user typed.
+  documents its send attached -- never a marker-like text the user typed.
 
-The stored row is the question's words followed by one marker per
-attachment (``ConversationService._user_display_content``): images first
-(``[image_path:<path>]``, or ``[image]`` when no file was kept), then
-documents (``[file_path:<path>]``), one space apart. A marker-like text in the
-words themselves is written with a WORD JOINER after its ``[``
-(``neutralize_markers``): it reads the same, and no reader takes it for a
-marker. So in a row written with a turn name, every marker is an attachment
-(``StoredQuestion.exact``). A row written before turn names existed may hold
-typed markers: its attachments are read only when the thread's copy of the
-question shows they were sent (``StoredQuestion.loose``, ``sent_as``).
+A user row records what its question carried in ``messages.attachments``
+(``question_record``: the words as typed, the images' paths, the documents'
+paths), written by the query and by the queue settle: the question is sent
+again from that record. A row stored before the record existed has only its
+content -- the words, then one marker per attachment, which a typed text can
+imitate: its trailing markers are read as attachments only when the thread's
+copy of the question shows they were sent (``StoredQuestion.loose``,
+``sent_as``), and otherwise only its words are sent.
 """
 
 from __future__ import annotations
@@ -78,88 +76,72 @@ def regenerate_conflict(reason: str) -> StateConflictException:
 
 _MARKER_TEXT = r"\[image_path:[^\]]*\]|\[image\]|\[file_path:[^\]]*\]"
 _MARKER = re.compile(r"\[image_path:([^\]]*)\]|\[image\]|\[file_path:([^\]]*)\]")
-_BLOCK = re.compile(rf"(?:{_MARKER_TEXT})(?: (?:{_MARKER_TEXT}))*")
-# A legacy row's trailing run of markers, whatever separates them.
+# A row's trailing run of markers, whatever separates them.
 _TRAILING_MARKERS = re.compile(rf"(?:\s*(?:{_MARKER_TEXT}))+\s*$")
-# What starts a marker, and the same text as written in the words.
-_MARKER_START = re.compile(r"\[(?=image_path:|file_path:|image\])")
-_WORD_JOINER = "⁠"
-_NEUTRALIZED_START = re.compile(rf"\[{_WORD_JOINER}(?=image_path:|file_path:|image\])")
 
 
-def neutralize_markers(words: str) -> str:
-    """The words of a question as stored: a WORD JOINER (U+2060, invisible)
-    after the ``[`` of any marker-like text, so it is shown as typed and
-    never read as an attachment."""
-    return _MARKER_START.sub(f"[{_WORD_JOINER}", words)
-
-
-def restore_markers(words: str) -> str:
-    """The words as typed (the inverse of ``neutralize_markers``)."""
-    return _NEUTRALIZED_START.sub("[", words)
+def question_record(
+    question: str,
+    image_count: int,
+    image_paths: Optional[Sequence[str]],
+    attachment_paths: Sequence[str],
+) -> dict:
+    """What a question carried, as ``messages.attachments`` keeps it: its
+    words as typed, one image path per image (``""`` for an image sent
+    without a file, as ``_user_display_content`` writes ``[image]``), and its
+    documents' paths -- the files a folder was expanded into, as the markers
+    show them."""
+    paths = list(image_paths or [])
+    return {
+        "question": question,
+        "image_paths": [paths[i] if i < len(paths) else "" for i in range(image_count)],
+        "attachments": list(attachment_paths),
+    }
 
 
 @dataclasses.dataclass(frozen=True)
 class StoredQuestion:
-    """A user row read back as a question: its words, the paths of its
-    images (``""`` for a bare ``[image]``: no file was kept) and of its
-    documents."""
+    """A question to send again: its words, the paths of its images (``""``
+    when no file was kept) and of its documents."""
 
     question: str
     image_paths: tuple[str, ...] = ()
     attachment_paths: tuple[str, ...] = ()
 
     @classmethod
-    def bare(cls, content: str) -> "StoredQuestion":
-        """The whole content as words, no attachment."""
-        return cls(question=restore_markers(content))
-
-    @classmethod
-    def exact(cls, content: str) -> "StoredQuestion":
-        """A row written with a turn name: the block of markers
-        ``_user_display_content`` writes after the words, as written --
-        markers one space apart, images first, then documents, after
-        exactly one space (or alone). Typed markers were neutralized, so
-        the first marker starts the block; a content that does not have
-        that exact shape is read as words only (nothing is read from
-        disk)."""
-        first = _MARKER.search(content)
-        if first is None:
-            return cls.bare(content)
-        words, block = content[: first.start()], content[first.start() :]
-        markers = list(_MARKER.finditer(block))
-        kinds = ["file" if m.group(2) is not None else "image" for m in markers]
-        if (
-            (words and not words.endswith(" "))
-            or not _BLOCK.fullmatch(block)
-            or kinds != sorted(kinds, key=lambda kind: kind == "file")
-        ):
-            logger.warning("A stored question has markers out of their written shape; read as text")
-            return cls.bare(content)
-        return cls._from_markers(restore_markers(words[:-1] if words else words), markers)
-
-    @classmethod
-    def loose(cls, content: str) -> "StoredQuestion":
-        """A row written before turn names: the trailing run of markers,
-        whatever their order and separators -- which a typed text may also
-        be (``rebuild`` checks it against the thread)."""
-        trailing = _TRAILING_MARKERS.search(content)
-        if trailing is None:
-            return cls.bare(content)
-        return cls._from_markers(
-            content[: trailing.start()].rstrip(), list(_MARKER.finditer(trailing.group(0)))
+    def recorded(cls, record: dict) -> "StoredQuestion":
+        """The question its row's record (``question_record``) holds."""
+        return cls(
+            question=record.get("question") or "",
+            image_paths=tuple(record.get("image_paths") or ()),
+            attachment_paths=tuple(record.get("attachments") or ()),
         )
 
     @classmethod
-    def _from_markers(cls, words: str, markers) -> "StoredQuestion":
+    def bare(cls, content: str) -> "StoredQuestion":
+        """The whole content as words, no attachment."""
+        return cls(question=content)
+
+    @classmethod
+    def loose(cls, content: str) -> "StoredQuestion":
+        """A row stored without a record: its trailing run of markers read
+        as attachments -- which a typed text may also be (``rebuild`` checks
+        it against the thread)."""
+        trailing = _TRAILING_MARKERS.search(content)
+        if trailing is None:
+            return cls.bare(content)
         images: list[str] = []
         files: list[str] = []
-        for marker in markers:
+        for marker in _MARKER.finditer(trailing.group(0)):
             if marker.group(2) is not None:
                 files.append(decode_marker_path(marker.group(2)))
             else:
                 images.append(decode_marker_path(marker.group(1) or ""))
-        return cls(question=words, image_paths=tuple(images), attachment_paths=tuple(files))
+        return cls(
+            question=content[: trailing.start()].rstrip(),
+            image_paths=tuple(images),
+            attachment_paths=tuple(files),
+        )
 
     @property
     def attachments(self) -> int:
@@ -168,10 +150,21 @@ class StoredQuestion:
 
 @dataclasses.dataclass(frozen=True)
 class UserRow:
-    """A user row as the regenerate reads it."""
+    """A user row as the regenerate reads it: its content, its turn name,
+    and the question its record holds (None for a row stored without one)."""
 
     content: str
     client_turn_id: Optional[str] = None
+    recorded: Optional[StoredQuestion] = None
+
+    @classmethod
+    def of(cls, row) -> "UserRow":
+        record = row.attachments
+        return cls(
+            content=row.content,
+            client_turn_id=row.client_turn_id,
+            recorded=StoredQuestion.recorded(record) if record is not None else None,
+        )
 
 
 def sent_as(question: ThreadQuestion, stored: StoredQuestion) -> bool:
@@ -184,10 +177,12 @@ def sent_as(question: ThreadQuestion, stored: StoredQuestion) -> bool:
 
 def matches(question: ThreadQuestion, row: UserRow) -> bool:
     """Whether the thread's ``question`` is the row's: by the turn name when
-    the row has one, else by its text (with its trailing markers read as
-    attachments, or as typed words)."""
+    the row has one, else by its text -- its record's, or, without one, its
+    content with its trailing markers read as attachments or as words."""
     if row.client_turn_id is not None:
         return question.id == row.client_turn_id
+    if row.recorded is not None:
+        return sent_as(question, row.recorded)
     return sent_as(question, StoredQuestion.loose(row.content)) or sent_as(
         question, StoredQuestion.bare(row.content)
     )
@@ -233,24 +228,17 @@ def locate(thread: Sequence[ThreadQuestion], rows: Sequence[UserRow]) -> Optiona
 
 
 def rebuild(row: UserRow, reached: Optional[ThreadQuestion]) -> StoredQuestion:
-    """The question to send again, from its row and its thread copy
-    (``locate``): only the attachments a send produced are read again.
+    """The question to send again (``locate`` gave ``reached``, its thread
+    copy): only the attachments its send carried are read again.
 
-    * A row with a turn name: its exact block (``StoredQuestion.exact``). A
-      thread copy that shows the markers were typed instead (a row written
-      before typed markers were neutralized) wins.
-    * A row without one: the reading its thread copy confirms (markers as
-      attachments, or as typed words); when the question never reached the
-      thread, nothing confirms the markers: its words only, nothing read
-      from disk.
+    * A row with a record: the question it holds.
+    * A row without one: the reading its thread copy confirms (its trailing
+      markers as attachments, or as typed words); when the question never
+      reached the thread, nothing confirms the markers: its words only,
+      nothing read from disk.
     """
-    if row.client_turn_id is not None:
-        stored = StoredQuestion.exact(row.content)
-        if reached is not None and stored.attachments and not sent_as(reached, stored):
-            bare = StoredQuestion.bare(row.content)
-            if sent_as(reached, bare):
-                return bare
-        return stored
+    if row.recorded is not None:
+        return row.recorded
     loose = StoredQuestion.loose(row.content)
     if reached is not None:
         if sent_as(reached, loose):

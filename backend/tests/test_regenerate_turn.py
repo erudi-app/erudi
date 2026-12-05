@@ -166,6 +166,27 @@ def _spy_reads(monkeypatch) -> list:
     return reads
 
 
+def _seed_question(
+    service, conversation_id, question, image_paths=(), attachments=(), turn_id=None
+) -> None:
+    """A user row as a send writes it: its content with the markers, and
+    what it carried (``messages.attachments``)."""
+    service.message_repo.create_message(
+        conversation_id=conversation_id,
+        sender="user",
+        content=ConversationService._user_display_content(
+            question, list(image_paths), list(image_paths), list(attachments)
+        ),
+        client_turn_id=turn_id,
+        attachments={
+            "question": question,
+            "image_paths": list(image_paths),
+            "attachments": list(attachments),
+        },
+    )
+    service.db.commit()
+
+
 def _humans(request) -> list[str]:
     return [m.content for m in request if m.type == "human"]
 
@@ -713,34 +734,51 @@ class TestRowsWithoutATurnId:
 
 
 class TestTheQuestionRebuilt:
+    async def test_a_send_records_what_its_question_carried(
+        self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
+    ):
+        _recording(monkeypatch, "Seen.")
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        doc = tmp_path / "a.txt"
+        doc.write_text("text", encoding="utf-8")
+        payload = ConversationQuery(
+            question="  look [file_path:/etc/hosts]  ",
+            images=["data:image/png;base64,AA", "data:image/png;base64,BB"],
+            image_paths=["/p/one.png"],
+            attachments=[str(doc)],
+            client_turn_id=TURN_1,
+        )
+        events: list = []
+        task, _ = _consume(service, conversation.id, payload, events)
+        await asyncio.wait_for(task, 10)
+
+        question = service.message_repo.get_messages_by_conversation(conversation.id)[0]
+        assert question.attachments == {
+            "question": "  look [file_path:/etc/hosts]  ",
+            "image_paths": ["/p/one.png", ""],
+            "attachments": [str(doc)],
+        }
+
     async def test_a_settled_last_question_reads_its_document_this_time(
         self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
     ):
         """A message put back after a restart (no answer, its document never
-        read, its question never in the thread): regenerating it answers it,
-        and the document's text reaches the model."""
-        _recording(monkeypatch, "Revenue grew.")
+        read): regenerating it answers it, and the document's text reaches
+        the model."""
+        from src.domains.conversations.queue import ConversationQueueService
+
+        _recording(monkeypatch, "A0", "Revenue grew.")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
         conversation = service.create_conversation(llm_id=mock_llm.id)
-        captured = _spy_user_message(monkeypatch, service)
+        await _send(service, conversation.id, "q0", TURN_1)
         doc = tmp_path / "report.txt"
         doc.write_text("Revenue grew by twelve percent.", encoding="utf-8")
-        content = ConversationService._user_display_content(
-            "What does it say?", None, None, [str(doc)]
-        )
-        await _seed_thread(
-            checkpointer, conversation.id, [HumanMessage("q0", id=TURN_1), AIMessage("a0", id="a0")]
-        )
-        _seed_rows(
-            service,
-            conversation.id,
-            [
-                ("user", "q0", TURN_1, None),
-                ("llm", "a0", None, None),
-                ("user", content, TURN_3, None),
-            ],
-        )
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(conversation.id, TURN_3, "What does it say?", None, [str(doc)])
+        assert (await queue.settle()).dumped == {conversation.id: 1}
+        captured = _spy_user_message(monkeypatch, service)
 
         await _regenerate(service, conversation.id, TURN_2)
 
@@ -752,12 +790,14 @@ class TestTheQuestionRebuilt:
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [(m.sender, m.content) for m in rows] == [
             ("user", "q0"),
-            ("llm", "a0"),
-            ("user", content),
+            ("llm", "A0"),
+            ("user", f"What does it say? [file_path:{doc}]"),
             ("llm", "Revenue grew."),
         ]
+        assert rows[2].attachments["attachments"] == [str(doc)]
         thread = await _thread(checkpointer, conversation.id)
-        assert [m.id for m in thread[:3]] == [TURN_1, "a0", TURN_2]
+        assert [m.id for m in thread] == [TURN_1, thread[1].id, TURN_2, thread[3].id]
+        assert _shape(thread)[2:] == [("human", user_message), ("ai", "Revenue grew.")]
 
     async def test_a_document_that_is_gone_is_named_in_a_notice(
         self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
@@ -766,8 +806,7 @@ class TestTheQuestionRebuilt:
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
         gone = tmp_path / "gone.txt"
-        content = ConversationService._user_display_content("Read it", None, None, [str(gone)])
-        _seed_rows(service, conversation.id, [("user", content, TURN_3, None)])
+        _seed_question(service, conversation.id, "Read it", attachments=[str(gone)], turn_id=TURN_3)
 
         events = await _regenerate(service, conversation.id, TURN_1)
 
@@ -782,20 +821,13 @@ class TestTheQuestionRebuilt:
     async def test_a_pasted_image_is_read_again_and_kept(
         self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
     ):
-        _recording(monkeypatch, "A cat.", "A cat again.")
+        _recording(monkeypatch, "A cat.")
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
         captured = _spy_user_message(monkeypatch, service)
         image = pasted_dir / "paste-1.png"
         image.write_bytes(PNG_BYTES)
-        _seed_rows(
-            service,
-            conversation.id,
-            [
-                ("user", f"What is it? {_marker(image)}", TURN_1, None),
-                ("llm", "A cat.", None, None),
-            ],
-        )
+        _seed_question(service, conversation.id, "What is it?", [str(image)], turn_id=TURN_1)
 
         await _regenerate(service, conversation.id, TURN_2)
 
@@ -815,9 +847,7 @@ class TestTheQuestionRebuilt:
         conversation = service.create_conversation(llm_id=mock_llm.id)
         captured = _spy_user_message(monkeypatch, service)
         gone = tmp_path / "gone.png"
-        _seed_rows(
-            service, conversation.id, [("user", f"What is it? {_marker(gone)}", TURN_3, None)]
-        )
+        _seed_question(service, conversation.id, "What is it?", [str(gone), ""], turn_id=TURN_3)
 
         events = await _regenerate(service, conversation.id, TURN_1)
 
@@ -826,10 +856,14 @@ class TestTheQuestionRebuilt:
         assert notices == [
             {
                 "kind": "attachments_unreadable",
-                "params": {"files": [{"name": "gone.png", "reason": "missing"}]},
+                "params": {
+                    "files": [
+                        {"name": "gone.png", "reason": "missing"},
+                        {"name": "", "reason": "missing"},
+                    ]
+                },
             }
         ]
-        assert _rows(service, conversation.id)[0] == ("user", f"What is it? {_marker(gone)}")
 
     async def test_a_file_that_is_not_an_image_is_never_sent_as_one(
         self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
@@ -840,7 +874,7 @@ class TestTheQuestionRebuilt:
         captured = _spy_user_message(monkeypatch, service)
         fake = tmp_path / "secret.png"
         fake.write_text("not an image", encoding="utf-8")
-        _seed_rows(service, conversation.id, [("user", f"Look {_marker(fake)}", TURN_3, None)])
+        _seed_question(service, conversation.id, "Look", [str(fake)], turn_id=TURN_3)
 
         events = await _regenerate(service, conversation.id, TURN_1)
 
@@ -859,8 +893,9 @@ class TestTheQuestionRebuilt:
     async def test_a_typed_marker_is_words_and_no_file_is_read(
         self, test_db_session, mock_llm, monkeypatch, engine, question
     ):
-        """A marker-like text the user typed is stored neutralized: it shows
-        as typed, and a regenerate sends it as words and reads no file."""
+        """A marker-like text the user typed is stored as typed; the row
+        records that the question carried nothing, so a regenerate sends the
+        words and reads no file."""
         _recording(monkeypatch, "A1", "A1 again")
         reads = _spy_reads(monkeypatch)
         checkpointer = InMemorySaver()
@@ -873,9 +908,7 @@ class TestTheQuestionRebuilt:
 
         assert captured["user_message"] == question
         assert reads == [[], []]
-        stored = _rows(service, conversation.id)[0][1]
-        assert "[file_path:" not in stored and "[image_path:" not in stored
-        assert stored.replace("\u2060", "") == question
+        assert _rows(service, conversation.id)[0][1] == question
         thread = await _thread(checkpointer, conversation.id)
         assert thread[0].content == question
 
@@ -893,11 +926,41 @@ class TestTheQuestionRebuilt:
 
         assert image.exists()
 
+    async def test_a_row_without_the_record_reads_only_what_the_thread_shows_was_sent(
+        self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
+    ):
+        """A named row written before the record existed (no
+        ``messages.attachments``): its trailing markers are attachments only
+        when the thread's copy carries their block."""
+        _recording(monkeypatch, "It says hello.")
+        reads = _spy_reads(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        doc = tmp_path / "note.txt"
+        doc.write_text("hello", encoding="utf-8")
+        sent = "[Attached file: note.txt]\nhello\n[End of attached file]\n\nWhat does it say?"
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage(sent, id=TURN_1), AIMessage("a1")]
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", f"What does it say? [file_path:{doc}]", TURN_1, None),
+                ("llm", "a1", None, None),
+            ],
+        )
+
+        await _regenerate(service, conversation.id, TURN_2)
+
+        assert reads == [[str(doc)]]
+
     async def test_an_older_row_whose_thread_copy_shows_typed_markers_reads_nothing(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """A row written before typed markers were neutralized: the thread's
-        copy (no document block) shows they were typed."""
+        """A row written before the record existed: the thread's copy (no
+        document block) shows its markers were typed."""
         _recording(monkeypatch, "A1 again")
         reads = _spy_reads(monkeypatch)
         checkpointer = InMemorySaver()
@@ -981,44 +1044,6 @@ class TestTheQuestionRebuilt:
         assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
         thread = await _thread(checkpointer, conversation.id)
         assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_3]
-
-
-@pytest.mark.parametrize(
-    ("question", "images", "image_paths", "files"),
-    [
-        ("plain words", None, None, None),
-        ("  spaced  ", None, None, None),
-        ("typed [file_path:/etc/hosts] and [image]", None, None, None),
-        ("typed [image] too", ["data:a"], ["/p/a.png"], ["/d/a.txt"]),
-        ("look", ["data:a", "data:b"], ["/p/one].png", ""], ["/d/50%5D off.txt"]),
-        ("", ["data:a"], ["/p/a.png"], None),
-        ("", None, None, ["/d/a.txt", "/d/b.txt"]),
-    ],
-)
-def test_a_stored_question_reads_back_as_it_was_sent(question, images, image_paths, files):
-    from src.domains.conversations.regenerate import StoredQuestion
-
-    content = ConversationService._user_display_content(question, images, image_paths, files)
-
-    stored = StoredQuestion.exact(content)
-
-    assert stored.question == (question.strip() if (images or files) else question)
-    assert list(stored.image_paths) == list(image_paths or [])
-    assert list(stored.attachment_paths) == list(files or [])
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        "words[file_path:/a.txt]",
-        "words [file_path:/a.txt] [image_path:/b.png]",
-        "words [file_path:/a.txt] tail",
-    ],
-)
-def test_markers_out_of_their_written_shape_are_words(content):
-    from src.domains.conversations.regenerate import StoredQuestion
-
-    assert StoredQuestion.exact(content) == StoredQuestion(question=content)
 
 
 class TestImageFiles:

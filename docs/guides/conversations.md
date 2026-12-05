@@ -306,10 +306,13 @@ holding a closing bracket cannot end its own marker; the renderer decodes them i
 What the conversation *stores* is only a `[file_path:/abs/path]` marker per attachment, next to the
 `[image_path:...]` markers images use. The extracted text rides the live turn and is never persisted
 as message content, so a reloaded conversation shows which documents a turn carried without dragging
-their contents through history forever. The markers follow the question's words, one space apart,
-images first; a marker-like text the user typed in the words is stored with an invisible WORD
-JOINER (U+2060) after its `[`, so it shows as typed and is never read as an attachment (see
-[Regenerate the answer](#regenerate-the-answer)).
+their contents through history forever. The content is for display: a marker-like text the user
+typed in the question reads like a marker there. What the question really carried is recorded
+apart, in the row's `messages.attachments`: `{"question": <the words as typed>, "image_paths":
+[...], "attachments": [...]}` — one image path per image (`""` for an image sent without a file),
+and the documents a folder was expanded into, as the markers show them. A [regenerate](#regenerate-the-answer)
+sends the question again from that record, and the pasted images a row's removal deletes are its
+recorded ones, never a path a typed text names.
 
 The composer judges an image by its content, never by its name or declared type: before a file is
 attached, its first bytes must be a PNG, JPEG, WebP, GIF or BMP signature
@@ -759,7 +762,8 @@ queue order:
   its queued messages going with it. The database work then runs one conversation at a time;
 - each message becomes a user row whose content is built like a turn's (the question and one
   `[image_path:…]` / `[file_path:…]` marker per attachment, a folder listed file by file, so the
-  attachments show), named by its `queue_id` (`client_turn_id`). A message without text whose
+  attachments show), named by its `queue_id` (`client_turn_id`), and recording what it carried in
+  `messages.attachments`, as a query does (so regenerating its answer reads its documents). A message without text whose
   folders hold no document any more shows the folders' own paths; a stored message with no text
   and no path at all (never accepted by the API) is dropped with one `WARNING`;
 - the checkpointer thread gains one `HumanMessage` per row, with the same `queue_id` as its id, so
@@ -1499,18 +1503,15 @@ table's commit, like a take-back's. A thread write that fails or passes 10 s
 (`RETRACT_WRITE_TIMEOUT_S`) ends the turn red, the table untouched.
 
 Then the question runs as a fresh send of it would, with the attachments its send carried and
-nothing else (`regenerate.rebuild`). A user row stores the words, then one marker per attachment —
-images first (`[image_path:<path>]`, or `[image]` when no file was kept), then documents
-(`[file_path:<path>]`), one space apart. A marker-like text the user typed in the words is stored
-with an invisible WORD JOINER (U+2060) after its `[` (`neutralize_markers`): the interface shows it
-as typed, and nothing reads it as an attachment (nor deletes a pasted image it names). So in a row
-written with a `client_turn_id`, the exact block of markers at its end is the attachments
-(`StoredQuestion.exact`; a content out of that shape is read as words only); a thread copy showing
-the markers were typed (a row written before typed markers were neutralized) wins. A row without a
-`client_turn_id` may hold typed markers: its trailing markers are read as attachments only when the
-thread's copy of the question shows they were sent (its documents' block, its images); when the
-question never reached the thread, nothing shows it, and only its words are sent — no file is read
-(one `INFO` line).
+nothing else (`regenerate.rebuild`). A row written by a query or by the queue settle records what
+its question carried (`messages.attachments`, see [Attached documents](#attached-documents)): its
+words as typed, its images' paths and its documents' paths are taken from that record, never from
+the displayed content, where a typed text can imitate a marker. The question is written again
+with the same record. A row stored before the record existed has only its content — the words,
+then one marker per attachment — and its trailing markers are read as attachments only when the
+thread's copy of the question shows they were sent (its documents' block, as many images);
+otherwise they count as typed words. When such a question never reached the thread, nothing shows
+it, and only its words are sent — no file is read (one `INFO` line).
 
 The images are read back from their paths with the checks of the renderer's reader
 (`src/utils/image_files.py`: an image extension on the real path, opened without following a
