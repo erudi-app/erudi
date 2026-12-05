@@ -1086,6 +1086,7 @@ class ConversationService:
                     temperature=temperature,
                     top_p=top_p,
                     max_tokens=12,
+                    conversation_id=conversation_id,
                 )
             ) as chunks:
                 async for chunk in chunks:
