@@ -204,7 +204,8 @@
     },
     "attachmentAlt": "pièce jointe {{index}}",
     "copy": "Copier le message",
-    "star": "Mettre le message en favori"
+    "star": "Mettre le message en favori",
+    "interrupted": "Réponse interrompue"
   },
   "conversation": {
     "untitled": "Nouvelle conversation",

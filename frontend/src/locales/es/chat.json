@@ -204,7 +204,8 @@
     },
     "attachmentAlt": "adjunto {{index}}",
     "copy": "Copiar mensaje",
-    "star": "Destacar mensaje"
+    "star": "Destacar mensaje",
+    "interrupted": "Respuesta interrumpida"
   },
   "conversation": {
     "untitled": "Nueva conversación",

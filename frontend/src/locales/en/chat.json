@@ -204,7 +204,8 @@
     },
     "attachmentAlt": "attachment {{index}}",
     "copy": "Copy message",
-    "star": "Star message"
+    "star": "Star message",
+    "interrupted": "Answer interrupted"
   },
   "conversation": {
     "untitled": "New Conversation",
