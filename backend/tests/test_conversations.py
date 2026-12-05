@@ -47,6 +47,23 @@ def _parse_ndjson(body):
     return [json.loads(line) for line in body.splitlines() if line.strip()]
 
 
+def _is_done(event):
+    """The terminal ``done`` event: the ids of the turn's two rows (each null
+    when that row was not written), nothing else."""
+    return event.get("t") == "done" and set(event) == {
+        "t",
+        "user_message_id",
+        "assistant_message_id",
+    }
+
+
+def _after_turn(events):
+    """The events after the leading ``turn`` event (the question is
+    persisted), which every turn that persisted its question opens with."""
+    assert events[0]["t"] == "turn"
+    return events[1:]
+
+
 def _answer_text(body):
     """Concatenate the ``answer`` event text from an NDJSON stream body."""
     return "".join(e["text"] for e in _parse_ndjson(body) if e.get("t") == "answer")
@@ -505,7 +522,7 @@ class TestConversationService:
         assert _answer_text(result) == "Decorators are functions."
         # NDJSON framing: every line parses, and the terminal event is `done`.
         events = _parse_ndjson(result)
-        assert events[-1] == {"t": "done"}
+        assert _is_done(events[-1])
 
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert len(messages) == 2
@@ -1135,7 +1152,7 @@ class TestConversationService:
         events = _parse_ndjson(result)
         assert any(e.get("t") == "error" and _SENTINEL in e["text"] for e in events)
         assert _answer_text(result) == ""
-        assert events[-1] == {"t": "done"}
+        assert _is_done(events[-1])
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         # user message persisted up-front + the llm error message
         assert len(messages) == 2
@@ -1171,7 +1188,7 @@ class TestConversationService:
         result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
 
         events = _parse_ndjson(result)
-        assert events[-1] == {"t": "done"}
+        assert _is_done(events[-1])
         # Thinking surfaced on the wire; the answer is clean (no <think> leakage).
         assert any(e["t"] == "thinking" for e in events)
         assert _answer_text(result) == "The answer."
@@ -1211,7 +1228,7 @@ class TestConversationService:
 
         events = _parse_ndjson(result)
         assert warning in events  # forwarded to the wire, fields intact
-        assert events[-1] == {"t": "done"}
+        assert _is_done(events[-1])
 
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert messages[1].content == "The answer."
@@ -1245,8 +1262,8 @@ class TestConversationService:
         result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
 
         events = _parse_ndjson(result)
-        assert events[0] == reload_event
-        assert events[-1] == {"t": "done"}
+        assert _after_turn(events)[0] == reload_event
+        assert _is_done(events[-1])
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert messages[1].content == "Back."
         assert messages[1].trace is not None
@@ -1309,8 +1326,8 @@ class TestConversationService:
         result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
 
         events = _parse_ndjson(result)
-        assert events[:2] == [{"t": "compaction", "phase": "start"}, done]
-        assert events[-1] == {"t": "done"}
+        assert _after_turn(events)[:2] == [{"t": "compaction", "phase": "start"}, done]
+        assert _is_done(events[-1])
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert messages[1].content == "Sure."
         assert messages[1].trace == [done]
@@ -1549,7 +1566,7 @@ class TestConversationService:
         assert error["text"] == agent_runner.ERROR_MESSAGE
         assert error["detail"] == "kaput at state.db"
         assert error["request_id"] == "be-feed0001"
-        assert events[-1] == {"t": "done"}
+        assert _is_done(events[-1])
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert messages[1].content == f"Half an answer\n\n{agent_runner.ERROR_MESSAGE}"
         assert messages[1].trace == [
@@ -1650,7 +1667,7 @@ class TestConversationService:
         with caplog.at_level("ERROR"):
             result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
 
-        assert _parse_ndjson(result)[-1] == {"t": "done"}
+        assert _is_done(_parse_ndjson(result)[-1])
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [m.sender for m in messages] == ["user", "llm"]
         assert messages[1].content == answer
@@ -1672,7 +1689,7 @@ class TestConversationService:
         with caplog.at_level("ERROR"):
             result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
 
-        assert _parse_ndjson(result)[-1] == {"t": "done"}
+        assert _is_done(_parse_ndjson(result)[-1])
         assert _answer_text(result) == "Noted."
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [m.sender for m in messages] == ["user", "llm"]
@@ -1946,7 +1963,7 @@ class TestConversationEndpoints:
         # NDJSON wire contract (#90): one event per line, `done` last.
         assert response.headers["content-type"].startswith("application/x-ndjson")
         assert _answer_text(response.text) == "Python is awesome."
-        assert _parse_ndjson(response.text)[-1] == {"t": "done"}
+        assert _is_done(_parse_ndjson(response.text)[-1])
 
     def test_generate_title_endpoint(self, client, mock_llm):
         """Test title generation endpoint with mocked engine.
