@@ -1852,6 +1852,7 @@ export default function ConversationPage() {
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <QuestionInput
+              draftKey={id}
               onSend={sendMessage}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
