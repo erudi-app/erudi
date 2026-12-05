@@ -1264,3 +1264,8 @@ def cancel_download_job(job_id: int, job_repo, llm_repo, db) -> dict:
 
     logger.info(f"Cancelled download job {job_id} and deleted temp LLM {llm.id}")
     return {"message": "Download cancellation initiated", "job_id": job_id, "status": "cancelled"}
+
+
+def get_generation_status_snapshot() -> dict:
+    """The engine's generation-lock status (holder label, waiters), lock-free."""
+    return config.LLM_Engine.generation_status()
