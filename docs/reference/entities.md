@@ -4,6 +4,8 @@
 
 ::: src.entities.Conversation
 
+::: src.entities.ConversationQueueItem
+
 ::: src.entities.DownloadJob
 
 ::: src.entities.KBJob
