@@ -479,6 +479,7 @@ class MessageRepository:
         content: str,
         sender: str,
         trace: Optional[list] = None,
+        client_turn_id: Optional[str] = None,
     ) -> Message:
         """
         Create a new message.
@@ -490,6 +491,8 @@ class MessageRepository:
             trace: Optional list of the assistant turn's non-answer stream events
                 (thinking / tool_call / tool_result, and the compaction ``done``
                 events, #614) for replay on reload (#90).
+            client_turn_id: The client's name for the turn, on its user row
+                (also the id of the question in the checkpointer thread).
 
         Returns:
             The created Message object
@@ -503,6 +506,7 @@ class MessageRepository:
                 content=content,
                 sender=sender,
                 trace=trace,
+                client_turn_id=client_turn_id,
             )
             self.db.add(message)
             self.db.flush()  # Flush to get ID, no commit

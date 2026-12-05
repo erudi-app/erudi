@@ -614,6 +614,80 @@ def test_download_error_code_lands_null_on_a_populated_database(fresh_cluster):
     assert column["nullable"] is True
 
 
+def _messages_columns_and_indexes(url: str) -> tuple[dict, set]:
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            columns = {c["name"]: c for c in inspector.get_columns("messages")}
+            indexes = {i["name"] for i in inspector.get_indexes("messages")}
+    finally:
+        engine.dispose()
+    return columns, indexes
+
+
+@pytest.mark.integration
+def test_client_turn_id_lands_null_on_a_populated_database_and_goes_back_down(fresh_cluster):
+    # 1.4.0: the client names each turn so a later operation finds it by
+    # identity. A message stored before the column existed has no name: the
+    # column is nullable, indexed, and nothing is guessed for the old rows.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "b2d6f8a4c3e9")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, 'org/old', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (llm_id, name, web_search_enabled) "
+                    "SELECT id, 'Old chat', false FROM llms WHERE link='org/old'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO messages (conversation_id, sender, content, starred) "
+                    "SELECT id, 'user', 'Old question', false FROM conversations"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT content, client_turn_id FROM messages")).one()
+    finally:
+        engine.dispose()
+    assert row == ("Old question", None)
+    columns, indexes = _messages_columns_and_indexes(url)
+    assert columns["client_turn_id"]["nullable"] is True
+    assert str(columns["client_turn_id"]["type"]) == "VARCHAR(64)"
+    assert "ix_messages_client_turn_id" in indexes
+
+    command.downgrade(cfg, "b2d6f8a4c3e9")
+
+    columns, indexes = _messages_columns_and_indexes(url)
+    assert "client_turn_id" not in columns
+    assert "ix_messages_client_turn_id" not in indexes
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT content FROM messages")).scalar() == "Old question"
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.integration
 def test_backup_database_writes_a_dump(fresh_cluster):
     # pg_dump (custom format) of the LIVE cluster produces a non-empty snapshot.

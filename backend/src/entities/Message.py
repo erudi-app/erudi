@@ -41,6 +41,12 @@ class Message(Base):
         trace: Optional JSON list of the assistant turn's non-answer stream
             events (thinking / tool_call / tool_result, and the compaction
             ``done`` events), for replay on reload.
+        client_turn_id: The name the client gave the turn
+            (``client_turn_id`` on ``POST /conversations/{id}/query``), on the
+            turn's user row only; it is also the id of the question's
+            ``HumanMessage`` in the checkpointer thread. None on an assistant
+            row, on a turn sent without one and on rows stored before it
+            existed.
         conversation: Relationship to Conversation entity.
 
     Example:
@@ -64,6 +70,10 @@ class Message(Base):
     # Nullable: user messages and turns with no thinking, tool or compaction
     # have none (an error turn keeps its compactions and error_detail only).
     trace = Column(JSON, nullable=True)
+    # The client's name for the turn, on its user row: the same string is the
+    # id of the question's HumanMessage in the checkpointer thread, so a turn
+    # is found in both stores by identity, never by position.
+    client_turn_id = Column(String(64), nullable=True, index=True)
 
     # Relationships
     conversation = relationship("Conversation", back_populates="messages")
