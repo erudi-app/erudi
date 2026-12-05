@@ -141,13 +141,14 @@ Request body (`ConversationQuery`):
 
 | Field | Type | Purpose |
 |-------|------|---------|
-| `question` | string | required |
+| `question` | string | required, except with `regenerate` (left out or empty) |
 | `images` | list of strings | base64 data-URL images attached to the question (vision models) |
 | `image_paths` | list of strings | local paths parallel to `images`, empty string when unavailable |
 | `attachments` | list of strings | local paths of documents, or of folders of documents, attached to this question |
 | `temperature`, `top_p`, `custom_prompt` | optional | per-turn overrides of the conversation's settings; left out, the conversation's stored value applies (an explicit empty `custom_prompt` runs the turn without instructions) |
 | `max_new_tokens` | optional | accepted and ignored — see [Output budget](#output-budget) |
 | `client_turn_id` | optional string | the client's name for this turn: a UUID it generates, in the canonical 8-4-4-4-12 hexadecimal form, either case (anything else is a 422); it is kept in lowercase. It names one turn of its conversation: a name already used there is a **409** (`STATE_CONFLICT`, `detail: {"reason": "turn_id_reused"}`) and nothing is written. Kept on the user row (`messages.client_turn_id`, unique per conversation) and used as the id of the question's `HumanMessage` in the checkpointer thread, so an operation on the turn after it ended finds it by identity: in the table always, in the thread once the agent has started (see [Persistence of a turn](#persistence-of-a-turn)). Left out, the row has none and the thread's question gets a generated UUID |
+| `regenerate` | optional boolean | `true`: answer the conversation's last question again, as a new turn named by `client_turn_id` (then required, and new). The request carries no question, images or attachments (any of them is a 422): the backend rebuilds the question from its stored row. See [Regenerate the answer](#regenerate-the-answer) |
 
 `backend.log` records the values each turn runs with, overrides included, in one line:
 `Turn settings: conversation=<id>, model=<llm_id>, effort=<level>, temperature=<t>, top_p=<p>,
@@ -338,7 +339,7 @@ an image pasted before pasted images moved into the data folder stays where it i
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
-| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
+| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "nothing_to_regenerate"` or `"not_last_turn"`: a [regenerate](#regenerate-the-answer) found nothing to answer again and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
 | `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
 
 `done` is also the refetch signal: the assistant message is committed to the database *before* it is
@@ -619,9 +620,10 @@ never the conversation. The registry knows each piece of work's kind (`turn`, `t
 `compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
 turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
 or a manual compaction still running is one `INFO` line, since neither writes a message row and
-the generation lock orders the model calls. A [take-back](#take-back-a-turn) under way
-(`exclusive`) is waited for first, by a turn, a title and a `/compact` alike, up to its own bound
-of 30 s (`SECTION_WAIT_S`, one `WARNING` past it).
+the generation lock orders the model calls. A [take-back](#take-back-a-turn) or a
+[regenerate](#regenerate-the-answer) under way (`exclusive`) is waited for first, by a turn, a
+title and a `/compact` alike, up to its own bound of 30 s (`SECTION_WAIT_S`, one `WARNING` past
+it).
 
 A reused `client_turn_id` is checked twice, before anything is written: by the endpoint (the 409
 above), and again by the stream once the earlier work has ended, for a turn of that name whose
@@ -1327,6 +1329,76 @@ with a **new** `client_turn_id`: the old one names the taken-back turn, and a qu
 interface offers the action only while the turn runs. An ephemeral conversation is taken back the
 same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
 thread_messages_removed=..., title_reset=...` line.
+
+### Regenerate the answer
+
+```bash
+curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+  -H 'Content-Type: application/json' \
+  -d '{"regenerate": true, "client_turn_id": "a3d8f0c1-5b2e-4f69-9e7a-0c4b1d2e3f56"}'
+```
+
+"Regenerate the answer": the conversation's **last** question is answered again, as a new turn
+named by the request's `client_turn_id` (required with `regenerate`, and new: a name already used
+in the conversation is the usual 409 `turn_id_reused`). One action for a finished answer, an
+answer that ended in an error, an interrupted one, and a last question that has no answer at all
+(a message put back after a restart, a question whose turn never wrote its answer). The request
+carries no question: the backend takes it from its stored row. A conversation with no question is
+a 409 (`STATE_CONFLICT`, `detail.reason: "nothing_to_regenerate"`) before the stream starts, an
+unknown one a 404; nothing is written. The stream is a normal turn's stream, opened by its `turn`
+event (the question's new row id and the new `client_turn_id`) and closed by `done`.
+
+The turn first waits for the conversation's earlier work, like any turn, then runs an
+**exclusive section** of the conversation, the one a [take-back](#take-back-a-turn) runs in
+(`ConversationTurns.exclusive`). The regenerate is itself registered work on the conversation:
+the section waits for the work registered before it only (its `exclude`), never for itself, and
+the work registered after it waits for the section. In the section, by the question's identity,
+never by position:
+
+- **The checkpointer thread** loses the question and every message after it — the answer, tool
+  calls and results, reasoning, the error line a failed turn closed the thread with, the
+  interrupted line of a stopped one — on the committed checkpoint (`AgentRunner.aremove_turn`).
+  A question stored with a `client_turn_id` is found by that id, and a question that never
+  reached the thread (a Stop while its turn waited for the generation lock or its model loaded)
+  means no thread write at all. A question stored without one (written before turn ids existed,
+  or by a client that sent none) is matched against the thread's last question by its text
+  (`AgentRunner.alast_question`, `is_sent_question`): the same words, after the block of its
+  documents when it had any. Any other text means the question never reached the thread, which
+  is not written. When the question before it in the table reads the same (the same words and
+  documents asked twice), the thread's last question could be either, and the thread is not
+  written either: the exchange before is never removed, at the cost of the question staying twice
+  in the thread. The thread is never cut "from the last question" blindly: that would remove the
+  exchange before whenever the question had not reached it.
+- **The `messages` table** loses the question's row and every row after it, and gets the question
+  back, word for word with its markers (its star kept), under the new `client_turn_id`, in the same
+  transaction: the conversation never shows a moment without it. An automatic compaction marker a
+  removed answer carried moves to the answer before, as on a take-back.
+- **Kept**: the title, and the pasted images the question shows (the question uses them again).
+- **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale when the
+  thread was written (`forget_prefix`).
+
+The thread is written before the table, and the question's row stays locked from the read to the
+table's commit, like a take-back's. A thread that holds a question after the last row (the stores
+disagree) refuses the regenerate with `refused: "not_last_turn"`; a conversation emptied meanwhile
+with `refused: "nothing_to_regenerate"`: an `error` event, then `done` with both ids `null`, and
+nothing written. A thread write that fails or passes 10 s (`RETRACT_WRITE_TIMEOUT_S`) ends the turn
+red, the table untouched.
+
+Then the question runs as a fresh send of it would. Its words are the row's content without the
+markers `_user_display_content` appended at its end (`StoredQuestion.parse`; a marker-like text
+inside the words stays in them). Its images are read back from the paths of its `[image_path:...]`
+markers with the checks of the renderer's reader (`src/utils/image_files.py`: an image extension on
+the real path, a regular file of at most 20 MB, a JPEG, PNG, GIF, WebP or BMP signature), and its
+documents from its `[file_path:...]` markers, through the same reader as a fresh send: knowledge
+base retrieval, the documents' block, vision gating and the notices behave as they do for a new
+question. A document or an image that cannot be read again — moved, deleted, changed, or a bare
+`[image]` marker that never kept a file — is named in the answer's `attachments_unreadable` notice
+(`missing` or `unreadable`), and the turn runs without it. A last question with no answer (a message
+put back after a restart, whose documents were never read) reads its documents this time. A
+regenerate the client stops behaves as any stopped turn: the question stays with the interrupted
+line, under the new `client_turn_id`, and can be regenerated again. `backend.log` shows
+`Regenerating the last answer of conversation N`, then `Answer to regenerate in conversation N:
+rows_removed=..., thread_messages_removed=...`.
 
 ### Delete
 

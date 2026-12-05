@@ -38,9 +38,10 @@ turn still open past the bound can put rows out of order (a WARNING); a title
 or a compaction still running is an INFO.
 
 An exclusive section (``exclusive``, kind ``exclusive``) rewrites the
-conversation's tail alone (``ConversationService.retract_turn``): it is
-registered like any work, waits -- bounded the same way -- for the work
-registered before it, and runs its body. New work is never refused for it: a
+conversation's tail alone (``ConversationService.retract_turn``, and a turn
+that regenerates its answer): it is registered like any work, waits --
+bounded the same way -- for the work registered before it (before its caller,
+when the caller is itself registered work), and runs its body. New work is never refused for it: a
 turn (``wait_for_open``), a title or a compaction (``wait_for_sections``)
 registered after it waits for it to end, bounded by ``SECTION_WAIT_S`` (one
 WARNING past it). A delete waits for it like for any work, and a conversation
@@ -218,7 +219,9 @@ class ConversationTurns:
                 )
 
     @contextlib.asynccontextmanager
-    async def exclusive(self, conversation_id: int) -> AsyncIterator[Optional[asyncio.Event]]:
+    async def exclusive(
+        self, conversation_id: int, exclude: Optional[asyncio.Event] = None
+    ) -> AsyncIterator[Optional[asyncio.Event]]:
         """Run the body alone on the conversation; yields the section's
         registration, or ``None`` when the conversation is closing (nothing
         was waited for and the body must write nothing).
@@ -228,17 +231,22 @@ class ConversationTurns:
         Before the body it waits for the work registered before it: an
         earlier section at most ``SECTION_WAIT_S`` seconds, the rest at most
         ``OPEN_WORK_WAIT_S``, past which the body runs anyway (one WARNING
-        when a turn is still open: it may still write after the body). A
-        caller already registered as work on the conversation would wait on
-        itself: no such caller uses it.
+        when a turn is still open: it may still write after the body).
+
+        A caller already registered as work on the conversation (a turn that
+        regenerates its answer) passes its registration as ``exclude``: the
+        section then waits for the work registered before the caller only --
+        never for the caller itself, which ends after the section, nor for
+        the work registered between the two, which waits for the caller.
         """
         section = self.begin(conversation_id, kind=_SECTION)
         if section is None:
             yield None
             return
         try:
-            earlier = self._earlier(conversation_id, section)
-            await self.wait_for_sections(conversation_id, section)
+            before = exclude if exclude is not None else section
+            earlier = self._earlier(conversation_id, before)
+            await self.wait_for_sections(conversation_id, before)
             await self._wait_bounded(
                 conversation_id,
                 [(work, kind) for work, kind in earlier if kind != _SECTION],

@@ -125,7 +125,11 @@ class TestConversationServiceGaps:
     async def test_query_stream_degrades_when_conversation_missing(self, test_db_session):
         service = ConversationService(test_db_session)
         payload = SimpleNamespace(
-            question="hello", images=None, attachments=None, client_turn_id=None
+            question="hello",
+            images=None,
+            attachments=None,
+            client_turn_id=None,
+            regenerate=False,
         )
         events = [chunk async for chunk in service.query_and_respond_stream(987654, payload)]
         assert any('"error"' in e and ERROR_MESSAGE in e for e in events)
@@ -136,7 +140,11 @@ class TestConversationServiceGaps:
 
         service = ConversationService(test_db_session)
         payload = SimpleNamespace(
-            question="hello", images=None, attachments=None, client_turn_id=None
+            question="hello",
+            images=None,
+            attachments=None,
+            client_turn_id=None,
+            regenerate=False,
         )
         token = request_id_var.set("be-load0001")
         try:

@@ -315,3 +315,18 @@ def prepend_attachment_block(block: str, question: str) -> str:
     if not block:
         return question
     return f"{block}\n\n{question}" if question else block
+
+
+def is_sent_question(sent: str, question: str, attachment_paths: Sequence[str]) -> bool:
+    """Whether ``sent`` -- a question's text as the model received it -- is
+    what ``prepend_attachment_block`` made of ``question`` and the files
+    ``attachment_paths``, whatever their text was then: the question alone
+    without files; with files, the first file's block header first and the
+    question (or, without words, the last block's footer) last. Surrounding
+    whitespace is not compared."""
+    sent, question = sent.strip(), question.strip()
+    if not attachment_paths:
+        return sent == question
+    if not sent.startswith(_BLOCK_HEADER.format(name=Path(attachment_paths[0]).name)):
+        return False
+    return sent.endswith(question or _BLOCK_FOOTER)

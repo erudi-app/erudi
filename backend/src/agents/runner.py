@@ -3656,6 +3656,32 @@ class AgentRunner:
             engine.forget_prefix(f"conv:{thread_id}")
         return len(removed)
 
+    async def alast_question(self, thread_id: str) -> Optional[tuple[str, str]]:
+        """The thread's last question on the COMMITTED checkpoint, as ``(id,
+        text)`` -- its text parts joined, image parts left out -- or None
+        when it holds none (a summary is not a question).
+
+        For a question stored without a turn name (``client_turn_id``,
+        written before names existed): the caller compares the text with the
+        stored question to tell whether that question reached the thread,
+        then removes it by this id (``aremove_turn``)."""
+        if self.checkpointer is None:
+            return None
+        messages = await self._committed_messages({"configurable": {"thread_id": thread_id}})
+        for message in reversed(messages):
+            if getattr(message, "type", None) == "human" and not _is_previous_summary(message):
+                content = message.content
+                if isinstance(content, str):
+                    text = content
+                else:
+                    text = " ".join(
+                        part.get("text") or ""
+                        for part in content
+                        if isinstance(part, dict) and part.get("type") == "text"
+                    )
+                return message.id, text
+        return None
+
     async def acontext_usage(
         self,
         *,

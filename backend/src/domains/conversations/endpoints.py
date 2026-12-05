@@ -636,10 +636,18 @@ async def query_and_respond(
         StreamingResponse: NDJSON event stream (application/x-ndjson), one event
             per line as the turn produces it, for real-time display in frontend.
 
+    With ``regenerate: true`` (and a new ``client_turn_id``, no question),
+    the conversation's last question and everything after it are removed
+    from both stores and the question runs again as this turn, rebuilt from
+    its stored row (``ConversationService._take_back_for_regenerate``).
+
     Raises:
         StateConflictException: 409 (``reason: turn_id_reused``) when the
             payload's ``client_turn_id`` already names a turn of this
-            conversation; nothing is written.
+            conversation; 409 (``reason: nothing_to_regenerate``) when a
+            regenerate finds no question in it; nothing is written.
+        ConversationNotFoundException: 404 for a regenerate in an unknown
+            conversation.
 
     Example:
         ::
@@ -665,6 +673,7 @@ async def query_and_respond(
     # A turn name already used in this conversation is a 409 before the
     # stream starts: nothing is written.
     await service.refuse_reused_turn_id(conversation_id, payload.client_turn_id)
+    await service.refuse_nothing_to_regenerate(conversation_id, payload)
     return StreamingResponse(
         service.query_and_respond_stream(conversation_id, payload),
         media_type="application/x-ndjson",
