@@ -477,7 +477,7 @@ class ConversationService:
         reference go too: only files whose real
         path is inside the app's pasted-images folder
         (``src.utils.pasted_images``), never a file the user picked from the
-        disk, and never one another conversation still references.
+        disk, and never one another conversation or a queued message still references.
 
         Nothing is deleted while a turn, a title or a compaction still writes
         to the conversation: the delete closes it first
@@ -511,12 +511,22 @@ class ConversationService:
         return pasted_images_in(contents, pasted_images_dir())
 
     def _remove_pasted_images(self, conversation_id: int, images: list[PastedImage]) -> None:
-        """Remove the images no remaining message references (read after the
-        conversation's own rows are gone)."""
+        """Remove the images no remaining message and no remaining queued
+        message references (read after the conversation's own rows are
+        gone)."""
+        queued_paths = self.queue_repo.image_paths()
+        queued = {
+            image.path
+            for image in pasted_images_in(
+                [self._user_display_content("", queued_paths, queued_paths)],
+                pasted_images_dir(),
+            )
+        }
         unshared = [
             image
             for image in images
-            if not self.db.query(Message.id)
+            if image.path not in queued
+            and not self.db.query(Message.id)
             .filter(Message.content.contains(image.marker, autoescape=True))
             .first()
         ]
@@ -1288,16 +1298,18 @@ class ConversationService:
         same transaction (one commit): the message is never both queued and
         sent, never neither. When it is no longer queued (another writer took
         it), nothing is written and ``_QueueItemGone`` is raised; any failure
-        rolls both back."""
+        rolls both back. The queue row is deleted first: its row lock is
+        taken before anything else, in the settle's order (queue rows, then
+        message rows), so the two never wait for each other in a cycle."""
         try:
+            if queue_id is not None and not self.queue_repo.consume(conversation_id, queue_id):
+                raise _QueueItemGone(queue_id)
             message = self.message_repo.create_message(
                 conversation_id=conversation_id,
                 sender="user",
                 content=content,
                 client_turn_id=client_turn_id,
             )
-            if queue_id is not None and not self.queue_repo.consume(conversation_id, queue_id):
-                raise _QueueItemGone(queue_id)
             self.conversation_repo.update_last_message_time(conversation_id)
             self.db.commit()
         except Exception:

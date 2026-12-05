@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from src.agents.runner import ERROR_SENTINEL
 from src.agents.reasoning_effort import DEFAULT_REASONING_EFFORT
@@ -590,10 +590,21 @@ class ConversationQueueRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def get(self, queue_id: str) -> Optional[ConversationQueueItem]:
-        """The queued message ``queue_id``, or None."""
+    def get(self, queue_id: str, for_update: bool = False) -> Optional[ConversationQueueItem]:
+        """The queued message ``queue_id``, or None. ``for_update`` reads it
+        locked until the transaction ends (and fresh, never from the session):
+        a hand-off or a settle that takes it meanwhile is waited for, and the
+        row it deleted reads as None."""
         try:
-            return self.db.get(ConversationQueueItem, queue_id)
+            if not for_update:
+                return self.db.get(ConversationQueueItem, queue_id)
+            return (
+                self.db.query(ConversationQueueItem)
+                .filter(ConversationQueueItem.id == queue_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve the queued message", trace=str(e))
 
@@ -659,6 +670,10 @@ class ConversationQueueRepository:
             self.db.add(item)
             self.db.flush()
             return item
+        except IntegrityError:
+            # The caller tells a name taken meanwhile from a conversation
+            # deleted meanwhile.
+            raise
         except SQLAlchemyError as e:
             raise DatabaseException("Could not queue the message", trace=str(e))
 
@@ -693,3 +708,15 @@ class ConversationQueueRepository:
             return deleted == 1
         except SQLAlchemyError as e:
             raise DatabaseException("Could not consume the queued message", trace=str(e))
+
+    def image_paths(self) -> List[str]:
+        """The image paths every queued message holds, in every conversation."""
+        try:
+            rows = (
+                self.db.query(ConversationQueueItem.image_paths)
+                .filter(ConversationQueueItem.image_paths.isnot(None))
+                .all()
+            )
+            return [path for row in rows for path in (row.image_paths or []) if path]
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued messages", trace=str(e))

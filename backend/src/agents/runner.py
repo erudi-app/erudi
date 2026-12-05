@@ -3526,6 +3526,18 @@ class AgentRunner:
         whose id is already in the thread replaces it in place
         (``add_messages``), so writing the same questions again adds nothing.
         Raises when the checkpointer cannot write."""
+        await self._write_thread_messages(thread_id, list(questions))
+
+    async def aremove_questions(self, thread_id: str, ids: list) -> None:
+        """Remove the messages ``ids`` from the thread (``RemoveMessage``), as
+        the ``model`` node, without running anything: a settle whose rows
+        could not be written takes back the questions it appended. Raises
+        when the checkpointer cannot write."""
+        from langchain_core.messages import RemoveMessage
+
+        await self._write_thread_messages(thread_id, [RemoveMessage(id=i) for i in ids])
+
+    async def _write_thread_messages(self, thread_id: str, messages: list) -> None:
         from langchain.agents import create_agent
 
         from src.agents.middleware import CompactionState, UnusedChatModel
@@ -3540,7 +3552,7 @@ class AgentRunner:
         )
         await agent.aupdate_state(
             {"configurable": {"thread_id": thread_id}},
-            {"messages": list(questions)},
+            {"messages": messages},
             as_node="model",
         )
 

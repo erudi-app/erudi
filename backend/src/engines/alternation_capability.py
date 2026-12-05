@@ -22,9 +22,9 @@ separator does not fix, no template) is "not strict": nothing is inserted.
 
 from __future__ import annotations
 
-from functools import lru_cache
+
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Dict, Tuple, Union
 
 from src.core.logging import logger
 
@@ -65,8 +65,25 @@ def tokenizer_requires_alternation(tokenizer: Any) -> bool:
     return _renders(tokenizer, _USER_SEPARATED)
 
 
-@lru_cache(maxsize=64)
-def _cached(engine_name: str, local_path: str) -> bool:
+# The verdicts of the templates that could be read, per (engine, path). A
+# load that failed, or that found no template, is not kept: it may be
+# transient (an artifact being written, a GGUF header read that failed, which
+# ``load_gguf_chat_template`` reports as no template), and the next turn
+# probes again.
+#
+# The template is loaded here on its own, not shared with the system-role
+# probe (``engines.system_role_capability``): each probe keeps its boolean
+# only, and sharing the load would mean keeping the loaded tokenizer (an HF
+# tokenizer of several MB on MLX) in memory for every model. The cost is one
+# more template load per model and process -- a GGUF header read, or a
+# tokenizer read from the local MLX folder -- on its first turn only.
+_verdicts: Dict[Tuple[str, str], bool] = {}
+
+
+def _verdict(engine_name: str, local_path: str) -> bool:
+    key = (engine_name, local_path)
+    if key in _verdicts:
+        return _verdicts[key]
     from src.core import config
 
     engine = config.LLM_Engine
@@ -75,7 +92,8 @@ def _cached(engine_name: str, local_path: str) -> bool:
     except Exception:
         logger.warning(
             f"[{engine_name}] alternation detection: could not load a tokenizer "
-            f"for {local_path}; assuming the model accepts consecutive user messages",
+            f"for {local_path}; assuming the model accepts consecutive user messages "
+            f"for this turn",
             exc_info=True,
         )
         return False
@@ -87,12 +105,13 @@ def _cached(engine_name: str, local_path: str) -> bool:
             f"[{engine_name}] {local_path} requires strict user/assistant alternation: "
             f"consecutive user messages are separated by an empty answer in its requests"
         )
+    _verdicts[key] = strict
     return strict
 
 
 def reset_alternation_cache() -> None:
     """Drop the memoized verdicts (tests; a swapped artifact keeps its path)."""
-    _cached.cache_clear()
+    _verdicts.clear()
 
 
 def model_requires_alternation(local_path: Union[str, Path, None]) -> bool:
@@ -102,8 +121,9 @@ def model_requires_alternation(local_path: Union[str, Path, None]) -> bool:
     Cached per (engine, path): the probe loads only the tokenizer/template
     files (never the weights, never from the network), and the result is
     stable for a given artifact, so a chat turn pays it at most once per
-    model. False when the model cannot be probed: only a positively detected
-    strict template makes the runner separate consecutive user messages.
+    model. False when the model cannot be probed, and then not cached (the
+    next turn probes again): only a positively detected strict template
+    makes the runner separate consecutive user messages.
     """
     from src.core import config
 
@@ -111,4 +131,4 @@ def model_requires_alternation(local_path: Union[str, Path, None]) -> bool:
         return False
     engine = getattr(config, "LLM_Engine", None)
     engine_name = getattr(engine, "__name__", "engine") if engine else "engine"
-    return _cached(engine_name, str(local_path))
+    return _verdict(engine_name, str(local_path))

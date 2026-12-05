@@ -370,9 +370,14 @@ async def settle_queues(queue: ConversationQueueService = Depends(get_queue_serv
         ::
 
             POST /erudi/conversations/queue/settle
-            → {"dumped": {"42": 2}}
+            → {"dumped": {"42": 2}, "failed": []}
+
+    A conversation whose settle failed is listed in ``failed`` (one ERROR
+    each); its messages stay queued for the next settle, and the other
+    conversations are settled all the same.
     """
-    return {"dumped": await queue.settle()}
+    outcome = await queue.settle()
+    return {"dumped": outcome.dumped, "failed": outcome.failed}
 
 
 @router.patch("/queue/{queue_id}", response_model=QueueItemResponse)
@@ -383,8 +388,10 @@ async def update_queued_message(
 ):
     """Edit a queued message: each field sent replaces the stored one.
 
-    Errors: 404 (``QUEUE_ITEM_NOT_FOUND``) when it is no longer queued; 422
-    when the edit leaves it with no text, no image and no document.
+    Errors: 404 (``QUEUE_ITEM_NOT_FOUND``) when it is no longer queued,
+    a hand-off or a settle that took it meanwhile included (the row is read
+    locked; an edit never writes a taken row back); 422 when the edit leaves
+    it with no text, no image and no document.
     """
     changes = payload.model_dump(exclude_unset=True)
     item = await run_in_threadpool(queue.update, queue_id, changes)

@@ -706,11 +706,14 @@ curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {
   message unchanged, with a 200 instead of the 201. A `queue_id` queued in another conversation,
   or already naming a turn of this one (sent, or put back by the settle), is a 409
   (`detail.reason: "queue_id_in_use"`): a late repeat never queues a sent message again. A
-  conversation that does not exist, or is being deleted, is a 404; a message with no text, no
-  image and no document is a 422.
+  conversation that does not exist, is being deleted, or is deleted before the message is written
+  is a 404. A message needs text or the path of an image, a document or a folder (a blank path
+  does not count): otherwise it is a 422.
 - `PATCH /conversations/queue/{queue_id}` replaces each field it carries (`question`,
-  `image_paths`, `attachments`; `null` clears a list). A message no longer queued is a 404
-  (`QUEUE_ITEM_NOT_FOUND`); an edit that leaves it with nothing to send is a 422.
+  `image_paths`, `attachments`; `null` clears a list). It reads the row locked (`SELECT ... FOR
+  UPDATE`): a hand-off or a settle that takes the message meanwhile is waited for, and the edit is
+  then a 404 (`QUEUE_ITEM_NOT_FOUND`), never a row written back. An edit that leaves the message
+  with nothing to send is a 422.
 - `DELETE /conversations/queue/{queue_id}` is idempotent: `{"deleted": false}` when the message was
   no longer queued. The renderer deletes a message the user takes back into the composer, and one
   whose turn was abandoned before its question was written.
@@ -718,45 +721,62 @@ curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {
   a conversation that does not exist or is being deleted).
 
 **The hand-off.** The query that sends a queued message carries its `queue_id` (see [Asking a
-question](#asking-a-question)): the question's row is written and the queue row deleted in one
-transaction, so the message is never both queued and sent, and never neither. A `queue_id` that
-names no message queued in the conversation is refused before anything is written (409
-`queue_item_gone` from the endpoint, or `refused: "queue_item_gone"` on the stream).
+question](#asking-a-question)): the queue row is deleted and the question's row written in one
+transaction, so the message is never both queued and sent, and never neither. The queue row goes
+first, as in the settle (queue rows locked before any message is written), so a hand-off and a
+settle of one message never wait for each other in a cycle: the second finds it gone. A
+`queue_id` that names no message queued in the conversation is refused before anything is written
+(409 `queue_item_gone` from the endpoint, or `refused: "queue_item_gone"` on the stream).
 
 **The settle.** `POST /conversations/queue/settle` puts every queued message back in its
-conversation as a plain sent message and answers `{"dumped": {"<conversation id>": <count>}}`
-(conversations with nothing put back are left out). The renderer calls it at every boot and
-window reload, before it sends anything: the queue it owned went with the page. The backend never
-settles at its own start, so a backend restarted while the window stays open (the Settings
-inference-engine switch) leaves the window's queue alone, and the window sends it once the backend
-is back. For each conversation, in queue order:
+conversation as a plain sent message and answers `{"dumped": {"<conversation id>": <count>},
+"failed": [<conversation id>, ...]}` (conversations with nothing put back are left out of
+`dumped`). The renderer calls it at every boot and window reload, before it sends anything: the
+queue it owned went with the page. The backend never settles at its own start, so a backend
+restarted while the window stays open (the Settings inference-engine switch) leaves the window's
+queue alone, and the window sends it once the backend is back.
+
+Each conversation is settled on its own. A failure is one `ERROR` naming the conversation (`Queue
+settle of conversation N failed; ...`), its id goes to `failed`, its messages stay queued for the
+next settle, and the other conversations are settled all the same. For each conversation, in
+queue order:
 
 - the settle is registered as work on the conversation (see [Persistence of a turn](#persistence-of-a-turn)):
-  it waits for the work registered before it — a turn the reload stopped still writes its answer,
-  and the messages land after it — and a turn sent after it waits for it; a conversation being
-  deleted is skipped, its queued messages going with it;
+  it waits for the work registered before it — a turn the reload stopped still closes its thread
+  and writes its answer, and the messages land after both — for at most 60 s
+  (`SETTLE_OPEN_WORK_WAIT_S`, one `WARNING` past it), all conversations waiting at once so their
+  waits never add up; a turn sent after it waits for it; a conversation being deleted is skipped,
+  its queued messages going with it. The database work then runs one conversation at a time;
 - each message becomes a user row whose content is built like a turn's (the question and one
   `[image_path:…]` / `[file_path:…]` marker per attachment, a folder listed file by file, so the
-  attachments show), named by its `queue_id` (`client_turn_id`);
-- the checkpointer thread gains one `HumanMessage` per message, with the `queue_id` as its id and
-  the typed text as its content (a thread that does not exist yet is created; a message with no
-  text adds nothing). The documents are **not read**: their content reaches the model only when the
-  last message is answered again;
-- the queue rows are deleted in the transaction that writes the user rows. The thread is written
-  first: when the rows cannot be written, the messages stay queued, and the next settle rewrites
-  the same questions in place in the thread (same ids), never twice.
+  attachments show), named by its `queue_id` (`client_turn_id`). A message without text whose
+  folders hold no document any more shows the folders' own paths; a stored message with no text
+  and no path at all (never accepted by the API) is dropped with one `WARNING`;
+- the checkpointer thread gains one `HumanMessage` per row, with the same `queue_id` as its id, so
+  both stores name each message the same way. Its content is the typed text; the documents and
+  images are **not read**, and a message without text is written as the names of its attachments
+  (`[Attached files, not read: report.pdf, photo.png]`). A thread that does not exist yet is
+  created;
+- the thread is written first, then the user rows are inserted and the queue rows deleted in one
+  commit. The thread is the store that can be taken back: when the rows cannot be written, the
+  questions just appended are removed from the thread by id and the transaction is rolled back,
+  so both stores are as before. Should that removal fail too (one more `ERROR`), the messages are
+  still queued and the next settle writes the same ids again: replaced in place in the thread,
+  never doubled, and the rows follow. Writing the rows first would leave, after a thread failure,
+  rows that nothing could bring to the thread any more.
 
 Nothing runs: no answer, no title, no compaction. The conversation ends on unanswered user
 messages, and `/compact` refuses it (409 `unanswered_question`, see
 [Compact a conversation now](#compact-a-conversation-now)) until one is answered — once there is
 something to compact: a conversation too short for a summary still answers `{"summarized": 0}`,
-decided before the last message is read. The next
-question is sent after them and the model sees them all; for a model whose chat template requires
-strict user/assistant alternation, the request separates them with empty answers (see
+decided before the last message is read. The next question is sent after them and the model sees
+them all, as stored in the thread; for a model whose chat template requires strict
+user/assistant alternation, the request separates them with empty answers (see
 [How conversation state is kept](#how-conversation-state-is-kept)). An ephemeral conversation's
-queued messages are dropped, never put back. `backend.log` shows one `Queue settle: N queued
-message(s) put back in conversation <id>` line per conversation and one `Queued messages put back:
-N in M conversation(s)` line per settle.
+queued messages are dropped, never put back. Without a checkpointer (never in the app) the rows
+are written and the thread is not, with one `WARNING`. `backend.log` shows one `Queue settle: N
+queued message(s) put back in conversation <id>` line per conversation and one `Queued messages
+put back: N in M conversation(s), failed: K` line per settle.
 
 ## When a turn fails
 
@@ -1355,7 +1375,7 @@ resolved) is inside the app's pasted-images folder: `PASTED_IMAGES_FOLDER` in th
 (`backend/src/launcher/runtime_paths.py`, the folder the Electron main process writes a pasted
 image to; the name is pinned on both sides by `backend/tests/fixtures/runtime_paths_layout.json`).
 An image attached from the disk is the user's own file and is never touched, nor is a link in that
-folder that leads out of it, nor an image another conversation still references. An image pasted
+folder that leads out of it, nor an image another conversation or a queued message still references. An image pasted
 before pasted images moved into the data folder (`pasted-images/` under `~/Library/Application
 Support/erudi` or `%LOCALAPPDATA%\erudi`) is not inside that folder either and stays on disk; Clear
 All Data removes those. A file already
@@ -1676,7 +1696,7 @@ replayed state before the model is called.
 A thread can hold several user messages in a row: the queued messages the settle put back (see
 [Queued messages](#queued-messages)), then the next question. Some chat templates reject that
 (Gemma's and Mistral's raise "Conversation roles must alternate"). The model's own template is
-probed once per artifact (`backend/src/engines/alternation_capability.py`, through the engine's
+probed (`backend/src/engines/alternation_capability.py`, through the engine's
 capability seam, the way the system-role probe reads it: local files only, never a download):
 strict when a single user message renders, two in a row raise, and two separated by an empty
 assistant message render. For a strict model only, `_AlternationSeparatorMiddleware`
@@ -1685,8 +1705,10 @@ consecutive user messages in the **request**; the thread stores none, so the com
 summary and the export see no invented turn, and a conversation switched to a strict model with
 `/model` renders too. Any other outcome of the probe (a template that cannot render at all, one the
 separator does not fix, a model it cannot read) inserts nothing: every other model receives its
-messages exactly as before. A strict template is one `INFO` line the first time it is probed;
-a model whose template cannot be loaded is one `WARNING`.
+messages exactly as before. The verdict of a template that could be read is kept for the
+process; a load that failed or found no template is not (it may be transient: the next turn
+probes again). A strict template is one `INFO` line the first time it is probed; a model whose
+template cannot be loaded is one `WARNING` per turn that tries.
 
 If a turn fails mid-super-step and leaves it open in the checkpointer — its question last, or
 tool calls without their results — the runner appends a result for each unanswered tool call and

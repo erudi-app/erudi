@@ -6,7 +6,7 @@ so a reload, a closed window or a quit finds them again. Three paths take a
 message out of the mirror, each in one transaction with what it writes:
 
 * the hand-off: the query that sends it carries its ``queue_id``, and the
-  question's row and the deletion are committed together
+  deletion and the question's row are committed together
   (``ConversationService._persist_user_message``);
 * the renderer's own delete (the user took the message back into the
   composer, or the turn was abandoned before its question was written);
@@ -18,18 +18,26 @@ message out of the mirror, each in one transaction with what it writes:
 The settle puts every queued message back in its conversation as a plain sent
 message, in queue order, and runs nothing (no answer, no title, no
 compaction): the conversation is stopped, and the user answers the last
-message again or sends a new one. Its user row shows what the message carried
-(the attachment markers of ``ConversationService._user_display_content``) and
-keeps the ``queue_id`` as its ``client_turn_id``; the thread gains the typed
-text as a ``HumanMessage`` with that id -- the documents are not read, their
-content enters the model only when the last message is answered again. An
-ephemeral conversation's queued messages are dropped, never put back: the
-conversation is deleted when the user leaves it.
+message again or sends a new one. Each message is one user row and one
+``HumanMessage`` in the thread, both named by its ``queue_id`` (the row's
+``client_turn_id``, the message's id). The row shows what the message carried
+(the attachment markers of ``ConversationService._user_display_content``). The
+thread holds the typed text; the documents and images are not read, and a
+message without text is written there as the names of its attachments
+(``ATTACHED_NOT_READ``). An ephemeral conversation's queued messages are
+dropped, never put back: the conversation is deleted when the user leaves it.
+
+The queue rows lock first in every writer (the hand-off deletes its row
+before it inserts the question; the settle locks the conversation's rows
+before it writes anything), so a hand-off and a settle of one message never
+wait for each other in a cycle: the second finds the row gone.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from fastapi.concurrency import run_in_threadpool
@@ -37,7 +45,6 @@ from langchain_core.messages import HumanMessage
 from sqlalchemy.exc import IntegrityError
 
 from src.agents.runner import AgentRunner
-
 from src.core.exceptions import (
     ConversationNotFoundException,
     InvalidInputException,
@@ -54,6 +61,7 @@ from src.domains.conversations.schemas import has_queued_content
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.turns import conversation_turns
 from src.engines.base_engine import wait_shielded
+from src.entities.Conversation import Conversation
 from src.entities.ConversationQueueItem import ConversationQueueItem
 from src.utils.attachment_utils import attachment_files
 
@@ -63,6 +71,39 @@ QUEUE_ID_IN_USE = "queue_id_in_use"
 
 # The fields an edit may change (``PATCH /conversations/queue/{queue_id}``).
 _EDITABLE = ("question", "image_paths", "attachments")
+
+# How long the settle waits for a conversation's work in flight before it
+# writes anyway (``ConversationTurns.wait_for_open``, one WARNING past it). A
+# turn the reload stopped still closes its thread and writes its answer
+# (bounded at 10 s, then a database write); the settle must land after both.
+# The conversations are waited for together, so the waits never add up.
+SETTLE_OPEN_WORK_WAIT_S = 60.0
+
+# What the thread holds for a put-back message without text: the names of
+# its attachments, which the model has not read. ASCII, addressed to the
+# model.
+ATTACHED_NOT_READ = "[Attached files, not read: {names}]"
+
+
+@dataclass
+class SettleOutcome:
+    """What a settle did: the messages put back per conversation id (only
+    the conversations with some), and the conversations whose settle failed
+    (their messages stay queued for the next settle)."""
+
+    dumped: Dict[int, int] = field(default_factory=dict)
+    failed: List[int] = field(default_factory=list)
+
+
+@dataclass
+class _Planned:
+    """One queued message as the settle writes it: its user row's content
+    and its thread text, both None when it is deleted without being put back
+    (already a turn of the conversation, or nothing at all to show)."""
+
+    item: ConversationQueueItem
+    content: Optional[str]
+    thread_text: Optional[str]
 
 
 class ConversationQueueService:
@@ -95,8 +136,12 @@ class ConversationQueueService:
 
         Raises:
             ConversationNotFoundException: unknown conversation, or one being
-                deleted (``ConversationTurns.is_closing``).
+                deleted (``ConversationTurns.is_closing``) or deleted before
+                the message was written.
+            InvalidInputException: no text, and no image or document path.
         """
+        if not has_queued_content(question, image_paths, attachments):
+            raise InvalidInputException("question")
         if conversation_turns.is_closing(conversation_id):
             raise ConversationNotFoundException(conversation_id)
         self.conversation_repo.get_conversation_by_id(conversation_id)
@@ -109,8 +154,11 @@ class ConversationQueueService:
             )
             self.db.commit()
         except IntegrityError:
-            # The same queue_id posted twice at once: the other one won.
+            # The conversation was deleted since it was read, or the same
+            # queue_id was posted twice at once and the other one won.
             self.db.rollback()
+            if self.db.get(Conversation, conversation_id) is None:
+                raise ConversationNotFoundException(conversation_id)
             existing = self._existing(conversation_id, queue_id)
             if existing is None:
                 raise
@@ -140,22 +188,32 @@ class ConversationQueueService:
         """Replace the fields of ``changes`` (a subset of question,
         image_paths, attachments) on the queued message.
 
+        The row is read locked: a hand-off or a settle that takes it
+        meanwhile is waited for, and a message they took is a 404 -- an
+        edit never writes a row back.
+
         Raises:
             QueueItemNotFoundException: the message is no longer queued.
             InvalidInputException: the edit leaves it with nothing to send.
         """
-        item = self.queue_repo.get(queue_id)
-        if item is None:
-            raise QueueItemNotFoundException(queue_id)
-        values = {field: getattr(item, field) for field in _EDITABLE}
-        values.update({k: v for k, v in changes.items() if k in _EDITABLE})
-        if values["question"] is None:
-            values["question"] = ""
-        if not has_queued_content(values["question"], values["image_paths"], values["attachments"]):
-            raise InvalidInputException("question")
-        for field, value in values.items():
-            setattr(item, field, value)
-        self.db.commit()
+        try:
+            item = self.queue_repo.get(queue_id, for_update=True)
+            if item is None:
+                raise QueueItemNotFoundException(queue_id)
+            values = {name: getattr(item, name) for name in _EDITABLE}
+            values.update({k: v for k, v in changes.items() if k in _EDITABLE})
+            if values["question"] is None:
+                values["question"] = ""
+            if not has_queued_content(
+                values["question"], values["image_paths"], values["attachments"]
+            ):
+                raise InvalidInputException("question")
+            for name, value in values.items():
+                setattr(item, name, value)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         logger.info(f"Queued message edited: conversation={item.conversation_id}")
         return item
 
@@ -179,74 +237,127 @@ class ConversationQueueService:
         return self.queue_repo.list_for(conversation_id)
 
     # ===================== Settle =====================
-    async def settle(self) -> Dict[int, int]:
+    async def settle(self) -> SettleOutcome:
         """Put every queued message back in its conversation as a plain
-        sent message; returns how many per conversation id (conversations
-        with none put back are left out).
+        sent message.
 
-        Each conversation is settled as registered work on it
-        (``src.domains.conversations.turns``): after the work registered
-        before it (a turn stopped by the reload still writes its answer, and
-        the messages land after it), before any turn sent after it, and never
-        while it is being deleted (its queued messages go with it). Each is
-        settled to its end whatever cancellation arrives meanwhile, then the
-        cancellation is raised again.
+        Each conversation is settled on its own: a failure is one ERROR
+        naming the conversation, its messages stay queued, and the others
+        are settled all the same (``SettleOutcome.failed``). Each is settled
+        as registered work on it (``src.domains.conversations.turns``):
+        after the work registered before it -- a turn the reload stopped
+        still writes its answer, and the messages land after it -- waited
+        for at most ``SETTLE_OPEN_WORK_WAIT_S``, all conversations waiting
+        together; before any turn sent after it; never while it is being
+        deleted (its queued messages go with it). The database work runs
+        one conversation at a time (one session), each to its end whatever
+        cancellation arrives meanwhile; the cancellation is raised again
+        then.
         """
-        dumped: Dict[int, int] = {}
-        for conversation_id in await run_in_threadpool(self.queue_repo.conversation_ids):
-            # Registered as a turn: like a turn, a settle writes user rows.
-            work = conversation_turns.begin(conversation_id)
-            if work is None:
-                logger.info(
-                    f"Queue settle: conversation {conversation_id} is being deleted; "
-                    f"its queued messages go with it"
-                )
-                continue
-            try:
-                await conversation_turns.wait_for_open(conversation_id, exclude=work)
+        ids = await run_in_threadpool(self.queue_repo.conversation_ids)
+        if ids and self.checkpointer is None:
+            logger.warning(
+                f"Queue settle without a checkpointer: {len(ids)} conversation(s) get "
+                f"their rows but no thread messages"
+            )
+        session = asyncio.Lock()
+        results = await asyncio.gather(*(self._settle_one(cid, session) for cid in ids))
+        outcome = SettleOutcome(
+            dumped={cid: count for cid, count in results if count},
+            failed=[cid for cid, count in results if count is None],
+        )
+        logger.info(
+            f"Queued messages put back: {sum(outcome.dumped.values())} in "
+            f"{len(outcome.dumped)} conversation(s), failed: {len(outcome.failed)}"
+        )
+        return outcome
+
+    async def _settle_one(
+        self, conversation_id: int, session: asyncio.Lock
+    ) -> Tuple[int, Optional[int]]:
+        """``(conversation_id, messages put back)``, None for a failure."""
+        # Registered as a turn: like a turn, a settle writes user rows.
+        work = conversation_turns.begin(conversation_id)
+        if work is None:
+            logger.info(
+                f"Queue settle: conversation {conversation_id} is being deleted; "
+                f"its queued messages go with it"
+            )
+            return conversation_id, 0
+        try:
+            await conversation_turns.wait_for_open(
+                conversation_id, exclude=work, timeout=SETTLE_OPEN_WORK_WAIT_S
+            )
+            async with session:
                 task = asyncio.ensure_future(self._settle_conversation(conversation_id))
                 cancelled = await wait_shielded(task)
-                count = task.result()
-            finally:
-                conversation_turns.end(conversation_id, work)
-            if cancelled:
-                raise asyncio.CancelledError()
-            if count:
-                dumped[conversation_id] = count
-        logger.info(
-            f"Queued messages put back: {sum(dumped.values())} in {len(dumped)} conversation(s)"
-        )
-        return dumped
+        finally:
+            conversation_turns.end(conversation_id, work)
+        if cancelled:
+            raise asyncio.CancelledError()
+        failure = task.exception()
+        if failure is not None:
+            # Handled here: the settle goes on with the other conversations.
+            logger.error(
+                f"Queue settle of conversation {conversation_id} failed; its queued "
+                f"messages stay queued for the next settle",
+                exc_info=failure,
+            )
+            return conversation_id, None
+        return conversation_id, task.result()
 
     async def _settle_conversation(self, conversation_id: int) -> int:
-        """Settle one conversation in one database transaction: its queued
-        rows locked, the thread written, then the user rows inserted and the
-        queued rows deleted in one commit. Any failure rolls the transaction
-        back (the rows stay queued for the next settle; a thread already
-        written is rewritten in place then, the questions keeping their
-        ids)."""
+        """Settle one conversation: its queued rows locked, the thread
+        written, then the user rows inserted and the queued rows deleted in
+        one commit.
+
+        The thread is written first because it is the store that can be
+        taken back: when the rows cannot be written, the questions just
+        appended are removed from the thread by id (``aremove_questions``)
+        and the transaction is rolled back, so both stores are as before and
+        the messages stay queued. Should that removal fail too (one ERROR),
+        the rows are still queued and the next settle writes the same ids
+        again: the thread's questions are replaced in place, never doubled,
+        and the rows follow. Writing the rows first would leave, on a thread
+        failure, rows that nothing could bring to the thread any more.
+        """
+        written_ids: List[str] = []
         try:
             plan = await run_in_threadpool(self._plan, conversation_id)
             if plan is None:
                 await run_in_threadpool(self._drop, conversation_id)
                 return 0
-            # The typed text only: the documents are not read, and a message
-            # without text adds nothing the model could read.
             questions = [
-                HumanMessage(content=item.question, id=item.id)
-                for item, content in plan
-                if content is not None and item.question.strip()
+                HumanMessage(content=p.thread_text, id=p.item.id)
+                for p in plan
+                if p.content is not None
             ]
             if questions and self.checkpointer is not None:
                 await self._runner().aappend_questions(str(conversation_id), questions)
+                written_ids = [q.id for q in questions]
             return await run_in_threadpool(self._write, conversation_id, plan)
         except BaseException:
+            if written_ids:
+                await self._take_back(conversation_id, written_ids)
             await run_in_threadpool(self.db.rollback)
             raise
 
-    def _plan(self, conversation_id: int):
+    async def _take_back(self, conversation_id: int, ids: List[str]) -> None:
+        try:
+            await self._runner().aremove_questions(str(conversation_id), ids)
+        except Exception:
+            # The settle's own failure is what propagates; this record says
+            # the thread is ahead of the rows until the next settle.
+            logger.error(
+                f"Queue settle of conversation {conversation_id}: the questions it "
+                f"appended to the thread could not be taken back; the next settle "
+                f"writes them again in place",
+                exc_info=True,
+            )
+
+    def _plan(self, conversation_id: int) -> Optional[List[_Planned]]:
         """The conversation's queued messages, locked until the commit, each
-        with the content of its user row; None for an ephemeral
+        with what the settle writes for it; None for an ephemeral
         conversation (dropped, never put back)."""
         try:
             conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
@@ -256,25 +367,36 @@ class ConversationQueueService:
         items = self.queue_repo.list_for(conversation_id, for_update=True)
         if conversation.ephemeral:
             return None
-        plan = []
-        for item in items:
-            already_sent = self.message_repo.has_client_turn_id(conversation_id, item.id)
-            if already_sent or not has_queued_content(
-                item.question, item.image_paths, item.attachments
-            ):
-                # Already a turn of the conversation, or nothing to show:
-                # deleted with the others, never written twice.
-                plan.append((item, None))
-                continue
-            image_paths = list(item.image_paths or [])
+        return [self._planned(conversation_id, item) for item in items]
+
+    def _planned(self, conversation_id: int, item: ConversationQueueItem) -> _Planned:
+        if self.message_repo.has_client_turn_id(conversation_id, item.id):
+            # Already a turn of the conversation: deleted, never written twice.
+            return _Planned(item, None, None)
+        image_paths = [p for p in item.image_paths or [] if p and p.strip()]
+        attached = [p for p in item.attachments or [] if p and p.strip()]
+        files = attachment_files(attached)
+        content = ConversationService._user_display_content(
+            item.question, image_paths, image_paths, files
+        )
+        if not content.strip():
+            # A folder with no document left (or none supported): its own
+            # path shows instead, so the row is never empty.
             content = ConversationService._user_display_content(
-                item.question,
-                image_paths,
-                image_paths,
-                attachment_files(item.attachments),
+                item.question, image_paths, image_paths, attached
             )
-            plan.append((item, content))
-        return plan
+        if not content.strip():
+            # No text and no path at all: nothing to put back.
+            logger.warning(
+                f"Queue settle: an empty queued message of conversation {conversation_id} "
+                f"was dropped"
+            )
+            return _Planned(item, None, None)
+        thread_text = item.question
+        if not thread_text.strip():
+            names = [Path(p).name or p for p in [*(files or attached), *image_paths]]
+            thread_text = ATTACHED_NOT_READ.format(names=", ".join(names))
+        return _Planned(item, content, thread_text)
 
     def _drop(self, conversation_id: int) -> None:
         items = self.queue_repo.list_for(conversation_id)
@@ -286,18 +408,18 @@ class ConversationQueueService:
             f"{conversation_id} dropped"
         )
 
-    def _write(self, conversation_id: int, plan) -> int:
+    def _write(self, conversation_id: int, plan: List[_Planned]) -> int:
         written = 0
-        for item, content in plan:
-            if content is not None:
+        for planned in plan:
+            if planned.content is not None:
                 self.message_repo.create_message(
                     conversation_id=conversation_id,
                     sender="user",
-                    content=content,
-                    client_turn_id=item.id,
+                    content=planned.content,
+                    client_turn_id=planned.item.id,
                 )
                 written += 1
-            self.queue_repo.delete(item.id)
+            self.queue_repo.delete(planned.item.id)
         if written:
             self.conversation_repo.update_last_message_time(conversation_id)
         self.db.commit()

@@ -137,6 +137,29 @@ class TestProbe:
         assert model_requires_alternation("org/b") is True
         assert loads == ["org/a", "org/b"]
 
+    def test_a_failed_load_is_not_cached(self, monkeypatch):
+        """An artifact being written, a header read that failed: the next
+        turn probes again."""
+        outcomes = [OSError("busy"), None, _template("gemma-3.jinja")]
+        loads: list = []
+
+        class _Flaky(BaseEngine):
+            @classmethod
+            def _load_capability_tokenizer(cls, local_path):
+                loads.append(local_path)
+                outcome = outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        monkeypatch.setattr(config, "LLM_Engine", _Flaky)
+
+        assert model_requires_alternation("org/a") is False
+        assert model_requires_alternation("org/a") is False
+        assert model_requires_alternation("org/a") is True
+        assert model_requires_alternation("org/a") is True
+        assert len(loads) == 3
+
     def test_the_probe_never_downloads(self):
         """It reads the template through the engine's capability seam only
         (local files, no network): nothing else is imported for it."""

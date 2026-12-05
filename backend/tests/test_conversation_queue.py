@@ -20,6 +20,8 @@ Run against the real throwaway cluster; pk values are never asserted.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -202,9 +204,64 @@ class TestCrud:
         conversation_id = _conversation(client, mock_llm)
 
         assert _queue(client, conversation_id, Q1, "   ").status_code == 422
+        assert _queue(client, conversation_id, Q1, "", attachments=["  "]).status_code == 422
+        assert _queue(client, conversation_id, Q1, "", image_paths=[""]).status_code == 422
         assert (
             _queue(client, conversation_id, Q2, "", attachments=["/tmp/a.pdf"]).status_code == 201
         )
+
+    def test_the_service_refuses_an_empty_message_too(self, test_db_session, mock_llm):
+        from src.core.exceptions import InvalidInputException
+
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+
+        with pytest.raises(InvalidInputException):
+            ConversationQueueService(test_db_session).add(conversation.id, Q1, "", attachments=[""])
+
+    def test_a_conversation_deleted_before_the_insert_is_a_404(
+        self, test_db_session, mock_llm, monkeypatch
+    ):
+        from src.core.exceptions import ConversationNotFoundException
+
+        queue = ConversationQueueService(test_db_session)
+        # The lookup saw the conversation; it was gone by the insert.
+        monkeypatch.setattr(queue.conversation_repo, "get_conversation_by_id", lambda cid: None)
+
+        with pytest.raises(ConversationNotFoundException):
+            queue.add(987654, Q1, "first")
+
+        assert test_db_session.get(ConversationQueueItem, Q1) is None
+
+    def test_an_edit_reads_the_row_locked_and_never_writes_a_taken_row_back(
+        self, test_db_session, mock_llm, monkeypatch
+    ):
+        from src.core.exceptions import QueueItemNotFoundException
+
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session)
+        queue.add(conversation.id, Q1, "first")
+        reads: list = []
+        real_get = ConversationQueueRepository.get
+
+        def get(self, queue_id, for_update=False):
+            reads.append(for_update)
+            if for_update:
+                # A hand-off took it while the edit waited for the lock.
+                service.queue_repo.consume(conversation.id, queue_id)
+                test_db_session.commit()
+            return real_get(self, queue_id, for_update=for_update)
+
+        monkeypatch.setattr(ConversationQueueRepository, "get", get)
+
+        with pytest.raises(QueueItemNotFoundException):
+            queue.update(Q1, {"question": "edited"})
+
+        assert reads == [True]
+        assert test_db_session.get(ConversationQueueItem, Q1) is None
 
     def test_an_invalid_queue_id_is_refused(self, client, mock_llm):
         conversation_id = _conversation(client, mock_llm)
@@ -302,6 +359,28 @@ class TestCrud:
 
         assert not pasted.exists()
         assert picked.exists()
+
+    async def test_a_pasted_image_another_queued_message_holds_is_kept(
+        self, test_db_session, mock_llm, tmp_path, monkeypatch
+    ):
+        import src.domains.conversations.services as conversation_services
+
+        folder = tmp_path / "data" / "pasted-images"
+        folder.mkdir(parents=True)
+        monkeypatch.setattr(conversation_services, "pasted_images_dir", lambda: folder)
+        pasted = folder / "paste-1.png"
+        pasted.write_bytes(b"png")
+        service = ConversationService(test_db_session, InMemorySaver())
+        deleted = service.create_conversation(llm_id=mock_llm.id)
+        kept = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session)
+        queue.add(deleted.id, Q1, "look", image_paths=[str(pasted)])
+        queue.add(kept.id, Q2, "look again", image_paths=[str(pasted)])
+
+        await service.delete_conversation(deleted.id)
+
+        assert pasted.exists()
 
 
 # =====================================================================
@@ -407,18 +486,20 @@ class TestHandOff:
     async def test_the_question_and_the_hand_off_are_written_together_or_not_at_all(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """A failure after the user row was inserted, before the commit:
-        neither the question nor the consumption is written."""
+        """A failure after the queue row was deleted, before the commit:
+        neither the consumption nor the question is written."""
+        from src.domains.conversations.repository import MessageRepository
+
         _answering(monkeypatch)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
         test_db_session.commit()
         ConversationQueueService(test_db_session).add(conversation.id, Q1, "first")
 
-        def failing(self, conversation_id, queue_id):
+        def failing(self, **kwargs):
             raise RuntimeError("disk gone")
 
-        monkeypatch.setattr(ConversationQueueRepository, "consume", failing)
+        monkeypatch.setattr(MessageRepository, "create_message", failing)
 
         events = _parse_ndjson(
             [
@@ -433,6 +514,38 @@ class TestHandOff:
         assert events[-1]["user_message_id"] is None
         assert _messages(test_db_session, conversation.id) == []
         assert _queue_rows(test_db_session, conversation.id) == [(Q1, 1, "first")]
+
+    def test_the_queue_row_is_deleted_before_the_question_is_inserted(
+        self, test_db_session, mock_llm, monkeypatch
+    ):
+        """The settle locks the queue rows before it writes any message: the
+        hand-off takes the same order, so the two never wait in a cycle."""
+        from src.domains.conversations.repository import MessageRepository
+
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        ConversationQueueService(test_db_session).add(conversation.id, Q1, "first")
+        calls: list = []
+        real_consume = ConversationQueueRepository.consume
+        real_create = MessageRepository.create_message
+
+        def consume(self, *args):
+            calls.append("consume")
+            return real_consume(self, *args)
+
+        def create(self, **kwargs):
+            calls.append("insert")
+            return real_create(self, **kwargs)
+
+        monkeypatch.setattr(ConversationQueueRepository, "consume", consume)
+        monkeypatch.setattr(MessageRepository, "create_message", create)
+
+        service._persist_user_message(conversation.id, "first", TURN, Q1)
+
+        assert calls == ["consume", "insert"]
+        assert _messages(test_db_session, conversation.id) == [("user", "first", TURN)]
+        assert _queue_rows(test_db_session, conversation.id) == []
 
 
 # =====================================================================
@@ -459,7 +572,7 @@ class TestSettle:
         response = client.post("/erudi/conversations/queue/settle")
 
         assert response.status_code == 200
-        assert response.json() == {"dumped": {str(conversation_id): 3}}
+        assert response.json() == {"dumped": {str(conversation_id): 3}, "failed": []}
         assert _messages(test_db_session, conversation_id) == [
             ("user", "first", Q1),
             ("user", "second [image_path:/tmp/a.png] [file_path:/tmp/doc.pdf]", Q2),
@@ -473,9 +586,9 @@ class TestSettle:
     async def test_the_thread_gets_the_plain_questions_with_their_ids(
         self, test_db_session, mock_llm, no_model
     ):
-        """The documents are not read: the thread holds the typed text, the
-        attachments enter the model only when the last message is answered
-        again. A message without text adds nothing to the thread."""
+        """The documents are not read: the thread holds the typed text. Every
+        row has its question in the thread under the same id; a message
+        without text is the names of its attachments there."""
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
         conversation = service.create_conversation(llm_id=mock_llm.id)
@@ -483,16 +596,72 @@ class TestSettle:
         queue = ConversationQueueService(test_db_session, checkpointer)
         queue.add(conversation.id, Q1, "first")
         queue.add(conversation.id, Q2, "second", attachments=["/tmp/doc.pdf"])
-        queue.add(conversation.id, Q3, "", attachments=["/tmp/only.pdf"])
+        queue.add(
+            conversation.id, Q3, "", image_paths=["/tmp/a.png"], attachments=["/tmp/only.pdf"]
+        )
 
-        dumped = await queue.settle()
+        dumped = (await queue.settle()).dumped
 
         assert dumped == {conversation.id: 3}
         thread = await _thread(checkpointer, conversation.id)
         assert [(m.type, m.content, m.id) for m in thread] == [
             ("human", "first", Q1),
             ("human", "second", Q2),
+            ("human", "[Attached files, not read: only.pdf, a.png]", Q3),
         ]
+        rows = test_db_session.query(Message).filter(Message.conversation_id == conversation.id)
+        assert sorted(m.client_turn_id for m in rows) == sorted(m.id for m in thread)
+
+    async def test_a_folder_with_nothing_left_shows_its_own_path(
+        self, test_db_session, mock_llm, tmp_path, no_model
+    ):
+        """An item whose attachments list no file any more would make an
+        empty row (which the table refuses): its own path shows instead, and
+        the settle goes on."""
+        empty = tmp_path / "empty-folder"
+        empty.mkdir()
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(conversation.id, Q1, "", attachments=[str(empty)])
+        queue.add(conversation.id, Q2, "after")
+
+        outcome = await queue.settle()
+
+        assert outcome.dumped == {conversation.id: 2}
+        assert outcome.failed == []
+        assert _messages(test_db_session, conversation.id) == [
+            ("user", f"[file_path:{empty}]", Q1),
+            ("user", "after", Q2),
+        ]
+        thread = await _thread(checkpointer, conversation.id)
+        assert thread[0].content == "[Attached files, not read: empty-folder]"
+
+    async def test_a_stored_item_with_nothing_is_dropped_with_one_warning(
+        self, test_db_session, mock_llm, caplog, no_model
+    ):
+        """Never through the API (a 422): a row written otherwise."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.add(
+            ConversationQueueItem(id=Q1, conversation_id=conversation.id, position=1, question="  ")
+        )
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(conversation.id, Q2, "after")
+
+        with caplog.at_level(logging.WARNING):
+            outcome = await queue.settle()
+
+        assert outcome.dumped == {conversation.id: 1}
+        assert _messages(test_db_session, conversation.id) == [("user", "after", Q2)]
+        assert _queue_rows(test_db_session, conversation.id) == []
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "empty queued message" in warnings[0].getMessage()
 
     async def test_the_questions_follow_the_existing_exchanges(
         self, test_db_session, mock_llm, no_model
@@ -542,42 +711,137 @@ class TestSettle:
         queue = ConversationQueueService(test_db_session, checkpointer)
         queue.add(conversation.id, Q1, "first")
 
-        assert await queue.settle() == {conversation.id: 1}
-        assert await queue.settle() == {}
+        assert (await queue.settle()).dumped == {conversation.id: 1}
+        assert (await queue.settle()).dumped == {}
 
         assert len(_messages(test_db_session, conversation.id)) == 1
         assert len(await _thread(checkpointer, conversation.id)) == 1
 
-    async def test_a_settle_that_fails_leaves_the_queue_for_the_next_one(
-        self, test_db_session, mock_llm, monkeypatch, no_model
-    ):
-        """The thread is written first, then the rows in one commit: a
-        failure of the rows leaves the messages queued, and the next settle
-        rewrites the thread's questions in place (same ids), never twice."""
-        checkpointer = InMemorySaver()
+    def _two_conversations(self, test_db_session, mock_llm, checkpointer):
         service = ConversationService(test_db_session, checkpointer)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
+        failing = service.create_conversation(llm_id=mock_llm.id)
+        other = service.create_conversation(llm_id=mock_llm.id)
         test_db_session.commit()
         queue = ConversationQueueService(test_db_session, checkpointer)
-        queue.add(conversation.id, Q1, "first")
-        queue.add(conversation.id, Q2, "second")
+        queue.add(failing.id, Q1, "first")
+        queue.add(failing.id, Q2, "second")
+        queue.add(other.id, Q3, "elsewhere")
+        return queue, failing.id, other.id
+
+    async def test_rows_that_cannot_be_written_take_the_thread_back(
+        self, test_db_session, mock_llm, monkeypatch, caplog, no_model
+    ):
+        """The thread is written first, then the rows: when the rows fail,
+        the questions just appended are removed from the thread, the
+        messages stay queued, one ERROR names the conversation, and the
+        other conversations are settled all the same."""
+        checkpointer = InMemorySaver()
+        queue, failing_id, other_id = self._two_conversations(
+            test_db_session, mock_llm, checkpointer
+        )
         real_write = ConversationQueueService._write
 
-        def failing(self, conversation_id, plan):
-            raise RuntimeError("disk gone")
+        def write(self, conversation_id, plan):
+            if conversation_id == failing_id:
+                raise RuntimeError("disk gone")
+            return real_write(self, conversation_id, plan)
 
-        monkeypatch.setattr(ConversationQueueService, "_write", failing)
-        with pytest.raises(RuntimeError):
-            await queue.settle()
+        monkeypatch.setattr(ConversationQueueService, "_write", write)
+        with caplog.at_level(logging.ERROR):
+            outcome = await queue.settle()
 
-        assert _messages(test_db_session, conversation.id) == []
-        assert [r[0] for r in _queue_rows(test_db_session, conversation.id)] == [Q1, Q2]
+        assert outcome.dumped == {other_id: 1}
+        assert outcome.failed == [failing_id]
+        assert _messages(test_db_session, failing_id) == []
+        assert [r[0] for r in _queue_rows(test_db_session, failing_id)] == [Q1, Q2]
+        assert await _thread(checkpointer, failing_id) == []
+        assert [m.id for m in await _thread(checkpointer, other_id)] == [Q3]
+        errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert f"conversation {failing_id}" in errors[0]
 
         monkeypatch.setattr(ConversationQueueService, "_write", real_write)
-        assert await queue.settle() == {conversation.id: 2}
-
-        thread = await _thread(checkpointer, conversation.id)
+        assert (await queue.settle()).dumped == {failing_id: 2}
+        thread = await _thread(checkpointer, failing_id)
         assert [(m.content, m.id) for m in thread] == [("first", Q1), ("second", Q2)]
+
+    async def test_a_thread_that_cannot_be_written_writes_no_row(
+        self, test_db_session, mock_llm, monkeypatch, no_model
+    ):
+        checkpointer = InMemorySaver()
+        queue, failing_id, other_id = self._two_conversations(
+            test_db_session, mock_llm, checkpointer
+        )
+        real_append = agent_runner.AgentRunner.aappend_questions
+
+        async def append(self, thread_id, questions):
+            if thread_id == str(failing_id):
+                raise RuntimeError("checkpointer gone")
+            return await real_append(self, thread_id, questions)
+
+        monkeypatch.setattr(agent_runner.AgentRunner, "aappend_questions", append)
+
+        outcome = await queue.settle()
+
+        assert outcome.dumped == {other_id: 1}
+        assert outcome.failed == [failing_id]
+        assert _messages(test_db_session, failing_id) == []
+        assert [r[0] for r in _queue_rows(test_db_session, failing_id)] == [Q1, Q2]
+        assert await _thread(checkpointer, failing_id) == []
+
+    async def test_a_thread_left_ahead_is_repaired_by_the_next_settle(
+        self, test_db_session, mock_llm, monkeypatch, caplog, no_model
+    ):
+        """The rows fail and the questions cannot be taken back either (one
+        more ERROR): the messages stay queued, and the next settle writes
+        the same ids again -- replaced in place in the thread, never twice."""
+        checkpointer = InMemorySaver()
+        queue, failing_id, _other_id = self._two_conversations(
+            test_db_session, mock_llm, checkpointer
+        )
+        real_write = ConversationQueueService._write
+
+        def write(self, conversation_id, plan):
+            raise RuntimeError("disk gone")
+
+        async def remove(self, thread_id, ids):
+            raise RuntimeError("checkpointer gone")
+
+        monkeypatch.setattr(ConversationQueueService, "_write", write)
+        monkeypatch.setattr(agent_runner.AgentRunner, "aremove_questions", remove)
+        with caplog.at_level(logging.ERROR):
+            outcome = await queue.settle()
+
+        assert failing_id in outcome.failed
+        assert [m.id for m in await _thread(checkpointer, failing_id)] == [Q1, Q2]
+        assert any(
+            "could not be taken back" in r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.ERROR
+        )
+
+        monkeypatch.setattr(ConversationQueueService, "_write", real_write)
+        assert (await queue.settle()).dumped[failing_id] == 2
+        thread = await _thread(checkpointer, failing_id)
+        assert [(m.content, m.id) for m in thread] == [("first", Q1), ("second", Q2)]
+        assert [m[2] for m in _messages(test_db_session, failing_id)] == [Q1, Q2]
+
+    async def test_without_a_checkpointer_the_settle_warns_once(
+        self, test_db_session, mock_llm, caplog, no_model
+    ):
+        service = ConversationService(test_db_session)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session)
+        queue.add(conversation.id, Q1, "first")
+
+        with caplog.at_level(logging.WARNING):
+            outcome = await queue.settle()
+
+        assert outcome.dumped == {conversation.id: 1}
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "checkpointer" in warnings[0]
 
     async def test_a_queued_message_already_sent_is_not_put_back_twice(
         self, test_db_session, mock_llm, no_model
@@ -594,7 +858,7 @@ class TestSettle:
         )
         test_db_session.commit()
 
-        assert await queue.settle() == {conversation.id: 1}
+        assert (await queue.settle()).dumped == {conversation.id: 1}
 
         assert _messages(test_db_session, conversation.id) == [
             ("user", "x", Q1),
@@ -613,7 +877,7 @@ class TestSettle:
         queue = ConversationQueueService(test_db_session, checkpointer)
         queue.add(conversation.id, Q1, "first")
 
-        assert await queue.settle() == {}
+        assert (await queue.settle()).dumped == {}
 
         assert _messages(test_db_session, conversation.id) == []
         assert _queue_rows(test_db_session, conversation.id) == []
@@ -630,7 +894,7 @@ class TestSettle:
         queue.add(conversation.id, Q1, "first")
 
         async with conversation_turns.closing(conversation.id):
-            assert await queue.settle() == {}
+            assert (await queue.settle()).dumped == {}
 
         assert _messages(test_db_session, conversation.id) == []
 
@@ -667,6 +931,46 @@ class TestSettle:
             "stopped",
             "queued",
         ]
+
+    async def test_the_settle_waits_sixty_seconds_for_open_turns(self):
+        """Longer than a new turn's 15 s: a stopped turn closes its thread
+        (bounded at 10 s) and writes its answer before the settle lands."""
+        from src.domains.conversations import queue as queue_module
+        from src.domains.conversations.turns import OPEN_WORK_WAIT_S
+
+        assert queue_module.SETTLE_OPEN_WORK_WAIT_S == 60.0
+        assert queue_module.SETTLE_OPEN_WORK_WAIT_S > OPEN_WORK_WAIT_S
+
+    async def test_the_waits_of_several_conversations_do_not_add_up(
+        self, test_db_session, mock_llm, monkeypatch, caplog, no_model
+    ):
+        """Two conversations, each with a turn that never ends: the settle
+        waits for both at once, one WARNING each, then writes."""
+        from src.domains.conversations import queue as queue_module
+
+        monkeypatch.setattr(queue_module, "SETTLE_OPEN_WORK_WAIT_S", 0.5)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        one = service.create_conversation(llm_id=mock_llm.id)
+        two = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(one.id, Q1, "first")
+        queue.add(two.id, Q2, "second")
+        turns = [conversation_turns.begin(one.id), conversation_turns.begin(two.id)]
+        try:
+            started = time.monotonic()
+            with caplog.at_level(logging.WARNING):
+                outcome = await queue.settle()
+            elapsed = time.monotonic() - started
+        finally:
+            conversation_turns.end(one.id, turns[0])
+            conversation_turns.end(two.id, turns[1])
+
+        assert outcome.dumped == {one.id: 1, two.id: 1}
+        assert elapsed < 0.95
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 2
 
     async def test_a_query_sent_after_the_settle_is_answered_after_the_settled_messages(
         self, test_db_session, mock_llm, monkeypatch, engine

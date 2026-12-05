@@ -432,9 +432,10 @@ class ConversationQuery(BaseModel):
 
 
 def has_queued_content(question: Optional[str], image_paths, attachments) -> bool:
-    """Whether a queued message carries something to send: text, an image or
-    a document."""
-    return bool((question or "").strip() or image_paths or attachments)
+    """Whether a queued message carries something to send: text, or the path
+    of an image, a document or a folder (a blank path does not count)."""
+    paths = [*(image_paths or []), *(attachments or [])]
+    return bool((question or "").strip() or any(p and p.strip() for p in paths))
 
 
 class QueueItemCreate(BaseModel):
@@ -512,9 +513,11 @@ class QueueDeleteResponse(BaseModel):
 class QueueSettleResponse(BaseModel):
     """``POST /conversations/queue/settle``: how many queued messages were put
     back in each conversation, by conversation id (conversations with none
-    left out)."""
+    left out), and the conversations whose settle failed (their messages stay
+    queued for the next settle)."""
 
     dumped: Dict[int, int]
+    failed: List[int]
 
 
 class MessageStarRequest(BaseModel):
