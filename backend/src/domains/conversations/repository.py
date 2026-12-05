@@ -465,7 +465,11 @@ class MessageRepository:
     def get_turn_tail(self, conversation_id: int, client_turn_id: str) -> List[Message]:
         """The user row the client named ``client_turn_id`` and every row of
         the conversation written after it, in insertion order; ``[]`` when no
-        row carries that name."""
+        row carries that name.
+
+        The user row is locked (``FOR UPDATE``) until the transaction ends:
+        an answer being written for it (``create_answer``) is committed
+        first and read here, or waits and then finds its question gone."""
         try:
             question = (
                 self.db.query(Message.id)
@@ -473,6 +477,7 @@ class MessageRepository:
                     Message.conversation_id == conversation_id,
                     Message.client_turn_id == client_turn_id,
                 )
+                .with_for_update()
                 .first()
             )
             if question is None:
@@ -485,6 +490,36 @@ class MessageRepository:
             )
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def create_answer(
+        self,
+        conversation_id: int,
+        question_id: int,
+        content: str,
+        trace: Optional[list] = None,
+    ) -> Optional[Message]:
+        """Write the answer to the user row ``question_id``, only while that
+        row exists; ``None`` (nothing written) once it is gone -- a turn
+        taken back while its answer was still on its way.
+
+        The question is locked (``FOR UPDATE``) in the transaction that
+        inserts the answer, so a take-back (``get_turn_tail``, the same lock)
+        either sees the answer and removes it with its question, or runs
+        first and leaves no question to answer. Flushed, no commit."""
+        try:
+            question = (
+                self.db.query(Message.id)
+                .filter(Message.id == question_id, Message.conversation_id == conversation_id)
+                .with_for_update()
+                .first()
+            )
+            if question is None:
+                return None
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+        return self.create_message(
+            conversation_id=conversation_id, content=content, sender="llm", trace=trace
+        )
 
     def delete_messages(self, messages: List[Message]) -> None:
         """Delete ``messages`` (flushed, no commit)."""

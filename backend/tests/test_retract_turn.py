@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 
 import pytest
@@ -32,10 +33,16 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately as approx_token_count
 from langgraph.checkpoint.memory import InMemorySaver
 
+import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
+import src.domains.conversations.turns as turns_module
 from src.agents.runner import INTERRUPTED_ANSWER_MESSAGE, compaction_cutoff
 from src.core import config
-from src.core.exceptions import ConversationNotFoundException
+from src.core.exceptions import (
+    ConversationNotFoundException,
+    DatabaseException,
+    StateConflictException,
+)
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME, ConversationService
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -115,14 +122,25 @@ async def _checkpoint_id(checkpointer, conversation_id):
     return None if tup is None else tup.config["configurable"]["checkpoint_id"]
 
 
-async def _seed_thread(checkpointer, conversation_id, messages) -> None:
-    """Write ``messages`` into the thread as the agent's ``model`` node."""
+async def _seed_thread(checkpointer, conversation_id, messages, pause=None):
+    """Write ``messages`` (and the compaction pause ``pause``, when given)
+    into the thread as the agent's ``model`` node; returns the agent."""
     from langchain.agents import create_agent
 
+    from src.agents.middleware import CompactionState
+    from src.agents.runner import COMPACTION_PAUSE_KEY
+
     agent = create_agent(
-        ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=checkpointer
+        ToolableFakeChatModel(messages=iter([])),
+        tools=[],
+        checkpointer=checkpointer,
+        state_schema=CompactionState,
     )
-    await agent.aupdate_state(_config(conversation_id), {"messages": messages}, as_node="model")
+    values = {"messages": messages}
+    if pause is not None:
+        values[COMPACTION_PAUSE_KEY] = pause
+    await agent.aupdate_state(_config(conversation_id), values, as_node="model")
+    return agent
 
 
 def _seed_rows(service, conversation_id, rows) -> None:
@@ -559,7 +577,7 @@ class TestTheSection:
         conversation = service.create_conversation(llm_id=mock_llm.id)
         started: list = []
 
-        async def title_stream(self, conversation_id, question):
+        async def title_stream(self, conversation_id, question, work):
             started.append("title")
             yield "Title"
 
@@ -621,6 +639,223 @@ class TestTheSection:
         with pytest.raises(ConversationNotFoundException):
             await service.retract_turn(conversation.id, TURN_1)
 
+    async def test_a_turn_that_is_not_the_last_is_refused_and_nothing_changes(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1", "A2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        checkpoint = await _checkpoint_id(checkpointer, conversation.id)
+
+        with pytest.raises(StateConflictException) as refused:
+            await service.retract_turn(conversation.id, TURN_1)
+
+        assert refused.value.status_code == 409
+        assert refused.value.detail == {"reason": "not_last_turn"}
+        assert len(_rows(service, conversation.id)) == 4
+        assert await _checkpoint_id(checkpointer, conversation.id) == checkpoint
+        assert engine.forgotten == []
+
+    async def test_a_thread_write_that_hangs_is_bounded_and_changes_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        class _HangingSaver(InMemorySaver):
+            hang = False
+
+            async def aput(self, *args, **kwargs):
+                if self.hang:
+                    await asyncio.sleep(30)
+                return await super().aput(*args, **kwargs)
+
+        monkeypatch.setattr(agent_runner, "RETRACT_WRITE_TIMEOUT_S", 0.1)
+        checkpointer = _HangingSaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q", id=TURN_1), AIMessage("a")]
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q", TURN_1, None), ("llm", "a", None, None)]
+        )
+        checkpointer.hang = True
+
+        with pytest.raises(DatabaseException):
+            await asyncio.wait_for(service.retract_turn(conversation.id, TURN_1), 5)
+
+        checkpointer.hang = False
+        assert _rows(service, conversation.id) == [("user", "q"), ("llm", "a")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [("human", "q"), ("ai", "a")]
+
+
+# =====================================================================
+# What a stopped turn, or a title, could still write after the section
+# =====================================================================
+
+
+class TestAfterTheSection:
+    async def test_a_stopped_turn_still_loading_writes_no_answer_once_its_question_is_gone(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A model load is not cancellable: the stopped turn stays open past
+        the section's wait, the retract removes its question, and the turn's
+        late answer write finds no question and writes nothing."""
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.2)
+        loading, release = threading.Event(), threading.Event()
+
+        def build(llm, **kwargs):
+            loading.set()
+            release.wait(10)
+            return ToolableFakeChatModel(messages=iter([AIMessage(content="never")]))
+
+        monkeypatch.setattr(agent_runner, "build_chat_model", build)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service, conversation.id, [("user", "q0", TURN_1, None), ("llm", "a0", None, None)]
+        )
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q0", id=TURN_1), AIMessage("a0")]
+        )
+        turn, holder = _consume(
+            service, conversation.id, ConversationQuery(question="q1", client_turn_id=TURN_2), []
+        )
+        for _ in range(250):
+            if loading.is_set():
+                break
+            await asyncio.sleep(0.02)
+        holder["scope"].cancel()
+
+        result = await asyncio.wait_for(service.retract_turn(conversation.id, TURN_2), 5)
+        assert result["removed"] is True
+        assert not turn.done()
+        release.set()
+        await asyncio.wait_for(turn, 10)
+
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q0"),
+            ("ai", "a0"),
+        ]
+
+    def test_an_answer_is_never_written_once_its_question_is_gone(self, test_db_session, mock_llm):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        question_id = service._persist_user_message(conversation.id, "q", TURN_1)
+        service.message_repo.delete_messages(
+            service.message_repo.get_messages_by_conversation(conversation.id)
+        )
+        test_db_session.commit()
+
+        assert service._persist_assistant_message(conversation.id, question_id, "late") is None
+        assert _rows(service, conversation.id) == []
+
+    async def test_the_thread_closure_writes_nothing_when_the_question_never_entered(self):
+        """A turn stopped before the agent started: the thread still ends on
+        the previous answer, so the closure has nothing to close -- it never
+        appends an answer after an exchange a retract left."""
+        from src.agents.runner import AgentRunner
+
+        checkpointer = InMemorySaver()
+        agent = await _seed_thread(checkpointer, 5, [HumanMessage("q0"), AIMessage("a0")])
+        checkpoint = await _checkpoint_id(checkpointer, 5)
+
+        await AgentRunner(checkpointer=checkpointer)._write_interrupted_turn(agent, _config(5), "")
+
+        assert await _checkpoint_id(checkpointer, 5) == checkpoint
+
+    async def test_an_emptied_conversation_gets_the_default_name_even_without_a_row(
+        self, test_db_session, mock_llm, engine
+    ):
+        """The question was never written (the abort landed first), but a
+        title was: a conversation with no message takes the default name
+        back all the same."""
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        service._save_title(conversation.id, "Pizza Recipe")
+
+        result = await service.retract_turn(conversation.id, TURN_1)
+
+        assert result == {"removed": False, "title_reset": True}
+        test_db_session.refresh(conversation)
+        assert conversation.name == DEFAULT_CONVERSATION_NAME
+
+    async def test_a_title_finishing_after_the_take_back_does_not_rename_the_emptied_conversation(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service,
+            conversation.id,
+            [("user", "Pizza recipe please", TURN_1, None), ("llm", "a", None, None)],
+        )
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def oneshot(**kwargs):
+            started.set()
+            await release.wait()
+            yield "Pizza Recipe"
+
+        monkeypatch.setattr(service.runner, "astream_oneshot", oneshot)
+
+        async def title():
+            return [c async for c in service.generate_title_stream(conversation.id, "Pizza")]
+
+        titling = asyncio.create_task(title())
+        await asyncio.wait_for(started.wait(), 5)
+        result = await asyncio.wait_for(service.retract_turn(conversation.id, TURN_1), 5)
+        release.set()
+        await asyncio.wait_for(titling, 5)
+
+        assert result == {"removed": True, "title_reset": True}
+        test_db_session.refresh(conversation)
+        assert conversation.name == DEFAULT_CONVERSATION_NAME
+
+    async def test_a_compaction_pause_on_the_taken_back_question_ends_with_it(
+        self, test_db_session, mock_llm, engine
+    ):
+        from src.agents.runner import COMPACTION_PAUSE_KEY
+
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q0", id=TURN_1), AIMessage("a0"), HumanMessage("q1", id=TURN_2)],
+            pause=TURN_2,
+        )
+
+        await service.retract_turn(conversation.id, TURN_2)
+
+        tup = await checkpointer.aget_tuple(_config(conversation.id))
+        assert tup.checkpoint["channel_values"].get(COMPACTION_PAUSE_KEY) is None
+
+    async def test_a_compaction_pause_on_an_earlier_question_stays(
+        self, test_db_session, mock_llm, engine
+    ):
+        from src.agents.runner import COMPACTION_PAUSE_KEY
+
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q0", id=TURN_1), AIMessage("a0"), HumanMessage("q1", id=TURN_2)],
+            pause=TURN_1,
+        )
+
+        await service.retract_turn(conversation.id, TURN_2)
+
+        tup = await checkpointer.aget_tuple(_config(conversation.id))
+        assert tup.checkpoint["channel_values"][COMPACTION_PAUSE_KEY] == TURN_1
+
 
 # =====================================================================
 # The registry: ConversationTurns.exclusive
@@ -643,19 +878,6 @@ class TestExclusive:
         assert not entered.is_set()
         turns.end(7, earlier)
         await asyncio.wait_for(task, 1)
-
-    async def test_the_excluded_caller_is_never_waited_for(self):
-        """A caller already registered (a regenerate, inside its own turn)
-        takes the section without waiting on itself."""
-        turns = ConversationTurns()
-        mine = turns.begin(7)
-
-        async def section():
-            async with turns.exclusive(7, exclude=mine) as held:
-                return held
-
-        assert await asyncio.wait_for(section(), 1) is True
-        turns.end(7, mine)
 
     async def test_new_work_waits_for_the_section_past_its_own_bound(self):
         turns = ConversationTurns()
@@ -688,16 +910,17 @@ class TestExclusive:
         turns = ConversationTurns()
         async with turns.closing(7):
             async with turns.exclusive(7) as held:
-                assert held is False
+                assert held is None
         assert turns._open == {}
 
-    async def test_a_stuck_earlier_turn_is_waited_for_at_most_the_bound(self, caplog):
+    async def test_a_stuck_earlier_turn_is_waited_for_at_most_the_bound(self, caplog, monkeypatch):
         turns = ConversationTurns()
         stuck = turns.begin(7)
 
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
         with caplog.at_level(logging.WARNING):
             started = time.perf_counter()
-            async with turns.exclusive(7, timeout=0.1) as held:
+            async with turns.exclusive(7) as held:
                 elapsed = time.perf_counter() - started
                 assert held
 
@@ -708,15 +931,39 @@ class TestExclusive:
         assert not stuck.is_set()
         turns.end(7, stuck)
 
-    async def test_closing_never_waits_for_the_excluded_caller(self):
+    @pytest.mark.parametrize("waiter", ["turn", "title"])
+    async def test_a_stuck_section_is_waited_for_at_most_its_bound(
+        self, caplog, monkeypatch, waiter
+    ):
+        """A section whose body never ends (a checkpointer that hangs) costs
+        the work after it ``SECTION_WAIT_S``, then one WARNING, never the
+        conversation."""
+        monkeypatch.setattr(turns_module, "SECTION_WAIT_S", 0.1)
         turns = ConversationTurns()
-        mine = turns.begin(7)
+        release = asyncio.Event()
 
-        async def close():
-            async with turns.closing(7, exclude=mine):
-                return True
+        async def section():
+            async with turns.exclusive(7):
+                await release.wait()
 
-        assert await asyncio.wait_for(close(), 1) is True
+        holding = asyncio.create_task(section())
+        await asyncio.sleep(0.01)
+        mine = turns.begin(7, kind=waiter)
+        with caplog.at_level(logging.WARNING):
+            started = time.perf_counter()
+            if waiter == "turn":
+                await turns.wait_for_open(7, exclude=mine, timeout=5)
+            else:
+                await turns.wait_for_sections(7, exclude=mine)
+            elapsed = time.perf_counter() - started
+
+        assert 0.09 <= elapsed < 1
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "conversation 7" in warnings[0].getMessage().lower()
+        assert warnings[0].getMessage().isascii()
+        release.set()
+        await asyncio.wait_for(holding, 1)
         turns.end(7, mine)
 
     async def test_a_delete_waits_for_the_section(self):
@@ -749,13 +996,29 @@ class TestExclusive:
 
 
 class TestEndpoint:
-    def test_an_unknown_turn_is_a_200_that_removed_nothing(self, client, mock_llm):
+    def test_an_unknown_turn_is_a_200_that_removed_nothing(self, client, mock_llm, test_db_session):
         conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        service = ConversationService(test_db_session)
+        _seed_rows(service, conversation["id"], [("user", "q", TURN_1, None)])
 
-        response = client.post(f"/erudi/conversations/{conversation['id']}/turns/{TURN_1}/retract")
+        response = client.post(f"/erudi/conversations/{conversation['id']}/turns/{TURN_2}/retract")
 
         assert response.status_code == 200
         assert response.json() == {"removed": False, "title_reset": False}
+
+    def test_a_turn_that_is_not_the_last_is_a_409(self, client, mock_llm, test_db_session):
+        conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        service = ConversationService(test_db_session)
+        _seed_rows(
+            service,
+            conversation["id"],
+            [("user", "q1", TURN_1, None), ("llm", "a1", None, None), ("user", "q2", TURN_2, None)],
+        )
+
+        response = client.post(f"/erudi/conversations/{conversation['id']}/turns/{TURN_1}/retract")
+
+        assert response.status_code == 409
+        assert response.json()["error"]["detail"] == {"reason": "not_last_turn"}
 
     def test_an_unknown_conversation_is_a_404(self, client):
         response = client.post(f"/erudi/conversations/987654321/turns/{TURN_1}/retract")

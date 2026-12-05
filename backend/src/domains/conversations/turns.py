@@ -15,7 +15,7 @@ So each of them is registered here from its first statement to its last, and
 deletes anything:
 
 * ``closing`` marks the conversation as closing, then waits for every
-  registered piece of work on it to end (but the caller's own, ``exclude``);
+  registered piece of work on it to end;
 * while it is closing, ``begin`` refuses new work on it (``None``), which then
   writes nothing, and ``is_closing`` lets a read answer as if it were gone
   (the page a user navigates back to during the wait does not reload it);
@@ -40,12 +40,13 @@ or a compaction still running is an INFO.
 An exclusive section (``exclusive``, kind ``exclusive``) rewrites the
 conversation's tail alone (``ConversationService.retract_turn``): it is
 registered like any work, waits -- bounded the same way -- for the work
-registered before it (but the caller's own, ``exclude``), and runs its body.
-New work is never refused for it: a turn (``wait_for_open``), a title or a
-compaction (``wait_for_sections``) registered after it waits for it to end,
-without a bound, since the section's own wait is bounded and its body writes
-a few rows and one checkpoint. A delete waits for it like for any work, and a
-conversation already closing gets no section.
+registered before it, and runs its body. New work is never refused for it: a
+turn (``wait_for_open``), a title or a compaction (``wait_for_sections``)
+registered after it waits for it to end, bounded by ``SECTION_WAIT_S`` (one
+WARNING past it). A delete waits for it like for any work, and a conversation
+already closing gets no section. A section that empties its conversation
+supersedes the titles still running for it (``supersede_titles``): they
+name a message that is gone and are not saved.
 
 One registry per process, on the event loop: no lock is needed, since
 ``begin`` and the start of ``closing`` run without awaiting. Each turn's
@@ -56,7 +57,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import AsyncIterator, Dict, List, Literal, Optional, Tuple
+from typing import AsyncIterator, Dict, List, Literal, Optional, Set, Tuple
 
 from src.core.logging import logger
 
@@ -66,6 +67,13 @@ from src.core.logging import logger
 # already ending -- the thread closure of a stopped turn is bounded at 10 s,
 # then its answer is persisted -- or a title.
 OPEN_WORK_WAIT_S = 15.0
+
+# How long the work registered after an exclusive section waits for it
+# before it goes on anyway (``ConversationTurns.wait_for_sections``): the
+# section's own wait (``OPEN_WORK_WAIT_S``) and its thread write
+# (``runner.RETRACT_WRITE_TIMEOUT_S``) are bounded, so only a section stuck
+# on something else (a database that hangs) reaches it.
+SECTION_WAIT_S = 30.0
 
 # What a registered piece of work is: a turn (``query_and_respond_stream``,
 # the only one that writes message rows), a title, a manual compaction, or an
@@ -85,6 +93,9 @@ class ConversationTurns:
         # Conversations a delete is closing, with the number of deletes
         # closing each (two DELETEs of one id may overlap).
         self._closing: Dict[int, int] = {}
+        # Titles a take-back made pointless while they ran (``supersede_titles``),
+        # until they end.
+        self._superseded: Set[asyncio.Event] = set()
 
     def begin(self, conversation_id: int, kind: WorkKind = "turn") -> Optional[asyncio.Event]:
         """Register work of ``kind`` on the conversation; ``None`` while it is
@@ -103,6 +114,7 @@ class ConversationTurns:
     def end(self, conversation_id: int, turn: asyncio.Event) -> None:
         """The work registered by ``begin`` is over (idempotent)."""
         turn.set()
+        self._superseded.discard(turn)
         open_turns = self._open.get(conversation_id)
         if open_turns is None:
             return
@@ -124,13 +136,26 @@ class ConversationTurns:
     async def wait_for_sections(
         self, conversation_id: int, exclude: Optional[asyncio.Event] = None
     ) -> None:
-        """Wait, without a bound, for the exclusive sections registered on the
-        conversation before ``exclude`` (all of them when ``exclude`` is None
-        or not registered) to end. A title or a compaction waits here: it
+        """Wait for the exclusive sections registered on the conversation
+        before ``exclude`` (all of them when ``exclude`` is None or not
+        registered) to end, at most ``SECTION_WAIT_S`` seconds; past it, one
+        WARNING and the caller goes on. A title or a compaction waits here: it
         never runs while a section rewrites the conversation."""
-        for work, kind in self._earlier(conversation_id, exclude):
-            if kind == _SECTION:
-                await work.wait()
+        sections = [
+            work for work, kind in self._earlier(conversation_id, exclude) if kind == _SECTION
+        ]
+        if not sections:
+            return
+        timeout = SECTION_WAIT_S
+        try:
+            async with asyncio.timeout(timeout):
+                for work in sections:
+                    await work.wait()
+        except TimeoutError:
+            logger.warning(
+                f"Conversation {conversation_id}: a take-back still runs after {timeout:g} s; "
+                f"the work after it goes on without waiting for it"
+            )
 
     async def wait_for_open(
         self,
@@ -141,14 +166,14 @@ class ConversationTurns:
         """Wait for the conversation's work registered before ``exclude``
         (all of it when ``exclude`` is None or not registered) to end.
 
-        An exclusive section is waited for without a bound
-        (``wait_for_sections``). The rest never refuses and never ends
-        anyone's work: past ``timeout`` seconds it logs one line and returns,
-        and the caller goes on -- a WARNING when an earlier turn is still
-        open (its rows may land after the caller's), an INFO when only a
-        title or a compaction is (they write no message row; the generation
-        lock orders the model calls). A caller cancelled while it waits is
-        cancelled (nothing is logged).
+        An exclusive section is waited for first, past this bound
+        (``wait_for_sections``, ``SECTION_WAIT_S``). The rest never refuses
+        and never ends anyone's work: past ``timeout`` seconds it logs one
+        line and returns, and the caller goes on -- a WARNING when an earlier
+        turn is still open (its rows may land after the caller's), an INFO
+        when only a title or a compaction is (they write no message row; the
+        generation lock orders the model calls). A caller cancelled while it
+        waits is cancelled (nothing is logged).
         """
         earlier = self._earlier(conversation_id, exclude)
         await self.wait_for_sections(conversation_id, exclude)
@@ -193,61 +218,59 @@ class ConversationTurns:
                 )
 
     @contextlib.asynccontextmanager
-    async def exclusive(
-        self,
-        conversation_id: int,
-        *,
-        exclude: Optional[asyncio.Event] = None,
-        timeout: float = OPEN_WORK_WAIT_S,
-    ) -> AsyncIterator[bool]:
-        """Run the body alone on the conversation; yields whether it got the
-        section (``False``: the conversation is closing, nothing was waited
-        for and the body must write nothing).
+    async def exclusive(self, conversation_id: int) -> AsyncIterator[Optional[asyncio.Event]]:
+        """Run the body alone on the conversation; yields the section's
+        registration, or ``None`` when the conversation is closing (nothing
+        was waited for and the body must write nothing).
 
         The section is registered as work (kind ``exclusive``), so new work
         registered after it waits for it to end and a delete waits for it.
-        Before the body it waits for the work registered before it, but
-        ``exclude`` (the caller's own registration, which would otherwise
-        wait on itself): an earlier section without a bound, the rest at
-        most ``timeout`` seconds, past which the body runs anyway (one
-        WARNING when a turn is still open: its rows may land after the
-        body's writes).
+        Before the body it waits for the work registered before it: an
+        earlier section at most ``SECTION_WAIT_S`` seconds, the rest at most
+        ``OPEN_WORK_WAIT_S``, past which the body runs anyway (one WARNING
+        when a turn is still open: it may still write after the body). A
+        caller already registered as work on the conversation would wait on
+        itself: no such caller uses it.
         """
         section = self.begin(conversation_id, kind=_SECTION)
         if section is None:
-            yield False
+            yield None
             return
         try:
-            earlier = [
-                (work, kind)
-                for work, kind in self._earlier(conversation_id, section)
-                if work is not exclude
-            ]
-            for work, kind in earlier:
-                if kind == _SECTION:
-                    await work.wait()
+            earlier = self._earlier(conversation_id, section)
+            await self.wait_for_sections(conversation_id, section)
             await self._wait_bounded(
                 conversation_id,
                 [(work, kind) for work, kind in earlier if kind != _SECTION],
-                timeout,
-                "the exclusive section goes on (their rows may land after its writes)",
+                OPEN_WORK_WAIT_S,
+                "the take-back goes on (what they still write must find its question)",
             )
-            yield True
+            yield section
         finally:
             self.end(conversation_id, section)
 
+    def supersede_titles(self, conversation_id: int, before: asyncio.Event) -> None:
+        """The section ``before`` empties the conversation (a take-back of its
+        first message): the titles registered before it, still being
+        generated, name a message that is gone and must not be saved
+        (``is_superseded``). A title registered after it waits for it and
+        names the next first message: it stays."""
+        for work, kind in self._earlier(conversation_id, before):
+            if kind == "title":
+                self._superseded.add(work)
+
+    def is_superseded(self, work: Optional[asyncio.Event]) -> bool:
+        """Whether ``work`` (a title) was superseded by a take-back that
+        emptied its conversation."""
+        return work is not None and work in self._superseded
+
     @contextlib.asynccontextmanager
-    async def closing(
-        self, conversation_id: int, *, exclude: Optional[asyncio.Event] = None
-    ) -> AsyncIterator[None]:
+    async def closing(self, conversation_id: int) -> AsyncIterator[None]:
         """Refuse new work on the conversation and wait for the work in
-        flight to end, but ``exclude`` (the caller's own registration); the
-        body runs once nothing else writes to it any more."""
+        flight to end; the body runs once nothing writes to it any more."""
         self._closing[conversation_id] = self._closing.get(conversation_id, 0) + 1
         try:
-            in_flight = [
-                turn for turn in self._open.get(conversation_id, ()) if turn is not exclude
-            ]
+            in_flight = list(self._open.get(conversation_id, ()))
             if in_flight:
                 logger.info(
                     f"Conversation {conversation_id}: waiting for {len(in_flight)} "

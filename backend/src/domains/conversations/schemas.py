@@ -455,7 +455,7 @@ class TurnRetractResponse(BaseModel):
 
     ``removed``: the turn was found and removed (its rows, its messages in
     the checkpointer thread, or both); False when neither store held it, and
-    then nothing was changed. ``title_reset``: no message is left in the
+    then nothing was removed. ``title_reset``: no message is left in the
     conversation, and its name is the default one again.
     """
 

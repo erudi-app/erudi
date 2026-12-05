@@ -51,8 +51,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,
-  `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` (take a turn back from both
-  stores, in an exclusive section of the conversation),
+  `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` (take the last turn back from
+  both stores, in an exclusive section of the conversation),
   `POST /erudi/conversations/star_message` and `/unstar_message`
 - **Entities**: `Conversation`, `Message`
 - **Conversation state**: held by the LangGraph checkpointer, not rebuilt from the

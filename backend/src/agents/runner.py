@@ -106,8 +106,10 @@ from src.core.exceptions import (
     AppBaseException,
     CompactionFailedException,
     ConversationNotFoundException,
+    DatabaseException,
     EngineException,
     GenerationTimeoutException,
+    StateConflictException,
     log_level_for_status,
 )
 from src.core.logging import logger
@@ -1914,6 +1916,23 @@ INTERRUPTED_TOOL_RESULT = "[The tool call was interrupted.]"
 # How long closing an interrupted turn may take (a checkpointer write). The
 # guard waits for it; past this, the turn is released with one WARNING.
 INTERRUPTED_WRITE_TIMEOUT_S = 10.0
+# How long taking a turn back may spend writing the thread
+# (``AgentRunner.aremove_turn``): past it the take-back fails, so the
+# conversation's exclusive section never hangs on a checkpointer.
+RETRACT_WRITE_TIMEOUT_S = 10.0
+# Why a take-back is refused when its turn is not the conversation's last
+# (``not_last_turn_conflict``).
+NOT_LAST_TURN = "not_last_turn"
+
+
+def not_last_turn_conflict() -> StateConflictException:
+    """The 409 of a take-back whose turn is followed by another question:
+    removing it would remove that later exchange too. Nothing is written."""
+    return StateConflictException(
+        "Only the last message of a conversation can be taken back.",
+        status_code=409,
+        detail={"reason": NOT_LAST_TURN},
+    )
 
 
 def _interrupted_answer(text: str) -> Any:
@@ -3561,19 +3580,25 @@ class AgentRunner:
         whose id is ``turn_id`` (``astream_text``) -- and every message after
         it; returns how many messages were removed.
 
-        Found by identity on the COMMITTED checkpoint (``_committed_messages``),
-        never by position: a question that never entered the thread (its turn
+        Found by identity on the COMMITTED checkpoint (read as
+        ``_committed_messages`` reads it), never by position: a question that never entered the thread (its turn
         was stopped while it waited for the generation lock or loaded the
         model) is 0 and no write at all -- removing "from the last question"
         would remove the exchange before it. Otherwise one ``aupdate_state``
         as the ``model`` node, a ``RemoveMessage`` per id (``add_messages``
         removes by id), like the turn's own surgical writes
         (``_repair_alternation``), on a graph of the compaction state schema
-        built for the write (its model is never called). The other state
-        values are left as they are. A summary never holds the question: the
-        cutoff never passes the current question and never lands on it
-        (``compaction_cutoff``, rules 2 and 3), so the thread still starts
-        with the summary and the answer before the question.
+        built for the write (its model is never called), bounded by
+        ``RETRACT_WRITE_TIMEOUT_S`` (past it: ``DatabaseException``). A
+        question followed by another one is refused before anything is
+        written (``not_last_turn_conflict``). A summary never holds the
+        question: the cutoff never passes the current question and never
+        lands on it (``compaction_cutoff``, rules 2 and 3), so the thread
+        still starts with the summary and the answer before the question. A
+        compaction pause anchored on a removed message
+        (``COMPACTION_PAUSE_KEY``) is cleared in the same write: the next
+        turn tries the compaction again. Every other state value is left as
+        it is.
 
         Not under the generation lock: the caller holds the conversation
         alone (``ConversationTurns.exclusive``), and a turn of another
@@ -3589,7 +3614,9 @@ class AgentRunner:
         from src.agents.middleware import CompactionState
 
         run_config = {"configurable": {"thread_id": thread_id}}
-        messages = await self._committed_messages(run_config)
+        checkpoint = await self.checkpointer.aget_tuple(run_config)
+        values = ((checkpoint.checkpoint or {}).get("channel_values") or {}) if checkpoint else {}
+        messages = list(values.get("messages") or [])
         start = next(
             (
                 index
@@ -3602,17 +3629,28 @@ class AgentRunner:
         if start is None:
             return 0
         removed = messages[start:]
+        if any(getattr(message, "type", None) == "human" for message in removed[1:]):
+            raise not_last_turn_conflict()
+        update: dict = {"messages": [RemoveMessage(id=message.id) for message in removed]}
+        if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:
+            update[COMPACTION_PAUSE_KEY] = None
         agent = create_agent(
             _thread_editor_model_class()(),
             tools=[],
             checkpointer=self.checkpointer,
             state_schema=CompactionState,
         )
-        await agent.aupdate_state(
-            run_config,
-            {"messages": [RemoveMessage(id=message.id) for message in removed]},
-            as_node="model",
-        )
+        try:
+            await asyncio.wait_for(
+                agent.aupdate_state(run_config, update, as_node="model"),
+                timeout=RETRACT_WRITE_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError as exc:
+            raise DatabaseException(
+                "The conversation's history could not be updated in time; "
+                "the message was not taken back.",
+                trace=f"thread write past {RETRACT_WRITE_TIMEOUT_S:g} s",
+            ) from exc
         engine = config.LLM_Engine
         if _engine_overrides(engine, "forget_prefix"):
             engine.forget_prefix(f"conv:{thread_id}")
