@@ -225,3 +225,78 @@ describe("the turn event", () => {
     expect(loggerMock.warn).not.toHaveBeenCalled();
   });
 });
+
+describe("copying an interrupted answer", () => {
+  it("copies the notes that opened it, never the label", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const trace = [{ t: "notice", kind: "images_ignored", params: {} }];
+    await reloadWith(turn(`${NOTICE_EN}\n\n${MARKER}`, trace));
+    await screen.findByText("Answer interrupted");
+
+    const copies = screen.getAllByTitle("Copy message");
+    fireEvent.click(copies[copies.length - 1]);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText).toHaveBeenCalledWith(NOTICE_EN);
+  });
+});
+
+describe("a turn refused because its id was already used", () => {
+  const REFUSED_FR =
+    "❌ Ce message a déjà été envoyé dans cette conversation ; il n'a pas été renvoyé.";
+
+  it("says so in the interface language when the stream refuses it, not as a bug", async () => {
+    await i18n.changeLanguage("fr");
+    tracedFetchMock.mockImplementation(
+      routeFetch({
+        query: () =>
+          streamOf(
+            {
+              t: "error",
+              text: "[ERROR_MESSAGE_SYSTEM] This message was already sent in this conversation; it was not sent again.",
+              refused: "turn_id_reused",
+            },
+            { t: "done", user_message_id: null, assistant_message_id: null }
+          ),
+      })
+    );
+    await renderAndSettle();
+
+    fireEvent.click(screen.getByText("SEND"));
+
+    expect(await screen.findByText(REFUSED_FR.replace(/\s+/g, " "))).toBeTruthy();
+    expect(loggerMock.error).not.toHaveBeenCalled();
+  });
+
+  it("says so when the request is a 409, writes no error row and logs no bug", async () => {
+    await i18n.changeLanguage("fr");
+    const calls = [];
+    const route = routeFetch();
+    tracedFetchMock.mockImplementation(async (url, init) => {
+      calls.push(String(url));
+      if (String(url).includes("/query")) {
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({
+            success: false,
+            error: {
+              type: "STATE_CONFLICT",
+              message: "This message was already sent in this conversation.",
+              detail: { reason: "turn_id_reused" },
+            },
+          }),
+        };
+      }
+      return route(url, init);
+    });
+    await renderAndSettle();
+
+    fireEvent.click(screen.getByText("SEND"));
+
+    expect(await screen.findByText(REFUSED_FR.replace(/\s+/g, " "))).toBeTruthy();
+    expect(calls.some((u) => u.includes("store_error_message"))).toBe(false);
+    expect(loggerMock.error).not.toHaveBeenCalled();
+  });
+});

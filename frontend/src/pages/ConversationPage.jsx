@@ -193,6 +193,23 @@ function compactOutcome(ok, body) {
     after: AFTER_COMPACT.REREAD,
   };
 }
+// A query whose `client_turn_id` already names a turn of its conversation is
+// refused before anything is written (`TURN_ID_REUSED` in
+// backend/src/domains/conversations/services.py): a 409 whose detail says
+// this reason, or this `refused` reason on the stream's `error` event.
+const TURN_ID_REUSED = "turn_id_reused";
+const isReusedTurnRefusal = async (response) => {
+  if (response.status !== 409 || typeof response.json !== "function") {
+    return false;
+  }
+  try {
+    const body = await response.json();
+    return body?.error?.detail?.reason === TURN_ID_REUSED;
+  } catch {
+    // An unreadable body is not this refusal: the generic failure path says it.
+    return false;
+  }
+};
 const alignmentClassFor = (isUser) => (isUser ? "items-end" : "items-start");
 const bubbleClassFor = (isUser, isError) => {
   if (isUser) {
@@ -784,6 +801,17 @@ export default function ConversationPage() {
                 sawError = true;
                 reloading = false;
                 compacting = false;
+                // Refused before anything was written: the turn's id already
+                // names a turn of this conversation. The app's own answer, not
+                // a defect (WARNING), said in the interface language.
+                if (evt.refused === TURN_ID_REUSED) {
+                  log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+                  answerText = joinFailure(
+                    answerText,
+                    `${ERROR_SENTINEL} ${t("chat:errors.turnIdReused")}`
+                  );
+                  break;
+                }
                 // The backend has the traceback; this side records that the
                 // turn failed, on which conversation, and the engine's reason.
                 // A curated turn (a prompt that does not fit, a timeout, the
@@ -960,6 +988,25 @@ export default function ConversationPage() {
               )
             );
           }
+        } else if (await isReusedTurnRefusal(responseRes)) {
+          // A 409 before anything was written: the turn's id already names a
+          // turn of this conversation. Nothing to store, not a defect.
+          log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+          assistantMessage.content = `${ERROR_SENTINEL} ${t("chat:errors.turnIdReused")}`;
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMessage.id
+                ? {
+                    ...msg,
+                    content: assistantMessage.content,
+                    trace: null,
+                    streaming: false,
+                    reloading: false,
+                    compacting: false,
+                  }
+                : msg
+            )
+          );
         } else {
           log.error("Server error during response generation", { status: responseRes.status });
 
@@ -1596,8 +1643,10 @@ export default function ConversationPage() {
               // lines; a turn without them shows as stored.
               // A turn stopped before the model wrote a word: its stored line
               // gives way to the muted "Answer interrupted" label, in place
-              // of the answer bubble; the notes that opened it stay.
-              const interrupted = isUser || isError ? null : splitInterruptedAnswer(msg.content);
+              // of the answer bubble; the notes that opened it stay (and are
+              // all the copy action takes: the label is not the answer).
+              const interrupted =
+                isUser || isError ? null : splitInterruptedAnswer(msg.content, msg.trace);
               const isInterrupted = !!interrupted?.interrupted;
               const content = isUser
                 ? msg.content
@@ -1606,9 +1655,6 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
-              const copiedText = isInterrupted
-                ? [displayText, t("chat:message.interrupted")].filter(Boolean).join("\n\n")
-                : getDisplayContent(content, failureHeadline);
 
               return (
                 <div key={msg.id} className={`group flex flex-col mb-2 ${alignmentClass}`}>
@@ -1751,7 +1797,7 @@ export default function ConversationPage() {
                       onClick={() => {
                         // Copy the readable text the user sees, not the raw
                         // stored content with internal attachment markers.
-                        navigator.clipboard.writeText(copiedText).then(() => {
+                        navigator.clipboard.writeText(displayText).then(() => {
                           setCopiedMessageId(msg.id);
                           clearTimeout(copiedTimerRef.current);
                           copiedTimerRef.current = setTimeout(() => setCopiedMessageId(null), 1000);
