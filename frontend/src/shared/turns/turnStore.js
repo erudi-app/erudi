@@ -564,6 +564,31 @@ export function stop(id) {
 }
 
 /**
+ * Stop with messages waiting: the queued messages leave the queue and are
+ * returned in order, in the shape the composer's `restore` takes, so the page
+ * puts them back above what is typed. They post nothing. Another
+ * conversation's queue is never touched.
+ */
+export function takeQueued(id) {
+  const record = records.get(String(id));
+  if (!record || record.queue.length === 0) {
+    return [];
+  }
+  const taken = record.queue.map((item) => {
+    item.cancelled = true;
+    return {
+      question: item.question,
+      images: item.images,
+      imagePaths: item.imagePaths,
+      attachments: item.attachmentPaths,
+    };
+  });
+  record.queue = [];
+  publish(record.id);
+  return taken;
+}
+
+/**
  * A DELETE is about to go out for this conversation: its live answer is
  * aborted (the backend deletes only once the turn has ended, and the abort
  * ends it now), and its queued messages hold — they are dropped only once the
