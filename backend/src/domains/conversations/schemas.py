@@ -67,6 +67,9 @@ TopP = Annotated[float, Field(ge=TOP_P_MIN, le=TOP_P_MAX)]
 # their bound (an oversized prompt gets the honest overflow answer, #599), and
 # instructions stored before the per-model defaults may be of any length.
 CustomPrompt = str
+# The client's name for a turn: a UUID it generates (letters, digits and
+# hyphens, at most 64 characters -- the ``messages.client_turn_id`` column).
+ClientTurnId = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9-]+$")]
 
 
 class MessageBase(BaseModel):
@@ -112,6 +115,8 @@ class MessageResponse(MessageBase):
         trace: Optional list of the assistant turn's non-answer stream events
             (thinking / tool_call / tool_result, and the compaction ``done``
             events, #614) for replay on reload (#90).
+        client_turn_id: The client's name for the turn, on its user row
+            (``ConversationQuery.client_turn_id``); None otherwise.
     """
 
     """Schema for message responses."""
@@ -125,6 +130,10 @@ class MessageResponse(MessageBase):
             "Assistant turn's non-answer stream events (thinking/tool activity, "
             "compaction markers), for replay (#90, #614)"
         ),
+    )
+    client_turn_id: Optional[str] = Field(
+        default=None,
+        description="The client's name for the turn, on its user row (None otherwise)",
     )
 
     class Config:
@@ -352,6 +361,12 @@ class ConversationQuery(BaseModel):
         custom_prompt: Optional system prompt override for this query only;
             left out (None), the conversation's stored instructions apply, and
             an explicit "" runs the turn without any.
+        client_turn_id: Optional name the client gives the turn (a UUID it
+            generates: letters, digits and hyphens, at most 64 characters).
+            Kept on the user row and used as the id of the question's
+            ``HumanMessage`` in the checkpointer thread; the ``turn`` event
+            echoes it. Left out, the row has none and the thread's question
+            gets a generated id.
 
     Example:
         ::
@@ -382,6 +397,13 @@ class ConversationQuery(BaseModel):
     top_p: Optional[TopP] = None
     max_new_tokens: Optional[int] = None
     custom_prompt: Optional[CustomPrompt] = None
+    client_turn_id: Optional[ClientTurnId] = Field(
+        default=None,
+        description=(
+            "The client's name for this turn (a UUID it generates), kept on the "
+            "user row and as the question's id in the checkpointer thread"
+        ),
+    )
 
 
 class MessageStarRequest(BaseModel):

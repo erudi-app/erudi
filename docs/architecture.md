@@ -250,7 +250,9 @@ single native cancellation instead, and the runner waits for it, shielded. Wheth
 consumer closes the stream or a disconnect cancels it, the in-flight model call is closed
 before the generation guard is released. Starlette never closes a body iterator itself:
 a disconnect noticed while a chunk is being sent leaves the service generator suspended,
-still holding the guard, until its finalization closes it the same way. Titles have no
+still holding the guard, until its finalization closes it the same way. The service's own
+write after a disconnect (the answer of a turn the client left) runs in a task of its own,
+waited for shielded, so the re-delivered cancellation cannot skip it. Titles have no
 LangGraph: a title cut short flags the inference child, so the next prefix-cache reset
 sends a barrier first.
 
@@ -701,8 +703,10 @@ Linux it never acts (see [the CUDA brake](dev/architecture/engines.md#the-memory
 ### Streaming
 
 Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event per
-line, typed `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`,
-or `done`. Arena queries stream NDJSON as well, limited to `answer` and `error` events.
+line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`,
+or `done`. `turn` opens the turn once its question is persisted (its row id and the
+request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
+(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer` and `error` events.
 Title generation keeps a plain-text stream.
 
 The renderer keeps the cost of a streamed answer flat in the length of the conversation:
@@ -720,14 +724,15 @@ POST /erudi/conversations/{id}/query  {"question": "..."}
 endpoints.query_and_respond → StreamingResponse(application/x-ndjson)
   ↓
 ConversationService.query_and_respond_stream
-  ↓
+  ↓  waits for the conversation's earlier work (ConversationTurns.wait_for_open, 15 s bound)
+  ↓  user message persisted (client_turn_id kept) → {"t": "turn"}
 AgentRunner: create_agent(thread_id, checkpointer, summarization)
   ↓  history restored from the checkpointer; KB retrieval agentic or systematic
 engine child server /v1/chat/completions (SSE)
   ↓
 structured events → one JSON line each → renderer
   ↓
-user + assistant messages persisted after the stream completes
+assistant message persisted before `done` (or, when the client left, in the turn's finally)
 ```
 
 ### Model download

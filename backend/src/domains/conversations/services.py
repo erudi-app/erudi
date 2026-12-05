@@ -12,6 +12,7 @@ consumes them directly on the event loop); all synchronous SQLAlchemy work is
 wrapped in ``run_in_threadpool`` so DB commits never block the loop.
 """
 
+import asyncio
 import contextlib
 import json
 import re
@@ -46,6 +47,7 @@ from src.agents.runner import (
     GenParams,
     ERROR_MESSAGE,
     ERROR_SENTINEL,
+    INTERRUPTED_ANSWER_MESSAGE,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
@@ -53,6 +55,7 @@ from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversati
 from src.domains.llms.repository import detect_supports_vision
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.turns import conversation_turns
+from src.engines.base_engine import wait_shielded
 from src.entities.Conversation import Conversation
 from src.entities.Llm import Llm
 from src.entities.Message import Message
@@ -103,6 +106,16 @@ def _ndjson(event: dict) -> str:
     ``JSON.parse``.
     """
     return json.dumps(event) + "\n"
+
+
+def _done_event(user_message_id: Optional[int], assistant_message_id: Optional[int]) -> dict:
+    """A turn's terminal event: the ids of its question and answer rows, each
+    None when that row was not written."""
+    return {
+        "t": "done",
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+    }
 
 
 def build_stream_error_event(answer_event: dict) -> dict:
@@ -522,7 +535,7 @@ class ConversationService:
         (``src.domains.conversations.turns``): a delete waits for it to end.
 
         A conversation being deleted takes no new turn: the stream is the
-        ``error`` event and ``done``, and nothing is written.
+        ``error`` event and ``done`` (no ids), and nothing is written.
         """
         turn = conversation_turns.begin(conversation_id)
         if turn is None:
@@ -530,12 +543,14 @@ class ConversationService:
             # outcome the client asked for, not a defect.
             logger.info(f"Query refused: conversation {conversation_id} is being deleted")
             yield _ndjson({"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()})
-            yield _ndjson({"t": "done"})
+            yield _ndjson(_done_event(None, None))
             return
         try:
             # ``aclosing``: closing this generator closes the turn's first, so
             # its ``finally`` (the persistence) has run when the turn ends.
-            async with contextlib.aclosing(self._stream_turn(conversation_id, payload)) as lines:
+            async with contextlib.aclosing(
+                self._stream_turn(conversation_id, payload, turn)
+            ) as lines:
                 async for line in lines:
                     yield line
         finally:
@@ -545,10 +560,19 @@ class ConversationService:
         self,
         conversation_id: int,
         payload: ConversationQuery,
+        turn: asyncio.Event,
     ) -> AsyncGenerator[str, None]:
         """Stream the agent's turn as NDJSON events (``application/x-ndjson``).
 
-        One JSON object per line: ``answer`` (streamed answer text), ``thinking``
+        The turn first waits for the conversation's work registered before it
+        (``turn``, its own registration, is left out) to end, bounded
+        (``ConversationTurns.wait_for_open``): a stopped turn still persisting
+        its answer, or a title. Its question is written after theirs, so the
+        rows keep the order of the exchanges.
+
+        One JSON object per line: ``turn`` (the question is persisted:
+        ``user_message_id``, and the ``client_turn_id`` the request carried or
+        null), ``answer`` (streamed answer text), ``thinking``
         (streamed reasoning), ``tool_call`` / ``tool_result`` (agent activity),
         ``compaction`` (#614: ``phase: "start"`` while earlier messages are being
         summarized, ``phase: "done"`` with ``summarized``, ``reason`` and ``summary``
@@ -557,7 +581,8 @@ class ConversationService:
         unloaded or restarted it, ``idle`` the idle delay unloaded it,
         ``manual`` the user did) / ``memory_warning`` (this
         machine's memory), ``error`` (the mapped ERROR
-        sentinel), then a terminal ``done`` (#90).
+        sentinel), then a terminal ``done`` (#90) carrying ``user_message_id``
+        and ``assistant_message_id``, each null when that row was not written.
 
         The answer text is accumulated exactly as before and persisted as the
         assistant message ``content``; thinking, tool and compaction-``done``
@@ -576,6 +601,16 @@ class ConversationService:
         sentinel substring). Error turns persist only their compaction, error_detail and
         curated_error events (the compaction is checkpointed even when the model call then
         fails).
+
+        A turn the client leaves (Stop, a closed window: the stream is
+        cancelled or closed before ``done``) persists what it has in its
+        ``finally``: the answer text streamed so far with its trace, or, when
+        the model had written no answer text yet, ``INTERRUPTED_ANSWER_MESSAGE``
+        -- the line the runner's thread closure writes -- after any notice,
+        with the trace (reasoning, tool steps, compactions) kept. An assistant
+        row is only ever written after its user row: a turn left before its
+        question was persisted (waiting for the earlier work, reading its
+        attachments) writes nothing.
         """
         start_s = time.perf_counter()
         # Local-first policy: log the question content (bounded), never image
@@ -590,6 +625,7 @@ class ConversationService:
             f"Processing query for conversation {conversation_id}{image_note}: "
             f"{truncate_for_log(payload.question, 2000)}"
         )
+        await conversation_turns.wait_for_open(conversation_id, exclude=turn)
 
         try:
             conversation, llm = await run_in_threadpool(
@@ -608,34 +644,60 @@ class ConversationService:
                     "request_id": get_request_id(),
                 }
             )
-            yield _ndjson({"t": "done"})
+            yield _ndjson(_done_event(None, None))
             return
 
         assistant_response = ""
+        # The model's own answer text (``assistant_response`` less the notices
+        # the service puts in front of it): what tells an interrupted turn
+        # that had started answering from one that had not.
+        model_answer = ""
         trace: list = []
         persisted = False
+        user_message_id: Optional[int] = None
+        assistant_message_id: Optional[int] = None
 
-        async def _persist_assistant_once() -> None:
+        def _persist_question(content: str) -> None:
+            # Runs in the threadpool: the id is recorded there as soon as the
+            # row is committed, however the awaiting side then unwinds (a
+            # cancellation delivered at the end of the threadpool call), so
+            # the safety net below never misses a question that was written.
+            nonlocal user_message_id
+            user_message_id = self._persist_user_message(
+                conversation_id, content, payload.client_turn_id
+            )
+
+        async def _persist_assistant_once(interrupted: bool = False) -> None:
             # The ``done`` event is the client's refetch signal (#303): the
             # assistant row must be committed before that event goes out, or
             # the refetch races the insert and returns rows without the answer.
             # Idempotent so the finally-block safety net (client disconnect
             # mid-stream) never double-writes.
-            nonlocal persisted
+            nonlocal persisted, assistant_message_id
             if persisted:
                 return
             persisted = True
+            if user_message_id is None:
+                # The question was never written (the turn was left before,
+                # or writing it failed): no answer without its question.
+                return
+            content = assistant_response
+            if interrupted and ERROR_SENTINEL not in content and not model_answer.strip():
+                # Left before the model wrote a word: the thread closure's
+                # line (``runner._interrupted_answer``), after any notice, so
+                # the row is never empty and both stores say the same.
+                content += INTERRUPTED_ANSWER_MESSAGE
             # An error turn persists only its compactions (checkpointed before
             # the model call failed, so their marker must survive a reload) and
             # the cleaned cause of an unexpected failure or the kind of a curated one.
-            if ERROR_SENTINEL in assistant_response:
+            if ERROR_SENTINEL in content:
                 persist_trace = _cap_trace([e for e in trace if _is_pinned(e)])
             else:
                 persist_trace = _cap_trace(trace)
-            await run_in_threadpool(
+            assistant_message_id = await run_in_threadpool(
                 self._persist_assistant_message,
                 conversation_id,
-                assistant_response,
+                content,
                 persist_trace,
             )
 
@@ -651,14 +713,22 @@ class ConversationService:
             # shows its first-reply hint, not the idle-reload notice.
             has_turns = await run_in_threadpool(self.message_repo.has_messages, conversation_id)
             await run_in_threadpool(
-                self._persist_user_message,
-                conversation_id,
+                _persist_question,
                 self._user_display_content(
                     payload.question,
                     payload.images,
                     payload.image_paths or [],
                     attachments.paths,
                 ),
+            )
+            # The question is persisted: its row id, and the client's name for
+            # the turn echoed, before anything else the turn says.
+            yield _ndjson(
+                {
+                    "t": "turn",
+                    "user_message_id": user_message_id,
+                    "client_turn_id": payload.client_turn_id,
+                }
             )
 
             starred = await run_in_threadpool(
@@ -764,6 +834,9 @@ class ConversationService:
                     # one compacts on this very turn.
                     compaction_threshold=conversation.compaction_threshold,
                     announce_idle_reload=has_turns,
+                    # The question's id in the thread: the client's name for
+                    # the turn (a generated one when it sent none).
+                    turn_id=payload.client_turn_id,
                 )
             ) as events:
                 async for event in events:
@@ -785,6 +858,7 @@ class ConversationService:
                             yield _ndjson(build_stream_error_event(event))
                         else:
                             assistant_response += text
+                            model_answer += text
                             # An empty-answer line (#554) is a normal answer:
                             # its kind rides the event and the trace (#690).
                             if event.get(CURATED_ERROR_EVENT):
@@ -814,7 +888,7 @@ class ConversationService:
                         trace.append(event)
                         yield _ndjson(event)
             await _persist_assistant_once()
-            yield _ndjson({"t": "done"})
+            yield _ndjson(_done_event(user_message_id, assistant_message_id))
         except Exception as exc:
             logger.exception(f"Query streaming failed for conversation {conversation_id}")
             if ERROR_SENTINEL not in assistant_response:
@@ -833,7 +907,7 @@ class ConversationService:
                     }
                 )
             await _persist_assistant_once()
-            yield _ndjson({"t": "done"})
+            yield _ndjson(_done_event(user_message_id, assistant_message_id))
         finally:
             duration_ms = (time.perf_counter() - start_s) * 1000
             logger.info(
@@ -844,8 +918,38 @@ class ConversationService:
             )
             # Safety net: a client that disconnects mid-stream closes the
             # generator before either ``done`` path ran — persist here so the
-            # partial answer is never lost (no-op when done already persisted).
-            await _persist_assistant_once()
+            # partial answer is never lost, or the interrupted line when there
+            # was none (no-op when done already persisted, and when the
+            # question was never written).
+            if not persisted:
+                await self._persist_shielded(
+                    conversation_id, _persist_assistant_once(interrupted=True)
+                )
+
+    @staticmethod
+    async def _persist_shielded(conversation_id: int, persist) -> None:
+        """Run the safety net's write ``persist`` to its end, whatever
+        cancellation is in flight.
+
+        Starlette ends the stream of a client that left by cancelling the
+        task group that drives it (an anyio scope, re-delivered at every
+        await): an await of the turn's ``finally`` would be cancelled before
+        the write starts. The write runs in a task of its own, waited for
+        shielded (``wait_shielded``); a native cancellation absorbed meanwhile
+        is raised again once the row is written. A write that fails is
+        recorded here, where it is handled: the client is gone, so nothing
+        else would say it.
+        """
+        task = asyncio.ensure_future(persist)
+        cancelled = await wait_shielded(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error(
+                f"Could not save the answer of conversation {conversation_id} "
+                f"after the client left",
+                exc_info=task.exception(),
+            )
+        if cancelled:
+            raise asyncio.CancelledError()
 
     async def generate_title_stream(
         self,
@@ -1025,17 +1129,25 @@ class ConversationService:
         marker_str = " ".join(markers)
         return f"{question} {marker_str}".strip() if question.strip() else marker_str
 
-    def _persist_user_message(self, conversation_id: int, content: str) -> None:
-        self.message_repo.create_message(
-            conversation_id=conversation_id, sender="user", content=content
+    def _persist_user_message(
+        self, conversation_id: int, content: str, client_turn_id: Optional[str] = None
+    ) -> int:
+        """Write the turn's question; returns its row id."""
+        message = self.message_repo.create_message(
+            conversation_id=conversation_id,
+            sender="user",
+            content=content,
+            client_turn_id=client_turn_id,
         )
         self.conversation_repo.update_last_message_time(conversation_id)
         self.db.commit()
+        return message.id
 
     def _persist_assistant_message(
         self, conversation_id: int, content: str, trace: Optional[list] = None
-    ) -> None:
-        self.message_repo.create_message(
+    ) -> int:
+        """Write the turn's answer; returns its row id."""
+        message = self.message_repo.create_message(
             conversation_id=conversation_id,
             sender="llm",
             content=content.strip(),
@@ -1043,6 +1155,7 @@ class ConversationService:
         )
         self.conversation_repo.update_last_message_time(conversation_id)
         self.db.commit()
+        return message.id
 
     def _save_title(self, conversation_id: int, title: str) -> None:
         conversation = self.conversation_repo.get_conversation_by_id(conversation_id)

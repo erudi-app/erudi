@@ -130,10 +130,11 @@ curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
 ```
 
 ```
+{"t": "turn", "user_message_id": 311, "client_turn_id": null}
 {"t": "thinking", "text": "The user asks for a capital city."}
 {"t": "answer", "text": "The capital of France"}
 {"t": "answer", "text": " is Paris."}
-{"t": "done"}
+{"t": "done", "user_message_id": 311, "assistant_message_id": 312}
 ```
 
 Request body (`ConversationQuery`):
@@ -146,6 +147,7 @@ Request body (`ConversationQuery`):
 | `attachments` | list of strings | local paths of documents, or of folders of documents, attached to this question |
 | `temperature`, `top_p`, `custom_prompt` | optional | per-turn overrides of the conversation's settings; left out, the conversation's stored value applies (an explicit empty `custom_prompt` runs the turn without instructions) |
 | `max_new_tokens` | optional | accepted and ignored — see [Output budget](#output-budget) |
+| `client_turn_id` | optional string | the client's name for this turn, a UUID it generates: letters, digits and hyphens, at most 64 characters (anything else is a 422). Kept on the user row (`messages.client_turn_id`) and used as the id of the question's `HumanMessage` in the checkpointer thread, so an operation on the turn after it ended finds it in both stores by identity. Left out, the row has none and the thread's question gets a generated UUID |
 
 `backend.log` records the values each turn runs with, overrides included, in one line:
 `Turn settings: conversation=<id>, model=<llm_id>, effort=<level>, temperature=<t>, top_p=<p>,
@@ -328,6 +330,7 @@ an image pasted before pasted images moved into the data folder stays where it i
 
 | `t` | Payload | Meaning |
 |-----|---------|---------|
+| `turn` | `user_message_id`, `client_turn_id` | The question is persisted: its row id, and the `client_turn_id` the request carried (`null` without one). The first event of every turn that wrote its question; a turn refused or failed before that has none. Not the model speaking: the renderer keeps its typing indicator and first-reply hint up |
 | `answer` | `text`; optional `curated_error` or `notice` | A chunk of the answer, streamed. The curated line of a turn that ended without an answer (see below) carries `curated_error`; a notice opening the answer (images ignored, an attachment unreadable or shortened, see [Attached documents](#attached-documents)) carries `notice` |
 | `thinking` | `text` | A chunk of the model's reasoning (see below) |
 | `tool_call` | `name`, `args` | The agent called a tool (`search_knowledge_base`, `web_search`, `calculator`) |
@@ -336,10 +339,12 @@ an image pasted before pasted images moved into the data folder stays where it i
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
 | `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). Text streamed before the failure stays in the answer; the error event follows it |
-| `done` | — | Terminal event, always sent, including after an `error` |
+| `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
 
 `done` is also the refetch signal: the assistant message is committed to the database *before* it is
-emitted, so a client that refetches on `done` never races the insert.
+emitted, so a client that refetches on `done` never races the insert. A turn the client leaves
+(Stop, a closed window) sends no `done`: the stream is gone, and the turn persists what it has on
+its own (see [Persistence of a turn](#persistence-of-a-turn)).
 
 Non-ASCII text is `\uXXXX`-escaped on the wire (`json.dumps` defaults) and decoded by `JSON.parse`.
 
@@ -601,7 +606,20 @@ described in [Logging & Traceability](../logging.md).
 
 ### Persistence of a turn
 
-The user message is persisted immediately, so it shows up before generation starts. When the stream
+A turn first waits for the work its conversation already runs to end: a turn the client stopped,
+which persists its answer after the generation lock is released, or a title. Each turn, title and
+manual compaction is registered on its conversation
+(`backend/src/domains/conversations/turns.py`), and a new turn waits for what was registered before
+it (`ConversationTurns.wait_for_open`), never for itself nor for later work, so two questions sent
+together cannot wait for each other. Its question is therefore written after the previous answer,
+and the rows keep the order of the exchanges (a Stop followed at once by a new question gives
+question, stopped answer, question, answer). The wait never refuses: past 15 s
+(`OPEN_WORK_WAIT_S`) it writes one `WARNING` (`Conversation N: K earlier turn(s) still open after
+15 s; ...`) and the turn goes on, so a turn whose end never comes costs the next one 15 s, never the
+conversation.
+
+The user message is then persisted, so it shows up before generation starts, and the `turn` event
+gives its row id. When the stream
 ends, the accumulated `answer` text becomes the assistant message's `content`, and the non-answer
 events (`thinking`, `tool_call`, `tool_result`, and `compaction` with `phase: "done"`) are stored in
 order as that message's `trace`, so the reasoning and tool panel and the compaction markers can be
@@ -613,10 +631,26 @@ when the model call after it fails) and, for an unexpected failure, an `error_de
 a curated one, its `curated_error` event, and their `notice` events — and no other trace.
 `error_detail`, `curated_error` and `notice` are pinned like a compaction (a curated empty-answer
 line keeps its `curated_error` beside its reasoning, an answer its notices whatever reasoning
-follows them). `compaction` with `phase: "start"`, `memory_warning` and `memory_reload` reach the wire but
-are **never** persisted: the first describes the turn in flight, and the memory events describe the
+follows them). `compaction` with `phase: "start"`, `turn`, `memory_warning` and `memory_reload` reach the wire but
+are **never** persisted: the first two describe the turn in flight, and the memory events describe the
 machine's memory at that moment — an old conversation reopened on a bigger machine must not replay
 them.
+
+A turn the client **leaves** — Stop, a closed window, a reload — sends no `done` and persists what
+it has in its `finally`: the answer text streamed so far, with its trace (reasoning, tool steps,
+compactions and notices, as for a completed answer). When the model had written no answer text yet
+(a Stop while the model loads or reads the history, or while it reasons), the answer row holds the
+line `[The answer was interrupted.]` (`INTERRUPTED_ANSWER_MESSAGE`), after any notice, with the
+trace kept: the same line the runner gives the model in the thread (see
+[How conversation state is kept](#how-conversation-state-is-kept)), so the conversation never
+ends on an unanswered question and `/compact` accepts it. The interface shows "Answer interrupted"
+(`chat:message.interrupted`) in place of the answer bubble, small and muted, never as an error
+(`frontend/src/utils/interruptedAnswer.js`). Starlette ends the stream of a client that left by
+cancelling it (an anyio cancellation, re-delivered at every await), so this write runs in a task of
+its own, waited for shielded; one that fails is an `ERROR` in `backend.log` (`Could not save the
+answer of conversation N after the client left`). An answer row is never written without its
+question: a turn left before its question was persisted (while it waits for the earlier work, or
+reads its attachments) writes nothing, and neither does a turn whose question could not be saved.
 
 ## When a turn fails
 
@@ -1542,13 +1576,21 @@ same way. The disconnect cancels the model before its answer is committed to the
 the runner closes the turn itself, before it releases the model: a `[The tool call was
 interrupted.]` result for every tool call left unanswered, then one assistant message — the
 answer text already streamed to the client (the same text the conversation stores and shows), or,
-when nothing was streamed yet, the line `[The answer was interrupted.]`. The decision reads the
+when nothing was streamed yet, the line `[The answer was interrupted.]` (the conversation stores
+the same line as the answer, see [Persistence of a turn](#persistence-of-a-turn)). The decision reads the
 **committed** checkpoint: an answer the model produced while the client was no longer reading is
 only a pending write there, and the next question would discard it. Nothing is written when the
 committed state already ends with an answer. The closing message carries no token usage (it is
 counted from its text like any new message). The write is bounded (10 s); past that, one warning
 in `backend.log` and the turn is released. The next question therefore never follows another
 question, and strict templates keep working.
+
+Every question enters the thread with a known id: the `client_turn_id` of its request, or a
+generated UUID. `add_messages` keeps a provided id, the checkpointer stores it, and a compaction
+re-adds the kept tail as is, so the question keeps it for its whole life in the thread. A question
+enters the thread only when the agent starts: a turn stopped before (while it waits for the
+generation lock or the model loads) leaves the thread as it was, its question in the
+`messages` table only.
 
 ### What the thread shows of a compaction
 
