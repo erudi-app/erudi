@@ -5,7 +5,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 
 // #136 C: attached images must reach the arena request payload (they were
 // silently dropped: handleAsk ignored QuestionInput's images argument).
-// #136 H: a running comparison must be stoppable — a Stop button aborts the
+// #136 H: a running comparison must be stoppable — the composer's square aborts the
 // in-flight fetches, panels keep their partial text and no error is surfaced.
 
 const { tracedFetchMock } = vi.hoisted(() => ({ tracedFetchMock: vi.fn() }));
@@ -37,11 +37,17 @@ vi.mock("../components/HeaderBar", () => ({
   ),
 }));
 // The composer is exercised through its contract: onSend(question, images,
-// imagePaths) and the canAttachImages vision gate.
+// imagePaths), the canAttachImages vision gate, and the square Stop shown
+// while `answering`.
 vi.mock("../components/QuestionInput", () => ({
-  default: ({ onSend, canAttachImages }) => (
+  default: ({ onSend, canAttachImages, answering, onStop, stopLabel }) => (
     <div>
       <div data-testid="can-attach">{String(canAttachImages)}</div>
+      {answering && (
+        <button aria-label={stopLabel} onClick={onStop}>
+          STOP
+        </button>
+      )}
       <button onClick={() => onSend("what is this?", ["data:image/png;base64,AAA"], [""])}>
         SEND_WITH_IMAGE
       </button>
@@ -52,6 +58,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import apiClient from "../services/api/client";
 import ArenaPage from "./ArenaPage.jsx";
+import { resetArenaStore } from "../shared/turns/arenaStore";
 
 /** Minimal streaming Response stub: an already-finished, empty body. */
 const doneStream = () => ({
@@ -67,6 +74,9 @@ const renderWithModels = async (models) => {
 };
 
 beforeEach(() => {
+  // The comparison lives in the app-level Arena store: each test starts
+  // from a fresh Arena.
+  resetArenaStore();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockResolvedValue(doneStream());
   apiClient.get.mockReset();
@@ -161,18 +171,18 @@ describe("ArenaPage stop generation (#136 H)", () => {
 
     fireEvent.click(screen.getByText("SEND_PLAIN"));
 
-    // While generating, a Stop control is offered and both requests are abortable.
-    const stopButton = await screen.findByLabelText("Stop generation");
+    // While generating, the composer offers the square and both requests are abortable.
+    const stopButton = await screen.findByLabelText("Stop — keep the answers");
     await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(2));
     expect(seenSignals.every((s) => s instanceof AbortSignal)).toBe(true);
 
     fireEvent.click(stopButton);
 
-    // Loading clears (the Stop button goes away with it)…
-    await waitFor(() => expect(screen.queryByLabelText("Stop generation")).toBeNull());
-    // …and after the flush interval had time to drain, no error was surfaced.
+    // The comparison ends (the square goes away with it)…
+    await waitFor(() => expect(screen.queryByLabelText("Stop — keep the answers")).toBeNull());
+    // …and no error was surfaced.
     await new Promise((r) => setTimeout(r, 150));
-    expect(screen.queryByText(/\[Erreur\]/)).toBeNull();
+    expect(screen.queryByText(/\[Error\]/)).toBeNull();
   });
 });
 

@@ -63,6 +63,8 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
     onSend,
     onStop,
     answering = false,
+    // The square's tooltip: the Arena's says "the answers".
+    stopLabel,
     disabled = false,
     className = "",
     canAttachImages = true,
@@ -148,6 +150,7 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   const optionId = (name) => `${listId}-${name}`;
 
   const stopMode = answering && typeof onStop === "function";
+  const effectiveStopLabel = stopLabel ?? t("chat:composer.stop");
   const canSend = !disabled && (value.trim() !== "" || images.length > 0 || attachments.length > 0);
 
   // Clipboard images have no source path, so persist their bytes to a real file
@@ -727,8 +730,8 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
             <button
               onClick={onStop}
               className="inline-flex items-center justify-center p-2 text-white/70 hover:text-white transition"
-              aria-label={t("chat:composer.stop")}
-              title={t("chat:composer.stop")}
+              aria-label={effectiveStopLabel}
+              title={effectiveStopLabel}
             >
               <Square className="w-5 h-5" fill="currentColor" />
             </button>
@@ -766,6 +769,7 @@ const questionInputPropTypes = {
   onSend: PropTypes.func.isRequired,
   onStop: PropTypes.func,
   answering: PropTypes.bool,
+  stopLabel: PropTypes.string,
   disabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,

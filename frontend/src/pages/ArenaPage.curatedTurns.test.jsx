@@ -30,6 +30,7 @@ vi.mock("../components/QuestionInput", () => ({
 import apiClient from "../services/api/client";
 import i18n from "../i18n";
 import ArenaPage from "./ArenaPage.jsx";
+import { getArenaSnapshot, resetArenaStore } from "../shared/turns/arenaStore";
 import { GENERIC_ERROR_LINE } from "../utils/messageContent";
 
 const SENTINEL = "[ERROR_MESSAGE_SYSTEM]";
@@ -61,6 +62,9 @@ const sendWith = async (...events) => {
 };
 
 beforeEach(() => {
+  // The comparison lives in the app-level Arena store: each test starts
+  // from a fresh Arena.
+  resetArenaStore();
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
 });
@@ -150,12 +154,7 @@ describe("an Arena panel", () => {
 
     const answers = await screen.findAllByText(words.join("").trim(), {}, { timeout: 400 });
     expect(answers).toHaveLength(2);
-    await waitFor(
-      () => expect(screen.queryByRole("button", { name: "Stop generation" })).toBeNull(),
-      {
-        timeout: 400,
-      }
-    );
+    await waitFor(() => expect(getArenaSnapshot().running).toBe(false), { timeout: 400 });
   });
 
   it("shows a generic failure with its translated headline", async () => {

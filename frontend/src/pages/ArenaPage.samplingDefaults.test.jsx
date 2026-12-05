@@ -41,6 +41,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import apiClient from "../services/api/client";
 import ArenaPage from "./ArenaPage.jsx";
+import { resetArenaStore } from "../shared/turns/arenaStore";
 
 const encoder = new TextEncoder();
 const streamOf = (...chunks) => {
@@ -86,6 +87,9 @@ const renderArena = async () => {
 };
 
 beforeEach(() => {
+  // The comparison lives in the app-level Arena store: each test starts
+  // from a fresh Arena.
+  resetArenaStore();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockResolvedValue(streamOf("ok"));
   defaultsFor = { 1: async () => defaults(0.9, 0.7), 2: async () => defaults(0.4, 0.5) };

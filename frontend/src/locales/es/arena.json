@@ -7,8 +7,15 @@
     "attachmentAlt": "adjunto {{index}}"
   },
   "controls": {
-    "stop": "Detener la generación",
     "addPanel": "Añadir panel de chat",
     "maxPanels": "Máximo {{max}} paneles"
+  },
+  "composer": {
+    "stop": "Detener — conservar las respuestas"
+  },
+  "queue": {
+    "queuedHere": "En cola: se preguntará cuando terminen estas respuestas.",
+    "queuedBehind": "En espera: una conversación está respondiendo. La tuya empieza justo después.",
+    "editHint": "Haz clic para editar"
   }
 }

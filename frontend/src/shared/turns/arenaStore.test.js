@@ -1,0 +1,434 @@
+// The Arena store owns the comparison: it streams with no page, takes the
+// engine slot with the conversations (by arrival), keeps its own queue, and
+// signals a comparison that ended out of sight.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const { logMock, tracedFetchMock, getMock } = vi.hoisted(() => ({
+  logMock: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  tracedFetchMock: vi.fn(),
+  getMock: vi.fn(),
+}));
+vi.mock("../../utils/logger", () => ({
+  createLogger: () => logMock,
+  log: logMock,
+}));
+vi.mock("../../services/api/client", () => ({
+  default: { get: getMock },
+  tracedFetch: tracedFetchMock,
+}));
+
+import {
+  getArenaSnapshot,
+  getArenaStatus,
+  initArena,
+  regeneratePanel,
+  resetArenaStore,
+  sendArena,
+  setArenaViewing,
+  stopArena,
+  takeBackArena,
+  takeQueuedArena,
+  takeQueuedPrompt,
+} from "./arenaStore";
+import {
+  configureTurnStore,
+  getSnapshot as getChatSnapshot,
+  resetTurnStore,
+  send as sendChat,
+} from "./turnStore";
+import { getSlotHolder } from "./engineSlot";
+
+const enc = new TextEncoder();
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = async () => {
+  for (let i = 0; i < 5; i += 1) {
+    await tick();
+  }
+};
+
+/** A streaming Response fed on demand; its pending read fails on abort. */
+function controlledStream() {
+  const queue = [];
+  let waiting = null;
+  let ended = false;
+  let failure = null;
+  const resolveWith = (chunk) => {
+    const pending = waiting;
+    waiting = null;
+    pending.resolve(chunk);
+  };
+  const read = () =>
+    new Promise((resolve, reject) => {
+      if (failure) reject(failure);
+      else if (queue.length) resolve(queue.shift());
+      else if (ended) resolve({ done: true, value: undefined });
+      else waiting = { resolve, reject };
+    });
+  return {
+    response: { ok: true, body: { getReader: () => ({ read }) } },
+    push(event) {
+      const chunk = { done: false, value: enc.encode(`${JSON.stringify(event)}\n`) };
+      if (waiting) resolveWith(chunk);
+      else queue.push(chunk);
+    },
+    end() {
+      ended = true;
+      if (waiting) resolveWith({ done: true, value: undefined });
+    },
+    bindSignal(signal) {
+      signal?.addEventListener("abort", () => {
+        failure = Object.assign(new Error("Aborted"), { name: "AbortError" });
+        if (waiting) {
+          const pending = waiting;
+          waiting = null;
+          pending.reject(failure);
+        }
+      });
+    },
+  };
+}
+
+const MODELS = [
+  { id: 1, name: "m1", supports_vision: false },
+  { id: 2, name: "m2", supports_vision: false },
+];
+
+// Every Arena request gets its own controlled stream, by model id.
+let streams;
+const streamFor = (llmId) => streams.filter((s) => s.llmId === llmId);
+const arenaCalls = () =>
+  tracedFetchMock.mock.calls.filter(([url]) => String(url).includes("/arena/"));
+
+const answers = () =>
+  getArenaSnapshot().panels.map((panel) => {
+    const last = panel.messages[panel.messages.length - 1];
+    return last ? last.content : null;
+  });
+
+beforeEach(() => {
+  resetTurnStore();
+  resetArenaStore();
+  streams = [];
+  tracedFetchMock.mockReset();
+  tracedFetchMock.mockImplementation(async (url, options) => {
+    const llmId = Number(String(url).match(/\/arena\/(\d+)\//)?.[1]);
+    const stream = controlledStream();
+    stream.llmId = llmId;
+    stream.body = JSON.parse(options.body);
+    stream.bindSignal(options.signal);
+    streams.push(stream);
+    return stream.response;
+  });
+  getMock.mockReset();
+  getMock.mockResolvedValue({});
+  initArena(MODELS);
+});
+afterEach(() => {
+  resetArenaStore();
+  resetTurnStore();
+});
+
+describe("arenaStore", () => {
+  it("runs a comparison on every panel with no page, through the engine slot", async () => {
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2"]);
+    sendArena({ question: "hello" });
+    await settle();
+    expect(getSlotHolder()).toEqual({ scope: "arena", key: "arena" });
+    expect(getArenaStatus()).toBe("streaming");
+    expect(arenaCalls()).toHaveLength(2);
+
+    streamFor(1)[0].push({ t: "answer", text: "one" });
+    streamFor(2)[0].push({ t: "answer", text: "two" });
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(answers()).toEqual(["one", "two"]);
+
+    streamFor(1)[0].end();
+    streamFor(2)[0].end();
+    await settle();
+    expect(getArenaSnapshot().running).toBe(false);
+    expect(getSlotHolder()).toBeNull();
+  });
+
+  it("waits behind a chat turn sent before it, and a chat turn sent after it waits behind it", async () => {
+    const chatStreams = [];
+    const chatFetcher = vi.fn(async (url, options) => {
+      if (!String(url).endsWith("/query")) {
+        return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
+      }
+      const stream = controlledStream();
+      stream.bindSignal(options?.signal);
+      chatStreams.push(stream);
+      return stream.response;
+    });
+    configureTurnStore({ fetcher: chatFetcher });
+
+    // A chat turn first: the comparison waits.
+    sendChat("c1", { question: "chat first" });
+    await settle();
+    expect(chatStreams).toHaveLength(1);
+    sendArena({ question: "arena second" });
+    await settle();
+    expect(arenaCalls()).toHaveLength(0);
+    expect(getArenaStatus()).toBe("queued");
+    expect(getSlotHolder()).toEqual({ scope: "chat", key: "c1" });
+
+    // Then a chat turn sent while the comparison waits: it goes after it.
+    sendChat("c2", { question: "chat third" });
+    await settle();
+
+    chatStreams[0].push({ t: "done" });
+    chatStreams[0].end();
+    await settle();
+    expect(arenaCalls()).toHaveLength(2);
+    expect(chatStreams).toHaveLength(1);
+    expect(getChatSnapshot("c2").status).toBe("queued");
+
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(chatStreams).toHaveLength(2);
+    chatStreams[1].end();
+    await settle();
+  });
+
+  it("stop ends every panel and keeps what was written", async () => {
+    sendArena({ question: "q" });
+    await settle();
+    streamFor(1)[0].push({ t: "answer", text: "partial one" });
+    streamFor(2)[0].push({ t: "answer", text: "partial two" });
+    await settle();
+
+    stopArena();
+    await settle();
+
+    expect(getArenaSnapshot().running).toBe(false);
+    expect(answers()).toEqual(["partial one", "partial two"]);
+    expect(getArenaSnapshot().panels.every((p) => !p.messages.at(-1).error)).toBe(true);
+    expect(getSlotHolder()).toBeNull();
+    // A stop is the user's: nothing to signal.
+    expect(getArenaStatus()).toBe("idle");
+  });
+
+  it("an answer stopped before its first word says it was interrupted", async () => {
+    sendArena({ question: "q" });
+    await settle();
+    stopArena();
+    await settle();
+    expect(getArenaSnapshot().panels.map((p) => p.messages.at(-1).interrupted)).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it("queues a prompt sent during a comparison in its own queue, never the chat's", async () => {
+    sendArena({ question: "first" });
+    await settle();
+    sendArena({ question: "second", attachments: ["/docs/a.txt"] });
+    await settle();
+
+    expect(getArenaSnapshot().queue.map((q) => q.question)).toEqual(["second"]);
+    expect(getArenaSnapshot().queue[0].attachmentNames).toEqual(["a.txt"]);
+    expect(arenaCalls()).toHaveLength(2);
+    expect(getChatSnapshot("c1").queue).toEqual([]);
+
+    streams.forEach((s) => s.end());
+    await settle();
+    // The queued prompt runs when the comparison ends.
+    expect(arenaCalls()).toHaveLength(4);
+    expect(streams.slice(2).map((s) => s.body.question)).toEqual(["second", "second"]);
+    expect(getArenaSnapshot().queue).toEqual([]);
+    streams.slice(2).forEach((s) => s.end());
+    await settle();
+  });
+
+  it("a chat message queued behind a chat turn never enters the Arena queue", async () => {
+    const chatStreams = [];
+    configureTurnStore({
+      fetcher: vi.fn(async (url, options) => {
+        if (!String(url).endsWith("/query")) {
+          return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
+        }
+        const stream = controlledStream();
+        stream.bindSignal(options?.signal);
+        chatStreams.push(stream);
+        return stream.response;
+      }),
+    });
+    sendChat("c1", { question: "a" });
+    await settle();
+    sendChat("c1", { question: "b" });
+    await settle();
+    expect(getChatSnapshot("c1").queue).toHaveLength(1);
+    expect(getArenaSnapshot().queue).toEqual([]);
+    expect(getArenaStatus()).toBe("idle");
+    chatStreams[0].end();
+    await settle();
+    chatStreams[1]?.end();
+    await settle();
+  });
+
+  it("stop with prompts queued hands them back in order and sends nothing more", async () => {
+    sendArena({ question: "running" });
+    await settle();
+    sendArena({ question: "q1", images: ["data:x"], imagePaths: ["/p/x.png"] });
+    sendArena({ question: "q2", attachments: ["/docs/b.md"] });
+    await settle();
+
+    const taken = takeQueuedArena();
+    stopArena();
+    await settle();
+
+    expect(taken).toEqual([
+      { question: "q1", images: ["data:x"], imagePaths: ["/p/x.png"], attachments: [] },
+      { question: "q2", images: [], imagePaths: [], attachments: ["/docs/b.md"] },
+    ]);
+    expect(getArenaSnapshot().queue).toEqual([]);
+    expect(arenaCalls()).toHaveLength(2);
+    expect(getSlotHolder()).toBeNull();
+  });
+
+  it("a queued prompt clicked leaves the queue and comes back", async () => {
+    sendArena({ question: "running" });
+    await settle();
+    sendArena({ question: "edit me" });
+    await settle();
+    const [queued] = getArenaSnapshot().queue;
+    expect(takeQueuedPrompt(queued.id)).toEqual({
+      question: "edit me",
+      images: [],
+      imagePaths: [],
+      attachments: [],
+    });
+    expect(getArenaSnapshot().queue).toEqual([]);
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(arenaCalls()).toHaveLength(2);
+  });
+
+  it("take back stops, removes the exchange from every panel and returns the prompt, then the queued ones", async () => {
+    sendArena({ question: "earlier" });
+    await settle();
+    streams.forEach((s) => {
+      s.push({ t: "answer", text: "kept" });
+      s.end();
+    });
+    await settle();
+
+    sendArena({
+      question: "take me back",
+      images: ["data:i"],
+      imagePaths: ["/p/i.png"],
+      attachments: ["/d/c.pdf"],
+    });
+    await settle();
+    sendArena({ question: "queued after" });
+    await settle();
+    streams[2].push({ t: "answer", text: "half" });
+    await settle();
+
+    const taken = takeBackArena();
+    await settle();
+
+    expect(taken).toEqual([
+      {
+        question: "take me back",
+        images: ["data:i"],
+        imagePaths: ["/p/i.png"],
+        attachments: ["/d/c.pdf"],
+      },
+      { question: "queued after", images: [], imagePaths: [], attachments: [] },
+    ]);
+    for (const panel of getArenaSnapshot().panels) {
+      expect(panel.messages.map((m) => m.content)).toEqual(["earlier", "kept"]);
+    }
+    expect(getArenaSnapshot().running).toBe(false);
+    expect(getArenaSnapshot().queue).toEqual([]);
+    expect(arenaCalls()).toHaveLength(4);
+    expect(getSlotHolder()).toBeNull();
+  });
+
+  it("regenerates one panel's answer to the last prompt, posting for that panel only", async () => {
+    sendArena({ question: "compare", attachments: ["/d/x.txt"], images: ["data:img"] });
+    await settle();
+    streamFor(1)[0].push({ t: "answer", text: "first m1" });
+    streamFor(2)[0].push({ t: "answer", text: "first m2" });
+    streams.forEach((s) => s.end());
+    await settle();
+
+    const second = getArenaSnapshot().panels[1];
+    regeneratePanel(second.id);
+    await settle();
+
+    expect(arenaCalls()).toHaveLength(3);
+    const call = streams[2];
+    expect(call.llmId).toBe(2);
+    expect(call.body.question).toBe("compare");
+    expect(call.body.attachments).toEqual(["/d/x.txt"]);
+    expect(call.body.images).toEqual(["data:img"]);
+    expect(getSlotHolder()).toEqual({ scope: "arena", key: "arena" });
+
+    call.push({ t: "answer", text: "again m2" });
+    call.end();
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(answers()).toEqual(["first m1", "again m2"]);
+    // The replaced answer is gone; the question is not repeated.
+    expect(getArenaSnapshot().panels[1].messages.map((m) => m.content)).toEqual([
+      "compare",
+      "again m2",
+    ]);
+    expect(getSlotHolder()).toBeNull();
+  });
+
+  it("marks a comparison that ended out of sight until the Arena is opened", async () => {
+    setArenaViewing(false);
+    sendArena({ question: "q" });
+    await settle();
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(getArenaStatus()).toBe("done-unseen");
+
+    setArenaViewing(true);
+    expect(getArenaStatus()).toBe("idle");
+  });
+
+  it("marks a comparison that failed out of sight as failed", async () => {
+    tracedFetchMock.mockImplementation(async (url) =>
+      String(url).includes("/arena/2/")
+        ? { ok: false, status: 500 }
+        : { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } }
+    );
+    setArenaViewing(false);
+    sendArena({ question: "q" });
+    await settle();
+    expect(getArenaStatus()).toBe("error-unseen");
+  });
+
+  it("does not mark a comparison that ended while the Arena is shown", async () => {
+    setArenaViewing(true);
+    sendArena({ question: "q" });
+    await settle();
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(getArenaStatus()).toBe("idle");
+  });
+
+  it("gives the panels built with no model the models found later", () => {
+    resetArenaStore();
+    initArena([]);
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["", ""]);
+    initArena(MODELS);
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2"]);
+  });
+
+  it("keeps the panels when initialized again (the page comes back)", async () => {
+    sendArena({ question: "q" });
+    await settle();
+    const before = getArenaSnapshot().panels;
+    initArena(MODELS);
+    expect(getArenaSnapshot().panels).toBe(before);
+    streams.forEach((s) => s.end());
+    await settle();
+  });
+});

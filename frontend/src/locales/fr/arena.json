@@ -7,8 +7,15 @@
     "attachmentAlt": "pièce jointe {{index}}"
   },
   "controls": {
-    "stop": "Arrêter la génération",
     "addPanel": "Ajouter un panneau de discussion",
     "maxPanels": "Maximum {{max}} panneaux"
+  },
+  "composer": {
+    "stop": "Arrêter — garder les réponses"
+  },
+  "queue": {
+    "queuedHere": "En file : elle sera posée quand ces réponses seront terminées.",
+    "queuedBehind": "En attente : une conversation est en train de répondre. La vôtre démarre juste après.",
+    "editHint": "Cliquer pour modifier"
   }
 }

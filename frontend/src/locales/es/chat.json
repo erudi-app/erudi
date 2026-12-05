@@ -213,7 +213,9 @@
     "copy": "Copiar mensaje",
     "copyCode": "Copiar el código",
     "star": "Destacar mensaje",
-    "interrupted": "Respuesta interrumpida"
+    "interrupted": "Respuesta interrumpida",
+    "takeBack": "Recuperar mi mensaje",
+    "regenerate": "Regenerar la respuesta"
   },
   "thread": {
     "backToBottom": "Volver al último mensaje"

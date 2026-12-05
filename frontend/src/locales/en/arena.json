@@ -7,8 +7,15 @@
     "attachmentAlt": "attachment {{index}}"
   },
   "controls": {
-    "stop": "Stop generation",
     "addPanel": "Add chat panel",
     "maxPanels": "Maximum {{max}} panels"
+  },
+  "composer": {
+    "stop": "Stop — keep the answers"
+  },
+  "queue": {
+    "queuedHere": "Queued: it will be asked when these answers end.",
+    "queuedBehind": "Waiting: a conversation is answering. Yours starts right after.",
+    "editHint": "Click to edit"
   }
 }
