@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { isEngineBusy, requestSlot, resetEngineSlot, subscribeEngineSlot } from "./engineSlot";
+import {
+  getSlotHolder,
+  isEngineBusy,
+  requestSlot,
+  resetEngineSlot,
+  subscribeEngineSlot,
+} from "./engineSlot";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -71,6 +77,22 @@ describe("engineSlot", () => {
     expect(isEngineBusy()).toBe(true);
     release2();
     expect(isEngineBusy()).toBe(false);
+  });
+
+  it("names its holder, the same object for the whole hold", async () => {
+    expect(getSlotHolder()).toBeNull();
+    const releaseArena = await requestSlot("arena", "arena");
+    const holder = getSlotHolder();
+    expect(holder).toEqual({ scope: "arena", key: "arena" });
+    const chat = requestSlot("chat", 12);
+    await tick();
+    // A waiter is not the holder.
+    expect(getSlotHolder()).toBe(holder);
+    releaseArena();
+    const releaseChat = await chat;
+    expect(getSlotHolder()).toEqual({ scope: "chat", key: "12" });
+    releaseChat();
+    expect(getSlotHolder()).toBeNull();
   });
 
   it("notifies subscribers on grant and release", async () => {
