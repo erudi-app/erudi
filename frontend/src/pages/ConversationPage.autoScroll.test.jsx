@@ -224,3 +224,70 @@ describe("auto-scroll after the user scrolled up (Conversation spec)", () => {
     expect(scrollToMock).toHaveBeenCalledWith(expect.objectContaining({ top: HISTORY_HEIGHT }));
   });
 });
+
+describe("back to the latest message button", () => {
+  const BUTTON = { name: "Back to the latest message" };
+
+  it("shows after scrolling up, hides at the bottom, and a click resumes following", async () => {
+    const ctrl = makeControlledStream();
+    tracedFetchMock.mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("/query")) return ctrl.response;
+      if (u.includes("generate_title")) return doneStream();
+      if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
+      if (u.includes("fetch_messages")) return { ok: true, json: async () => longHistory };
+      return { ok: true, json: async () => [] };
+    });
+
+    const { container } = render(<ConversationPage />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    await screen.findByText("message 5");
+    const pane = scrollPane(container);
+
+    // At the bottom: no button.
+    pane.scrollTop = HISTORY_HEIGHT - VIEW_HEIGHT;
+    fireEvent.scroll(pane);
+    await waitMs(150);
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
+
+    // Scrolled up by more than the threshold: the button shows.
+    scrollUp(pane);
+    await waitMs(150);
+    const button = screen.getByRole("button", BUTTON);
+
+    // A click goes to the bottom and the thread follows the next chunk.
+    scrollToMock.mockClear();
+    fireEvent.click(button);
+    expect(scrollToMock).toHaveBeenCalledWith(
+      expect.objectContaining({ top: HISTORY_HEIGHT, behavior: "smooth" })
+    );
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("SEND"));
+    });
+    await settle();
+    scrollToMock.mockClear();
+    await act(async () => {
+      ctrl.push('{"t":"answer","text":"Following again"}\n');
+    });
+    await settle();
+    expect(scrollToMock).toHaveBeenCalledWith(expect.objectContaining({ top: HISTORY_HEIGHT }));
+  });
+
+  it("hides again when the user returns to the bottom by scrolling", async () => {
+    const { container } = render(<ConversationPage />);
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+    await screen.findByText("message 5");
+    const pane = scrollPane(container);
+
+    scrollUp(pane);
+    await waitMs(150);
+    expect(screen.getByRole("button", BUTTON)).toBeTruthy();
+
+    pane.scrollTop = HISTORY_HEIGHT - VIEW_HEIGHT;
+    fireEvent.scroll(pane);
+    await waitMs(150);
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
+  });
+});
