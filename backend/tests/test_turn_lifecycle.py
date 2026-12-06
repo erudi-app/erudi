@@ -725,7 +725,7 @@ class TestOrder:
         title_release = asyncio.Event()
         order: list = []
 
-        async def slow_title(self, conversation_id, question):
+        async def slow_title(self, conversation_id, question, work):
             title_started.set()
             await title_release.wait()
             order.append("title-end")

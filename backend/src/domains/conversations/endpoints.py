@@ -46,6 +46,7 @@ Endpoints:
     - POST /{conversation_id}/query → Stream AI response
     - POST /{conversation_id}/generate_title → Stream title generation
     - POST /{conversation_id}/compact → Summarize earlier messages now
+    - POST /{conversation_id}/turns/{client_turn_id}/retract → Take a turn back
     - GET /{conversation_id}/context → Context usage of the next request
     - GET /{conversation_id}/fetch_messages → List messages
     - PATCH /messages/{message_id}/star → Star/unstar message
@@ -89,9 +90,9 @@ Warning:
     Long generations (>60s) may cause connection timeouts.
 """
 
-from typing import List
+from typing import Annotated, List
 
-from fastapi import Depends, APIRouter, Query
+from fastapi import Depends, APIRouter, Path, Query
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from fastapi.responses import StreamingResponse
@@ -105,6 +106,7 @@ from src.core.logging import logger
 from src.database.core import get_db
 from src.agents.checkpoint import get_checkpointer
 from src.domains.conversations.schemas import (
+    CLIENT_TURN_ID_PATTERN,
     CompactionResponse,
     ContextUsageResponse,
     ConversationCreate,
@@ -114,6 +116,7 @@ from src.domains.conversations.schemas import (
     ConversationWithMessagesResponse,
     MessageResponse,
     MessageStarRequest,
+    TurnRetractResponse,
 )
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.conversations.services import ConversationService
@@ -711,6 +714,38 @@ async def compact_conversation(
             f"nothing was changed: {exc.trace}"
         )
         return app_error_response(exc)
+
+
+@router.post(
+    "/{conversation_id}/turns/{client_turn_id}/retract",
+    response_model=TurnRetractResponse,
+)
+async def retract_turn(
+    conversation_id: int,
+    client_turn_id: Annotated[str, Path(pattern=CLIENT_TURN_ID_PATTERN)],
+    service: ConversationService = Depends(get_conversation_service),
+):
+    """Take back the turn the client named ``client_turn_id`` ("Take back my
+    message"; ``ConversationService.retract_turn``).
+
+    The client stops the turn's stream (and its title request) first. The
+    retract waits for the conversation's open work to end (the stopped turn
+    persisting its answer), then removes the turn's question and everything after it from
+    the checkpointer thread and from the messages table; a query sent
+    meanwhile waits for it. A conversation left empty takes the default name
+    back; the pasted images of the removed question are deleted.
+
+    Returns ``{"removed": bool, "title_reset": bool}`` (``removed`` False:
+    neither store held the turn, nothing removed; ``title_reset``: no message
+    is left, the name is the default one). Errors: 404 unknown conversation,
+    or one being deleted; 409 ``STATE_CONFLICT`` (``detail.reason:
+    "not_last_turn"``) when another question follows the turn, nothing
+    written; 422 when ``client_turn_id`` is not a UUID in its canonical
+    8-4-4-4-12 form (either case: one UUID is one name); 500
+    ``DATABASE_ERROR`` when the thread write runs past its bound (the table
+    is untouched).
+    """
+    return await service.retract_turn(conversation_id, client_turn_id.lower())
 
 
 @router.get("/{conversation_id}/context", response_model=ContextUsageResponse)

@@ -89,11 +89,11 @@ says the conversation cannot be read.
 The delete removes the row, its messages, its checkpointer thread and its pasted images (see
 [Delete](#delete)). It waits for the turn in flight: the renderer's abort reaches the backend as a
 disconnect, possibly after the DELETE, and the turn persists its partial answer in its `finally`,
-after the generation lock is released. Each turn, title and manual compaction is registered as
-work on its conversation from its first statement to its last write
+after the generation lock is released. Each turn, title, manual compaction and take-back is
+registered as work on its conversation from its first statement to its last write
 (`backend/src/domains/conversations/turns.py`); the delete marks the conversation as closing, waits
 for that work to end, and only then deletes. While it closes, a new turn is refused (`error` then
-`done`, nothing written), a title is skipped, `/compact` is a 404, and `GET
+`done`, nothing written), a title is skipped, `/compact` and a take-back are a 404, and `GET
 /erudi/conversations/{id}` is a 404 as for a deleted conversation (a page navigated back to during the
 wait does not reload it). Nothing can therefore write a row or a thread after the delete.
 
@@ -627,10 +627,12 @@ and the rows keep the order of the exchanges (a Stop followed at once by a new q
 question, stopped answer, question, answer). The wait never refuses: past 15 s
 (`OPEN_WORK_WAIT_S`) the turn goes on, so a turn whose end never comes costs the next one 15 s,
 never the conversation. The registry knows each piece of work's kind (`turn`, `title`,
-`compact`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier turn(s) still
-open after 15 s; ...`), since its answer may land after the new question; a title or a manual
-compaction still running is one `INFO` line, since neither writes a message row and the
-generation lock orders the model calls.
+`compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
+turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
+or a manual compaction still running is one `INFO` line, since neither writes a message row and
+the generation lock orders the model calls. A [take-back](#take-back-a-turn) under way
+(`exclusive`) is waited for first, by a turn, a title and a `/compact` alike, up to its own bound
+of 30 s (`SECTION_WAIT_S`, one `WARNING` past it).
 
 A reused `client_turn_id` is checked twice, before anything is written: by the endpoint (the 409
 above), and again by the stream once the earlier work has ended, for a turn of that name whose
@@ -681,7 +683,9 @@ its own, waited for shielded — and so do the question's write and the answer's
 without its answer. A write that fails after the client left is an `ERROR` in `backend.log`
 (`Could not save the answer of conversation N after the client left`). An answer row is never written without its
 question: a turn left before its question was persisted (while it waits for the earlier work, or
-reads its attachments) writes nothing, and neither does a turn whose question could not be saved.
+reads its attachments) writes nothing, and neither does a turn whose question could not be saved,
+or was [taken back](#take-back-a-turn) before the answer was written (the answer row is written only
+while its question row exists, checked in the same transaction).
 
 ## When a turn fails
 
@@ -1320,6 +1324,80 @@ Writes an error row. Returns `{"message": ..., "error_message_id": <id>}`. The a
 it: a request the backend refused outright persisted nothing — no user row — so an error row
 written here would be an orphan answer; the failure shows in the turn store's tail instead, until
 the next read of the conversation.
+
+### Take back a turn
+
+```bash
+curl -X POST http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
+→ {"removed": true, "title_reset": false}
+```
+
+"Take back my message": removes the turn the client named `client_turn_id` on its
+[query](#asking-a-question) — its question and everything after it — from both stores. The client
+aborts the turn's stream, and its title request when one runs, first, then sends this; the
+endpoint never stops a turn itself. The id is the same UUID as on the query (any other form is a
+422; either case names the same turn). Only the conversation's **last** question can be taken
+back: a turn followed by another question, in either store, is a 409 (`STATE_CONFLICT`,
+`detail.reason: "not_last_turn"`) and nothing is written. An unknown conversation, or one being
+deleted, is a 404.
+
+The retract runs in an **exclusive section** of the conversation
+(`ConversationTurns.exclusive`, `backend/src/domains/conversations/turns.py`): it first waits for
+the work the conversation already runs — the stopped turn persisting its answer, a title — bounded
+at 15 s like a new turn's wait (an earlier turn still open past it is one `WARNING`, and the
+retract goes on). New work on the conversation is never refused for it: a query sent meanwhile (the
+taken-back message sent again at once), a title or a `/compact` waits for the section to end, so
+the new question is written after the removal. That wait is bounded at 30 s (`SECTION_WAIT_S`,
+one `WARNING` past it, then the work goes on), and so is the section's own thread write (10 s,
+`RETRACT_WRITE_TIMEOUT_S`: past it the take-back fails with a 500 `DATABASE_ERROR`, the table
+untouched), so a database that hangs never freezes the conversation. A delete waits for the
+section like for any work. The section takes no generation lock: another conversation answering
+never delays it.
+
+Then, by the turn's identity, never by position:
+
+- **The checkpointer thread** loses the `HumanMessage` whose id is the turn's name and every
+  message after it (the answer, tool calls and results, reasoning), on the committed checkpoint,
+  in one `aupdate_state` as the `model` node with a `RemoveMessage` per id
+  (`AgentRunner.aremove_turn`). A question that never reached the thread — the turn was stopped
+  while it waited for the generation lock or its model loaded — means no thread write at all: the
+  thread still ends on the previous answer, which stays. A summary never holds the last question
+  (the compaction cutoff never passes the current question, see
+  [Compact a conversation now](#compact-a-conversation-now)), so taking back the last turn leaves
+  the summary as it is. A compaction pause anchored on the taken-back question (the question
+  whose automatic compaction failed) is cleared in the same write: the next turn tries the
+  compaction again.
+- **The `messages` table** loses the user row carrying that `client_turn_id` and every row after
+  it: its answer, an interrupted marker, an error row. An automatic compaction that ran during the
+  turn left its marker in the removed answer's trace; it moves to the trace of the answer before
+  the question (where `/compact` saves its separator), since the thread keeps the summary.
+- **The title**: a conversation left with no message — whether rows were removed or the question
+  never reached the table — takes the default name back (`New Conversation`, translated by the
+  interface), and `title_reset` is true; the next first message titles it again. A title still
+  being generated for the emptied conversation is not saved when it ends.
+- **Pasted images** referenced by the removed question are deleted, under the rule of
+  [Delete](#delete): a picked file, or an image another message still shows, never.
+- **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale
+  (`forget_prefix`): the next claim resets it under the generation lock. llama.cpp reuses the
+  longest common prefix of its slot by itself and needs nothing.
+
+A stopped turn can outlive the section's wait: a model load is not cancellable, so the turn ends
+only once it finishes. Whatever it writes then finds its question gone: its answer row is written
+only while its question row exists, checked in the same transaction under a row lock the take-back
+also takes (`MessageRepository.create_answer`, `get_turn_tail`), and its thread closure has
+nothing to close, since the thread still ends on an answer.
+
+The thread is written before the table, and the turn's user row stays locked from the read to
+the table's commit. A failure between the two leaves the turn's rows, and the take-back answers an
+error; nothing retries it, and a new take-back request for the same turn removes the rows then
+(the thread no longer holds the question, so it is not written again). `removed` is false when
+neither store held the turn (the abort landed before the question was written, or the turn was
+already taken back): nothing is removed. The message sent again after a take-back is a new turn
+with a **new** `client_turn_id`: the old one names the taken-back turn, and a query reusing it is a
+409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
+interface offers the action only while the turn runs. An ephemeral conversation is taken back the
+same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
+thread_messages_removed=..., title_reset=...` line.
 
 ### Delete
 

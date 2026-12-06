@@ -696,6 +696,7 @@ def test_both_llama_engines_bind_the_brake_hooks(engine, hook):
     [
         "claim_prefix",
         "on_history_rewritten",
+        "forget_prefix",
         "note_stream_abandoned",
         "note_stream_completed",
     ],
