@@ -1,4 +1,4 @@
-import React, { forwardRef, useState, useRef, useEffect, useId, useImperativeHandle } from "react";
+import React, { useState, useRef, useEffect, useId } from "react";
 import PropTypes from "prop-types";
 import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -64,34 +64,31 @@ const readAsDataUrl = (blob) =>
     reader.readAsDataURL(blob);
   });
 
-const QuestionInputBody = forwardRef(function QuestionInputBody(
-  {
-    placeholder,
-    onSend,
-    onStop,
-    answering = false,
-    disabled = false,
-    className = "",
-    canAttachImages = true,
-    // The Arena composer serves several models: its notice says "none of them".
-    severalModels = false,
-    maxImages = DEFAULT_MAX_IMAGES,
-    maxAttachments = DEFAULT_MAX_ATTACHMENTS,
-    // Slash commands (#585): the registry entries this page offers, and what
-    // runs one. Without commands (the Arena) the composer has no drop-up and
-    // every message goes to the model.
-    commands = [],
-    onCommand,
-    // The registry's commands this page does not offer: typed exactly, they
-    // send nothing and `onUnavailableCommand` says why (never listed).
-    unavailableCommands = [],
-    onUnavailableCommand,
-    // Where this composer's unsent content is kept (shared/composerDrafts.js):
-    // the conversation id, "new" or "arena". Without one nothing is kept.
-    draftKey,
-  },
-  ref
-) {
+function QuestionInputBody({
+  placeholder,
+  onSend,
+  onStop,
+  answering = false,
+  disabled = false,
+  className = "",
+  canAttachImages = true,
+  // The Arena composer serves several models: its notice says "none of them".
+  severalModels = false,
+  maxImages = DEFAULT_MAX_IMAGES,
+  maxAttachments = DEFAULT_MAX_ATTACHMENTS,
+  // Slash commands (#585): the registry entries this page offers, and what
+  // runs one. Without commands (the Arena) the composer has no drop-up and
+  // every message goes to the model.
+  commands = [],
+  onCommand,
+  // The registry's commands this page does not offer: typed exactly, they
+  // send nothing and `onUnavailableCommand` says why (never listed).
+  unavailableCommands = [],
+  onUnavailableCommand,
+  // Where this composer's unsent content is kept (shared/composerDrafts.js):
+  // the conversation id, "new" or "arena". Without one nothing is kept.
+  draftKey,
+}) {
   const { t } = useTranslation();
   const effectivePlaceholder = placeholder ?? t("chat:composer.placeholder");
   // The composer is mounted per `draftKey` (see the default export), so the
@@ -350,7 +347,6 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
     setDismissedFor(null);
     textareaRef.current?.focus();
   };
-  useImperativeHandle(ref, () => ({ restore: restoreContent }));
 
   // What was queued for this conversation while no composer could take it
   // (the take-back's answer came after a navigation) is taken now, and
@@ -773,13 +769,13 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
       </div>
     </div>
   );
-});
+}
 
 // One composer per draft key: switching conversation remounts it, so its
 // state (text, images, documents, drop-up) is the new conversation's own.
-const QuestionInput = forwardRef(function QuestionInput(props, ref) {
-  return <QuestionInputBody key={props.draftKey ?? ""} ref={ref} {...props} />;
-});
+function QuestionInput(props) {
+  return <QuestionInputBody key={props.draftKey ?? ""} {...props} />;
+}
 
 export default QuestionInput;
 
