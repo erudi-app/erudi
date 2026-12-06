@@ -379,8 +379,11 @@ class ConversationQueueService:
         if self.message_repo.has_client_turn_id(conversation_id, item.id):
             # Already a turn of the conversation: deleted, never written twice.
             return _Planned(item, None, None)
+        # As a turn writes them: the image paths as the client sent them, the
+        # documents as ``attachment_files`` lists them (``str(Path(...))``,
+        # the platform's separators) -- a folder's own path too, below.
         image_paths = [p for p in item.image_paths or [] if p and p.strip()]
-        attached = [p for p in item.attachments or [] if p and p.strip()]
+        attached = [str(Path(p.strip())) for p in item.attachments or [] if p and p.strip()]
         files = attachment_files(attached)
         content = ConversationService._user_display_content(
             item.question, image_paths, image_paths, files

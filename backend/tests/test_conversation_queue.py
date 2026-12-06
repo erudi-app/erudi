@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -84,6 +85,17 @@ def _queue_rows(db, conversation_id) -> list:
         .order_by(ConversationQueueItem.position)
         .all()
     ]
+
+
+def _file_marker(path) -> str:
+    """A document's marker as a turn writes it: ``str(Path(...))`` (the
+    platform's separators), encoded."""
+    return f"[file_path:{ConversationService._encode_marker_path(str(Path(path)))}]"
+
+
+def _image_marker(path) -> str:
+    """An image's marker as a turn writes it: the path as sent, encoded."""
+    return f"[image_path:{ConversationService._encode_marker_path(str(path))}]"
 
 
 def _messages(db, conversation_id) -> list:
@@ -554,8 +566,9 @@ class TestHandOff:
 
 class TestSettle:
     def test_settling_puts_the_queued_messages_in_their_conversation(
-        self, client, mock_llm, test_db_session, no_model
+        self, client, mock_llm, test_db_session, tmp_path, no_model
     ):
+        image, document, only = tmp_path / "a.png", tmp_path / "doc.pdf", tmp_path / "only.pdf"
         conversation_id = _conversation(client, mock_llm)
         _queue(client, conversation_id, Q1, "first")
         _queue(
@@ -563,10 +576,10 @@ class TestSettle:
             conversation_id,
             Q2,
             "second",
-            image_paths=["/tmp/a.png"],
-            attachments=["/tmp/doc.pdf"],
+            image_paths=[str(image)],
+            attachments=[str(document)],
         )
-        _queue(client, conversation_id, Q3, "", attachments=["/tmp/only.pdf"])
+        _queue(client, conversation_id, Q3, "", attachments=[str(only)])
 
         response = client.post("/erudi/conversations/queue/settle")
 
@@ -574,8 +587,8 @@ class TestSettle:
         assert response.json() == {"dumped": {str(conversation_id): 3}, "failed": []}
         assert _messages(test_db_session, conversation_id) == [
             ("user", "first", Q1),
-            ("user", "second [image_path:/tmp/a.png] [file_path:/tmp/doc.pdf]", Q2),
-            ("user", "[file_path:/tmp/only.pdf]", Q3),
+            ("user", f"second {_image_marker(image)} {_file_marker(document)}", Q2),
+            ("user", _file_marker(only), Q3),
         ]
         assert _queue_rows(test_db_session, conversation_id) == []
         # Nothing ran: no title either.
@@ -583,7 +596,7 @@ class TestSettle:
         assert conversation["name"] == "New Conversation"
 
     async def test_the_thread_gets_the_plain_questions_with_their_ids(
-        self, test_db_session, mock_llm, no_model
+        self, test_db_session, mock_llm, tmp_path, no_model
     ):
         """The documents are not read: the thread holds the typed text. Every
         row has its question in the thread under the same id; a message
@@ -594,9 +607,13 @@ class TestSettle:
         test_db_session.commit()
         queue = ConversationQueueService(test_db_session, checkpointer)
         queue.add(conversation.id, Q1, "first")
-        queue.add(conversation.id, Q2, "second", attachments=["/tmp/doc.pdf"])
+        queue.add(conversation.id, Q2, "second", attachments=[str(tmp_path / "doc.pdf")])
         queue.add(
-            conversation.id, Q3, "", image_paths=["/tmp/a.png"], attachments=["/tmp/only.pdf"]
+            conversation.id,
+            Q3,
+            "",
+            image_paths=[str(tmp_path / "a.png")],
+            attachments=[str(tmp_path / "only.pdf")],
         )
 
         dumped = (await queue.settle()).dumped
@@ -632,7 +649,7 @@ class TestSettle:
         assert outcome.dumped == {conversation.id: 2}
         assert outcome.failed == []
         assert _messages(test_db_session, conversation.id) == [
-            ("user", f"[file_path:{empty}]", Q1),
+            ("user", _file_marker(empty), Q1),
             ("user", "after", Q2),
         ]
         thread = await _thread(checkpointer, conversation.id)
