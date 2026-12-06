@@ -864,3 +864,45 @@ describe("turnStore.regenerate", () => {
     expect(getSnapshot("7").settled).toBe(null);
   });
 });
+
+describe("turnStore.regenerate, stopped", () => {
+  const ARGS = { userMessageId: 11, question: "hi", baselineRowId: 12 };
+  const start = () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (_id, options) => {
+        ctrl.bindSignal(options.signal);
+        return ctrl.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    regenerate("7", ARGS);
+    return ctrl;
+  };
+
+  it("before its turn event keeps nothing: the old rows come back and a refetch is asked", async () => {
+    start();
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    const snapshot = getSnapshot("7");
+    expect(snapshot.live).toBe(null);
+    expect(snapshot.settled).toBe(null);
+    expect(snapshot.regenerateNotice).toBe(null);
+  });
+
+  it("after its turn event settles like any turn, the old rows still hidden", async () => {
+    const ctrl = start();
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    ctrl.push('{"t":"turn","user_message_id":13}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(13));
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    const { settled } = getSnapshot("7");
+    expect(settled.userMessageId).toBe(13);
+    expect(settled.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+  });
+});

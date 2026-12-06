@@ -571,11 +571,14 @@ function finalizeTurn(record, item, aborted) {
     notify();
     return;
   }
-  if (refusal) {
-    // A refused regenerate wrote nothing: no bubble to keep, the old rows
-    // come back, the page says why and reads them again.
+  // A regenerate that never saw its `turn` event (refused, stopped, or lost
+  // before the backend rewrote anything) wrote nothing: no bubble to keep, the
+  // old rows come back and the page reads them again. A refusal or a failure
+  // says why; a stop the user asked for says nothing, and the question stays
+  // in the thread (nothing returns to the composer).
+  if (item.regenerate && (refusal || final.userMessageId === null)) {
     record.settled = null;
-    record.regenerateNotice = refusal;
+    record.regenerateNotice = refusal ?? (final.sawError ? REGENERATE_FAILED : null);
     record.endedSeq += 1;
     record.unseen = null;
     publish(record.id);
