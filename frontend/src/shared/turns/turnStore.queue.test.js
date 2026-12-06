@@ -19,6 +19,7 @@ import {
   getSnapshot,
   getStatuses,
   holdForBackendRestart,
+  onTurnEnded,
   regenerate,
   resetTurnStore,
   resumeAfterBackendRestart,
@@ -32,6 +33,7 @@ import {
 import { requestSlot } from "./engineSlot";
 import { resetComposerDrafts, takeRestores } from "../composerDrafts";
 import { resetQueueSettle, settleQueuedMessages } from "./queueSettle";
+import { createConversationAttentionSource } from "../attention/conversationAttentionSource";
 
 const enc = new TextEncoder();
 
@@ -910,5 +912,161 @@ describe("a regenerate and the queue", () => {
     expect(takeRestores("7")).toEqual([]);
     expect(getSnapshot("7").regenerateNotice).toBe("unsure");
     expect(backend.deletes()).toHaveLength(0);
+  });
+});
+
+// The system notifications (shared/attention): which ends are announced, and
+// the answer withheld while its conversation's queue goes on.
+describe("the turn-ended signal (system notifications)", () => {
+  const goneEvent = {
+    t: "error",
+    text: "[ERROR] This queued message was already sent or put back in the conversation.",
+    refused: "queue_item_gone",
+  };
+  const listen = () => {
+    const ends = [];
+    onTurnEnded((event) => ends.push(event));
+    return ends;
+  };
+  const announced = () => {
+    const answers = [];
+    createConversationAttentionSource().onAnswerEnded((answer) => answers.push(answer));
+    return answers;
+  };
+
+  it("announces a failure for a turn refused before its stream (5xx)", async () => {
+    const backend = makeBackend({ onQuery: () => ({ ok: false, status: 503 }) });
+    configureTurnStore({ fetcher: backend.fetcher });
+    const ends = listen();
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0]).toMatchObject({ id: "7", outcome: "failed" });
+    expect(getStatuses().get("7").status).toBe("error-unseen");
+  });
+
+  it("announces a failure for a turn whose turn id the backend refused", async () => {
+    const backend = makeBackend({
+      onQuery: () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: { detail: { reason: "turn_id_reused" } } }),
+      }),
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    const ends = listen();
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0].outcome).toBe("failed");
+  });
+
+  it("announces a failure for a turn lost before its question was written", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    const ends = listen();
+    send("7", { question: "hi" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0].outcome).toBe("failed");
+  });
+
+  it("says nothing of an answer a backend restart the user asked for cut", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    const ends = listen();
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+    holdForBackendRestart();
+    backend.stream("7").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    resumeAfterBackendRestart();
+    expect(ends).toEqual([]);
+  });
+
+  it("says nothing of a message taken back", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    const ends = listen();
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+    await retract("7", getSnapshot("7").live.turnId);
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    expect(ends).toEqual([]);
+  });
+
+  it("says nothing of a queued message the backend no longer held", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "gone" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    const ends = listen();
+    backend.stream("7", 0).push({ t: "turn", user_message_id: 2 }, { t: "done" });
+    backend.stream("7", 0).end();
+    await waitForQuery(backend, "7", 2);
+    backend.stream("7", 1).push(goneEvent, { t: "done" });
+    backend.stream("7", 1).end();
+    await vi.waitFor(() => expect(getSnapshot("7").queueNotice).toMatchObject({ kind: "gone" }));
+    // The first answer's end, withheld behind the queue; nothing for "gone".
+    expect(ends.map((event) => event.queued)).toEqual([1]);
+  });
+
+  it("announces the withheld answer when the queue's last message was no longer held", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    const answers = announced();
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "gone" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    backend
+      .stream("7", 0)
+      .push({ t: "turn", user_message_id: 2 }, { t: "answer", text: "First" }, { t: "done" });
+    backend.stream("7", 0).end();
+    await waitForQuery(backend, "7", 2);
+    expect(answers).toEqual([]);
+    backend.stream("7", 1).push(goneEvent, { t: "done" });
+    backend.stream("7", 1).end();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    expect(answers[0]).toMatchObject({ key: "7", outcome: "answered", excerpt: "First" });
+    // The first answer is still unseen: the sidebar keeps its dot.
+    expect(getStatuses().get("7").status).toBe("done-unseen");
+  });
+
+  it("announces the withheld answer when a failure elsewhere hands its queue back", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    const answers = announced();
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("9", { question: "nine" });
+    send("7", { question: "seven" });
+    backend
+      .stream("7")
+      .push({ t: "turn", user_message_id: 2 }, { t: "answer", text: "First" }, { t: "done" });
+    backend.stream("7").end();
+    await waitForQuery(backend, "9");
+    expect(answers).toEqual([]);
+    // Nine fails because the model cannot run: every queue goes back.
+    backend
+      .stream("9")
+      .push(
+        { t: "turn", user_message_id: 3 },
+        { t: "error", text: "[ERROR] gpu", code: "cuda_arch_unsupported" },
+        { t: "done" }
+      );
+    backend.stream("9").end();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    // Seven's queue goes back while nine's turn ends: either may come first.
+    expect(answers.map((answer) => [answer.key, answer.outcome]).sort()).toEqual([
+      ["7", "answered"],
+      ["9", "failed"],
+    ]);
+    expect(takeRestores("7").map((r) => r.text)).toEqual(["seven"]);
   });
 });

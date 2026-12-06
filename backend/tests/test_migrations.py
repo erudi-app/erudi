@@ -826,6 +826,59 @@ def test_message_attachments_land_null_on_a_populated_database_and_go_back_down(
 
 
 @pytest.mark.integration
+def test_system_notifications_land_on_for_a_populated_database_and_go_back_down(fresh_cluster):
+    # 1.4.0: an install updated from a version without the switch announces
+    # answers that end out of sight, like a fresh one; the column is NOT NULL.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "f4b8d2a6c1e9")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO user_settings (web_search_enabled, auto_update_enabled, "
+                    "auto_download_updates) VALUES (true, false, true)"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT web_search_enabled, auto_update_enabled, "
+                    "system_notifications_enabled FROM user_settings"
+                )
+            ).one()
+            column = {c["name"]: c for c in inspect(conn).get_columns("user_settings")}[
+                "system_notifications_enabled"
+            ]
+    finally:
+        engine.dispose()
+    assert row == (True, False, True)
+    assert column["nullable"] is False
+    assert str(column["type"]) == "BOOLEAN"
+
+    command.downgrade(cfg, "f4b8d2a6c1e9")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("user_settings")}
+            assert conn.execute(text("SELECT web_search_enabled FROM user_settings")).scalar()
+    finally:
+        engine.dispose()
+    assert "system_notifications_enabled" not in columns
+
+
+@pytest.mark.integration
 def test_backup_database_writes_a_dump(fresh_cluster):
     # pg_dump (custom format) of the LIVE cluster produces a non-empty snapshot.
     engine = create_engine(fresh_cluster.sqlalchemy_url)

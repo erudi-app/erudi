@@ -72,5 +72,15 @@
       "title": "Exportar la conversación",
       "filter": "Markdown"
     }
+  },
+  "attention": {
+    "answerReady": "Tu respuesta está lista",
+    "answerFailed": "La respuesta ha fallado",
+    "summaryTitle": "{{count}} respuestas están listas",
+    "summaryBody": "Haz clic para abrir la más reciente.",
+    "summaryTitleWithFailures": "{{count}} respuestas han terminado",
+    "summaryBodyWithFailures": "Fallidas: {{failed}}. Haz clic para abrir la más reciente.",
+    "overlayDescription": "Respuestas sin ver: {{count}}",
+    "arenaTitle": "Arena"
   }
 }

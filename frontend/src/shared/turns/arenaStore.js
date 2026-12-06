@@ -62,6 +62,8 @@ let viewing = false;
 let defaultsRequests = {};
 
 const listeners = new Set();
+// Who hears that a comparison ended (the system notifications, shared/attention).
+const endListeners = new Set();
 let snapshot = null;
 let status = "idle";
 
@@ -465,6 +467,31 @@ function finishJob(running) {
     restoreToComposer(drainQueue());
   }
   publish();
+  // Announced only after a real end: not a stop nor a take-back, and not a
+  // regenerate that had no answer to replace. After the publication: a
+  // listener reads the status this end set.
+  if (!aborted && running.targets.length > 0) {
+    announceEnd({
+      outcome: allFailed ? "failed" : "answered",
+      queued: queue.length,
+      answers: running.finished.map((target) => {
+        const message = messageOf(target.panelId, target.answerKey);
+        return { content: message?.content ?? "", failed: failed(message) };
+      }),
+    });
+  }
+}
+
+function announceEnd(event) {
+  endListeners.forEach((listener) => {
+    try {
+      listener(event);
+    } catch (error) {
+      // A listener's defect must not keep the comparison from ending (the
+      // slot is released after this): recorded here, where it is caught.
+      log.error("An Arena-ended listener failed", error);
+    }
+  });
 }
 
 async function dispatch(item) {
@@ -479,13 +506,18 @@ async function dispatch(item) {
     return;
   }
   queue = queue.filter((queued) => queued !== item);
-  const running = { item, controller: new AbortController(), targets: [] };
+  // `finished`: the targets in the order their panel ended.
+  const running = { item, controller: new AbortController(), targets: [], finished: [] };
   job = running;
   running.targets = placeBubbles(item);
   publish();
   const paint = makeCoalescer(publish);
   try {
-    await Promise.all(running.targets.map((target) => runPanel(running, target, paint)));
+    await Promise.all(
+      running.targets.map((target) =>
+        runPanel(running, target, paint).finally(() => running.finished.push(target))
+      )
+    );
   } finally {
     paint.stop();
     finishJob(running);
@@ -653,6 +685,23 @@ if (typeof window !== "undefined") {
   }
 }
 
+/** Whether the Arena page is shown now. */
+export function arenaViewed() {
+  return viewing;
+}
+
+/**
+ * Hears every comparison or regenerated answer that ended on its own, never
+ * one the user stopped or took back: `{outcome: "answered"|"failed", queued,
+ * answers: [{content, failed}]}`, the answers in the order their panels
+ * finished, `queued` what still waits in the Arena's queue. Called after the
+ * status changed. Returns the unsubscribe function.
+ */
+export function onArenaEnded(listener) {
+  endListeners.add(listener);
+  return () => endListeners.delete(listener);
+}
+
 export function subscribeArena(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -686,6 +735,7 @@ export function resetArenaStore() {
   unseen = null;
   viewing = false;
   defaultsRequests = {};
+  endListeners.clear();
   publish();
 }
 

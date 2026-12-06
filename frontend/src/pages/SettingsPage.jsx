@@ -1,5 +1,5 @@
 import React, { useCallback } from "react";
-import { Brain, Cpu, Globe, Languages, ScrollText, ShieldCheck, Timer } from "lucide-react";
+import { Bell, Brain, Cpu, Globe, Languages, ScrollText, ShieldCheck, Timer } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Sidebar from "../components/Sidebar";
 import SettingsCard from "../components/SettingsCard";
@@ -10,6 +10,7 @@ import EngineSwitchConfirmation from "../components/modals/EngineSwitchConfirmat
 import { useUserSettings, useAppStartupInfo } from "../shared/hooks/api";
 import { useEngineSwitch } from "../shared/hooks/useEngineSwitch";
 import { setAppLanguage } from "../i18n";
+import { notifySystemNotifications } from "../utils/systemNotifications";
 import { LANGUAGE_NAMES, SUPPORTED_LANGUAGES } from "../i18n/languages";
 import { REASONING_EFFORT_LEVELS, DEFAULT_REASONING_EFFORT } from "../utils/reasoningEffort";
 import {
@@ -53,6 +54,8 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
  * Sections: the global Web Search default (#310), the defaults new
  * conversations copy (reasoning effort, compaction threshold #607), how long
  * an unused model stays loaded (#619, applied by the backend at once), the
+ * System notifications switch (handed to the Electron main process, which
+ * shows them; on by default, the badges ignore it), the
  * three update switches (#563), the manual update controls (#571), the inference
  * engine and the application language (#385). Enabling web search lets
  * tool-capable models search the web; the searched query is sent to external
@@ -94,6 +97,7 @@ export default function SettingsPage() {
   const compactionThreshold =
     settings?.default_compaction_threshold ?? DEFAULT_COMPACTION_THRESHOLD;
   const idleUnloadMinutes = settings?.idle_unload_minutes ?? DEFAULT_IDLE_UNLOAD_MINUTES;
+  const systemNotificationsEnabled = settings?.system_notifications_enabled ?? true;
   const inferenceBackend = settings?.inference_backend ?? "auto";
   const showInferenceEngineSetting =
     engineSwitch.pending ||
@@ -137,6 +141,16 @@ export default function SettingsPage() {
       await updateSettings({ idle_unload_minutes: next });
     } catch {
       // Already recorded by the hook.
+    }
+  };
+
+  const handleSystemNotificationsToggle = async (next) => {
+    try {
+      const saved = await updateSettings({ system_notifications_enabled: next });
+      // Main shows the notifications: it hears the saved value at once.
+      notifySystemNotifications(saved?.system_notifications_enabled ?? next);
+    } catch {
+      // Already recorded by the hook; main keeps the value it had.
     }
   };
 
@@ -252,6 +266,21 @@ export default function SettingsPage() {
                   </option>
                 ))}
               </select>
+            }
+          />
+
+          <SettingsCard
+            icon={<Bell className="w-5 h-5 text-[var(--fit-good)]" />}
+            title={t("settings:systemNotifications.title")}
+            description={t("settings:systemNotifications.description")}
+            note={t("settings:systemNotifications.note")}
+            control={
+              <ToggleSwitch
+                checked={systemNotificationsEnabled}
+                onChange={handleSystemNotificationsToggle}
+                label={t("settings:systemNotifications.toggleLabel")}
+                disabled={loading}
+              />
             }
           />
 

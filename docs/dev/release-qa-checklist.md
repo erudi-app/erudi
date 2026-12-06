@@ -62,6 +62,93 @@ Run on the downloaded draft, **not** a local build:
 - [ ] **Upgrade** (when relevant): install the previous version, use it briefly,
       then install this RC over it → data intact, schema migrated, no crash.
 
+### System notifications and OS badges (per OS, installed draft only)
+
+A run from source is not representative: macOS shows notifications only for
+the signed app (from source they show as "Electron", or fail), and Windows
+shows toasts only for an app whose Start menu shortcut carries its identifier
+(`com.erudi.app`, written by the installer), so a run from source on Windows
+shows no toast at all. Each line of `QA-SCENARIOS.md`,
+"Signals when an answer ends elsewhere", is checked on each OS; the steps below
+are what each OS adds.
+
+**macOS (signed DMG)**
+
+- [ ] Fresh install, first launch: start a long answer in conversation A,
+      switch to another app → at the first notification the system asks
+      whether Erudi may send notifications. Allow → a banner titled with A's
+      title, the beginning of the answer as its text; the Dock icon shows 1.
+- [ ] Click the banner → Erudi comes to the front on A; the Dock count drops
+      to 0 and the banner leaves the notification center.
+- [ ] Minimize the window (Cmd-M) during an answer → a notification; clicking
+      it restores the window on that conversation.
+- [ ] Stay in Erudi on another conversation (window focused) while A ends → a
+      notification shows, A's sidebar dot and the Dock count are 1.
+- [ ] Close the window (red button, the app stays in the Dock) while nothing
+      runs, then click an older notification → a window opens on its
+      conversation. (Closing the window ends a running answer with the page:
+      no notification follows; record it.)
+- [ ] Two answers end while away → two notifications in one Erudi thread;
+      three or more within ten seconds → one "3 answers are ready", whose click
+      opens the most recent.
+- [ ] An answer that fails while away → "The answer failed" with no error
+      text; the sidebar dot is red.
+- [ ] Stop an answer, then switch away → no notification.
+- [ ] Settings → System notifications off → no banner; the Dock count still
+      counts. Relaunch → still off. On again → banners return.
+- [ ] System Settings → Notifications → Erudi → Allow off → no banner and no
+      Dock count; the sidebar dots still show; `erudi-backend.log` has at most
+      one `A system notification could not be shown` WARNING.
+- [ ] Focus / Do Not Disturb on → no banner; the notification waits in the
+      notification center; the Dock count shows.
+- [ ] Interface language fr/es/zh → the failure text, the summary and the
+      generic text are in that language.
+- [ ] The notification center names Erudi, with Erudi's icon.
+- [ ] Lock the screen while the window is focused on conversation A and an
+      answer of A runs → record whether a notification shows when it ends.
+      macOS may go on reporting the window as focused while the screen is
+      locked; the quiet rule then treats A as seen and shows none.
+
+**Windows 10 and 11 (NSIS installer, CPU and CUDA)**
+
+- [ ] Fresh install (Start menu shortcut created): the macOS steps above with
+      toasts, except the permission prompt and the Dock (Windows shows toasts
+      by default). The toast's header reads **Erudi** with Erudi's icon, not
+      "Electron" (the identifier matches the shortcut's).
+- [ ] While answers are unseen, a dot sits on the taskbar button (Narrator
+      reads "Unseen answers: N"); opening them removes it.
+- [ ] Pin Erudi from the Start menu, launch it from the pin → the running
+      window groups under the pin (no second taskbar button).
+- [ ] **Update over the previous release** (installed and pinned from its
+      running window) → after the update, record whether the pin still groups
+      with the window, and that toasts show. A pin made from the running
+      window of an earlier version carries Electron's default identifier, not
+      `com.erudi.app`: the window may show as a second taskbar button beside
+      it. Unpinning and pinning again from the Start menu fixes it.
+- [ ] Focus assist / Do not disturb → the toast goes to the notification
+      center without a banner; clicking it there opens its conversation.
+- [ ] Click a toast in the notification center a few minutes after it showed →
+      it still opens its conversation.
+- [ ] Quit Erudi, click an old toast in the notification center → record what
+      happens (Erudi starting on its default page is acceptable).
+- [ ] Per-user install in a non-default folder → toasts still show.
+
+**Linux (AppImage, Ubuntu 24.04 GNOME and one KDE Plasma; advisory)**
+
+- [ ] The AppImage run as downloaded → notifications show (through the
+      desktop's notification server); record the name and icon they carry;
+      a click opens the conversation.
+- [ ] The AppImage integrated into the desktop (AppImageLauncher, or a
+      `.desktop` entry named `erudi.desktop`) on Ubuntu Dock or the KDE task
+      manager → record whether the launcher shows the unseen count and clears
+      it. An AppImage run as downloaded installs no `.desktop` entry, so no
+      launcher can show the count: only an integrated one can (the sidebar
+      dots show either way).
+- [ ] Window minimized on Wayland, click the notification → record whether
+      the window is raised or GNOME says "Erudi is ready".
+- [ ] A minimal notification daemon (dunst) → the notification shows; a click
+      may do nothing (acceptable).
+
 ## Platform coverage (assign one tester per artifact)
 
 | Artifact | Auto-update channel | Owner(s) |

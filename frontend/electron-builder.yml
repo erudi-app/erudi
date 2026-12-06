@@ -143,5 +143,10 @@ linux:
     - target: AppImage
       arch: x64
   icon: assets/icons/icon-512.png
+  # The launcher badge (app.setBadgeCount, the LauncherEntry D-Bus API) and the
+  # window's association both key on the .desktop file Electron names:
+  # package.json "desktopName" (erudi.desktop, the name Electron already
+  # derives from the package name). Name the installed entry the same.
+  syncDesktopName: true
   category: Utility
   synopsis: Run open-source LLMs locally

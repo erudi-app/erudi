@@ -27,6 +27,7 @@ import {
 import useTurnStatuses from "../shared/turns/useTurnStatuses";
 import useCloseOnEscape from "./modals/useCloseOnEscape";
 import { dropDraft } from "../shared/composerDrafts";
+import { rememberConversationTitles } from "../shared/conversationTitles";
 const log = createLogger("ChatCollapsibleSection");
 // Route of the new-chat screen (mirrors the Sidebar link).
 const CHAT_PATH = "/erudi/chat";
@@ -171,6 +172,12 @@ export default function ChatCollapsibleSection({
     setOutcome((prev) => (prev?.rows ? { ...prev, rows: change(prev.rows) } : prev));
 
   const shown = results ?? items;
+
+  // The names listed are what a system notification is titled with when an
+  // answer ends (shared/attention), read from memory instead of a request.
+  useEffect(() => {
+    rememberConversationTitles(items);
+  }, [items]);
 
   const renameConversation = async (id, name) => {
     try {

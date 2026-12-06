@@ -30,6 +30,7 @@ import {
   getSnapshot,
   getStatuses,
   isEngineBusy,
+  onTurnEnded,
   regenerate,
   clearRegenerateNotice,
   resetTurnStore,
@@ -38,6 +39,7 @@ import {
   stop,
   subscribe,
   takeQueued,
+  viewedConversation,
 } from "./turnStore";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
 
@@ -822,6 +824,177 @@ describe("the engine slot orders turns across conversations", () => {
     ctrl2.push('{"t":"done"}\n');
     ctrl2.end();
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+  });
+});
+
+describe("the turn-ended signal (system notifications)", () => {
+  const streamed = (ctrl) => ({
+    conversations: { 7: NOT_FIRST },
+    onQuery: (id, options) => {
+      ctrl.bindSignal(options.signal);
+      return ctrl.response;
+    },
+  });
+
+  it("tells who listens that an answer ended, with its text, after the status changed", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const ends = [];
+    const unsubscribe = onTurnEnded((event) =>
+      ends.push({ ...event, status: getStatuses().get("7").status })
+    );
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"Hello world"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0]).toEqual({
+      id: "7",
+      outcome: "answered",
+      content: "Hello world",
+      queued: 0,
+      titleDraft: null,
+      status: "done-unseen",
+    });
+    unsubscribe();
+  });
+
+  it("says a failed answer failed", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const ends = [];
+    onTurnEnded((event) => ends.push(event));
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"turn","user_message_id":41}\n');
+    ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} failed"}\n{"t":"done"}\n`);
+    ctrl.end();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0].outcome).toBe("failed");
+  });
+
+  it("says a turn refused before it ran, or lost before its question was written, failed", async () => {
+    const ctrl = controlledStream();
+    let queries = 0;
+    configureTurnStore({
+      fetcher: makeFetcher({
+        conversations: { 7: NOT_FIRST },
+        onQuery: (id, options) => {
+          queries += 1;
+          if (queries === 1) {
+            return { ok: false, status: 500 };
+          }
+          ctrl.bindSignal(options.signal);
+          return ctrl.response;
+        },
+      }),
+    });
+    const ends = [];
+    onTurnEnded((event) => ends.push(event));
+    // Refused outright: the message comes back to the composer, the red dot
+    // shows, and the notification says the answer failed.
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    // The connection drops before the backend named the question.
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.fail(new Error("socket hang up"));
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    expect(ends.map((event) => event.outcome)).toEqual(["failed", "failed"]);
+    expect(getStatuses().get("7").status).toBe("error-unseen");
+  });
+
+  it("says nothing of an answer the user stopped, or of a conversation dropped", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const listener = vi.fn();
+    onTurnEnded(listener);
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    // Stopped once its question is written and the answer has begun.
+    ctrl.push('{"t":"turn","user_message_id":41}\n{"t":"answer","text":"Partial"}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("streaming"));
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+
+    const ctrl2 = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl2)) });
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    dropConversation("7");
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("says nothing of a turn stopped before the backend's first event", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const listener = vi.fn();
+    onTurnEnded(listener);
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    stop("7");
+    // The question goes out anyway and the turn ends at its first event.
+    ctrl.push('{"t":"turn","user_message_id":41}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("announces a regenerated answer, never a refused regenerate", async () => {
+    const refused = controlledStream();
+    const answered = controlledStream();
+    let queries = 0;
+    configureTurnStore({
+      fetcher: makeFetcher({
+        conversations: { 7: NOT_FIRST },
+        onQuery: () => (++queries === 1 ? refused.response : answered.response),
+      }),
+    });
+    const ends = [];
+    onTurnEnded((event) => ends.push(event));
+    const ARGS = { userMessageId: 11, question: "hi", baselineRowId: 12 };
+
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    refused.push('{"t":"error","refused":"not_last_turn","text":"no"}\n{"t":"done"}\n');
+    refused.end();
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(ends).toEqual([]);
+
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    answered.push('{"t":"turn","user_message_id":13}\n{"t":"answer","text":"new"}\n');
+    answered.push('{"t":"done","user_message_id":13,"assistant_message_id":14}\n');
+    answered.end();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0]).toMatchObject({ id: "7", outcome: "answered", content: "new" });
+  });
+
+  it("names the conversation viewed, for the notification's quiet rule", () => {
+    expect(viewedConversation()).toBe(null);
+    setViewing(7);
+    expect(viewedConversation()).toBe("7");
+    setViewing(null);
+    expect(viewedConversation()).toBe(null);
+  });
+
+  it("keeps ending the turn when a listener throws", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    onTurnEnded(() => {
+      throw new Error("listener bug");
+    });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("done-unseen"));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(logMock.error).toHaveBeenCalledTimes(1);
   });
 });
 

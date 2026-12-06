@@ -8,7 +8,8 @@ flag afterwards; changing the global setting never retro-affects existing
 conversations. It also carries the interface language, the three update
 switches (check, download, install), the inference backend the app runs models
 on, the other defaults new conversations start from (reasoning effort,
-compaction threshold), and how long an unused model stays loaded.
+compaction threshold), how long an unused model stays loaded, and whether an
+answer that ends out of sight is announced by a system notification.
 
 Example:
     from src.entities.UserSettings import UserSettings
@@ -95,11 +96,18 @@ class UserSettings(Base):
             holds. Applied to the running engine at boot and on every change,
             without a relaunch. The knowledge-base embedder ignores it: its
             dedicated child is released after a fixed 5 minutes unused (#594).
+        system_notifications_enabled: Boolean - "System notifications":
+            whether the app shows a system notification when an answer ends
+            in a conversation the user is not looking at. True by default,
+            the value every row that predates the column holds. The renderer
+            hands it to the Electron main process, which shows them; the
+            badges (sidebar, Dock, taskbar) ignore it.
 
     Constraints:
         - web_search_enabled must be a Boolean (enforced by validator).
-        - auto_update_enabled, auto_download_updates and auto_install_updates
-          must be Booleans (enforced by validator).
+        - auto_update_enabled, auto_download_updates, auto_install_updates
+          and system_notifications_enabled must be Booleans (enforced by
+          validator).
         - language must be one of SUPPORTED_LANGUAGES (enforced by validator).
         - inference_backend must be one of INFERENCE_BACKENDS (validator).
         - default_reasoning_effort must be one of REASONING_EFFORT_LEVELS.
@@ -121,6 +129,7 @@ class UserSettings(Base):
         SmallInteger, default=DEFAULT_COMPACTION_THRESHOLD, nullable=False
     )
     idle_unload_minutes = Column(SmallInteger, default=DEFAULT_IDLE_UNLOAD_MINUTES, nullable=False)
+    system_notifications_enabled = Column(Boolean, default=True, nullable=False)
 
     @validates("language")
     def validate_language(self, key, value):
@@ -184,6 +193,7 @@ class UserSettings(Base):
         "auto_update_enabled",
         "auto_download_updates",
         "auto_install_updates",
+        "system_notifications_enabled",
     )
     def validate_boolean_flags(self, key, value):
         """Ensure boolean flags are actually Boolean type.

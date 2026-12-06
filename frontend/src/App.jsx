@@ -16,10 +16,12 @@ import UpdateNoticeDialog from "./components/modals/UpdateNoticeDialog";
 import EngineFailureModal from "./components/modals/EngineFailureModal";
 import InteractionLogger from "./components/InteractionLogger";
 import EphemeralConversationGuard from "./components/EphemeralConversationGuard";
+import AttentionBridge from "./components/AttentionBridge";
 import { apiClient } from "./services/api/client";
 import { setBackendPort } from "./config/api";
 import { syncLanguageWithBackend } from "./i18n/sync";
 import { syncUpdatePreferencesWithMain } from "./utils/autoUpdate";
+import { syncSystemNotificationsWithMain } from "./utils/systemNotifications";
 import { loadUpdateNotice, markVersionSeen } from "./utils/updateNotice";
 import {
   describeBackendError,
@@ -159,13 +161,14 @@ export default function App() {
   // Once the backend answers, reconcile the boot language (local mirror or
   // OS locale) with the persisted user setting (#385), hand the persisted
   // update switches to the main process, which holds every update check until
-  // it hears them (#563), and decide whether this launch is the first of a
+  // it hears them (#563), hand it the System notifications switch, and decide whether this launch is the first of a
   // new version (#572).
   useEffect(() => {
     if (!isBackendReady) return undefined;
     let cancelled = false;
     syncLanguageWithBackend(apiClient);
     syncUpdatePreferencesWithMain(apiClient);
+    syncSystemNotificationsWithMain(apiClient);
     loadUpdateNotice(apiClient).then((notice) => {
       if (!cancelled) setUpdateNotice(notice);
     });
@@ -220,6 +223,9 @@ export default function App() {
           <InteractionLogger />
           {/* Deletes an ephemeral conversation when the route leaves it (#428). */}
           <EphemeralConversationGuard />
+          {/* System notifications and OS badges of answers that end out of
+              sight; opens the page a notification click asks for. */}
+          <AttentionBridge />
           <Routes>
             <Route path="/" element={<Navigate to="/erudi/models" replace />} />
             <Route path="/erudi" element={<Navigate to="/erudi/models" replace />} />

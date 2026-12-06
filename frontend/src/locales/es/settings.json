@@ -27,6 +27,12 @@
     "note": "80 % por defecto. Más bajo: resume antes y con más frecuencia, lo que mantiene la conversación más corta. Más alto: conserva más de ella palabra por palabra y resume con menos frecuencia.",
     "selectLabel": "Umbral de compactación predeterminado"
   },
+  "systemNotifications": {
+    "title": "Notificaciones del sistema",
+    "description": "Erudi te avisa cuando una respuesta termina en una conversación que no estás mirando, o mientras su ventana está en segundo plano, con el título de la conversación y el comienzo de la respuesta. Al hacer clic en la notificación se abre la conversación.",
+    "note": "Activadas por defecto. Desactivarlas detiene las notificaciones al instante; los indicadores de la barra lateral y del icono de la app siguen mostrando las respuestas que no has visto. También se aplican los ajustes de notificaciones de tu sistema.",
+    "toggleLabel": "Notificaciones del sistema"
+  },
   "idleUnload": {
     "title": "Liberar el modelo sin uso",
     "description": "Un modelo sin usar sale de la memoria tras este tiempo, lo que la libera para tus otras aplicaciones, y se recarga con tu siguiente mensaje. El tiempo cuenta desde la última respuesta del modelo y se aplica al momento, sin reiniciar Erudi.",

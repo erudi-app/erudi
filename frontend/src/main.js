@@ -1,5 +1,15 @@
 /* eslint-disable no-console */
-const { app, BrowserWindow, ipcMain, dialog, Menu, session, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  Menu,
+  nativeImage,
+  Notification,
+  session,
+  shell,
+} = require("electron");
 const { createMainTranslator } = require("./i18n/mainTranslator");
 
 // Interface language for the native menu and dialogs (#385). The renderer
@@ -32,7 +42,9 @@ const {
 const { describeProcessGone, formatMainRecord, stripAnsi } = require("./utils/mainLog");
 const { createBackendStartTracker, requestStop } = require("./utils/backendStartTracker");
 const { configureUpdater, createUpdaterWiring } = require("./utils/updaterWiring");
-const { createElectronConversationSave } = require("./utils/conversationSave");
+const { createElectronConversationSave, isAppWindowEvent } = require("./utils/conversationSave");
+const { createAttentionNotifier } = require("./utils/attentionNotifier");
+const { createOverlayDot } = require("./utils/overlayDot");
 const {
   resolveDataLocations,
   listClearTargets,
@@ -293,6 +305,16 @@ const hasSingleInstanceLock = !app.isPackaged || app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) {
   log("Another Erudi instance is running; handing over to it and quitting");
   app.quit();
+}
+
+// Windows shows a toast only for an app whose AppUserModelID matches a Start
+// menu shortcut. The NSIS installer writes electron-builder's appId on the
+// shortcuts it creates; Electron's default ID would not match, and the toasts
+// would not show. The running window also groups with a taskbar pin made from
+// those shortcuts. Packaged only: a run from source has no such shortcut.
+const WINDOWS_APP_USER_MODEL_ID = "com.erudi.app";
+if (process.platform === "win32" && app.isPackaged) {
+  app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
 }
 
 // The app log belongs to the running app version (#576): at the first launch
@@ -694,6 +716,45 @@ const createApplicationMenu = () => {
   Menu.setApplicationMenu(menu);
 };
 
+// ── Answers that end out of sight ─────────────────────────────────────────────
+// The system notification, its click, and the OS badge (Dock count, Windows
+// taskbar dot, Linux launcher count). The renderer says what ended and what
+// waits to be seen (window.attentionAPI, preload.js); utils/attentionNotifier.js
+// applies the quiet rule against this window and owns the OS surfaces.
+let overlayDot = null;
+const attention = createAttentionNotifier({
+  Notification,
+  app,
+  getWindow: () => mainWindow,
+  openWindow: () => {
+    if (app.isReady()) createWindow();
+  },
+  platform: process.platform,
+  t,
+  appName: APP_DISPLAY_NAME,
+  overlayIcon: () => {
+    if (!overlayDot) overlayDot = createOverlayDot(nativeImage);
+    return overlayDot;
+  },
+  logWarn,
+});
+
+ipcMain.on("attention:answer-ended", (event, payload) => {
+  if (isAppWindowEvent(event, mainWindow)) attention.answerEnded(payload);
+});
+
+ipcMain.on("attention:set-unseen", (event, targets) => {
+  if (isAppWindowEvent(event, mainWindow)) attention.setUnseen(targets);
+});
+
+ipcMain.on("attention:set-enabled", (event, enabled) => {
+  if (isAppWindowEvent(event, mainWindow)) attention.setEnabled(enabled);
+});
+
+ipcMain.handle("attention:take-pending-open", (event) =>
+  isAppWindowEvent(event, mainWindow) ? attention.takePendingOpen() : null
+);
+
 const createWindow = async () => {
   if (isCreatingWindow || mainWindow) {
     log("Window creation already in progress or window exists, skipping...");
@@ -745,7 +806,11 @@ const createWindow = async () => {
       log("Main window closed");
       mainWindow = null;
       isCreatingWindow = false;
+      attention.windowClosed();
     });
+
+    // What the page shows is seen once the window has the focus again.
+    mainWindow.on("focus", () => attention.windowFocused());
 
     // A hung renderer is the app not working, from the user's chair; both
     // transitions are recorded so the log says how long it lasted.

@@ -72,5 +72,15 @@
       "title": "Exporter la conversation",
       "filter": "Markdown"
     }
+  },
+  "attention": {
+    "answerReady": "Votre réponse est prête",
+    "answerFailed": "La réponse a échoué",
+    "summaryTitle": "{{count}} réponses sont prêtes",
+    "summaryBody": "Cliquez pour ouvrir la plus récente.",
+    "summaryTitleWithFailures": "{{count}} réponses sont terminées",
+    "summaryBodyWithFailures": "Échecs : {{failed}}. Cliquez pour ouvrir la plus récente.",
+    "overlayDescription": "Réponses non lues : {{count}}",
+    "arenaTitle": "Arène"
   }
 }

@@ -412,6 +412,7 @@ class TestUserSettingsCompactionThreshold:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 60,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
 

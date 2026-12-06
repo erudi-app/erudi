@@ -18,9 +18,12 @@ vi.mock("../../services/api/client", () => ({
 }));
 
 import {
+  arenaViewed,
   getArenaSnapshot,
   getArenaStatus,
   initArena,
+  onArenaEnded,
+  removePanel,
   regeneratePanel,
   resetArenaStore,
   sendArena,
@@ -544,6 +547,90 @@ describe("arenaStore", () => {
     await settle();
     expect(arenaCalls()).toHaveLength(2);
     expect(isEngineBusy()).toBe(false);
+  });
+
+  it("tells who listens that a comparison ended, its panels in the order they finished", async () => {
+    const ends = [];
+    onArenaEnded((event) => ends.push({ ...event, status: getArenaStatus() }));
+    sendArena({ question: "q" });
+    await settle();
+    streamFor(2)[0].push({ t: "answer", text: "second panel" });
+    streamFor(2)[0].end();
+    await settle();
+    streamFor(1)[0].push({ t: "error", text: "[ERROR_MESSAGE_SYSTEM] boom" });
+    streamFor(1)[0].end();
+    await settle();
+    expect(ends).toEqual([
+      {
+        outcome: "answered",
+        queued: 0,
+        answers: [
+          { content: "second panel", failed: false },
+          { content: "[ERROR_MESSAGE_SYSTEM] boom", failed: true },
+        ],
+        status: "done-unseen",
+      },
+    ]);
+  });
+
+  it("says a comparison failed when every panel failed, its queue handed back", async () => {
+    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
+    const ends = [];
+    onArenaEnded((event) => ends.push(event));
+    sendArena({ question: "q" });
+    sendArena({ question: "queued" });
+    await settle();
+    expect(ends[0]).toMatchObject({ outcome: "failed", queued: 0 });
+  });
+
+  it("says nothing of a comparison stopped or taken back", async () => {
+    const listener = vi.fn();
+    onArenaEnded(listener);
+    sendArena({ question: "q" });
+    await settle();
+    stopArena();
+    await settle();
+    sendArena({ question: "again" });
+    await settle();
+    takeBackArena();
+    await settle();
+    expect(isEngineBusy()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("says nothing of a regenerate whose panel was removed before it ran", async () => {
+    sendArena({ question: "q" });
+    await settle();
+    streams.forEach((s) => s.end());
+    await settle();
+    const listener = vi.fn();
+    onArenaEnded(listener);
+    const [first] = getArenaSnapshot().panels;
+    regeneratePanel(first.id);
+    removePanel(first.id);
+    await settle();
+    expect(isEngineBusy()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("names the Arena viewed, for the notification's quiet rule", () => {
+    setArenaViewing(true);
+    expect(arenaViewed()).toBe(true);
+    setArenaViewing(false);
+    expect(arenaViewed()).toBe(false);
+  });
+
+  it("keeps ending the comparison when a listener throws", async () => {
+    onArenaEnded(() => {
+      throw new Error("listener bug");
+    });
+    sendArena({ question: "q" });
+    await settle();
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(getArenaSnapshot().running).toBe(false);
+    expect(isEngineBusy()).toBe(false);
+    expect(logMock.error).toHaveBeenCalledWith("An Arena-ended listener failed", expect.any(Error));
   });
 
   it("does not mark a comparison that ended while the Arena is shown", async () => {

@@ -4,7 +4,8 @@ GET/PUT ``/erudi/user_settings/``: the app-wide settings the frontend's
 Settings page binds to: the global web-search default (#310), the
 interface language (#385), the three update switches (check, download,
 install, #563), the inference backend, the defaults new conversations copy
-(reasoning effort, compaction threshold) and the idle unload delay (#619).
+(reasoning effort, compaction threshold), the idle unload delay (#619) and
+the system notifications switch.
 Follows the startup domain's layering (endpoints -> repository) — the resource is a
 one-row singleton with no business logic beyond get-or-create. The inference
 backend rides here too: it is read once per boot by the lifespan, so changing
@@ -45,7 +46,8 @@ async def get_user_settings(
         -> {"web_search_enabled": false, "language": "en", "auto_update_enabled": true,
             "auto_download_updates": false, "auto_install_updates": false,
             "inference_backend": "auto", "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80, "idle_unload_minutes": 5}
+            "default_compaction_threshold": 80, "idle_unload_minutes": 5,
+            "system_notifications_enabled": true}
     """
     try:
         settings = settings_repo.get_or_create()
@@ -69,7 +71,8 @@ async def update_user_settings(
         -> {"web_search_enabled": false, "language": "fr", "auto_update_enabled": true,
             "auto_download_updates": false, "auto_install_updates": false,
             "inference_backend": "auto", "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80, "idle_unload_minutes": 5}
+            "default_compaction_threshold": 80, "idle_unload_minutes": 5,
+            "system_notifications_enabled": true}
     """
     try:
         settings = settings_repo.get_or_create()
@@ -93,6 +96,10 @@ async def update_user_settings(
             )
         if payload.idle_unload_minutes is not None:
             settings_repo.set_idle_unload_minutes(settings, payload.idle_unload_minutes)
+        if payload.system_notifications_enabled is not None:
+            settings_repo.set_system_notifications_enabled(
+                settings, payload.system_notifications_enabled
+            )
         db.commit()
         logger.info(
             "User settings updated: "
@@ -103,7 +110,8 @@ async def update_user_settings(
             f"inference_backend={settings.inference_backend} "
             f"default_reasoning_effort={settings.default_reasoning_effort} "
             f"default_compaction_threshold={settings.default_compaction_threshold} "
-            f"idle_unload_minutes={settings.idle_unload_minutes}"
+            f"idle_unload_minutes={settings.idle_unload_minutes} "
+            f"system_notifications_enabled={settings.system_notifications_enabled}"
         )
         if payload.idle_unload_minutes is not None:
             # The running engine takes the delay at once (its next idle tick

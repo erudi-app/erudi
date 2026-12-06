@@ -72,5 +72,15 @@
       "title": "导出对话",
       "filter": "Markdown"
     }
+  },
+  "attention": {
+    "answerReady": "你的回答已就绪",
+    "answerFailed": "回答失败",
+    "summaryTitle": "{{count}} 个回答已就绪",
+    "summaryBody": "点击打开最新的一个。",
+    "summaryTitleWithFailures": "{{count}} 个回答已结束",
+    "summaryBodyWithFailures": "失败：{{failed}}。点击打开最新的一个。",
+    "overlayDescription": "未查看的回答：{{count}}",
+    "arenaTitle": "竞技场"
   }
 }
