@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
 import { Trans, useTranslation } from "react-i18next";
+import useCloseOnEscape from "./useCloseOnEscape";
 
 /**
  * Props:
@@ -12,6 +13,7 @@ import { Trans, useTranslation } from "react-i18next";
  */
 export default function ConfirmationModal({ text, isOpen, onConfirm, onCancel }) {
   const { t } = useTranslation();
+  useCloseOnEscape(isOpen, onCancel);
   return (
     <AnimatePresence>
       {isOpen && (
@@ -20,6 +22,8 @@ export default function ConfirmationModal({ text, isOpen, onConfirm, onCancel })
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-4"
         >
           <motion.div

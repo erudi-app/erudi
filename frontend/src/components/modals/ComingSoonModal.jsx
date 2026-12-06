@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Construction } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
+import useCloseOnEscape from "./useCloseOnEscape";
 
 ComingSoonModal.propTypes = {
   isOpen: PropTypes.bool.isRequired,
@@ -21,6 +22,7 @@ export default function ComingSoonModal({
   featureDescription,
 }) {
   const { t } = useTranslation();
+  useCloseOnEscape(showComingSoonModal, onClose);
   return (
     <AnimatePresence>
       {showComingSoonModal && (
@@ -29,6 +31,8 @@ export default function ComingSoonModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-4"
         >
           <motion.div

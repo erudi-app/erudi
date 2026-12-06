@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Trans, useTranslation } from "react-i18next";
+import useCloseOnEscape from "./useCloseOnEscape";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Trash2 } from "lucide-react";
 import { displayModelSize } from "../../utils/modelSize";
@@ -34,6 +35,7 @@ DeleteModelModal.propTypes = {
 
 export default function DeleteModelModal({ isOpen, model, onConfirm, onCancel, dependents }) {
   const { t } = useTranslation();
+  useCloseOnEscape(isOpen, onCancel);
   const assistants = dependents?.assistants || [];
   const hasDependents = assistants.length > 0;
   const conversationCount = dependents?.total_conversation_count ?? 0;
@@ -46,6 +48,8 @@ export default function DeleteModelModal({ isOpen, model, onConfirm, onCancel, d
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-4"
         >
           <motion.div

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
+import useCloseOnEscape from "./useCloseOnEscape";
 
 CustomizePromptModal.propTypes = {
   isOpen: PropTypes.bool.isRequired,
@@ -16,6 +17,7 @@ CustomizePromptModal.defaultProps = {
 
 export default function CustomizePromptModal({ isOpen, onClose, customPrompt, onSave, title }) {
   const { t } = useTranslation();
+  useCloseOnEscape(isOpen, onClose);
   const heading = title ?? t("chat:prompt.title");
   const [localPrompt, setLocalPrompt] = useState(customPrompt);
 
@@ -45,6 +47,8 @@ export default function CustomizePromptModal({ isOpen, onClose, customPrompt, on
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-4"
         >
           <motion.div
