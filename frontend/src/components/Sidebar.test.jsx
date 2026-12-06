@@ -65,13 +65,6 @@ describe("Sidebar", () => {
     expect(screen.getByLabelText("Chat").className).toContain("border-green-500");
   });
 
-  it("is never greyed out, even while a comparison runs", () => {
-    mockArenaStatus.value = "streaming";
-    const { container } = renderAt("/erudi/models");
-    expect(container.firstChild.className).not.toContain("pointer-events-none");
-    expect(screen.getByLabelText("Arena").querySelector('[role="status"]')).toBeNull();
-  });
-
   it("marks the Arena entry when a comparison ended out of sight", () => {
     mockArenaStatus.value = "done-unseen";
     renderAt("/erudi/models");

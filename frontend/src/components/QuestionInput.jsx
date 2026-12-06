@@ -65,6 +65,9 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
     answering = false,
     // The square's tooltip: the Arena's says "the answers".
     stopLabel,
+    // Arrow Up in the empty composer: brings back the last queued message
+    // (returns whether there was one; otherwise the key is the caret's).
+    onRecallQueued,
     disabled = false,
     className = "",
     canAttachImages = true,
@@ -436,6 +439,17 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
         return;
       }
     }
+    if (
+      e.key === "ArrowUp" &&
+      onRecallQueued &&
+      value === "" &&
+      images.length === 0 &&
+      attachments.length === 0 &&
+      onRecallQueued()
+    ) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -770,6 +784,7 @@ const questionInputPropTypes = {
   onStop: PropTypes.func,
   answering: PropTypes.bool,
   stopLabel: PropTypes.string,
+  onRecallQueued: PropTypes.func,
   disabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,

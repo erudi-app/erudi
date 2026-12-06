@@ -20,7 +20,8 @@ import {
   stopArena,
   takeBackArena,
   takeQueuedArena,
-  takeQueuedPrompt,
+  takeQueuedItem,
+  takeReturnedArena,
 } from "../shared/turns/arenaStore";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { FileText, Trash, Plus, Pencil, RotateCcw } from "lucide-react";
@@ -42,7 +43,7 @@ const log = createLogger("ArenaPage");
 // the panel animations and the custom-prompt window.
 export default function ArenaPage() {
   const { t } = useTranslation();
-  const { models, panels, running, runningPanelId, queue, waiting } = useArena();
+  const { models, panels, running, runningPanelId, queue, waiting, returned } = useArena();
 
   const [addButtonAnimating, setAddButtonAnimating] = useState(false);
   const [appearingIds, setAppearingIds] = useState(() => new Set());
@@ -105,23 +106,43 @@ export default function ArenaPage() {
     });
   };
 
-  // Stop keeps every panel's partial answer. Prompts still queued leave the
-  // queue and come back into the composer; nothing is sent by itself.
+  // A comparison failed in every panel stopped the queue: its prompts come
+  // back into the composer (now, or when the page is shown again).
+  useEffect(() => {
+    if (returned.length > 0) restorePrompts(takeReturnedArena());
+    // restorePrompts reads only the composer's ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [returned]);
+
+  // The square stops whatever the Arena runs or waits for: every panel keeps
+  // its partial answer, the prompts still queued come back into the composer
+  // and a regenerated answer waiting is cancelled; nothing is sent by itself.
+  const busy = running || waiting;
   const handleStop = () => {
     const taken = takeQueuedArena();
     stopArena();
     restorePrompts(taken);
   };
-  useStopOnEscape(running, handleStop);
+  useStopOnEscape(busy, handleStop);
 
   const handleTakeBack = () => {
     const taken = takeBackArena();
     if (taken) restorePrompts(taken);
   };
 
+  // A queued prompt clicked comes back into the composer; a regenerated
+  // answer clicked is cancelled.
   const handleEditQueued = (itemId) => {
-    const prompt = takeQueuedPrompt(itemId);
+    const prompt = takeQueuedItem(itemId);
     if (prompt) restorePrompts([prompt]);
+  };
+
+  // Arrow Up in the empty composer brings back the last queued prompt.
+  const recallLastQueued = () => {
+    const last = [...queue].reverse().find((item) => item.kind === "prompt");
+    if (!last) return false;
+    handleEditQueued(last.id);
+    return true;
   };
 
   const handleAsk = (question, images = [], imagePaths = [], attachmentPaths = []) =>
@@ -335,11 +356,13 @@ export default function ArenaPage() {
   );
 
   const queuedLabel = (item) =>
-    item.question.trim() ||
-    [
-      ...item.attachmentNames,
-      ...(item.images.length > 0 ? [t("chat:message.imagePlaceholder")] : []),
-    ].join(", ");
+    item.kind === "regenerate"
+      ? t("arena:queue.regenerate", { model: item.model })
+      : item.question.trim() ||
+        [
+          ...item.attachmentNames,
+          ...(item.images.length > 0 ? [t("chat:message.imagePlaceholder")] : []),
+        ].join(", ");
 
   return (
     <div className="flex h-screen">
@@ -368,7 +391,11 @@ export default function ArenaPage() {
                       <li key={item.id}>
                         <button
                           type="button"
-                          title={t("arena:queue.editHint")}
+                          title={
+                            item.kind === "regenerate"
+                              ? t("arena:queue.cancelHint")
+                              : t("arena:queue.editHint")
+                          }
                           onClick={() => handleEditQueued(item.id)}
                           className="w-full truncate text-left text-white/50 hover:text-white"
                         >
@@ -398,7 +425,8 @@ export default function ArenaPage() {
               draftKey={ARENA_DRAFT_KEY}
               onSend={handleAsk}
               onStop={handleStop}
-              answering={running}
+              answering={busy}
+              onRecallQueued={recallLastQueued}
               stopLabel={t("arena:composer.stop")}
               severalModels
               canAttachImages={panels.some((p) =>

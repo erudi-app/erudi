@@ -14,8 +14,10 @@
     "stop": "停止 — 保留这些回答"
   },
   "queue": {
-    "queuedHere": "已排队：这些回答结束后将提出。",
+    "queuedHere": "已排队：这些回答结束后发送。",
     "queuedBehind": "等待中：有一个对话正在回答，随后就轮到你。",
-    "editHint": "点击编辑"
+    "editHint": "点击编辑",
+    "regenerate": "重新生成 {{model}} 的回答",
+    "cancelHint": "点击取消"
   }
 }

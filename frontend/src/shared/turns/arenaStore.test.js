@@ -28,7 +28,8 @@ import {
   stopArena,
   takeBackArena,
   takeQueuedArena,
-  takeQueuedPrompt,
+  takeQueuedItem,
+  takeReturnedArena,
 } from "./arenaStore";
 import {
   configureTurnStore,
@@ -36,7 +37,7 @@ import {
   resetTurnStore,
   send as sendChat,
 } from "./turnStore";
-import { getSlotHolder } from "./engineSlot";
+import { isEngineBusy } from "./engineSlot";
 
 const enc = new TextEncoder();
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -95,6 +96,8 @@ const MODELS = [
 
 // Every Arena request gets its own controlled stream, by model id.
 let streams;
+// What GET /llms/local answers: the store re-reads it when a job starts.
+let localModels;
 const streamFor = (llmId) => streams.filter((s) => s.llmId === llmId);
 const arenaCalls = () =>
   tracedFetchMock.mock.calls.filter(([url]) => String(url).includes("/arena/"));
@@ -109,6 +112,7 @@ beforeEach(() => {
   resetTurnStore();
   resetArenaStore();
   streams = [];
+  localModels = MODELS;
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(async (url, options) => {
     const llmId = Number(String(url).match(/\/arena\/(\d+)\//)?.[1]);
@@ -120,7 +124,7 @@ beforeEach(() => {
     return stream.response;
   });
   getMock.mockReset();
-  getMock.mockResolvedValue({});
+  getMock.mockImplementation(async (path) => (path === "/llms/local" ? localModels : {}));
   initArena(MODELS);
 });
 afterEach(() => {
@@ -133,7 +137,7 @@ describe("arenaStore", () => {
     expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2"]);
     sendArena({ question: "hello" });
     await settle();
-    expect(getSlotHolder()).toEqual({ scope: "arena", key: "arena" });
+    expect(isEngineBusy()).toBe(true);
     expect(getArenaStatus()).toBe("streaming");
     expect(arenaCalls()).toHaveLength(2);
 
@@ -147,7 +151,7 @@ describe("arenaStore", () => {
     streamFor(2)[0].end();
     await settle();
     expect(getArenaSnapshot().running).toBe(false);
-    expect(getSlotHolder()).toBeNull();
+    expect(isEngineBusy()).toBe(false);
   });
 
   it("waits behind a chat turn sent before it, and a chat turn sent after it waits behind it", async () => {
@@ -171,7 +175,7 @@ describe("arenaStore", () => {
     await settle();
     expect(arenaCalls()).toHaveLength(0);
     expect(getArenaStatus()).toBe("queued");
-    expect(getSlotHolder()).toEqual({ scope: "chat", key: "c1" });
+    expect(isEngineBusy()).toBe(true);
 
     // Then a chat turn sent while the comparison waits: it goes after it.
     sendChat("c2", { question: "chat third" });
@@ -204,7 +208,7 @@ describe("arenaStore", () => {
     expect(getArenaSnapshot().running).toBe(false);
     expect(answers()).toEqual(["partial one", "partial two"]);
     expect(getArenaSnapshot().panels.every((p) => !p.messages.at(-1).error)).toBe(true);
-    expect(getSlotHolder()).toBeNull();
+    expect(isEngineBusy()).toBe(false);
     // A stop is the user's: nothing to signal.
     expect(getArenaStatus()).toBe("idle");
   });
@@ -284,7 +288,7 @@ describe("arenaStore", () => {
     ]);
     expect(getArenaSnapshot().queue).toEqual([]);
     expect(arenaCalls()).toHaveLength(2);
-    expect(getSlotHolder()).toBeNull();
+    expect(isEngineBusy()).toBe(false);
   });
 
   it("a queued prompt clicked leaves the queue and comes back", async () => {
@@ -293,7 +297,7 @@ describe("arenaStore", () => {
     sendArena({ question: "edit me" });
     await settle();
     const [queued] = getArenaSnapshot().queue;
-    expect(takeQueuedPrompt(queued.id)).toEqual({
+    expect(takeQueuedItem(queued.id)).toEqual({
       question: "edit me",
       images: [],
       imagePaths: [],
@@ -344,7 +348,7 @@ describe("arenaStore", () => {
     expect(getArenaSnapshot().running).toBe(false);
     expect(getArenaSnapshot().queue).toEqual([]);
     expect(arenaCalls()).toHaveLength(4);
-    expect(getSlotHolder()).toBeNull();
+    expect(isEngineBusy()).toBe(false);
   });
 
   it("regenerates one panel's answer to the last prompt, posting for that panel only", async () => {
@@ -365,7 +369,7 @@ describe("arenaStore", () => {
     expect(call.body.question).toBe("compare");
     expect(call.body.attachments).toEqual(["/d/x.txt"]);
     expect(call.body.images).toEqual(["data:img"]);
-    expect(getSlotHolder()).toEqual({ scope: "arena", key: "arena" });
+    expect(isEngineBusy()).toBe(true);
 
     call.push({ t: "answer", text: "again m2" });
     call.end();
@@ -378,7 +382,7 @@ describe("arenaStore", () => {
       "compare",
       "again m2",
     ]);
-    expect(getSlotHolder()).toBeNull();
+    expect(isEngineBusy()).toBe(false);
   });
 
   it("marks a comparison that ended out of sight until the Arena is opened", async () => {
@@ -393,7 +397,7 @@ describe("arenaStore", () => {
     expect(getArenaStatus()).toBe("idle");
   });
 
-  it("marks a comparison that failed out of sight as failed", async () => {
+  it("marks a comparison where one panel failed as ready: the other panel answered", async () => {
     tracedFetchMock.mockImplementation(async (url) =>
       String(url).includes("/arena/2/")
         ? { ok: false, status: 500 }
@@ -402,7 +406,140 @@ describe("arenaStore", () => {
     setArenaViewing(false);
     sendArena({ question: "q" });
     await settle();
+    expect(getArenaStatus()).toBe("done-unseen");
+  });
+
+  it("marks a comparison that failed in every panel as failed", async () => {
+    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
+    setArenaViewing(false);
+    sendArena({ question: "q" });
+    await settle();
     expect(getArenaStatus()).toBe("error-unseen");
+  });
+
+  it("keeps an unseen outcome until a newer comparison's outcome replaces it", async () => {
+    setArenaViewing(false);
+    sendArena({ question: "first" });
+    await settle();
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(getArenaStatus()).toBe("done-unseen");
+
+    // A comparison the user stopped has no outcome: the unseen one stays.
+    sendArena({ question: "stopped" });
+    await settle();
+    stopArena();
+    await settle();
+    expect(getArenaStatus()).toBe("done-unseen");
+
+    // A newer outcome replaces it.
+    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
+    sendArena({ question: "failing" });
+    await settle();
+    expect(getArenaStatus()).toBe("error-unseen");
+  });
+
+  it("stops its queue when a comparison fails in every panel, handing the prompts back", async () => {
+    sendArena({ question: "fails" });
+    await settle();
+    sendArena({ question: "q1" });
+    sendArena({ question: "q2", attachments: ["/d/a.txt"] });
+    await settle();
+    expect(getArenaSnapshot().queue).toHaveLength(2);
+
+    tracedFetchMock.mockClear();
+    streams.forEach((s) => s.push({ t: "error", text: "boom" }));
+    streams.forEach((s) => s.end());
+    await settle();
+
+    expect(tracedFetchMock).not.toHaveBeenCalled();
+    expect(getArenaSnapshot().queue).toEqual([]);
+    expect(getArenaSnapshot().returned).toHaveLength(2);
+    expect(takeReturnedArena()).toEqual([
+      { question: "q1", images: [], imagePaths: [], attachments: [] },
+      { question: "q2", images: [], imagePaths: [], attachments: ["/d/a.txt"] },
+    ]);
+    expect(getArenaSnapshot().returned).toEqual([]);
+    expect(isEngineBusy()).toBe(false);
+  });
+
+  it("keeps its queue going when only some panels failed", async () => {
+    sendArena({ question: "half fails" });
+    await settle();
+    sendArena({ question: "next" });
+    await settle();
+    streamFor(1)[0].push({ t: "error", text: "boom" });
+    streams.forEach((s) => s.end());
+    await settle();
+    expect(arenaCalls()).toHaveLength(4);
+    expect(getArenaSnapshot().returned).toEqual([]);
+    streams.slice(2).forEach((s) => s.end());
+    await settle();
+  });
+
+  it("moves a panel whose model is gone to an available one, and never posts the dead id", async () => {
+    // m1 is deleted while the Arena is not shown: the next run reads the
+    // list again before it starts.
+    localModels = [MODELS[1]];
+    sendArena({ question: "q" });
+    await settle();
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m2", "m2"]);
+    expect(arenaCalls().map(([url]) => String(url))).toEqual([
+      expect.stringContaining("/arena/2/"),
+      expect.stringContaining("/arena/2/"),
+    ]);
+    streams.forEach((s) => s.end());
+    await settle();
+  });
+
+  it("re-checks the panels' models when the Arena reads the list again", () => {
+    initArena([MODELS[1]]);
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m2", "m2"]);
+    initArena([]);
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["", ""]);
+  });
+
+  it("lists a regenerate waiting behind a chat turn, and cancels it on click or on stop", async () => {
+    sendArena({ question: "compare" });
+    await settle();
+    streams.forEach((s) => s.end());
+    await settle();
+
+    const chatStreams = [];
+    configureTurnStore({
+      fetcher: vi.fn(async (url, options) => {
+        if (!String(url).endsWith("/query")) {
+          return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
+        }
+        const stream = controlledStream();
+        stream.bindSignal(options?.signal);
+        chatStreams.push(stream);
+        return stream.response;
+      }),
+    });
+    sendChat("c1", { question: "chat holds the slot" });
+    await settle();
+
+    const second = getArenaSnapshot().panels[1];
+    regeneratePanel(second.id);
+    await settle();
+    expect(getArenaSnapshot().queue).toEqual([
+      expect.objectContaining({ kind: "regenerate", panelId: second.id, model: "m2" }),
+    ]);
+    // A click cancels it: nothing comes back into the composer.
+    expect(takeQueuedItem(getArenaSnapshot().queue[0].id)).toBeNull();
+    expect(getArenaSnapshot().queue).toEqual([]);
+
+    // Stop cancels one too.
+    regeneratePanel(second.id);
+    await settle();
+    expect(takeQueuedArena()).toEqual([]);
+    expect(getArenaSnapshot().queue).toEqual([]);
+
+    chatStreams[0].end();
+    await settle();
+    expect(arenaCalls()).toHaveLength(2);
+    expect(isEngineBusy()).toBe(false);
   });
 
   it("does not mark a comparison that ended while the Arena is shown", async () => {

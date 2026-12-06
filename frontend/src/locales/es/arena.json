@@ -14,8 +14,10 @@
     "stop": "Detener — conservar las respuestas"
   },
   "queue": {
-    "queuedHere": "En cola: se preguntará cuando terminen estas respuestas.",
+    "queuedHere": "En cola: envío en cuanto terminen estas respuestas.",
     "queuedBehind": "En espera: una conversación está respondiendo. La tuya empieza justo después.",
-    "editHint": "Haz clic para editar"
+    "editHint": "Haz clic para editar",
+    "regenerate": "Regenerar la respuesta de {{model}}",
+    "cancelHint": "Haz clic para cancelar"
   }
 }

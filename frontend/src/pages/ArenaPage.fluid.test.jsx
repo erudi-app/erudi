@@ -39,8 +39,13 @@ vi.mock("../components/HeaderBar", () => ({
 
 import apiClient from "../services/api/client";
 import ArenaPage from "./ArenaPage.jsx";
-import { getArenaSnapshot, getArenaStatus, resetArenaStore } from "../shared/turns/arenaStore";
-import { resetTurnStore } from "../shared/turns/turnStore";
+import {
+  getArenaSnapshot,
+  getArenaStatus,
+  resetArenaStore,
+  sendArena,
+} from "../shared/turns/arenaStore";
+import { configureTurnStore, resetTurnStore, send as sendChat } from "../shared/turns/turnStore";
 import { resetComposerDrafts } from "../shared/composerDrafts";
 
 const encoder = new TextEncoder();
@@ -57,9 +62,12 @@ const openStream = (signal) => {
   let ended = false;
   const stream = {
     push(text) {
+      stream.pushEvent({ t: "answer", text });
+    },
+    pushEvent(event) {
       const chunk = {
         done: false,
-        value: encoder.encode(`${JSON.stringify({ t: "answer", text })}\n`),
+        value: encoder.encode(`${JSON.stringify(event)}\n`),
       };
       if (waiting) {
         const { resolve } = waiting;
@@ -283,6 +291,28 @@ describe("taking the prompt back", () => {
     expect(getArenaSnapshot().panels.every((p) => p.messages.length === 0)).toBe(true);
     expect(screen.queryByRole("button", { name: STOP })).toBeNull();
   });
+
+  it("puts the prompt's images and documents back too", async () => {
+    await renderArena();
+    act(() =>
+      sendArena({
+        question: "with files",
+        images: ["data:image/png;base64,AAA"],
+        imagePaths: ["/pictures/cat.png"],
+        attachments: ["/docs/report.pdf"],
+      })
+    );
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(streams[0].body.attachments).toEqual(["/docs/report.pdf"]);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Take back my message" })[0]);
+
+    await waitFor(() => expect(box().value).toBe("with files"));
+    expect(screen.getByText("report.pdf")).toBeTruthy();
+    expect(screen.getByAltText("attachment 1").getAttribute("src")).toBe(
+      "data:image/png;base64,AAA"
+    );
+  });
 });
 
 describe("regenerating one panel's answer", () => {
@@ -325,5 +355,82 @@ describe("signals", () => {
 
     await renderArena();
     expect(getArenaStatus()).toBe("idle");
+  });
+});
+
+describe("the Arena's queue, like the chat's", () => {
+  it("Arrow Up in the empty composer brings back the last queued prompt", async () => {
+    await renderArena();
+    sendFromComposer("running");
+    await waitFor(() => expect(streams).toHaveLength(2));
+    sendFromComposer("queued one");
+    sendFromComposer("queued two");
+
+    fireEvent.keyDown(box(), { key: "ArrowUp" });
+
+    await waitFor(() => expect(box().value).toBe("queued two"));
+    expect(getArenaSnapshot().queue.map((q) => q.question)).toEqual(["queued one"]);
+    // With text in the composer, Arrow Up is the caret's.
+    fireEvent.keyDown(box(), { key: "ArrowUp" });
+    expect(getArenaSnapshot().queue).toHaveLength(1);
+    act(() => streams.forEach((s) => s.end()));
+    await waitFor(() => expect(streams).toHaveLength(4));
+    act(() => streams.slice(2).forEach((s) => s.end()));
+  });
+
+  it("a comparison failed in every panel stops the queue and puts its prompts back", async () => {
+    await renderArena();
+    sendFromComposer("fails");
+    await waitFor(() => expect(streams).toHaveLength(2));
+    sendFromComposer("next one");
+
+    act(() =>
+      streams.forEach((s) => {
+        s.pushEvent({ t: "error", text: "boom" });
+        s.end();
+      })
+    );
+
+    await waitFor(() => expect(box().value).toBe("next one"));
+    await flush();
+    expect(streams).toHaveLength(2);
+    expect(getArenaSnapshot().queue).toEqual([]);
+  });
+
+  it("a regenerate waiting behind a conversation is listed, and the square cancels it", async () => {
+    await renderArena();
+    sendFromComposer("compare");
+    await waitFor(() => expect(streams).toHaveLength(2));
+    act(() => streams.forEach((s) => s.end()));
+    const [regenerate] = await screen.findAllByRole("button", { name: "Regenerate the answer" });
+
+    // A conversation's answer holds the engine.
+    const chatQueries = [];
+    configureTurnStore({
+      fetcher: vi.fn(async (url, options) => {
+        if (!String(url).endsWith("/query")) {
+          return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
+        }
+        chatQueries.push(options.signal);
+        return openStream(options.signal).response;
+      }),
+    });
+    act(() => sendChat("5", { question: "chat first" }));
+    await waitFor(() => expect(chatQueries).toHaveLength(1));
+
+    fireEvent.click(regenerate);
+
+    expect(
+      await screen.findByText("Waiting: a conversation is answering. Yours starts right after.")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Regenerate the answer of m1" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: STOP }));
+
+    await waitFor(() => expect(getArenaSnapshot().queue).toEqual([]));
+    expect(screen.queryByRole("button", { name: STOP })).toBeNull();
+    // The conversation's answer is not the Arena's to stop.
+    expect(chatQueries[0].aborted).toBe(false);
+    expect(streams).toHaveLength(2);
   });
 });

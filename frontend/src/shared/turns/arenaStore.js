@@ -50,12 +50,15 @@ let queue = [];
 // The job holding the slot: { item, controller, targets: [{ panelId, userKey,
 // answerKey }] }, or null.
 let job = null;
-// A comparison that ended out of sight: "done" or "error" until the Arena is
-// shown again.
+// The outcome of a job that ended out of sight: "done" or "error" until the
+// Arena is shown again. It changes only then (cleared) or when a newer job
+// ends out of sight with an outcome of its own (replaced): a job the user
+// stopped has none and leaves it as it is.
 let unseen = null;
 let viewing = false;
-// +1 on every comparison that ended by itself (not stopped by the user).
-let endedSeq = 0;
+// Prompts a failed comparison handed back (its queue stopped): they wait here
+// until the page puts them back into the Arena's composer.
+let returned = [];
 // The latest defaults request per panel: an answer for a model the panel has
 // since left is ignored.
 let defaultsRequests = {};
@@ -85,8 +88,13 @@ const statusOf = () => {
   return "idle";
 };
 
-const promptView = (item) => ({
+// A queued item as the page lists it: a prompt the user sent, or a panel's
+// regenerated answer (named by the panel's model).
+const queuedView = (item) => ({
   id: item.id,
+  kind: item.panelId === null ? "prompt" : "regenerate",
+  panelId: item.panelId,
+  model: item.panelId === null ? null : (findPanel(item.panelId)?.selectedModel ?? ""),
   question: item.prompt.question,
   images: item.prompt.images,
   attachmentNames: item.prompt.attachmentPaths.map(baseName),
@@ -100,13 +108,12 @@ function buildSnapshot() {
     // What the running job is: a comparison (null) or one panel's
     // regenerated answer (that panel's id).
     runningPanelId: job ? job.item.panelId : null,
-    // The prompts the user sent that wait their turn (a panel's regenerated
-    // answer waiting is not one: its prompt is already in the panel).
-    queue: queue.filter((item) => item.panelId === null).map(promptView),
+    // What waits its turn, in order: prompts and regenerated answers.
+    queue: queue.map(queuedView),
     // Something of the Arena's waits for the slot.
     waiting: queue.length > 0,
+    returned,
     status,
-    endedSeq,
   });
 }
 
@@ -202,14 +209,40 @@ export function initArena(localModels) {
         models.find((m) => m.name === panel.selectedModel)
       )
     );
-  } else if (models.length > 0) {
-    panels.forEach((panel, i) => {
-      if (panel.selectedModel === "") {
-        setPanelModel(panel.id, models[i % models.length].name);
-      }
-    });
+  } else {
+    revalidatePanels();
   }
   publish();
+}
+
+// A panel whose model is no longer on disk (deleted, or none was when the
+// panel was built) takes the model at its place in the list, or none when
+// the list is empty: a run never posts a model that is gone.
+function revalidatePanels() {
+  panels.forEach((panel, i) => {
+    if (models.some((m) => m.name === panel.selectedModel)) {
+      return;
+    }
+    const replacement = models.length > 0 ? models[i % models.length].name : "";
+    if (replacement !== panel.selectedModel) {
+      setPanelModel(panel.id, replacement);
+    }
+  });
+}
+
+// The model list is read again before each job: models deleted or added while
+// the Arena was not shown are seen before anything is posted. A failed read
+// keeps the list known so far.
+async function refreshModels() {
+  try {
+    const fresh = await apiClient.get("/llms/local");
+    if (Array.isArray(fresh)) {
+      models = fresh;
+    }
+  } catch (error) {
+    log.warn("Could not read the local models again before an Arena run", error);
+  }
+  revalidatePanels();
 }
 
 /** Adds a panel (up to MAX_PANELS) on the next model; returns its id. */
@@ -303,6 +336,7 @@ async function runPanel(running, target, paint) {
   if (!llm) {
     updateMessage(panelId, answerKey, (m) => ({
       ...m,
+      missingModel: true,
       content: m.content + i18n.t("arena:panel.modelNotFound"),
     }));
     paint.now();
@@ -398,14 +432,19 @@ function placeBubbles(item) {
   return targets;
 }
 
+// A panel's answer failed: a red error, or no model to ask.
+const failed = (message) => !message || message.error === true || message.missingModel === true;
+
 function finishJob(running) {
   if (job !== running) {
     return;
   }
   const aborted = running.controller.signal.aborted;
-  const answersOf = running.targets
-    .map((target) => messageOf(target.panelId, target.answerKey))
-    .filter(Boolean);
+  // The outcome is per panel: the job failed only when every panel of it
+  // failed; one answer is enough for it to be ready.
+  const allFailed =
+    running.targets.length > 0 &&
+    running.targets.every((target) => failed(messageOf(target.panelId, target.answerKey)));
   // An answer stopped before its first word says so, muted, in its place.
   if (aborted) {
     running.targets.forEach((target) =>
@@ -415,19 +454,29 @@ function finishJob(running) {
     );
   }
   job = null;
-  if (!aborted) {
-    endedSeq += 1;
-  }
-  // The comparison ended out of sight (another page, a hidden window): the
-  // sidebar says so until the Arena is shown. A comparison the user stopped
-  // is not an unseen answer.
+  // The job ended out of sight (another page, a hidden window): the sidebar
+  // says so until the Arena is shown, its outcome replacing an older one. A
+  // job the user stopped has no outcome, and one seen ends nothing unseen.
   const seen = viewing && !(typeof document !== "undefined" && document.hidden);
-  unseen = seen || aborted ? null : answersOf.some((m) => m.error) ? "error" : "done";
+  if (!aborted && !seen) {
+    unseen = allFailed ? "error" : "done";
+  }
+  // As in a conversation, a failure stops the queue: when every panel failed
+  // the queued prompts come back into the Arena's composer and nothing is
+  // sent by itself. A partial failure keeps the queue going.
+  if (!aborted && allFailed && queue.length > 0) {
+    returned = [...returned, ...drainQueue()];
+  }
   publish();
 }
 
 async function dispatch(item) {
   const release = await requestSlot("arena", "arena");
+  if (item.cancelled) {
+    release();
+    return;
+  }
+  await refreshModels();
   if (item.cancelled) {
     release();
     return;
@@ -495,34 +544,55 @@ const promptOut = (item) => ({
   attachments: item.prompt.attachmentPaths,
 });
 
-/**
- * Stop with prompts waiting: they leave the queue and are returned in order,
- * for the composer's `restore`. They post nothing. A panel's regenerated
- * answer waiting is dropped (its prompt is still in the panel).
- */
-export function takeQueuedArena() {
-  if (queue.length === 0) {
-    return [];
-  }
+// Empties the queue: every item is cancelled, and the prompts are returned
+// in order. A panel's regenerated answer waiting is dropped (its prompt is
+// still in the panel).
+function drainQueue() {
   const taken = queue.filter((item) => item.panelId === null).map(promptOut);
   queue.forEach((item) => {
     item.cancelled = true;
   });
   queue = [];
+  return taken;
+}
+
+/**
+ * Stop with jobs waiting: they leave the queue, and the prompts are returned
+ * in order, for the composer's `restore`. Nothing is posted.
+ */
+export function takeQueuedArena() {
+  if (queue.length === 0) {
+    return [];
+  }
+  const taken = drainQueue();
   publish();
   return taken;
 }
 
-/** One queued prompt clicked: it leaves the queue and is returned. */
-export function takeQueuedPrompt(itemId) {
-  const item = queue.find((queued) => queued.id === itemId && queued.panelId === null);
+/**
+ * One queued item clicked: it leaves the queue. A prompt is returned for the
+ * composer; a regenerated answer is cancelled (null).
+ */
+export function takeQueuedItem(itemId) {
+  const item = queue.find((queued) => queued.id === itemId);
   if (!item) {
     return null;
   }
   item.cancelled = true;
   queue = queue.filter((queued) => queued !== item);
   publish();
-  return promptOut(item);
+  return item.panelId === null ? promptOut(item) : null;
+}
+
+/** The prompts a failed comparison handed back, taken by the page once. */
+export function takeReturnedArena() {
+  if (returned.length === 0) {
+    return [];
+  }
+  const taken = returned;
+  returned = [];
+  publish();
+  return taken;
 }
 
 /**
@@ -607,7 +677,7 @@ export function resetArenaStore() {
   nextPanelId = 0;
   unseen = null;
   viewing = false;
-  endedSeq = 0;
+  returned = [];
   defaultsRequests = {};
   publish();
 }
