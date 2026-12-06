@@ -17,7 +17,7 @@ import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import useConversationTurn from "../shared/turns/useConversationTurn";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
-import { getDraft, mergeRestoredText, setDraft } from "../shared/composerDrafts";
+import { queueRestore } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
   clearEngineFailure,
@@ -42,7 +42,7 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import ErrorModal from "../components/modals/ErrorModal";
-import { AlertTriangle, Copy, Check, FileText, Pencil, Star } from "lucide-react";
+import { AlertTriangle, Copy, Check, FileText, Loader2, Pencil, Star } from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import TraceStrip from "../components/TraceStrip";
@@ -346,7 +346,7 @@ const turnTail = (snapshot, fetched) => {
     attachmentNames: user.attachmentNames,
     local: true,
   });
-  const { settled, live, queue } = snapshot;
+  const { settled, live, queue, retracting } = snapshot;
   if (settled) {
     const userRow = claimCoveringRow(
       fetched,
@@ -398,6 +398,10 @@ const turnTail = (snapshot, fetched) => {
   for (const queued of queue) {
     tail.push(userBubble(queued.turnId, queued.user));
   }
+  // The message being taken back stays, dimmed, until the backend answers.
+  if (retracting) {
+    tail.push({ ...userBubble(retracting.turnId, retracting.user), retracting: true });
+  }
   return tail;
 };
 
@@ -412,7 +416,6 @@ export default function ConversationPage() {
   // rows only; the snapshot's tail is appended at render.
   const turnSnapshot = useConversationTurn(id);
   const liveHere = turnSnapshot.live !== null;
-  const composerRef = useRef(null);
   // Whether ANY turn holds the engine (this conversation, another one, the
   // Arena): what gates "Free the graphics card" and pauses the contention poll.
   const engineBusy = useSyncExternalStore(subscribeEngineSlot, isEngineBusy);
@@ -1299,7 +1302,7 @@ export default function ConversationPage() {
     const taken = takeQueued(id);
     stopTurn(id);
     if (taken.length === 0) return;
-    composerRef.current?.restore(composerContentOf(taken));
+    queueRestore(id, composerContentOf(taken));
   };
   useStopOnEscape(liveHere, handleStop);
 
@@ -1310,29 +1313,22 @@ export default function ConversationPage() {
   // lost: a refusal or a lost connection only adds a notice.
   const handleTakeBack = async () => {
     const conversationId = id;
-    const result = await retractTurn(conversationId);
+    const result = await retractTurn(conversationId, liveTurnId);
     if (!result) return;
-    // A pasted image's file went with the exchange: restored with an empty
-    // path, the composer saves it again from its bytes. An image picked from
-    // disk keeps its path (the backend never touches it).
-    const taken = [result.user, ...result.queued].map((item) => ({
-      ...item,
-      imagePaths: item.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
-    }));
-    const content = composerContentOf(taken);
-    if (String(idRef.current) === String(conversationId) && composerRef.current) {
-      composerRef.current.restore(content);
-    } else {
-      // The user went to another conversation while the backend answered:
-      // the content joins the draft of the conversation it came from.
-      const draft = getDraft(conversationId);
-      setDraft(conversationId, {
-        text: mergeRestoredText(draft.text, content.text),
-        images: [...draft.images, ...content.images],
-        imagePaths: [...draft.imagePaths, ...content.imagePaths],
-        attachments: [...draft.attachments, ...content.attachments],
-      });
-    }
+    // The backend deleted a pasted image's file with the exchange: it comes
+    // back with an empty path and the composer saves it again from its
+    // bytes. When nothing was removed the file is still there, so the path
+    // stays; the queued messages' images were never touched; an image picked
+    // from disk is never the backend's to delete.
+    const user = result.removed
+      ? {
+          ...result.user,
+          imagePaths: result.user.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
+        }
+      : result.user;
+    // Queued for the conversation's composer, whichever instance is alive
+    // when this answer arrives (the user may have left and come back).
+    queueRestore(conversationId, composerContentOf([user, ...result.queued]));
     if (result.failed && String(idRef.current) === String(conversationId)) {
       setCommandNotice(errorNotice("chat:message.takeBackFailed"));
     }
@@ -1505,7 +1501,11 @@ export default function ConversationPage() {
               const displayText = getDisplayContent(content, failureHeadline);
 
               return (
-                <div key={msg.id} className={`group flex flex-col mb-2 ${alignmentClass}`}>
+                <div
+                  key={msg.id}
+                  aria-busy={msg.retracting || undefined}
+                  className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting ? "opacity-60" : ""}`}
+                >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
                   {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
                   {/* Attached images: their OWN glass panel (chat-header
@@ -1634,6 +1634,15 @@ export default function ConversationPage() {
                         )}
                       </div>
                     )}
+                  {msg.retracting && (
+                    <div
+                      role="status"
+                      className="ml-auto flex items-center gap-1 px-1 text-xs italic text-[var(--ink-faint)]"
+                    >
+                      <Loader2 size={12} className="animate-spin" aria-hidden />
+                      {t("chat:message.takingBack")}
+                    </div>
+                  )}
                   {isInterrupted && (
                     <div className="mr-auto px-1 text-xs italic text-[var(--ink-faint)]">
                       {t("chat:message.interrupted")}
@@ -1771,7 +1780,6 @@ export default function ConversationPage() {
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <QuestionInput
-              ref={composerRef}
               draftKey={id}
               onSend={sendMessage}
               onStop={handleStop}

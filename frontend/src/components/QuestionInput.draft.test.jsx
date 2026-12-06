@@ -8,7 +8,13 @@ import { render, screen, cleanup, fireEvent, act } from "@testing-library/react"
 // conversation's draft reaches another.
 
 import QuestionInput from "./QuestionInput.jsx";
-import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
+import {
+  getDraft,
+  queueRestore,
+  resetComposerDrafts,
+  setDraft,
+  takeRestores,
+} from "../shared/composerDrafts";
 
 const IMG = "data:image/png;base64,AAAA";
 // A real PNG signature plus filler: enough for the composer's byte check.
@@ -200,7 +206,7 @@ describe("QuestionInput restore()", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("merges into the original conversation's draft when it ends after the switch", async () => {
+  it("waits for the original conversation's composer when it ends after the switch", async () => {
     let release;
     window.imageAPI = {
       savePasted: vi.fn(() => new Promise((resolve) => (release = () => resolve("/new.png")))),
@@ -225,15 +231,62 @@ describe("QuestionInput restore()", () => {
       await pending;
     });
 
+    // Nothing reaches B, and nothing is written behind A's back (an empty
+    // path never lands in a draft: the saved path is what waits).
     expect(box().value).toBe("");
     expect(screen.queryByText("a.pdf")).toBeNull();
-    expect(getDraft("A")).toEqual({
-      text: "taken back\n\ntyped in A",
+    expect(getDraft("B").text).toBe("");
+
+    // A's composer, back on screen, takes it above what was typed.
+    await act(async () => {
+      rerender(<QuestionInput ref={ref} draftKey="A" onSend={vi.fn()} />);
+    });
+    expect(box().value).toBe("taken back\n\ntyped in A");
+    expect(screen.getByText("a.pdf")).toBeTruthy();
+    expect(getDraft("A").imagePaths).toEqual(["/new.png"]);
+  });
+});
+
+describe("QuestionInput queued restores", () => {
+  it("a composer mounted after the queueing takes the content, and typing keeps it", async () => {
+    window.imageAPI = { savePasted: vi.fn(async () => "/saved.png") };
+    setDraft("A", { text: "draft", images: [], imagePaths: [], attachments: [] });
+    // The take-back's answer comes while the user is elsewhere.
+    queueRestore("A", {
+      text: "taken back",
       images: [IMG],
-      imagePaths: ["/new.png"],
+      imagePaths: [""],
       attachments: [{ name: "a.pdf", path: "/a.pdf" }],
     });
-    expect(getDraft("B").text).toBe("");
+
+    await act(async () => {
+      render(<QuestionInput draftKey="A" onSend={vi.fn()} />);
+    });
+
+    expect(box().value).toBe("taken back\n\ndraft");
+    expect(window.imageAPI.savePasted).toHaveBeenCalledWith(IMG);
+    expect(screen.getByText("a.pdf")).toBeTruthy();
+    // The first keystroke does not overwrite what came back.
+    type("taken back\n\ndraft!");
+    expect(getDraft("A").text).toBe("taken back\n\ndraft!");
+    expect(getDraft("A").imagePaths).toEqual(["/saved.png"]);
+    expect(takeRestores("A")).toEqual([]);
+  });
+
+  it("a mounted composer takes what is queued as it arrives, once", async () => {
+    window.imageAPI = { savePasted: vi.fn(async () => "/saved.png") };
+    await act(async () => {
+      render(<QuestionInput draftKey="A" onSend={vi.fn()} />);
+    });
+    await act(async () => {
+      queueRestore("A", { text: "back", images: [], imagePaths: [], attachments: [] });
+    });
+    expect(box().value).toBe("back");
+    await act(async () => {
+      queueRestore("B", { text: "not mine", images: [], imagePaths: [], attachments: [] });
+    });
+    expect(box().value).toBe("back");
+    expect(takeRestores("B")).toHaveLength(1);
   });
 });
 

@@ -5,7 +5,14 @@ import { useTranslation } from "react-i18next";
 import { matchCommands, parseSlashCommand } from "../utils/slashCommands";
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from "../utils/imageLimits";
 import { SIGNATURE_BYTES, sniffImageType } from "../utils/imageSignature";
-import { getDraft, mergeRestoredText, setDraft } from "../shared/composerDrafts";
+import {
+  getDraft,
+  mergeRestoredText,
+  queueRestore,
+  setDraft,
+  subscribeRestore,
+  takeRestores,
+} from "../shared/composerDrafts";
 
 const DEFAULT_MAX_IMAGES = 4;
 
@@ -312,37 +319,53 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   // longer holds) is saved again as a pasted image, to get one. An image
   // picked from disk keeps its own path and is never copied. A failed save
   // leaves the path empty.
-  useImperativeHandle(ref, () => ({
-    async restore({
-      text = "",
-      images: restoredImages = [],
-      imagePaths: restoredPaths = [],
-      attachments: restoredAttachments = [],
-    } = {}) {
-      const paths = await Promise.all(
-        restoredImages.map(async (dataUrl, i) =>
-          restoredPaths[i] ? restoredPaths[i] : await persistPastedImage(dataUrl)
-        )
-      );
-      const added = restoredAttachments.map((a) => ({ ...a }));
-      if (!mountedRef.current) {
-        const draft = getDraft(draftKey);
-        setDraft(draftKey, {
-          text: mergeRestoredText(draft.text, text),
-          images: [...draft.images, ...restoredImages],
-          imagePaths: [...draft.imagePaths, ...paths],
-          attachments: [...draft.attachments, ...added],
-        });
-        return;
-      }
-      setValue((current) => mergeRestoredText(current, text));
-      setImages((current) => [...current, ...restoredImages]);
-      setImagePaths((current) => [...current, ...paths]);
-      setAttachments((current) => [...current, ...added]);
-      setDismissedFor(null);
-      textareaRef.current?.focus();
-    },
-  }));
+  const restoreContent = async ({
+    text = "",
+    images: restoredImages = [],
+    imagePaths: restoredPaths = [],
+    attachments: restoredAttachments = [],
+  } = {}) => {
+    const paths = await Promise.all(
+      restoredImages.map(async (dataUrl, i) =>
+        restoredPaths[i] ? restoredPaths[i] : await persistPastedImage(dataUrl)
+      )
+    );
+    const added = restoredAttachments.map((a) => ({ ...a }));
+    if (!mountedRef.current) {
+      // This composer is gone (the images took time to save): the content,
+      // now with paths of its own, waits for the composer of the same
+      // conversation, whichever instance that is.
+      queueRestore(draftKey, {
+        text,
+        images: restoredImages,
+        imagePaths: paths,
+        attachments: added,
+      });
+      return;
+    }
+    setValue((current) => mergeRestoredText(current, text));
+    setImages((current) => [...current, ...restoredImages]);
+    setImagePaths((current) => [...current, ...paths]);
+    setAttachments((current) => [...current, ...added]);
+    setDismissedFor(null);
+    textareaRef.current?.focus();
+  };
+  useImperativeHandle(ref, () => ({ restore: restoreContent }));
+
+  // What was queued for this conversation while no composer could take it
+  // (the take-back's answer came after a navigation) is taken now, and
+  // whatever is queued later is taken as it arrives.
+  const restoreRef = useRef(restoreContent);
+  useEffect(() => {
+    restoreRef.current = restoreContent;
+  });
+  useEffect(() => {
+    const drain = () => {
+      takeRestores(draftKey).forEach((content) => restoreRef.current(content));
+    };
+    drain();
+    return subscribeRestore(draftKey, drain);
+  }, [draftKey]);
 
   const updateValue = (next) => {
     // Any edit reopens the drop-up: Escape only holds for the text it closed on.

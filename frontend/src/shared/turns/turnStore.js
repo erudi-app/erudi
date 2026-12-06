@@ -60,6 +60,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
   memoryWarning: null,
   engineFailure: null,
   titleDraft: null,
+  retracting: null,
   endedSeq: 0,
 });
 
@@ -104,6 +105,12 @@ function ensureRecord(id) {
       // While a DELETE is in flight (beginConversationDelete), queued items
       // wait on this gate instead of posting.
       deleteGate: null,
+      // While a take-back's request is in flight (`retract`): what the thread
+      // keeps showing, dimmed, and the gate the conversation's next dispatch
+      // waits on, so the backend has removed the exchange before the next
+      // message is read against it.
+      retracting: null,
+      retractGate: null,
       // The highest persisted row id the backend has named for this
       // conversation (`turn` / `done` ids), raising queued turns' baselines.
       maxKnownRowId: null,
@@ -169,6 +176,7 @@ function buildSnapshot(record) {
     memoryWarning: record.memoryWarning,
     engineFailure: record.engineFailure,
     titleDraft: record.titleDraft,
+    retracting: record.retracting,
     endedSeq: record.endedSeq,
   };
 }
@@ -566,6 +574,9 @@ async function dispatch(record, item) {
   if (record.deleteGate) {
     await record.deleteGate.promise;
   }
+  if (record.retractGate) {
+    await record.retractGate.promise;
+  }
   if (item.cancelled || record.dropped) {
     release();
     return;
@@ -656,20 +667,33 @@ export function stop(id) {
  * backend removes the exchange by the turn's id (`POST .../turns/{id}/retract`,
  * harmless when nothing was persisted yet). Resolves with what the composer
  * gets back, the taken-back message first and the queued ones after it in
- * order: `{ user, queued, failed }`, each item as `takeQueued` returns it.
- * `failed` says the backend did not confirm (the exchange may remain in the
+ * order: `{ user, queued, failed, removed }`, each item as `takeQueued`
+ * returns it. `removed` says the backend deleted the exchange (and the pasted
+ * images' files with it). `failed` says the backend did not confirm (the exchange may remain in the
  * thread): the content is returned all the same, nothing typed is ever lost.
- * Resolves null when this conversation has no live turn. When the removal
+ * Resolves null when this conversation has no live turn, when `turnId` is not
+ * the live turn's, or when the turn is already being taken back. While the
+ * request is in flight the thread keeps the message (`retracting`) and the
+ * conversation's next message waits for the answer. When the removal
  * emptied the conversation (`title_reset`) the next first message is titled
  * again.
  */
-export async function retract(id) {
+export async function retract(id, turnId) {
   const record = records.get(String(id));
   const live = record?.live;
-  if (!live) {
+  // One take-back per turn, and only of the turn the user clicked: a second
+  // click, or a click on a turn that has since been replaced, does nothing.
+  if (!live || live.retracted || (turnId !== undefined && turnId !== live.turnId)) {
     return null;
   }
-  const { item, turnId } = live;
+  const { item } = live;
+  let openGate;
+  record.retractGate = {
+    promise: new Promise((resolve) => {
+      openGate = resolve;
+    }),
+  };
+  record.retracting = { turnId: live.turnId, user: userBubbleOf(item) };
   // Before the abort: the slot the turn frees must not start a queued item.
   const queued = takeQueued(id);
   live.retracted = true;
@@ -683,15 +707,15 @@ export async function retract(id) {
     attachments: item.attachmentPaths,
   };
   let failed = false;
+  let removed = false;
   try {
     const res = await request(
-      `${API_BASE_URL}/conversations/${record.id}/turns/${turnId}/retract`,
-      {
-        method: "POST",
-      }
+      `${API_BASE_URL}/conversations/${record.id}/turns/${live.turnId}/retract`,
+      { method: "POST" }
     );
     if (res.ok) {
       const body = await res.json().catch(() => ({}));
+      removed = body?.removed === true;
       if (body?.title_reset) {
         record.probeSettled = false;
         record.titleDraft = null;
@@ -705,9 +729,12 @@ export async function retract(id) {
     log.warn(`Taking back the message of conversation ${record.id} failed`, error);
   }
   // The page reads the rows again either way (and the sidebar its name).
+  record.retracting = null;
+  record.retractGate = null;
+  openGate();
   record.endedSeq += 1;
   publish(record.id);
-  return { user, queued, failed };
+  return { user, queued, failed, removed };
 }
 
 /**

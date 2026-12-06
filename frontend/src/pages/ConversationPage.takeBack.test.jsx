@@ -350,38 +350,172 @@ describe("Take back my message in the store", () => {
     expect(getSnapshot("7").titleDraft).toBeNull();
   });
 
-  it("titles the next first message again when the removal emptied the conversation", async () => {
-    // A first exchange ran to its end: the conversation is known non-empty.
+  it("titles the next first message again once the take-back emptied the conversation", async () => {
+    // The first message of the conversation: its title, then its question,
+    // which the backend persists.
     conversationRows = [];
-    queryStream = () => finishedStream();
+    queryStream = (signal) => {
+      conversationRows = [{ id: 1, sender: "user", content: "one" }];
+      return openStream(signal, { t: "answer", text: "Partial" });
+    };
+    let release;
+    retractAnswer = () =>
+      new Promise((resolve) => {
+        release = () => {
+          conversationRows = [];
+          resolve({ ok: true, json: async () => ({ removed: true, title_reset: true }) });
+        };
+      });
     sendTurn("7", { question: "one" });
-    await waitFor(() => expect(getSnapshot("7").live).toBeNull());
     await waitFor(() => expect(queries).toHaveLength(1));
     expect(titles).toHaveLength(1);
-
-    // The second message is taken back; the backend says nothing is left.
-    queryStream = (signal) => openStream(signal, { t: "answer", text: "Partial" });
-    retractAnswer = async () => ({
-      ok: true,
-      json: async () => ({ removed: true, title_reset: true }),
-    });
-    sendTurn("7", { question: "two" });
-    await waitFor(() => expect(queries).toHaveLength(2));
     const endedBefore = getSnapshot("7").endedSeq;
-    const result = await retract("7");
+
+    const taking = retract("7");
+    // A message sent while the request is in flight waits for its answer: it
+    // would otherwise be read against the conversation as it still is.
+    await waitFor(() => expect(retracts).toHaveLength(1));
+    sendTurn("7", { question: "two" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(titles).toHaveLength(1);
+    expect(queries).toHaveLength(1);
+
+    release();
+    const result = await taking;
     expect(result.failed).toBe(false);
-    // The page is told to read the rows (and the sidebar's name) again.
     expect(getSnapshot("7").endedSeq).toBeGreaterThan(endedBefore);
 
-    // The next message is a first message again: its title comes before it.
-    sendTurn("7", { question: "three" });
-    await waitFor(() => expect(queries).toHaveLength(3));
+    // The conversation is empty again: this is a first message, titled
+    // before it is sent.
+    await waitFor(() => expect(queries).toHaveLength(2));
     expect(titles).toHaveLength(2);
     const order = tracedFetchMock.mock.calls.map(([u]) => String(u));
-    const lastTitle = order.lastIndexOf(order.filter((u) => u.includes("generate_title")).at(-1));
+    const lastTitle = order.map((u) => u.includes("generate_title")).lastIndexOf(true);
     const lastQuery = order.map((u) => u.includes("/query")).lastIndexOf(true);
     expect(lastTitle).toBeLessThan(lastQuery);
     stopTurn("7");
+  });
+
+  it("ignores a second take-back, and one aimed at another turn", async () => {
+    sendTurn("7", { question: "one" });
+    await waitFor(() => expect(queries).toHaveLength(1));
+    const turnId = getSnapshot("7").live.turnId;
+
+    expect(await retract("7", "not-this-turn")).toBeNull();
+    expect(getSnapshot("7").live).not.toBeNull();
+    expect(queries[0].signal.aborted).toBe(false);
+    expect(retracts).toHaveLength(0);
+
+    const [first, second] = await Promise.all([retract("7", turnId), retract("7", turnId)]);
+    expect(first).not.toBeNull();
+    expect(second).toBeNull();
+    expect(retracts).toHaveLength(1);
+  });
+
+  it("keeps the thread's message, dimmed, while the request is in flight", async () => {
+    let release;
+    retractAnswer = () =>
+      new Promise((resolve) => {
+        release = () => resolve({ ok: true, json: async () => ({ removed: true }) });
+      });
+    await renderPage();
+    await startLive({ question: "my question" });
+
+    fireEvent.click(screen.getByRole("button", { name: TAKE_BACK }));
+
+    expect(await screen.findByText("Taking back your message…")).toBeTruthy();
+    expect(screen.getByText("my question")).toBeTruthy();
+    expect(box().value).toBe("");
+    await act(async () => release());
+    await waitFor(() => expect(box().value).toBe("my question"));
+    expect(screen.queryByText("Taking back your message…")).toBeNull();
+  });
+
+  it("double click on the action takes the message back once", async () => {
+    await renderPage();
+    await startLive({ question: "once" });
+    const button = screen.getByRole("button", { name: TAKE_BACK });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(box().value).toBe("once"));
+    expect(retracts).toHaveLength(1);
+  });
+
+  it("keeps the pasted image's path when the backend removed nothing", async () => {
+    retractAnswer = async () => ({
+      ok: true,
+      json: async () => ({ removed: false, title_reset: false }),
+    });
+    await renderPage();
+    await startLive({ question: "q", images: [IMG_A], imagePaths: [PASTED_PATH] });
+
+    fireEvent.click(screen.getByRole("button", { name: TAKE_BACK }));
+
+    await waitFor(() => expect(box().value).toBe("q"));
+    expect(savePasted).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("img")).toHaveLength(1);
+  });
+
+  it("keeps the queued messages' pasted paths: only the taken-back message's files went", async () => {
+    await renderPage();
+    await startLive({ question: "first" });
+    act(() => sendTurn("7", { question: "second", images: [IMG_B], imagePaths: [PASTED_PATH] }));
+
+    fireEvent.click(screen.getByRole("button", { name: TAKE_BACK }));
+
+    await waitFor(() => expect(box().value).toBe("first\n\nsecond"));
+    expect(savePasted).not.toHaveBeenCalled();
+  });
+
+  it("restores into the composer that is alive when the answer comes, after a remount", async () => {
+    let release;
+    retractAnswer = () =>
+      new Promise((resolve) => {
+        release = () => resolve({ ok: true, json: async () => ({ removed: true }) });
+      });
+    await renderPage();
+    await startLive({ question: "keep me", images: [IMG_A], imagePaths: [PASTED_PATH] });
+    fireEvent.click(screen.getByRole("button", { name: TAKE_BACK }));
+    await waitFor(() => expect(retracts).toHaveLength(1));
+
+    // The user leaves the page and comes back before the answer.
+    cleanup();
+    await renderPage();
+    expect(box().value).toBe("");
+    // The new composer has already read its draft: a keystroke now must not
+    // be able to erase what is about to come back.
+    fireEvent.change(box(), { target: { value: "typed meanwhile" } });
+
+    await act(async () => release());
+
+    await waitFor(() => expect(box().value).toBe("keep me\n\ntyped meanwhile"));
+    fireEvent.change(box(), { target: { value: `${box().value}!` } });
+    expect(box().value).toBe("keep me\n\ntyped meanwhile!");
+    // The pasted image was saved again; no empty path was ever stored.
+    expect(savePasted).toHaveBeenCalledWith(IMG_A);
+  });
+
+  it("restores when the page is gone altogether: the next composer takes it", async () => {
+    let release;
+    retractAnswer = () =>
+      new Promise((resolve) => {
+        release = () => resolve({ ok: true, json: async () => ({ removed: true }) });
+      });
+    await renderPage();
+    await startLive({ question: "still here" });
+    fireEvent.click(screen.getByRole("button", { name: TAKE_BACK }));
+    await waitFor(() => expect(retracts).toHaveLength(1));
+    cleanup();
+
+    await act(async () => release());
+    await act(async () => {});
+    await renderPage();
+
+    await waitFor(() => expect(box().value).toBe("still here"));
   });
 
   it("leaves the title alone when the conversation was not emptied", async () => {
