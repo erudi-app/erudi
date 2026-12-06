@@ -68,6 +68,8 @@ The embedded PostgreSQL database requires a password on every network connection
 
 The app window runs with Chromium's sandbox, context isolation and no Node integration ([main.js](https://github.com/erudi-app/erudi/blob/main/frontend/src/main.js#L720-L725)); the packaged build cannot be started with remote debugging or Node inspection flags ([electron-builder.yml](https://github.com/erudi-app/erudi/blob/main/frontend/electron-builder.yml#L29-L35)).
 
+When an answer ends while you look elsewhere, the app shows a system notification with the conversation's title and the beginning of the answer ([attentionNotifier.js](https://github.com/erudi-app/erudi/blob/main/frontend/src/utils/attentionNotifier.js)). It is shown by your operating system, so it can appear on the lock screen, stay in the notification center, and reach whatever mirrors your notifications (a phone link, for example). Nothing is sent over the network. **Settings → System notifications** turns them off; your system's notification settings can also hide their content.
+
 **What this does and does not protect against.** Erudi is built for a computer you use yourself. It defends the backend against other machines and against web pages you visit. It does not defend against software already running under your account: such a program can read the data folder. The same is true of every local-AI tool we know of; we say it here so that you can decide what runs next to Erudi.
 
 ## Where your data is written

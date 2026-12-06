@@ -28,11 +28,13 @@ import {
   getSnapshot,
   getStatuses,
   isEngineBusy,
+  onTurnEnded,
   resetTurnStore,
   send,
   setViewing,
   stop,
   subscribe,
+  viewedConversation,
 } from "./turnStore";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
 
@@ -702,6 +704,94 @@ describe("the engine slot orders turns across conversations", () => {
     ctrl2.push('{"t":"done"}\n');
     ctrl2.end();
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+  });
+});
+
+describe("the turn-ended signal (system notifications)", () => {
+  const streamed = (ctrl) => ({
+    conversations: { 7: NOT_FIRST },
+    onQuery: (id, options) => {
+      ctrl.bindSignal(options.signal);
+      return ctrl.response;
+    },
+  });
+
+  it("tells who listens that an answer ended, with its text, after the status changed", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const ends = [];
+    const unsubscribe = onTurnEnded((event) =>
+      ends.push({ ...event, status: getStatuses().get("7").status })
+    );
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"Hello world"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0]).toEqual({
+      id: "7",
+      outcome: "answered",
+      content: "Hello world",
+      queued: 0,
+      titleDraft: null,
+      status: "done-unseen",
+    });
+    unsubscribe();
+  });
+
+  it("says a failed answer failed", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const ends = [];
+    onTurnEnded((event) => ends.push(event));
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} failed"}\n{"t":"done"}\n`);
+    ctrl.end();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    expect(ends[0].outcome).toBe("failed");
+  });
+
+  it("says nothing of an answer the user stopped, or of a conversation dropped", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    const listener = vi.fn();
+    onTurnEnded(listener);
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    const ctrl2 = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl2)) });
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    dropConversation("7");
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("names the conversation viewed, for the notification's quiet rule", () => {
+    expect(viewedConversation()).toBe(null);
+    setViewing(7);
+    expect(viewedConversation()).toBe("7");
+    setViewing(null);
+    expect(viewedConversation()).toBe(null);
+  });
+
+  it("keeps ending the turn when a listener throws", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({ fetcher: makeFetcher(streamed(ctrl)) });
+    onTurnEnded(() => {
+      throw new Error("listener bug");
+    });
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"answer","text":"x"}\n{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("done-unseen"));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(logMock.error).toHaveBeenCalledTimes(1);
   });
 });
 

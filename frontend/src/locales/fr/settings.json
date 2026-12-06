@@ -27,6 +27,12 @@
     "note": "80 % par défaut. Plus bas : résume plus tôt et plus souvent, ce qui garde la conversation plus courte. Plus haut : en garde davantage mot pour mot et résume moins souvent.",
     "selectLabel": "Seuil de compaction par défaut"
   },
+  "systemNotifications": {
+    "title": "Notifications système",
+    "description": "Erudi vous prévient quand une réponse se termine dans une conversation que vous ne regardez pas, ou pendant que sa fenêtre est en arrière-plan, avec le titre de la conversation et le début de la réponse. Cliquer sur la notification ouvre la conversation.",
+    "note": "Activées par défaut. Les désactiver arrête aussitôt les notifications ; les pastilles de la barre latérale et de l'icône de l'app signalent toujours les réponses que vous n'avez pas vues. Les réglages de notification de votre système s'appliquent aussi.",
+    "toggleLabel": "Notifications système"
+  },
   "idleUnload": {
     "title": "Décharger le modèle inutilisé",
     "description": "Un modèle inutilisé quitte la mémoire après ce délai, ce qui la libère pour vos autres applications, et se recharge à votre prochain message. Le délai part de la dernière réponse du modèle et s'applique immédiatement, sans redémarrer Erudi.",

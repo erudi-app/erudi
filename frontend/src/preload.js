@@ -88,6 +88,32 @@ contextBridge.exposeInMainWorld("languageAPI", {
   set: (code) => ipcRenderer.send("language:set", code),
 });
 
+// System notifications and OS badges of answers that end out of sight
+// (shared/attention in the renderer, utils/attentionNotifier.js in main). The
+// renderer owns the turns, so it says what ended and what waits to be seen;
+// main owns the window and the OS surfaces. A target is {source, key}, e.g.
+// {source: "conversation", key: "7"}; a click on a notification comes back as
+// {event: "open", target} and the renderer opens that page.
+contextBridge.exposeInMainWorld("attentionAPI", {
+  // {target, title, excerpt, outcome: "answered" | "failed", displayed}.
+  answerEnded: ({ target, title, excerpt, outcome, displayed }) =>
+    ipcRenderer.send("attention:answer-ended", { target, title, excerpt, outcome, displayed }),
+  // Every target whose answer waits to be seen: the OS badge counts them.
+  setUnseen: (targets) => ipcRenderer.send("attention:set-unseen", targets),
+  // The "System notifications" switch, sent at boot and on every change.
+  setNotificationsEnabled: (enabled) => ipcRenderer.send("attention:set-enabled", enabled),
+  // The target a click asked for while there was no window, once.
+  takePendingOpen: () => ipcRenderer.invoke("attention:take-pending-open"),
+  // Removes THIS listener only.
+  onOpen: (callback) => {
+    const handler = (_event, payload) => {
+      if (payload?.event === "open") callback(payload.target);
+    };
+    ipcRenderer.on("attention-event", handler);
+    return () => ipcRenderer.removeListener("attention-event", handler);
+  },
+});
+
 // Auto-updater bridge
 contextBridge.exposeInMainWorld("updaterAPI", {
   // Register a callback for updater events from main process.

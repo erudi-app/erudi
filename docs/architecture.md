@@ -118,8 +118,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   version.
 - `GET|PUT /erudi/user_settings/` reads and writes the UI language, the global
   web-search default, the three update switches (check, download, install),
-  the default reasoning effort, the default compaction threshold and the idle
-  unload delay (`UserSettings`).
+  the default reasoning effort, the default compaction threshold, the idle
+  unload delay and the system notifications switch (`UserSettings`).
   See [Internationalization](i18n.md).
 - Connectivity for the status pill is read in the renderer from `navigator.onLine`
   and the `online` / `offline` events, corrected by requests that fail on the wire
@@ -136,6 +136,25 @@ included. Updates are unaffected: electron-updater downloads through its own
 the HTTP cache when it opens (the packaged app loads `file://`); only Clear All
 Data does. See [Logging](logging.md) for diagnosing a startup whose first
 requests stall.
+
+The renderer reaches the main process only through the bridges `preload.js`
+exposes with `contextBridge` (`backendAPI`, `updaterAPI`, `languageAPI`,
+`exportAPI`, `attentionAPI`, ...). `attentionAPI` carries the system
+notifications and the OS badge of answers that end out of sight:
+`answerEnded({target, title, excerpt, outcome, displayed})`,
+`setUnseen(targets)` and `setNotificationsEnabled(enabled)` go to main
+(`attention:*` channels, accepted from the app window's main frame only);
+`onOpen(callback)` receives the target of a clicked notification
+(`attention-event`), and `takePendingOpen()` the one clicked while no window
+was open. A target is `{source, key}` (`{source: "conversation", key: "7"}`);
+main never reads anything else from it. Main applies the quiet rule against
+the window (displayed, visible, not minimized, focused), keeps every
+notification it shows referenced until it is replaced, withdrawn or clicked,
+and sets the badge (`frontend/src/utils/attentionNotifier.js`). On Windows the
+packaged app calls `app.setAppUserModelId("com.erudi.app")` before it is
+ready, the identifier the NSIS installer writes on its shortcuts: without it
+the toasts do not show. See
+[Conversations](guides/conversations.md#when-an-answer-ends-out-of-sight).
 
 ## Multi-engine architecture
 

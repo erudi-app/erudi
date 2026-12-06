@@ -615,6 +615,47 @@ coming back reattaches to the accumulated text. The requests go through
 `frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID`
 correlation described in [Logging & Traceability](../logging.md).
 
+### When an answer ends out of sight
+
+An answer that ends while the user looks elsewhere is announced twice: by a badge, always, and by
+a system notification, unless the **System notifications** switch of the Settings page is off
+(`system_notifications_enabled`, on by default, see [User Settings](../reference/user_settings.md)).
+
+- **Unseen.** The turn store marks a conversation `done-unseen` (or `error-unseen` for a failure)
+  when its answer ends while another conversation or another page is shown, or while the window is
+  hidden; the sidebar's row shows a green (red) dot until the conversation is opened, or until the
+  window comes back to it. A turn the user stopped, or that ended because its conversation was
+  deleted or left, is never unseen.
+- **The OS badge.** The number of conversations with an unseen answer shows on the Dock icon
+  (macOS, `app.setBadgeCount`), as a dot over the taskbar button (Windows, `setOverlayIcon`, the
+  count in its accessible description), and on a Linux launcher that reads the LauncherEntry
+  D-Bus API (best effort: Ubuntu Dock, KDE Plasma, for an AppImage integrated into the desktop).
+  It counts conversations, not answers, follows every opening, and ignores the switch.
+- **The system notification.** It shows when an answer ends while the window is in the background,
+  minimized or hidden, or while another conversation or another page of the app is shown; never
+  for the conversation displayed in the focused window, and never for an answer the user stopped.
+  Its title is the conversation's title; its body the beginning of the answer, as plain text cut
+  at about 100 characters with an ellipsis (`frontend/src/utils/answerExcerpt.js`), or "The answer
+  failed" for a failure, without the error. A conversation with queued messages gets one
+  notification, when its queue has drained. Each conversation has one notification at a time (a
+  newer one replaces it), and when three or more answers end within ten seconds a single "N
+  answers are ready" replaces them. Clicking a notification brings the window to the front
+  (restored if minimized) on that conversation; opening the conversation by any other route
+  withdraws its notification.
+
+The renderer decides what ended and what is displayed (`frontend/src/shared/attention/`, mounted
+once by `AttentionBridge` inside the router); the Electron main process applies the quiet rule
+again against the real window state and owns the notifications and the badge
+(`frontend/src/utils/attentionNotifier.js`, wired in `main.js`). The two talk over
+`window.attentionAPI` ([Architecture](../architecture.md#the-app-window-electron-main-process)).
+The Arena reports through the same bridge as one more source of answers.
+
+What shows depends on the operating system as well: macOS asks for permission at the first
+notification (refused, neither the banners nor the Dock count show; the sidebar dots do), Focus or
+Do Not Disturb holds the banners in the notification center, and Windows shows Erudi's toasts only
+for the installed app, whose Start menu shortcut carries the identifier the app announces itself
+with (`com.erudi.app`). A run from source shows them under Electron's name, or not at all.
+
 ### Persistence of a turn
 
 A turn first waits for the work its conversation already runs to end: a turn the client stopped,

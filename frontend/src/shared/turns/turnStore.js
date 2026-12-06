@@ -44,6 +44,8 @@ export function configureTurnStore({ fetcher: injected } = {}) {
 const records = new Map();
 const snapshots = new Map();
 const listeners = new Set();
+// Who hears that an answer ended (the system notifications, shared/attention).
+const endListeners = new Set();
 // The conversation the user is looking at (null between pages): what decides
 // a turn ends seen or unseen.
 let viewing = null;
@@ -525,6 +527,28 @@ function finalizeTurn(record, item, aborted) {
   const seen = viewing === record.id && !(typeof document !== "undefined" && document.hidden);
   record.unseen = seen || aborted ? null : final.sawError ? "error" : "done";
   publish(record.id);
+  if (!aborted) {
+    // After the publication: a listener reads the statuses this end set.
+    announceEnd({
+      id: record.id,
+      outcome: final.sawError ? "failed" : "answered",
+      content: final.content,
+      queued: record.queue.length,
+      titleDraft: record.titleDraft,
+    });
+  }
+}
+
+function announceEnd(event) {
+  endListeners.forEach((listener) => {
+    try {
+      listener(event);
+    } catch (error) {
+      // A listener's defect must not keep the turn from ending (the slot is
+      // released after this): recorded here, where it is caught.
+      log.error("A turn-ended listener failed", error);
+    }
+  });
 }
 
 async function dispatch(record, item) {
@@ -689,6 +713,23 @@ if (typeof window !== "undefined") {
   }
 }
 
+/** The conversation the page shows now (a string id), null between pages. */
+export function viewedConversation() {
+  return viewing;
+}
+
+/**
+ * Hears every answer that ended on its own — answered or failed, never one
+ * the user stopped, nor one of a conversation deleted or left: `{id, outcome:
+ * "answered"|"failed", content, queued, titleDraft}`, `queued` the messages
+ * still waiting in that conversation. Called after the statuses changed.
+ * Returns the unsubscribe function.
+ */
+export function onTurnEnded(listener) {
+  endListeners.add(listener);
+  return () => endListeners.delete(listener);
+}
+
 /** The page's refetch covered the settled turn (#303): the tail drops it. */
 export function acknowledgeSettled(id) {
   const record = records.get(String(id));
@@ -777,6 +818,7 @@ export function resetTurnStore() {
   }
   records.clear();
   snapshots.clear();
+  endListeners.clear();
   statusesCache = new Map();
   viewing = null;
   engineVersionCounter = 0;

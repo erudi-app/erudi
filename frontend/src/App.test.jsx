@@ -21,6 +21,10 @@ vi.mock("./contexts/KnowledgeBaseContext", () => ({
 }));
 const { syncLanguageMock } = vi.hoisted(() => ({ syncLanguageMock: vi.fn() }));
 vi.mock("./i18n/sync", () => ({ syncLanguageWithBackend: syncLanguageMock }));
+const { syncNotificationsMock } = vi.hoisted(() => ({ syncNotificationsMock: vi.fn() }));
+vi.mock("./utils/systemNotifications", () => ({
+  syncSystemNotificationsWithMain: syncNotificationsMock,
+}));
 
 import App from "./App.jsx";
 import { getApiBaseUrl } from "./config/api.js";
@@ -55,6 +59,15 @@ describe("App readiness", () => {
       emit({ event: "ready", port: 8766 });
     });
     await waitFor(() => expect(syncLanguageMock).toHaveBeenCalledWith(apiClient));
+  });
+
+  it("hands the System notifications switch to main once ready", async () => {
+    render(<App />);
+    expect(syncNotificationsMock).not.toHaveBeenCalled();
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    await waitFor(() => expect(syncNotificationsMock).toHaveBeenCalledWith(apiClient));
   });
 
   it("shows the loader until a ready event, then the models page", async () => {
