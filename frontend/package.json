@@ -74,7 +74,6 @@
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",
     "electron-log": "^5.4.4",
-    "electron-squirrel-startup": "^1.0.1",
     "electron-updater": "^6.8.9",
     "framer-motion": "^12.43.0",
     "i18next": "^26.7.2",

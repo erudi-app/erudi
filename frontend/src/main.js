@@ -358,10 +358,6 @@ app.on("render-process-gone", (_event, _contents, details) => {
   logError(describeProcessGone("renderer", details));
 });
 
-if (require("electron-squirrel-startup")) {
-  app.quit();
-}
-
 function resolvePackagedBackendPath() {
   // On Windows PyInstaller produces backend.exe; on macOS/Linux just backend
   const exeSuffix = process.platform === "win32" ? ".exe" : "";
@@ -786,10 +782,6 @@ const createWindow = async () => {
       // Personnalisation de la fenêtre - boutons à droite style Windows
       titleBarStyle: "default",
       frame: true,
-      icon:
-        process.platform !== "darwin"
-          ? path.join(__dirname, "..", "assets", "icons", "icon.png")
-          : undefined,
     });
     win = mainWindow;
 
