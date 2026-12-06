@@ -51,7 +51,11 @@ from src.agents.runner import (
     not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
-from src.domains.conversations.repository import ConversationRepository, MessageRepository
+from src.domains.conversations.repository import (
+    ConversationQueueRepository,
+    ConversationRepository,
+    MessageRepository,
+)
 from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversation_defaults
 from src.domains.llms.repository import detect_supports_vision
 from src.domains.conversations.schemas import ConversationQuery
@@ -108,6 +112,22 @@ TURN_ID_REUSED_MESSAGE = (
     f"{ERROR_SENTINEL} This message was already sent in this conversation; "
     f"it was not sent again."
 )
+
+# A query whose ``queue_id`` names no message queued in its conversation (it
+# was sent already, put back by the settle, deleted, or never queued):
+# refused before anything is written, like a reused turn id (a 409 from the
+# endpoint, or this ``refused`` reason on the stream's ``error`` event when
+# the queued message went after the endpoint looked).
+QUEUE_ITEM_GONE = "queue_item_gone"
+QUEUE_ITEM_GONE_MESSAGE = (
+    f"{ERROR_SENTINEL} This queued message was already sent or put back in the "
+    f"conversation; it was not sent again."
+)
+
+
+class _QueueItemGone(Exception):
+    """The queued message a question was to consume is no longer queued:
+    nothing was written (``ConversationService._persist_user_message``)."""
 
 
 def _ndjson(event: dict) -> str:
@@ -297,6 +317,7 @@ class ConversationService:
         logger.debug("Initializing ConversationService")
         self.conversation_repo = ConversationRepository(db)
         self.message_repo = MessageRepository(db)
+        self.queue_repo = ConversationQueueRepository(db)
         self.checkpointer = checkpointer
         self.runner = AgentRunner(checkpointer)
         self.db = db
@@ -452,10 +473,12 @@ class ConversationService:
         sequence reset, so a stale checkpointer thread would otherwise leak a deleted
         conversation's agent context into a future one with the same id (BLOCKER B3).
 
-        The pasted images its messages reference go too: only files whose real
+        Its queued messages go with its rows (``conversation_queue``, ON DELETE
+        CASCADE). The pasted images its messages and its queued messages
+        reference go too: only files whose real
         path is inside the app's pasted-images folder
         (``src.utils.pasted_images``), never a file the user picked from the
-        disk, and never one another conversation still references.
+        disk, and never one another conversation or a queued message still references.
 
         Nothing is deleted while a turn, a title, a compaction or a take-back
         still writes to the conversation: the delete closes it first
@@ -473,25 +496,42 @@ class ConversationService:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
+        # The images of its queued messages too: they go with it.
+        queued = [
+            self._user_display_content("", item.image_paths, item.image_paths)
+            for item in self.queue_repo.list_for(conversation_id)
+            if item.image_paths
+        ]
         return self._pasted_images_in_rows(
-            self.message_repo.get_messages_by_conversation(conversation_id)
+            self.message_repo.get_messages_by_conversation(conversation_id), queued
         )
 
     @staticmethod
-    def _pasted_images_in_rows(rows) -> list[PastedImage]:
-        """The pasted images the user rows among ``rows`` reference."""
-        contents = [m.content for m in rows if m.sender == "user"]
+    def _pasted_images_in_rows(rows, extra_contents=()) -> list[PastedImage]:
+        """The pasted images the user rows among ``rows`` reference, and those
+        of ``extra_contents`` (marker strings: a queue's images)."""
+        contents = [m.content for m in rows if m.sender == "user"] + list(extra_contents)
         if not any("[image_path:" in c for c in contents):
             return []
         return pasted_images_in(contents, pasted_images_dir())
 
     def _remove_pasted_images(self, conversation_id: int, images: list[PastedImage]) -> None:
-        """Remove the images no remaining message references (read after the
-        conversation's own rows are gone)."""
+        """Remove the images no remaining message and no remaining queued
+        message references (read after the conversation's own rows are
+        gone)."""
+        queued_paths = self.queue_repo.image_paths()
+        queued = {
+            image.path
+            for image in pasted_images_in(
+                [self._user_display_content("", queued_paths, queued_paths)],
+                pasted_images_dir(),
+            )
+        }
         unshared = [
             image
             for image in images
-            if not self.db.query(Message.id)
+            if image.path not in queued
+            and not self.db.query(Message.id)
             .filter(Message.content.contains(image.marker, autoescape=True))
             .first()
         ]
@@ -729,6 +769,34 @@ class ConversationService:
                 detail={"reason": TURN_ID_REUSED},
             )
 
+    async def refuse_gone_queue_item(self, conversation_id: int, queue_id: Optional[str]) -> None:
+        """Refuse a query whose ``queue_id`` names no message queued in the
+        conversation, before its stream starts: a 409 (``reason:
+        queue_item_gone``), nothing written. The message was sent already,
+        put back by the settle or deleted: sending it would write it twice."""
+        if queue_id is None:
+            return
+        if not await run_in_threadpool(self._is_queued, conversation_id, queue_id):
+            raise StateConflictException(
+                "This queued message was already sent or put back in the conversation.",
+                status_code=409,
+                detail={"reason": QUEUE_ITEM_GONE},
+            )
+
+    def _is_queued(self, conversation_id: int, queue_id: str) -> bool:
+        item = self.queue_repo.get(queue_id)
+        return item is not None and item.conversation_id == conversation_id
+
+    @staticmethod
+    def _queue_item_gone_event() -> dict:
+        """The stream's refusal of a queued message no longer queued."""
+        return {
+            "t": "error",
+            "text": QUEUE_ITEM_GONE_MESSAGE,
+            "refused": QUEUE_ITEM_GONE,
+            "request_id": get_request_id(),
+        }
+
     async def query_and_respond_stream(
         self,
         conversation_id: int,
@@ -771,8 +839,16 @@ class ConversationService:
         The turn first waits for the conversation's work registered before it
         (``turn``, its own registration, is left out) to end, bounded
         (``ConversationTurns.wait_for_open``): a stopped turn still persisting
-        its answer, or a title. Its question is written after theirs, so the
-        rows keep the order of the exchanges.
+        its answer, a title, or the settle of its queued messages. Its
+        question is written after theirs, so the rows keep the order of the
+        exchanges.
+
+        A turn that sends a queued message (``payload.queue_id``) deletes it
+        from the queue in the transaction that writes its question
+        (``_persist_user_message``). A queued message no longer queued -- seen
+        once the earlier work has ended, or by that transaction -- is refused
+        like a reused turn id, before anything is written: an ``error`` event
+        with ``refused: "queue_item_gone"``, then ``done`` without ids.
 
         One JSON object per line: ``turn`` (the question is persisted:
         ``user_message_id``, and the ``client_turn_id`` the request carried or
@@ -851,6 +927,19 @@ class ConversationService:
             )
             yield _ndjson(_done_event(None, None))
             return
+        if payload.queue_id is not None and not await run_in_threadpool(
+            self._is_queued, conversation_id, payload.queue_id
+        ):
+            # The queued message went after the endpoint looked (the settle
+            # put it back, another send took it): refused before anything
+            # is written. The write below checks again, atomically.
+            logger.info(
+                f"Query refused: its queued message is no longer queued in "
+                f"conversation {conversation_id}"
+            )
+            yield _ndjson(self._queue_item_gone_event())
+            yield _ndjson(_done_event(None, None))
+            return
 
         try:
             conversation, llm = await run_in_threadpool(
@@ -889,7 +978,7 @@ class ConversationService:
         def _persist_question(content: str) -> None:
             nonlocal user_message_id
             user_message_id = self._persist_user_message(
-                conversation_id, content, payload.client_turn_id
+                conversation_id, content, payload.client_turn_id, payload.queue_id
             )
 
         def _persist_answer(content: str, persist_trace: Optional[list]) -> None:
@@ -942,15 +1031,26 @@ class ConversationService:
             # Read BEFORE the user message is persisted: a new conversation
             # shows its first-reply hint, not the idle-reload notice.
             has_turns = await run_in_threadpool(self.message_repo.has_messages, conversation_id)
-            await _write_shielded(
-                _persist_question,
-                self._user_display_content(
-                    payload.question,
-                    payload.images,
-                    payload.image_paths or [],
-                    attachments.paths,
-                ),
-            )
+            try:
+                await _write_shielded(
+                    _persist_question,
+                    self._user_display_content(
+                        payload.question,
+                        payload.images,
+                        payload.image_paths or [],
+                        attachments.paths,
+                    ),
+                )
+            except _QueueItemGone:
+                # Consumed by another writer between the check above and
+                # this transaction: the question was rolled back with it.
+                logger.info(
+                    f"Query refused: its queued message was taken meanwhile in "
+                    f"conversation {conversation_id}"
+                )
+                yield _ndjson(self._queue_item_gone_event())
+                yield _ndjson(_done_event(None, None))
+                return
             # The question is persisted: its row id, and the client's name for
             # the turn echoed, before anything else the turn says.
             yield _ndjson(
@@ -1362,17 +1462,35 @@ class ConversationService:
         return f"{question} {marker_str}".strip() if question.strip() else marker_str
 
     def _persist_user_message(
-        self, conversation_id: int, content: str, client_turn_id: Optional[str] = None
+        self,
+        conversation_id: int,
+        content: str,
+        client_turn_id: Optional[str] = None,
+        queue_id: Optional[str] = None,
     ) -> int:
-        """Write the turn's question; returns its row id."""
-        message = self.message_repo.create_message(
-            conversation_id=conversation_id,
-            sender="user",
-            content=content,
-            client_turn_id=client_turn_id,
-        )
-        self.conversation_repo.update_last_message_time(conversation_id)
-        self.db.commit()
+        """Write the turn's question; returns its row id.
+
+        With ``queue_id``, the queued message it sends is deleted in the
+        same transaction (one commit): the message is never both queued and
+        sent, never neither. When it is no longer queued (another writer took
+        it), nothing is written and ``_QueueItemGone`` is raised; any failure
+        rolls both back. The queue row is deleted first: its row lock is
+        taken before anything else, in the settle's order (queue rows, then
+        message rows), so the two never wait for each other in a cycle."""
+        try:
+            if queue_id is not None and not self.queue_repo.consume(conversation_id, queue_id):
+                raise _QueueItemGone(queue_id)
+            message = self.message_repo.create_message(
+                conversation_id=conversation_id,
+                sender="user",
+                content=content,
+                client_turn_id=client_turn_id,
+            )
+            self.conversation_repo.update_last_message_time(conversation_id)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         return message.id
 
     def _persist_assistant_message(
@@ -1486,8 +1604,10 @@ class ConversationService:
         new since the last manual compaction: nothing is loaded or stored).
         Refused with a 409 when the conversation has no model (it is never
         re-assigned one) or, read under the generation guard, ends with a
-        question that has no answer (an answer of any kind, a failed one
-        included, is accepted). The runner compacts (``AgentRunner.acompact``:
+        question that has no answer: a turn killed before it ended, or the
+        queued messages the settle put back (``src.domains.conversations.queue``).
+        An answer of any kind, a failed one included, is accepted. The runner
+        compacts (``AgentRunner.acompact``:
         busy -> 409, a summary or a thread write that fails ->
         ``CompactionFailedException``, the conversation deleted meanwhile ->
         ``ConversationNotFoundException``); the separator -- the compaction's

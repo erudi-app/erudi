@@ -2501,11 +2501,13 @@ class AgentRunner:
         from langgraph.errors import GraphRecursionError
 
         from src.agents.middleware import (
+            _AlternationSeparatorMiddleware,
             _FoldSystemIntoUserMiddleware,
             _KbBeforeWebMiddleware,
             _KbContextMiddleware,
             _StripImagesForTextModel,
         )
+        from src.engines.alternation_capability import model_requires_alternation
         from src.engines.system_role_capability import model_supports_system_role
 
         engine = config.LLM_Engine
@@ -2653,6 +2655,13 @@ class AgentRunner:
                     # turn. Innermost (added last), so it folds the FINAL messages
                     # after the KB merge has shaped the last user message.
                     middleware = [*middleware, _FoldSystemIntoUserMiddleware()]
+                if await run_in_threadpool(model_requires_alternation, getattr(llm, "link", None)):
+                    # The template rejects two user messages in a row (Gemma,
+                    # Mistral), which a conversation holds after a settle of
+                    # its queue: an empty answer between them, in the request
+                    # only. Innermost, on the final messages. A model without
+                    # that rule gets no middleware: its request is unchanged.
+                    middleware = [*middleware, _AlternationSeparatorMiddleware()]
                 agent = create_agent(
                     model,
                     tools=effective_tools,
@@ -3544,6 +3553,46 @@ class AgentRunner:
             raise ConversationNotFoundException(thread_id)
         await reset_prefix_after_rewrite(engine)
         await store.save_separator(event)
+
+    async def aappend_questions(self, thread_id: str, questions: list) -> None:
+        """Append ``questions`` (``HumanMessage``s) at the end of the thread,
+        as the ``model`` node, without running anything: the queued messages
+        the settle puts back (``src.domains.conversations.queue``). A thread
+        that does not exist yet is created. No model is built or called and
+        the generation guard is not taken; the prefix cache needs no reset,
+        since the history it holds is extended, never rewritten. A message
+        whose id is already in the thread replaces it in place
+        (``add_messages``), so writing the same questions again adds nothing.
+        Raises when the checkpointer cannot write."""
+        await self._write_thread_messages(thread_id, list(questions))
+
+    async def aremove_questions(self, thread_id: str, ids: list) -> None:
+        """Remove the messages ``ids`` from the thread (``RemoveMessage``), as
+        the ``model`` node, without running anything: a settle whose rows
+        could not be written takes back the questions it appended. Raises
+        when the checkpointer cannot write."""
+        from langchain_core.messages import RemoveMessage
+
+        await self._write_thread_messages(thread_id, [RemoveMessage(id=i) for i in ids])
+
+    async def _write_thread_messages(self, thread_id: str, messages: list) -> None:
+        from langchain.agents import create_agent
+
+        from src.agents.middleware import CompactionState, UnusedChatModel
+
+        # The compaction state schema, as a turn's agent has it, so the
+        # write keeps the compaction pause the thread may hold.
+        agent = create_agent(
+            UnusedChatModel(),
+            tools=[],
+            checkpointer=self.checkpointer,
+            state_schema=CompactionState,
+        )
+        await agent.aupdate_state(
+            {"configurable": {"thread_id": thread_id}},
+            {"messages": messages},
+            as_node="model",
+        )
 
     @staticmethod
     async def _end_manual_compaction(
