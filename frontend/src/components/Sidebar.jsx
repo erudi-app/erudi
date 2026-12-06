@@ -15,12 +15,20 @@ import { useTranslation } from "react-i18next";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { DIAGNOSTICS_PATH, SETTINGS_PATH } from "../utils/routes";
 import useBugCounter from "../shared/hooks/useBugCounter";
+import { useArenaStatus } from "../shared/turns/useArena";
+
+// The Arena entry says a comparison ended out of sight, with the
+// conversations' vocabulary (ChatCollapsibleSection's row dots): ready (a
+// solid emerald dot) or failed (a solid red dot), until the Arena is opened.
+const ARENA_INDICATORS = {
+  "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
+  "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
+};
 
 /**
  * Sidebar with icons that highlight based on the current route.
  */
 export default function Sidebar({
-  disabled = false,
   onToggleSidebar,
   showCollapsible = false,
   collapsed = false,
@@ -33,6 +41,7 @@ export default function Sidebar({
   const [isBrainHovering, setIsBrainHovering] = useState(false);
   const { isDownloading } = useDownloadModal();
   const { count: bugCount, label: bugBadgeLabel } = useBugCounter();
+  const arenaIndicator = ARENA_INDICATORS[useArenaStatus()];
   const location = useLocation();
   const isModelsActive = location.pathname === "/erudi/models";
   const isChatActive =
@@ -44,11 +53,7 @@ export default function Sidebar({
   const isDiagnosticsActive = location.pathname === DIAGNOSTICS_PATH;
 
   return (
-    <div
-      className={`w-14 bg-[#121212] mt-0 flex flex-col items-center transition-opacity duration-200 ${
-        disabled ? "opacity-50 pointer-events-none select-none" : ""
-      }`}
-    >
+    <div className="w-14 bg-[#121212] mt-0 flex flex-col items-center">
       {showBrainCollapsible ? (
         <button
           aria-label={t("common:nav.toggleModelsSidebar")}
@@ -137,11 +142,20 @@ export default function Sidebar({
           isArenaActive ? "border-green-500" : "border-transparent"
         }`}
       >
-        <Swords
-          className={`w-5 h-5 transition-colors duration-200 ${
-            isArenaActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-          }`}
-        />
+        <span className="relative inline-flex">
+          <Swords
+            className={`w-5 h-5 transition-colors duration-200 ${
+              isArenaActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
+            }`}
+          />
+          {arenaIndicator && (
+            <span
+              role="status"
+              aria-label={t(arenaIndicator.labelKey)}
+              className={`absolute -top-1 -right-1.5 h-2 w-2 rounded-full ${arenaIndicator.className}`}
+            />
+          )}
+        </span>
       </Link>
       <Link
         to="/erudi/attach_knowledge_base"
@@ -219,7 +233,6 @@ export default function Sidebar({
 }
 
 Sidebar.propTypes = {
-  disabled: PropTypes.bool,
   onToggleSidebar: PropTypes.func,
   isSidebarCollapsed: PropTypes.bool,
 };

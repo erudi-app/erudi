@@ -217,7 +217,8 @@
     "interrupted": "Réponse interrompue",
     "takeBack": "Reprendre mon message",
     "takingBack": "Reprise du message en cours…",
-    "takeBackFailed": "La reprise n'a pas pu être confirmée. Votre message est revenu dans la zone de saisie ; l'ancienne copie peut rester dans la conversation."
+    "takeBackFailed": "La reprise n'a pas pu être confirmée. Votre message est revenu dans la zone de saisie ; l'ancienne copie peut rester dans la conversation.",
+    "regenerate": "Relancer la réponse"
   },
   "queue": {
     "label": "En file d'attente",

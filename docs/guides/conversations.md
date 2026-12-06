@@ -615,8 +615,17 @@ app, not to the page that shows it. A session store (`turnStore.js`) owns the fe
 accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line splitting
 (`readNdjson.js`, shared with the Arena's reader) and the title stream, and serializes the
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
-backend's generation lock: one FIFO by arrival; the Arena streams outside it and serializes on the
-backend's lock alone). The conversation page renders the rows it fetched plus the store's tail (the
+backend's generation lock: one FIFO by arrival across the conversations and the Arena). The
+Arena's comparison has its own session store (`arenaStore.js`): the panels, their answers of this
+session, the comparison running and the Arena's own queue, never mixed with a conversation's. A
+comparison (every panel's request) or one panel's regenerated answer holds the slot as one job, so
+leaving the Arena keeps it running; the model list is read again before each job, and a panel whose
+model is gone takes the model at its place. A job that ends out of sight marks the sidebar's Arena
+entry until the Arena is opened: failed when every panel of it failed, ready otherwise, a newer
+job's outcome replacing an older one and a job the user stopped leaving it as it is. As in a
+conversation, a comparison failed in every panel stops the Arena's queue and puts its prompts back
+into the Arena's composer. Nothing of it is persisted (the backend keeps no Arena history).
+The conversation page renders the rows it fetched plus the store's tail (the
 live bubbles, the messages queued behind them (see
 [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)), and the
 just-ended turn until a refetch of rows newer than the turn covers it), so an
@@ -1990,8 +1999,8 @@ the prompt names it
    drops the notice once `active` is false; a failed poll, or `active: null` (no reading),
    keeps it. The notice carries **Free the graphics card**: it unloads the conversation's model
    (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the header's Unload
-   button), is disabled while a conversation's turn holds the engine (this one's or another's;
-   an Arena run is not on the renderer's slot — the backend then refuses the same way), says
+   button), is disabled while a conversation's turn or an Arena comparison holds the renderer's engine
+   slot, says
    why on a `409` ("The model is
    busy; try again in a moment." or "Another model is loaded now.") and keeps the notice then,
    and drops the notice once the model is unloaded (the header's Unload button then reads the

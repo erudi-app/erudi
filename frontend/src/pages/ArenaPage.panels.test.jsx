@@ -59,6 +59,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import apiClient from "../services/api/client";
 import ArenaPage from "./ArenaPage.jsx";
+import { resetArenaStore } from "../shared/turns/arenaStore";
 
 const encoder = new TextEncoder();
 
@@ -87,6 +88,9 @@ const renderArena = async (models = MODELS) => {
 };
 
 beforeEach(() => {
+  // The comparison lives in the app-level Arena store: each test starts
+  // from a fresh Arena.
+  resetArenaStore();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockResolvedValue(streamOf("ok"));
   apiClient.get.mockReset();
@@ -111,7 +115,7 @@ describe("ArenaPage per-panel failure isolation", () => {
     expect(screen.getAllByText(/\[Error\]/)).toHaveLength(1);
   });
 
-  it("reports [Model not found] without any request for an unknown panel model", async () => {
+  it("moves a panel whose model is gone to an available one before the run", async () => {
     await renderArena();
 
     // Point the first panel at a model that no longer exists locally.
@@ -120,10 +124,25 @@ describe("ArenaPage per-panel failure isolation", () => {
 
     fireEvent.click(screen.getByText("SEND_PLAIN"));
 
-    expect(await screen.findByText(/\[Model not found\]/)).toBeTruthy();
-    // Only the healthy panel fired a request.
-    await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(1));
-    expect(String(tracedFetchMock.mock.calls[0][0])).toContain("/arena/2/");
+    // The run reads the model list again: the panel takes the model at its
+    // place, and no request names the model that is gone.
+    expect(await screen.findByText("panel:m1")).toBeTruthy();
+    await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(2));
+    expect(tracedFetchMock.mock.calls.map(([url]) => String(url)).sort()).toEqual([
+      expect.stringContaining("/arena/1/"),
+      expect.stringContaining("/arena/2/"),
+    ]);
+  });
+
+  it("reports [Model not found] without any request when no model is on disk", async () => {
+    apiClient.get.mockResolvedValue([]);
+    render(<ArenaPage />);
+    await waitFor(() => expect(screen.getAllByText("panel:")).toHaveLength(2));
+
+    fireEvent.click(screen.getByText("SEND_PLAIN"));
+
+    expect(await screen.findAllByText(/\[Model not found\]/)).toHaveLength(2);
+    expect(tracedFetchMock).not.toHaveBeenCalled();
   });
 
   it("ignores an empty ask entirely", async () => {

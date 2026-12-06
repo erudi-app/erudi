@@ -217,7 +217,8 @@
     "interrupted": "Answer interrupted",
     "takeBack": "Take back my message",
     "takingBack": "Taking back your message…",
-    "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread."
+    "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread.",
+    "regenerate": "Regenerate the answer"
   },
   "queue": {
     "label": "Queued",

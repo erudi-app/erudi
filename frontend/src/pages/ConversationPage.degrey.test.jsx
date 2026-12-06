@@ -11,15 +11,12 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-libra
 // event, and never in the composer). A turn in ANOTHER conversation disables
 // nothing here.
 
-const { tracedFetchMock, navigateMock, paramsMock, sidebarProps, historyProps } = vi.hoisted(
-  () => ({
-    tracedFetchMock: vi.fn(),
-    navigateMock: vi.fn(),
-    paramsMock: { id: "7" },
-    sidebarProps: [],
-    historyProps: [],
-  })
-);
+const { tracedFetchMock, navigateMock, paramsMock, historyProps } = vi.hoisted(() => ({
+  tracedFetchMock: vi.fn(),
+  navigateMock: vi.fn(),
+  paramsMock: { id: "7" },
+  historyProps: [],
+}));
 
 vi.mock("../services/api/client", () => ({
   default: { get: vi.fn(async () => []), patch: vi.fn(), put: vi.fn() },
@@ -31,14 +28,9 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-// The nav rail and the history section record the props the page hands them:
-// the de-grey is that no turn ever disables them.
-vi.mock("../components/Sidebar", () => ({
-  default: (props) => {
-    sidebarProps.push(props);
-    return null;
-  },
-}));
+// The history section records the props the page hands it: the de-grey is
+// that no turn ever disables it. (The nav rail has nothing to disable.)
+vi.mock("../components/Sidebar", () => ({ default: () => null }));
 vi.mock("../components/ChatCollapsibleSection", () => ({
   default: (props) => {
     historyProps.push(props);
@@ -144,7 +136,6 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => {};
   resetTurnStore();
   paramsMock.id = "7";
-  sidebarProps.length = 0;
   historyProps.length = 0;
   queryStream = controlledStream();
   tracedFetchMock.mockReset();
@@ -165,7 +156,6 @@ describe("de-greying (#604)", () => {
       await startTurnHere({ streaming: phase === "streaming" });
 
       // Nothing app-wide is disabled by a turn.
-      expect(sidebarProps.at(-1).disabled).toBeFalsy();
       expect(historyProps.at(-1).disabled).toBeFalsy();
       expect(composer().disabled).toBe(false);
       openSettings();

@@ -69,6 +69,8 @@ function QuestionInputBody({
   onSend,
   onStop,
   answering = false,
+  // The square's tooltip: the Arena's says "the answers".
+  stopLabel,
   disabled = false,
   className = "",
   canAttachImages = true,
@@ -85,9 +87,9 @@ function QuestionInputBody({
   // send nothing and `onUnavailableCommand` says why (never listed).
   unavailableCommands = [],
   onUnavailableCommand,
-  // Arrow Up in an empty composer: the conversation's last queued message
-  // comes back (the page restores it through `queueRestore`). Returns whether
-  // one did; without one the key does what it always does.
+  // Arrow Up in an empty composer: the conversation's (or the Arena's) last
+  // queued message comes back (the page restores it through `queueRestore`).
+  // Returns whether one did; without one the key does what it always does.
   onRecallQueued,
   // Where this composer's unsent content is kept (shared/composerDrafts.js):
   // the conversation id, "new" or "arena". Without one nothing is kept.
@@ -156,6 +158,7 @@ function QuestionInputBody({
   const optionId = (name) => `${listId}-${name}`;
 
   const stopMode = answering && typeof onStop === "function";
+  const effectiveStopLabel = stopLabel ?? t("chat:composer.stop");
   const canSend = !disabled && (value.trim() !== "" || images.length > 0 || attachments.length > 0);
 
   // Clipboard images have no source path, so persist their bytes to a real file
@@ -761,8 +764,8 @@ function QuestionInputBody({
             <button
               onClick={onStop}
               className="inline-flex items-center justify-center p-2 text-white/70 hover:text-white transition"
-              aria-label={t("chat:composer.stop")}
-              title={t("chat:composer.stop")}
+              aria-label={effectiveStopLabel}
+              title={effectiveStopLabel}
             >
               <Square className="w-5 h-5" fill="currentColor" />
             </button>
@@ -800,6 +803,7 @@ const questionInputPropTypes = {
   onSend: PropTypes.func.isRequired,
   onStop: PropTypes.func,
   answering: PropTypes.bool,
+  stopLabel: PropTypes.string,
   disabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,
