@@ -725,6 +725,20 @@ class ConversationNotFoundException(AppBaseException):
         )
 
 
+class QueueItemNotFoundException(AppBaseException):
+    """Exception raised when a queued message cannot be found by its
+    ``queue_id`` (``PATCH /conversations/queue/{queue_id}``): it was sent,
+    put back in its conversation, deleted, or never queued."""
+
+    def __init__(self, queue_id: str, trace: Optional[str] = None):
+        super().__init__(
+            message=f"Queued message {queue_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="QUEUE_ITEM_NOT_FOUND",
+            trace=trace,
+        )
+
+
 class MessageNotFoundException(AppBaseException):
     """Exception raised when a message cannot be found by ID.
 

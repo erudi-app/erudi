@@ -51,6 +51,15 @@ export function requestSlot(scope, key) {
   });
 }
 
+/**
+ * Who holds the slot: `{ scope, key }` ("chat" and the conversation id, or
+ * "arena"), or null when it is free. What a message queued behind it is
+ * told it waits for.
+ */
+export function getSlotHolder() {
+  return current === null ? null : { scope: current.scope, key: current.key };
+}
+
 /** Whether any turn holds the slot. */
 export function isEngineBusy() {
   return current !== null;

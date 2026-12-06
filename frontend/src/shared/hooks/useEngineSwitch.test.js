@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useEngineSwitch } from "./useEngineSwitch";
+import { isQueueHeldForBackendRestart, resumeAfterBackendRestart } from "../turns/turnStore";
 
 vi.mock("../../services/api/client", () => ({
   apiClient: { get: vi.fn(), put: vi.fn() },
@@ -77,5 +78,32 @@ describe("useEngineSwitch — one switch at a time", () => {
 
     expect(persist).not.toHaveBeenCalled();
     expect(window.backendAPI.restartBackend).not.toHaveBeenCalled();
+  });
+});
+
+describe("useEngineSwitch — the conversations' queue across the restart", () => {
+  afterEach(() => {
+    resumeAfterBackendRestart();
+  });
+
+  it("holds the queue before the backend goes, and lets it go when the restart fails", async () => {
+    window.backendAPI.restartBackend = vi.fn(async () => {
+      order.push(isQueueHeldForBackendRestart() ? "restart (held)" : "restart");
+    });
+    const { result } = renderHook(() => useEngineSwitch({ persist: vi.fn(async () => {}) }));
+    await act(async () => {
+      await result.current.requestSwitch("cpu");
+    });
+    // Held until the new backend is ready (App.jsx releases it then).
+    expect(order).toEqual(["restart (held)"]);
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+
+    window.backendAPI.restartBackend = vi.fn(async () => {
+      throw new Error("refused");
+    });
+    await act(async () => {
+      await result.current.requestSwitch("auto");
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(false);
   });
 });

@@ -211,6 +211,16 @@ def _expand(paths: Sequence[str]) -> tuple[list[Path], list[AttachmentIssue]]:
     return files, issues
 
 
+def attachment_files(paths: Optional[Iterable[str]]) -> list[str]:
+    """The files the attached ``paths`` stand for, as a turn lists them
+    (``ResolvedAttachments.paths``: a folder walked, duplicates dropped, the
+    count capped), without reading any of them. Blocking (a folder walk)."""
+    if not paths:
+        return []
+    files, _issues = _expand(list(paths))
+    return [str(p) for p in files]
+
+
 def _read_one(reader: DocumentReader, path: Path) -> tuple[str, Optional[str]]:
     """Extract one file. Returns ``(text, reason)``; ``reason`` is None on
     success and a key of ``REASON_TEXT`` otherwise. Never raises."""

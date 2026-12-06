@@ -71,9 +71,6 @@ function QuestionInputBody({
   answering = false,
   // The square's tooltip: the Arena's says "the answers".
   stopLabel,
-  // Arrow Up in the empty composer: brings back the last queued message
-  // (returns whether there was one; otherwise the key is the caret's).
-  onRecallQueued,
   disabled = false,
   className = "",
   canAttachImages = true,
@@ -90,6 +87,10 @@ function QuestionInputBody({
   // send nothing and `onUnavailableCommand` says why (never listed).
   unavailableCommands = [],
   onUnavailableCommand,
+  // Arrow Up in an empty composer: the conversation's (or the Arena's) last
+  // queued message comes back (the page restores it through `queueRestore`).
+  // Returns whether one did; without one the key does what it always does.
+  onRecallQueued,
   // Where this composer's unsent content is kept (shared/composerDrafts.js):
   // the conversation id, "new" or "arena". Without one nothing is kept.
   draftKey,
@@ -461,7 +462,7 @@ function QuestionInputBody({
     if (
       e.key === "ArrowUp" &&
       onRecallQueued &&
-      value === "" &&
+      value.trim() === "" &&
       images.length === 0 &&
       attachments.length === 0 &&
       onRecallQueued()
@@ -803,7 +804,6 @@ const questionInputPropTypes = {
   onStop: PropTypes.func,
   answering: PropTypes.bool,
   stopLabel: PropTypes.string,
-  onRecallQueued: PropTypes.func,
   disabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,
@@ -824,6 +824,7 @@ const questionInputPropTypes = {
     })
   ),
   onUnavailableCommand: PropTypes.func,
+  onRecallQueued: PropTypes.func,
 };
 
 QuestionInputBody.propTypes = questionInputPropTypes;
