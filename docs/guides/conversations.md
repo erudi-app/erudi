@@ -609,7 +609,9 @@ accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line sp
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
 backend's generation lock: one FIFO by arrival; the Arena streams outside it and serializes on the
 backend's lock alone). The conversation page renders the rows it fetched plus the store's tail (the
-live bubbles, and the just-ended turn until a refetch of rows newer than the turn covers it), so an
+live bubbles, the messages queued behind them (see
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)), and the
+just-ended turn until a refetch of rows newer than the turn covers it), so an
 answer keeps being written when the user looks elsewhere, the sidebar marks its conversation —
 answering while it writes, then answer ready or failed until the conversation is seen again — and
 coming back reattaches to the accumulated text. The requests go through
@@ -694,7 +696,8 @@ while its question row exists, checked in the same transaction).
 
 ## Queued messages
 
-A message sent while an answer is being written waits its turn in a queue the renderer owns. The
+A message sent while an answer is being written waits its turn in a queue the renderer owns (see
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)). The
 renderer mirrors that queue in the `conversation_queue` table, so a reload, a closed window or a
 quit finds the messages again. The table holds one row per queued message: its `queue_id` (a UUID
 the client generates, the same form as `client_turn_id`, kept in lowercase), its conversation, its
@@ -869,6 +872,81 @@ id of the matching Diagnostics entry), and persisted as `{"t": "error_detail", "
 holds `error_detail` or, for turns stored before this existed, when its content ends with the exact
 generic apology; such an older turn shows the translated headline and no Details. A failure after
 part of the answer was written keeps that text above the red headline, with Details.
+
+## Messages sent while an answer is written
+
+The composer is never locked by an answer: a message sent while one is being written, in this
+conversation or another, is accepted at once and waits its turn in the renderer's queue
+(`frontend/src/shared/turns/turnStore.js`). The engine slot (`engineSlot.js`) answers one message
+at a time, in the order they were sent across the whole app, whether or not their conversation is
+on screen; each is answered with its own conversation's model and settings as they are when its
+turn comes (a `/model` switch made meanwhile applies to it). Every message that does not start at
+once shows as queued and is mirrored (below).
+
+- **Where it shows.** In its conversation, a queued message shows below the answer being written,
+  dimmed and labelled "Queued" (`components/QueuedMessage.jsx`), and moves down as that answer
+  grows; when its turn comes it becomes the next exchange in place. The sidebar shows a
+  conversation whose messages wait behind another one as waiting (a hollow dot) and the one being
+  answered as answering.
+- **The notice.** A message that does not start at once gets a short line above the composer
+  (`components/QueueNotice.jsx`, `role="status"`, polite, gone about four seconds after it was
+  said). Its sentence says what the message waits for, read from the slot's holder
+  (`getSlotHolder()`): the Arena, another conversation (this conversation's queued messages wait
+  behind it too), or this conversation's own answer or earlier messages. A message that waits only
+  for the previous page's settle or a backend restart gets no notice.
+- **Taking a queued message back.** A click on the bubble itself (not the width of its row), or
+  Enter or Space on it, brings it back into the composer to be edited, above anything typed, with
+  the focus in the composer, and it leaves the queue. A press that drags or selects text pulls
+  nothing back, so the text can be selected. The bubble is named by its own text and described by
+  its "Queued" label and how to edit it. Arrow Up in an empty composer (no text, no image, no
+  document, the slash drop-up closed, no input method composing) does the same for the last
+  message queued in this conversation. A message already sent is never taken back this way. Stop
+  and **Take back my message** return the queued messages too (see
+  [Stopping an answer and taking a message back](#stopping-an-answer-and-taking-a-message-back)).
+- **A failed answer stops the queue.** When an answer fails (an error event, a refusal, a lost
+  connection; never the user's own Stop, nor a backend restart the app asked for), the messages
+  queued in that conversation come back into its composer, in order, and nothing is sent by
+  itself; the other conversations' messages go on. When the failure carries an engine code (the
+  model cannot run on this machine), every conversation's queued messages come back into their own
+  composers, since the next one would fail the same way. A conversation that is not on screen gets
+  them when its composer next mounts (`queueRestore`).
+- **A message that never reached the backend is never lost.** When a turn ends with an error before
+  the backend named its question (no `turn` event: the connection lost, the backend restarted, the
+  request or its turn id refused), the message comes back into its conversation's composer with
+  its images and documents, ahead of any queued message returned with it, and the red line stays
+  in the thread. A take-back gives the message back through the page, and a Stop before the
+  backend named it still sends it (saved as interrupted).
+
+**Kept across a restart.** Each queued message of a conversation that is not ephemeral is written
+to the backend's queue (`POST /erudi/conversations/{id}/queue` with a `queue_id` the renderer
+generates, see [Queued messages](#queued-messages)) before it can be sent, and its `/query` then
+carries that `queue_id`, so the backend deletes the row in the transaction that writes the
+question. The writes of one conversation go one after the other, so the rows keep the order the
+messages were sent in; a write waits for the settle below and for a backend restart to end. A
+message that starts at once is never written there, nor is any message of an ephemeral
+conversation. A write that fails keeps the message queued for this session, with one WARNING: it is
+then lost if the window closes before it is sent.
+
+The row is deleted (`DELETE /erudi/conversations/queue/{queue_id}`) when the message leaves the
+queue unsent (taken back, returned by Stop, a take-back or a failure, its conversation deleted) and
+when its turn ends before the backend named its question (the turn's `turn` event never came: taken
+back or the connection lost during its preparation, its turn id refused, its backend restarted), so
+the next start never shows it as sent. A DELETE that fails (one WARNING), or that is due while the
+backend restarts, is asked again when the backend is ready and before the next message is sent.
+
+At every start and window reload, the renderer calls `POST /erudi/conversations/queue/settle` once
+(`frontend/src/shared/turns/queueSettle.js`) before any page reads a conversation (`App.jsx` keeps
+the loading screen until it answers) and before the turn store sends anything: the messages the
+previous page left show as plain sent messages without an answer. A failed settle is one WARNING;
+its messages stay queued for the next start. A backend restarted while the window stays open (the
+inference-engine switch, `useEngineSwitch`; the sidebar's **Restart**, `ConnectionStatus`; the
+error screen's **Retry**) is not a new page: the queue holds from just before the restart
+(`holdForBackendRestart`), the answer the restart cuts gives nothing back, and the queued messages
+are sent, in order, once the new backend is ready (`App.jsx` calls `resumeAfterBackendRestart` on
+`ready`, as does the restart's caller when the restart fails). When a `/query` names a queued
+message the backend no longer holds (`queue_item_gone`, a 409 or the stream's `refused` reason: it
+was already sent or put back), the message leaves the thread, the page reads the conversation
+again, the notice says it was not sent again, and the queue goes on.
 
 ## Stopping an answer and taking a message back
 

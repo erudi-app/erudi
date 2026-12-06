@@ -85,6 +85,10 @@ function QuestionInputBody({
   // send nothing and `onUnavailableCommand` says why (never listed).
   unavailableCommands = [],
   onUnavailableCommand,
+  // Arrow Up in an empty composer: the conversation's last queued message
+  // comes back (the page restores it through `queueRestore`). Returns whether
+  // one did; without one the key does what it always does.
+  onRecallQueued,
   // Where this composer's unsent content is kept (shared/composerDrafts.js):
   // the conversation id, "new" or "arena". Without one nothing is kept.
   draftKey,
@@ -452,6 +456,17 @@ function QuestionInputBody({
         return;
       }
     }
+    if (
+      e.key === "ArrowUp" &&
+      onRecallQueued &&
+      value.trim() === "" &&
+      images.length === 0 &&
+      attachments.length === 0 &&
+      onRecallQueued()
+    ) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -805,6 +820,7 @@ const questionInputPropTypes = {
     })
   ),
   onUnavailableCommand: PropTypes.func,
+  onRecallQueued: PropTypes.func,
 };
 
 QuestionInputBody.propTypes = questionInputPropTypes;

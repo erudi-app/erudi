@@ -238,6 +238,9 @@ export default function ChatPage() {
           // A just-created conversation has no rows: every persisted row is
           // the turn's own.
           baselineRowId: 0,
+          // Queued behind another answer, an ephemeral conversation's first
+          // message is never kept for a restart.
+          ephemeral: Boolean(conversation.ephemeral),
         });
         navigate(conversationPath(conversation.id));
       } catch (err) {

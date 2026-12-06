@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDownloadModal } from "../../contexts/DownloadModalContext";
 import { createLogger } from "../../utils/logger";
+import { holdForBackendRestart, resumeAfterBackendRestart } from "../turns/turnStore";
 
 const log = createLogger("EngineSwitch");
 
@@ -88,9 +89,14 @@ export function useEngineSwitch({ persist, settled } = {}) {
         setPending(false);
         return "saved";
       }
+      // The conversations' queue holds through the restart: the answer it
+      // cuts gives nothing back, and the rest is sent once the new backend
+      // is ready (App.jsx resumes it on `ready`).
+      holdForBackendRestart();
       try {
         await bridge.restartBackend();
       } catch (error) {
+        resumeAfterBackendRestart();
         // A distinct failure with a distinct consequence: the choice IS saved,
         // and it applies at the next launch. Reporting it as a failed setting
         // sent people looking for a defect in the wrong place.

@@ -19,16 +19,23 @@ vi.mock("./contexts/DownloadModalContext", () => ({
 vi.mock("./contexts/KnowledgeBaseContext", () => ({
   KnowledgeBaseProvider: ({ children }) => <>{children}</>,
 }));
-const { syncLanguageMock } = vi.hoisted(() => ({ syncLanguageMock: vi.fn() }));
+const { syncLanguageMock, settleMock } = vi.hoisted(() => ({
+  syncLanguageMock: vi.fn(),
+  settleMock: vi.fn(),
+}));
 vi.mock("./i18n/sync", () => ({ syncLanguageWithBackend: syncLanguageMock }));
+vi.mock("./shared/turns/queueSettle", () => ({ settleQueuedMessages: settleMock }));
 
 import App from "./App.jsx";
 import { getApiBaseUrl } from "./config/api.js";
 import { apiClient } from "./services/api/client";
+import { holdForBackendRestart, isQueueHeldForBackendRestart } from "./shared/turns/turnStore";
 
 let emit;
 beforeEach(() => {
   emit = null;
+  settleMock.mockReset();
+  settleMock.mockResolvedValue(undefined);
   window.backendAPI = {
     onBackendEvent: (cb) => {
       emit = cb;
@@ -127,6 +134,71 @@ describe("App readiness", () => {
       retry.click();
     });
     expect(window.backendAPI.restartBackend).toHaveBeenCalled();
+    // The conversations' queue waits for the new backend.
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(false);
+  });
+});
+
+describe("App queue settle", () => {
+  it("puts the previous page's queued messages back before any page shows", async () => {
+    let answer;
+    settleMock.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    render(<App />);
+    expect(settleMock).not.toHaveBeenCalled();
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    expect(settleMock).toHaveBeenCalledTimes(1);
+    // The loader stays until the settle answers.
+    expect(screen.queryByText("MODELS_PAGE")).toBeNull();
+    expect(screen.getByText(/AI with you, for you/i)).toBeTruthy();
+    await act(async () => {
+      answer();
+    });
+    await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
+  });
+
+  it("lets the conversations' queue go on once a restarted backend is ready", async () => {
+    render(<App />);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    holdForBackendRestart();
+    await act(async () => {
+      emit({ event: "starting", port: 8766 });
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(false);
+  });
+
+  it("does not hold the app back again when the backend comes back", async () => {
+    // Only the first settle answers: a second wait would never end.
+    settleMock.mockResolvedValueOnce(undefined).mockReturnValue(new Promise(() => {}));
+    render(<App />);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    await screen.findByText("MODELS_PAGE");
+    await act(async () => {
+      emit({ event: "startup_error", code: "CRASH_BEFORE_READY" });
+    });
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    // The queue this page holds is its own: the app shows at once (and the
+    // module never posts a second settle, queueSettle.test.js).
+    await screen.findByText("MODELS_PAGE");
   });
 });
 

@@ -27,6 +27,8 @@ import {
   isBackendReady as isReadyEvent,
 } from "./utils/backendStatus";
 import { isEngineNotice } from "./utils/engineNotice";
+import { settleQueuedMessages } from "./shared/turns/queueSettle";
+import { holdForBackendRestart, resumeAfterBackendRestart } from "./shared/turns/turnStore";
 import { createLogger } from "./utils/logger";
 
 const log = createLogger("App");
@@ -50,6 +52,8 @@ export default function App() {
   // "Updated to X.Y.Z" (#572): decided once the backend answers, recorded as
   // seen when dismissed.
   const [updateNotice, setUpdateNotice] = useState(null);
+  // The previous page's queued messages are back in their conversations.
+  const [queueSettled, setQueueSettled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,6 +91,9 @@ export default function App() {
           // the error is over.
           setBackendError(null);
           setIsBackendReady(true);
+          // A restart under this window (the engine switch) held the
+          // conversations' queue: it goes on now.
+          resumeAfterBackendRestart();
         }
       });
 
@@ -133,6 +140,22 @@ export default function App() {
     };
   }, [retryNonce]);
 
+  // Once the backend answers, the queued messages a previous page left (the
+  // window reloaded, the app quit or was killed) are put back in their
+  // conversations before any page reads one or sends anything. Once per page
+  // load: a backend restarted while the window stays open leaves this page's
+  // queue alone (shared/turns/queueSettle.js).
+  useEffect(() => {
+    if (!isBackendReady) return undefined;
+    let cancelled = false;
+    settleQueuedMessages().then(() => {
+      if (!cancelled) setQueueSettled(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isBackendReady]);
+
   // Once the backend answers, reconcile the boot language (local mirror or
   // OS locale) with the persisted user setting (#385), hand the persisted
   // update switches to the main process, which holds every update check until
@@ -161,9 +184,14 @@ export default function App() {
     setIsBackendReady(false);
     setPhase(null);
     // Actually re-spawn the backend (not just re-poll) when the bridge exists.
-    window.backendAPI?.restartBackend?.().catch((error) => {
-      log.error("The backend restart the user asked for did not happen", error);
-    });
+    // The conversations' queue holds until it is ready.
+    if (window.backendAPI?.restartBackend) {
+      holdForBackendRestart();
+      window.backendAPI.restartBackend().catch((error) => {
+        log.error("The backend restart the user asked for did not happen", error);
+        resumeAfterBackendRestart();
+      });
+    }
     setRetryNonce((n) => n + 1);
   }, []);
 
@@ -175,7 +203,7 @@ export default function App() {
     return <BackendErrorScreen error={backendError} onRetry={handleRetry} onQuit={handleQuit} />;
   }
 
-  if (!isBackendReady) {
+  if (!isBackendReady || !queueSettled) {
     return <LoadingScreen phase={phase} firstRun={firstRun} />;
   }
 
