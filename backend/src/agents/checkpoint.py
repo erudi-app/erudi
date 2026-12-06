@@ -12,8 +12,8 @@ it held: ``checkpoints`` (one row per step, with the step's primitive values
 inline), ``checkpoint_blobs`` (the message list, one row per version of it)
 and ``checkpoint_writes`` (the pending writes of a step). Only the latest
 checkpoint is ever read. A take-back or a regenerate removes messages from
-that latest state, then ``keep_latest_checkpoint`` deletes the older ones, so
-the removed text is in no row of the thread.
+that latest state, then ``keep_latest_checkpoint`` deletes the older ones,
+which still hold the removed text, once the conversation is free again.
 
 The saver is held open for the whole application lifetime (FastAPI
 ``lifespan`` enters the CM on startup and exits it on shutdown, BEFORE the
@@ -30,6 +30,7 @@ from typing import AsyncIterator
 from fastapi import Request
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
 from psycopg.rows import tuple_row
 
 from src.core.logging import logger
@@ -130,10 +131,22 @@ async def keep_latest_checkpoint(checkpointer: BaseCheckpointSaver, thread_id: s
     of the saver takes on its single connection -- so no checkpoint is
     written halfway through it. Raises what the database raises; the
     transaction then rolls back and nothing is deleted.
+
+    Coupled to how ``open_checkpointer`` builds the saver:
+    ``AsyncPostgresSaver.from_conn_string`` holds ONE ``AsyncConnection``
+    (``checkpointer.conn``), which ``checkpointer.lock`` serializes. A saver
+    built on a pool would take a connection per call, outside that lock, so
+    a checkpoint could be written in the middle of the deletion: such a saver
+    is refused (``TypeError``) before anything is deleted.
     """
     if not isinstance(checkpointer, AsyncPostgresSaver):
         # The in-memory saver the tests inject: nothing of it is on disk.
         return {}
+    if not isinstance(checkpointer.conn, AsyncConnection):
+        raise TypeError(
+            f"the checkpointer holds a {type(checkpointer.conn).__name__}, not the single "
+            f"AsyncConnection its older checkpoints are deleted on"
+        )
     deleted = {}
     async with checkpointer.lock, checkpointer.conn.transaction():
         async with checkpointer.conn.cursor(row_factory=tuple_row) as cursor:

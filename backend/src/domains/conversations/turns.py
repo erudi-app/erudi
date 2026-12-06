@@ -75,10 +75,11 @@ OPEN_WORK_WAIT_S = 15.0
 
 # How long the work registered after an exclusive section waits for it
 # before it goes on anyway (``ConversationTurns.wait_for_sections``): the
-# section's own wait (``OPEN_WORK_WAIT_S``), its thread write
-# (``runner.RETRACT_WRITE_TIMEOUT_S``) and the deletion of the thread's older
-# checkpoints after it (``runner.HISTORY_PRUNE_TIMEOUT_S``) are bounded, so
-# only a section stuck on something else (a database that hangs) reaches it.
+# section's own wait (``OPEN_WORK_WAIT_S``) and its thread write
+# (``runner.RETRACT_WRITE_TIMEOUT_S``) are bounded, so only a section stuck
+# on something else (a database that hangs) reaches it. The deletion of the
+# thread's older checkpoints that follows a take-back or a regenerate runs
+# after the section, outside this budget.
 SECTION_WAIT_S = 30.0
 
 # What a registered piece of work is: a turn (``query_and_respond_stream``,
@@ -281,10 +282,8 @@ class ConversationTurns:
                 # and refuses. The work registered after it waits for the
                 # section ``SECTION_WAIT_S``; the section lasts at most this
                 # wait, ``OPEN_WORK_WAIT_S``, then its thread write,
-                # ``runner.RETRACT_WRITE_TIMEOUT_S``, and the deletion of the
-                # older checkpoints, ``runner.HISTORY_PRUNE_TIMEOUT_S``:
-                # 15 + 10 + 3 < 30, so that work never goes on while the
-                # section still rewrites.
+                # ``runner.RETRACT_WRITE_TIMEOUT_S``: 15 + 10 < 30, so that
+                # work never goes on while the section still rewrites.
                 with contextlib.suppress(TimeoutError):
                     async with asyncio.timeout(OPEN_WORK_WAIT_S):
                         for work, _ in earlier:

@@ -260,6 +260,29 @@ class TestKeepLatestCheckpoint:
             finally:
                 await saver.adelete_thread(thread)
 
+    async def test_a_saver_on_anything_but_one_connection_is_refused(
+        self, pg_test_cluster, threads
+    ):
+        """The deletion holds the saver's lock around a transaction on its
+        connection: a saver built on a pool (whose ``conn`` is no
+        ``AsyncConnection``) would run it outside that lock. Refused, nothing
+        deleted."""
+        url = pg_test_cluster.psycopg_url
+        thread, _ = threads
+        async with open_checkpointer(url) as saver:
+            try:
+                await _seed_removed_turn(saver, thread)
+                rows_before = await row_counts(url, thread)
+                connection, saver.conn = saver.conn, object()
+                try:
+                    with pytest.raises(TypeError):
+                        await keep_latest_checkpoint(saver, thread)
+                finally:
+                    saver.conn = connection
+                assert await row_counts(url, thread) == rows_before
+            finally:
+                await saver.adelete_thread(thread)
+
     async def test_the_in_memory_saver_is_left_as_it_is(self):
         saver = InMemorySaver()
         await _write(saver, "t", {"messages": [HumanMessage("q", id="h")]})

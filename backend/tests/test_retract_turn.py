@@ -515,6 +515,103 @@ class TestNothingOfItIsKept:
         assert len(warnings) == 1
         assert "older checkpoints" in warnings[0].getMessage()
 
+    async def test_the_older_checkpoints_go_once_the_section_is_over(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The deletion runs after the section: the work registered after the
+        take-back (a query sent again at once) no longer waits for it."""
+        seen: list = []
+
+        async def spy(checkpointer, thread_id):
+            probe = conversation_turns.begin(int(thread_id), kind="title")
+            try:
+                seen.append(conversation_turns.open_before(int(thread_id), probe))
+            finally:
+                conversation_turns.end(int(thread_id), probe)
+            return {}
+
+        monkeypatch.setattr(agent_runner, "keep_latest_checkpoint", spy)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q", id=TURN_1), AIMessage("a")]
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q", TURN_1, None), ("llm", "a", None, None)]
+        )
+
+        await service.retract_turn(conversation.id, TURN_1)
+
+        assert seen == [[]]
+
+    async def test_a_take_back_cancelled_meanwhile_still_deletes_them_then_ends_cancelled(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        started, release = asyncio.Event(), asyncio.Event()
+        done: list = []
+
+        async def slow(checkpointer, thread_id):
+            started.set()
+            await release.wait()
+            done.append(thread_id)
+            return {}
+
+        monkeypatch.setattr(agent_runner, "keep_latest_checkpoint", slow)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q", id=TURN_1), AIMessage("a")]
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q", TURN_1, None), ("llm", "a", None, None)]
+        )
+
+        task = asyncio.get_running_loop().create_task(service.retract_turn(conversation.id, TURN_1))
+        await asyncio.wait_for(started.wait(), 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        assert done == [str(conversation.id)]
+        assert _rows(service, conversation.id) == []
+
+    async def test_they_go_even_when_the_table_fails_after_the_thread_was_written(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A retry would find the thread without the question and write
+        nothing: the older checkpoints go with the write that removed it."""
+        calls: list = []
+
+        async def spy(checkpointer, thread_id):
+            calls.append(thread_id)
+            return {}
+
+        def broken_rows(conversation_id, tail):
+            raise RuntimeError("table gone")
+
+        monkeypatch.setattr(agent_runner, "keep_latest_checkpoint", spy)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        monkeypatch.setattr(service, "_retract_rows", broken_rows)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q", id=TURN_1), AIMessage("a")]
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q", TURN_1, None), ("llm", "a", None, None)]
+        )
+
+        with pytest.raises(RuntimeError):
+            await service.retract_turn(conversation.id, TURN_1)
+
+        assert calls == [str(conversation.id)]
+        assert await _thread(checkpointer, conversation.id) == []
+
     async def test_nothing_is_deleted_when_the_thread_was_not_written(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):

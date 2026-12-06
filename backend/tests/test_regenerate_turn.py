@@ -574,6 +574,36 @@ class TestRegenerate:
             ("llm", "A3"),
         ]
 
+    async def test_the_older_checkpoints_go_once_the_section_is_over(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The deletion runs after the section: work registered after the
+        regenerate no longer waits for it, only the regenerate's own turn is
+        still open."""
+        import src.agents.runner as agent_runner
+
+        seen: list = []
+
+        async def spy(checkpointer, thread_id):
+            probe = conversation_turns.begin(int(thread_id), kind="title")
+            try:
+                seen.append(conversation_turns.open_before(int(thread_id), probe))
+            finally:
+                conversation_turns.end(int(thread_id), probe)
+            return {}
+
+        monkeypatch.setattr(agent_runner, "keep_latest_checkpoint", spy)
+        _recording(monkeypatch, "A1", "A1 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+
+        await _regenerate(service, conversation.id, TURN_2)
+
+        assert seen == [["turn"]]
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1 again")]
+
 
 # =====================================================================
 # Rows written before turn ids existed
@@ -1498,15 +1528,12 @@ def test_a_regenerate_section_ends_before_the_work_after_it_stops_waiting():
     """The bounds a compaction registered after a regenerate relies on: the
     regenerate's section waits for the earlier work at most
     ``OPEN_WORK_WAIT_S``, then writes the thread within
-    ``RETRACT_WRITE_TIMEOUT_S`` and deletes its older checkpoints within
-    ``HISTORY_PRUNE_TIMEOUT_S``; together they stay under ``SECTION_WAIT_S``,
-    what the work after it waits for the section before going on."""
-    from src.agents.runner import HISTORY_PRUNE_TIMEOUT_S, RETRACT_WRITE_TIMEOUT_S
+    ``RETRACT_WRITE_TIMEOUT_S``; together they stay under ``SECTION_WAIT_S``,
+    what the work after it waits for the section before going on. The
+    deletion of the older checkpoints runs after the section, outside it."""
+    from src.agents.runner import RETRACT_WRITE_TIMEOUT_S
 
-    assert (
-        turns_module.OPEN_WORK_WAIT_S + RETRACT_WRITE_TIMEOUT_S + HISTORY_PRUNE_TIMEOUT_S
-        < turns_module.SECTION_WAIT_S
-    )
+    assert turns_module.OPEN_WORK_WAIT_S + RETRACT_WRITE_TIMEOUT_S < turns_module.SECTION_WAIT_S
 
 
 class TestTheSection:
