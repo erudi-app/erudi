@@ -212,7 +212,15 @@
     "copy": "Copier le message",
     "copyCode": "Copier le code",
     "star": "Mettre le message en favori",
-    "interrupted": "Réponse interrompue"
+    "interrupted": "Réponse interrompue",
+    "regenerate": "Relancer la réponse"
+  },
+  "regenerate": {
+    "not_last_turn": "Cette réponse n'a pas pu être relancée : un autre message suit désormais cette question.",
+    "nothing_to_regenerate": "Il n'y a rien à relancer : cette question n'est plus dans la conversation.",
+    "turn_in_progress": "Cette réponse n'a pas pu être relancée : la conversation est encore occupée. Réessayez quand elle aura terminé.",
+    "history_unclear": "Cette réponse n'a pas pu être relancée : l'historique de la conversation n'a pas pu être identifié sans risque, rien n'a été modifié.",
+    "failed": "La réponse n'a pas pu être relancée ; la conversation est restée telle quelle."
   },
   "thread": {
     "backToBottom": "Retour au dernier message"

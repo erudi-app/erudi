@@ -20,8 +20,10 @@ import {
   acknowledgeSettled,
   clearEngineFailure,
   clearMemoryWarning,
+  clearRegenerateNotice,
   engineVersion,
   getSnapshot,
+  regenerate as regenerateTurn,
   registerFlusher,
   send as sendTurn,
   setViewing,
@@ -37,7 +39,7 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import ErrorModal from "../components/modals/ErrorModal";
-import { AlertTriangle, Copy, Check, FileText, Star } from "lucide-react";
+import { AlertTriangle, Copy, Check, FileText, RotateCcw, Star } from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import TraceStrip from "../components/TraceStrip";
@@ -367,10 +369,24 @@ const turnTail = (snapshot, fetched) => {
     });
   }
   for (const queued of queue) {
-    tail.push(userBubble(queued.turnId, queued.user));
+    // A regenerate waiting its turn shows nothing yet: the old exchange stays
+    // as it is until the engine is free.
+    if (!queued.regenerate) {
+      tail.push(userBubble(queued.turnId, queued.user));
+    }
   }
   return tail;
 };
+
+// The rows a regenerate replaces are out of the thread while it runs and
+// until a refetch covers it (the store's `hidden` range).
+const withoutReplacedRows = (rows, hidden) =>
+  hidden
+    ? rows.filter(
+        (row) =>
+          !(typeof row.id === "number" && row.id >= hidden.fromRowId && row.id <= hidden.toRowId)
+      )
+    : rows;
 
 export default function ConversationPage() {
   const { t } = useTranslation();
@@ -1023,7 +1039,10 @@ export default function ConversationPage() {
   // tail (reattach shows the text accumulated while the page was elsewhere,
   // and the stream keeps growing it).
   const displayedMessages = useMemo(
-    () => [...messages, ...turnTail(turnSnapshot, messages)],
+    () => [
+      ...withoutReplacedRows(messages, turnSnapshot.live?.hidden ?? turnSnapshot.settled?.hidden),
+      ...turnTail(turnSnapshot, messages),
+    ],
     [messages, turnSnapshot]
   );
 
@@ -1251,6 +1270,66 @@ export default function ConversationPage() {
     setOpenCommand(command);
   };
 
+  // "Regenerate the answer": offered on the conversation's LAST answer (a
+  // finished one, a red error, "Answer interrupted"), or on a last question
+  // with no answer (messages put back after a restart); never while a turn
+  // of this conversation is live, settling or waiting, never on older rows.
+  // Only persisted rows qualify: the target is named by its row id.
+  const regenerateTarget = (() => {
+    if (
+      turnSnapshot.live ||
+      turnSnapshot.settled ||
+      turnSnapshot.queue.length > 0 ||
+      compactingHere ||
+      isModelOrphaned ||
+      messages.length === 0
+    ) {
+      return null;
+    }
+    const last = messages[messages.length - 1];
+    if (last.sender === "user") {
+      return typeof last.id === "number" ? { row: last, answerId: null } : null;
+    }
+    if (last.sender !== "llm") {
+      return null;
+    }
+    for (let i = messages.length - 2; i >= 0; i -= 1) {
+      if (messages[i].sender === "user") {
+        return typeof messages[i].id === "number" ? { row: messages[i], answerId: last.id } : null;
+      }
+    }
+    return null;
+  })();
+
+  const regenerateAnswer = () => {
+    if (!regenerateTarget) {
+      return;
+    }
+    const { row } = regenerateTarget;
+    clearTimeout(scrollCheckTimerRef.current);
+    userScrolledUpRef.current = false;
+    setScrolledUp(false);
+    clearContextPanels();
+    setCommandNotice(null);
+    regenerateTurn(id, {
+      userMessageId: row.id,
+      question: row.content,
+      images: row.images ?? [],
+      attachmentNames: row.attachmentNames?.length
+        ? row.attachmentNames
+        : getAttachmentNames(row.content),
+      baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+    });
+  };
+
+  // A regenerate that wrote nothing (refused, or never answered): the old
+  // rows are back and the notice says why, in the interface language. It is
+  // the store's until the user closes it, sends or leaves.
+  const regenerateNotice = turnSnapshot.regenerateNotice
+    ? errorNotice(`chat:regenerate.${turnSnapshot.regenerateNotice}`)
+    : null;
+  useEffect(() => () => clearRegenerateNotice(id), [id]);
+
   // A sent message makes the /context snapshots stale, and drops any still
   // on its way. The turn itself belongs to the session store: it starts at
   // once when the engine is free, waits its turn otherwise, and keeps running
@@ -1263,6 +1342,7 @@ export default function ConversationPage() {
     setScrolledUp(false);
     clearContextPanels();
     setCommandNotice(null);
+    clearRegenerateNotice(id);
     sendTurn(id, {
       question,
       images,
@@ -1420,6 +1500,12 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
+              // The last answer, or the last question when it has none.
+              const offersRegenerate =
+                !!regenerateTarget &&
+                (isUser
+                  ? regenerateTarget.answerId === null && msg.id === regenerateTarget.row.id
+                  : msg.id === regenerateTarget.answerId);
 
               return (
                 <div key={msg.id} className={`group flex flex-col mb-2 ${alignmentClass}`}>
@@ -1556,7 +1642,7 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
-                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100">
+                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                     {/* Copy button */}
                     <button
                       onClick={() => {
@@ -1589,6 +1675,17 @@ export default function ConversationPage() {
                         fill={starredIds[msg.id] ? "currentColor" : "none"}
                       />
                     </button>
+                    {offersRegenerate && (
+                      <button
+                        type="button"
+                        onClick={regenerateAnswer}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors"
+                        title={t("chat:message.regenerate")}
+                        aria-label={t("chat:message.regenerate")}
+                      >
+                        <RotateCcw size={16} />
+                      </button>
+                    )}
                   </div>
                   {manualRuns.length > 0 && <CompactionMarker events={manualRuns} below />}
                 </div>
@@ -1674,7 +1771,13 @@ export default function ConversationPage() {
                 </button>
               </div>
             )}
-            <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
+            <CommandNotice
+              notice={commandNotice ?? regenerateNotice}
+              onDismiss={() => {
+                setCommandNotice(null);
+                clearRegenerateNotice(id);
+              }}
+            />
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}

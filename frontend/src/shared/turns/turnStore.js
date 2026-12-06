@@ -60,6 +60,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
   memoryWarning: null,
   engineFailure: null,
   titleDraft: null,
+  regenerateNotice: null,
   endedSeq: 0,
 });
 
@@ -94,6 +95,9 @@ function ensureRecord(id) {
       memoryWarning: null,
       engineFailure: null,
       titleDraft: null,
+      // Why the last regenerate wrote nothing (a REGENERATE_REFUSALS reason
+      // or REGENERATE_FAILED), until the page has said it.
+      regenerateNotice: null,
       endedSeq: 0,
       unseen: null,
       // Once true, the conversation is known non-empty: the first-turn probe
@@ -138,8 +142,29 @@ const userBubbleOf = (item) => ({
   content: item.question,
   images: item.images,
   imagePaths: item.imagePaths,
-  attachmentNames: item.attachmentPaths.map(baseName),
+  // A regenerate shows the question's stored row: its names are already the
+  // ones the thread shows.
+  attachmentNames: item.attachmentNames ?? item.attachmentPaths.map(baseName),
 });
+
+// The refusals of a regenerate (backend contract): each has its own notice in
+// the interface language. "failed" is this side's: the request never reached
+// the backend's checks or came back broken, and nothing was rewritten.
+export const REGENERATE_REFUSALS = [
+  "not_last_turn",
+  "nothing_to_regenerate",
+  "turn_in_progress",
+  "history_unclear",
+];
+export const REGENERATE_FAILED = "failed";
+
+// The old rows a regenerate replaces, hidden from the thread while it runs
+// and until a refetch covers it: the targeted question and everything after
+// it, up to the newest row the page knew when it was asked.
+const hiddenRowsOf = (item) =>
+  item.regenerate
+    ? { fromRowId: item.regenerate.userMessageId, toRowId: item.baselineRowId ?? Infinity }
+    : null;
 
 function buildSnapshot(record) {
   const live = record.live;
@@ -162,13 +187,19 @@ function buildSnapshot(record) {
           },
           firstReply: live.firstReply && !view.firstEventSeen,
           userMessageId: view.userMessageId,
+          hidden: hiddenRowsOf(live.item),
         }
       : null,
     settled: record.settled,
-    queue: record.queue.map((item) => ({ turnId: item.turnId, user: userBubbleOf(item) })),
+    queue: record.queue.map((item) => ({
+      turnId: item.turnId,
+      user: userBubbleOf(item),
+      regenerate: Boolean(item.regenerate),
+    })),
     memoryWarning: record.memoryWarning,
     engineFailure: record.engineFailure,
     titleDraft: record.titleDraft,
+    regenerateNotice: record.regenerateNotice,
     endedSeq: record.endedSeq,
   };
 }
@@ -342,6 +373,21 @@ async function isReusedTurnRefusal(response) {
   }
 }
 
+// The reason of a 409 pre-check of a regenerate (`detail.reason`), when it is
+// one of the backend's; null for any other failure.
+async function regenerateRefusalOf(response) {
+  if (response.status !== 409 || typeof response.json !== "function") {
+    return null;
+  }
+  try {
+    const reason = (await response.json())?.error?.detail?.reason;
+    return REGENERATE_REFUSALS.includes(reason) ? reason : null;
+  } catch {
+    // An unreadable body is no known refusal: the generic failure says it.
+    return null;
+  }
+}
+
 async function runTurn(record, item) {
   const id = record.id;
   const live = record.live;
@@ -358,26 +404,40 @@ async function runTurn(record, item) {
       await record.flusher();
     }
 
-    const probe = await probeConversation(record, controller.signal);
-    live.firstReply = probe.first;
-    publish(id);
-    if (probe.title) {
-      await streamTitle(record, item.question, controller.signal);
+    // A regenerate answers a question already in the conversation: never a
+    // first exchange, never titled.
+    if (!item.regenerate) {
+      const probe = await probeConversation(record, controller.signal);
+      live.firstReply = probe.first;
+      publish(id);
+      if (probe.title) {
+        await streamTitle(record, item.question, controller.signal);
+      }
     }
 
     const res = await request(`${API_BASE_URL}/conversations/${id}/query`, {
       method: "POST",
       signal: controller.signal,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: item.question,
-        images: item.images,
-        image_paths: item.imagePaths,
-        attachments: item.attachmentPaths,
-        // The turn's id on this side (backend contract): the `turn` event
-        // echoes it with the persisted user row's id.
-        client_turn_id: item.turnId,
-      }),
+      body: JSON.stringify(
+        item.regenerate
+          ? {
+              // The backend rebuilds the question from its stored row: the
+              // request carries no question, images or attachments.
+              regenerate: true,
+              regenerate_user_message_id: item.regenerate.userMessageId,
+              client_turn_id: item.turnId,
+            }
+          : {
+              question: item.question,
+              images: item.images,
+              image_paths: item.imagePaths,
+              attachments: item.attachmentPaths,
+              // The turn's id on this side (backend contract): the `turn`
+              // event echoes it with the persisted user row's id.
+              client_turn_id: item.turnId,
+            }
+      ),
     });
 
     if (res.ok) {
@@ -401,6 +461,13 @@ async function runTurn(record, item) {
               parseWarned = true;
               log.warn(`Skipping an unparseable stream line (${line.length} chars)`, parseError);
             }
+            return undefined;
+          }
+          // A regenerate the backend refused wrote nothing: no red bubble, a
+          // notice and the old rows back (the `done` that follows is empty).
+          if (item.regenerate && evt.t === "error" && REGENERATE_REFUSALS.includes(evt.refused)) {
+            log.info(`Regenerate in conversation ${id} refused: ${evt.refused}`);
+            live.refusal = evt.refused;
             return undefined;
           }
           // Per line: one O(1) reduction, no accumulator read (the snapshot
@@ -430,6 +497,16 @@ async function runTurn(record, item) {
           paint.now();
         }
       }
+    } else if (item.regenerate) {
+      // Refused by the pre-check (409 with a reason) or failed outright: the
+      // backend rewrote nothing either way.
+      const reason = await regenerateRefusalOf(res);
+      if (reason) {
+        log.info(`Regenerate in conversation ${id} refused: ${reason}`);
+      } else {
+        log.error("Server error during regenerate", { status: res.status });
+      }
+      live.refusal = reason ?? REGENERATE_FAILED;
     } else if (await isReusedTurnRefusal(res)) {
       // Refused before anything was written: nothing to store, not a defect.
       log.warn(`Message to conversation ${id} refused: its turn id was already used`);
@@ -450,6 +527,10 @@ async function runTurn(record, item) {
   } catch (error) {
     if (leftByUser()) {
       log.info(`Message to conversation ${id} abandoned: the user left or deleted it`);
+    } else if (item.regenerate && !live.streamed) {
+      // The request never got an answer: nothing was rewritten.
+      log.error("Failed to send the regenerate", error);
+      live.refusal = REGENERATE_FAILED;
     } else {
       // The send itself failed (the title or the POST never answered): the
       // same red line as a dropped stream, so the turn never ends silently.
@@ -466,7 +547,7 @@ function finalizeTurn(record, item, aborted) {
   if (!record.live || record.live.item !== item) {
     return;
   }
-  const { acc, turnId, streamed, persistedNothing } = record.live;
+  const { acc, turnId, streamed, persistedNothing, refusal } = record.live;
   const final = acc.finalView();
   record.live = null;
   engineVersionCounter += 1;
@@ -490,6 +571,16 @@ function finalizeTurn(record, item, aborted) {
     notify();
     return;
   }
+  if (refusal) {
+    // A refused regenerate wrote nothing: no bubble to keep, the old rows
+    // come back, the page says why and reads them again.
+    record.settled = null;
+    record.regenerateNotice = refusal;
+    record.endedSeq += 1;
+    record.unseen = null;
+    publish(record.id);
+    return;
+  }
   record.settled = {
     turnId,
     baselineRowId: item.baselineRowId,
@@ -508,6 +599,7 @@ function finalizeTurn(record, item, aborted) {
     // The backend persisted nothing at all (a refusal before the stream):
     // the page releases this settled turn at the first refetch.
     transient: Boolean(persistedNothing),
+    hidden: hiddenRowsOf(item),
   };
   // A turn that REALLY ended (`done`, no error) with no memory warning
   // clears the amber block: the margin recovered (compaction sufficed, or
@@ -554,6 +646,7 @@ async function dispatch(record, item) {
     firstReply: false,
     streamed: false,
     persistedNothing: false,
+    refusal: null,
   };
   publish(record.id);
   try {
@@ -593,6 +686,47 @@ export function send(
   record.queue.push(item);
   publish(record.id);
   dispatch(record, item);
+}
+
+/**
+ * "Regenerate the answer": answers the conversation's last question again.
+ * A turn like `send` (it takes the engine slot, and waits behind other
+ * conversations' turns the same way), whose request names the question's row
+ * instead of carrying it. `question`, `images` and `attachmentNames` are that
+ * row's, for the bubble the tail shows; `baselineRowId` is the newest row the
+ * caller saw: the rows from `userMessageId` up to it are the old exchange,
+ * hidden from the thread until the new one is in.
+ */
+export function regenerate(
+  id,
+  { userMessageId, question = "", images = [], attachmentNames = [], baselineRowId = null } = {}
+) {
+  const record = ensureRecord(id);
+  record.dropped = false;
+  record.regenerateNotice = null;
+  const item = {
+    turnId: newTurnId(),
+    question,
+    images,
+    imagePaths: [],
+    attachmentPaths: [],
+    attachmentNames,
+    baselineRowId,
+    regenerate: { userMessageId },
+    cancelled: false,
+  };
+  record.queue.push(item);
+  publish(record.id);
+  dispatch(record, item);
+}
+
+/** The page said why the regenerate wrote nothing. */
+export function clearRegenerateNotice(id) {
+  const record = records.get(String(id));
+  if (record?.regenerateNotice) {
+    record.regenerateNotice = null;
+    publish(record.id);
+  }
 }
 
 /** Aborts the live turn (the Stop gesture; also the first step of a delete).

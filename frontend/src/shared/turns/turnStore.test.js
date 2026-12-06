@@ -28,6 +28,8 @@ import {
   getSnapshot,
   getStatuses,
   isEngineBusy,
+  regenerate,
+  clearRegenerateNotice,
   resetTurnStore,
   send,
   setViewing,
@@ -722,5 +724,143 @@ describe("statuses for the sidebar", () => {
     ctrl.end();
     await vi.waitFor(() => expect(getStatuses().get("7").status).toBe("done-unseen"));
     expect(getStatuses()).not.toBe(map);
+  });
+});
+
+describe("turnStore.regenerate", () => {
+  const ARGS = {
+    userMessageId: 11,
+    question: "hi",
+    images: [],
+    attachmentNames: ["a.pdf"],
+    baselineRowId: 12,
+  };
+  const bodyOf = (fetcher) =>
+    JSON.parse(fetcher.calls.find((c) => c.url.endsWith("/query")).options.body);
+
+  it("posts the regenerate body alone: no question, images or attachments, a fresh turn id", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.endsWith("/query"))).toBe(true));
+
+    const body = bodyOf(fetcher);
+    expect(Object.keys(body).sort()).toEqual([
+      "client_turn_id",
+      "regenerate",
+      "regenerate_user_message_id",
+    ]);
+    expect(body.regenerate).toBe(true);
+    expect(body.regenerate_user_message_id).toBe(11);
+    expect(body.client_turn_id).toMatch(/^[0-9a-f-]{36}$/);
+    // Not a first exchange: no probe, no title.
+    expect(fetcher.urls().some((u) => u.includes("generate_title"))).toBe(false);
+
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+  });
+
+  it("shows the question's bubble and the streaming answer, hides the old rows meanwhile and after", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
+    configureTurnStore({ fetcher });
+
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    const live = getSnapshot("7").live;
+    expect(live.user.content).toBe("hi");
+    expect(live.user.attachmentNames).toEqual(["a.pdf"]);
+    expect(live.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+
+    ctrl.push('{"t":"turn","user_message_id":13}\n{"t":"answer","text":"new"}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.assistant.content).toBe("new"));
+    ctrl.push('{"t":"done","user_message_id":13,"assistant_message_id":14}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    // Settled until a refetch covers it: the old rows stay out of the thread.
+    expect(getSnapshot("7").settled.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+    expect(getSnapshot("7").settled.userMessageId).toBe(13);
+  });
+
+  it("queues behind another conversation's turn like any turn", async () => {
+    const ctrl = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST, 8: NOT_FIRST },
+      onQuery: (id) => (id === "8" ? ctrl.response : doneStream()),
+    });
+    configureTurnStore({ fetcher });
+    send("8", { question: "other" });
+    await vi.waitFor(() => expect(getSnapshot("8").status).toBe("waiting"));
+
+    regenerate("7", ARGS);
+    expect(getSnapshot("7").status).toBe("queued");
+    expect(getSnapshot("7").queue[0].regenerate).toBe(true);
+    expect(fetcher.urls().some((u) => /conversations\/7\/query/.test(u))).toBe(false);
+
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+  });
+
+  it.each(["not_last_turn", "nothing_to_regenerate", "turn_in_progress", "history_unclear"])(
+    "an in-stream refusal (%s) keeps nothing: a notice, the old rows back, no red bubble",
+    async (reason) => {
+      const ctrl = controlledStream();
+      const fetcher = makeFetcher({
+        conversations: { 7: NOT_FIRST },
+        onQuery: () => ctrl.response,
+      });
+      configureTurnStore({ fetcher });
+
+      regenerate("7", ARGS);
+      await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+      ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} refused","refused":"${reason}"}\n`);
+      ctrl.push('{"t":"done","user_message_id":null,"assistant_message_id":null}\n');
+      ctrl.end();
+      await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+      const snapshot = getSnapshot("7");
+      expect(snapshot.live).toBe(null);
+      expect(snapshot.settled).toBe(null);
+      expect(snapshot.regenerateNotice).toBe(reason);
+      clearRegenerateNotice("7");
+      expect(getSnapshot("7").regenerateNotice).toBe(null);
+    }
+  );
+
+  it.each(["not_last_turn", "nothing_to_regenerate"])(
+    "a 409 pre-check (%s) is the same refusal",
+    async (reason) => {
+      const fetcher = makeFetcher({
+        conversations: { 7: NOT_FIRST },
+        onQuery: () => ({
+          ok: false,
+          status: 409,
+          json: async () => ({ error: { detail: { reason } } }),
+        }),
+      });
+      configureTurnStore({ fetcher });
+
+      regenerate("7", ARGS);
+      await vi.waitFor(() => expect(getSnapshot("7").regenerateNotice).toBe(reason));
+      expect(getSnapshot("7").settled).toBe(null);
+      expect(getSnapshot("7").live).toBe(null);
+    }
+  );
+
+  it("a server failure before any stream leaves the rows and says it failed", async () => {
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: () => ({ ok: false, status: 500, json: async () => ({}) }),
+    });
+    configureTurnStore({ fetcher });
+
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").regenerateNotice).toBe("failed"));
+    expect(getSnapshot("7").settled).toBe(null);
   });
 });

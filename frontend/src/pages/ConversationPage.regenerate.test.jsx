@@ -1,0 +1,367 @@
+// @vitest-environment jsdom
+import React from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+
+// "Regenerate the answer" (1.4.0): ONE action, on the conversation's last
+// answer (finished, red error, "Answer interrupted") or on a last question
+// that has no answer; never while this conversation has a turn, never on an
+// older answer. It replaces the old exchange: the old rows leave the thread
+// at once, the question shows again with the new answer streaming, and a
+// refusal puts the old rows back with a notice in the interface language.
+
+const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
+  tracedFetchMock: vi.fn(),
+  navigateMock: vi.fn(),
+  locationMock: { pathname: "/conversation/7", state: null },
+}));
+
+vi.mock("../services/api/client", () => ({
+  default: { get: vi.fn(async () => []) },
+  apiClient: { get: vi.fn(async () => []) },
+  tracedFetch: tracedFetchMock,
+}));
+
+vi.mock("react-router-dom", () => ({
+  useParams: () => ({ id: "7" }),
+  useNavigate: () => navigateMock,
+  useLocation: () => locationMock,
+}));
+
+vi.mock("../components/Sidebar", () => ({ default: () => null }));
+vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
+vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
+vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
+vi.mock("../components/MarkdownRenderer", () => ({
+  default: ({ content }) => <div data-testid="bubble">{content}</div>,
+}));
+vi.mock("../components/QuestionInput", () => ({
+  default: ({ onSend }) => <button onClick={() => onSend("next", [], [])}>SEND</button>,
+}));
+
+import ConversationPage from "./ConversationPage.jsx";
+import apiClient from "../services/api/client";
+import { resetTurnStore } from "../shared/turns/turnStore";
+import { ERROR_SENTINEL } from "../utils/messageContent";
+import i18n from "../i18n";
+
+const conversationDetail = {
+  id: 7,
+  name: "Named chat",
+  messages: [{ id: 1, sender: "user", content: "x" }],
+  llm_id: 1,
+  temperature: 0.7,
+  top_p: 0.9,
+  max_tokens: 512,
+  custom_prompt: "",
+};
+
+const encoder = new TextEncoder();
+const line = (e) => ({ done: false, value: encoder.encode(`${JSON.stringify(e)}\n`) });
+const streamOf = (...events) => {
+  const queue = events.map(line);
+  queue.push({ done: true, value: undefined });
+  return { ok: true, body: { getReader: () => ({ read: async () => queue.shift() }) } };
+};
+const openStreamOf = (...events) => {
+  const queue = events.map(line);
+  return {
+    ok: true,
+    body: {
+      getReader: () => ({
+        read: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise(() => {})),
+      }),
+    },
+  };
+};
+
+let rows;
+let queryBodies;
+let onQuery;
+
+const routeFetch = async (url, options = {}) => {
+  const u = String(url);
+  if (u.includes("/query")) {
+    queryBodies.push(JSON.parse(options.body));
+    return onQuery();
+  }
+  if (u.includes("/llms/local")) return { ok: true, json: async () => [{ id: 1, name: "Model" }] };
+  if (u.includes("generate_title")) return streamOf();
+  if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
+  if (u.includes("fetch_messages")) return { ok: true, json: async () => rows };
+  return { ok: true, json: async () => [] };
+};
+
+const renderWith = async (initialRows) => {
+  rows = initialRows;
+  apiClient.get.mockImplementation(async () => rows);
+  render(<ConversationPage />);
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+  await act(async () => {});
+  await screen.findByText("SEND");
+};
+
+const regenerateButtons = () => screen.queryAllByRole("button", { name: "Regenerate the answer" });
+const texts = () => screen.queryAllByTestId("bubble").map((n) => n.textContent);
+
+const OLD = [
+  { id: 11, sender: "user", content: "first" },
+  { id: 12, sender: "llm", content: "first answer" },
+  { id: 13, sender: "user", content: "second" },
+  { id: 14, sender: "llm", content: "second answer" },
+];
+
+beforeEach(() => {
+  resetTurnStore();
+  vi.clearAllMocks();
+  Element.prototype.scrollTo = () => {};
+  queryBodies = [];
+  onQuery = () => streamOf();
+  tracedFetchMock.mockImplementation(routeFetch);
+});
+
+afterEach(async () => {
+  cleanup();
+  await i18n.changeLanguage("en");
+});
+
+describe("where Regenerate the answer is offered", () => {
+  it("is on the last answer only, never on an older one", async () => {
+    await renderWith(OLD);
+
+    const buttons = regenerateButtons();
+    expect(buttons).toHaveLength(1);
+    // The last answer's action row is the one that holds it.
+    const lastBubble = screen.getByText("second answer");
+    expect(lastBubble.closest(".group").contains(buttons[0])).toBe(true);
+  });
+
+  it.each([
+    ["a red error", `${ERROR_SENTINEL} I apologize, it failed.`],
+    ["an interrupted answer", "[The answer was interrupted.]"],
+  ])("is on a last answer that ended as %s", async (_label, content) => {
+    await renderWith([
+      { id: 11, sender: "user", content: "first" },
+      { id: 12, sender: "llm", content },
+    ]);
+
+    expect(regenerateButtons()).toHaveLength(1);
+  });
+
+  it("is on a last question that has no answer, and on that one only", async () => {
+    await renderWith([
+      { id: 11, sender: "user", content: "first" },
+      { id: 12, sender: "llm", content: "first answer" },
+      { id: 13, sender: "user", content: "put back after a restart" },
+    ]);
+
+    const buttons = regenerateButtons();
+    expect(buttons).toHaveLength(1);
+    const lastQuestion = screen.getByText("put back after a restart");
+    expect(lastQuestion.closest(".group").contains(buttons[0])).toBe(true);
+  });
+
+  it("is not offered while an answer is being written in this conversation", async () => {
+    onQuery = () => openStreamOf({ t: "turn", user_message_id: 15 });
+    await renderWith(OLD);
+    expect(regenerateButtons()).toHaveLength(1);
+
+    fireEvent.click(screen.getByText("SEND"));
+
+    await waitFor(() => expect(queryBodies).toHaveLength(1));
+    expect(regenerateButtons()).toHaveLength(0);
+  });
+
+  it("is not offered on an empty conversation", async () => {
+    await renderWith([]);
+    expect(regenerateButtons()).toHaveLength(0);
+  });
+
+  it("is reachable from the keyboard: a real button, and its row shows on focus", async () => {
+    await renderWith(OLD);
+
+    const [button] = regenerateButtons();
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.getAttribute("tabindex")).not.toBe("-1");
+    expect(button.parentElement.className).toMatch(/group-focus-within:opacity-100/);
+  });
+});
+
+describe("regenerating", () => {
+  it("posts the regenerate request alone, replaces the old answer at once and streams the new one", async () => {
+    let finish;
+    onQuery = () => {
+      const queue = [
+        line({ t: "turn", user_message_id: 15, client_turn_id: "x" }),
+        line({ t: "answer", text: "a fresh answer" }),
+      ];
+      return {
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: () =>
+              queue.length
+                ? Promise.resolve(queue.shift())
+                : new Promise((resolve) => {
+                    finish = () => resolve({ done: true, value: undefined });
+                  }),
+          }),
+        },
+      };
+    };
+    await renderWith(OLD);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    await waitFor(() => expect(queryBodies).toHaveLength(1));
+    const body = queryBodies[0];
+    expect(body.regenerate).toBe(true);
+    expect(body.regenerate_user_message_id).toBe(13);
+    expect(body.client_turn_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(body).not.toHaveProperty("question");
+    expect(body).not.toHaveProperty("images");
+    expect(body).not.toHaveProperty("attachments");
+
+    await screen.findByText("a fresh answer");
+    // The replaced answer and the old question row are gone; the question
+    // shows once, with the answer; earlier turns are untouched.
+    expect(screen.queryByText("second answer")).toBeNull();
+    expect(texts()).toEqual(["first answer", "a fresh answer"]);
+    expect(screen.getAllByText("second")).toHaveLength(1);
+    expect(regenerateButtons()).toHaveLength(0);
+
+    // After the turn, the refetch brings the rewritten rows.
+    rows = [
+      OLD[0],
+      OLD[1],
+      { id: 15, sender: "user", content: "second" },
+      { id: 16, sender: "llm", content: "a fresh answer" },
+    ];
+    await act(async () => {
+      queryBodies.length = 0;
+      onQuery = () => streamOf();
+    });
+    await act(async () => {
+      finish();
+    });
+    await waitFor(() => expect(regenerateButtons()).toHaveLength(1));
+    expect(texts()).toEqual(["first answer", "a fresh answer"]);
+    expect(screen.queryByText("second answer")).toBeNull();
+  });
+
+  it("works on a last answer that ended in a red error", async () => {
+    onQuery = () => openStreamOf({ t: "answer", text: "recovered" });
+    await renderWith([
+      { id: 11, sender: "user", content: "first" },
+      { id: 12, sender: "llm", content: `${ERROR_SENTINEL} I apologize, it failed.` },
+    ]);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    await screen.findByText("recovered");
+    expect(queryBodies[0].regenerate_user_message_id).toBe(11);
+    expect(screen.queryByText(/apologize/)).toBeNull();
+  });
+
+  it("works on an interrupted answer", async () => {
+    onQuery = () => openStreamOf({ t: "answer", text: "complete this time" });
+    await renderWith([
+      { id: 11, sender: "user", content: "first" },
+      { id: 12, sender: "llm", content: "[The answer was interrupted.]" },
+    ]);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    await screen.findByText("complete this time");
+    expect(screen.queryByText("Answer interrupted")).toBeNull();
+  });
+
+  it("answers an unanswered last question", async () => {
+    onQuery = () => openStreamOf({ t: "answer", text: "at last" });
+    await renderWith([{ id: 11, sender: "user", content: "never answered" }]);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    await screen.findByText("at last");
+    expect(queryBodies[0].regenerate_user_message_id).toBe(11);
+    expect(screen.getAllByText("never answered")).toHaveLength(1);
+  });
+});
+
+describe("a refused regenerate", () => {
+  it.each([
+    ["not_last_turn", /another message follows/],
+    ["nothing_to_regenerate", /nothing to regenerate/i],
+    ["turn_in_progress", /still busy/],
+    ["history_unclear", /could not be matched safely/],
+  ])("%s: says why and brings the old rows back", async (reason, sentence) => {
+    onQuery = () =>
+      streamOf(
+        { t: "error", text: `${ERROR_SENTINEL} refused`, refused: reason },
+        { t: "done", user_message_id: null, assistant_message_id: null }
+      );
+    await renderWith(OLD);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(sentence);
+    await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
+    // No red bubble, and the action is back.
+    expect(screen.queryByText(/refused/)).toBeNull();
+    expect(regenerateButtons()).toHaveLength(1);
+  });
+
+  it("a 409 pre-check is the same notice", async () => {
+    onQuery = () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: { detail: { reason: "not_last_turn" } } }),
+    });
+    await renderWith(OLD);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/another message follows/);
+    await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
+  });
+
+  it("says it in the interface language", async () => {
+    await i18n.changeLanguage("fr");
+    onQuery = () =>
+      streamOf(
+        { t: "error", text: `${ERROR_SENTINEL} refused`, refused: "not_last_turn" },
+        { t: "done", user_message_id: null, assistant_message_id: null }
+      );
+    await renderWith(OLD);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Relancer la réponse" })[0]);
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Cette réponse n'a pas pu/);
+  });
+});
+
+describe("the interface strings", () => {
+  const REASONS = [
+    "not_last_turn",
+    "nothing_to_regenerate",
+    "turn_in_progress",
+    "history_unclear",
+    "failed",
+  ];
+
+  it.each([
+    ["en", "Regenerate the answer"],
+    ["fr", "Relancer la réponse"],
+    ["es", "Regenerar la respuesta"],
+    ["zh", "重新生成回答"],
+  ])("has the label and one notice per reason in %s", async (lng, label) => {
+    await i18n.changeLanguage(lng);
+    expect(i18n.t("chat:message.regenerate")).toBe(label);
+    for (const reason of REASONS) {
+      const text = i18n.t(`chat:regenerate.${reason}`);
+      expect(text).not.toBe(`regenerate.${reason}`);
+      expect(text.length).toBeGreaterThan(10);
+    }
+  });
+});

@@ -212,7 +212,15 @@
     "copy": "Copiar mensaje",
     "copyCode": "Copiar el código",
     "star": "Destacar mensaje",
-    "interrupted": "Respuesta interrumpida"
+    "interrupted": "Respuesta interrumpida",
+    "regenerate": "Regenerar la respuesta"
+  },
+  "regenerate": {
+    "not_last_turn": "No se pudo regenerar esta respuesta: ahora hay otro mensaje después de esta pregunta.",
+    "nothing_to_regenerate": "No hay nada que regenerar: esa pregunta ya no está en la conversación.",
+    "turn_in_progress": "No se pudo regenerar esta respuesta: la conversación sigue ocupada. Inténtalo de nuevo cuando termine.",
+    "history_unclear": "No se pudo regenerar esta respuesta: el historial de la conversación no se pudo identificar con seguridad, así que no se cambió nada.",
+    "failed": "No se pudo regenerar la respuesta; la conversación se quedó como estaba."
   },
   "thread": {
     "backToBottom": "Volver al último mensaje"

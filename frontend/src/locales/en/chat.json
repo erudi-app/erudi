@@ -212,7 +212,15 @@
     "copy": "Copy message",
     "copyCode": "Copy code",
     "star": "Star message",
-    "interrupted": "Answer interrupted"
+    "interrupted": "Answer interrupted",
+    "regenerate": "Regenerate the answer"
+  },
+  "regenerate": {
+    "not_last_turn": "This answer could not be regenerated: another message follows this question now.",
+    "nothing_to_regenerate": "There is nothing to regenerate: that question is no longer in the conversation.",
+    "turn_in_progress": "This answer could not be regenerated: the conversation is still busy. Try again when it has finished.",
+    "history_unclear": "This answer could not be regenerated: the conversation's history could not be matched safely, so nothing was changed.",
+    "failed": "The answer could not be regenerated; the conversation was left as it was."
   },
   "thread": {
     "backToBottom": "Back to the latest message"
