@@ -635,6 +635,16 @@ coming back reattaches to the accumulated text. The requests go through
 `frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID`
 correlation described in [Logging & Traceability](../logging.md).
 
+"Regenerate the answer" is the store's `regenerate`: a turn like any other (it takes the engine slot
+and waits behind other conversations' turns) whose request carries `regenerate`,
+`regenerate_user_message_id` and a new `client_turn_id`, and no question. The page offers it on the
+conversation's last answer (finished, red error or "Answer interrupted") and on a last question with
+no answer, never while the conversation has a turn live, settling or waiting. While the regenerate
+runs, and until a refetch covers it, the rows from the targeted question up to the newest row the
+page knew are out of the thread; a refusal (`not_last_turn`, `nothing_to_regenerate`,
+`turn_in_progress`, `history_unclear`, from the 409 pre-check or the stream's `error`) or a request
+that never got an answer keeps no bubble, brings those rows back and shows its own notice.
+
 ### Persistence of a turn
 
 A turn first waits for the work its conversation already runs to end: a turn the client stopped,
