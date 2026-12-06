@@ -37,7 +37,7 @@ class User_Settings_Repository:
             first creation: web_search_enabled=False, language="en",
             auto_update_enabled=True, auto_download_updates=False,
             auto_install_updates=False, inference_backend="auto",
-            idle_unload_minutes=5).
+            idle_unload_minutes=5, system_notifications_enabled=True).
         """
         settings = self.db.query(UserSettings).first()
         if not settings:
@@ -208,6 +208,23 @@ class User_Settings_Repository:
         """
         logger.info(f"Updating UserSettings.idle_unload_minutes = {value}")
         settings.idle_unload_minutes = value
+        self.db.flush()
+        self.db.refresh(settings)
+        return settings
+
+    def set_system_notifications_enabled(self, settings: UserSettings, value: bool) -> UserSettings:
+        """Update the system notifications switch (flushed, not committed).
+
+        Args:
+            settings: The singleton entity to update.
+            value: New Boolean value (False stops the system notifications;
+                the badges are not affected).
+
+        Returns:
+            UserSettings: Updated entity.
+        """
+        logger.info(f"Updating UserSettings.system_notifications_enabled = {value}")
+        settings.system_notifications_enabled = value
         self.db.flush()
         self.db.refresh(settings)
         return settings

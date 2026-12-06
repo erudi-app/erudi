@@ -3,8 +3,9 @@
 One singleton resource: the app-wide user settings. It carries the global
 web-search default (#310), the interface language (#385), the three update
 switches (check, download, install, #563), the inference backend, the default
-reasoning effort, the default compaction threshold (#607) and the idle unload
-delay (#619); new settings slot in as additional fields.
+reasoning effort, the default compaction threshold (#607), the idle unload
+delay (#619) and the system notifications switch; new settings slot in as
+additional fields.
 """
 
 from typing import Annotated, Literal, Optional
@@ -82,6 +83,9 @@ class UserSettingsResponse(BaseModel):
         idle_unload_minutes: How long the chat model stays loaded once
             unused, in minutes (5, 15, 30 or 60), or 0 to never unload it for
             being idle. Applies to the running engine at once.
+        system_notifications_enabled: "System notifications": whether the
+            app shows a system notification when an answer ends in a
+            conversation the user is not looking at. The badges ignore it.
     """
 
     web_search_enabled: bool = Field(
@@ -119,6 +123,10 @@ class UserSettingsResponse(BaseModel):
     idle_unload_minutes: IdleUnloadMinutes = Field(
         ...,
         description="Minutes an unused model stays loaded (5, 15, 30, 60), 0 for never",
+    )
+    system_notifications_enabled: bool = Field(
+        ...,
+        description="Whether an answer that ends out of sight shows a system notification",
     )
 
     class Config:
@@ -168,6 +176,10 @@ class UserSettingsUpdate(BaseModel):
         None,
         description="Minutes an unused model stays loaded (5, 15, 30, 60), 0 for never; applies at once",
     )
+    system_notifications_enabled: Optional[bool] = Field(
+        None,
+        description="Show or stop the system notifications of answers that end out of sight",
+    )
 
     @model_validator(mode="after")
     def require_at_least_one_field(self):
@@ -181,6 +193,7 @@ class UserSettingsUpdate(BaseModel):
             and self.default_reasoning_effort is None
             and self.default_compaction_threshold is None
             and self.idle_unload_minutes is None
+            and self.system_notifications_enabled is None
         ):
             raise ValueError("At least one setting must be provided")
         return self

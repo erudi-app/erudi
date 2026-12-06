@@ -134,6 +134,19 @@ class TestUserSettingsEntity:
         with pytest.raises(ValueError):
             settings.idle_unload_minutes = minutes
 
+    def test_system_notifications_are_on_by_default(self, test_db_session):
+        # An answer that ends out of sight is announced unless the user says no.
+        settings = UserSettings()
+        test_db_session.add(settings)
+        test_db_session.commit()
+        test_db_session.refresh(settings)
+        assert settings.system_notifications_enabled is True
+
+    def test_system_notifications_validator_rejects_non_boolean(self):
+        settings = UserSettings()
+        with pytest.raises(ValueError):
+            settings.system_notifications_enabled = "yes"
+
 
 # ============ Repository ============
 
@@ -216,6 +229,13 @@ class TestUserSettingsRepository:
         test_db_session.commit()
         assert repo.get_or_create().idle_unload_minutes == 0
 
+    def test_set_system_notifications_enabled(self, test_db_session):
+        repo = User_Settings_Repository(test_db_session)
+        settings = repo.get_or_create()
+        repo.set_system_notifications_enabled(settings, False)
+        test_db_session.commit()
+        assert repo.get_or_create().system_notifications_enabled is False
+
     def test_get_without_a_row_reads_none_and_writes_nothing(self, test_db_session):
         # A missing singleton IS the defaults (the resolver's constants): the
         # read conversation creation and arena turns make must not write one.
@@ -247,6 +267,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     def test_put_updates_and_persists(self, client):
@@ -262,6 +283,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
         assert client.get("/erudi/user_settings/").json() == {
             "web_search_enabled": True,
@@ -273,6 +295,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     def test_put_back_to_false(self, client):
@@ -304,6 +327,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     def test_put_web_search_leaves_language_untouched(self, client):
@@ -319,6 +343,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     @pytest.mark.parametrize("code", ["de", "EN", "fr-FR", "", 42])
@@ -354,6 +379,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     def test_put_auto_update_back_on(self, client):
@@ -389,6 +415,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     @pytest.mark.parametrize("field", ["auto_download_updates", "auto_install_updates"])
@@ -426,6 +453,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     @pytest.mark.parametrize("value", ["gpu", "cuda", "CPU", "", 1])
@@ -460,6 +488,7 @@ class TestUserSettingsEndpoints:
             "default_reasoning_effort": "none",
             "default_compaction_threshold": 80,
             "idle_unload_minutes": 5,
+            "system_notifications_enabled": True,
         }
 
     def test_put_rejects_a_value_that_is_not_a_boolean(self, client):
@@ -468,6 +497,49 @@ class TestUserSettingsEndpoints:
         response = client.put("/erudi/user_settings/", json={"auto_update_enabled": "maybe"})
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["auto_update_enabled"] is True
+
+
+# ============ System notifications ============
+
+
+class TestSystemNotifications:
+    def test_get_reports_them_on_by_default(self, client):
+        assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is True
+
+    def test_put_turns_them_off_and_it_survives(self, client):
+        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": False})
+        assert response.status_code == 200, response.text
+        assert response.json()["system_notifications_enabled"] is False
+        assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is False
+        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": True})
+        assert response.json()["system_notifications_enabled"] is True
+
+    def test_put_leaves_the_other_settings_untouched(self, client):
+        client.put("/erudi/user_settings/", json={"language": "fr"})
+        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": False})
+        assert response.json() == {
+            "web_search_enabled": False,
+            "language": "fr",
+            "auto_update_enabled": True,
+            "auto_download_updates": False,
+            "auto_install_updates": False,
+            "inference_backend": "auto",
+            "default_reasoning_effort": "medium",
+            "default_compaction_threshold": 80,
+            "idle_unload_minutes": 5,
+            "system_notifications_enabled": False,
+        }
+
+    def test_another_setting_leaves_them_alone(self, client):
+        client.put("/erudi/user_settings/", json={"system_notifications_enabled": False})
+        response = client.put("/erudi/user_settings/", json={"web_search_enabled": True})
+        assert response.json()["system_notifications_enabled"] is False
+
+    @pytest.mark.parametrize("value", ["maybe", None])
+    def test_put_rejects_a_value_that_is_not_a_boolean(self, client, value):
+        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": value})
+        assert response.status_code == 422
+        assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is True
 
 
 # ============ Idle unload delay (#619) ============

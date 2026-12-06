@@ -2,8 +2,8 @@
 
 Persisted user preferences exposed over the `/erudi/user_settings` routes: the global
 web-search default, the interface language, the three update switches, the
-inference backend, the default reasoning effort, the default compaction threshold and the
-idle unload delay.
+inference backend, the default reasoning effort, the default compaction threshold, the
+idle unload delay and the system notifications switch.
 
 The three update switches are read by the Electron main process, which owns
 electron-updater; the renderer reads them here and hands them over at launch and on every
@@ -54,6 +54,14 @@ offered: the memory brake's idle timings are calibrated against a reap at five m
 later. With Never the memory brake still frees memory when the computer runs short, and the
 header's Unload button still unloads the model. The delay does not apply to the knowledge-base
 embedding model, which, once used, stays loaded until the backend stops. See [LLMs](../guides/llms.md#memory-and-the-idle-unload).
+
+`system_notifications_enabled` (`true` by default and `true` after the migration that added
+it) is the **System notifications** switch: whether the app shows a system notification
+when an answer ends in a conversation the user is not looking at. The renderer reads it at
+launch and on every change and hands it to the Electron main process, which shows the
+notifications; off, none shows, and the badges (the sidebar's, the Dock count on macOS, the
+taskbar dot on Windows) keep showing the unseen answers. A value that is not a boolean is a
+422. See [Conversations](../guides/conversations.md#when-an-answer-ends-out-of-sight).
 
 ::: src.domains.user_settings.endpoints
 
