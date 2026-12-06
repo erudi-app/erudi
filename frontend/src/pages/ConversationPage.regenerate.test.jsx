@@ -41,7 +41,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
-import { resetTurnStore } from "../shared/turns/turnStore";
+import { resetTurnStore, stop as stopTurn } from "../shared/turns/turnStore";
 import { ERROR_SENTINEL } from "../utils/messageContent";
 import i18n from "../i18n";
 
@@ -83,7 +83,7 @@ const routeFetch = async (url, options = {}) => {
   const u = String(url);
   if (u.includes("/query")) {
     queryBodies.push(JSON.parse(options.body));
-    return onQuery();
+    return onQuery(options);
   }
   if (u.includes("/llms/local")) return { ok: true, json: async () => [{ id: 1, name: "Model" }] };
   if (u.includes("generate_title")) return streamOf();
@@ -285,6 +285,85 @@ describe("regenerating", () => {
     await screen.findByText("at last");
     expect(queryBodies[0].regenerate_user_message_id).toBe(11);
     expect(screen.getAllByText("never answered")).toHaveLength(1);
+  });
+});
+
+describe("a regenerate in progress", () => {
+  // A stream that waits for `release()`, then names the turn and stays open
+  // until its request aborts.
+  const gatedStream = (signal) => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    let sent = false;
+    return {
+      release,
+      response: {
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (!sent) {
+                await gate;
+                sent = true;
+                return line({ t: "turn", user_message_id: 15 });
+              }
+              const aborted = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
+              if (signal.aborted) {
+                throw aborted();
+              }
+              return new Promise((_, reject) =>
+                signal.addEventListener("abort", () => reject(aborted()))
+              );
+            },
+          }),
+        },
+      },
+    };
+  };
+
+  it("does not offer Take back on the regenerated question; a normal send does", async () => {
+    onQuery = () => openStreamOf({ t: "turn", user_message_id: 15 });
+    await renderWith(OLD);
+
+    fireEvent.click(regenerateButtons()[0]);
+    await waitFor(() => expect(queryBodies).toHaveLength(1));
+    await screen.findAllByText("second");
+    expect(screen.queryByText("Take back my message")).toBeNull();
+
+    cleanup();
+    resetTurnStore();
+    await renderWith(OLD);
+    fireEvent.click(screen.getByText("SEND"));
+    expect(await screen.findByText("Take back my message")).toBeTruthy();
+  });
+
+  it("is stopped like any turn: the question stays in the thread, nothing is taken back", async () => {
+    let stream;
+    onQuery = (options) => {
+      stream = gatedStream(options.signal);
+      return stream.response;
+    };
+    await renderWith(OLD);
+
+    fireEvent.click(regenerateButtons()[0]);
+    await waitFor(() => expect(queryBodies).toHaveLength(1));
+    act(() => stopTurn("7"));
+    rows = [
+      OLD[0],
+      OLD[1],
+      { id: 15, sender: "user", content: "second" },
+      { id: 16, sender: "llm", content: "[The answer was interrupted.]" },
+    ];
+    await act(async () => stream.release());
+
+    await screen.findByText("Answer interrupted");
+    expect(screen.getAllByText("second")).toHaveLength(1);
+    expect(screen.queryByText("second answer")).toBeNull();
+    expect(screen.queryByText("Take back my message")).toBeNull();
+    // The interrupted regenerate can be regenerated again.
+    await waitFor(() => expect(regenerateButtons()).toHaveLength(1));
   });
 });
 

@@ -16,6 +16,8 @@ import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import useConversationTurn from "../shared/turns/useConversationTurn";
+import useStopOnEscape from "../shared/turns/useStopOnEscape";
+import { queueRestore } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
   clearEngineFailure,
@@ -25,9 +27,12 @@ import {
   getSnapshot,
   regenerate as regenerateTurn,
   registerFlusher,
+  retract as retractTurn,
   send as sendTurn,
   setViewing,
+  stop as stopTurn,
   subscribe as subscribeTurns,
+  takeQueued,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
@@ -39,7 +44,16 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import ErrorModal from "../components/modals/ErrorModal";
-import { AlertTriangle, Copy, Check, FileText, RotateCcw, Star } from "lucide-react";
+import {
+  AlertTriangle,
+  Copy,
+  Check,
+  FileText,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  Star,
+} from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import TraceStrip from "../components/TraceStrip";
@@ -61,6 +75,7 @@ import {
 } from "../shared/compactingConversations";
 import {
   ERROR_SENTINEL,
+  baseName,
   getAttachmentNames,
   getDisplayContent,
   getImagePaths,
@@ -79,6 +94,29 @@ import {
 } from "../utils/traceEvents";
 
 const log = createLogger("ConversationPage");
+
+// What the composer's `restore` takes for messages put back, in order: the
+// texts joined by a blank line, the images and the documents appended.
+const composerContentOf = (items) => ({
+  text: items
+    .map((item) => item.question)
+    .filter((text) => text.trim() !== "")
+    .join("\n\n"),
+  images: items.flatMap((item) => item.images),
+  imagePaths: items.flatMap((item) => item.imagePaths),
+  attachments: items.flatMap((item) =>
+    item.attachments.map((path) => ({ name: baseName(path), path }))
+  ),
+});
+
+// A clipboard image the app saved lives in the data folder's `pasted-images`
+// folder (main's image:savePasted; the folder name is pinned with the backend
+// in backend/tests/fixtures/runtime_paths_layout.json). The renderer is not
+// told the data folder's location, so the folder is recognized by its name,
+// as the last folder of the path.
+const PASTED_IMAGES_FOLDER = "pasted-images";
+const isPastedImagePath = (path) =>
+  typeof path === "string" && path.split(/[\\/]/).slice(-2, -1)[0] === PASTED_IMAGES_FOLDER;
 
 // Presentation-only tokens kept out of the JSX tree (they are class names and
 // CSS, not copy).
@@ -319,7 +357,7 @@ const turnTail = (snapshot, fetched) => {
     attachmentNames: user.attachmentNames,
     local: true,
   });
-  const { settled, live, queue } = snapshot;
+  const { settled, live, queue, retracting } = snapshot;
   if (settled) {
     const userRow = claimCoveringRow(
       fetched,
@@ -374,6 +412,10 @@ const turnTail = (snapshot, fetched) => {
     if (!queued.regenerate) {
       tail.push(userBubble(queued.turnId, queued.user));
     }
+  }
+  // The message being taken back stays, dimmed, until the backend answers.
+  if (retracting) {
+    tail.push({ ...userBubble(retracting.turnId, retracting.user), retracting: true });
   }
   return tail;
 };
@@ -820,6 +862,13 @@ export default function ConversationPage() {
   // while rendering, like the conversation-switch resets above; the epoch
   // moves in the effect.
   const liveTurnId = turnSnapshot.live?.turnId ?? null;
+  // The live turn's user message: the store's bubble, or the persisted row
+  // that already covers it.
+  const liveUserMessageId = turnSnapshot.live?.userMessageId ?? null;
+  const isLiveUserMessage = (msg) =>
+    liveTurnId !== null &&
+    (msg.id === `turn-${liveTurnId}-user` ||
+      (liveUserMessageId !== null && msg.id === liveUserMessageId));
   const [seenTurnId, setSeenTurnId] = useState(liveTurnId);
   if (seenTurnId !== liveTurnId) {
     setSeenTurnId(liveTurnId);
@@ -1279,6 +1328,7 @@ export default function ConversationPage() {
     if (
       turnSnapshot.live ||
       turnSnapshot.settled ||
+      turnSnapshot.retracting ||
       turnSnapshot.queue.length > 0 ||
       compactingHere ||
       isModelOrphaned ||
@@ -1334,6 +1384,45 @@ export default function ConversationPage() {
   // on its way. The turn itself belongs to the session store: it starts at
   // once when the engine is free, waits its turn otherwise, and keeps running
   // wherever the user goes.
+  // Stop keeps the partial answer (the backend persists it). Messages still
+  // queued here leave the queue and come back into this conversation's
+  // composer, in order, above what is typed; nothing is sent by itself.
+  const handleStop = () => {
+    const taken = takeQueued(id);
+    stopTurn(id);
+    if (taken.length === 0) return;
+    queueRestore(id, composerContentOf(taken));
+  };
+  useStopOnEscape(liveHere, handleStop);
+
+  // Take back my message (1.4.0): the live turn is aborted and its exchange
+  // removed, and the composer gets the message back with its images and
+  // documents, followed by the messages queued behind it, in order and above
+  // anything typed meanwhile. Whatever the backend answers, nothing typed is
+  // lost: a refusal or a lost connection only adds a notice.
+  const handleTakeBack = async () => {
+    const conversationId = id;
+    const result = await retractTurn(conversationId, liveTurnId);
+    if (!result) return;
+    // The backend deleted a pasted image's file with the exchange: it comes
+    // back with an empty path and the composer saves it again from its
+    // bytes. When nothing was removed the file is still there, so the path
+    // stays; the queued messages' images were never touched; an image picked
+    // from disk is never the backend's to delete.
+    const user = result.removed
+      ? {
+          ...result.user,
+          imagePaths: result.user.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
+        }
+      : result.user;
+    // Queued for the conversation's composer, whichever instance is alive
+    // when this answer arrives (the user may have left and come back).
+    queueRestore(conversationId, composerContentOf([user, ...result.queued]));
+    if (result.failed && String(idRef.current) === String(conversationId)) {
+      setCommandNotice(errorNotice("chat:message.takeBackFailed"));
+    }
+  };
+
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the
     // answer again, and a pending scroll re-check must not undo that.
@@ -1508,7 +1597,11 @@ export default function ConversationPage() {
                   : msg.id === regenerateTarget.answerId);
 
               return (
-                <div key={msg.id} className={`group flex flex-col mb-2 ${alignmentClass}`}>
+                <div
+                  key={msg.id}
+                  aria-busy={msg.retracting || undefined}
+                  className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting ? "opacity-60" : ""}`}
+                >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
                   {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
                   {/* Attached images: their OWN glass panel (chat-header
@@ -1637,12 +1730,39 @@ export default function ConversationPage() {
                         )}
                       </div>
                     )}
+                  {msg.retracting && (
+                    <div
+                      role="status"
+                      className="ml-auto flex items-center gap-1 px-1 text-xs italic text-[var(--ink-faint)]"
+                    >
+                      <Loader2 size={12} className="animate-spin" aria-hidden />
+                      {t("chat:message.takingBack")}
+                    </div>
+                  )}
                   {isInterrupted && (
                     <div className="mr-auto px-1 text-xs italic text-[var(--ink-faint)]">
                       {t("chat:message.interrupted")}
                     </div>
                   )}
                   <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                    {/* Take back my message: only on the message whose
+                        answer is being written. Never on a regenerate's
+                        question: its row predates the turn, and retracting
+                        the turn would remove the question itself. Stop is
+                        the way out of a regenerate. */}
+                    {isUser &&
+                      liveHere &&
+                      !turnSnapshot.live.regenerate &&
+                      isLiveUserMessage(msg) && (
+                        <button
+                          type="button"
+                          onClick={handleTakeBack}
+                          className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                        >
+                          <Pencil size={14} aria-hidden />
+                          {t("chat:message.takeBack")}
+                        </button>
+                      )}
                     {/* Copy button */}
                     <button
                       onClick={() => {
@@ -1781,6 +1901,8 @@ export default function ConversationPage() {
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}
+              onStop={handleStop}
+              answering={liveHere}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
               // runs too, its commands with it. NEVER locked by an answer

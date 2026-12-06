@@ -772,6 +772,60 @@ holds `error_detail` or, for turns stored before this existed, when its content 
 generic apology; such an older turn shows the translated headline and no Details. A failure after
 part of the answer was written keeps that text above the red headline, with Details.
 
+## Stopping an answer and taking a message back
+
+Two gestures end a turn that is in progress. Both belong to the conversation page and to the turn
+store (`frontend/src/shared/turns/turnStore.js`); neither sends anything by itself.
+
+### Stop
+
+While this conversation has a turn in progress, the composer's send button is a square **Stop**
+button, and **Escape** does the same. Stop keeps the partial answer: the backend persists what was
+written, and a turn stopped before the model wrote a word shows the muted "Answer interrupted"
+(see [When a turn fails](#when-a-turn-fails)). The messages queued in this conversation leave the
+queue and come back into the composer, in order, above anything typed (nothing is sent).
+
+Escape is a reflex key and acts only when nothing else claims it. It does nothing when a modal
+dialog is open (every overlay carries `role="dialog"` and `aria-modal="true"` and closes on Escape
+itself, so the key never reaches the page behind it), when the key was already handled (the slash
+drop-up, a picker, a menu), when focus is in a text field other than the composer, in a list or a
+menu, or while an input method is composing.
+
+Stop before the backend has named the turn (while the first message's title is still being written,
+or before the first stream event) cannot end the turn at once: nothing is persisted yet. The title
+is abandoned and never stored, the message is still sent, and the turn ends at its first event, so
+the question is saved and carries the "Answer interrupted" marker.
+
+### Take back my message
+
+On the user message whose answer is being written (waiting, loading the model or streaming,
+the title phase included), a **Take back my message** action (a pencil icon and the full label) is
+shown on hover and on keyboard focus, first in the message's action row. It is not offered once the
+turn has ended (the last answer then offers **Regenerate**), nor on any other message.
+
+Taking a message back aborts the turn, takes the messages queued behind it, and calls
+`POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with the id the message was sent
+with. The backend removes that exchange from the thread and from the model's memory. The composer
+receives the message back, followed by the queued ones, in order: the texts joined by a blank line,
+above anything typed meanwhile, with the images and documents appended. While the request is in
+flight the message stays in the thread, dimmed, and a message sent meanwhile waits for the answer so
+that it is read against the conversation as it is left.
+
+- **Title.** When the message was the first of the conversation, the backend puts the default name
+  back (`title_reset`); the next first message is titled again, and the sidebar shows the default
+  name after the refresh the take-back triggers.
+- **Pasted images.** The backend deletes the files of the images pasted into the taken-back message
+  (never the ones picked from disk). When it removed the exchange, those images come back with no
+  path and the composer saves them again from their bytes, so sending them again shows them in the
+  thread and after a reload. Images of the queued messages were not touched and keep their paths.
+- **Failure.** A refusal (`not_last_turn`, 409) or a lost connection never loses the text: the
+  content still goes back into the composer and a notice says that the take-back could not be
+  confirmed (the earlier copy may remain in the thread).
+- **Where it lands.** The content is queued for the conversation's composer
+  (`queueRestore` in `frontend/src/shared/composerDrafts.js`): whichever composer is alive for that
+  conversation takes it, when the answer arrives or when it mounts, so leaving the page and coming
+  back meanwhile loses nothing.
+
 ## Session controls in the app: the header and the slash commands
 
 A conversation's header reads "You are chatting with <model>", and the model name is a picker: one

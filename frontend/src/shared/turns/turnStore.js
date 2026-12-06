@@ -61,6 +61,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
   engineFailure: null,
   titleDraft: null,
   regenerateNotice: null,
+  retracting: null,
   endedSeq: 0,
 });
 
@@ -108,6 +109,12 @@ function ensureRecord(id) {
       // While a DELETE is in flight (beginConversationDelete), queued items
       // wait on this gate instead of posting.
       deleteGate: null,
+      // While a take-back's request is in flight (`retract`): what the thread
+      // keeps showing, dimmed, and the gate the conversation's next dispatch
+      // waits on, so the backend has removed the exchange before the next
+      // message is read against it.
+      retracting: null,
+      retractGate: null,
       // The highest persisted row id the backend has named for this
       // conversation (`turn` / `done` ids), raising queued turns' baselines.
       maxKnownRowId: null,
@@ -188,6 +195,7 @@ function buildSnapshot(record) {
           firstReply: live.firstReply && !view.firstEventSeen,
           userMessageId: view.userMessageId,
           hidden: hiddenRowsOf(live.item),
+          regenerate: Boolean(live.item.regenerate),
         }
       : null,
     settled: record.settled,
@@ -200,6 +208,7 @@ function buildSnapshot(record) {
     engineFailure: record.engineFailure,
     titleDraft: record.titleDraft,
     regenerateNotice: record.regenerateNotice,
+    retracting: record.retracting,
     endedSeq: record.endedSeq,
   };
 }
@@ -407,11 +416,29 @@ async function runTurn(record, item) {
     // A regenerate answers a question already in the conversation: never a
     // first exchange, never titled.
     if (!item.regenerate) {
-      const probe = await probeConversation(record, controller.signal);
-      live.firstReply = probe.first;
-      publish(id);
-      if (probe.title) {
-        await streamTitle(record, item.question, controller.signal);
+      // The preparation (the first-turn probe and the title) answers to its
+      // own signal: Stop during it abandons the title but still sends the
+      // message, so the question is persisted and carries the interrupted
+      // marker (`stop`). Every other abort ends the whole turn.
+      try {
+        const probe = await probeConversation(record, live.prep.signal);
+        live.firstReply = probe.first;
+        publish(id);
+        if (probe.title) {
+          await streamTitle(record, item.question, live.prep.signal);
+        }
+      } catch (error) {
+        if (controller.signal.aborted || !live.prep.signal.aborted) {
+          throw error;
+        }
+        log.info(
+          `Preparation of the turn of conversation ${id} stopped: the message is sent anyway`
+        );
+      }
+      if (live.prep.signal.aborted) {
+        // A title cut short names nothing.
+        record.titleDraft = null;
+        publish(id);
       }
     }
 
@@ -473,6 +500,12 @@ async function runTurn(record, item) {
           // Per line: one O(1) reduction, no accumulator read (the snapshot
           // is computed once per coalesced publish).
           const { flush, immediate, done } = acc.apply(evt);
+          live.eventSeen = true;
+          if (live.stopRequested) {
+            // Stop came before the backend named the turn: it has persisted
+            // the question by now, so the turn ends here, with its marker.
+            controller.abort();
+          }
           if (evt.t === "memory_warning") {
             record.memoryWarning = {
               reason: evt.reason,
@@ -547,10 +580,19 @@ function finalizeTurn(record, item, aborted) {
   if (!record.live || record.live.item !== item) {
     return;
   }
-  const { acc, turnId, streamed, persistedNothing, refusal } = record.live;
+  const { acc, turnId, streamed, persistedNothing, refusal, retracted } = record.live;
   const final = acc.finalView();
   record.live = null;
   engineVersionCounter += 1;
+  if (retracted) {
+    // The user took this message back (`retract`): nothing of the turn
+    // settles into the thread, it is not an exchange that ran (the title
+    // probe stays armed) and `retract` raises the refetch signal itself once
+    // the backend has removed the rows.
+    record.unseen = null;
+    publish(record.id);
+    return;
+  }
   // A turn that posted /query ran on the conversation: it is no first
   // exchange any more, whatever the title stream produced.
   if (streamed) {
@@ -630,6 +672,9 @@ async function dispatch(record, item) {
   if (record.deleteGate) {
     await record.deleteGate.promise;
   }
+  if (record.retractGate) {
+    await record.retractGate.promise;
+  }
   if (item.cancelled || record.dropped) {
     release();
     return;
@@ -650,7 +695,12 @@ async function dispatch(record, item) {
     streamed: false,
     persistedNothing: false,
     refusal: null,
+    prep: new AbortController(),
+    eventSeen: false,
+    stopRequested: false,
   };
+  const { prep, controller: turnController } = record.live;
+  turnController.signal.addEventListener("abort", () => prep.abort());
   publish(record.id);
   try {
     await runTurn(record, item);
@@ -735,8 +785,121 @@ export function clearRegenerateNotice(id) {
 /** Aborts the live turn (the Stop gesture; also the first step of a delete).
  * The abort is the user's, so it is neither an error nor a red bubble. */
 export function stop(id) {
+  const live = records.get(String(id))?.live;
+  if (!live) {
+    return;
+  }
+  if (live.eventSeen || live.retracted) {
+    live.controller.abort();
+    return;
+  }
+  // Nothing of the turn is persisted before the backend's first event. The
+  // title is abandoned, but the message still goes out and the turn ends at
+  // that first event: the question and its "Answer interrupted" marker are
+  // saved, and the title is never stored.
+  live.stopRequested = true;
+  live.prep.abort();
+}
+
+/**
+ * Takes back the live message: the turn is aborted (the title stream
+ * included), this conversation's queued messages leave the queue, and the
+ * backend removes the exchange by the turn's id (`POST .../turns/{id}/retract`,
+ * harmless when nothing was persisted yet). Resolves with what the composer
+ * gets back, the taken-back message first and the queued ones after it in
+ * order: `{ user, queued, failed, removed }`, each item as `takeQueued`
+ * returns it. `removed` says the backend deleted the exchange (and the pasted
+ * images' files with it). `failed` says the backend did not confirm (the exchange may remain in the
+ * thread): the content is returned all the same, nothing typed is ever lost.
+ * Resolves null when this conversation has no live turn, when `turnId` is not
+ * the live turn's, or when the turn is already being taken back. While the
+ * request is in flight the thread keeps the message (`retracting`) and the
+ * conversation's next message waits for the answer. When the removal
+ * emptied the conversation (`title_reset`) the next first message is titled
+ * again.
+ */
+export async function retract(id, turnId) {
   const record = records.get(String(id));
-  record?.live?.controller.abort();
+  const live = record?.live;
+  // One take-back per turn, and only of the turn the user clicked: a second
+  // click, or a click on a turn that has since been replaced, does nothing.
+  if (!live || live.retracted || (turnId !== undefined && turnId !== live.turnId)) {
+    return null;
+  }
+  const { item } = live;
+  let openGate;
+  record.retractGate = {
+    promise: new Promise((resolve) => {
+      openGate = resolve;
+    }),
+  };
+  record.retracting = { turnId: live.turnId, user: userBubbleOf(item) };
+  // Before the abort: the slot the turn frees must not start a queued item.
+  const queued = takeQueued(id);
+  live.retracted = true;
+  live.controller.abort();
+  record.titleDraft = null;
+  publish(record.id);
+  const user = {
+    question: item.question,
+    images: item.images,
+    imagePaths: item.imagePaths,
+    attachments: item.attachmentPaths,
+  };
+  let failed = false;
+  let removed = false;
+  try {
+    const res = await request(
+      `${API_BASE_URL}/conversations/${record.id}/turns/${live.turnId}/retract`,
+      { method: "POST" }
+    );
+    if (res.ok) {
+      const body = await res.json().catch(() => ({}));
+      removed = body?.removed === true;
+      if (body?.title_reset) {
+        record.probeSettled = false;
+        record.titleDraft = null;
+      }
+    } else {
+      failed = true;
+      log.warn(`Taking back the message of conversation ${record.id} failed (HTTP ${res.status})`);
+    }
+  } catch (error) {
+    failed = true;
+    log.warn(`Taking back the message of conversation ${record.id} failed`, error);
+  }
+  // The page reads the rows again either way (and the sidebar its name).
+  record.retracting = null;
+  record.retractGate = null;
+  openGate();
+  record.endedSeq += 1;
+  publish(record.id);
+  return { user, queued, failed, removed };
+}
+
+/**
+ * Stop with messages waiting: the queued messages leave the queue and are
+ * returned in order, in the shape the composer's `restore` takes, so the page
+ * puts them back above what is typed. They post nothing. Another
+ * conversation's queue is never touched.
+ */
+export function takeQueued(id) {
+  const record = records.get(String(id));
+  if (!record || record.queue.length === 0) {
+    return [];
+  }
+  const taken = record.queue.map((item) => {
+    item.cancelled = true;
+    return {
+      question: item.question,
+      images: item.images,
+      imagePaths: item.imagePaths,
+      attachments: item.attachmentPaths,
+    };
+  });
+  record.queue = [];
+  publish(record.id);
+  return taken;
 }
 
 /**
@@ -757,7 +920,7 @@ export function beginConversationDelete(id) {
     });
     record.deleteGate = { promise, open };
   }
-  stop(id);
+  record.live?.controller.abort();
 }
 
 /** The DELETE failed: the queue runs again, nothing was lost. */

@@ -128,6 +128,7 @@ export default function HeaderBar({
     if (!isDropdownOpen) return undefined;
     const onKey = (e) => {
       if (e.key === "Escape" && dropdownRef.current?.contains(document.activeElement)) {
+        e.preventDefault();
         e.stopPropagation();
         setIsDropdownOpen(false);
         dropdownTriggerRef.current?.focus();

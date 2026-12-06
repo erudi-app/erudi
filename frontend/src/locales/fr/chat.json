@@ -171,6 +171,7 @@
     "empty": "Aucun modèle installé n'est utilisable. Ouvrez Modèles pour en télécharger un."
   },
   "composer": {
+    "stop": "Arrêter — garder la réponse",
     "placeholder": "Posez une question…",
     "placeholderNew": "Demandez-moi ce que vous voulez...",
     "attachImage": "Joindre une image",
@@ -213,6 +214,9 @@
     "copyCode": "Copier le code",
     "star": "Mettre le message en favori",
     "interrupted": "Réponse interrompue",
+    "takeBack": "Reprendre mon message",
+    "takingBack": "Reprise du message en cours…",
+    "takeBackFailed": "La reprise n'a pas pu être confirmée. Votre message est revenu dans la zone de saisie ; l'ancienne copie peut rester dans la conversation.",
     "regenerate": "Relancer la réponse"
   },
   "regenerate": {
