@@ -71,9 +71,12 @@ CustomPrompt = str
 # 8-4-4-4-12 hexadecimal form (either case, kept in lowercase so one UUID is
 # one name). Nothing else is accepted, the app's own message ids included
 # (``erudi-next-request``): the name becomes the question's id in the thread.
+CLIENT_TURN_ID_PATTERN = (
+    r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+)
 ClientTurnId = Annotated[
     str,
-    Field(pattern=r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"),
+    Field(pattern=CLIENT_TURN_ID_PATTERN),
     AfterValidator(str.lower),
 ]
 
@@ -444,6 +447,20 @@ class CompactionResponse(BaseModel):
     summarized: int
     reason: Optional[str] = None
     summary: Optional[str] = None
+
+
+class TurnRetractResponse(BaseModel):
+    """What taking back a turn did
+    (``POST /conversations/{id}/turns/{client_turn_id}/retract``).
+
+    ``removed``: the turn was found and removed (its rows, its messages in
+    the checkpointer thread, or both); False when neither store held it, and
+    then nothing was removed. ``title_reset``: no message is left in the
+    conversation, and its name is the default one again.
+    """
+
+    removed: bool
+    title_reset: bool
 
 
 class ContextCategories(BaseModel):

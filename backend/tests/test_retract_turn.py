@@ -1,0 +1,1048 @@
+"""Take back my message: ``POST /conversations/{id}/turns/{client_turn_id}/retract``.
+
+The renderer aborts the turn's stream, then retracts it. The retract runs in
+an exclusive section of the conversation (``ConversationTurns.exclusive``): it
+waits, bounded, for the work already open on it -- the stopped turn persisting
+its answer, a title -- and new work arriving meanwhile waits for it, never
+refused. Then, by the turn's identity (its ``client_turn_id``, the id of its
+question's ``HumanMessage``), never by position:
+
+* the thread loses the question and everything after it, on the committed
+  checkpoint; a question that never entered it (a Stop before the agent
+  started) means no thread write at all;
+* the table loses the user row and every row after it; the automatic summary
+  marker the removed answer carried moves to the previous answer;
+* a conversation left empty takes the default name back;
+* the pasted images of the removed question are deleted, a picked file never;
+* the prefix cache the conversation owns is marked stale, without the
+  generation lock.
+
+Both stores are re-read after every operation. Run against the real
+throwaway cluster; pk values are never asserted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages.utils import count_tokens_approximately as approx_token_count
+from langgraph.checkpoint.memory import InMemorySaver
+
+import src.agents.runner as agent_runner
+import src.domains.conversations.services as conversation_services
+import src.domains.conversations.turns as turns_module
+from src.agents.runner import INTERRUPTED_ANSWER_MESSAGE, compaction_cutoff
+from src.core import config
+from src.core.exceptions import (
+    ConversationNotFoundException,
+    DatabaseException,
+    StateConflictException,
+)
+from src.domains.conversations.schemas import ConversationQuery
+from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME, ConversationService
+from src.domains.conversations.turns import ConversationTurns, conversation_turns
+from src.engines.base_engine import BaseEngine
+from tests._helpers import ToolableFakeChatModel
+from tests.test_ephemeral_conversations import checkpointer_tables  # noqa: F401
+from tests.test_turn_lifecycle import (
+    TURN_1,
+    TURN_2,
+    TURN_3,
+    _consume,
+    _HangingModel,
+    _model,
+    _rows,
+    _thread,
+)
+
+pytestmark = pytest.mark.integration
+
+
+class _PrefixEngine(BaseEngine):
+    """Engine stub: the generation guard, and the prefix-cache release it
+    records (``forget_prefix``)."""
+
+    forgotten: list = []
+
+    @classmethod
+    def forget_prefix(cls, owner: str) -> None:
+        cls.forgotten.append(owner)
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    monkeypatch.setattr(config, "LLM_Engine", _PrefixEngine)
+    monkeypatch.setattr(_PrefixEngine, "forgotten", [])
+    return _PrefixEngine
+
+
+@pytest.fixture
+def pasted_dir(tmp_path, monkeypatch):
+    """The app's pasted-images folder, under a throwaway data folder."""
+    folder = tmp_path / "data" / "pasted-images"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(conversation_services, "pasted_images_dir", lambda: folder)
+    return folder
+
+
+def _marker(path) -> str:
+    return f"[image_path:{ConversationService._encode_marker_path(str(path))}]"
+
+
+def _answers(monkeypatch, *texts):
+    """Every model call answers the next of ``texts`` (one script shared by
+    every model built)."""
+    script = iter([AIMessage(content=text) for text in texts])
+    _model(monkeypatch, lambda: ToolableFakeChatModel(messages=script))
+
+
+async def _send(service, conversation_id, question, turn_id=None) -> list:
+    events: list = []
+    task, _ = _consume(
+        service,
+        conversation_id,
+        ConversationQuery(question=question, client_turn_id=turn_id),
+        events,
+    )
+    await asyncio.wait_for(task, 10)
+    return events
+
+
+def _config(conversation_id) -> dict:
+    return {"configurable": {"thread_id": str(conversation_id)}}
+
+
+async def _checkpoint_id(checkpointer, conversation_id):
+    tup = await checkpointer.aget_tuple(_config(conversation_id))
+    return None if tup is None else tup.config["configurable"]["checkpoint_id"]
+
+
+async def _seed_thread(checkpointer, conversation_id, messages, pause=None):
+    """Write ``messages`` (and the compaction pause ``pause``, when given)
+    into the thread as the agent's ``model`` node; returns the agent."""
+    from langchain.agents import create_agent
+
+    from src.agents.middleware import CompactionState
+    from src.agents.runner import COMPACTION_PAUSE_KEY
+
+    agent = create_agent(
+        ToolableFakeChatModel(messages=iter([])),
+        tools=[],
+        checkpointer=checkpointer,
+        state_schema=CompactionState,
+    )
+    values = {"messages": messages}
+    if pause is not None:
+        values[COMPACTION_PAUSE_KEY] = pause
+    await agent.aupdate_state(_config(conversation_id), values, as_node="model")
+    return agent
+
+
+def _seed_rows(service, conversation_id, rows) -> None:
+    """``rows``: ``(sender, content, client_turn_id, trace)`` tuples."""
+    for sender, content, turn_id, trace in rows:
+        service.message_repo.create_message(
+            conversation_id=conversation_id,
+            sender=sender,
+            content=content,
+            trace=trace,
+            client_turn_id=turn_id,
+        )
+    service.db.commit()
+
+
+def _shape(thread) -> list[tuple[str, str]]:
+    return [(m.type, m.content) for m in thread]
+
+
+# =====================================================================
+# The two stores
+# =====================================================================
+
+
+class TestRetract:
+    async def test_a_turn_goes_from_both_stores_and_the_exchange_before_stays(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1", "A2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        service._save_title(conversation.id, "Pizza Recipe")
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+
+        result = await service.retract_turn(conversation.id, TURN_2)
+
+        assert result == {"removed": True, "title_reset": False}
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+        thread = await _thread(checkpointer, conversation.id)
+        assert _shape(thread) == [("human", "q1"), ("ai", "A1")]
+        assert thread[0].id == TURN_1
+        test_db_session.refresh(conversation)
+        assert conversation.name == "Pizza Recipe"
+
+    async def test_a_question_that_never_reached_the_thread_leaves_the_thread_untouched(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A Stop while the model was loading: the question and its interrupted
+        marker are rows, the thread still ends on the previous answer. The
+        thread is never cut "from the last question" -- that would remove the
+        exchange before."""
+        _answers(monkeypatch, "A0")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q0", TURN_1)
+        _seed_rows(
+            service,
+            conversation.id,
+            [("user", "q1", TURN_2, None), ("llm", INTERRUPTED_ANSWER_MESSAGE, None, None)],
+        )
+        before = await _thread(checkpointer, conversation.id)
+        checkpoint_before = await _checkpoint_id(checkpointer, conversation.id)
+
+        result = await service.retract_turn(conversation.id, TURN_2)
+
+        assert result == {"removed": True, "title_reset": False}
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "A0")]
+        after = await _thread(checkpointer, conversation.id)
+        assert _shape(after) == [("human", "q0"), ("ai", "A0")]
+        assert [m.id for m in after] == [m.id for m in before]
+        # No thread write at all, and so no stale prefix to forget.
+        assert await _checkpoint_id(checkpointer, conversation.id) == checkpoint_before
+        assert engine.forgotten == []
+
+    async def test_a_second_retract_of_the_same_turn_removes_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1", "A2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
+        checkpoint = await _checkpoint_id(checkpointer, conversation.id)
+
+        result = await service.retract_turn(conversation.id, TURN_2)
+
+        assert result == {"removed": False, "title_reset": False}
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+        ]
+        assert await _checkpoint_id(checkpointer, conversation.id) == checkpoint
+
+    async def test_an_unknown_turn_touches_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        checkpoint = await _checkpoint_id(checkpointer, conversation.id)
+
+        result = await service.retract_turn(conversation.id, TURN_3)
+
+        assert result == {"removed": False, "title_reset": False}
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+        assert await _checkpoint_id(checkpointer, conversation.id) == checkpoint
+        assert engine.forgotten == []
+
+    async def test_tool_rounds_and_reasoning_in_the_tail_go_with_the_turn(
+        self, test_db_session, mock_llm, engine
+    ):
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        call = {"name": "search_knowledge_base", "args": {"query": "x"}, "id": "call-1"}
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                HumanMessage("q0", id=TURN_1),
+                AIMessage("a0", id="a0"),
+                HumanMessage("q1", id=TURN_2),
+                AIMessage(
+                    "",
+                    id="a1-call",
+                    tool_calls=[call],
+                    additional_kwargs={"reasoning_content": "Let me look it up"},
+                ),
+                ToolMessage("found", tool_call_id="call-1", id="a1-result"),
+                AIMessage("a1", id="a1"),
+            ],
+        )
+        trace = [
+            {"t": "thinking", "text": "Let me look it up"},
+            {"t": "tool_call", "name": "search_knowledge_base", "args": {"query": "x"}},
+            {"t": "tool_result", "name": "search_knowledge_base", "text": "found"},
+        ]
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, None),
+                ("user", "q1", TURN_2, None),
+                ("llm", "a1", None, trace),
+            ],
+        )
+
+        result = await service.retract_turn(conversation.id, TURN_2)
+
+        assert result["removed"] is True
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+        thread = await _thread(checkpointer, conversation.id)
+        assert [m.id for m in thread] == [TURN_1, "a0"]
+        assert engine.forgotten == [f"conv:{conversation.id}"]
+
+    async def test_every_row_after_the_question_goes_an_extra_error_row_included(
+        self, test_db_session, mock_llm, engine
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, None),
+                ("user", "q1", TURN_2, None),
+                ("llm", "partial", None, None),
+                ("llm", "[ERROR] extra", None, None),
+            ],
+        )
+
+        assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
+
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+
+    async def test_an_ephemeral_conversation_is_retracted_the_same_way(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1", "A2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id, ephemeral=True)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+
+        assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
+
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+        ]
+
+    @pytest.mark.usefixtures("checkpointer_tables")
+    async def test_the_postgres_checkpointer_removes_the_turn_too(
+        self, pg_test_cluster, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        from src.agents.checkpoint import open_checkpointer
+
+        _answers(monkeypatch, "A1", "A2")
+        async with open_checkpointer(pg_test_cluster.psycopg_url) as saver:
+            service = ConversationService(test_db_session, saver)
+            conversation = service.create_conversation(llm_id=mock_llm.id)
+            try:
+                await _send(service, conversation.id, "q1", TURN_1)
+                await _send(service, conversation.id, "q2", TURN_2)
+                result = await service.retract_turn(conversation.id, TURN_2)
+                thread = await _thread(saver, conversation.id)
+            finally:
+                await saver.adelete_thread(str(conversation.id))
+
+        assert result["removed"] is True
+        assert _shape(thread) == [("human", "q1"), ("ai", "A1")]
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+
+
+# =====================================================================
+# Title, pasted images, the summary marker
+# =====================================================================
+
+
+class TestWhatGoesWithIt:
+    async def test_taking_back_the_first_message_gives_the_default_name_back(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "Pizza recipe please", TURN_1)
+        service._save_title(conversation.id, "Pizza Recipe")
+
+        result = await service.retract_turn(conversation.id, TURN_1)
+
+        assert result == {"removed": True, "title_reset": True}
+        test_db_session.refresh(conversation)
+        assert conversation.name == DEFAULT_CONVERSATION_NAME
+        assert _rows(service, conversation.id) == []
+        assert await _thread(checkpointer, conversation.id) == []
+
+    async def test_the_pasted_image_goes_and_a_picked_one_stays(
+        self, test_db_session, mock_llm, pasted_dir, tmp_path, engine
+    ):
+        pasted = pasted_dir / "paste-1.png"
+        pasted.write_bytes(b"png")
+        earlier = pasted_dir / "paste-0.png"
+        earlier.write_bytes(b"png")
+        picked = tmp_path / "Pictures" / "holiday.png"
+        picked.parent.mkdir()
+        picked.write_bytes(b"png")
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", f"Before {_marker(earlier)}", TURN_1, None),
+                ("llm", "a0", None, None),
+                ("user", f"Look {_marker(pasted)} {_marker(picked)}", TURN_2, None),
+                ("llm", INTERRUPTED_ANSWER_MESSAGE, None, None),
+            ],
+        )
+
+        assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
+
+        assert not pasted.exists()
+        assert picked.exists()
+        assert earlier.exists()
+
+    async def test_the_automatic_summary_marker_moves_to_the_previous_answer(
+        self, test_db_session, mock_llm, engine
+    ):
+        """A compaction that ran during the retracted turn summarized only the
+        history before its question (the cutoff never passes it): the thread
+        keeps the summary, and the marker the removed answer carried goes to
+        the answer before, where a manual compaction's separator goes."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        summary = HumanMessage("Here is a summary of the conversation to date: q0", id="summary")
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [summary, AIMessage("a0", id="a0"), HumanMessage("q1", id=TURN_2), AIMessage("a1")],
+        )
+        compaction = {
+            "t": "compaction",
+            "phase": "done",
+            "summarized": 2,
+            "reason": "length",
+            "summary": "q0",
+        }
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, [{"t": "thinking", "text": "earlier"}]),
+                ("user", "q1", TURN_2, None),
+                ("llm", "a1", None, [compaction, {"t": "thinking", "text": "hmm"}]),
+            ],
+        )
+
+        assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
+
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content) for m in rows] == [("user", "q0"), ("llm", "a0")]
+        test_db_session.refresh(rows[1])
+        assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
+        thread = await _thread(checkpointer, conversation.id)
+        assert [m.id for m in thread] == ["summary", "a0"]
+        assert thread[0].content == summary.content
+
+
+def test_the_cutoff_never_summarizes_the_current_question():
+    """What makes a retract leave the summary alone: mid-turn, with a keep
+    budget of one token, the kept tail still starts on the answer before the
+    current question, so removing that question onward leaves
+    ``[summary, previous answer]`` -- never the summary alone, never a
+    summary of the retracted question."""
+    long = "word " * 4000
+    messages = [
+        HumanMessage(long, id="h0"),
+        AIMessage(long, id="a0"),
+        HumanMessage(long, id="h1"),
+        AIMessage(long, id="a1"),
+        HumanMessage(long, id="current"),
+        AIMessage("", id="call", tool_calls=[{"name": "t", "args": {}, "id": "c1"}]),
+        ToolMessage(long, tool_call_id="c1", id="result"),
+    ]
+
+    cut = compaction_cutoff(
+        messages, 8192, approx_token_count, pct=80, keep_budget=1, futility=False
+    )
+
+    assert messages[cut].id == "a1"
+    assert all(m.id != "current" for m in messages[:cut])
+
+
+# =====================================================================
+# The exclusive section: waiting, never refusing
+# =====================================================================
+
+
+class TestTheSection:
+    async def test_a_retract_waits_for_the_stopped_turn_to_persist(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        called = asyncio.Event()
+        _model(monkeypatch, lambda: _HangingModel(messages=iter([]), called=called))
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(service, conversation.id, [("user", "q0", TURN_1, None)])
+        _seed_rows(service, conversation.id, [("llm", "a0", None, None)])
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q0", id=TURN_1), AIMessage("a0", id="a0")],
+        )
+        turn, holder = _consume(
+            service, conversation.id, ConversationQuery(question="q1", client_turn_id=TURN_2), []
+        )
+        await asyncio.wait_for(called.wait(), 5)
+
+        retract = asyncio.create_task(service.retract_turn(conversation.id, TURN_2))
+        await asyncio.sleep(0.1)
+        assert not retract.done()
+        holder["scope"].cancel()
+        result = await asyncio.wait_for(retract, 10)
+        await asyncio.wait_for(turn, 10)
+
+        assert result["removed"] is True
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q0"),
+            ("ai", "a0"),
+        ]
+
+    async def test_a_query_sent_during_a_retract_waits_and_is_answered_after_it(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1", "A2", "A3")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        # Work still open on the conversation holds the retract's section.
+        title = conversation_turns.begin(conversation.id, kind="title")
+        retract = asyncio.create_task(service.retract_turn(conversation.id, TURN_2))
+        await asyncio.sleep(0.05)
+        events: list = []
+        query, _ = _consume(
+            service,
+            conversation.id,
+            ConversationQuery(question="q2 again", client_turn_id=TURN_3),
+            events,
+        )
+        await asyncio.sleep(0.1)
+        assert not retract.done()
+        assert events == []
+        conversation_turns.end(conversation.id, title)
+        await asyncio.wait_for(asyncio.gather(retract, query), 10)
+
+        assert retract.result()["removed"] is True
+        assert [e["t"] for e in events if e["t"] == "error"] == []
+        assert events[-1]["t"] == "done" and events[-1]["user_message_id"] is not None
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q2 again"),
+            ("llm", "A3"),
+        ]
+        thread = await _thread(checkpointer, conversation.id)
+        assert [m.type for m in thread] == ["human", "ai", "human", "ai"]
+        assert thread[2].id == TURN_3
+
+    @pytest.mark.parametrize("kind", ["title", "compact"])
+    async def test_a_title_or_a_compaction_waits_for_the_section(
+        self, test_db_session, mock_llm, monkeypatch, kind
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        started: list = []
+
+        async def title_stream(self, conversation_id, question, work):
+            started.append("title")
+            yield "Title"
+
+        async def compact(self, conversation_id):
+            started.append("compact")
+            return {"summarized": 0}
+
+        monkeypatch.setattr(ConversationService, "_title_stream", title_stream)
+        monkeypatch.setattr(ConversationService, "_compact", compact)
+
+        async def run():
+            if kind == "title":
+                async for _ in service.generate_title_stream(conversation.id, "Hi"):
+                    pass
+            else:
+                await service.compact_conversation(conversation.id)
+
+        async with conversation_turns.exclusive(conversation.id) as held:
+            assert held
+            task = asyncio.create_task(run())
+            await asyncio.sleep(0.1)
+            assert started == []
+        await asyncio.wait_for(task, 5)
+        assert started == [kind]
+
+    async def test_the_prefix_is_released_without_the_generation_lock(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Another conversation generating holds the lock: the retract does not
+        queue behind it (the stale prefix is reset by the next claim)."""
+        _answers(monkeypatch, "A1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+
+        async with engine.generation_guard():
+            result = await asyncio.wait_for(service.retract_turn(conversation.id, TURN_1), 2)
+
+        assert result["removed"] is True
+        assert engine.forgotten == [f"conv:{conversation.id}"]
+
+    async def test_a_conversation_being_deleted_is_not_found(self, test_db_session, mock_llm):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(service, conversation.id, [("user", "q", TURN_1, None)])
+
+        async with conversation_turns.closing(conversation.id):
+            with pytest.raises(ConversationNotFoundException):
+                await service.retract_turn(conversation.id, TURN_1)
+
+        assert _rows(service, conversation.id) == [("user", "q")]
+
+    async def test_a_deleted_conversation_is_not_found(self, test_db_session, mock_llm):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await service.delete_conversation(conversation.id)
+
+        with pytest.raises(ConversationNotFoundException):
+            await service.retract_turn(conversation.id, TURN_1)
+
+    async def test_a_turn_that_is_not_the_last_is_refused_and_nothing_changes(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _answers(monkeypatch, "A1", "A2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        checkpoint = await _checkpoint_id(checkpointer, conversation.id)
+
+        with pytest.raises(StateConflictException) as refused:
+            await service.retract_turn(conversation.id, TURN_1)
+
+        assert refused.value.status_code == 409
+        assert refused.value.detail == {"reason": "not_last_turn"}
+        assert len(_rows(service, conversation.id)) == 4
+        assert await _checkpoint_id(checkpointer, conversation.id) == checkpoint
+        assert engine.forgotten == []
+
+    async def test_a_thread_write_that_hangs_is_bounded_and_changes_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        class _HangingSaver(InMemorySaver):
+            hang = False
+
+            async def aput(self, *args, **kwargs):
+                if self.hang:
+                    await asyncio.sleep(30)
+                return await super().aput(*args, **kwargs)
+
+        monkeypatch.setattr(agent_runner, "RETRACT_WRITE_TIMEOUT_S", 0.1)
+        checkpointer = _HangingSaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q", id=TURN_1), AIMessage("a")]
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q", TURN_1, None), ("llm", "a", None, None)]
+        )
+        checkpointer.hang = True
+
+        with pytest.raises(DatabaseException):
+            await asyncio.wait_for(service.retract_turn(conversation.id, TURN_1), 5)
+
+        checkpointer.hang = False
+        assert _rows(service, conversation.id) == [("user", "q"), ("llm", "a")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [("human", "q"), ("ai", "a")]
+
+
+# =====================================================================
+# What a stopped turn, or a title, could still write after the section
+# =====================================================================
+
+
+class TestAfterTheSection:
+    async def test_a_stopped_turn_still_loading_writes_no_answer_once_its_question_is_gone(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A model load is not cancellable: the stopped turn stays open past
+        the section's wait, the retract removes its question, and the turn's
+        late answer write finds no question and writes nothing."""
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.2)
+        loading, release = threading.Event(), threading.Event()
+
+        def build(llm, **kwargs):
+            loading.set()
+            release.wait(10)
+            return ToolableFakeChatModel(messages=iter([AIMessage(content="never")]))
+
+        monkeypatch.setattr(agent_runner, "build_chat_model", build)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service, conversation.id, [("user", "q0", TURN_1, None), ("llm", "a0", None, None)]
+        )
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q0", id=TURN_1), AIMessage("a0")]
+        )
+        turn, holder = _consume(
+            service, conversation.id, ConversationQuery(question="q1", client_turn_id=TURN_2), []
+        )
+        for _ in range(250):
+            if loading.is_set():
+                break
+            await asyncio.sleep(0.02)
+        holder["scope"].cancel()
+
+        result = await asyncio.wait_for(service.retract_turn(conversation.id, TURN_2), 5)
+        assert result["removed"] is True
+        assert not turn.done()
+        release.set()
+        await asyncio.wait_for(turn, 10)
+
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q0"),
+            ("ai", "a0"),
+        ]
+
+    def test_an_answer_is_never_written_once_its_question_is_gone(self, test_db_session, mock_llm):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        question_id = service._persist_user_message(conversation.id, "q", TURN_1)
+        service.message_repo.delete_messages(
+            service.message_repo.get_messages_by_conversation(conversation.id)
+        )
+        test_db_session.commit()
+
+        assert service._persist_assistant_message(conversation.id, question_id, "late") is None
+        assert _rows(service, conversation.id) == []
+
+    async def test_the_thread_closure_writes_nothing_when_the_question_never_entered(self):
+        """A turn stopped before the agent started: the thread still ends on
+        the previous answer, so the closure has nothing to close -- it never
+        appends an answer after an exchange a retract left."""
+        from src.agents.runner import AgentRunner
+
+        checkpointer = InMemorySaver()
+        agent = await _seed_thread(checkpointer, 5, [HumanMessage("q0"), AIMessage("a0")])
+        checkpoint = await _checkpoint_id(checkpointer, 5)
+
+        await AgentRunner(checkpointer=checkpointer)._write_interrupted_turn(agent, _config(5), "")
+
+        assert await _checkpoint_id(checkpointer, 5) == checkpoint
+
+    async def test_an_emptied_conversation_gets_the_default_name_even_without_a_row(
+        self, test_db_session, mock_llm, engine
+    ):
+        """The question was never written (the abort landed first), but a
+        title was: a conversation with no message takes the default name
+        back all the same."""
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        service._save_title(conversation.id, "Pizza Recipe")
+
+        result = await service.retract_turn(conversation.id, TURN_1)
+
+        assert result == {"removed": False, "title_reset": True}
+        test_db_session.refresh(conversation)
+        assert conversation.name == DEFAULT_CONVERSATION_NAME
+
+    async def test_a_title_finishing_after_the_take_back_does_not_rename_the_emptied_conversation(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service,
+            conversation.id,
+            [("user", "Pizza recipe please", TURN_1, None), ("llm", "a", None, None)],
+        )
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def oneshot(**kwargs):
+            started.set()
+            await release.wait()
+            yield "Pizza Recipe"
+
+        monkeypatch.setattr(service.runner, "astream_oneshot", oneshot)
+
+        async def title():
+            return [c async for c in service.generate_title_stream(conversation.id, "Pizza")]
+
+        titling = asyncio.create_task(title())
+        await asyncio.wait_for(started.wait(), 5)
+        result = await asyncio.wait_for(service.retract_turn(conversation.id, TURN_1), 5)
+        release.set()
+        await asyncio.wait_for(titling, 5)
+
+        assert result == {"removed": True, "title_reset": True}
+        test_db_session.refresh(conversation)
+        assert conversation.name == DEFAULT_CONVERSATION_NAME
+
+    async def test_a_compaction_pause_on_the_taken_back_question_ends_with_it(
+        self, test_db_session, mock_llm, engine
+    ):
+        from src.agents.runner import COMPACTION_PAUSE_KEY
+
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q0", id=TURN_1), AIMessage("a0"), HumanMessage("q1", id=TURN_2)],
+            pause=TURN_2,
+        )
+
+        await service.retract_turn(conversation.id, TURN_2)
+
+        tup = await checkpointer.aget_tuple(_config(conversation.id))
+        assert tup.checkpoint["channel_values"].get(COMPACTION_PAUSE_KEY) is None
+
+    async def test_a_compaction_pause_on_an_earlier_question_stays(
+        self, test_db_session, mock_llm, engine
+    ):
+        from src.agents.runner import COMPACTION_PAUSE_KEY
+
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q0", id=TURN_1), AIMessage("a0"), HumanMessage("q1", id=TURN_2)],
+            pause=TURN_1,
+        )
+
+        await service.retract_turn(conversation.id, TURN_2)
+
+        tup = await checkpointer.aget_tuple(_config(conversation.id))
+        assert tup.checkpoint["channel_values"][COMPACTION_PAUSE_KEY] == TURN_1
+
+
+# =====================================================================
+# The registry: ConversationTurns.exclusive
+# =====================================================================
+
+
+class TestExclusive:
+    async def test_the_body_runs_once_the_earlier_work_ended(self):
+        turns = ConversationTurns()
+        earlier = turns.begin(7)
+        entered = asyncio.Event()
+
+        async def section():
+            async with turns.exclusive(7) as held:
+                assert held
+                entered.set()
+
+        task = asyncio.create_task(section())
+        await asyncio.sleep(0.05)
+        assert not entered.is_set()
+        turns.end(7, earlier)
+        await asyncio.wait_for(task, 1)
+
+    async def test_new_work_waits_for_the_section_past_its_own_bound(self):
+        turns = ConversationTurns()
+        release = asyncio.Event()
+
+        async def section():
+            async with turns.exclusive(7):
+                await release.wait()
+
+        holding = asyncio.create_task(section())
+        await asyncio.sleep(0.01)
+        mine = turns.begin(7)
+        assert mine is not None
+        waiting = asyncio.create_task(turns.wait_for_open(7, exclude=mine, timeout=0.05))
+        await asyncio.sleep(0.2)
+        assert not waiting.done()
+        release.set()
+        await asyncio.wait_for(asyncio.gather(holding, waiting), 1)
+        turns.end(7, mine)
+
+    async def test_wait_for_sections_waits_for_a_section_never_for_a_turn(self):
+        turns = ConversationTurns()
+        turn = turns.begin(7)
+        mine = turns.begin(7, kind="title")
+        await asyncio.wait_for(turns.wait_for_sections(7, exclude=mine), 1)
+        turns.end(7, mine)
+        turns.end(7, turn)
+
+    async def test_a_closing_conversation_gives_no_section(self):
+        turns = ConversationTurns()
+        async with turns.closing(7):
+            async with turns.exclusive(7) as held:
+                assert held is None
+        assert turns._open == {}
+
+    async def test_a_stuck_earlier_turn_is_waited_for_at_most_the_bound(self, caplog, monkeypatch):
+        turns = ConversationTurns()
+        stuck = turns.begin(7)
+
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
+        with caplog.at_level(logging.WARNING):
+            started = time.perf_counter()
+            async with turns.exclusive(7) as held:
+                elapsed = time.perf_counter() - started
+                assert held
+
+        assert 0.09 <= elapsed < 1
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert warnings[0].getMessage().isascii()
+        assert not stuck.is_set()
+        turns.end(7, stuck)
+
+    @pytest.mark.parametrize("waiter", ["turn", "title"])
+    async def test_a_stuck_section_is_waited_for_at_most_its_bound(
+        self, caplog, monkeypatch, waiter
+    ):
+        """A section whose body never ends (a checkpointer that hangs) costs
+        the work after it ``SECTION_WAIT_S``, then one WARNING, never the
+        conversation."""
+        monkeypatch.setattr(turns_module, "SECTION_WAIT_S", 0.1)
+        turns = ConversationTurns()
+        release = asyncio.Event()
+
+        async def section():
+            async with turns.exclusive(7):
+                await release.wait()
+
+        holding = asyncio.create_task(section())
+        await asyncio.sleep(0.01)
+        mine = turns.begin(7, kind=waiter)
+        with caplog.at_level(logging.WARNING):
+            started = time.perf_counter()
+            if waiter == "turn":
+                await turns.wait_for_open(7, exclude=mine, timeout=5)
+            else:
+                await turns.wait_for_sections(7, exclude=mine)
+            elapsed = time.perf_counter() - started
+
+        assert 0.09 <= elapsed < 1
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "conversation 7" in warnings[0].getMessage().lower()
+        assert warnings[0].getMessage().isascii()
+        release.set()
+        await asyncio.wait_for(holding, 1)
+        turns.end(7, mine)
+
+    async def test_a_delete_waits_for_the_section(self):
+        turns = ConversationTurns()
+        release = asyncio.Event()
+        order: list = []
+
+        async def section():
+            async with turns.exclusive(7):
+                await release.wait()
+                order.append("section")
+
+        async def delete():
+            async with turns.closing(7):
+                order.append("delete")
+
+        holding = asyncio.create_task(section())
+        await asyncio.sleep(0.01)
+        deleting = asyncio.create_task(delete())
+        await asyncio.sleep(0.05)
+        assert order == []
+        release.set()
+        await asyncio.wait_for(asyncio.gather(holding, deleting), 1)
+        assert order == ["section", "delete"]
+
+
+# =====================================================================
+# The endpoint
+# =====================================================================
+
+
+class TestEndpoint:
+    def test_an_unknown_turn_is_a_200_that_removed_nothing(self, client, mock_llm, test_db_session):
+        conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        service = ConversationService(test_db_session)
+        _seed_rows(service, conversation["id"], [("user", "q", TURN_1, None)])
+
+        response = client.post(f"/erudi/conversations/{conversation['id']}/turns/{TURN_2}/retract")
+
+        assert response.status_code == 200
+        assert response.json() == {"removed": False, "title_reset": False}
+
+    def test_a_turn_that_is_not_the_last_is_a_409(self, client, mock_llm, test_db_session):
+        conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        service = ConversationService(test_db_session)
+        _seed_rows(
+            service,
+            conversation["id"],
+            [("user", "q1", TURN_1, None), ("llm", "a1", None, None), ("user", "q2", TURN_2, None)],
+        )
+
+        response = client.post(f"/erudi/conversations/{conversation['id']}/turns/{TURN_1}/retract")
+
+        assert response.status_code == 409
+        assert response.json()["error"]["detail"] == {"reason": "not_last_turn"}
+
+    def test_an_unknown_conversation_is_a_404(self, client):
+        response = client.post(f"/erudi/conversations/987654321/turns/{TURN_1}/retract")
+
+        assert response.status_code == 404
+
+    @pytest.mark.parametrize(
+        "bad", ["turn-1", "erudi-next-request", "0b6f2f5e2a434f7e9a517c3d2b1e9f00", "x" * 36]
+    )
+    def test_a_turn_id_that_is_not_a_uuid_is_a_422(self, client, mock_llm, bad):
+        conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+
+        response = client.post(f"/erudi/conversations/{conversation['id']}/turns/{bad}/retract")
+
+        assert response.status_code == 422
+
+    def test_an_uppercase_uuid_names_the_same_turn(self, client, mock_llm, test_db_session):
+        conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
+        service = ConversationService(test_db_session)
+        _seed_rows(service, conversation["id"], [("user", "q", TURN_1, None)])
+
+        response = client.post(
+            f"/erudi/conversations/{conversation['id']}/turns/{TURN_1.upper()}/retract"
+        )
+
+        assert response.status_code == 200
+        assert response.json() == {"removed": True, "title_reset": True}

@@ -106,8 +106,10 @@ from src.core.exceptions import (
     AppBaseException,
     CompactionFailedException,
     ConversationNotFoundException,
+    DatabaseException,
     EngineException,
     GenerationTimeoutException,
+    StateConflictException,
     log_level_for_status,
 )
 from src.core.logging import logger
@@ -1408,6 +1410,25 @@ def _compaction_paused(messages: list, paused_at: Optional[str]) -> bool:
 
 
 @lru_cache(maxsize=1)
+def _thread_editor_model_class():
+    """The chat model of a graph built only to write a thread's state as the
+    ``model`` node (``AgentRunner.aremove_turn``): never called, so a turn's
+    thread can be edited without resolving or loading any model. Built
+    lazily (LangChain is not imported at boot, #160) and cached."""
+    from langchain_core.language_models.chat_models import BaseChatModel
+
+    class _Thread_Editor_Model(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "erudi-thread-editor"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise RuntimeError("The thread editor never calls a model")
+
+    return _Thread_Editor_Model
+
+
+@lru_cache(maxsize=1)
 def _summarization_middleware_class():
     """The per-turn compaction middleware class, built lazily (LangChain is
     not imported at boot, #160) and cached."""
@@ -1895,6 +1916,23 @@ INTERRUPTED_TOOL_RESULT = "[The tool call was interrupted.]"
 # How long closing an interrupted turn may take (a checkpointer write). The
 # guard waits for it; past this, the turn is released with one WARNING.
 INTERRUPTED_WRITE_TIMEOUT_S = 10.0
+# How long taking a turn back may spend writing the thread
+# (``AgentRunner.aremove_turn``): past it the take-back fails, so the
+# conversation's exclusive section never hangs on a checkpointer.
+RETRACT_WRITE_TIMEOUT_S = 10.0
+# Why a take-back is refused when its turn is not the conversation's last
+# (``not_last_turn_conflict``).
+NOT_LAST_TURN = "not_last_turn"
+
+
+def not_last_turn_conflict() -> StateConflictException:
+    """The 409 of a take-back whose turn is followed by another question:
+    removing it would remove that later exchange too. Nothing is written."""
+    return StateConflictException(
+        "Only the last message of a conversation can be taken back.",
+        status_code=409,
+        detail={"reason": NOT_LAST_TURN},
+    )
 
 
 def _interrupted_answer(text: str) -> Any:
@@ -3536,6 +3574,87 @@ class AgentRunner:
             if failure is not None:
                 _record_unanswered_failure(thread_id, failure)
             raise
+
+    async def aremove_turn(self, thread_id: str, turn_id: str) -> int:
+        """Remove a turn from the thread: its question -- the ``HumanMessage``
+        whose id is ``turn_id`` (``astream_text``) -- and every message after
+        it; returns how many messages were removed.
+
+        Found by identity on the COMMITTED checkpoint (read as
+        ``_committed_messages`` reads it), never by position: a question that never entered the thread (its turn
+        was stopped while it waited for the generation lock or loaded the
+        model) is 0 and no write at all -- removing "from the last question"
+        would remove the exchange before it. Otherwise one ``aupdate_state``
+        as the ``model`` node, a ``RemoveMessage`` per id (``add_messages``
+        removes by id), like the turn's own surgical writes
+        (``_repair_alternation``), on a graph of the compaction state schema
+        built for the write (its model is never called), bounded by
+        ``RETRACT_WRITE_TIMEOUT_S`` (past it: ``DatabaseException``). A
+        question followed by another one is refused before anything is
+        written (``not_last_turn_conflict``). A summary never holds the
+        question: the cutoff never passes the current question and never
+        lands on it (``compaction_cutoff``, rules 2 and 3), so the thread
+        still starts with the summary and the answer before the question. A
+        compaction pause anchored on a removed message
+        (``COMPACTION_PAUSE_KEY``) is cleared in the same write: the next
+        turn tries the compaction again. Every other state value is left as
+        it is.
+
+        Not under the generation lock: the caller holds the conversation
+        alone (``ConversationTurns.exclusive``), and a turn of another
+        conversation never reads this thread. The engine's prefix cache, when
+        it is this conversation's, is only marked stale (``forget_prefix``):
+        the next claim resets it, under the lock.
+        """
+        if self.checkpointer is None:
+            return 0
+        from langchain.agents import create_agent
+        from langchain_core.messages import RemoveMessage
+
+        from src.agents.middleware import CompactionState
+
+        run_config = {"configurable": {"thread_id": thread_id}}
+        checkpoint = await self.checkpointer.aget_tuple(run_config)
+        values = ((checkpoint.checkpoint or {}).get("channel_values") or {}) if checkpoint else {}
+        messages = list(values.get("messages") or [])
+        start = next(
+            (
+                index
+                for index, message in enumerate(messages)
+                if getattr(message, "type", None) == "human"
+                and getattr(message, "id", None) == turn_id
+            ),
+            None,
+        )
+        if start is None:
+            return 0
+        removed = messages[start:]
+        if any(getattr(message, "type", None) == "human" for message in removed[1:]):
+            raise not_last_turn_conflict()
+        update: dict = {"messages": [RemoveMessage(id=message.id) for message in removed]}
+        if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:
+            update[COMPACTION_PAUSE_KEY] = None
+        agent = create_agent(
+            _thread_editor_model_class()(),
+            tools=[],
+            checkpointer=self.checkpointer,
+            state_schema=CompactionState,
+        )
+        try:
+            await asyncio.wait_for(
+                agent.aupdate_state(run_config, update, as_node="model"),
+                timeout=RETRACT_WRITE_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError as exc:
+            raise DatabaseException(
+                "The conversation's history could not be updated in time; "
+                "the message was not taken back.",
+                trace=f"thread write past {RETRACT_WRITE_TIMEOUT_S:g} s",
+            ) from exc
+        engine = config.LLM_Engine
+        if _engine_overrides(engine, "forget_prefix"):
+            engine.forget_prefix(f"conv:{thread_id}")
+        return len(removed)
 
     async def acontext_usage(
         self,

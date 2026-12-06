@@ -209,6 +209,30 @@ def test_history_rewritten_failure_marks_the_owner_dirty(monkeypatch, mlx_handle
     assert mlx_handle["prefix_owner"] == "<dirty>"
 
 
+def test_a_retracted_history_marks_its_own_cache_dirty_without_a_request(http, mlx_handle):
+    MLX_Engine.forget_prefix("conv:1")
+
+    assert http.calls == []
+    assert mlx_handle["prefix_owner"] == "<dirty>"
+    # The next claim of the same conversation resets it, under the lock.
+    MLX_Engine.claim_prefix("conv:1")
+    assert http.paths() == ["/v1/cache/reset"]
+    assert mlx_handle["prefix_owner"] == "conv:1"
+
+
+def test_a_retract_leaves_another_conversations_cache_alone(http, mlx_handle):
+    MLX_Engine.forget_prefix("conv:2")
+
+    assert http.calls == []
+    assert mlx_handle["prefix_owner"] == "conv:1"
+
+
+def test_a_retract_with_nothing_loaded_does_nothing(monkeypatch):
+    monkeypatch.setattr(MLX_Engine, "_model", None)
+
+    MLX_Engine.forget_prefix("conv:1")
+
+
 def test_an_abandoned_stream_sends_a_barrier_before_the_reset(http, monkeypatch):
     from src.agents.chat_model import first_chunk_ceiling_s
 
