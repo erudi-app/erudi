@@ -358,11 +358,27 @@ async function runTurn(record, item) {
       await record.flusher();
     }
 
-    const probe = await probeConversation(record, controller.signal);
-    live.firstReply = probe.first;
-    publish(id);
-    if (probe.title) {
-      await streamTitle(record, item.question, controller.signal);
+    // The preparation (the first-turn probe and the title) answers to its
+    // own signal: Stop during it abandons the title but still sends the
+    // message, so the question is persisted and carries the interrupted
+    // marker (`stop`). Every other abort ends the whole turn.
+    try {
+      const probe = await probeConversation(record, live.prep.signal);
+      live.firstReply = probe.first;
+      publish(id);
+      if (probe.title) {
+        await streamTitle(record, item.question, live.prep.signal);
+      }
+    } catch (error) {
+      if (controller.signal.aborted || !live.prep.signal.aborted) {
+        throw error;
+      }
+      log.info(`Preparation of the turn of conversation ${id} stopped: the message is sent anyway`);
+    }
+    if (live.prep.signal.aborted) {
+      // A title cut short names nothing.
+      record.titleDraft = null;
+      publish(id);
     }
 
     const res = await request(`${API_BASE_URL}/conversations/${id}/query`, {
@@ -406,6 +422,12 @@ async function runTurn(record, item) {
           // Per line: one O(1) reduction, no accumulator read (the snapshot
           // is computed once per coalesced publish).
           const { flush, immediate, done } = acc.apply(evt);
+          live.eventSeen = true;
+          if (live.stopRequested) {
+            // Stop came before the backend named the turn: it has persisted
+            // the question by now, so the turn ends here, with its marker.
+            controller.abort();
+          }
           if (evt.t === "memory_warning") {
             record.memoryWarning = {
               reason: evt.reason,
@@ -563,7 +585,12 @@ async function dispatch(record, item) {
     firstReply: false,
     streamed: false,
     persistedNothing: false,
+    prep: new AbortController(),
+    eventSeen: false,
+    stopRequested: false,
   };
+  const { prep, controller: turnController } = record.live;
+  turnController.signal.addEventListener("abort", () => prep.abort());
   publish(record.id);
   try {
     await runTurn(record, item);
@@ -607,8 +634,20 @@ export function send(
 /** Aborts the live turn (the Stop gesture; also the first step of a delete).
  * The abort is the user's, so it is neither an error nor a red bubble. */
 export function stop(id) {
-  const record = records.get(String(id));
-  record?.live?.controller.abort();
+  const live = records.get(String(id))?.live;
+  if (!live) {
+    return;
+  }
+  if (live.eventSeen || live.retracted) {
+    live.controller.abort();
+    return;
+  }
+  // Nothing of the turn is persisted before the backend's first event. The
+  // title is abandoned, but the message still goes out and the turn ends at
+  // that first event: the question and its "Answer interrupted" marker are
+  // saved, and the title is never stored.
+  live.stopRequested = true;
+  live.prep.abort();
 }
 
 /**
@@ -714,7 +753,7 @@ export function beginConversationDelete(id) {
     });
     record.deleteGate = { promise, open };
   }
-  stop(id);
+  record.live?.controller.abort();
 }
 
 /** The DELETE failed: the queue runs again, nothing was lost. */
