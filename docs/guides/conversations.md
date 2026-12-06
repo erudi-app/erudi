@@ -664,13 +664,20 @@ a system notification, unless the **System notifications** switch of the Setting
   follows every opening, and ignores the switch.
 - **The system notification.** It shows when an answer ends while the window is in the background,
   minimized or hidden, or while another conversation or another page of the app is shown; never
-  for the conversation displayed in the focused window, and never for an answer the user stopped.
+  for the conversation displayed in the focused window. A failure is announced too, whenever the
+  sidebar marks it red: an error during the answer, a request the backend refused before its
+  stream, a connection lost before the question was written. Nothing is announced for what the
+  user did: an answer stopped or taken back, a conversation deleted, a regenerate the backend
+  refused, an answer cut by the backend restart that switching the inference engine causes, a
+  queued message the backend no longer held.
   Its title is the conversation's title, as the history list last held it (read from memory,
   `frontend/src/shared/conversationTitles.js`, else the title being written, else "New
   Conversation"); its body the beginning of the answer, as plain text cut at about 100 characters
   with an ellipsis (`frontend/src/utils/answerExcerpt.js`), or "The answer failed" for a failure,
   without the error. A conversation with queued messages gets one notification, when its queue
-  has drained. Each conversation has one notification at a time (a newer one replaces it). When
+  has drained: after its last answer, or, for an answer still unseen, when the queue empties
+  without a further answer (handed back to the composer by a failure, or its last message no
+  longer held by the backend). Each conversation has one notification at a time (a newer one replaces it). When
   three or more answers end within ten seconds, one summary replaces them, "N answers are ready";
   it counts every answer it announced that is not seen yet, so an answer that ends while it is on
   screen joins it, and an answer opened meanwhile leaves it. A summary that holds a failure never

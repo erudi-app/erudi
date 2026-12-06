@@ -57,7 +57,13 @@ beforeEach(() => {
   rememberConversationTitles([{ id: 7, name: "Trip to Lyon" }]);
   store.statuses = new Map();
   store.viewing = null;
-  store.subscribe = vi.fn(() => () => {});
+  store.change = null;
+  store.subscribe = vi.fn((listener) => {
+    store.change = listener;
+    return () => {
+      store.change = null;
+    };
+  });
   vi.clearAllMocks();
 });
 
@@ -131,5 +137,55 @@ describe("the conversations as a source of answers", () => {
     const { unsubscribe } = setup();
     unsubscribe();
     expect(store.endListener).toBe(null);
+    expect(store.change).toBe(null);
+  });
+});
+
+describe("an answer withheld while its conversation's queue goes on", () => {
+  const status = (entry) => {
+    store.statuses = new Map([["7", entry]]);
+    store.change();
+  };
+
+  it("is announced once its queue empties without a turn ending", () => {
+    const { answers } = setup();
+    store.endListener(ended({ queued: 1 }));
+    expect(answers).toEqual([]);
+    // The queue was handed back to the composer (an engine failure
+    // elsewhere), or its last message was no longer queued.
+    status({ status: "done-unseen", queued: 0 });
+    expect(answers).toEqual([
+      { key: "7", title: "Trip to Lyon", excerpt: "Plan Take the train.", outcome: "answered" },
+    ]);
+    store.change();
+    expect(answers).toHaveLength(1);
+  });
+
+  it("waits while the next queued message runs, then announces that one's end", () => {
+    const { answers } = setup();
+    store.endListener(ended({ queued: 1 }));
+    status({ status: "streaming", queued: 0 });
+    expect(answers).toEqual([]);
+    store.endListener(ended({ content: "Second answer" }));
+    expect(answers.map((answer) => answer.excerpt)).toEqual(["Second answer"]);
+    status({ status: "done-unseen", queued: 0 });
+    expect(answers).toHaveLength(1);
+  });
+
+  it("is dropped when the conversation was seen meanwhile, or is gone", () => {
+    const { answers } = setup();
+    store.endListener(ended({ queued: 1 }));
+    status({ status: "idle", queued: 0 });
+    store.endListener(ended({ id: "8", queued: 1 }));
+    store.statuses = new Map();
+    store.change();
+    expect(answers).toEqual([]);
+  });
+
+  it("keeps the failure of a withheld failed answer", () => {
+    const { answers } = setup();
+    store.endListener(ended({ queued: 1, outcome: "failed" }));
+    status({ status: "error-unseen", queued: 0 });
+    expect(answers[0]).toMatchObject({ outcome: "failed", excerpt: null });
   });
 });

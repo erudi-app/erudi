@@ -11,6 +11,8 @@ import { conversationName } from "../conversationTitles";
 import { getStatuses, onTurnEnded, subscribe, viewedConversation } from "../turns/turnStore";
 
 const UNSEEN_STATUSES = new Set(["done-unseen", "error-unseen"]);
+// A turn of the conversation is on its way: its end will say what to announce.
+const LIVE_STATUSES = new Set(["waiting", "loading-model", "streaming"]);
 // The name the backend stores for a conversation with no title.
 const DEFAULT_CONVERSATION_NAME = "New Conversation";
 
@@ -44,13 +46,8 @@ export function createConversationAttentionSource() {
     },
     isDisplayed: (key) => viewedConversation() === key,
     pathFor: (key) => conversationPath(key),
-    onAnswerEnded: (listener) =>
-      onTurnEnded((event) => {
-        // The conversation's queue goes on: one notification when it drains,
-        // for its last answer.
-        if (event.queued > 0) {
-          return;
-        }
+    onAnswerEnded: (listener) => {
+      const announce = (event) =>
         listener({
           key: event.id,
           title: conversationTitle(event),
@@ -58,6 +55,40 @@ export function createConversationAttentionSource() {
           excerpt: event.outcome === "answered" ? answerExcerpt(event.content) : null,
           outcome: event.outcome,
         });
-      }),
+      // The answers withheld while their conversation's queue goes on, by id:
+      // one notification when the queue drains, for its last answer.
+      const withheld = new Map();
+      const stopEnds = onTurnEnded((event) => {
+        withheld.delete(event.id);
+        if (event.queued > 0) {
+          withheld.set(event.id, event);
+          return;
+        }
+        announce(event);
+      });
+      // A queue can also empty with no turn ending after the withheld answer
+      // (handed back to the composer by a failure elsewhere, its last message
+      // no longer queued): the answer is announced then, if still unseen.
+      const stopChanges = subscribe(() => {
+        if (withheld.size === 0) {
+          return;
+        }
+        const statuses = getStatuses();
+        for (const [id, event] of withheld) {
+          const entry = statuses.get(id);
+          if (entry && (entry.queued > 0 || LIVE_STATUSES.has(entry.status))) {
+            continue;
+          }
+          withheld.delete(id);
+          if (entry && UNSEEN_STATUSES.has(entry.status)) {
+            announce(event);
+          }
+        }
+      });
+      return () => {
+        stopEnds();
+        stopChanges();
+      };
+    },
   };
 }

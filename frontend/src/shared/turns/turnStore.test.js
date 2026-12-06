@@ -873,7 +873,7 @@ describe("the turn-ended signal (system notifications)", () => {
     expect(ends[0].outcome).toBe("failed");
   });
 
-  it("says nothing of a turn refused before it ran, or lost before its question was written", async () => {
+  it("says a turn refused before it ran, or lost before its question was written, failed", async () => {
     const ctrl = controlledStream();
     let queries = 0;
     configureTurnStore({
@@ -889,19 +889,20 @@ describe("the turn-ended signal (system notifications)", () => {
         },
       }),
     });
-    const listener = vi.fn();
-    onTurnEnded(listener);
-    // Refused outright: nothing ran, the message comes back to the composer.
+    const ends = [];
+    onTurnEnded((event) => ends.push(event));
+    // Refused outright: the message comes back to the composer, the red dot
+    // shows, and the notification says the answer failed.
     send("7", { question: "hi" });
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
     await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
-    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
     // The connection drops before the backend named the question.
     send("7", { question: "again" });
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
     ctrl.fail(new Error("socket hang up"));
-    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
-    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
-    expect(listener).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    expect(ends.map((event) => event.outcome)).toEqual(["failed", "failed"]);
+    expect(getStatuses().get("7").status).toBe("error-unseen");
   });
 
   it("says nothing of an answer the user stopped, or of a conversation dropped", async () => {
