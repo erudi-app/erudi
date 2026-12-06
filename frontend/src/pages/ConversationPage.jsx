@@ -289,8 +289,9 @@ const claimCoveringRow = (rows, used, baselineRowId, sender, content, messageId)
 const settledAssistantEmpty = (settled) =>
   !settled.assistant.content && !settled.assistant.trace?.length;
 
-// Re-reads of the rows while a settled turn's assistant row is not written
-// yet: 1 s, 2 s, 4 s, 8 s, then every 10 s, until about two minutes.
+// Waits between re-reads of the rows while a settled turn's assistant row is
+// not written yet (1, 3, 7, 15 s after the stop, then every 10 s), until about
+// two minutes.
 const SETTLED_POLL_DELAYS_MS = [1000, 2000, 4000, 8000, 10000];
 const SETTLED_POLL_GIVE_UP_MS = 120000;
 
@@ -768,9 +769,13 @@ export default function ConversationPage() {
   // the latest reader may write, so a slow older refetch never overwrites a
   // newer one with stale rows.
   const readSeqRef = useRef(0);
+  // Reads of the rows in flight: a poll tick never starts one over another,
+  // the sequence guard would drop the older read's rows.
+  const readsInFlightRef = useRef(0);
 
   const fetchMessagesAndConversations = useCallback(async () => {
     const seq = ++readSeqRef.current;
+    readsInFlightRef.current += 1;
     try {
       const [msgRes, convRes] = await Promise.all([
         tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
@@ -806,6 +811,8 @@ export default function ConversationPage() {
       loadedConvIdRef.current = id;
     } catch (err) {
       log.error("Failed to fetch messages and conversations", err);
+    } finally {
+      readsInFlightRef.current -= 1;
     }
   }, [id, sessionImageRows]);
 
@@ -863,10 +870,17 @@ export default function ConversationPage() {
   // no covering assistant row yet, the rows are read again on a bounded
   // backoff, through the same guarded refetch, until a row covers it.
   const settledForPoll = turnSnapshot.settled;
+  // Only a turn the backend named the question of (`turn` event) that did
+  // not end with `done` can still get an answer row written later.
   const awaitedSettledTurnId =
-    settledForPoll && !settledForPoll.transient && !settledCoveredBy(messages, settledForPoll)
+    settledForPoll &&
+    !settledForPoll.transient &&
+    !settledForPoll.completed &&
+    settledForPoll.userMessageId !== null &&
+    !settledCoveredBy(messages, settledForPoll)
       ? settledForPoll.turnId
       : null;
+  const awaitedUserMessageId = settledForPoll?.userMessageId ?? null;
   useEffect(() => {
     if (awaitedSettledTurnId === null) {
       return undefined;
@@ -879,18 +893,20 @@ export default function ConversationPage() {
       timer = setTimeout(() => {
         if (Date.now() - startedAt > SETTLED_POLL_GIVE_UP_MS) {
           log.warn(
-            `Conversation ${id}: the answer row of a settled turn did not appear, no longer waiting`
+            `Conversation ${id}: the answer row of the turn of message ${awaitedUserMessageId} did not appear, no longer waiting`
           );
           return;
         }
-        attempt += 1;
-        fetchMessagesAndConversations();
+        if (readsInFlightRef.current === 0) {
+          attempt += 1;
+          fetchMessagesAndConversations();
+        }
         schedule();
       }, delay);
     };
     schedule();
     return () => clearTimeout(timer);
-  }, [id, awaitedSettledTurnId, fetchMessagesAndConversations]);
+  }, [id, awaitedSettledTurnId, awaitedUserMessageId, fetchMessagesAndConversations]);
 
   // A turn starts (sent here, or a queued one the store dispatched): the
   // /context panels describe a request that is now sent, so they go. Applied
