@@ -214,7 +214,9 @@
     "copyCode": "Copiar el código",
     "star": "Destacar mensaje",
     "interrupted": "Respuesta interrumpida",
-    "takeBack": "Recuperar mi mensaje",
+    "takeBack": "Retirar mi mensaje",
+    "takingBack": "Retirando el mensaje…",
+    "takeBackFailed": "No se pudo confirmar la retirada. Tu mensaje ha vuelto al cuadro de texto; la copia anterior puede seguir en la conversación.",
     "regenerate": "Regenerar la respuesta"
   },
   "thread": {

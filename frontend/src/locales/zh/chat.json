@@ -214,7 +214,9 @@
     "copyCode": "复制代码",
     "star": "收藏消息",
     "interrupted": "回答已中断",
-    "takeBack": "撤回我的消息",
+    "takeBack": "收回我的消息",
+    "takingBack": "正在收回消息…",
+    "takeBackFailed": "无法确认收回。你的消息已回到输入框；原来的那条可能仍在对话中。",
     "regenerate": "重新生成回答"
   },
   "thread": {
