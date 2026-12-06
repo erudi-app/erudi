@@ -25,6 +25,7 @@ import {
   dropConversation,
 } from "../shared/turns/turnStore";
 import useTurnStatuses from "../shared/turns/useTurnStatuses";
+import useCloseOnEscape from "./modals/useCloseOnEscape";
 import { dropDraft } from "../shared/composerDrafts";
 const log = createLogger("ChatCollapsibleSection");
 // Route of the new-chat screen (mirrors the Sidebar link).
@@ -115,6 +116,7 @@ export default function ChatCollapsibleSection({
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  useCloseOnEscape(showDeleteConfirm, () => setShowDeleteConfirm(false));
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   // The search (#429). `outcome` is what the backend answered for the text it
@@ -300,6 +302,7 @@ export default function ChatCollapsibleSection({
                     e.stopPropagation();
                   }
                   if (e.key === "Escape") {
+                    e.preventDefault();
                     setEditingId(null);
                   }
                 }}
@@ -440,6 +443,7 @@ export default function ChatCollapsibleSection({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
+                  e.preventDefault();
                   setQuery("");
                 }
               }}
@@ -477,9 +481,16 @@ export default function ChatCollapsibleSection({
       </div>
 
       {showDeleteConfirm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div
+          role="dialog"
+          aria-modal={true}
+          aria-labelledby="delete-conversation-title"
+          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+        >
           <div className="bg-[#272727] text-white rounded-lg p-6 w-full max-w-sm shadow-lg">
-            <h2 className="text-lg font-semibold mb-4">{t("chat:history.deleteConfirmTitle")}</h2>
+            <h2 id="delete-conversation-title" className="text-lg font-semibold mb-4">
+              {t("chat:history.deleteConfirmTitle")}
+            </h2>
             <p className="text-sm mb-6">{t("chat:history.deleteConfirmBody")}</p>
             <div className="flex justify-end gap-3">
               <button

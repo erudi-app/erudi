@@ -1,14 +1,20 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
+import useCloseOnEscape from "./modals/useCloseOnEscape";
 
 export default function HardwareLoadingPopup({ show, loading, onClose }) {
   const { t } = useTranslation();
+  useCloseOnEscape(show && Boolean(onClose), onClose);
   if (!show) {
     return null;
   }
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-80 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
+    <div
+      role="dialog"
+      aria-modal={true}
+      className="fixed inset-0 bg-black bg-opacity-80 backdrop-blur-sm flex items-center justify-center z-[60] p-4"
+    >
       <div className="bg-[#1B1B1B] rounded-2xl border border-white/20 shadow-2xl max-w-md w-full">
         {/* Header */}
         <div className="p-6 border-b border-white/10">

@@ -171,6 +171,7 @@
     "empty": "没有可用的已安装模型。请打开“模型”下载一个。"
   },
   "composer": {
+    "stop": "停止 — 保留回答",
     "placeholder": "提出一个问题…",
     "placeholderNew": "有什么想问的...",
     "attachImage": "附加图片",
@@ -212,7 +213,10 @@
     "copy": "复制消息",
     "copyCode": "复制代码",
     "star": "收藏消息",
-    "interrupted": "回答已中断"
+    "interrupted": "回答已中断",
+    "takeBack": "收回我的消息",
+    "takingBack": "正在收回消息…",
+    "takeBackFailed": "无法确认收回。你的消息已回到输入框；原来的那条可能仍在对话中。"
   },
   "thread": {
     "backToBottom": "回到最新消息"

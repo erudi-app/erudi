@@ -1,11 +1,18 @@
-import React, { forwardRef, useState, useRef, useEffect, useId, useImperativeHandle } from "react";
+import React, { useState, useRef, useEffect, useId } from "react";
 import PropTypes from "prop-types";
-import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, X } from "lucide-react";
+import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { matchCommands, parseSlashCommand } from "../utils/slashCommands";
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from "../utils/imageLimits";
 import { SIGNATURE_BYTES, sniffImageType } from "../utils/imageSignature";
-import { getDraft, mergeRestoredText, setDraft } from "../shared/composerDrafts";
+import {
+  getDraft,
+  mergeRestoredText,
+  queueRestore,
+  setDraft,
+  subscribeRestore,
+  takeRestores,
+} from "../shared/composerDrafts";
 
 const DEFAULT_MAX_IMAGES = 4;
 
@@ -57,32 +64,31 @@ const readAsDataUrl = (blob) =>
     reader.readAsDataURL(blob);
   });
 
-const QuestionInputBody = forwardRef(function QuestionInputBody(
-  {
-    placeholder,
-    onSend,
-    disabled = false,
-    className = "",
-    canAttachImages = true,
-    // The Arena composer serves several models: its notice says "none of them".
-    severalModels = false,
-    maxImages = DEFAULT_MAX_IMAGES,
-    maxAttachments = DEFAULT_MAX_ATTACHMENTS,
-    // Slash commands (#585): the registry entries this page offers, and what
-    // runs one. Without commands (the Arena) the composer has no drop-up and
-    // every message goes to the model.
-    commands = [],
-    onCommand,
-    // The registry's commands this page does not offer: typed exactly, they
-    // send nothing and `onUnavailableCommand` says why (never listed).
-    unavailableCommands = [],
-    onUnavailableCommand,
-    // Where this composer's unsent content is kept (shared/composerDrafts.js):
-    // the conversation id, "new" or "arena". Without one nothing is kept.
-    draftKey,
-  },
-  ref
-) {
+function QuestionInputBody({
+  placeholder,
+  onSend,
+  onStop,
+  answering = false,
+  disabled = false,
+  className = "",
+  canAttachImages = true,
+  // The Arena composer serves several models: its notice says "none of them".
+  severalModels = false,
+  maxImages = DEFAULT_MAX_IMAGES,
+  maxAttachments = DEFAULT_MAX_ATTACHMENTS,
+  // Slash commands (#585): the registry entries this page offers, and what
+  // runs one. Without commands (the Arena) the composer has no drop-up and
+  // every message goes to the model.
+  commands = [],
+  onCommand,
+  // The registry's commands this page does not offer: typed exactly, they
+  // send nothing and `onUnavailableCommand` says why (never listed).
+  unavailableCommands = [],
+  onUnavailableCommand,
+  // Where this composer's unsent content is kept (shared/composerDrafts.js):
+  // the conversation id, "new" or "arena". Without one nothing is kept.
+  draftKey,
+}) {
   const { t } = useTranslation();
   const effectivePlaceholder = placeholder ?? t("chat:composer.placeholder");
   // The composer is mounted per `draftKey` (see the default export), so the
@@ -145,6 +151,7 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   const highlighted = menuOpen ? matches[Math.min(highlight, matches.length - 1)] : null;
   const optionId = (name) => `${listId}-${name}`;
 
+  const stopMode = answering && typeof onStop === "function";
   const canSend = !disabled && (value.trim() !== "" || images.length > 0 || attachments.length > 0);
 
   // Clipboard images have no source path, so persist their bytes to a real file
@@ -309,37 +316,52 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
   // longer holds) is saved again as a pasted image, to get one. An image
   // picked from disk keeps its own path and is never copied. A failed save
   // leaves the path empty.
-  useImperativeHandle(ref, () => ({
-    async restore({
-      text = "",
-      images: restoredImages = [],
-      imagePaths: restoredPaths = [],
-      attachments: restoredAttachments = [],
-    } = {}) {
-      const paths = await Promise.all(
-        restoredImages.map(async (dataUrl, i) =>
-          restoredPaths[i] ? restoredPaths[i] : await persistPastedImage(dataUrl)
-        )
-      );
-      const added = restoredAttachments.map((a) => ({ ...a }));
-      if (!mountedRef.current) {
-        const draft = getDraft(draftKey);
-        setDraft(draftKey, {
-          text: mergeRestoredText(draft.text, text),
-          images: [...draft.images, ...restoredImages],
-          imagePaths: [...draft.imagePaths, ...paths],
-          attachments: [...draft.attachments, ...added],
-        });
-        return;
-      }
-      setValue((current) => mergeRestoredText(current, text));
-      setImages((current) => [...current, ...restoredImages]);
-      setImagePaths((current) => [...current, ...paths]);
-      setAttachments((current) => [...current, ...added]);
-      setDismissedFor(null);
-      textareaRef.current?.focus();
-    },
-  }));
+  const restoreContent = async ({
+    text = "",
+    images: restoredImages = [],
+    imagePaths: restoredPaths = [],
+    attachments: restoredAttachments = [],
+  } = {}) => {
+    const paths = await Promise.all(
+      restoredImages.map(async (dataUrl, i) =>
+        restoredPaths[i] ? restoredPaths[i] : await persistPastedImage(dataUrl)
+      )
+    );
+    const added = restoredAttachments.map((a) => ({ ...a }));
+    if (!mountedRef.current) {
+      // This composer is gone (the images took time to save): the content,
+      // now with paths of its own, waits for the composer of the same
+      // conversation, whichever instance that is.
+      queueRestore(draftKey, {
+        text,
+        images: restoredImages,
+        imagePaths: paths,
+        attachments: added,
+      });
+      return;
+    }
+    setValue((current) => mergeRestoredText(current, text));
+    setImages((current) => [...current, ...restoredImages]);
+    setImagePaths((current) => [...current, ...paths]);
+    setAttachments((current) => [...current, ...added]);
+    setDismissedFor(null);
+    textareaRef.current?.focus();
+  };
+
+  // What was queued for this conversation while no composer could take it
+  // (the take-back's answer came after a navigation) is taken now, and
+  // whatever is queued later is taken as it arrives.
+  const restoreRef = useRef(restoreContent);
+  useEffect(() => {
+    restoreRef.current = restoreContent;
+  });
+  useEffect(() => {
+    const drain = () => {
+      takeRestores(draftKey).forEach((content) => restoreRef.current(content));
+    };
+    drain();
+    return subscribeRestore(draftKey, drain);
+  }, [draftKey]);
 
   const updateValue = (next) => {
     // Any edit reopens the drop-up: Escape only holds for the text it closed on.
@@ -706,6 +728,7 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
           aria-activedescendant={highlighted ? optionId(highlighted.name) : undefined}
           onPaste={handlePaste}
           disabled={disabled}
+          data-composer-input=""
           style={{ maxHeight: "160px" }}
           className={[
             "w-full bg-transparent px-3 md:px-4 py-3 md:py-4",
@@ -717,29 +740,42 @@ const QuestionInputBody = forwardRef(function QuestionInputBody(
         />
 
         <div className="pr-0 md:pr-2 flex items-center">
-          <button
-            onClick={handleSend}
-            disabled={!canSend}
-            className={[
-              "inline-flex items-center justify-center",
-              "p-2",
-              "text-white/70 hover:text-white disabled:opacity-50 transition",
-            ].join(" ")}
-            aria-label={t("common:actions.send")}
-          >
-            <ArrowRight className="w-6 h-6" />
-          </button>
+          {stopMode ? (
+            // While this conversation answers, the one button stops it and
+            // keeps the partial answer; Enter still sends (and queues).
+            <button
+              onClick={onStop}
+              className="inline-flex items-center justify-center p-2 text-white/70 hover:text-white transition"
+              aria-label={t("chat:composer.stop")}
+              title={t("chat:composer.stop")}
+            >
+              <Square className="w-5 h-5" fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              onClick={handleSend}
+              disabled={!canSend}
+              className={[
+                "inline-flex items-center justify-center",
+                "p-2",
+                "text-white/70 hover:text-white disabled:opacity-50 transition",
+              ].join(" ")}
+              aria-label={t("common:actions.send")}
+            >
+              <ArrowRight className="w-6 h-6" />
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
-});
+}
 
 // One composer per draft key: switching conversation remounts it, so its
 // state (text, images, documents, drop-up) is the new conversation's own.
-const QuestionInput = forwardRef(function QuestionInput(props, ref) {
-  return <QuestionInputBody key={props.draftKey ?? ""} ref={ref} {...props} />;
-});
+function QuestionInput(props) {
+  return <QuestionInputBody key={props.draftKey ?? ""} {...props} />;
+}
 
 export default QuestionInput;
 
@@ -747,6 +783,8 @@ const questionInputPropTypes = {
   draftKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   placeholder: PropTypes.string,
   onSend: PropTypes.func.isRequired,
+  onStop: PropTypes.func,
+  answering: PropTypes.bool,
   disabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,
