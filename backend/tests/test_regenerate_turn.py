@@ -26,7 +26,7 @@ throwaway cluster; pk values are never asserted.
 from __future__ import annotations
 
 import asyncio
-import functools
+import time
 from typing import Any
 
 import pytest
@@ -799,6 +799,26 @@ class TestTheQuestionRebuilt:
         assert [m.id for m in thread] == [TURN_1, thread[1].id, TURN_2, thread[3].id]
         assert _shape(thread)[2:] == [("human", user_message), ("ai", "Revenue grew.")]
 
+    async def test_a_settled_empty_folder_records_no_document(
+        self, test_db_session, mock_llm, engine, tmp_path
+    ):
+        """Its path shows, so the row is not empty; its record holds no
+        document, as a send of that folder records none."""
+        from src.domains.conversations.queue import ConversationQueueService
+
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        folder = tmp_path / "empty"
+        folder.mkdir()
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(conversation.id, TURN_3, "", None, [str(folder)])
+        await queue.settle()
+
+        row = service.message_repo.get_messages_by_conversation(conversation.id)[0]
+        assert row.content == f"[file_path:{folder}]"
+        assert row.attachments == {"question": "", "image_paths": [], "attachments": []}
+
     async def test_a_document_that_is_gone_is_named_in_a_notice(
         self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
     ):
@@ -955,6 +975,59 @@ class TestTheQuestionRebuilt:
         await _regenerate(service, conversation.id, TURN_2)
 
         assert reads == [[str(doc)]]
+
+    async def test_an_old_row_regenerated_twice_sends_the_same_question(
+        self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
+    ):
+        """A row without a record gets one when it is written again: the
+        question this regenerate sent. A second regenerate sends the same,
+        never the displayed markers as words."""
+        _recording(monkeypatch, "Answered.", "Answered again.")
+        reads = _spy_reads(monkeypatch)
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        captured = _spy_user_message(monkeypatch, service)
+        doc = tmp_path / "report.txt"
+        doc.write_text("secret", encoding="utf-8")
+        _seed_rows(service, conversation.id, [("user", f"Read [file_path:{doc}]", None, None)])
+
+        await _regenerate(service, conversation.id, TURN_1)
+        first = captured["user_message"]
+        await _regenerate(service, conversation.id, TURN_2)
+
+        assert first == captured["user_message"] == "Read"
+        assert reads == [[], []]
+        question = service.message_repo.get_messages_by_conversation(conversation.id)[0]
+        assert question.attachments == {"question": "Read", "image_paths": [], "attachments": []}
+        assert question.content == f"Read [file_path:{doc}]"
+
+    async def test_an_old_row_whose_documents_were_sent_keeps_them_the_second_time(
+        self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
+    ):
+        _recording(monkeypatch, "It says hello.", "It still says hello.")
+        reads = _spy_reads(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        doc = tmp_path / "note.txt"
+        doc.write_text("hello", encoding="utf-8")
+        sent = "[Attached file: note.txt]\nhello\n[End of attached file]\n\nWhat does it say?"
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage(sent, id="h1"), AIMessage("a1")]
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", f"What does it say? [file_path:{doc}]", None, None),
+                ("llm", "a1", None, None),
+            ],
+        )
+
+        await _regenerate(service, conversation.id, TURN_1)
+        await _regenerate(service, conversation.id, TURN_2)
+
+        assert reads == [[str(doc)], [str(doc)]]
 
     async def test_an_older_row_whose_thread_copy_shows_typed_markers_reads_nothing(
         self, test_db_session, mock_llm, monkeypatch, engine
@@ -1327,31 +1400,64 @@ class TestRefusals:
         assert len(_rows(service, conversation.id)) == 4
         assert len(await _thread(checkpointer, conversation.id)) == 4
 
-    async def test_an_earlier_turn_still_open_past_the_waits_is_refused(
-        self, test_db_session, mock_llm, monkeypatch, engine, caplog
+    @pytest.mark.parametrize("kind", ["turn", "compact", "exclusive"])
+    async def test_earlier_work_still_open_past_one_bound_is_refused(
+        self, test_db_session, mock_llm, monkeypatch, engine, kind
     ):
-        """A regenerate rewrites the history: an earlier turn still open
-        past the bounded waits could write after it. It is refused."""
-        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
-        monkeypatch.setattr(
-            conversation_turns,
-            "wait_for_open",
-            functools.partial(ConversationTurns.wait_for_open, conversation_turns, timeout=0.1),
-        )
+        """A regenerate rewrites the history: an earlier turn, compaction or
+        rewrite still open could write the conversation alongside it. The
+        regenerate waits for it once, within ``OPEN_WORK_WAIT_S`` in all --
+        never a turn's own wait first, never a section's longer bound -- and
+        is refused past it."""
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.2)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
         _seed_rows(
             service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "a1", None, None)]
         )
-        stuck = conversation_turns.begin(conversation.id)
+        stuck = conversation_turns.begin(conversation.id, kind=kind)
         try:
+            started = time.perf_counter()
             events = await _regenerate(service, conversation.id, TURN_2)
+            elapsed = time.perf_counter() - started
         finally:
             conversation_turns.end(conversation.id, stuck)
 
+        assert 0.19 <= elapsed < 1.5
         assert events[0]["refused"] == "turn_in_progress"
         assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
         assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "a1")]
+
+    async def test_an_earlier_title_still_open_does_not_stop_it(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A title writes the conversation's name only: past the bound the
+        regenerate goes on."""
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
+        _recording(monkeypatch, "A1 again")
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "a1", None, None)]
+        )
+        title = conversation_turns.begin(conversation.id, kind="title")
+        try:
+            await _regenerate(service, conversation.id, TURN_2)
+        finally:
+            conversation_turns.end(conversation.id, title)
+
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1 again")]
+
+
+def test_a_regenerate_section_ends_before_the_work_after_it_stops_waiting():
+    """The bounds a compaction registered after a regenerate relies on: the
+    regenerate's section waits for the earlier work at most
+    ``OPEN_WORK_WAIT_S``, then writes the thread within
+    ``RETRACT_WRITE_TIMEOUT_S``; together they stay under ``SECTION_WAIT_S``,
+    what the work after it waits for the section before going on."""
+    from src.agents.runner import RETRACT_WRITE_TIMEOUT_S
+
+    assert turns_module.OPEN_WORK_WAIT_S + RETRACT_WRITE_TIMEOUT_S < turns_module.SECTION_WAIT_S
 
 
 class TestTheSection:
@@ -1538,6 +1644,7 @@ class TestEndpoint:
             _body(TURN_1, 1, attachments=["/tmp/a.txt"]),
             {"client_turn_id": TURN_1},
             {"question": "q", "regenerate_user_message_id": 1},
+            _body(TURN_1, 1, queue_id=TURN_2),
         ],
     )
     def test_a_malformed_request_is_a_422(self, client, mock_llm, body):

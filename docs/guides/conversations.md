@@ -763,7 +763,8 @@ queue order:
 - each message becomes a user row whose content is built like a turn's (the question and one
   `[image_path:…]` / `[file_path:…]` marker per attachment, a folder listed file by file, so the
   attachments show), named by its `queue_id` (`client_turn_id`), and recording what it carried in
-  `messages.attachments`, as a query does (so regenerating its answer reads its documents). A message without text whose
+  `messages.attachments`, as a query does (so regenerating it reads its documents; a folder with no document left
+  records none, as a send of it does). A message without text whose
   folders hold no document any more shows the folders' own paths; a stored message with no text
   and no path at all (never accepted by the API) is dropped with one `WARNING`;
 - the checkpointer thread gains one `HumanMessage` per row, with the same `queue_id` as its id, so
@@ -1465,12 +1466,16 @@ its own English line in `text`), then `done` with both ids `null`, and nothing i
 The regenerate registers its turn and its **exclusive section** together
 (`ConversationTurns.begin_section`, the section a [take-back](#take-back-a-turn) runs in), so every
 piece of work registered after it — a title, a `/compact`, a query — waits for the rewrite and
-never runs alongside it. The turn first waits for the conversation's earlier work, like any turn,
-then the section waits for the work registered before the turn, never for itself. A regenerate
-rewrites the history: an earlier turn (or section) still open past those bounded waits could write
-after the rewrite, and the regenerate is refused (`turn_in_progress`). A delete that started
-meanwhile ends it the same way as any query of a conversation being deleted. In the section, by
-the question's identity, never by position:
+never runs alongside it. Unlike another turn, a regenerate waits for the conversation's earlier
+work once, in its section: for all the work registered before its turn (never for itself), within
+15 s in all (`OPEN_WORK_WAIT_S`), earlier sections included. A regenerate rewrites the history: a
+turn, a `/compact` or another rewrite still open past that wait could write the conversation
+alongside it, and the regenerate is refused (`turn_in_progress`); a title still running writes the
+name only and is not waited for past it. The section then lasts at most that wait plus its thread
+write (10 s, `RETRACT_WRITE_TIMEOUT_S`): 25 s, under the 30 s (`SECTION_WAIT_S`) the work registered
+after it waits for the section, so that work never goes on while the section still rewrites. A
+delete that started before the section or during its wait ends it the same way as any query of a
+conversation being deleted. In the section, by the question's identity, never by position:
 
 - **Where the question is in the thread** (`src/domains/conversations/regenerate.py`, `locate`,
   over `AgentRunner.athread_questions`). A question stored with a `client_turn_id` is the
@@ -1507,7 +1512,8 @@ nothing else (`regenerate.rebuild`). A row written by a query or by the queue se
 its question carried (`messages.attachments`, see [Attached documents](#attached-documents)): its
 words as typed, its images' paths and its documents' paths are taken from that record, never from
 the displayed content, where a typed text can imitate a marker. The question is written again
-with the same record. A row stored before the record existed has only its content — the words,
+with the same record; a row without one gets the record of the question this regenerate sent, so
+a second regenerate sends the same. A row stored before the record existed has only its content — the words,
 then one marker per attachment — and its trailing markers are read as attachments only when the
 thread's copy of the question shows they were sent (its documents' block, as many images);
 otherwise they count as typed words. When such a question never reached the thread, nothing shows

@@ -831,8 +831,10 @@ class ConversationService:
         ) as held:
             if held is None:
                 raise ConversationNotFoundException(conversation_id)
+            # Anything that writes the thread or the rows: a turn, a
+            # compaction, another rewrite (a title writes the name only).
             still_open = conversation_turns.open_before(conversation_id, turn)
-            if any(kind in ("turn", "exclusive") for kind in still_open):
+            if any(kind in ("turn", "compact", "exclusive") for kind in still_open):
                 raise regenerate_conflict(TURN_IN_PROGRESS)
             task = asyncio.get_running_loop().create_task(
                 self._regenerate_rewrite(
@@ -872,7 +874,12 @@ class ConversationService:
             await run_in_threadpool(self.db.rollback)
             raise
         await run_in_threadpool(
-            self._write_question_again, conversation_id, tail, client_turn_id, adopt_question
+            self._write_question_again,
+            conversation_id,
+            tail,
+            client_turn_id,
+            adopt_question,
+            stored,
         )
         logger.info(
             f"Answer to regenerate in conversation {conversation_id}: rows_removed={len(tail)}, "
@@ -905,7 +912,12 @@ class ConversationService:
             raise
 
     def _write_question_again(
-        self, conversation_id: int, tail: list, client_turn_id: str, adopt_question
+        self,
+        conversation_id: int,
+        tail: list,
+        client_turn_id: str,
+        adopt_question,
+        stored: StoredQuestion,
     ) -> None:
         """Delete the last question's rows ``tail`` and write the question
         again as the turn ``client_turn_id``, in one transaction (the
@@ -914,6 +926,16 @@ class ConversationService:
         try:
             question = tail[0]
             content, starred, record = question.content, question.starred, question.attachments
+            if record is None:
+                # A row stored before the record existed gets one: the
+                # question this regenerate sends (``regenerate.rebuild``), so
+                # the next regenerate sends the same.
+                record = question_record(
+                    stored.question,
+                    len(stored.image_paths),
+                    stored.image_paths,
+                    stored.attachment_paths,
+                )
             self._move_compaction_markers(conversation_id, tail)
             self.message_repo.delete_messages(tail)
             message = self.message_repo.create_message(
@@ -1142,7 +1164,11 @@ class ConversationService:
                 f"Processing query for conversation {conversation_id}{image_note}: "
                 f"{truncate_for_log(payload.question, 2000)}"
             )
-        await conversation_turns.wait_for_open(conversation_id, exclude=turn)
+        if not payload.regenerate:
+            # A regenerate waits in its exclusive section instead, once
+            # (``_take_back_for_regenerate``): two waits in a row would let
+            # it outlast what the work after it waits for the section.
+            await conversation_turns.wait_for_open(conversation_id, exclude=turn)
         if payload.client_turn_id is not None and await run_in_threadpool(
             self.message_repo.has_client_turn_id, conversation_id, payload.client_turn_id
         ):

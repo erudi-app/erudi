@@ -385,10 +385,10 @@ class ConversationQueueService:
         )
         if not content.strip():
             # A folder with no document left (or none supported): its own
-            # path shows instead, so the row is never empty.
-            files = attached
+            # path shows instead, so the row is never empty. Its record
+            # holds no document, as a send of that folder records none.
             content = ConversationService._user_display_content(
-                item.question, image_paths, image_paths, files
+                item.question, image_paths, image_paths, attached
             )
         if not content.strip():
             # No text and no path at all: nothing to put back.

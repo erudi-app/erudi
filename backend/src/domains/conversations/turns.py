@@ -244,12 +244,16 @@ class ConversationTurns:
         with no await between the two): it passes that ``section`` and its
         turn as ``exclude``. The section then waits for the work registered
         before the turn only -- never for the turn itself, which ends after
-        the section -- and every piece of work registered after the turn (a
-        title, a compaction, a query) is registered after the section and
-        waits for it: nothing rewrites the conversation alongside it. A
-        conversation a delete started closing meanwhile gives ``None``. The
-        section ends when the body does.
+        the section -- within ``OPEN_WORK_WAIT_S`` for all of it, earlier
+        sections included, logging nothing (the caller refuses what is
+        still open, ``open_before``); and every piece of work registered
+        after the turn (a title, a compaction, a query) is registered after
+        the section and waits for it: nothing rewrites the conversation
+        alongside it. A conversation a delete started closing, before the
+        wait or during it, gives ``None``. The section ends when the body
+        does.
         """
+        registered = section is not None
         if section is None:
             section = self.begin(conversation_id, kind=_SECTION)
         elif self.is_closing(conversation_id):
@@ -261,13 +265,30 @@ class ConversationTurns:
         try:
             before = exclude if exclude is not None else section
             earlier = self._earlier(conversation_id, before)
-            await self.wait_for_sections(conversation_id, before)
-            await self._wait_bounded(
-                conversation_id,
-                [(work, kind) for work, kind in earlier if kind != _SECTION],
-                OPEN_WORK_WAIT_S,
-                "the rewrite goes on (what they still write must find its question)",
-            )
+            if registered:
+                # A regenerate: one budget for all the earlier work, sections
+                # included, and no line -- the caller reads ``open_before``
+                # and refuses. The work registered after it waits for the
+                # section ``SECTION_WAIT_S``; the section lasts at most this
+                # wait, ``OPEN_WORK_WAIT_S``, then its thread write,
+                # ``runner.RETRACT_WRITE_TIMEOUT_S``: 15 + 10 < 30, so that
+                # work never goes on while the section still rewrites.
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(OPEN_WORK_WAIT_S):
+                        for work, _ in earlier:
+                            await work.wait()
+                if self.is_closing(conversation_id):
+                    # A delete started while it waited: it rewrites nothing.
+                    yield None
+                    return
+            else:
+                await self.wait_for_sections(conversation_id, before)
+                await self._wait_bounded(
+                    conversation_id,
+                    [(work, kind) for work, kind in earlier if kind != _SECTION],
+                    OPEN_WORK_WAIT_S,
+                    "the rewrite goes on (what they still write must find its question)",
+                )
             yield section
         finally:
             self.end(conversation_id, section)
