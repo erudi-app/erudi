@@ -181,6 +181,27 @@ async def test_an_unanswered_last_question_is_refused(setup, test_db_session):
     assert builds.calls == []
 
 
+async def test_queued_messages_put_back_by_the_settle_are_refused_like_an_unanswered_question(
+    setup, test_db_session
+):
+    """The settle ends the conversation on user messages without an answer:
+    ``/compact`` refuses it until one is answered (or a new message is)."""
+    from src.domains.conversations.queue import ConversationQueueService
+
+    service, conversation, cp, builds = setup
+    await _seed(cp, str(conversation.id), _exchanges(2))
+    queue = ConversationQueueService(test_db_session, cp)
+    queue.add(conversation.id, "11111111-1111-4111-8111-111111111111", "queued")
+    await queue.settle()
+
+    with pytest.raises(StateConflictException) as raised:
+        await service.compact_conversation(conversation.id)
+
+    assert raised.value.status_code == 409
+    assert raised.value.detail == {"reason": "unanswered_question"}
+    assert builds.calls == []
+
+
 async def test_a_conversation_without_a_model_is_refused_and_never_rebound(
     setup, test_db_session, monkeypatch
 ):

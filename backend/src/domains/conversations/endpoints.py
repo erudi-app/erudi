@@ -50,6 +50,11 @@ Endpoints:
     - GET /{conversation_id}/context → Context usage of the next request
     - GET /{conversation_id}/fetch_messages → List messages
     - PATCH /messages/{message_id}/star → Star/unstar message
+    - POST /{conversation_id}/queue → Queue a message behind the answer
+    - GET /{conversation_id}/queue → The conversation's queued messages
+    - PATCH /queue/{queue_id} → Edit a queued message
+    - DELETE /queue/{queue_id} → Delete a queued message (idempotent)
+    - POST /queue/settle → Put every queued message back as a sent message
 
 Example:
     Create conversation and generate response::
@@ -92,7 +97,7 @@ Warning:
 
 from typing import Annotated, List
 
-from fastapi import Depends, APIRouter, Path, Query
+from fastapi import Depends, APIRouter, Path, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from fastapi.responses import StreamingResponse
@@ -116,8 +121,15 @@ from src.domains.conversations.schemas import (
     ConversationWithMessagesResponse,
     MessageResponse,
     MessageStarRequest,
+    QueueDeleteResponse,
+    QueueId,
+    QueueItemCreate,
+    QueueItemResponse,
+    QueueItemUpdate,
+    QueueSettleResponse,
     TurnRetractResponse,
 )
+from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.turns import conversation_turns
@@ -233,6 +245,14 @@ def get_conversation_service(
     return ConversationService(db, checkpointer=checkpointer)
 
 
+def get_queue_service(
+    db: Session = Depends(get_db),
+    checkpointer=Depends(get_checkpointer),
+) -> ConversationQueueService:
+    """The queue mirror's service (``src.domains.conversations.queue``)."""
+    return ConversationQueueService(db, checkpointer=checkpointer)
+
+
 @router.get(
     "/{conversation_id}/fetch_messages",
     response_model=List[MessageResponse],
@@ -331,6 +351,107 @@ async def search_conversations(
     """
     logger.debug("Searching conversations")
     return await run_in_threadpool(conversation_repo.search_conversations, q)
+
+
+# ===================== The queue mirror =====================
+# The routes under ``/queue/...`` are declared before the ``/{conversation_id}``
+# ones, so no id route ever reads "queue" as a conversation id.
+
+
+@router.post("/queue/settle", response_model=QueueSettleResponse)
+async def settle_queues(queue: ConversationQueueService = Depends(get_queue_service)):
+    """Put every queued message back in its conversation as a plain sent
+    message (``ConversationQueueService.settle``).
+
+    The renderer calls it at every boot and window reload, before it sends
+    anything: the queue it owned is gone with the page. The backend never
+    settles at its own start, so a backend restarted under a living window
+    (the Settings inference-engine switch) leaves the window's queue alone.
+    Nothing runs: no answer, no title, no compaction.
+
+    Example:
+        ::
+
+            POST /erudi/conversations/queue/settle
+            → {"dumped": {"42": 2}, "failed": []}
+
+    A conversation whose settle failed is listed in ``failed`` (one ERROR
+    each); its messages stay queued for the next settle, and the other
+    conversations are settled all the same.
+    """
+    outcome = await queue.settle()
+    return {"dumped": outcome.dumped, "failed": outcome.failed}
+
+
+@router.patch("/queue/{queue_id}", response_model=QueueItemResponse)
+async def update_queued_message(
+    queue_id: QueueId,
+    payload: QueueItemUpdate,
+    queue: ConversationQueueService = Depends(get_queue_service),
+):
+    """Edit a queued message: each field sent replaces the stored one.
+
+    Errors: 404 (``QUEUE_ITEM_NOT_FOUND``) when it is no longer queued,
+    a hand-off or a settle that took it meanwhile included (the row is read
+    locked; an edit never writes a taken row back); 422 when the edit leaves
+    it with no text, no image and no document.
+    """
+    changes = payload.model_dump(exclude_unset=True)
+    item = await run_in_threadpool(queue.update, queue_id, changes)
+    return QueueItemResponse.of(item)
+
+
+@router.delete("/queue/{queue_id}", response_model=QueueDeleteResponse)
+async def delete_queued_message(
+    queue_id: QueueId,
+    queue: ConversationQueueService = Depends(get_queue_service),
+):
+    """Delete a queued message; idempotent (``{"deleted": false}`` when it
+    was no longer queued)."""
+    return {"deleted": await run_in_threadpool(queue.remove, queue_id)}
+
+
+@router.post("/{conversation_id}/queue", response_model=QueueItemResponse, status_code=201)
+async def queue_message(
+    conversation_id: int,
+    payload: QueueItemCreate,
+    response: Response,
+    queue: ConversationQueueService = Depends(get_queue_service),
+):
+    """Queue a message at the end of the conversation's queue.
+
+    Idempotent on ``queue_id``: posting one already queued in this
+    conversation returns it unchanged (200 instead of 201). The renderer
+    waits for this answer before it sends the message, so a query's
+    ``queue_id`` always names a row.
+
+    Errors: 404 when the conversation does not exist or is being deleted;
+    409 (``detail.reason: "queue_id_in_use"``) when the ``queue_id`` is
+    queued in another conversation or already names a turn of this one; 422
+    for a message with no text, no image and no document.
+    """
+    item, created = await run_in_threadpool(
+        queue.add,
+        conversation_id,
+        payload.queue_id,
+        payload.question,
+        payload.image_paths,
+        payload.attachments,
+    )
+    if not created:
+        response.status_code = 200
+    return QueueItemResponse.of(item)
+
+
+@router.get("/{conversation_id}/queue", response_model=List[QueueItemResponse])
+async def list_queued_messages(
+    conversation_id: int,
+    queue: ConversationQueueService = Depends(get_queue_service),
+):
+    """The conversation's queued messages, in queue order. 404 when the
+    conversation does not exist or is being deleted."""
+    items = await run_in_threadpool(queue.list, conversation_id)
+    return [QueueItemResponse.of(item) for item in items]
 
 
 @router.get("/{conversation_id}", response_model=ConversationWithMessagesResponse)
@@ -639,7 +760,8 @@ async def query_and_respond(
     Raises:
         StateConflictException: 409 (``reason: turn_id_reused``) when the
             payload's ``client_turn_id`` already names a turn of this
-            conversation; nothing is written.
+            conversation, or 409 (``reason: queue_item_gone``) when its
+            ``queue_id`` names no message queued in it; nothing is written.
 
     Example:
         ::
@@ -665,6 +787,8 @@ async def query_and_respond(
     # A turn name already used in this conversation is a 409 before the
     # stream starts: nothing is written.
     await service.refuse_reused_turn_id(conversation_id, payload.client_turn_id)
+    # So is a queued message that is no longer queued (sent, put back).
+    await service.refuse_gone_queue_item(conversation_id, payload.queue_id)
     return StreamingResponse(
         service.query_and_respond_stream(conversation_id, payload),
         media_type="application/x-ndjson",

@@ -48,6 +48,7 @@ All classes below live in `backend/src/core/exceptions.py`.
 | `KnowledgeBaseNotFoundException` | `(kb_id, trace=None)` | 404 | `KB_NOT_FOUND` |
 | `ConversationNotFoundException` | `(conversation_id, trace=None)` | 404 | `CONVERSATION_NOT_FOUND` |
 | `MessageNotFoundException` | `(message_id, trace=None)` | 404 | `MESSAGE_NOT_FOUND` |
+| `QueueItemNotFoundException` | `(queue_id, trace=None)` | 404 | `QUEUE_ITEM_NOT_FOUND` |
 | `DownloadJobNotFoundException` | `(job_id, trace=None)` | 404 | `DOWNLOAD_JOB_NOT_FOUND` |
 | `InvalidInputException` | `(field_name, trace=None)` | 422 | `INVALID_INPUT` |
 | `NothingIndexedException` | `(counts)` | 422 (caught in the backend, never sent) | `NOTHING_INDEXED` |
