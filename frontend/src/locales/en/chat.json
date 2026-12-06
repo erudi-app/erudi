@@ -19,7 +19,8 @@
     "badge": {
       "answering": "Answering",
       "ready": "Answer ready",
-      "failed": "Answer failed"
+      "failed": "Answer failed",
+      "waiting": "Waiting"
     }
   },
   "export": {
@@ -217,6 +218,16 @@
     "takeBack": "Take back my message",
     "takingBack": "Taking back your message…",
     "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread."
+  },
+  "queue": {
+    "label": "Queued",
+    "pullBack": "Edit this queued message",
+    "notice": {
+      "queuedHere": "Queued: it will be sent when this answer ends.",
+      "queuedBehind": "Waiting for an answer in another conversation: yours will be sent right after it.",
+      "queuedBehindArena": "Waiting for the Arena comparison to end: yours will be sent right after it.",
+      "gone": "A queued message had already been sent or put back in the conversation: it was not sent again."
+    }
   },
   "thread": {
     "backToBottom": "Back to the latest message"

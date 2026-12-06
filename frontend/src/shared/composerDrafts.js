@@ -7,6 +7,8 @@
 // to localStorage). Keys are strings: a conversation id, "new" for the
 // new-conversation page, "arena" for the Arena.
 
+import { baseName } from "../utils/messageContent";
+
 // Keys of the composers that are not a conversation.
 export const NEW_CONVERSATION_DRAFT_KEY = "new";
 export const ARENA_DRAFT_KEY = "arena";
@@ -84,6 +86,26 @@ export function mergeRestoredText(existing, restored) {
   if (current.trim() === "") return incoming;
   if (incoming.trim() === "") return current;
   return `${incoming}\n\n${current}`;
+}
+
+/**
+ * What a composer's restore takes for messages put back, in order (each as
+ * the turn store returns it: `{question, images, imagePaths, attachments}`,
+ * the attachments as paths): the texts joined by a blank line, the images and
+ * the documents appended.
+ */
+export function composerContentOf(items) {
+  return {
+    text: items
+      .map((item) => item.question)
+      .filter((text) => text.trim() !== "")
+      .join("\n\n"),
+    images: items.flatMap((item) => item.images),
+    imagePaths: items.flatMap((item) => item.imagePaths),
+    attachments: items.flatMap((item) =>
+      item.attachments.map((path) => ({ name: baseName(path), path }))
+    ),
+  };
 }
 
 // Messages put back in a composer (taking a message back, queued messages

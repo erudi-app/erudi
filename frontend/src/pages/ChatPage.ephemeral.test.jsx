@@ -8,9 +8,15 @@ import { MemoryRouter } from "react-router-dom";
 // and when switched on the conversation is created with `ephemeral: true` and
 // remembered as ephemeral, so leaving it deletes it.
 
-const { tracedFetchMock, navigateMock } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, sendMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
+  sendMock: vi.fn(),
+}));
+
+vi.mock("../shared/turns/turnStore", async (importOriginal) => ({
+  ...(await importOriginal()),
+  send: sendMock,
 }));
 
 vi.mock("../services/api/client", () => ({
@@ -59,6 +65,7 @@ const created = () => JSON.parse(tracedFetchMock.mock.calls[0][1].body);
 beforeEach(() => {
   resetEphemeralConversations();
   navigateMock.mockReset();
+  sendMock.mockReset();
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
   apiClient.get.mockImplementation(async (path) => {
@@ -109,6 +116,8 @@ describe("ChatPage ephemeral toggle", () => {
 
     expect(created()).toEqual({ llm_id: 7, ephemeral: true });
     expect(isEphemeral(124)).toBe(true);
+    // Its first message, queued behind another answer, is never mirrored.
+    expect(sendMock).toHaveBeenCalledWith("124", expect.objectContaining({ ephemeral: true }));
     expect(navigateMock.mock.calls[0][0]).toBe("/erudi/conversations/124");
   });
 });

@@ -29,6 +29,9 @@ vi.mock("./contexts/KnowledgeBaseContext", () => ({
 vi.mock("./i18n/sync", () => ({ syncLanguageWithBackend: vi.fn() }));
 vi.mock("./utils/autoUpdate", () => ({ syncUpdatePreferencesWithMain: vi.fn() }));
 vi.mock("./utils/updateNotice", () => ({ loadUpdateNotice: vi.fn().mockResolvedValue(null) }));
+vi.mock("./shared/turns/queueSettle", () => ({
+  settleQueuedMessages: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("./services/api/client", () => ({
   apiClient: { get: vi.fn() },
   default: { get: vi.fn() },

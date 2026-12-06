@@ -17,7 +17,7 @@ import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import useConversationTurn from "../shared/turns/useConversationTurn";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
-import { queueRestore } from "../shared/composerDrafts";
+import { composerContentOf, queueRestore } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
   clearEngineFailure,
@@ -30,13 +30,16 @@ import {
   setViewing,
   stop as stopTurn,
   subscribe as subscribeTurns,
+  takeLastQueued,
   takeQueued,
+  takeQueuedItem,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
 import FreeGraphicsCardButton from "../components/FreeGraphicsCardButton";
 import CommandPopups from "../components/CommandPopups";
 import CommandNotice from "../components/CommandNotice";
+import QueueNotice from "../components/QueueNotice";
 import JumpToBottomButton from "../components/JumpToBottomButton";
 import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
@@ -64,7 +67,6 @@ import {
 } from "../shared/compactingConversations";
 import {
   ERROR_SENTINEL,
-  baseName,
   getAttachmentNames,
   getDisplayContent,
   getImagePaths,
@@ -83,20 +85,6 @@ import {
 } from "../utils/traceEvents";
 
 const log = createLogger("ConversationPage");
-
-// What the composer's `restore` takes for messages put back, in order: the
-// texts joined by a blank line, the images and the documents appended.
-const composerContentOf = (items) => ({
-  text: items
-    .map((item) => item.question)
-    .filter((text) => text.trim() !== "")
-    .join("\n\n"),
-  images: items.flatMap((item) => item.images),
-  imagePaths: items.flatMap((item) => item.imagePaths),
-  attachments: items.flatMap((item) =>
-    item.attachments.map((path) => ({ name: baseName(path), path }))
-  ),
-});
 
 // A clipboard image the app saved lives in the data folder's `pasted-images`
 // folder (main's image:savePasted; the folder name is pinned with the backend
@@ -395,8 +383,10 @@ const turnTail = (snapshot, fetched) => {
       local: true,
     });
   }
+  // Below the live answer, so they move down as it grows; each keeps its id
+  // when it becomes the live turn, and settles in place.
   for (const queued of queue) {
-    tail.push(userBubble(queued.turnId, queued.user));
+    tail.push({ ...userBubble(queued.turnId, queued.user), queuedTurnId: queued.turnId });
   }
   // The message being taken back stays, dimmed, until the backend answers.
   if (retracting) {
@@ -1334,6 +1324,20 @@ export default function ConversationPage() {
     }
   };
 
+  // A queued message comes back into the composer to be edited (a click on
+  // it, or Arrow Up in an empty composer for the last one): it leaves the
+  // queue, and lands above anything typed, like every restore.
+  const pullBackQueued = (turnId) => {
+    const item = takeQueuedItem(id, turnId);
+    if (item) queueRestore(id, composerContentOf([item]));
+  };
+  const recallLastQueued = () => {
+    const item = takeLastQueued(id);
+    if (!item) return false;
+    queueRestore(id, composerContentOf([item]));
+    return true;
+  };
+
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the
     // answer again, and a pending scroll re-check must not undo that.
@@ -1350,6 +1354,8 @@ export default function ConversationPage() {
       // The newest persisted row the page knows of: only rows the turn
       // itself creates may cover its bubbles (#303).
       baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+      // Deleted on leave: its queued messages are never kept for a restart.
+      ephemeral,
     });
   };
 
@@ -1499,12 +1505,38 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
+              // A message waiting its turn: dimmed, labelled, and one click
+              // (or Enter / Space) brings it back into the composer.
+              const queuedTurnId = msg.queuedTurnId ?? null;
+              const pullBackLabel = queuedTurnId ? t("chat:queue.pullBack") : undefined;
 
               return (
                 <div
                   key={msg.id}
                   aria-busy={msg.retracting || undefined}
-                  className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting ? "opacity-60" : ""}`}
+                  role={queuedTurnId ? "button" : undefined}
+                  tabIndex={queuedTurnId ? 0 : undefined}
+                  aria-label={pullBackLabel}
+                  title={pullBackLabel}
+                  onClick={queuedTurnId ? () => pullBackQueued(queuedTurnId) : undefined}
+                  onKeyDown={
+                    queuedTurnId
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            pullBackQueued(queuedTurnId);
+                          }
+                        }
+                      : undefined
+                  }
+                  className={[
+                    "group flex flex-col mb-2",
+                    alignmentClass,
+                    msg.retracting || queuedTurnId ? "opacity-60" : "",
+                    queuedTurnId
+                      ? "cursor-pointer rounded-2xl hover:opacity-80 focus-visible:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400/60"
+                      : "",
+                  ].join(" ")}
                 >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
                   {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
@@ -1648,52 +1680,64 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
-                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                    {/* Take back my message: only on the message whose
+                  {queuedTurnId && (
+                    <div className="ml-auto px-1 text-xs italic text-[var(--ink-faint)]">
+                      {t("chat:queue.label")}
+                    </div>
+                  )}
+                  {/* A queued message has no actions of its own: it is not
+                      sent yet, and a click edits it. */}
+                  {!queuedTurnId && (
+                    <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                      {/* Take back my message: only on the message whose
                         answer is being written. */}
-                    {isUser && liveHere && isLiveUserMessage(msg) && (
-                      <button
-                        type="button"
-                        onClick={handleTakeBack}
-                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
-                      >
-                        <Pencil size={14} aria-hidden />
-                        {t("chat:message.takeBack")}
-                      </button>
-                    )}
-                    {/* Copy button */}
-                    <button
-                      onClick={() => {
-                        // Copy the readable text the user sees, not the raw
-                        // stored content with internal attachment markers.
-                        navigator.clipboard.writeText(displayText).then(() => {
-                          setCopiedMessageId(msg.id);
-                          clearTimeout(copiedTimerRef.current);
-                          copiedTimerRef.current = setTimeout(() => setCopiedMessageId(null), 1000);
-                        });
-                      }}
-                      className="text-gray-400 hover:text-white transition-colors"
-                      title={t("chat:message.copy")}
-                    >
-                      {copiedMessageId === msg.id ? (
-                        <Check size={16} className="text-green-400" />
-                      ) : (
-                        <Copy size={16} />
+                      {isUser && liveHere && isLiveUserMessage(msg) && (
+                        <button
+                          type="button"
+                          onClick={handleTakeBack}
+                          className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                        >
+                          <Pencil size={14} aria-hidden />
+                          {t("chat:message.takeBack")}
+                        </button>
                       )}
-                    </button>
-                    {/* Star button */}
-                    <button
-                      onClick={() => toggleStar(msg.id)}
-                      className="text-gray-400 hover:text-white transition-colors"
-                      title={t("chat:message.star")}
-                    >
-                      <Star
-                        size={16}
-                        className={starredIds[msg.id] ? "text-yellow-400" : ""}
-                        fill={starredIds[msg.id] ? "currentColor" : "none"}
-                      />
-                    </button>
-                  </div>
+                      {/* Copy button */}
+                      <button
+                        onClick={() => {
+                          // Copy the readable text the user sees, not the raw
+                          // stored content with internal attachment markers.
+                          navigator.clipboard.writeText(displayText).then(() => {
+                            setCopiedMessageId(msg.id);
+                            clearTimeout(copiedTimerRef.current);
+                            copiedTimerRef.current = setTimeout(
+                              () => setCopiedMessageId(null),
+                              1000
+                            );
+                          });
+                        }}
+                        className="text-gray-400 hover:text-white transition-colors"
+                        title={t("chat:message.copy")}
+                      >
+                        {copiedMessageId === msg.id ? (
+                          <Check size={16} className="text-green-400" />
+                        ) : (
+                          <Copy size={16} />
+                        )}
+                      </button>
+                      {/* Star button */}
+                      <button
+                        onClick={() => toggleStar(msg.id)}
+                        className="text-gray-400 hover:text-white transition-colors"
+                        title={t("chat:message.star")}
+                      >
+                        <Star
+                          size={16}
+                          className={starredIds[msg.id] ? "text-yellow-400" : ""}
+                          fill={starredIds[msg.id] ? "currentColor" : "none"}
+                        />
+                      </button>
+                    </div>
+                  )}
                   {manualRuns.length > 0 && <CompactionMarker events={manualRuns} below />}
                 </div>
               );
@@ -1779,10 +1823,14 @@ export default function ConversationPage() {
               </div>
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
+            {/* Where a message that did not start at once waits. One per
+                conversation: coming back to one shows only a recent notice. */}
+            <QueueNotice key={id} notice={turnSnapshot.queueNotice} />
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}
               onStop={handleStop}
+              onRecallQueued={recallLastQueued}
               answering={liveHere}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
