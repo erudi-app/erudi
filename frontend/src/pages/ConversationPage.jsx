@@ -17,7 +17,7 @@ import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import useConversationTurn from "../shared/turns/useConversationTurn";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
-import { queueRestore } from "../shared/composerDrafts";
+import { composerContentOf, queueRestore } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
   clearEngineFailure,
@@ -34,13 +34,17 @@ import {
   setViewing,
   stop as stopTurn,
   subscribe as subscribeTurns,
+  takeLastQueued,
   takeQueued,
+  takeQueuedItem,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
 import FreeGraphicsCardButton from "../components/FreeGraphicsCardButton";
 import CommandPopups from "../components/CommandPopups";
 import CommandNotice from "../components/CommandNotice";
+import QueueNotice from "../components/QueueNotice";
+import QueuedMessage from "../components/QueuedMessage";
 import JumpToBottomButton from "../components/JumpToBottomButton";
 import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
@@ -77,7 +81,6 @@ import {
 } from "../shared/compactingConversations";
 import {
   ERROR_SENTINEL,
-  baseName,
   getAttachmentNames,
   getDisplayContent,
   getImagePaths,
@@ -96,20 +99,6 @@ import {
 } from "../utils/traceEvents";
 
 const log = createLogger("ConversationPage");
-
-// What the composer's `restore` takes for messages put back, in order: the
-// texts joined by a blank line, the images and the documents appended.
-const composerContentOf = (items) => ({
-  text: items
-    .map((item) => item.question)
-    .filter((text) => text.trim() !== "")
-    .join("\n\n"),
-  images: items.flatMap((item) => item.images),
-  imagePaths: items.flatMap((item) => item.imagePaths),
-  attachments: items.flatMap((item) =>
-    item.attachments.map((path) => ({ name: baseName(path), path }))
-  ),
-});
 
 // A clipboard image the app saved lives in the data folder's `pasted-images`
 // folder (main's image:savePasted; the folder name is pinned with the backend
@@ -408,12 +397,15 @@ const turnTail = (snapshot, fetched) => {
       local: true,
     });
   }
+  // Below the live answer, so they move down as it grows; each keeps its id
+  // when it becomes the live turn, and settles in place.
   for (const queued of queue) {
     // A regenerate waiting its turn shows nothing yet: the old exchange stays
-    // as it is until the engine is free.
-    if (!queued.regenerate) {
-      tail.push(userBubble(queued.turnId, queued.user));
+    // as it is until the engine is free (it is the answer's own pending line).
+    if (queued.regenerate) {
+      continue;
     }
+    tail.push({ ...userBubble(queued.turnId, queued.user), queuedTurnId: queued.turnId });
   }
   // The message being taken back stays, dimmed, until the backend answers.
   if (retracting) {
@@ -1446,6 +1438,20 @@ export default function ConversationPage() {
     }
   };
 
+  // A queued message comes back into the composer to be edited (a click on
+  // it, or Arrow Up in an empty composer for the last one): it leaves the
+  // queue, and lands above anything typed, like every restore.
+  const pullBackQueued = (turnId) => {
+    const item = takeQueuedItem(id, turnId);
+    if (item) queueRestore(id, composerContentOf([item]));
+  };
+  const recallLastQueued = () => {
+    const item = takeLastQueued(id);
+    if (!item) return false;
+    queueRestore(id, composerContentOf([item]));
+    return true;
+  };
+
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the
     // answer again, and a pending scroll re-check must not undo that.
@@ -1463,6 +1469,8 @@ export default function ConversationPage() {
       // The newest persisted row the page knows of: only rows the turn
       // itself creates may cover its bubbles (#303).
       baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+      // Deleted on leave: its queued messages are never kept for a restart.
+      ephemeral,
     });
   };
 
@@ -1624,6 +1632,20 @@ export default function ConversationPage() {
                 (isUser
                   ? regenerateTarget.answerId === null && msg.id === regenerateTarget.row.id
                   : msg.id === regenerateTarget.answerId);
+              // A message waiting its turn: its own bubble, which a click (or
+              // Enter / Space) brings back into the composer.
+              if (msg.queuedTurnId) {
+                return (
+                  <QueuedMessage
+                    key={msg.id}
+                    text={displayText}
+                    images={msg.images ?? []}
+                    attachmentNames={attachmentNames}
+                    bubbleClassName={bubbleClass}
+                    onPullBack={() => pullBackQueued(msg.queuedTurnId)}
+                  />
+                );
+              }
 
               return (
                 <div
@@ -1935,10 +1957,14 @@ export default function ConversationPage() {
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <CommandNotice notice={regenerateNotice} onDismiss={() => clearRegenerateNotice(id)} />
+            {/* Where a message that did not start at once waits. One per
+                conversation: coming back to one shows only a recent notice. */}
+            <QueueNotice key={id} notice={turnSnapshot.queueNotice} />
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}
               onStop={handleStop}
+              onRecallQueued={recallLastQueued}
               answering={liveHere}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact

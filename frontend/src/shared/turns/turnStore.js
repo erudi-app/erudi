@@ -10,9 +10,11 @@ import { tracedFetch } from "../../services/api/client";
 import { API_BASE_URL } from "../../config/api.js";
 import { createLogger } from "../../utils/logger";
 import { baseName } from "../../utils/messageContent";
+import { composerContentOf, queueRestore } from "../composerDrafts";
 import { createTurnAccumulator, TURN_ID_REUSED } from "./ndjsonTurn";
 import { readNdjson } from "./readNdjson";
-import { requestSlot, resetEngineSlot } from "./engineSlot";
+import { getSlotHolder, requestSlot, resetEngineSlot } from "./engineSlot";
+import { whenQueueSettled } from "./queueSettle";
 
 export { isEngineBusy } from "./engineSlot";
 
@@ -28,6 +30,12 @@ export const ANSWER_FLUSH_MS = 33;
 // The name the backend stores for a conversation with no title: a first turn
 // on a conversation still carrying it streams the title first.
 const DEFAULT_CONVERSATION_NAME = "New Conversation";
+
+// A query whose `queue_id` names no message queued in its conversation (it
+// was sent already, or put back by the settle) is refused before anything is
+// written (`QUEUE_ITEM_GONE` in backend/src/domains/conversations/services.py):
+// a 409 whose detail says it, or this `refused` reason on the stream.
+export const QUEUE_ITEM_GONE = "queue_item_gone";
 
 // Test seam: the stream tests inject their fetch. Product code never calls it.
 let injectedFetcher = null;
@@ -51,6 +59,12 @@ let viewing = null;
 let engineVersionCounter = 0;
 // The sidebar's statuses: one stable Map, rebuilt only when an entry changes.
 let statusesCache = new Map();
+// Numbers the queue notices, so a page tells a new one from the one it showed.
+let queueNoticeSeq = 0;
+// Raised while the backend restarts under a window that stays open (the
+// inference-engine switch): nothing is sent until the new backend is ready,
+// and the answer the restart cuts is no failure that stops a queue.
+let backendGate = null;
 
 const EMPTY_SNAPSHOT = Object.freeze({
   status: "idle",
@@ -64,6 +78,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
   retracting: null,
   hidden: null,
   endedSeq: 0,
+  queueNotice: null,
 });
 
 // A v4 UUID for `client_turn_id` (the backend validates the format): through
@@ -124,6 +139,12 @@ function ensureRecord(id) {
       // The highest persisted row id the backend has named for this
       // conversation (`turn` / `done` ids), raising queued turns' baselines.
       maxKnownRowId: null,
+      // The latest word about this conversation's queue, for the notice
+      // near its composer: `{ kind, at, seq }`, kind "queuedHere",
+      // "queuedBehind", "queuedBehindArena" or "gone".
+      queueNotice: null,
+      // The latest mirror write of this conversation: the next one waits.
+      mirrorTail: null,
     };
     records.set(key, record);
   }
@@ -219,7 +240,159 @@ function buildSnapshot(record) {
     retracting: record.retracting,
     hidden: record.hidden,
     endedSeq: record.endedSeq,
+    queueNotice: record.queueNotice,
   };
+}
+
+const sayQueue = (record, kind) => {
+  queueNoticeSeq += 1;
+  record.queueNotice = { kind, at: Date.now(), seq: queueNoticeSeq };
+};
+
+// ---------------------------------------------------------------------------
+// The queue's mirror (docs/guides/conversations.md, "Queued messages"): each
+// message queued in a conversation that is not ephemeral is written to the
+// backend before it can be sent, so a reload, a closed window or a quit finds
+// it again (the backend's settle puts it back in its conversation). The
+// renderer keeps the order; the mirror only survives it. A message that
+// leaves the queue without being sent has its row deleted; one that is sent
+// names its row on /query (`queue_id`), and the backend deletes it in the
+// transaction that writes the question. A message whose turn ends before its
+// question is written has its row deleted too (`finalizeTurn`).
+//
+// The writes of one conversation go one after the other (`mirrorTail`), so
+// the rows' positions follow the order the messages were sent in. A write
+// waits for the settle of the previous page (which would put the row back at
+// once) and for a backend restart to end.
+
+// The rows whose DELETE failed (or was due while the backend restarted):
+// asked again when the backend is back and before any message is sent.
+const pendingDeletes = new Set();
+let retryingDeletes = null;
+
+async function deleteMirrorRow(queueId) {
+  if (backendGate) {
+    pendingDeletes.add(queueId);
+    return;
+  }
+  try {
+    const res = await request(`${API_BASE_URL}/conversations/queue/${queueId}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      pendingDeletes.delete(queueId);
+      return;
+    }
+    if (!pendingDeletes.has(queueId)) {
+      log.warn(`Queued message ${queueId} could not be removed yet (HTTP ${res.status})`);
+    }
+  } catch (error) {
+    if (!pendingDeletes.has(queueId)) {
+      log.warn(`Queued message ${queueId} could not be removed yet`, error);
+    }
+  }
+  // Asked again later; should the app quit first, the next start puts the
+  // message back in its conversation as a sent message without an answer.
+  pendingDeletes.add(queueId);
+}
+
+/** Asks again for the mirror rows whose DELETE failed; resolves once done. */
+function retryPendingDeletes() {
+  if (pendingDeletes.size === 0 || backendGate) {
+    return Promise.resolve();
+  }
+  if (!retryingDeletes) {
+    retryingDeletes = (async () => {
+      for (const queueId of [...pendingDeletes]) {
+        await deleteMirrorRow(queueId);
+      }
+    })().finally(() => {
+      retryingDeletes = null;
+    });
+  }
+  return retryingDeletes;
+}
+
+function mirrorQueuedItem(record, item) {
+  const imagePaths = item.imagePaths.filter(Boolean);
+  const previous = record.mirrorTail;
+  item.mirror = (async () => {
+    if (previous) {
+      await previous;
+    }
+    const settling = whenQueueSettled();
+    if (settling) {
+      await settling;
+    }
+    while (backendGate) {
+      await backendGate.promise;
+    }
+    if (item.cancelled) {
+      // Left the queue before its row was written: nothing to keep.
+      return;
+    }
+    try {
+      const res = await request(`${API_BASE_URL}/conversations/${record.id}/queue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          queue_id: item.queueId,
+          question: item.question,
+          image_paths: imagePaths.length > 0 ? imagePaths : undefined,
+          attachments: item.attachmentPaths.length > 0 ? item.attachmentPaths : undefined,
+        }),
+      });
+      if (res.ok) {
+        item.persisted = true;
+        return;
+      }
+      log.warn(
+        `Queued message of conversation ${record.id} not kept for a restart (HTTP ${res.status})`
+      );
+    } catch (error) {
+      log.warn(`Queued message of conversation ${record.id} not kept for a restart`, error);
+    }
+  })();
+  record.mirrorTail = item.mirror;
+}
+
+// The message left the queue without being sent (or its turn ended before
+// its question was written): its row goes, once its creation has answered.
+function forgetMirror(item) {
+  if (!item.mirror) {
+    return;
+  }
+  item.mirror.then(() => {
+    if (!item.persisted) {
+      return undefined;
+    }
+    item.persisted = false;
+    return deleteMirrorRow(item.queueId);
+  });
+}
+
+// What the composer gets back for a queued message.
+const composerItemOf = (item) => ({
+  question: item.question,
+  images: item.images,
+  imagePaths: item.imagePaths,
+  attachments: item.attachmentPaths,
+});
+
+// The message leaves the queue unsent: it posts nothing, and its mirror goes.
+const withdraw = (item) => {
+  item.cancelled = true;
+  forgetMirror(item);
+  return composerItemOf(item);
+};
+
+// A failed answer stops a queue: its messages come back into their
+// conversation's composer (now, or when one mounts), in order.
+function returnQueueToComposer(record) {
+  const taken = takeQueued(record.id);
+  if (taken.length > 0) {
+    queueRestore(record.id, composerContentOf(taken));
+  }
 }
 
 const sameStatusEntry = (a, b) =>
@@ -374,34 +547,19 @@ async function streamTitle(record, question, signal) {
 
 // ---------------------------------------------------------------------------
 
-// A 409 whose detail says the turn's `client_turn_id` already names a turn of
-// its conversation (`TURN_ID_REUSED` in
-// backend/src/domains/conversations/services.py): refused before anything was
-// written.
-async function isReusedTurnRefusal(response) {
-  if (response.status !== 409 || typeof response.json !== "function") {
-    return false;
-  }
-  try {
-    const body = await response.json();
-    return body?.error?.detail?.reason === TURN_ID_REUSED;
-  } catch {
-    // An unreadable body is not this refusal: the generic failure path says it.
-    return false;
-  }
-}
-
-// The reason of a 409 pre-check of a regenerate (`detail.reason`), when it is
-// one of the backend's; null for any other failure.
-async function regenerateRefusalOf(response) {
+// The reason of a 409 refused before anything was written: the turn's
+// `client_turn_id` already names a turn of its conversation (`TURN_ID_REUSED`
+// in backend/src/domains/conversations/services.py), or its `queue_id` names
+// no queued message (`QUEUE_ITEM_GONE`). Null for any other answer.
+async function refusalReason(response) {
   if (response.status !== 409 || typeof response.json !== "function") {
     return null;
   }
   try {
-    const reason = (await response.json())?.error?.detail?.reason;
-    return REGENERATE_REFUSALS.includes(reason) ? reason : null;
+    const body = await response.json();
+    return body?.error?.detail?.reason ?? null;
   } catch {
-    // An unreadable body is no known refusal: the generic failure says it.
+    // An unreadable body is no known refusal: the generic failure path says it.
     return null;
   }
 }
@@ -459,7 +617,8 @@ async function runTurn(record, item) {
         item.regenerate
           ? {
               // The backend rebuilds the question from its stored row: the
-              // request carries no question, images or attachments.
+              // request carries no question, images or attachments, and a
+              // regenerate is never mirrored to the backend's queue.
               regenerate: true,
               regenerate_user_message_id: item.regenerate.userMessageId,
               client_turn_id: item.turnId,
@@ -472,9 +631,13 @@ async function runTurn(record, item) {
               // The turn's id on this side (backend contract): the `turn`
               // event echoes it with the persisted user row's id.
               client_turn_id: item.turnId,
+              // The mirror row this message leaves, deleted with the
+              // question's write (absent for a message never mirrored).
+              queue_id: item.persisted ? item.queueId : undefined,
             }
       ),
     });
+    const refusal = res.ok ? null : await refusalReason(res);
 
     if (res.ok) {
       // The stream was read: its end may clear the amber memory warning (a
@@ -506,10 +669,16 @@ async function runTurn(record, item) {
             live.refusal = evt.refused;
             return undefined;
           }
+          live.eventSeen = true;
+          if (evt.t === "error" && evt.refused === QUEUE_ITEM_GONE) {
+            // Already sent, or put back by a settle: nothing was written,
+            // and the turn leaves the thread (`finalizeTurn`).
+            live.queueItemGone = true;
+            return undefined;
+          }
           // Per line: one O(1) reduction, no accumulator read (the snapshot
           // is computed once per coalesced publish).
           const { flush, immediate, done } = acc.apply(evt);
-          live.eventSeen = true;
           if (live.stopRequested) {
             // Stop came before the backend named the turn: it has persisted
             // the question by now, so the turn ends here, with its marker.
@@ -542,14 +711,17 @@ async function runTurn(record, item) {
     } else if (item.regenerate) {
       // Refused by the pre-check (409 with a reason) or failed outright: the
       // backend rewrote nothing either way.
-      const reason = await regenerateRefusalOf(res);
+      const reason = REGENERATE_REFUSALS.includes(refusal) ? refusal : null;
       if (reason) {
         log.info(`Regenerate in conversation ${id} refused: ${reason}`);
       } else {
         log.error("Server error during regenerate", { status: res.status });
       }
       live.refusal = reason ?? REGENERATE_FAILED;
-    } else if (await isReusedTurnRefusal(res)) {
+    } else if (refusal === QUEUE_ITEM_GONE) {
+      live.persistedNothing = true;
+      live.queueItemGone = true;
+    } else if (refusal === TURN_ID_REUSED) {
       // Refused before anything was written: nothing to store, not a defect.
       log.warn(`Message to conversation ${id} refused: its turn id was already used`);
       live.persistedNothing = true;
@@ -589,9 +761,26 @@ function finalizeTurn(record, item, aborted) {
   if (!record.live || record.live.item !== item) {
     return;
   }
-  const { acc, turnId, streamed, persistedNothing, refusal, retracted, stopRequested } =
-    record.live;
+  const {
+    acc,
+    turnId,
+    streamed,
+    persistedNothing,
+    refusal,
+    retracted,
+    stopRequested,
+    queueItemGone,
+  } = record.live;
   const final = acc.finalView();
+  // The turn ended before the backend named its question (refused, taken
+  // back or stopped during its preparation, its connection lost, its backend
+  // restarted): the question was not written, so its mirror row would come
+  // back at the next start as a sent message. A row the question's write
+  // consumed is never asked for, nor one of a conversation deleted (its rows
+  // went with it).
+  if (final.userMessageId === null && !queueItemGone && !record.dropped) {
+    forgetMirror(item);
+  }
   record.live = null;
   engineVersionCounter += 1;
   if (retracted) {
@@ -602,6 +791,49 @@ function finalizeTurn(record, item, aborted) {
     record.unseen = null;
     publish(record.id);
     return;
+  }
+  if (queueItemGone) {
+    // The queued message had already been sent, or put back by a settle:
+    // nothing was written, so nothing of the turn settles. The page reads the
+    // rows again (where the message already is), the notice says why, and
+    // the queue goes on.
+    log.warn(`Queued message of conversation ${record.id} was no longer queued: not sent again`);
+    record.probeSettled = true;
+    record.unseen = null;
+    if (!record.dropped) {
+      sayQueue(record, "gone");
+      record.endedSeq += 1;
+    }
+    publish(record.id);
+    return;
+  }
+  // A failed answer stops the queue (never the user's own stop): this
+  // conversation's queued messages come back into its composer, and when
+  // the model itself cannot run, every conversation's do — the next message
+  // would fail the same way.
+  const failedHere = final.sawError && !aborted && !backendGate;
+  if (failedHere && final.engineFailure) {
+    [...records.values()].filter((other) => other !== record).forEach(returnQueueToComposer);
+  }
+  // A message whose turn ended, for a reason that is not the user's, before
+  // the backend wrote its question (the connection lost, the backend
+  // restarted, its turn id refused, the request refused) is never lost: it
+  // comes back into its composer, first, with its images and documents, the
+  // red line staying in the thread. A take-back restores through the page,
+  // and a Stop still sends the message (saved as interrupted).
+  const lost =
+    final.sawError &&
+    final.userMessageId === null &&
+    !item.regenerate &&
+    !queueItemGone &&
+    !aborted &&
+    !record.dropped;
+  const back = lost ? [composerItemOf(item)] : [];
+  if (failedHere) {
+    back.push(...takeQueued(record.id));
+  }
+  if (back.length > 0) {
+    queueRestore(record.id, composerContentOf(back));
   }
   // A turn that posted /query ran on the conversation: it is no first
   // exchange any more, whatever the title stream produced.
@@ -684,6 +916,12 @@ function finalizeTurn(record, item, aborted) {
 }
 
 async function dispatch(record, item) {
+  // The queued messages a previous page left are put back first (once per
+  // page load, queueSettle.js): a message sent now lands after them.
+  const settling = whenQueueSettled();
+  if (settling) {
+    await settling;
+  }
   const release = await requestSlot("chat", record.id);
   // A DELETE is in flight for this conversation: the item keeps its place in
   // the queue (the delete may fail) but posts nothing meanwhile, and the slot
@@ -694,6 +932,17 @@ async function dispatch(record, item) {
   if (record.retractGate) {
     await record.retractGate.promise;
   }
+  // The backend is restarting: the message keeps its place and the slot.
+  while (backendGate) {
+    await backendGate.promise;
+  }
+  // A queued message is sent once its mirror exists (or could not be
+  // written): /query then names the row it consumes.
+  if (item.mirror) {
+    await item.mirror;
+  }
+  // Rows a failed DELETE left behind go before anything new is sent.
+  await retryPendingDeletes();
   if (item.cancelled || record.dropped) {
     release();
     return;
@@ -717,6 +966,7 @@ async function dispatch(record, item) {
     prep: new AbortController(),
     eventSeen: false,
     stopRequested: false,
+    queueItemGone: false,
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());
@@ -742,25 +992,77 @@ async function dispatch(record, item) {
  * persisted row id the caller saw at send time: only rows NEWER than it may
  * cover this turn's bubbles (#303 — an old row with the same text never hides
  * a re-sent message).
+ *
+ * Returns where the message went, which the notice near the composer says
+ * (`queueNotice`): "started", "queuedHere" (behind this conversation's own
+ * answer or queued messages, or a take-back or delete in flight here),
+ * "queuedBehind" (another conversation holds the engine),
+ * "queuedBehindArena", or "waiting" (the previous page's settle or a backend
+ * restart: no notice). Every message that does not start at once shows as
+ * queued and, in a conversation that is not `ephemeral`, is mirrored to the
+ * backend before it can be sent.
  */
 export function send(
   id,
-  { question, images = [], imagePaths = [], attachments = [], baselineRowId = null } = {}
+  {
+    question,
+    images = [],
+    imagePaths = [],
+    attachments = [],
+    baselineRowId = null,
+    ephemeral = false,
+  } = {}
 ) {
   const record = ensureRecord(id);
   record.dropped = false;
+  // What the message waits for, from the real situation: whoever holds the
+  // engine first (another conversation, the Arena), else what holds this
+  // conversation (its own answer or queue, a take-back or a delete in
+  // flight), else the whole app (the previous page's settle, a backend
+  // restart). Every message that waits shows as queued and is mirrored.
+  const holder = getSlotHolder();
+  let placement = "started";
+  if (holder?.scope === "arena") {
+    placement = "queuedBehindArena";
+  } else if (holder && holder.key !== record.id) {
+    placement = "queuedBehind";
+  } else if (
+    holder ||
+    record.live ||
+    record.queue.length > 0 ||
+    record.retractGate ||
+    record.deleteGate
+  ) {
+    placement = "queuedHere";
+  } else if (backendGate || whenQueueSettled()) {
+    placement = "waiting";
+  }
   const item = {
     turnId: newTurnId(),
+    // The mirror row's name, distinct from the turn's.
+    queueId: newTurnId(),
     question,
     images,
     imagePaths,
     attachmentPaths: attachments,
     baselineRowId,
     cancelled: false,
+    // The mirror's creation (a promise), and whether the row exists.
+    mirror: null,
+    persisted: false,
   };
   record.queue.push(item);
+  if (placement !== "started") {
+    if (placement !== "waiting") {
+      sayQueue(record, placement);
+    }
+    if (!ephemeral) {
+      mirrorQueuedItem(record, item);
+    }
+  }
   publish(record.id);
   dispatch(record, item);
+  return placement;
 }
 
 /**
@@ -930,9 +1232,10 @@ export async function retract(id, turnId) {
 
 /**
  * Stop with messages waiting: the queued messages leave the queue and are
- * returned in order, in the shape the composer's `restore` takes, so the page
- * puts them back above what is typed. They post nothing. Another
- * conversation's queue is never touched.
+ * returned in order, `{question, images, imagePaths, attachments}` each
+ * (`composerContentOf` turns them into what the composer restores), so the
+ * page puts them back above what is typed. They post nothing, and their
+ * mirror rows are deleted. Another conversation's queue is never touched.
  */
 export function takeQueued(id) {
   const record = records.get(String(id));
@@ -941,20 +1244,41 @@ export function takeQueued(id) {
   }
   // A regenerate waiting its turn is cancelled, never returned: its question
   // is a stored row with markers, not something the composer could resend.
-  const taken = record.queue
-    .filter((item) => !item.regenerate)
-    .map((item) => ({
-      question: item.question,
-      images: item.images,
-      imagePaths: item.imagePaths,
-      attachments: item.attachmentPaths,
-    }));
+  const taken = record.queue.filter((item) => !item.regenerate).map(withdraw);
   record.queue.forEach((item) => {
     item.cancelled = true;
   });
   record.queue = [];
   publish(record.id);
   return taken;
+}
+
+/**
+ * A click on a queued message: that message alone leaves the queue (its
+ * mirror row deleted) and is returned as `takeQueued` returns one, for the
+ * composer. Null when `turnId` names no message queued in this conversation
+ * (it has been sent meanwhile), or a regenerate (cancelled, never returned).
+ */
+export function takeQueuedItem(id, turnId) {
+  const record = records.get(String(id));
+  const item = record?.queue.find((queued) => queued.turnId === turnId);
+  if (!item || item.regenerate) {
+    return null;
+  }
+  record.queue = record.queue.filter((queued) => queued !== item);
+  publish(record.id);
+  return withdraw(item);
+}
+
+/**
+ * Arrow Up in an empty composer: the LAST message queued in this
+ * conversation leaves the queue, as `takeQueuedItem`. Null when none is
+ * queued — a sent message is never taken, nor is a waiting regenerate.
+ */
+export function takeLastQueued(id) {
+  const record = records.get(String(id));
+  const last = record?.queue.filter((queued) => !queued.regenerate).at(-1);
+  return last ? takeQueuedItem(id, last.turnId) : null;
 }
 
 /**
@@ -998,9 +1322,8 @@ export function dropConversation(id) {
     return;
   }
   record.dropped = true;
-  record.queue.forEach((item) => {
-    item.cancelled = true;
-  });
+  // A deleted conversation's rows went with it; the delete is idempotent.
+  record.queue.forEach(withdraw);
   record.queue = [];
   record.live?.controller.abort();
   // A dispatch parked on the delete gate wakes up, sees the drop and
@@ -1009,6 +1332,38 @@ export function dropConversation(id) {
   record.deleteGate = null;
   records.delete(record.id);
   publish(record.id);
+}
+
+/**
+ * The backend is about to restart while the window stays open (the
+ * inference-engine switch, `useEngineSwitch`): the queue holds — nothing is
+ * sent, and the answer the restart cuts does not give the queued messages
+ * back — until `resumeAfterBackendRestart`, when the new backend is ready
+ * (App.jsx) or the restart did not happen.
+ */
+export function holdForBackendRestart() {
+  if (!backendGate) {
+    let open;
+    const promise = new Promise((resolve) => {
+      open = resolve;
+    });
+    backendGate = { promise, open };
+  }
+}
+
+/** The backend is back (or never went): the queue goes on, in order. */
+export function resumeAfterBackendRestart() {
+  if (backendGate) {
+    backendGate.open();
+    backendGate = null;
+  }
+  // The mirror rows a DELETE could not reach (the backend was down) go now.
+  retryPendingDeletes();
+}
+
+/** Whether the queue holds for a backend restart. */
+export function isQueueHeldForBackendRestart() {
+  return backendGate !== null;
 }
 
 /**
@@ -1135,6 +1490,10 @@ export function resetTurnStore() {
   statusesCache = new Map();
   viewing = null;
   engineVersionCounter = 0;
+  queueNoticeSeq = 0;
+  pendingDeletes.clear();
+  backendGate?.open();
+  backendGate = null;
   injectedFetcher = null;
   resetEngineSlot();
   notify();

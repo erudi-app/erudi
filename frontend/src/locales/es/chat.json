@@ -19,7 +19,8 @@
     "badge": {
       "answering": "Respondiendo",
       "ready": "Respuesta lista",
-      "failed": "La respuesta ha fallado"
+      "failed": "La respuesta ha fallado",
+      "waiting": "En espera"
     }
   },
   "export": {
@@ -218,6 +219,16 @@
     "takingBack": "Retirando el mensaje…",
     "takeBackFailed": "No se pudo confirmar la retirada. Tu mensaje ha vuelto al cuadro de texto; la copia anterior puede seguir en la conversación.",
     "regenerate": "Regenerar la respuesta"
+  },
+  "queue": {
+    "label": "En cola",
+    "pullBackHint": "Haz clic en él o pulsa Intro para editarlo.",
+    "notice": {
+      "queuedHere": "En cola en esta conversación: se enviará cuando se respondan los mensajes anteriores.",
+      "queuedBehind": "Esperando una respuesta en otra conversación: se enviará cuando le toque.",
+      "queuedBehindArena": "Esperando la comparación de la Arena: se enviará cuando le toque.",
+      "gone": "Un mensaje en cola ya se había enviado o devuelto a la conversación: no se ha vuelto a enviar."
+    }
   },
   "regenerate": {
     "not_last_turn": "No se pudo regenerar esta respuesta: ahora hay otro mensaje después de esta pregunta.",

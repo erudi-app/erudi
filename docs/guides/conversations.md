@@ -142,13 +142,16 @@ Request body (`ConversationQuery`):
 
 | Field | Type | Purpose |
 |-------|------|---------|
-| `question` | string | required |
+| `question` | string | required, except with `regenerate` (left out or empty) |
 | `images` | list of strings | base64 data-URL images attached to the question (vision models) |
 | `image_paths` | list of strings | local paths parallel to `images`, empty string when unavailable |
 | `attachments` | list of strings | local paths of documents, or of folders of documents, attached to this question |
 | `temperature`, `top_p`, `custom_prompt` | optional | per-turn overrides of the conversation's settings; left out, the conversation's stored value applies (an explicit empty `custom_prompt` runs the turn without instructions) |
 | `max_new_tokens` | optional | accepted and ignored — see [Output budget](#output-budget) |
 | `client_turn_id` | optional string | the client's name for this turn: a UUID it generates, in the canonical 8-4-4-4-12 hexadecimal form, either case (anything else is a 422); it is kept in lowercase. It names one turn of its conversation: a name already used there is a **409** (`STATE_CONFLICT`, `detail: {"reason": "turn_id_reused"}`) and nothing is written. Kept on the user row (`messages.client_turn_id`, unique per conversation) and used as the id of the question's `HumanMessage` in the checkpointer thread, so an operation on the turn after it ended finds it by identity: in the table always, in the thread once the agent has started (see [Persistence of a turn](#persistence-of-a-turn)). Left out, the row has none and the thread's question gets a generated UUID |
+| `regenerate` | optional boolean | `true`: answer a question again, as a new turn named by `client_turn_id` (then required, and new). The request carries no question, images or attachments (any of them is a 422): the backend rebuilds the question from its stored row. See [Regenerate the answer](#regenerate-the-answer) |
+| `regenerate_user_message_id` | integer, with `regenerate` | the row id of the question whose answer the user asked to regenerate (required with `regenerate`, a 422 without it); it must still be the conversation's last question |
+| `queue_id` | optional string | the queued message this query sends (see [Queued messages](#queued-messages)), in the same UUID form. Its queue row is deleted in the transaction that writes the question, so the message is never both queued and sent; a `queue_id` that names no message queued in this conversation (sent already, put back by the settle, deleted, never queued) is a **409** (`STATE_CONFLICT`, `detail: {"reason": "queue_item_gone"}`) and nothing is written. The question keeps `client_turn_id` as its name |
 
 `backend.log` records the values each turn runs with, overrides included, in one line:
 `Turn settings: conversation=<id>, model=<llm_id>, effort=<level>, temperature=<t>, top_p=<p>,
@@ -304,7 +307,13 @@ holding a closing bracket cannot end its own marker; the renderer decodes them i
 What the conversation *stores* is only a `[file_path:/abs/path]` marker per attachment, next to the
 `[image_path:...]` markers images use. The extracted text rides the live turn and is never persisted
 as message content, so a reloaded conversation shows which documents a turn carried without dragging
-their contents through history forever.
+their contents through history forever. The content is for display: a marker-like text the user
+typed in the question reads like a marker there. What the question really carried is recorded
+apart, in the row's `messages.attachments`: `{"question": <the words as typed>, "image_paths":
+[...], "attachments": [...]}` — one image path per image (`""` for an image sent without a file),
+and the documents a folder was expanded into, as the markers show them. A [regenerate](#regenerate-the-answer)
+sends the question again from that record, and the pasted images a row's removal deletes are its
+recorded ones, never a path a typed text names.
 
 The composer judges an image by its content, never by its name or declared type: before a file is
 attached, its first bytes must be a PNG, JPEG, WebP, GIF or BMP signature
@@ -339,7 +348,7 @@ an image pasted before pasted images moved into the data folder stays where it i
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
-| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
+| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"not_last_turn"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
 | `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
 
 `done` is also the refetch signal: the assistant message is committed to the database *before* it is
@@ -608,7 +617,9 @@ accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line sp
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
 backend's generation lock: one FIFO by arrival; the Arena streams outside it and serializes on the
 backend's lock alone). The conversation page renders the rows it fetched plus the store's tail (the
-live bubbles, and the just-ended turn until a refetch of rows newer than the turn covers it), so an
+live bubbles, the messages queued behind them (see
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)), and the
+just-ended turn until a refetch of rows newer than the turn covers it), so an
 answer keeps being written when the user looks elsewhere, the sidebar marks its conversation —
 answering while it writes, then answer ready or failed until the conversation is seen again — and
 coming back reattaches to the accumulated text. The requests go through
@@ -640,16 +651,20 @@ never the conversation. The registry knows each piece of work's kind (`turn`, `t
 `compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
 turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
 or a manual compaction still running is one `INFO` line, since neither writes a message row and
-the generation lock orders the model calls. A [take-back](#take-back-a-turn) under way
-(`exclusive`) is waited for first, by a turn, a title and a `/compact` alike, up to its own bound
-of 30 s (`SECTION_WAIT_S`, one `WARNING` past it).
+the generation lock orders the model calls. A [take-back](#take-back-a-turn), a
+[settle of queued messages](#queued-messages) or a [regenerate](#regenerate-the-answer)
+under way (`exclusive`) is waited for first, by a turn, a title and a `/compact` alike, up
+to its own bound of 30 s (`SECTION_WAIT_S`, one `WARNING` past it).
 
 A reused `client_turn_id` is checked twice, before anything is written: by the endpoint (the 409
 above), and again by the stream once the earlier work has ended, for a turn of that name whose
 question was written after the endpoint looked. The second refusal is an `error` event carrying
 `refused: "turn_id_reused"` (translated by the interface, `chat:errors.turnIdReused`, and not
 counted as a bug), then `done` with both ids `null`. A unique index on
-`(conversation_id, client_turn_id)` backs both.
+`(conversation_id, client_turn_id)` backs both. A `queue_id` is checked the same way, twice
+(`refused: "queue_item_gone"`), and a third time by the write itself: the question's row and the
+deletion of its queue row are one transaction, and when another writer took the queued message
+in between (the settle), both are rolled back and the turn is refused the same way.
 
 The user message is then persisted, so it shows up before generation starts, and the `turn` event
 gives its row id. When the stream
@@ -696,6 +711,112 @@ question: a turn left before its question was persisted (while it waits for the 
 reads its attachments) writes nothing, and neither does a turn whose question could not be saved,
 or was [taken back](#take-back-a-turn) before the answer was written (the answer row is written only
 while its question row exists, checked in the same transaction).
+
+## Queued messages
+
+A message sent while an answer is being written waits its turn in a queue the renderer owns (see
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)). The
+renderer mirrors that queue in the `conversation_queue` table, so a reload, a closed window or a
+quit finds the messages again. The table holds one row per queued message: its `queue_id` (a UUID
+the client generates, the same form as `client_turn_id`, kept in lowercase), its conversation, its
+`position`, its `question` (`''` when the attachments carry the message), and the local paths of
+its images (`image_paths`) and documents or folders (`attachments`). A conversation's queued
+messages go with it when it is deleted (`ON DELETE CASCADE`). None of these routes takes the model
+or streams anything.
+
+```bash
+# Queue a message (the renderer waits for this answer before it sends the message)
+curl -X POST http://127.0.0.1:27182/erudi/conversations/42/queue \
+  -H 'Content-Type: application/json' \
+  -d '{"queue_id": "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00", "question": "And in Spain?"}'
+# → 201 {"queue_id": "0b6f…", "conversation_id": 42, "position": 1, "question": "And in Spain?",
+#        "image_paths": null, "attachments": null, "created_at": "…"}
+
+curl http://127.0.0.1:27182/erudi/conversations/42/queue                    # in queue order
+curl -X PATCH http://127.0.0.1:27182/erudi/conversations/queue/0b6f… \
+  -H 'Content-Type: application/json' -d '{"question": "And in Portugal?"}'
+curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {"deleted": true}
+```
+
+- `POST /conversations/{id}/queue` puts the message at the end of the queue (the largest position
+  plus one). It is idempotent: a `queue_id` already queued in this conversation returns that
+  message unchanged, with a 200 instead of the 201. A `queue_id` queued in another conversation,
+  or already naming a turn of this one (sent, or put back by the settle), is a 409
+  (`detail.reason: "queue_id_in_use"`): a late repeat never queues a sent message again. A
+  conversation that does not exist, is being deleted, or is deleted before the message is written
+  is a 404. A message needs text or the path of an image, a document or a folder (a blank path
+  does not count): otherwise it is a 422.
+- `PATCH /conversations/queue/{queue_id}` replaces each field it carries (`question`,
+  `image_paths`, `attachments`; `null` clears a list). It reads the row locked (`SELECT ... FOR
+  UPDATE`): a hand-off or a settle that takes the message meanwhile is waited for, and the edit is
+  then a 404 (`QUEUE_ITEM_NOT_FOUND`), never a row written back. An edit that leaves the message
+  with nothing to send is a 422.
+- `DELETE /conversations/queue/{queue_id}` is idempotent: `{"deleted": false}` when the message was
+  no longer queued. The renderer deletes a message the user takes back into the composer, and one
+  whose turn was abandoned before its question was written.
+- `GET /conversations/{id}/queue` lists the conversation's queued messages in queue order (404 for
+  a conversation that does not exist or is being deleted).
+
+**The hand-off.** The query that sends a queued message carries its `queue_id` (see [Asking a
+question](#asking-a-question)): the queue row is deleted and the question's row written in one
+transaction, so the message is never both queued and sent, and never neither. The queue row goes
+first, as in the settle (queue rows locked before any message is written), so a hand-off and a
+settle of one message never wait for each other in a cycle: the second finds it gone. A
+`queue_id` that names no message queued in the conversation is refused before anything is written
+(409 `queue_item_gone` from the endpoint, or `refused: "queue_item_gone"` on the stream).
+
+**The settle.** `POST /conversations/queue/settle` puts every queued message back in its
+conversation as a plain sent message and answers `{"dumped": {"<conversation id>": <count>},
+"failed": [<conversation id>, ...]}` (conversations with nothing put back are left out of
+`dumped`). The renderer calls it at every boot and window reload, before it sends anything: the
+queue it owned went with the page. The backend never settles at its own start, so a backend
+restarted while the window stays open (the Settings inference-engine switch) leaves the window's
+queue alone, and the window sends it once the backend is back.
+
+Each conversation is settled on its own. A failure is one `ERROR` naming the conversation (`Queue
+settle of conversation N failed; ...`), its id goes to `failed`, its messages stay queued for the
+next settle, and the other conversations are settled all the same. For each conversation, in
+queue order:
+
+- the settle runs in an exclusive section of the conversation, like a take-back
+  (`ConversationTurns.exclusive`, see [Persistence of a turn](#persistence-of-a-turn)): it waits
+  for the work registered before it — a turn the reload stopped still closes its thread and writes
+  its answer, and the messages land after both — for at most 60 s (`SETTLE_OPEN_WORK_WAIT_S`, one
+  `WARNING` past it: `... the settle of its queued messages goes on ...`), all conversations
+  waiting at once so their waits never add up; a turn, a title or a compaction registered after it
+  waits for it; a conversation being deleted is skipped, its queued messages going with it. The database work then runs one conversation at a time;
+- each message becomes a user row whose content is built like a turn's (the question and one
+  `[image_path:…]` / `[file_path:…]` marker per attachment, a folder listed file by file, so the
+  attachments show), named by its `queue_id` (`client_turn_id`), and recording what it carried in
+  `messages.attachments`, as a query does (so regenerating it reads its documents; a folder
+  with no document left records none, as a send of it does). A message without text whose
+  folders hold no document any more shows the folders' own paths; a stored message with no text
+  and no path at all (never accepted by the API) is dropped with one `WARNING`;
+- the checkpointer thread gains one `HumanMessage` per row, with the same `queue_id` as its id, so
+  both stores name each message the same way. Its content is the typed text; the documents and
+  images are **not read**, and a message without text is written as the names of its attachments
+  (`[Attached files, not read: report.pdf, photo.png]`). A thread that does not exist yet is
+  created;
+- the thread is written first, then the user rows are inserted and the queue rows deleted in one
+  commit. The thread is the store that can be taken back: when the rows cannot be written, the
+  questions just appended are removed from the thread by id and the transaction is rolled back,
+  so both stores are as before. Should that removal fail too (one more `ERROR`), the messages are
+  still queued and the next settle writes the same ids again: replaced in place in the thread,
+  never doubled, and the rows follow. Writing the rows first would leave, after a thread failure,
+  rows that nothing could bring to the thread any more.
+
+Nothing runs: no answer, no title, no compaction. The conversation ends on unanswered user
+messages, and `/compact` refuses it (409 `unanswered_question`, see
+[Compact a conversation now](#compact-a-conversation-now)) until one is answered — once there is
+something to compact: a conversation too short for a summary still answers `{"summarized": 0}`,
+decided before the last message is read. The next question is sent after them and the model sees
+them all, as stored in the thread; for a model whose chat template requires strict
+user/assistant alternation, the request separates them with empty answers (see
+[How conversation state is kept](#how-conversation-state-is-kept)). An ephemeral conversation's
+queued messages are dropped, never put back. Without a checkpointer (never in the app) the rows
+are written and the thread is not, with one `WARNING`. `backend.log` shows one `Queue settle: N
+queued message(s) put back in conversation <id>` line per conversation and one `Queued messages
+put back: N in M conversation(s), failed: K` line per settle.
 
 ## When a turn fails
 
@@ -771,6 +892,81 @@ id of the matching Diagnostics entry), and persisted as `{"t": "error_detail", "
 holds `error_detail` or, for turns stored before this existed, when its content ends with the exact
 generic apology; such an older turn shows the translated headline and no Details. A failure after
 part of the answer was written keeps that text above the red headline, with Details.
+
+## Messages sent while an answer is written
+
+The composer is never locked by an answer: a message sent while one is being written, in this
+conversation or another, is accepted at once and waits its turn in the renderer's queue
+(`frontend/src/shared/turns/turnStore.js`). The engine slot (`engineSlot.js`) answers one message
+at a time, in the order they were sent across the whole app, whether or not their conversation is
+on screen; each is answered with its own conversation's model and settings as they are when its
+turn comes (a `/model` switch made meanwhile applies to it). Every message that does not start at
+once shows as queued and is mirrored (below).
+
+- **Where it shows.** In its conversation, a queued message shows below the answer being written,
+  dimmed and labelled "Queued" (`components/QueuedMessage.jsx`), and moves down as that answer
+  grows; when its turn comes it becomes the next exchange in place. The sidebar shows a
+  conversation whose messages wait behind another one as waiting (a hollow dot) and the one being
+  answered as answering.
+- **The notice.** A message that does not start at once gets a short line above the composer
+  (`components/QueueNotice.jsx`, `role="status"`, polite, gone about four seconds after it was
+  said). Its sentence says what the message waits for, read from the slot's holder
+  (`getSlotHolder()`): the Arena, another conversation (this conversation's queued messages wait
+  behind it too), or this conversation's own answer or earlier messages. A message that waits only
+  for the previous page's settle or a backend restart gets no notice.
+- **Taking a queued message back.** A click on the bubble itself (not the width of its row), or
+  Enter or Space on it, brings it back into the composer to be edited, above anything typed, with
+  the focus in the composer, and it leaves the queue. A press that drags or selects text pulls
+  nothing back, so the text can be selected. The bubble is named by its own text and described by
+  its "Queued" label and how to edit it. Arrow Up in an empty composer (no text, no image, no
+  document, the slash drop-up closed, no input method composing) does the same for the last
+  message queued in this conversation. A message already sent is never taken back this way. Stop
+  and **Take back my message** return the queued messages too (see
+  [Stopping an answer and taking a message back](#stopping-an-answer-and-taking-a-message-back)).
+- **A failed answer stops the queue.** When an answer fails (an error event, a refusal, a lost
+  connection; never the user's own Stop, nor a backend restart the app asked for), the messages
+  queued in that conversation come back into its composer, in order, and nothing is sent by
+  itself; the other conversations' messages go on. When the failure carries an engine code (the
+  model cannot run on this machine), every conversation's queued messages come back into their own
+  composers, since the next one would fail the same way. A conversation that is not on screen gets
+  them when its composer next mounts (`queueRestore`).
+- **A message that never reached the backend is never lost.** When a turn ends with an error before
+  the backend named its question (no `turn` event: the connection lost, the backend restarted, the
+  request or its turn id refused), the message comes back into its conversation's composer with
+  its images and documents, ahead of any queued message returned with it, and the red line stays
+  in the thread. A take-back gives the message back through the page, and a Stop before the
+  backend named it still sends it (saved as interrupted).
+
+**Kept across a restart.** Each queued message of a conversation that is not ephemeral is written
+to the backend's queue (`POST /erudi/conversations/{id}/queue` with a `queue_id` the renderer
+generates, see [Queued messages](#queued-messages)) before it can be sent, and its `/query` then
+carries that `queue_id`, so the backend deletes the row in the transaction that writes the
+question. The writes of one conversation go one after the other, so the rows keep the order the
+messages were sent in; a write waits for the settle below and for a backend restart to end. A
+message that starts at once is never written there, nor is any message of an ephemeral
+conversation. A write that fails keeps the message queued for this session, with one WARNING: it is
+then lost if the window closes before it is sent.
+
+The row is deleted (`DELETE /erudi/conversations/queue/{queue_id}`) when the message leaves the
+queue unsent (taken back, returned by Stop, a take-back or a failure, its conversation deleted) and
+when its turn ends before the backend named its question (the turn's `turn` event never came: taken
+back or the connection lost during its preparation, its turn id refused, its backend restarted), so
+the next start never shows it as sent. A DELETE that fails (one WARNING), or that is due while the
+backend restarts, is asked again when the backend is ready and before the next message is sent.
+
+At every start and window reload, the renderer calls `POST /erudi/conversations/queue/settle` once
+(`frontend/src/shared/turns/queueSettle.js`) before any page reads a conversation (`App.jsx` keeps
+the loading screen until it answers) and before the turn store sends anything: the messages the
+previous page left show as plain sent messages without an answer. A failed settle is one WARNING;
+its messages stay queued for the next start. A backend restarted while the window stays open (the
+inference-engine switch, `useEngineSwitch`; the sidebar's **Restart**, `ConnectionStatus`; the
+error screen's **Retry**) is not a new page: the queue holds from just before the restart
+(`holdForBackendRestart`), the answer the restart cuts gives nothing back, and the queued messages
+are sent, in order, once the new backend is ready (`App.jsx` calls `resumeAfterBackendRestart` on
+`ready`, as does the restart's caller when the restart fails). When a `/query` names a queued
+message the backend no longer holds (`queue_item_gone`, a 409 or the stream's `refused` reason: it
+was already sent or put back), the message leaves the thread, the page reads the conversation
+again, the notice says it was not sent again, and the queue goes on.
 
 ## Stopping an answer and taking a message back
 
@@ -1233,7 +1429,8 @@ The request never re-assigns a model and never waits in line:
   request waits at most 2 seconds and then is a 409 (`ENGINE_BUSY`, "The model is busy; try again in
   a moment."): it takes the engine's non-blocking guard (`try_generation_guard`), never the queue.
 - Once it holds the guard, a conversation whose last message is a question without an answer (a
-  turn killed before it ended) is a 409 (`detail.reason: "unanswered_question"`). The last message
+  turn killed before it ended, or the queued messages the settle put back, see
+  [Queued messages](#queued-messages)) is a 409 (`detail.reason: "unanswered_question"`). The last message
   is read only then, because a turn saves its answer after it releases the model. An answer of
   any kind is accepted, a failed one included — a turn that timed out on a long history is exactly
   when shrinking it helps. A thread whose failed turn was left open (the runner's repair did not
@@ -1324,17 +1521,6 @@ loaded model is read once: its handle is checked to serve this conversation's mo
 allocated window, the memory bound and the memory ceiling all come from that one snapshot, so a
 model swapped meanwhile never lends its window to the panel.
 
-### Record a failed generation
-
-```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/store_error_message
-```
-
-Writes an error row. Returns `{"message": ..., "error_message_id": <id>}`. The app no longer calls
-it: a request the backend refused outright persisted nothing — no user row — so an error row
-written here would be an orphan answer; the failure shows in the turn store's tail instead, until
-the next read of the conversation.
-
 ### Take back a turn
 
 ```bash
@@ -1409,6 +1595,103 @@ interface offers the action only while the turn runs. An ephemeral conversation 
 same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
 thread_messages_removed=..., title_reset=...` line.
 
+### Regenerate the answer
+
+```bash
+curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+  -H 'Content-Type: application/json' \
+  -d '{"regenerate": true, "regenerate_user_message_id": 311,
+       "client_turn_id": "a3d8f0c1-5b2e-4f69-9e7a-0c4b1d2e3f56"}'
+```
+
+"Regenerate the answer": the question the user clicked is answered again, as a new turn named by
+the request's `client_turn_id` (required with `regenerate`, and new: a name already used in the
+conversation is the usual 409 `turn_id_reused`). The request names the question by its row id,
+`regenerate_user_message_id`, and carries no question: the backend takes it from its stored row.
+One action for a finished answer, an answer that ended in an error, an interrupted one, and a last
+question that has no answer at all (a message put back after a restart, a question whose turn
+never wrote its answer). The stream is a normal turn's stream, opened by its `turn` event (the
+question's new row id and the new `client_turn_id`) and closed by `done`.
+
+The named question must still be the conversation's **last** question. The endpoint checks it
+before the stream starts: an unknown conversation is a 404; a row that is no question of the
+conversation (taken back meanwhile) a 409 (`STATE_CONFLICT`, `detail.reason:
+"nothing_to_regenerate"`); a question followed by another one — a queued message sent at the same
+instant — a 409 `not_last_turn`. Nothing is written. The same checks run again in the exclusive
+section below; a refusal there is an `error` event carrying `refused` (the reasons below, each with
+its own English line in `text`), then `done` with both ids `null`, and nothing is written.
+
+The regenerate registers its turn and its **exclusive section** together
+(`ConversationTurns.begin_section`, the section a [take-back](#take-back-a-turn) runs in), so every
+piece of work registered after it — a title, a `/compact`, a query — waits for the rewrite and
+never runs alongside it. Unlike another turn, a regenerate waits for the conversation's earlier
+work once, in its section: for all the work registered before its turn (never for itself), within
+15 s in all (`OPEN_WORK_WAIT_S`), earlier sections included. A regenerate rewrites the history: a
+turn, a `/compact` or another rewrite still open past that wait could write the conversation
+alongside it, and the regenerate is refused (`turn_in_progress`); a title still running writes the
+name only and is not waited for past it. The section then lasts at most that wait plus its thread
+write (10 s, `RETRACT_WRITE_TIMEOUT_S`): 25 s, under the 30 s (`SECTION_WAIT_S`) the work registered
+after it waits for the section, so that work never goes on while the section still rewrites. A
+delete that started before the section or during its wait ends it the same way as any query of a
+conversation being deleted. In the section, by the question's identity, never by position:
+
+- **Where the question is in the thread** (`src/domains/conversations/regenerate.py`, `locate`,
+  over `AgentRunner.athread_questions`). A question stored with a `client_turn_id` is the
+  `HumanMessage` of that id, which must be the thread's last question (`not_last_turn`
+  otherwise). When the thread does not hold it (a Stop while its turn waited for the generation
+  lock or its model loaded), the thread's last question must be one of the earlier rows' —
+  otherwise the thread holds a later question the table does not, and the regenerate is refused
+  (`not_last_turn`). A question stored without one (written before turn ids existed, or by a
+  client that sent none) is located by aligning the thread's questions with the conversation's
+  user rows from the end, by their text (the words after the documents' block, and as many
+  images): once supposing the question reached the thread, once supposing it did not. Exactly one
+  of the two must hold; when both do (the same words asked twice in a row) or neither does (an
+  older question missing from the thread in the middle), nothing can be told apart and the
+  regenerate is refused (`history_unclear`) rather than remove the wrong exchange or leave the
+  stores apart.
+- **The checkpointer thread** loses the question and every message after it — the answer, tool
+  calls and results, reasoning, the error line a failed turn closed the thread with, the
+  interrupted line of a stopped one — on the committed checkpoint (`AgentRunner.aremove_turn`),
+  and is not written at all when the question never reached it.
+- **The `messages` table** loses the question's row and every row after it, and gets the question
+  back, word for word with its markers (its star kept), under the new `client_turn_id`, in the same
+  transaction: the conversation never shows a moment without it. An automatic compaction marker a
+  removed answer carried moves to the answer before, as on a take-back.
+- **Kept**: the title, and the pasted images the question shows (the question uses them again).
+- **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale when the
+  thread was written (`forget_prefix`).
+
+The thread is written before the table, and the question's row stays locked from the read to the
+table's commit, like a take-back's. A thread write that fails or passes 10 s
+(`RETRACT_WRITE_TIMEOUT_S`) ends the turn red, the table untouched.
+
+Then the question runs as a fresh send of it would, with the attachments its send carried and
+nothing else (`regenerate.rebuild`). A row written by a query or by the queue settle records what
+its question carried (`messages.attachments`, see [Attached documents](#attached-documents)): its
+words as typed, its images' paths and its documents' paths are taken from that record, never from
+the displayed content, where a typed text can imitate a marker. The question is written again
+with the same record; a row without one gets the record of the question this regenerate sent, so
+a second regenerate sends the same. A row stored before the record existed has only its content — the words,
+then one marker per attachment — and its trailing markers are read as attachments only when the
+thread's copy of the question shows they were sent (its documents' block, as many images);
+otherwise they count as typed words. When such a question never reached the thread, nothing shows
+it, and only its words are sent — no file is read (one `INFO` line).
+
+The images are read back from their paths with the checks of the renderer's reader
+(`src/utils/image_files.py`: an image extension on the real path, opened without following a
+symlink and without blocking, a regular file of at most 20 MB checked before any read, a JPEG, PNG,
+GIF, WebP or BMP signature), and the documents through the same reader as a fresh send: knowledge
+base retrieval, the documents' block, vision gating and the notices behave as they do for a new
+question. A document or an image that cannot be read again — moved, deleted, changed, or a bare
+`[image]` marker that never kept a file — is named in the answer's `attachments_unreadable` notice
+(`missing` or `unreadable`), and the turn runs without it. A last question with no answer (a message
+put back after a restart, whose documents were never read) reads its documents this time. A
+regenerate the client stops behaves as any stopped turn: the question stays with the interrupted
+line, under the new `client_turn_id`, and can be regenerated again. `backend.log` shows
+`Regenerating the last answer of conversation N`, then `Answer to regenerate in conversation N:
+rows_removed=..., thread_messages_removed=...`, or `Regenerate refused in conversation N:
+<reason>`.
+
 ### Delete
 
 ```bash
@@ -1416,8 +1699,8 @@ curl -X DELETE http://127.0.0.1:27182/erudi/conversations/42
 ```
 
 Permanent. The app's history row aborts the answer the conversation is streaming before it sends
-the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row and its messages (they cascade), its
-checkpointer thread, and its pasted images. It first waits for a turn, a title or a manual
+the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row, its messages and its queued messages (they cascade), its
+checkpointer thread, and its pasted images (those of its queued messages included). It first waits for a turn, a title or a manual
 compaction still writing to the conversation (see [Ephemeral
 conversations](#ephemeral-conversations)), so a delete sent during an answer returns once that
 answer has ended.
@@ -1427,7 +1710,7 @@ resolved) is inside the app's pasted-images folder: `PASTED_IMAGES_FOLDER` in th
 (`backend/src/launcher/runtime_paths.py`, the folder the Electron main process writes a pasted
 image to; the name is pinned on both sides by `backend/tests/fixtures/runtime_paths_layout.json`).
 An image attached from the disk is the user's own file and is never touched, nor is a link in that
-folder that leads out of it, nor an image another conversation still references. An image pasted
+folder that leads out of it, nor an image another conversation or a queued message still references. An image pasted
 before pasted images moved into the data folder (`pasted-images/` under `~/Library/Application
 Support/erudi` or `%LOCALAPPDATA%\erudi`) is not inside that folder either and stays on disk; Clear
 All Data removes those. A file already
@@ -1746,6 +2029,23 @@ the prompt names it
 
 Two more middlewares run alongside it: stale images and stale tool results are stripped from the
 replayed state before the model is called.
+
+A thread can hold several user messages in a row: the queued messages the settle put back (see
+[Queued messages](#queued-messages)), then the next question. Some chat templates reject that
+(Gemma's and Mistral's raise "Conversation roles must alternate"). The model's own template is
+probed (`backend/src/engines/alternation_capability.py`, through the engine's
+capability seam, the way the system-role probe reads it: local files only, never a download):
+strict when a single user message renders, two in a row raise, and two separated by an empty
+assistant message render. For a strict model only, `_AlternationSeparatorMiddleware`
+(`backend/src/agents/middleware.py`, added last) puts an empty assistant message between two
+consecutive user messages in the **request**; the thread stores none, so the compaction, the
+summary and the export see no invented turn, and a conversation switched to a strict model with
+`/model` renders too. Any other outcome of the probe (a template that cannot render at all, one the
+separator does not fix, a model it cannot read) inserts nothing: every other model receives its
+messages exactly as before. The verdict of a template that could be read is kept for the
+process; a load that failed or found no template is not (it may be transient: the next turn
+probes again). A strict template is one `INFO` line the first time it is probed; a model whose
+template cannot be loaded is one `WARNING` per turn that tries.
 
 If a turn fails mid-super-step and leaves it open in the checkpointer — its question last, or
 tool calls without their results — the runner appends a result for each unanswered tool call and

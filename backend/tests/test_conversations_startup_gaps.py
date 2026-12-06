@@ -60,21 +60,6 @@ class TestConversationEndpointGaps:
         resp = client.patch("/erudi/conversations/987654", json={"name": "X"})
         assert resp.status_code == 404
 
-    def test_store_error_message_persists_fallback_row(self, client, test_db_session, mock_llm):
-        conv = _conversation(test_db_session, mock_llm.id)
-        resp = client.post(f"/erudi/conversations/{conv.id}/store_error_message")
-        assert resp.status_code == 200
-        body = resp.json()
-        message = test_db_session.get(Message, body["error_message_id"])
-        assert message.sender == "llm"
-        assert message.content == ERROR_MESSAGE
-
-    def test_store_error_message_unknown_conversation_rolls_back(self, client):
-        # No existence check before the insert: the FK violation is wrapped as
-        # a DatabaseException (500) after the endpoint's rollback.
-        resp = client.post("/erudi/conversations/987654/store_error_message")
-        assert resp.status_code == 500
-
     def test_star_and_unstar_roundtrip(self, client, test_db_session, mock_llm):
         conv = _conversation(test_db_session, mock_llm.id)
         message = Message(conversation_id=conv.id, content="hi", sender="llm")
@@ -125,7 +110,12 @@ class TestConversationServiceGaps:
     async def test_query_stream_degrades_when_conversation_missing(self, test_db_session):
         service = ConversationService(test_db_session)
         payload = SimpleNamespace(
-            question="hello", images=None, attachments=None, client_turn_id=None
+            question="hello",
+            images=None,
+            attachments=None,
+            client_turn_id=None,
+            regenerate=False,
+            queue_id=None,
         )
         events = [chunk async for chunk in service.query_and_respond_stream(987654, payload)]
         assert any('"error"' in e and ERROR_MESSAGE in e for e in events)
@@ -136,7 +126,12 @@ class TestConversationServiceGaps:
 
         service = ConversationService(test_db_session)
         payload = SimpleNamespace(
-            question="hello", images=None, attachments=None, client_turn_id=None
+            question="hello",
+            images=None,
+            attachments=None,
+            client_turn_id=None,
+            regenerate=False,
+            queue_id=None,
         )
         token = request_id_var.set("be-load0001")
         try:

@@ -211,6 +211,16 @@ def _expand(paths: Sequence[str]) -> tuple[list[Path], list[AttachmentIssue]]:
     return files, issues
 
 
+def attachment_files(paths: Optional[Iterable[str]]) -> list[str]:
+    """The files the attached ``paths`` stand for, as a turn lists them
+    (``ResolvedAttachments.paths``: a folder walked, duplicates dropped, the
+    count capped), without reading any of them. Blocking (a folder walk)."""
+    if not paths:
+        return []
+    files, _issues = _expand(list(paths))
+    return [str(p) for p in files]
+
+
 def _read_one(reader: DocumentReader, path: Path) -> tuple[str, Optional[str]]:
     """Extract one file. Returns ``(text, reason)``; ``reason`` is None on
     success and a key of ``REASON_TEXT`` otherwise. Never raises."""
@@ -315,3 +325,18 @@ def prepend_attachment_block(block: str, question: str) -> str:
     if not block:
         return question
     return f"{block}\n\n{question}" if question else block
+
+
+def is_sent_question(sent: str, question: str, attachment_paths: Sequence[str]) -> bool:
+    """Whether ``sent`` -- a question's text as the model received it -- is
+    what ``prepend_attachment_block`` made of ``question`` and the files
+    ``attachment_paths``, whatever their text was then: the question alone
+    without files; with files, the first file's block header first and the
+    question (or, without words, the last block's footer) last. Surrounding
+    whitespace is not compared."""
+    sent, question = sent.strip(), question.strip()
+    if not attachment_paths:
+        return sent == question
+    if not sent.startswith(_BLOCK_HEADER.format(name=Path(attachment_paths[0]).name)):
+        return False
+    return sent.endswith(question or _BLOCK_FOOTER)

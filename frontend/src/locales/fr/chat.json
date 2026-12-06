@@ -19,7 +19,8 @@
     "badge": {
       "answering": "Réponse en cours",
       "ready": "Réponse prête",
-      "failed": "La réponse a échoué"
+      "failed": "La réponse a échoué",
+      "waiting": "En attente"
     }
   },
   "export": {
@@ -218,6 +219,16 @@
     "takingBack": "Reprise du message en cours…",
     "takeBackFailed": "La reprise n'a pas pu être confirmée. Votre message est revenu dans la zone de saisie ; l'ancienne copie peut rester dans la conversation.",
     "regenerate": "Relancer la réponse"
+  },
+  "queue": {
+    "label": "En file d'attente",
+    "pullBackHint": "Cliquez dessus ou appuyez sur Entrée pour le modifier.",
+    "notice": {
+      "queuedHere": "En file d'attente dans cette conversation : il sera envoyé une fois les messages précédents traités.",
+      "queuedBehind": "En attente d'une réponse dans une autre conversation : il sera envoyé à son tour.",
+      "queuedBehindArena": "En attente de la comparaison de l'Arène : il sera envoyé à son tour.",
+      "gone": "Un message en attente avait déjà été envoyé ou remis dans la conversation : il n'a pas été renvoyé."
+    }
   },
   "regenerate": {
     "not_last_turn": "Cette réponse n'a pas pu être relancée : un autre message suit désormais cette question.",

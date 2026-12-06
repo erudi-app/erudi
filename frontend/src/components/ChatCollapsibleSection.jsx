@@ -41,9 +41,10 @@ const DEFAULT_CONVERSATION_NAME = "New Conversation";
 // backend (#429).
 export const SEARCH_DEBOUNCE_MS = 300;
 // What a row's indicator says of its conversation's turn: an answer is being
-// prepared or written (a pulsing dot), or one ended out of sight and waits to
-// be seen — ready (a solid emerald dot) or failed (a solid red dot), cleared
-// when the conversation is opened or the window comes back to it.
+// prepared or written (a pulsing dot), a message waits its turn (a hollow
+// dot), or one ended out of sight and waits to be seen — ready (a solid
+// emerald dot) or failed (a solid red dot), cleared when the conversation is
+// opened or the window comes back to it.
 const TURN_INDICATORS = {
   waiting: { labelKey: "chat:history.badge.answering", className: "bg-emerald-400 animate-pulse" },
   "loading-model": {
@@ -54,6 +55,7 @@ const TURN_INDICATORS = {
     labelKey: "chat:history.badge.answering",
     className: "bg-emerald-400 animate-pulse",
   },
+  queued: { labelKey: "chat:history.badge.waiting", className: "border border-emerald-400" },
   "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
   "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
 };
