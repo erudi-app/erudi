@@ -48,6 +48,7 @@ from src.agents.runner import (
     ERROR_MESSAGE,
     ERROR_SENTINEL,
     INTERRUPTED_ANSWER_MESSAGE,
+    not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.domains.conversations.repository import (
@@ -479,8 +480,8 @@ class ConversationService:
         (``src.utils.pasted_images``), never a file the user picked from the
         disk, and never one another conversation or a queued message still references.
 
-        Nothing is deleted while a turn, a title or a compaction still writes
-        to the conversation: the delete closes it first
+        Nothing is deleted while a turn, a title, a compaction or a take-back
+        still writes to the conversation: the delete closes it first
         (``src.domains.conversations.turns``), waiting for that work to end and
         refusing new work, so no write lands after it -- an ephemeral
         conversation left mid-answer included, whose turn persists its partial
@@ -495,17 +496,21 @@ class ConversationService:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
-        contents = [
-            m.content
-            for m in self.message_repo.get_messages_by_conversation(conversation_id)
-            if m.sender == "user"
-        ]
         # The images of its queued messages too: they go with it.
-        contents += [
+        queued = [
             self._user_display_content("", item.image_paths, item.image_paths)
             for item in self.queue_repo.list_for(conversation_id)
             if item.image_paths
         ]
+        return self._pasted_images_in_rows(
+            self.message_repo.get_messages_by_conversation(conversation_id), queued
+        )
+
+    @staticmethod
+    def _pasted_images_in_rows(rows, extra_contents=()) -> list[PastedImage]:
+        """The pasted images the user rows among ``rows`` reference, and those
+        of ``extra_contents`` (marker strings: a queue's images)."""
+        contents = [m.content for m in rows if m.sender == "user"] + list(extra_contents)
         if not any("[image_path:" in c for c in contents):
             return []
         return pasted_images_in(contents, pasted_images_dir())
@@ -549,6 +554,155 @@ class ConversationService:
             logger.exception(
                 f"Failed to purge checkpointer thread for conversation {conversation_id}"
             )
+
+    # ============ Take back a turn (both stores, title, pasted images) ============
+    async def retract_turn(self, conversation_id: int, client_turn_id: str) -> dict:
+        """Take back the turn the client named ``client_turn_id`` (its
+        question and everything after it); returns ``{"removed",
+        "title_reset"}``.
+
+        The client stops the turn's stream first, then asks for this. It runs
+        in an exclusive section of the conversation
+        (``ConversationTurns.exclusive``): it waits -- bounded -- for the work
+        already open on it, the stopped turn persisting its answer included,
+        and new work on it (a query sent right after, a title, a
+        compaction) waits for it instead of being refused. A conversation
+        being deleted, or unknown, is ``ConversationNotFoundException``.
+
+        Then, by the turn's identity, never by position:
+
+        * the thread loses the question (the ``HumanMessage`` whose id is the
+          turn's name) and every message after it, or is not written at all
+          when the question never reached it (``AgentRunner.aremove_turn``,
+          which also marks a prefix cache this conversation owns as stale);
+        * the table loses the user row carrying the name and every row after
+          it (the answer, an interrupted marker, an error); a compaction marker
+          one of the removed answers carried moves to the trace of the
+          answer before the question, where ``/compact`` saves its separator,
+          because the thread keeps the summary;
+        * a conversation left with no message takes the default name back
+          (``title_reset``);
+        * the pasted images the removed questions referenced are deleted, a
+          picked file never (``_remove_pasted_images``).
+
+        Only the conversation's last question can be taken back: a turn
+        followed by another question, in either store, is a 409
+        (``reason: not_last_turn``) and nothing is written, so the two
+        stores never lose different exchanges.
+
+        A stopped turn may outlive the section's wait (a model load is not
+        cancellable): its late answer is written only while its question
+        exists (``MessageRepository.create_answer``, under the same row lock
+        as the take-back), and its thread closure has nothing to close once
+        the question is gone. A title still generating for a conversation
+        this empties is not saved (``ConversationTurns.supersede_titles``);
+        the client also stops its title request before taking back.
+
+        ``removed`` is False when neither store held the turn (the client
+        stopped it before its question was written, or it was already taken
+        back): nothing else is changed, but an empty conversation still takes
+        the default name back. The thread is written before the table and
+        the turn's user row stays locked meanwhile; a failure between the two
+        leaves the turn in the table, where a new take-back request removes
+        it (nothing retries on its own). The writes run to their end
+        whatever cancellation is in flight (``wait_shielded``).
+        """
+        async with conversation_turns.exclusive(conversation_id) as section:
+            if section is None:
+                # The user deleted it, or left it (an ephemeral conversation):
+                # an outcome the client asked for, not a defect.
+                logger.info(f"Retract refused: conversation {conversation_id} is being deleted")
+                raise ConversationNotFoundException(conversation_id)
+            task = asyncio.get_running_loop().create_task(
+                self._retract(conversation_id, client_turn_id, section)
+            )
+            if await wait_shielded(task):
+                raise asyncio.CancelledError()
+            return task.result()
+
+    async def _retract(
+        self, conversation_id: int, client_turn_id: str, section: asyncio.Event
+    ) -> dict:
+        await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        # The user row stays locked from here to the table's commit.
+        tail, empties = await run_in_threadpool(
+            self._lock_turn_tail, conversation_id, client_turn_id
+        )
+        if empties:
+            # Before any write: a title that checks after this is not saved,
+            # one already saving is overwritten by the default name below.
+            conversation_turns.supersede_titles(conversation_id, before=section)
+        try:
+            thread_removed = await self.runner.aremove_turn(str(conversation_id), client_turn_id)
+        except BaseException:
+            await run_in_threadpool(self.db.rollback)
+            raise
+        images, title_reset = await run_in_threadpool(self._retract_rows, conversation_id, tail)
+        if images:
+            await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
+        logger.info(
+            f"Turn taken back in conversation {conversation_id}: rows_removed={len(tail)}, "
+            f"thread_messages_removed={thread_removed}, title_reset={title_reset}"
+        )
+        return {"removed": bool(tail or thread_removed), "title_reset": title_reset}
+
+    def _lock_turn_tail(self, conversation_id: int, client_turn_id: str) -> tuple[list, bool]:
+        """The turn's rows (``get_turn_tail``, its user row locked) and
+        whether removing them leaves the conversation empty; a turn followed
+        by another question is ``not_last_turn_conflict`` (lock released)."""
+        try:
+            tail = self.message_repo.get_turn_tail(conversation_id, client_turn_id)
+            if any(row.sender == "user" for row in tail[1:]):
+                raise not_last_turn_conflict()
+            if tail:
+                empties = (
+                    self.message_repo.get_last_message(conversation_id, before_id=tail[0].id)
+                    is None
+                )
+            else:
+                empties = not self.message_repo.has_messages(conversation_id)
+            return tail, empties
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def _retract_rows(self, conversation_id: int, tail: list) -> tuple[list[PastedImage], bool]:
+        """Delete the turn's rows ``tail`` and, when no message is left, give
+        the conversation the default name back; commit. Returns the pasted
+        images the rows referenced and whether the conversation is empty."""
+        try:
+            images = self._pasted_images_in_rows(tail)
+            markers = [
+                event
+                for row in tail
+                if row.sender != "user"
+                for event in (row.trace or [])
+                if _is_compaction(event)
+            ]
+            if markers:
+                previous = self.message_repo.get_last_message(
+                    conversation_id, sender="llm", before_id=tail[0].id
+                )
+                if previous is not None:
+                    previous.trace = [*(previous.trace or []), *markers]
+                else:
+                    # Never expected: a compaction summarizes the history
+                    # before a question, so an answer precedes it.
+                    logger.warning(
+                        f"Conversation {conversation_id}: no answer before the taken-back "
+                        f"turn to hold its {len(markers)} compaction marker(s); they go with it"
+                    )
+            self.message_repo.delete_messages(tail)
+            title_reset = not self.message_repo.has_messages(conversation_id)
+            if title_reset:
+                conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
+                if conversation.name != DEFAULT_CONVERSATION_NAME:
+                    conversation.name = DEFAULT_CONVERSATION_NAME
+            self.db.commit()
+            return images, title_reset
+        except Exception:
+            self.db.rollback()
+            raise
 
     def store_error_message(self, conversation_id: int) -> int:
         """Persist a fallback error message (called by the frontend on failure)."""
@@ -734,9 +888,11 @@ class ConversationService:
         the model had written no answer text yet, ``INTERRUPTED_ANSWER_MESSAGE``
         -- the line the runner's thread closure writes -- after any notice,
         with the trace (reasoning, tool steps, compactions) kept. An assistant
-        row is only ever written after its user row: a turn left before its
-        question was persisted (waiting for the earlier work, reading its
-        attachments) writes nothing.
+        row is only ever written after its user row, and only while that row
+        exists: a turn left before its question was persisted (waiting for
+        the earlier work, reading its attachments) writes nothing, and
+        neither does one whose question was taken back meanwhile
+        (``retract_turn``).
         """
         start_s = time.perf_counter()
         # Local-first policy: log the question content (bounded), never image
@@ -828,7 +984,7 @@ class ConversationService:
         def _persist_answer(content: str, persist_trace: Optional[list]) -> None:
             nonlocal assistant_message_id
             assistant_message_id = self._persist_assistant_message(
-                conversation_id, content, persist_trace
+                conversation_id, user_message_id, content, persist_trace
             )
 
         async def _persist_assistant_once(interrupted: bool = False) -> None:
@@ -1115,7 +1271,8 @@ class ConversationService:
 
         Registered as work on the conversation like a turn: a delete waits
         for the title to be saved, and a conversation being deleted gets no
-        title. An ephemeral conversation (#428) never gets one."""
+        title. A take-back under way (``retract_turn``) is waited for first.
+        An ephemeral conversation (#428) never gets one."""
         turn = conversation_turns.begin(conversation_id, kind="title")
         if turn is None:
             logger.info(
@@ -1123,16 +1280,35 @@ class ConversationService:
             )
             return
         try:
-            async with contextlib.aclosing(self._title_stream(conversation_id, question)) as chunks:
+            # A retract under way rewrites the conversation alone; the title
+            # follows it.
+            await conversation_turns.wait_for_sections(conversation_id, exclude=turn)
+            async with contextlib.aclosing(
+                self._title_stream(conversation_id, question, turn)
+            ) as chunks:
                 async for chunk in chunks:
                     yield chunk
         finally:
             conversation_turns.end(conversation_id, turn)
 
+    async def _store_title(
+        self, conversation_id: int, title: str, work: Optional[asyncio.Event]
+    ) -> None:
+        """Save the title, unless a take-back emptied the conversation while
+        it was generated (``ConversationTurns.supersede_titles``): it names a
+        message that is gone, and the conversation keeps the default name."""
+        if conversation_turns.is_superseded(work):
+            logger.info(
+                f"Title of conversation {conversation_id} not saved: its message was taken back"
+            )
+            return
+        await run_in_threadpool(self._save_title, conversation_id, title)
+
     async def _title_stream(
         self,
         conversation_id: int,
         question: str,
+        work: Optional[asyncio.Event],
     ) -> AsyncGenerator[str, None]:
         start_s = time.perf_counter()
         logger.info(
@@ -1151,7 +1327,7 @@ class ConversationService:
                 f"keeping the default title",
                 exc_info=True,
             )
-            await run_in_threadpool(self._save_title, conversation_id, DEFAULT_CONVERSATION_NAME)
+            await self._store_title(conversation_id, DEFAULT_CONVERSATION_NAME, work)
             return
 
         if _conversation.ephemeral:
@@ -1161,14 +1337,14 @@ class ConversationService:
             return
 
         if not question or not question.strip():
-            await run_in_threadpool(self._save_title, conversation_id, DEFAULT_CONVERSATION_NAME)
+            await self._store_title(conversation_id, DEFAULT_CONVERSATION_NAME, work)
             return
 
         if is_greeting(question):
             # Nothing in a greeting to title: the neutral marker, and no model
             # call (a small model invents a name out of nothing).
             logger.info(f"Title generation: conversation {conversation_id} opens with a greeting")
-            await run_in_threadpool(self._save_title, conversation_id, DEFAULT_CONVERSATION_NAME)
+            await self._store_title(conversation_id, DEFAULT_CONVERSATION_NAME, work)
             return
 
         prompt_text = self._build_title_prompt_text(question, llm.type)
@@ -1207,7 +1383,7 @@ class ConversationService:
                 f"Title generation completed for conversation {conversation_id}: "
                 f"duration_ms={duration_ms:.0f}, title={final_title!r}"
             )
-            await run_in_threadpool(self._save_title, conversation_id, final_title)
+            await self._store_title(conversation_id, final_title, work)
 
     # ===================== Sync DB helpers (run in threadpool) =====================
     def _load_conversation_and_llm(self, conversation_id: int):
@@ -1318,18 +1494,33 @@ class ConversationService:
         return message.id
 
     def _persist_assistant_message(
-        self, conversation_id: int, content: str, trace: Optional[list] = None
-    ) -> int:
-        """Write the turn's answer; returns its row id."""
-        message = self.message_repo.create_message(
-            conversation_id=conversation_id,
-            sender="llm",
-            content=content.strip(),
-            trace=trace,
-        )
-        self.conversation_repo.update_last_message_time(conversation_id)
-        self.db.commit()
-        return message.id
+        self,
+        conversation_id: int,
+        question_id: int,
+        content: str,
+        trace: Optional[list] = None,
+    ) -> Optional[int]:
+        """Write the turn's answer to its question ``question_id``; returns
+        its row id, or None when the question is gone (the turn was taken
+        back while its answer was on its way: nothing is written, in the
+        same transaction as the check, ``MessageRepository.create_answer``)."""
+        try:
+            message = self.message_repo.create_answer(
+                conversation_id, question_id, content.strip(), trace
+            )
+            if message is None:
+                self.db.commit()
+                logger.info(
+                    f"Answer of conversation {conversation_id} not saved: its question "
+                    f"was taken back"
+                )
+                return None
+            self.conversation_repo.update_last_message_time(conversation_id)
+            self.db.commit()
+            return message.id
+        except Exception:
+            self.db.rollback()
+            raise
 
     def _save_title(self, conversation_id: int, title: str) -> None:
         conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
@@ -1426,12 +1617,16 @@ class ConversationService:
         ``CompactionSeparatorException`` (the history stays summarized).
 
         Registered as work on the conversation like a turn: a delete waits
-        for it, and a conversation being deleted is a 404.
+        for it, and a conversation being deleted is a 404. A take-back under
+        way (``retract_turn``) is waited for first.
         """
         turn = conversation_turns.begin(conversation_id, kind="compact")
         if turn is None:
             raise ConversationNotFoundException(conversation_id)
         try:
+            # A retract under way rewrites the thread alone; the compaction
+            # follows it.
+            await conversation_turns.wait_for_sections(conversation_id, exclude=turn)
             return await self._compact(conversation_id)
         finally:
             conversation_turns.end(conversation_id, turn)

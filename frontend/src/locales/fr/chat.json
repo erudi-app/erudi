@@ -15,7 +15,12 @@
     "searchLabel": "Rechercher dans les conversations",
     "clearSearch": "Effacer la recherche",
     "noResults": "Aucune conversation ne correspond.",
-    "searchFailed": "La recherche a échoué. Réessayez."
+    "searchFailed": "La recherche a échoué. Réessayez.",
+    "badge": {
+      "answering": "Réponse en cours",
+      "ready": "Réponse prête",
+      "failed": "La réponse a échoué"
+    }
   },
   "export": {
     "action": "Exporter en Markdown",
@@ -88,7 +93,8 @@
       "description": "Voir quelle part du contexte du modèle cette conversation occupe"
     },
     "needsConversation": "{{command}} fonctionne une fois la conversation créée : envoyez un premier message.",
-    "pickModelFirst": "Cette conversation n'a pas de modèle : choisissez-en d'abord un avec Modèle."
+    "pickModelFirst": "Cette conversation n'a pas de modèle : choisissez-en d'abord un avec Modèle.",
+    "waitForAnswer": "Attendez la fin de la réponse pour utiliser /{{command}}."
   },
   "config": {
     "title": "Réglages de la conversation",
@@ -204,8 +210,12 @@
     },
     "attachmentAlt": "pièce jointe {{index}}",
     "copy": "Copier le message",
+    "copyCode": "Copier le code",
     "star": "Mettre le message en favori",
     "interrupted": "Réponse interrompue"
+  },
+  "thread": {
+    "backToBottom": "Retour au dernier message"
   },
   "conversation": {
     "untitled": "Nouvelle conversation",

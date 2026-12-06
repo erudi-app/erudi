@@ -77,9 +77,10 @@ macOS closing the window does not quit the app). `EphemeralConversationGuard`
 (`frontend/src/components/`, mounted once inside the router in `App.jsx`) watches the route, not a
 page unmounting (the conversation page stays mounted from one conversation to the next), and the
 `pagehide` event, and calls `leaveConversation` (`frontend/src/utils/ephemeralConversations.js`).
-It aborts the answer the conversation is streaming, if any (`abortTurns`,
-`frontend/src/utils/conversationTurns.js`, where the conversation page registers every answer it
-streams), then sends `DELETE /erudi/conversations/{id}` without asking; on `pagehide` the request
+It drops the conversation from the renderer's turn store (`dropConversation`,
+`frontend/src/shared/turns/turnStore.js`, which owns every answer streaming and every queued
+message — an ephemeral conversation never answers in the background), then sends
+`DELETE /erudi/conversations/{id}` without asking; on `pagehide` the request
 is sent with `keepalive` so it outlives the page. The abandoned answer is neither an error record nor
 a red bubble. A conversation is deleted once, whatever the route does next, and a regular
 conversation is never touched. A window reloaded on an ephemeral conversation then finds it gone and
@@ -88,11 +89,11 @@ says the conversation cannot be read.
 The delete removes the row, its messages, its checkpointer thread and its pasted images (see
 [Delete](#delete)). It waits for the turn in flight: the renderer's abort reaches the backend as a
 disconnect, possibly after the DELETE, and the turn persists its partial answer in its `finally`,
-after the generation lock is released. Each turn, title and manual compaction is registered as
-work on its conversation from its first statement to its last write
+after the generation lock is released. Each turn, title, manual compaction and take-back is
+registered as work on its conversation from its first statement to its last write
 (`backend/src/domains/conversations/turns.py`); the delete marks the conversation as closing, waits
 for that work to end, and only then deletes. While it closes, a new turn is refused (`error` then
-`done`, nothing written), a title is skipped, `/compact` is a 404, and `GET
+`done`, nothing written), a title is skipped, `/compact` and a take-back are a 404, and `GET
 /erudi/conversations/{id}` is a 404 as for a deleted conversation (a page navigated back to during the
 wait does not reload it). Nothing can therefore write a row or a thread after the delete.
 
@@ -601,9 +602,19 @@ for (;;) {
 }
 ```
 
-The renderer's own implementation lives in `frontend/src/` and goes through
-`frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID` correlation
-described in [Logging & Traceability](../logging.md).
+The renderer's own implementation lives in `frontend/src/shared/turns/` — the turn belongs to the
+app, not to the page that shows it. A session store (`turnStore.js`) owns the fetch, the event
+accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line splitting
+(`readNdjson.js`, shared with the Arena's reader) and the title stream, and serializes the
+conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
+backend's generation lock: one FIFO by arrival; the Arena streams outside it and serializes on the
+backend's lock alone). The conversation page renders the rows it fetched plus the store's tail (the
+live bubbles, and the just-ended turn until a refetch of rows newer than the turn covers it), so an
+answer keeps being written when the user looks elsewhere, the sidebar marks its conversation —
+answering while it writes, then answer ready or failed until the conversation is seen again — and
+coming back reattaches to the accumulated text. The requests go through
+`frontend/src/services/api/client.js`, which adds the retry, timeout and `X-Request-ID`
+correlation described in [Logging & Traceability](../logging.md).
 
 ### Persistence of a turn
 
@@ -617,10 +628,13 @@ and the rows keep the order of the exchanges (a Stop followed at once by a new q
 question, stopped answer, question, answer). The wait never refuses: past 15 s
 (`OPEN_WORK_WAIT_S`) the turn goes on, so a turn whose end never comes costs the next one 15 s,
 never the conversation. The registry knows each piece of work's kind (`turn`, `title`,
-`compact`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier turn(s) still
-open after 15 s; ...`), since its answer may land after the new question; a title or a manual
-compaction still running is one `INFO` line, since neither writes a message row and the
-generation lock orders the model calls.
+`compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
+turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
+or a manual compaction still running is one `INFO` line, since neither writes a message row and
+the generation lock orders the model calls. A [take-back](#take-back-a-turn) or a
+[settle of queued messages](#queued-messages) under way (`exclusive`) is waited for first, by a
+turn, a title and a `/compact` alike, up to its own bound of 30 s (`SECTION_WAIT_S`, one `WARNING`
+past it).
 
 A reused `client_turn_id` is checked twice, before anything is written: by the endpoint (the 409
 above), and again by the stream once the earlier work has ended, for a turn of that name whose
@@ -674,7 +688,9 @@ its own, waited for shielded — and so do the question's write and the answer's
 without its answer. A write that fails after the client left is an `ERROR` in `backend.log`
 (`Could not save the answer of conversation N after the client left`). An answer row is never written without its
 question: a turn left before its question was persisted (while it waits for the earlier work, or
-reads its attachments) writes nothing, and neither does a turn whose question could not be saved.
+reads its attachments) writes nothing, and neither does a turn whose question could not be saved,
+or was [taken back](#take-back-a-turn) before the answer was written (the answer row is written only
+while its question row exists, checked in the same transaction).
 
 ## Queued messages
 
@@ -741,12 +757,13 @@ settle of conversation N failed; ...`), its id goes to `failed`, its messages st
 next settle, and the other conversations are settled all the same. For each conversation, in
 queue order:
 
-- the settle is registered as work on the conversation (see [Persistence of a turn](#persistence-of-a-turn)):
-  it waits for the work registered before it — a turn the reload stopped still closes its thread
-  and writes its answer, and the messages land after both — for at most 60 s
-  (`SETTLE_OPEN_WORK_WAIT_S`, one `WARNING` past it), all conversations waiting at once so their
-  waits never add up; a turn sent after it waits for it; a conversation being deleted is skipped,
-  its queued messages going with it. The database work then runs one conversation at a time;
+- the settle runs in an exclusive section of the conversation, like a take-back
+  (`ConversationTurns.exclusive`, see [Persistence of a turn](#persistence-of-a-turn)): it waits
+  for the work registered before it — a turn the reload stopped still closes its thread and writes
+  its answer, and the messages land after both — for at most 60 s (`SETTLE_OPEN_WORK_WAIT_S`, one
+  `WARNING` past it: `... the settle of its queued messages goes on ...`), all conversations
+  waiting at once so their waits never add up; a turn, a title or a compaction registered after it
+  waits for it; a conversation being deleted is skipped, its queued messages going with it. The database work then runs one conversation at a time;
 - each message becomes a user row whose content is built like a turn's (the question and one
   `[image_path:…]` / `[file_path:…]` marker per attachment, a folder listed file by file, so the
   attachments show), named by its `queue_id` (`client_turn_id`). A message without text whose
@@ -875,14 +892,17 @@ button keeps the keyboard focus when the pick ends it. The list is drawn beside 
 inside it; it closes when the conversation changes, and a picker locked while open hands the focus
 to the settings icon. The composer also stays blocked until the conversation's
 values are loaded, so no turn goes out without them; when the conversation cannot be read, an error
-line with a Retry button shows above the composer and runs the load again. Model and Context are
-disabled from the moment a message is sent until its answer starts, and a context panel opened
-while the answer streams goes when the turn ends (it describes a request already sent).
+line with a Retry button shows above the composer and runs the load again. Model, Context and
+Compact are unavailable while this conversation's turn is live — from the send to the end of the
+stream, in the header and in the composer alike (typed in full they run nothing and a notice says
+to wait for the answer; the drop-up leaves them out) — and enabled again the moment it ends; a
+turn in another conversation disables nothing here. A context panel drawn earlier goes the moment
+a message is sent (it describes a request now sent).
 
 While a model is loaded, the panel (here and on the new-conversation page) also shows a small red
 **Unload <model>** button naming the model in memory, whichever conversation loaded it; it asks
-`GET /erudi/llms/loaded` when the panel opens, when an answer starts streaming, once a turn has
-completed (after the page reloads the conversation, so a model the turn reloaded is named), when
+`GET /erudi/llms/loaded` when the panel opens, when this conversation's turn starts, once a turn
+has completed in any conversation (the loaded model may have changed), when
 the conversation's model changes and after an unload, and is absent when nothing is loaded. Any of
 these reads clears a refusal message shown earlier. Pressing it unloads the model it names
 (`POST /erudi/llms/loaded/unload` with its `llm_id`) and the button goes; while an answer is being
@@ -962,8 +982,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   row (a reload of the window forgets it; the backend still refuses a second run); when that run
   ends, the page re-reads the conversation. While it runs a status row at the end of the thread
   reads "Summarizing earlier messages to make room…", and the composer, the commands and every
-  header button are disabled; another conversation stays free, and the header's Compact button
-  stays usable while an answer streams, so the backend can answer that the model is busy. What
+  header button are disabled; another conversation stays free. While this conversation's answer is
+  being written, Compact waits for it like Model and Context; when the engine is busy elsewhere,
+  the backend still answers that the model is busy, with its own sentence. What
   follows the answer happens only while the page still shows that conversation:
   - A summary re-reads the conversation, the separator appears below the last answer, and the
     `/context` panels go. The status row waits for that re-read at most a minute, so the
@@ -1354,8 +1375,84 @@ model swapped meanwhile never lends its window to the panel.
 curl -X POST http://127.0.0.1:27182/erudi/conversations/42/store_error_message
 ```
 
-Used by the frontend when generation fails outside the stream, so the history stays consistent.
-Returns `{"message": ..., "error_message_id": <id>}`.
+Writes an error row. Returns `{"message": ..., "error_message_id": <id>}`. The app no longer calls
+it: a request the backend refused outright persisted nothing — no user row — so an error row
+written here would be an orphan answer; the failure shows in the turn store's tail instead, until
+the next read of the conversation.
+
+### Take back a turn
+
+```bash
+curl -X POST http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
+→ {"removed": true, "title_reset": false}
+```
+
+"Take back my message": removes the turn the client named `client_turn_id` on its
+[query](#asking-a-question) — its question and everything after it — from both stores. The client
+aborts the turn's stream, and its title request when one runs, first, then sends this; the
+endpoint never stops a turn itself. The id is the same UUID as on the query (any other form is a
+422; either case names the same turn). Only the conversation's **last** question can be taken
+back: a turn followed by another question, in either store, is a 409 (`STATE_CONFLICT`,
+`detail.reason: "not_last_turn"`) and nothing is written. An unknown conversation, or one being
+deleted, is a 404.
+
+The retract runs in an **exclusive section** of the conversation
+(`ConversationTurns.exclusive`, `backend/src/domains/conversations/turns.py`): it first waits for
+the work the conversation already runs — the stopped turn persisting its answer, a title — bounded
+at 15 s like a new turn's wait (an earlier turn still open past it is one `WARNING`, and the
+retract goes on). New work on the conversation is never refused for it: a query sent meanwhile (the
+taken-back message sent again at once), a title or a `/compact` waits for the section to end, so
+the new question is written after the removal. That wait is bounded at 30 s (`SECTION_WAIT_S`,
+one `WARNING` past it, then the work goes on), and so is the section's own thread write (10 s,
+`RETRACT_WRITE_TIMEOUT_S`: past it the take-back fails with a 500 `DATABASE_ERROR`, the table
+untouched), so a database that hangs never freezes the conversation. A delete waits for the
+section like for any work. The section takes no generation lock: another conversation answering
+never delays it.
+
+Then, by the turn's identity, never by position:
+
+- **The checkpointer thread** loses the `HumanMessage` whose id is the turn's name and every
+  message after it (the answer, tool calls and results, reasoning), on the committed checkpoint,
+  in one `aupdate_state` as the `model` node with a `RemoveMessage` per id
+  (`AgentRunner.aremove_turn`). A question that never reached the thread — the turn was stopped
+  while it waited for the generation lock or its model loaded — means no thread write at all: the
+  thread still ends on the previous answer, which stays. A summary never holds the last question
+  (the compaction cutoff never passes the current question, see
+  [Compact a conversation now](#compact-a-conversation-now)), so taking back the last turn leaves
+  the summary as it is. A compaction pause anchored on the taken-back question (the question
+  whose automatic compaction failed) is cleared in the same write: the next turn tries the
+  compaction again.
+- **The `messages` table** loses the user row carrying that `client_turn_id` and every row after
+  it: its answer, an interrupted marker, an error row. An automatic compaction that ran during the
+  turn left its marker in the removed answer's trace; it moves to the trace of the answer before
+  the question (where `/compact` saves its separator), since the thread keeps the summary.
+- **The title**: a conversation left with no message — whether rows were removed or the question
+  never reached the table — takes the default name back (`New Conversation`, translated by the
+  interface), and `title_reset` is true; the next first message titles it again. A title still
+  being generated for the emptied conversation is not saved when it ends.
+- **Pasted images** referenced by the removed question are deleted, under the rule of
+  [Delete](#delete): a picked file, or an image another message still shows, never.
+- **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale
+  (`forget_prefix`): the next claim resets it under the generation lock. llama.cpp reuses the
+  longest common prefix of its slot by itself and needs nothing.
+
+A stopped turn can outlive the section's wait: a model load is not cancellable, so the turn ends
+only once it finishes. Whatever it writes then finds its question gone: its answer row is written
+only while its question row exists, checked in the same transaction under a row lock the take-back
+also takes (`MessageRepository.create_answer`, `get_turn_tail`), and its thread closure has
+nothing to close, since the thread still ends on an answer.
+
+The thread is written before the table, and the turn's user row stays locked from the read to
+the table's commit. A failure between the two leaves the turn's rows, and the take-back answers an
+error; nothing retries it, and a new take-back request for the same turn removes the rows then
+(the thread no longer holds the question, so it is not written again). `removed` is false when
+neither store held the turn (the abort landed before the question was written, or the turn was
+already taken back): nothing is removed. The message sent again after a take-back is a new turn
+with a **new** `client_turn_id`: the old one names the taken-back turn, and a query reusing it is a
+409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
+interface offers the action only while the turn runs. An ephemeral conversation is taken back the
+same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
+thread_messages_removed=..., title_reset=...` line.
 
 ### Delete
 
@@ -1665,7 +1762,9 @@ the prompt names it
    drops the notice once `active` is false; a failed poll, or `active: null` (no reading),
    keeps it. The notice carries **Free the graphics card**: it unloads the conversation's model
    (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the header's Unload
-   button), is disabled while an answer is being written, says why on a `409` ("The model is
+   button), is disabled while a conversation's turn holds the engine (this one's or another's;
+   an Arena run is not on the renderer's slot — the backend then refuses the same way), says
+   why on a `409` ("The model is
    busy; try again in a moment." or "Another model is loaded now.") and keeps the notice then,
    and drops the notice once the model is unloaded (the header's Unload button then reads the
    loaded model again). Said before the answer, the notice leaves the typing indicator up for

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -945,10 +944,20 @@ class TestSettle:
         self, test_db_session, mock_llm, monkeypatch, caplog, no_model
     ):
         """Two conversations, each with a turn that never ends: the settle
-        waits for both at once, one WARNING each, then writes."""
+        waits for both at once (the second wait starts before the first one
+        ends), one WARNING each, then writes."""
         from src.domains.conversations import queue as queue_module
 
         monkeypatch.setattr(queue_module, "SETTLE_OPEN_WORK_WAIT_S", 0.5)
+        waits: list = []
+        real_wait = conversation_turns._wait_bounded
+
+        async def wait(conversation_id, earlier, timeout, turns_outcome):
+            waits.append(("start", timeout))
+            await real_wait(conversation_id, earlier, timeout, turns_outcome)
+            waits.append(("end", timeout))
+
+        monkeypatch.setattr(conversation_turns, "_wait_bounded", wait)
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
         one = service.create_conversation(llm_id=mock_llm.id)
@@ -959,18 +968,41 @@ class TestSettle:
         queue.add(two.id, Q2, "second")
         turns = [conversation_turns.begin(one.id), conversation_turns.begin(two.id)]
         try:
-            started = time.monotonic()
             with caplog.at_level(logging.WARNING):
                 outcome = await queue.settle()
-            elapsed = time.monotonic() - started
         finally:
             conversation_turns.end(one.id, turns[0])
             conversation_turns.end(two.id, turns[1])
 
         assert outcome.dumped == {one.id: 1, two.id: 1}
-        assert elapsed < 0.95
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert waits == [("start", 0.5), ("start", 0.5), ("end", 0.5), ("end", 0.5)]
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 2
+        assert all("the settle of its queued messages goes on" in w for w in warnings)
+
+    async def test_the_settle_runs_in_an_exclusive_section(
+        self, test_db_session, mock_llm, monkeypatch, no_model
+    ):
+        """Like a take-back: a turn, a title or a compaction registered
+        after it waits for it."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(conversation.id, Q1, "first")
+        kinds: list = []
+        real = ConversationQueueService._settle_conversation
+
+        async def settle_conversation(self, conversation_id):
+            kinds.extend(conversation_turns._open.get(conversation_id, {}).values())
+            return await real(self, conversation_id)
+
+        monkeypatch.setattr(ConversationQueueService, "_settle_conversation", settle_conversation)
+
+        await queue.settle()
+
+        assert kinds == ["exclusive"]
 
     async def test_a_query_sent_after_the_settle_is_answered_after_the_settled_messages(
         self, test_db_session, mock_llm, monkeypatch, engine

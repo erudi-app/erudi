@@ -1,5 +1,6 @@
 import { getApiBaseUrl } from "../config/api.js";
 import { tracedFetch } from "./api/client";
+import { readNdjson } from "../shared/turns/readNdjson";
 import { createLogger } from "../utils/logger";
 
 const log = createLogger("arenaService");
@@ -43,10 +44,8 @@ export async function askArena({
 
   // NDJSON, one event per line: `answer` (text) and, for a failed turn, one
   // `error` shaped like a conversation's (its red line, and a curated turn's
-  // `curated_error`). A line can span chunks; a chunk can hold several lines.
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
+  // `curated_error`). The line splitting is the shared reader's
+  // (shared/turns/readNdjson.js, the same one the conversation turns use).
   let answerText = "";
   let parseWarned = false;
 
@@ -73,21 +72,7 @@ export async function askArena({
     onStreamEvent?.(event);
   };
 
-  let streamDone = false;
-  while (!streamDone) {
-    const { done, value } = await reader.read();
-    streamDone = done;
-    if (done) {
-      break;
-    }
-    buffer += decoder.decode(value, { stream: true });
-    let newline;
-    while ((newline = buffer.indexOf("\n")) !== -1) {
-      handleLine(buffer.slice(0, newline));
-      buffer = buffer.slice(newline + 1);
-    }
-  }
-  handleLine(buffer + decoder.decode());
+  await readNdjson(res.body, handleLine);
 
   return answerText.trim();
 }

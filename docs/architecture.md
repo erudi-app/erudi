@@ -51,6 +51,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,
+  `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` (take the last turn back from
+  both stores, in an exclusive section of the conversation),
   `POST /erudi/conversations/star_message` and `/unstar_message`; the queue mirror:
   `POST` / `GET /erudi/conversations/{id}/queue`, `PATCH` / `DELETE
   /erudi/conversations/queue/{queue_id}`, `POST /erudi/conversations/queue/settle`
@@ -248,7 +250,8 @@ Conversations and Arena share one streaming primitive, `AgentRunner`
 
 Each conversation or Arena turn claims the engine's prefix cache for itself
 (`claim_prefix`); on Apple Silicon the cache holds one conversation at a time and is
-reset on a conversation change and after a compaction (see
+reset on a conversation change, after a compaction and at the next claim after a turn is taken
+back (see
 [Engines](dev/architecture/engines.md#prefix-cache-mlx)). The generators between the
 service and LangGraph are consumed under `contextlib.aclosing`, and the runner iterates
 LangGraph itself from a child task (`agents/isolated_stream.py`). Starlette delivers a

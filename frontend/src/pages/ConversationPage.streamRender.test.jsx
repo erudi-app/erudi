@@ -58,6 +58,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
+import { resetTurnStore } from "../shared/turns/turnStore";
 
 const conversationDetail = {
   id: 7,
@@ -178,6 +179,7 @@ const mountWith = async (count) => {
 
 beforeEach(() => {
   Element.prototype.scrollTo = () => {};
+  resetTurnStore();
   renders.length = 0;
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();

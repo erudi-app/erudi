@@ -43,6 +43,7 @@ vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({ default: () => null }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
@@ -70,6 +71,7 @@ const renderAndSettle = async () => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   // jsdom does not implement Element.scrollTo (used by the auto-scroll effect).
   Element.prototype.scrollTo = () => {};
   tracedFetchMock.mockReset();

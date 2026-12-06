@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect, useId } from "react";
+import React, { forwardRef, useState, useRef, useEffect, useId, useImperativeHandle } from "react";
 import PropTypes from "prop-types";
 import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { matchCommands, parseSlashCommand } from "../utils/slashCommands";
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from "../utils/imageLimits";
 import { SIGNATURE_BYTES, sniffImageType } from "../utils/imageSignature";
+import { getDraft, mergeRestoredText, setDraft } from "../shared/composerDrafts";
 
 const DEFAULT_MAX_IMAGES = 4;
 
@@ -56,33 +57,72 @@ const readAsDataUrl = (blob) =>
     reader.readAsDataURL(blob);
   });
 
-export default function QuestionInput({
-  placeholder,
-  onSend,
-  disabled = false,
-  className = "",
-  canAttachImages = true,
-  // The Arena composer serves several models: its notice says "none of them".
-  severalModels = false,
-  maxImages = DEFAULT_MAX_IMAGES,
-  maxAttachments = DEFAULT_MAX_ATTACHMENTS,
-  // Slash commands (#585): the registry entries this page offers, and what
-  // runs one. Without commands (the Arena) the composer has no drop-up and
-  // every message goes to the model.
-  commands = [],
-  onCommand,
-  // The registry's commands this page does not offer: typed exactly, they
-  // send nothing and `onUnavailableCommand` says why (never listed).
-  unavailableCommands = [],
-  onUnavailableCommand,
-}) {
+const QuestionInputBody = forwardRef(function QuestionInputBody(
+  {
+    placeholder,
+    onSend,
+    disabled = false,
+    className = "",
+    canAttachImages = true,
+    // The Arena composer serves several models: its notice says "none of them".
+    severalModels = false,
+    maxImages = DEFAULT_MAX_IMAGES,
+    maxAttachments = DEFAULT_MAX_ATTACHMENTS,
+    // Slash commands (#585): the registry entries this page offers, and what
+    // runs one. Without commands (the Arena) the composer has no drop-up and
+    // every message goes to the model.
+    commands = [],
+    onCommand,
+    // The registry's commands this page does not offer: typed exactly, they
+    // send nothing and `onUnavailableCommand` says why (never listed).
+    unavailableCommands = [],
+    onUnavailableCommand,
+    // Where this composer's unsent content is kept (shared/composerDrafts.js):
+    // the conversation id, "new" or "arena". Without one nothing is kept.
+    draftKey,
+  },
+  ref
+) {
   const { t } = useTranslation();
   const effectivePlaceholder = placeholder ?? t("chat:composer.placeholder");
-  const [value, setValue] = useState("");
-  const [images, setImages] = useState([]);
-  const [imagePaths, setImagePaths] = useState([]);
+  // The composer is mounted per `draftKey` (see the default export), so the
+  // draft is read once, here.
+  const [initialDraft] = useState(() => getDraft(draftKey));
+  const [value, setValue] = useState(initialDraft.text);
+  const [images, setImages] = useState(initialDraft.images);
+  const [imagePaths, setImagePaths] = useState(initialDraft.imagePaths);
   // Attached documents and folders: {name, path}. Only the path travels.
-  const [attachments, setAttachments] = useState([]);
+  const [attachments, setAttachments] = useState(initialDraft.attachments);
+  useEffect(() => {
+    setDraft(draftKey, { text: value, images, imagePaths, attachments });
+  }, [draftKey, value, images, imagePaths, attachments]);
+
+  // An image read or a restore can finish after the user switched
+  // conversation (this composer is gone by then): what it brings is merged
+  // into the draft of the conversation it started in, never into the state of
+  // a composer that no longer exists.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const appendImage = (dataUrl, path) => {
+    if (mountedRef.current) {
+      setImages((prev) => (prev.length >= maxImages ? prev : [...prev, dataUrl]));
+      setImagePaths((prev) => (prev.length >= maxImages ? prev : [...prev, path]));
+      return;
+    }
+    const draft = getDraft(draftKey);
+    if (draft.images.length < maxImages) {
+      setDraft(draftKey, {
+        ...draft,
+        images: [...draft.images, dataUrl],
+        imagePaths: [...draft.imagePaths, path],
+      });
+    }
+  };
   const [dragging, setDragging] = useState(false);
   const [attachError, setAttachError] = useState("");
   // A refusal belongs to the model it was said for: reset it during render
@@ -231,8 +271,12 @@ export default function QuestionInput({
       const knownPath = window.electron?.getFilePath?.(file) || "";
       // No source path (clipboard paste) -> persist to disk to obtain one.
       const filePath = knownPath || (await persistPastedImage(result));
-      setImages((prev) => (prev.length >= maxImages ? prev : [...prev, result]));
-      setImagePaths((prev) => (prev.length >= maxImages ? prev : [...prev, filePath]));
+      appendImage(result, filePath);
+    }
+
+    // The composer is gone (another conversation): nobody reads the message.
+    if (!mountedRef.current) {
+      return;
     }
 
     // One message: the budget outranks an unreadable file, which outranks an
@@ -256,6 +300,46 @@ export default function QuestionInput({
     setAttachments((prev) => prev.filter((_, i) => i !== idx));
     setAttachError("");
   };
+
+  // Put a message back in the composer (taking a message back, a queued
+  // message returning). The text goes above what is already typed, separated
+  // by a blank line; images and documents are appended. The caps are not
+  // applied here: sending checks them. An image comes with the path it was
+  // sent from; only an image with no path (a pasted image the backend no
+  // longer holds) is saved again as a pasted image, to get one. An image
+  // picked from disk keeps its own path and is never copied. A failed save
+  // leaves the path empty.
+  useImperativeHandle(ref, () => ({
+    async restore({
+      text = "",
+      images: restoredImages = [],
+      imagePaths: restoredPaths = [],
+      attachments: restoredAttachments = [],
+    } = {}) {
+      const paths = await Promise.all(
+        restoredImages.map(async (dataUrl, i) =>
+          restoredPaths[i] ? restoredPaths[i] : await persistPastedImage(dataUrl)
+        )
+      );
+      const added = restoredAttachments.map((a) => ({ ...a }));
+      if (!mountedRef.current) {
+        const draft = getDraft(draftKey);
+        setDraft(draftKey, {
+          text: mergeRestoredText(draft.text, text),
+          images: [...draft.images, ...restoredImages],
+          imagePaths: [...draft.imagePaths, ...paths],
+          attachments: [...draft.attachments, ...added],
+        });
+        return;
+      }
+      setValue((current) => mergeRestoredText(current, text));
+      setImages((current) => [...current, ...restoredImages]);
+      setImagePaths((current) => [...current, ...paths]);
+      setAttachments((current) => [...current, ...added]);
+      setDismissedFor(null);
+      textareaRef.current?.focus();
+    },
+  }));
 
   const updateValue = (next) => {
     // Any edit reopens the drop-up: Escape only holds for the text it closed on.
@@ -289,6 +373,16 @@ export default function QuestionInput({
       onUnavailableCommand?.(unavailable);
       updateValue("");
       setDismissedFor(null);
+      return;
+    }
+    // The caps bind a send, wherever the content came from (a restore adds
+    // past them).
+    if (images.length > maxImages) {
+      setAttachError(t("chat:composer.errors.tooMany", { count: maxImages }));
+      return;
+    }
+    if (attachments.length > maxAttachments) {
+      setAttachError(t("chat:composer.errors.tooManyFiles", { count: maxAttachments }));
       return;
     }
     onSend?.(
@@ -639,9 +733,18 @@ export default function QuestionInput({
       </div>
     </div>
   );
-}
+});
 
-QuestionInput.propTypes = {
+// One composer per draft key: switching conversation remounts it, so its
+// state (text, images, documents, drop-up) is the new conversation's own.
+const QuestionInput = forwardRef(function QuestionInput(props, ref) {
+  return <QuestionInputBody key={props.draftKey ?? ""} ref={ref} {...props} />;
+});
+
+export default QuestionInput;
+
+const questionInputPropTypes = {
+  draftKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   placeholder: PropTypes.string,
   onSend: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
@@ -665,3 +768,6 @@ QuestionInput.propTypes = {
   ),
   onUnavailableCommand: PropTypes.func,
 };
+
+QuestionInputBody.propTypes = questionInputPropTypes;
+QuestionInput.propTypes = questionInputPropTypes;
