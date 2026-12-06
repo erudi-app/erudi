@@ -77,7 +77,9 @@ OPEN_WORK_WAIT_S = 15.0
 # before it goes on anyway (``ConversationTurns.wait_for_sections``): the
 # section's own wait (``OPEN_WORK_WAIT_S``) and its thread write
 # (``runner.RETRACT_WRITE_TIMEOUT_S``) are bounded, so only a section stuck
-# on something else (a database that hangs) reaches it.
+# on something else (a database that hangs) reaches it. The deletion of the
+# thread's older checkpoints that follows a take-back or a regenerate runs
+# after the section, outside this budget.
 SECTION_WAIT_S = 30.0
 
 # What a registered piece of work is: a turn (``query_and_respond_stream``,

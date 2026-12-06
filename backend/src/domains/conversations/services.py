@@ -657,7 +657,13 @@ class ConversationService:
         leaves the turn in the table, where a new take-back request removes
         it (nothing retries on its own). The writes run to their end
         whatever cancellation is in flight (``wait_shielded``).
+
+        Once the section is over, when the thread was written (even if the
+        table then failed), the thread's older checkpoints, which still hold
+        the turn, are deleted (``_forget_thread_history``), shielded too: the
+        work waiting for the section does not wait for it.
         """
+        written: list = []
         async with conversation_turns.exclusive(conversation_id) as section:
             if section is None:
                 # The user deleted it, or left it (an ephemeral conversation):
@@ -665,14 +671,27 @@ class ConversationService:
                 logger.info(f"Retract refused: conversation {conversation_id} is being deleted")
                 raise ConversationNotFoundException(conversation_id)
             task = asyncio.get_running_loop().create_task(
-                self._retract(conversation_id, client_turn_id, section)
+                self._retract(conversation_id, client_turn_id, section, written)
             )
-            if await wait_shielded(task):
-                raise asyncio.CancelledError()
-            return task.result()
+            cancelled = await wait_shielded(task)
+        if written:
+            cancelled = await self._forget_thread_history(conversation_id) or cancelled
+        if cancelled:
+            raise asyncio.CancelledError()
+        return task.result()
+
+    async def _forget_thread_history(self, conversation_id: int) -> bool:
+        """Delete the thread's older checkpoints after a take-back or a
+        regenerate wrote it (``AgentRunner.aforget_older_checkpoints``,
+        bounded, never raising), run to its end whatever cancellation is in
+        flight; returns whether one was absorbed meanwhile."""
+        task = asyncio.get_running_loop().create_task(
+            self.runner.aforget_older_checkpoints(str(conversation_id))
+        )
+        return await wait_shielded(task)
 
     async def _retract(
-        self, conversation_id: int, client_turn_id: str, section: asyncio.Event
+        self, conversation_id: int, client_turn_id: str, section: asyncio.Event, written: list
     ) -> dict:
         await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
         # The user row stays locked from here to the table's commit.
@@ -688,6 +707,8 @@ class ConversationService:
         except BaseException:
             await run_in_threadpool(self.db.rollback)
             raise
+        if thread_removed:
+            written.append(thread_removed)
         images, title_reset = await run_in_threadpool(self._retract_rows, conversation_id, tail)
         if images:
             await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
@@ -820,7 +841,11 @@ class ConversationService:
         in the table or in the thread (``not_last_turn``); a question without
         a turn name the thread cannot be aligned with (``history_unclear``).
         The writes run to their end whatever cancellation is in flight
-        (``wait_shielded``)."""
+        (``wait_shielded``). Once the section is over, when the thread was
+        written, its older checkpoints, which still hold the replaced answer,
+        are deleted (``_forget_thread_history``), before the question runs
+        again."""
+        written: list = []
         async with conversation_turns.exclusive(
             conversation_id, exclude=turn, section=section
         ) as held:
@@ -833,22 +858,32 @@ class ConversationService:
                 raise regenerate_conflict(TURN_IN_PROGRESS)
             task = asyncio.get_running_loop().create_task(
                 self._regenerate_rewrite(
-                    conversation_id, message_id, client_turn_id, adopt_question
+                    conversation_id, message_id, client_turn_id, adopt_question, written
                 )
             )
-            if await wait_shielded(task):
-                raise asyncio.CancelledError()
-            return task.result()
+            cancelled = await wait_shielded(task)
+        if written:
+            cancelled = await self._forget_thread_history(conversation_id) or cancelled
+        if cancelled:
+            raise asyncio.CancelledError()
+        return task.result()
 
     async def _regenerate_rewrite(
-        self, conversation_id: int, message_id: int, client_turn_id: str, adopt_question
+        self,
+        conversation_id: int,
+        message_id: int,
+        client_turn_id: str,
+        adopt_question,
+        written: list,
     ) -> tuple[StoredQuestion, bool]:
         """The body of ``_take_back_for_regenerate``. The question's row stays
         locked from the read to the table's commit; the thread is written
         first, by the question's identity, never by position: where the
         question is in the thread (``regenerate.locate``: by its turn name,
         or by aligning the thread with the rows for a row without one), and
-        nothing at all when it never reached the thread. Then, in one
+        nothing at all when it never reached the thread; a thread write is
+        recorded in ``written``, for the deletion of the older checkpoints
+        after the section. Then, in one
         transaction: the compaction markers of the removed answers move to
         the answer before; the question's row and every row after it are
         deleted; the question is written again, word for word, as the new
@@ -868,6 +903,8 @@ class ConversationService:
         except BaseException:
             await run_in_threadpool(self.db.rollback)
             raise
+        if removed:
+            written.append(removed)
         await run_in_threadpool(
             self._write_question_again,
             conversation_id,

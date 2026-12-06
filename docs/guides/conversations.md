@@ -1073,7 +1073,8 @@ turn has ended (the last answer then offers **Regenerate**), nor on any other me
 
 Taking a message back aborts the turn, takes the messages queued behind it, and calls
 `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with the id the message was sent
-with. The backend removes that exchange from the thread and from the model's memory. The composer
+with. The backend removes that exchange from the thread and from the model's memory, older copies
+included (see [Take back a turn](#take-back-a-turn)). The composer
 receives the message back, followed by the queued ones, in order: the texts joined by a blank line,
 above anything typed meanwhile, with the images and documents appended. While the request is in
 flight the message stays in the thread, dimmed, and a message sent meanwhile waits for the answer so
@@ -1649,11 +1650,31 @@ Then, by the turn's identity, never by position:
   (`forget_prefix`): the next claim resets it under the generation lock. llama.cpp reuses the
   longest common prefix of its slot by itself and needs nothing.
 
+**The thread's older checkpoints** go once the section is over, when the thread was written (even
+if the table then failed: a new request would find the thread without the question and write
+nothing). The checkpointer keeps a checkpoint per step of every turn, each with the whole message
+history of its time, so the ones before the write still hold the taken-back turn; every checkpoint
+of the thread but the latest is deleted, with the blobs and pending writes the latest does not read
+(`keep_latest_checkpoint` in `backend/src/agents/checkpoint.py`, one transaction scoped by the
+thread id, under the saver's own lock; langgraph's PostgreSQL saver has no prune of its own).
+Nothing reads an older checkpoint, and the latest one — its messages, its summary, its compaction
+pause — is left as it is, so the conversation goes on from there; no other thread is touched. It
+runs after the section, shielded like the writes (`AgentRunner.aforget_older_checkpoints`): the
+work that waited for the section — the message sent again at once — starts meanwhile, which is
+safe since the deletion keeps whatever checkpoint is the latest when it runs. It is bounded at 30 s
+(`HISTORY_PRUNE_TIMEOUT_S`; a thread of 300 turns never compacted, 1,200 checkpoints and 285 MB of
+message lists, takes under a second). A deletion that fails or passes the bound is one `WARNING`
+(`Thread N: deleting the older checkpoints ...`) and the take-back still succeeds; those
+checkpoints then stay until the conversation is deleted or its next take-back or regenerate, which
+deletes every checkpoint but the latest. Nothing is deleted when the thread was not written.
+
 A stopped turn can outlive the section's wait: a model load is not cancellable, so the turn ends
 only once it finishes. Whatever it writes then finds its question gone: its answer row is written
 only while its question row exists, checked in the same transaction under a row lock the take-back
 also takes (`MessageRepository.create_answer`, `get_turn_tail`), and its thread closure has
-nothing to close, since the thread still ends on an answer.
+nothing to close, since the thread still ends on an answer. Such a turn, still writing after the
+section's bounded wait, may also leave a checkpoint later than the deletion that still holds the
+taken-back text; the conversation's next take-back or regenerate, or deleting it, removes it.
 
 The thread is written before the table, and the turn's user row stays locked from the read to
 the table's commit. A failure between the two leaves the turn's rows, and the take-back answers an
@@ -1665,7 +1686,9 @@ with a **new** `client_turn_id`: the old one names the taken-back turn, and a qu
 409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
 interface offers the action only while the turn runs. An ephemeral conversation is taken back the
 same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
-thread_messages_removed=..., title_reset=...` line.
+thread_messages_removed=..., title_reset=...` line, followed, when the thread was written, by
+`Thread N: older checkpoints deleted: checkpoint_blobs=..., checkpoint_writes=...,
+checkpoints=...`.
 
 ### Regenerate the answer
 
@@ -1737,6 +1760,13 @@ The thread is written before the table, and the question's row stays locked from
 table's commit, like a take-back's. A thread write that fails or passes 10 s
 (`RETRACT_WRITE_TIMEOUT_S`) ends the turn red, the table untouched.
 
+Once the section is over, when the thread was written, its older checkpoints, which still hold the
+replaced answer, are deleted as after a [take-back](#take-back-a-turn) (same bound, same `WARNING`,
+never stopping the regenerate), before the question runs again; the work that waited for the
+section is not held back by it. A turn still writing after the section's bounded wait may leave a
+later checkpoint that still holds the replaced answer; the conversation's next take-back or
+regenerate, or deleting it, removes it.
+
 Then the question runs as a fresh send of it would, with the attachments its send carried and
 nothing else (`regenerate.rebuild`). A row written by a query or by the queue settle records what
 its question carried (`messages.attachments`, see [Attached documents](#attached-documents)): its
@@ -1761,7 +1791,8 @@ put back after a restart, whose documents were never read) reads its documents t
 regenerate the client stops behaves as any stopped turn: the question stays with the interrupted
 line, under the new `client_turn_id`, and can be regenerated again. `backend.log` shows
 `Regenerating the last answer of conversation N`, then `Answer to regenerate in conversation N:
-rows_removed=..., thread_messages_removed=...`, or `Regenerate refused in conversation N:
+rows_removed=..., thread_messages_removed=...` (followed, when the thread was written, by `Thread
+N: older checkpoints deleted: ...`), or `Regenerate refused in conversation N:
 <reason>`.
 
 ### Delete
@@ -1797,7 +1828,15 @@ There is **no multi-tier memory**. Two mechanisms, and only two:
    persists the agent's message history in the same embedded PostgreSQL database as the business
    tables. It is opened once for the whole application lifetime by the FastAPI lifespan and reached
    by endpoints through the `get_checkpointer` dependency. The conversation id is the thread id, so a
-   turn restores its own prior history without the caller replaying anything.
+   turn restores its own prior history without the caller replaying anything. The saver keeps a
+   checkpoint per step, each with the whole message history of its time (`checkpoints`,
+   `checkpoint_blobs`, `checkpoint_writes`); only the latest is ever read. A
+   [take-back](#take-back-a-turn) or a [regenerate](#regenerate-the-answer) deletes the older ones
+   once its section is over, since they still hold the text it removed (a turn still writing after
+   the section's bounded wait may leave a later one, which the next take-back, regenerate or the
+   conversation's deletion removes); deleting the conversation deletes the whole thread. A compaction deletes nothing: the summarized messages stay in the
+   `messages` table, which the conversation still shows, and in the older checkpoints (see
+   [What a conversation keeps](../privacy.md#what-a-conversation-keeps-and-when-it-goes)).
 
 2. **Summarization middleware (compaction).** `SummarizationMiddleware`
    (`backend/src/agents/runner.py`, `_build_middleware`) runs on the **same local model**. It fires

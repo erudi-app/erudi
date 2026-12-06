@@ -297,7 +297,7 @@ Other modules in the layer:
 
 | Module | Role |
 |---|---|
-| `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer` |
+| `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer`; `keep_latest_checkpoint` deletes a thread's older checkpoints after a take-back or a regenerate |
 | `kb_mode.py` | Chooses agentic (tool-driven) vs systematic KB retrieval; `ERUDI_KB_AGENTIC` overrides |
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |

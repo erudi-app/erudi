@@ -529,6 +529,81 @@ class TestRegenerate:
         assert thread[2].id == TURN_3
         assert _rows(service, conversation.id)[2:] == [("user", "q2"), ("llm", "A2 again")]
 
+    @pytest.mark.usefixtures("checkpointer_tables")
+    async def test_no_row_of_the_thread_holds_the_replaced_answer(
+        self, pg_test_cluster, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The checkpointer keeps every checkpoint of a thread; the rewrite
+        deletes the ones older than its own write, so the replaced answer is
+        in no row of the thread (``keep_latest_checkpoint``), and the
+        conversation goes on."""
+        from src.agents.checkpoint import open_checkpointer
+        from tests.test_checkpoint_history import SECRET, TABLES, rows_holding
+
+        url = pg_test_cluster.psycopg_url
+        _recording(monkeypatch, "A1", f"A2 {SECRET}", "A2 again", "A3")
+        async with open_checkpointer(url) as saver:
+            service = ConversationService(test_db_session, saver)
+            conversation = service.create_conversation(llm_id=mock_llm.id)
+            thread_id = str(conversation.id)
+            try:
+                await _send(service, conversation.id, "q1", TURN_1)
+                await _send(service, conversation.id, "q2", TURN_2)
+                assert sum((await rows_holding(url, thread_id, SECRET)).values()) > 0
+
+                await _regenerate(service, conversation.id, TURN_3)
+
+                assert await rows_holding(url, thread_id, SECRET) == dict.fromkeys(TABLES, 0)
+                await _send(service, conversation.id, "q3", TURN_4)
+                thread = await _thread(saver, conversation.id)
+            finally:
+                await saver.adelete_thread(thread_id)
+
+        assert _shape(thread) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+            ("human", "q2"),
+            ("ai", "A2 again"),
+            ("human", "q3"),
+            ("ai", "A3"),
+        ]
+        assert _rows(service, conversation.id)[2:] == [
+            ("user", "q2"),
+            ("llm", "A2 again"),
+            ("user", "q3"),
+            ("llm", "A3"),
+        ]
+
+    async def test_the_older_checkpoints_go_once_the_section_is_over(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The deletion runs after the section: work registered after the
+        regenerate no longer waits for it, only the regenerate's own turn is
+        still open."""
+        import src.agents.runner as agent_runner
+
+        seen: list = []
+
+        async def spy(checkpointer, thread_id):
+            probe = conversation_turns.begin(int(thread_id), kind="title")
+            try:
+                seen.append(conversation_turns.open_before(int(thread_id), probe))
+            finally:
+                conversation_turns.end(int(thread_id), probe)
+            return {}
+
+        monkeypatch.setattr(agent_runner, "keep_latest_checkpoint", spy)
+        _recording(monkeypatch, "A1", "A1 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+
+        await _regenerate(service, conversation.id, TURN_2)
+
+        assert seen == [["turn"]]
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1 again")]
+
 
 # =====================================================================
 # Rows written before turn ids existed
@@ -1454,7 +1529,8 @@ def test_a_regenerate_section_ends_before_the_work_after_it_stops_waiting():
     regenerate's section waits for the earlier work at most
     ``OPEN_WORK_WAIT_S``, then writes the thread within
     ``RETRACT_WRITE_TIMEOUT_S``; together they stay under ``SECTION_WAIT_S``,
-    what the work after it waits for the section before going on."""
+    what the work after it waits for the section before going on. The
+    deletion of the older checkpoints runs after the section, outside it."""
     from src.agents.runner import RETRACT_WRITE_TIMEOUT_S
 
     assert turns_module.OPEN_WORK_WAIT_S + RETRACT_WRITE_TIMEOUT_S < turns_module.SECTION_WAIT_S
