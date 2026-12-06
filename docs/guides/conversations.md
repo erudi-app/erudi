@@ -634,21 +634,25 @@ a system notification, unless the **System notifications** switch of the Setting
 - **The system notification.** It shows when an answer ends while the window is in the background,
   minimized or hidden, or while another conversation or another page of the app is shown; never
   for the conversation displayed in the focused window, and never for an answer the user stopped.
-  Its title is the conversation's title; its body the beginning of the answer, as plain text cut
-  at about 100 characters with an ellipsis (`frontend/src/utils/answerExcerpt.js`), or "The answer
-  failed" for a failure, without the error. A conversation with queued messages gets one
-  notification, when its queue has drained. Each conversation has one notification at a time (a
-  newer one replaces it), and when three or more answers end within ten seconds a single "N
-  answers are ready" replaces them. Clicking a notification brings the window to the front
-  (restored if minimized) on that conversation; opening the conversation by any other route
-  withdraws its notification.
+  Its title is the conversation's title, as the history list last held it (read from memory,
+  `frontend/src/shared/conversationTitles.js`, else the title being written, else "New
+  Conversation"); its body the beginning of the answer, as plain text cut at about 100 characters
+  with an ellipsis (`frontend/src/utils/answerExcerpt.js`), or "The answer failed" for a failure,
+  without the error. A conversation with queued messages gets one notification, when its queue
+  has drained. Each conversation has one notification at a time (a newer one replaces it). When
+  three or more answers end within ten seconds, one summary replaces them, "N answers are ready";
+  it counts every answer it announced that is not seen yet, so an answer that ends while it is on
+  screen joins it, and an answer opened meanwhile leaves it. A summary that holds a failure never
+  calls it ready: it reads "N answers have ended" and says how many failed. Clicking a
+  notification brings the window to the front (restored if minimized) on that conversation, also
+  when the click lands while the window still shows its loading screen; opening the conversation
+  by any other route withdraws its notification.
 
 The renderer decides what ended and what is displayed (`frontend/src/shared/attention/`, mounted
 once by `AttentionBridge` inside the router); the Electron main process applies the quiet rule
 again against the real window state and owns the notifications and the badge
 (`frontend/src/utils/attentionNotifier.js`, wired in `main.js`). The two talk over
 `window.attentionAPI` ([Architecture](../architecture.md#the-app-window-electron-main-process)).
-The Arena reports through the same bridge as one more source of answers.
 
 What shows depends on the operating system as well: macOS asks for permission at the first
 notification (refused, neither the banners nor the Dock count show; the sidebar dots do), Focus or

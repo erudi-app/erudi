@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // The conversations as a source of answers for the system notifications and
 // the OS badges: the turn store says what ended and what waits to be seen,
-// this source adds the conversation's title and the beginning of the answer.
+// this source adds the conversation's title (from the names the sidebar
+// listed, never a request) and the beginning of the answer.
 
 const store = vi.hoisted(() => ({
   statuses: new Map(),
@@ -22,19 +23,24 @@ vi.mock("../turns/turnStore", () => ({
   },
 }));
 
-const { logMock } = vi.hoisted(() => ({
-  logMock: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+const { getMock, tracedFetchMock } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  tracedFetchMock: vi.fn(),
 }));
-vi.mock("../../utils/logger", () => ({ createLogger: () => logMock, log: logMock }));
+vi.mock("../../services/api/client", () => ({
+  default: { get: getMock },
+  apiClient: { get: getMock },
+  tracedFetch: tracedFetchMock,
+}));
 
 import { createConversationAttentionSource } from "./conversationAttentionSource";
+import { rememberConversationTitles, resetConversationTitles } from "../conversationTitles";
 
-function setup(getImpl = async () => ({ name: "Trip to Lyon" })) {
-  const client = { get: vi.fn(getImpl) };
-  const source = createConversationAttentionSource({ client });
+function setup() {
+  const source = createConversationAttentionSource();
   const answers = [];
   const unsubscribe = source.onAnswerEnded((answer) => answers.push(answer));
-  return { client, source, answers, unsubscribe };
+  return { source, answers, unsubscribe };
 }
 
 const ended = (extra = {}) => ({
@@ -47,6 +53,8 @@ const ended = (extra = {}) => ({
 });
 
 beforeEach(() => {
+  resetConversationTitles();
+  rememberConversationTitles([{ id: 7, name: "Trip to Lyon" }]);
   store.statuses = new Map();
   store.viewing = null;
   store.subscribe = vi.fn(() => () => {});
@@ -75,43 +83,48 @@ describe("the conversations as a source of answers", () => {
     expect(source.pathFor("7")).toBe("/erudi/conversations/7");
   });
 
-  it("announces an answer with the conversation's title and its beginning", async () => {
-    const { answers, client } = setup();
-    await store.endListener(ended());
-    expect(client.get).toHaveBeenCalledWith("/conversations/7", { silentFailure: true });
+  it("announces an answer with the conversation's title and its beginning, with no request", () => {
+    const { answers } = setup();
+    store.endListener(ended());
     expect(answers).toEqual([
       { key: "7", title: "Trip to Lyon", excerpt: "Plan Take the train.", outcome: "answered" },
     ]);
+    expect(getMock).not.toHaveBeenCalled();
+    expect(tracedFetchMock).not.toHaveBeenCalled();
   });
 
-  it("quotes nothing of a failed answer", async () => {
+  it("quotes nothing of a failed answer", () => {
     const { answers } = setup();
-    await store.endListener(ended({ outcome: "failed", content: "[ERROR_MESSAGE_SYSTEM] boom" }));
+    store.endListener(ended({ outcome: "failed", content: "[ERROR_MESSAGE_SYSTEM] boom" }));
     expect(answers[0]).toMatchObject({ outcome: "failed", excerpt: null });
   });
 
-  it("waits for a conversation's queue to drain: one notification for its answers", async () => {
-    const { answers, client } = setup();
-    await store.endListener(ended({ queued: 2 }));
+  it("waits for a conversation's queue to drain: one notification for its answers", () => {
+    const { answers } = setup();
+    store.endListener(ended({ queued: 2 }));
     expect(answers).toEqual([]);
-    expect(client.get).not.toHaveBeenCalled();
   });
 
-  it("titles an untitled conversation with the title being written, else 'New Conversation'", async () => {
-    const { answers } = setup(async () => ({ name: "New Conversation" }));
-    await store.endListener(ended({ titleDraft: "Lyon by train" }));
-    await store.endListener(ended());
+  it("titles an untitled conversation with the title being written, else 'New Conversation'", () => {
+    rememberConversationTitles([{ id: 7, name: "New Conversation" }]);
+    const { answers } = setup();
+    store.endListener(ended({ titleDraft: "Lyon by train" }));
+    store.endListener(ended());
     expect(answers.map((answer) => answer.title)).toEqual(["Lyon by train", "New Conversation"]);
   });
 
-  it("falls back on the title being written when the conversation cannot be read", async () => {
-    const { answers } = setup(async () => {
-      throw new Error("offline");
-    });
-    await store.endListener(ended({ titleDraft: "Lyon by train" }));
+  it("takes a renamed conversation's new name over the title written earlier", () => {
+    rememberConversationTitles([{ id: 7, name: "Lyon, final plan" }]);
+    const { answers } = setup();
+    store.endListener(ended({ titleDraft: "Lyon by train" }));
+    expect(answers[0].title).toBe("Lyon, final plan");
+  });
+
+  it("uses the title being written for a conversation no list carried yet", () => {
+    resetConversationTitles();
+    const { answers } = setup();
+    store.endListener(ended({ titleDraft: "Lyon by train" }));
     expect(answers[0].title).toBe("Lyon by train");
-    expect(logMock.warn).toHaveBeenCalledTimes(1);
-    expect(logMock.error).not.toHaveBeenCalled();
   });
 
   it("stops announcing once unsubscribed", () => {

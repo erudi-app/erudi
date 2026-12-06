@@ -12,18 +12,28 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
+// Main's side of a click: it keeps the target and says "open"; the page takes it.
 function fakeApi({ pending = null } = {}) {
+  let pendingTarget = pending;
   const api = {
-    open: null,
+    listener: null,
     answerEnded: vi.fn(),
     setUnseen: vi.fn(),
-    takePendingOpen: vi.fn(async () => pending),
+    takePendingOpen: vi.fn(async () => {
+      const target = pendingTarget;
+      pendingTarget = null;
+      return target;
+    }),
     onOpen: vi.fn((listener) => {
-      api.open = listener;
+      api.listener = listener;
       return () => {
-        api.open = null;
+        api.listener = null;
       };
     }),
+    click: (target) => {
+      pendingTarget = target;
+      api.listener?.();
+    },
   };
   return api;
 }
@@ -59,23 +69,26 @@ describe("AttentionBridge", () => {
     expect(api.setUnseen).toHaveBeenCalledWith([{ source: "conversation", key: "3" }]);
   });
 
-  it("opens the conversation a notification click names", () => {
+  const location = () => screen.getByTestId("location").textContent;
+
+  it("opens the conversation a notification click names", async () => {
     const api = fakeApi();
     renderBridge(api);
-    act(() => api.open({ source: "conversation", key: "7" }));
-    expect(screen.getByTestId("location").textContent).toBe("/erudi/conversations/7");
+    await act(async () => api.click({ source: "conversation", key: "7" }));
+    await waitFor(() => expect(location()).toBe("/erudi/conversations/7"));
   });
 
-  it("keeps one connection across navigations", () => {
+  it("keeps one connection across navigations", async () => {
     const api = fakeApi();
     renderBridge(api);
-    act(() => api.open({ source: "conversation", key: "7" }));
-    act(() => api.open({ source: "conversation", key: "8" }));
-    expect(screen.getByTestId("location").textContent).toBe("/erudi/conversations/8");
+    await act(async () => api.click({ source: "conversation", key: "7" }));
+    await waitFor(() => expect(location()).toBe("/erudi/conversations/7"));
+    await act(async () => api.click({ source: "conversation", key: "8" }));
+    await waitFor(() => expect(location()).toBe("/erudi/conversations/8"));
     expect(api.onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the conversation clicked while there was no window", async () => {
+  it("opens the conversation clicked while it was not mounted (the loading screen)", async () => {
     renderBridge(fakeApi({ pending: { source: "conversation", key: "5" } }));
     await waitFor(() =>
       expect(screen.getByTestId("location").textContent).toBe("/erudi/conversations/5")
@@ -86,6 +99,6 @@ describe("AttentionBridge", () => {
     const api = fakeApi();
     const { unmount } = renderBridge(api);
     unmount();
-    expect(api.open).toBe(null);
+    expect(api.listener).toBe(null);
   });
 });

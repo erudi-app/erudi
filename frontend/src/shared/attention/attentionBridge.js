@@ -75,21 +75,23 @@ export function connectAttention({
       });
     }),
   ]);
-  unsubscribers.push(api.onOpen(open));
+  // Main keeps the target of a clicked notification until a page takes it:
+  // at once when it says so, and at connect for a click made while no bridge
+  // listened (the loading screen, a window opened by the click).
+  const takePending = () =>
+    Promise.resolve(api.takePendingOpen())
+      .then((target) => {
+        if (connected && target) {
+          open(target);
+        }
+      })
+      .catch((error) => {
+        // The click is lost; the answer is still marked in the sidebar.
+        log.warn("Could not read the answer a notification click asked for", error);
+      });
+  unsubscribers.push(api.onOpen(takePending));
   pushUnseen();
-
-  // A notification clicked while there was no window (macOS keeps the app in
-  // the Dock): main opened this one and kept the target for it.
-  Promise.resolve(api.takePendingOpen?.())
-    .then((target) => {
-      if (connected && target) {
-        open(target);
-      }
-    })
-    .catch((error) => {
-      // The click is lost; the answer is still marked in the sidebar.
-      log.warn("Could not read the answer a notification click asked for", error);
-    });
+  takePending();
 
   return () => {
     connected = false;

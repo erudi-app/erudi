@@ -284,10 +284,68 @@ describe("one notification per answer, one summary for a burst", () => {
     const { notifier, live, win } = setup();
     ["1", "2", "3"].forEach((key) => notifier.answerEnded(ended(key)));
     live()[0].emit("click");
-    expect(win.webContents.send).toHaveBeenCalledWith("attention-event", {
-      event: "open",
-      target: conversation("3"),
+    expect(win.webContents.send).toHaveBeenCalledWith("attention-event", { event: "open" });
+    expect(notifier.takePendingOpen()).toEqual(conversation("3"));
+  });
+
+  // The A, B, C, D example: the summary counts every answer it announced that
+  // is still waiting, not only the last ten seconds of them.
+  it("keeps counting the answers of the summary it replaces (A, B, C, then D)", () => {
+    const { notifier, live } = setup();
+    notifier.setUnseen(["A", "B", "C"].map(conversation));
+    notifier.answerEnded(ended("A"));
+    clock += 4_000;
+    notifier.answerEnded(ended("B"));
+    clock += 4_000;
+    expect(notifier.answerEnded(ended("C"))).toBe("summarized");
+    clock += 5_000; // A ended 13 s ago, outside the window, and is still unseen.
+    notifier.setUnseen(["A", "B", "C", "D"].map(conversation));
+    expect(notifier.answerEnded(ended("D"))).toBe("summarized");
+    expect(live()).toHaveLength(1);
+    expect(live()[0].options.title).toBe("4 answers are ready");
+  });
+
+  it("drops from the count an answer seen in the meantime", () => {
+    const { notifier, live } = setup();
+    notifier.setUnseen(["A", "B", "C"].map(conversation));
+    ["A", "B", "C"].forEach((key) => notifier.answerEnded(ended(key)));
+    clock += 5_000;
+    notifier.setUnseen(["B", "C", "D"].map(conversation)); // A was opened.
+    expect(notifier.answerEnded(ended("D"))).toBe("summarized");
+    expect(live()[0].options.title).toBe("3 answers are ready");
+  });
+
+  it("does not count an answer already seen when the burst starts", () => {
+    const { notifier, live } = setup();
+    notifier.setUnseen(["A"].map(conversation));
+    notifier.answerEnded(ended("A"));
+    notifier.setUnseen([]); // A was opened: its notification is withdrawn.
+    notifier.setUnseen(["B", "C"].map(conversation));
+    notifier.answerEnded(ended("B"));
+    expect(notifier.answerEnded(ended("C"))).toBe("shown");
+    expect(live()).toHaveLength(2);
+  });
+
+  it("never calls a failure ready: a burst with failures says how many failed", () => {
+    const { notifier, live } = setup();
+    notifier.answerEnded(ended("A"));
+    notifier.answerEnded(ended("B", { outcome: "failed" }));
+    notifier.answerEnded(ended("C"));
+    expect(live()[0].options).toMatchObject({
+      title: "3 answers have ended",
+      body: "Failed: 1. Click to open the most recent one.",
     });
+  });
+
+  it("starts afresh once the summary's answers were seen", () => {
+    const { notifier, live } = setup();
+    notifier.setUnseen(["A", "B", "C"].map(conversation));
+    ["A", "B", "C"].forEach((key) => notifier.answerEnded(ended(key)));
+    notifier.setUnseen([]);
+    clock += 2_000;
+    notifier.setUnseen(["D"].map(conversation));
+    expect(notifier.answerEnded(ended("D"))).toBe("shown");
+    expect(live().map((n) => n.options.title)).toEqual(["Conversation D"]);
   });
 
   it("keeps every shown notification referenced until it is closed", () => {
@@ -309,10 +367,21 @@ describe("a click on a notification", () => {
     expect(win.show).toHaveBeenCalled();
     expect(win.focus).toHaveBeenCalled();
     expect(app.focus).toHaveBeenCalledWith({ steal: true });
-    expect(win.webContents.send).toHaveBeenCalledWith("attention-event", {
-      event: "open",
-      target: conversation("7"),
-    });
+    // The target waits in main: the page takes it when told, or when its
+    // bridge mounts (a click during the loading screen is not lost).
+    expect(win.webContents.send).toHaveBeenCalledWith("attention-event", { event: "open" });
+    expect(notifier.takePendingOpen()).toEqual(conversation("7"));
+    expect(notifier.takePendingOpen()).toBe(null);
+  });
+
+  it("keeps the target of a click for a page that is not listening yet", () => {
+    const { notifier, instances } = setup();
+    notifier.answerEnded(ended("7"));
+    notifier.answerEnded(ended("8"));
+    instances[0].emit("click");
+    instances[1].emit("click");
+    // The latest click wins.
+    expect(notifier.takePendingOpen()).toEqual(conversation("8"));
   });
 
   it("does not restore a window that is not minimized, nor steal focus off macOS", () => {

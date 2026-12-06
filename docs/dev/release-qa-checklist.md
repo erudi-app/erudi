@@ -67,7 +67,8 @@ Run on the downloaded draft, **not** a local build:
 A run from source is not representative: macOS shows notifications only for
 the signed app (from source they show as "Electron", or fail), and Windows
 shows toasts only for an app whose Start menu shortcut carries its identifier
-(`com.erudi.app`, written by the installer). Each line of `QA-SCENARIOS.md`,
+(`com.erudi.app`, written by the installer), so a run from source on Windows
+shows no toast at all. Each line of `QA-SCENARIOS.md`,
 "Signals when an answer ends elsewhere", is checked on each OS; the steps below
 are what each OS adds.
 
@@ -103,6 +104,10 @@ are what each OS adds.
 - [ ] Interface language fr/es/zh → the failure text, the summary and the
       generic text are in that language.
 - [ ] The notification center names Erudi, with Erudi's icon.
+- [ ] Lock the screen while the window is focused on conversation A and an
+      answer of A runs → record whether a notification shows when it ends.
+      macOS may go on reporting the window as focused while the screen is
+      locked; the quiet rule then treats A as seen and shows none.
 
 **Windows 10 and 11 (NSIS installer, CPU and CUDA)**
 
@@ -116,7 +121,10 @@ are what each OS adds.
       window groups under the pin (no second taskbar button).
 - [ ] **Update over the previous release** (installed and pinned from its
       running window) → after the update, record whether the pin still groups
-      with the window, and that toasts show.
+      with the window, and that toasts show. A pin made from the running
+      window of an earlier version carries Electron's default identifier, not
+      `com.erudi.app`: the window may show as a second taskbar button beside
+      it. Unpinning and pinning again from the Start menu fixes it.
 - [ ] Focus assist / Do not disturb → the toast goes to the notification
       center without a banner; clicking it there opens its conversation.
 - [ ] Click a toast in the notification center a few minutes after it showed →
@@ -133,7 +141,9 @@ are what each OS adds.
 - [ ] The AppImage integrated into the desktop (AppImageLauncher, or a
       `.desktop` entry named `erudi.desktop`) on Ubuntu Dock or the KDE task
       manager → record whether the launcher shows the unseen count and clears
-      it.
+      it. An AppImage run as downloaded installs no `.desktop` entry, so no
+      launcher can show the count: only an integrated one can (the sidebar
+      dots show either way).
 - [ ] Window minimized on Wayland, click the notification → record whether
       the window is raised or GNOME says "Erudi is ready".
 - [ ] A minimal notification daemon (dunst) → the notification shows; a click

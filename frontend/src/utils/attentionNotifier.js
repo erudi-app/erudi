@@ -89,12 +89,18 @@ export function createAttentionNotifier(deps) {
   // notification stays referenced here until it is replaced, withdrawn or
   // clicked: one held by nothing can be collected, and its click is lost.
   const shown = new Map();
+  // The summary on screen: { notification, updatedAt, answers }, `answers` a
+  // Map of target id -> { outcome, withdrawOnFocus } holding the answers it
+  // announced that are not seen yet.
   let summary = null;
-  // The answers announced recently (the summary window): { id, at }.
+  // The answers announced in the last COALESCE_WINDOW_MS and not seen since:
+  // { id, at, outcome, withdrawOnFocus }.
   let recent = [];
   let lastBadgeCount = null;
   let failureLogged = false;
-  // A click arrived while there was no window: the new one asks for it.
+  // The target of the last click, until the page takes it: at once when its
+  // attention bridge listens, or when the bridge mounts (a click during the
+  // loading screen, or one that opened a new window).
   let pendingOpen = null;
 
   const liveWindow = () => {
@@ -137,14 +143,48 @@ export function createAttentionNotifier(deps) {
     }
   }
 
-  function maybeWithdrawSummary() {
-    if (!summary || !isAttended(liveWindow())) {
-      return;
-    }
-    if ([...summary.ids].every((id) => !unseen.has(id))) {
+  // The answer of `targetId` was seen: its notification goes, it leaves the
+  // summary window and the summary, and a summary with nothing left goes.
+  function seen(targetId) {
+    withdrawTarget(targetId);
+    recent = recent.filter((entry) => entry.id !== targetId);
+    if (summary && summary.answers.delete(targetId) && summary.answers.size === 0) {
       withdraw(summary.notification, SUMMARY_NOTIFICATION_ID);
       summary = null;
     }
+  }
+
+  // One notification for a burst. It counts every answer it announces that
+  // is not seen yet: the previous summary's and the window's. A failure is
+  // never called ready: a burst with failures says how many failed.
+  function showSummary(at, target) {
+    const answers = new Map(summary ? summary.answers : []);
+    recent.forEach(({ id, outcome, withdrawOnFocus }) => {
+      withdrawTarget(id);
+      answers.set(id, { outcome, withdrawOnFocus });
+    });
+    const count = answers.size;
+    const failed = [...answers.values()].filter((answer) => answer.outcome === "failed").length;
+    // Same identifier: the new summary replaces the old one in place.
+    summary?.notification.close();
+    summary = {
+      answers,
+      updatedAt: at,
+      notification: show(
+        {
+          id: SUMMARY_NOTIFICATION_ID,
+          title:
+            failed === 0
+              ? t("attention.summaryTitle", { count })
+              : t("attention.summaryTitleWithFailures", { count }),
+          body:
+            failed === 0
+              ? t("attention.summaryBody")
+              : t("attention.summaryBodyWithFailures", { failed }),
+        },
+        target
+      ),
+    };
   }
 
   function open(target, notification) {
@@ -157,9 +197,9 @@ export function createAttentionNotifier(deps) {
     if (summary?.notification === notification) {
       summary = null;
     }
+    pendingOpen = target;
     const win = liveWindow();
     if (!win) {
-      pendingOpen = target;
       deps.openWindow();
       return;
     }
@@ -172,7 +212,9 @@ export function createAttentionNotifier(deps) {
       // Bring the app in front of the one the user is in.
       app.focus({ steal: true });
     }
-    win.webContents.send("attention-event", { event: "open", target });
+    // The page takes the target (takePendingOpen): a page whose bridge is not
+    // mounted yet takes it when it mounts.
+    win.webContents.send("attention-event", { event: "open" });
   }
 
   function updateBadge(count) {
@@ -225,24 +267,17 @@ export function createAttentionNotifier(deps) {
 
       const id = targetIdOf(target);
       const at = now();
+      // Ended on the page shown in an unfocused window: never unseen, so
+      // seen the moment the window comes back.
+      const withdrawOnFocus = !unseen.has(id);
       recent = recent.filter((entry) => at - entry.at < COALESCE_WINDOW_MS && entry.id !== id);
-      recent.push({ id, at });
+      recent.push({ id, at, outcome: payload.outcome, withdrawOnFocus });
 
-      if (recent.length >= SUMMARY_MIN_ANSWERS) {
-        recent.forEach((entry) => withdrawTarget(entry.id));
-        // Same identifier: the new summary replaces the old one in place.
-        summary?.notification.close();
-        summary = {
-          ids: new Set(recent.map((entry) => entry.id)),
-          notification: show(
-            {
-              id: SUMMARY_NOTIFICATION_ID,
-              title: t("attention.summaryTitle", { count: recent.length }),
-              body: t("attention.summaryBody"),
-            },
-            target
-          ),
-        };
+      // A burst, or an answer that follows a summary still on screen within
+      // the window: the summary takes it.
+      const summaryGoesOn = summary !== null && at - summary.updatedAt < COALESCE_WINDOW_MS;
+      if (recent.length >= SUMMARY_MIN_ANSWERS || summaryGoesOn) {
+        showSummary(at, target);
         return "summarized";
       }
 
@@ -254,9 +289,7 @@ export function createAttentionNotifier(deps) {
       shown.get(id)?.notification.close();
       shown.set(id, {
         target,
-        // Ended on the page shown in an unfocused window: never unseen, so
-        // seen the moment the window comes back.
-        withdrawOnFocus: !unseen.has(id),
+        withdrawOnFocus,
         notification: show(
           {
             id: notificationIdFor(id),
@@ -278,13 +311,9 @@ export function createAttentionNotifier(deps) {
       const next = new Set(
         targets.slice(0, MAX_UNSEEN).map(parseTarget).filter(Boolean).map(targetIdOf)
       );
-      for (const id of unseen) {
-        if (!next.has(id)) {
-          withdrawTarget(id);
-        }
-      }
+      const left = [...unseen].filter((id) => !next.has(id));
       unseen = next;
-      maybeWithdrawSummary();
+      left.forEach(seen);
       updateBadge(unseen.size);
     },
 
@@ -297,12 +326,15 @@ export function createAttentionNotifier(deps) {
 
     /** The window came back: what its page shows is seen now. */
     windowFocused() {
+      const shownOnPage = new Set();
       for (const [id, entry] of shown) {
-        if (entry.withdrawOnFocus) {
-          withdrawTarget(id);
-        }
+        if (entry.withdrawOnFocus) shownOnPage.add(id);
       }
-      maybeWithdrawSummary();
+      for (const [id, answer] of summary ? summary.answers : []) {
+        if (answer.withdrawOnFocus) shownOnPage.add(id);
+      }
+      recent.forEach((entry) => entry.withdrawOnFocus && shownOnPage.add(entry.id));
+      shownOnPage.forEach(seen);
     },
 
     /**
@@ -319,7 +351,7 @@ export function createAttentionNotifier(deps) {
       }
     },
 
-    /** The target a click asked for while there was no window, once. */
+    /** The target of the last click, once: the page opens it. */
     takePendingOpen() {
       const target = pendingOpen;
       pendingOpen = null;

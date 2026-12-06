@@ -78,6 +78,9 @@
     "answerFailed": "The answer failed",
     "summaryTitle": "{{count}} answers are ready",
     "summaryBody": "Click to open the most recent one.",
-    "overlayDescription": "Unseen answers: {{count}}"
+    "summaryTitleWithFailures": "{{count}} answers have ended",
+    "summaryBodyWithFailures": "Failed: {{failed}}. Click to open the most recent one.",
+    "overlayDescription": "Unseen answers: {{count}}",
+    "arenaTitle": "Arena"
   }
 }

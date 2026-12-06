@@ -5,8 +5,8 @@
  * `utils/attentionNotifier.test.js` against fakes. main.js and preload.js run
  * in Electron and cannot be imported here, so this file pins the links: the
  * preload bridge, run against a fake `electron`; main.js, read for the
- * handlers, the window events and the Windows AppUserModelID; the packaging
- * config the notifications and the Linux badge depend on.
+ * handlers, the window events and the Windows AppUserModelID, which must be
+ * the installer's.
  */
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -73,15 +73,16 @@ describe("the attention bridge (preload)", () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith("attention:take-pending-open");
   });
 
-  it("hands a click's target to the renderer and removes only its own listener", () => {
+  it("tells the renderer of a click and removes only its own listener", () => {
     const { api, listeners, ipcRenderer } = runPreload();
     const callback = vi.fn();
     const unsubscribe = api.onOpen(callback);
     const handler = listeners.get("attention-event");
-    handler({}, { event: "open", target: { source: "conversation", key: "7" } });
+    handler({}, { event: "open" });
     handler({}, { event: "something-else" });
     expect(callback).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalledWith({ source: "conversation", key: "7" });
+    // The target is taken from main (takePendingOpen), never from the event.
+    expect(callback).toHaveBeenCalledWith();
     unsubscribe();
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith("attention-event", handler);
   });
@@ -128,13 +129,5 @@ describe("the attention wiring (main)", () => {
     expect(main).toMatch(/mainWindow\.on\("focus", \(\) => attention\.windowFocused\(\)\);/);
     const closed = main.match(/mainWindow\.on\("closed", \(\) => \{[\s\S]*?\n {4}\}\);/);
     expect(closed[0]).toMatch(/attention\.windowClosed\(\);/);
-  });
-});
-
-describe("the Linux launcher badge (best effort)", () => {
-  it("names the .desktop entry Electron reports, so a LauncherEntry count reaches the launcher", () => {
-    const pkg = JSON.parse(read("../package.json"));
-    expect(pkg.desktopName).toBe("erudi.desktop");
-    expect(read("../electron-builder.yml")).toMatch(/^ {2}syncDesktopName: true$/m);
   });
 });

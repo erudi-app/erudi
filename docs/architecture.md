@@ -144,10 +144,12 @@ notifications and the OS badge of answers that end out of sight:
 `answerEnded({target, title, excerpt, outcome, displayed})`,
 `setUnseen(targets)` and `setNotificationsEnabled(enabled)` go to main
 (`attention:*` channels, accepted from the app window's main frame only);
-`onOpen(callback)` receives the target of a clicked notification
-(`attention-event`), and `takePendingOpen()` the one clicked while no window
-was open. A target is `{source, key}` (`{source: "conversation", key: "7"}`);
-main never reads anything else from it. Main applies the quiet rule against
+main keeps the target of a clicked notification and says so
+(`attention-event`, heard through `onOpen(callback)`); the renderer takes it
+with `takePendingOpen()`, then and whenever its bridge mounts, so a click that
+lands on the loading screen, or that opened a new window, is not lost. A target
+is `{source, key}` (`{source: "conversation", key: "7"}`); main never reads
+anything else from it. Main applies the quiet rule against
 the window (displayed, visible, not minimized, focused), keeps every
 notification it shows referenced until it is replaced, withdrawn or clicked,
 and sets the badge (`frontend/src/utils/attentionNotifier.js`). On Windows the

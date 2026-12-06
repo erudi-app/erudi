@@ -35,19 +35,28 @@ function fakeSource(name, { displayed = () => false } = {}) {
   };
 }
 
+// Main's side of a click: it keeps the target and says "open"; the page takes it.
 function fakeApi({ pending = null } = {}) {
   let openListener = null;
+  let pendingTarget = pending;
   return {
     answerEnded: vi.fn(),
     setUnseen: vi.fn(),
-    takePendingOpen: vi.fn(async () => pending),
+    takePendingOpen: vi.fn(async () => {
+      const target = pendingTarget;
+      pendingTarget = null;
+      return target;
+    }),
     onOpen: vi.fn((listener) => {
       openListener = listener;
       return () => {
         openListener = null;
       };
     }),
-    click: (target) => openListener?.(target),
+    click: (target) => {
+      pendingTarget = target;
+      openListener?.();
+    },
     hasOpenListener: () => openListener !== null,
   };
 }
@@ -128,23 +137,37 @@ describe("an answer that ended", () => {
 });
 
 describe("a click on a notification", () => {
-  it("opens the answer's page", () => {
+  it("opens the answer's page, taking the target once", async () => {
     const { api, navigate } = connect();
+    await vi.waitFor(() => expect(api.takePendingOpen).toHaveBeenCalledTimes(1));
     api.click({ source: "conversation", key: "7" });
-    expect(navigate).toHaveBeenCalledWith("/conversation/7");
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/conversation/7"));
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
-  it("opens nothing for a source it does not know", () => {
+  it("opens nothing for a source it does not know", async () => {
     const { api, navigate } = connect();
     api.click({ source: "unknown", key: "7" });
     api.click(null);
+    await vi.waitFor(() => expect(api.takePendingOpen).toHaveBeenCalledTimes(3));
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("opens the page a click asked for before this window existed", async () => {
+  it("opens the page a click asked for while no bridge listened (loading screen, new window)", async () => {
     const api = fakeApi({ pending: { source: "conversation", key: "4" } });
     const { navigate } = connect({ api });
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/conversation/4"));
+  });
+
+  it("opens nothing once disconnected", async () => {
+    const api = fakeApi();
+    const { navigate, disconnect } = connect({ api });
+    const listener = api.onOpen.mock.calls[0][0];
+    disconnect();
+    api.click({ source: "conversation", key: "7" });
+    listener();
+    await vi.waitFor(() => expect(api.takePendingOpen).toHaveBeenCalledTimes(2));
+    expect(navigate).not.toHaveBeenCalled();
   });
 });
 
