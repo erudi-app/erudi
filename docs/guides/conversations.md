@@ -696,7 +696,8 @@ while its question row exists, checked in the same transaction).
 
 ## Queued messages
 
-A message sent while an answer is being written waits its turn in a queue the renderer owns. The
+A message sent while an answer is being written waits its turn in a queue the renderer owns (see
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)). The
 renderer mirrors that queue in the `conversation_queue` table, so a reload, a closed window or a
 quit finds the messages again. The table holds one row per queued message: its `queue_id` (a UUID
 the client generates, the same form as `client_turn_id`, kept in lowercase), its conversation, its
