@@ -121,8 +121,8 @@ export async function tracedFetch(url, options = {}) {
     return response;
   } catch (error) {
     if (isNetworkLevelError(error)) reportNetworkFailure();
-    // A caller that aborted its own request (the arena's Stop button) got
-    // what it asked for: that is an INFO, not a failure.
+    // A caller that aborted its own request (the user stopped an answer or
+    // a comparison) got what it asked for: that is an INFO, not a failure.
     const write = error?.name === "AbortError" ? log.info : log.error;
     write("api.failure", {
       rid,

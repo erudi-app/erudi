@@ -47,14 +47,22 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 
 - **Responsibility**: chat sessions, streaming generation, message persistence
 - **Endpoints**: `POST /erudi/conversations/`, `GET /erudi/conversations/`,
-  `POST /erudi/conversations/{id}/query`, `PATCH /erudi/conversations/{id}`,
+  `POST /erudi/conversations/{id}/query` (`regenerate: true` answers the named last question
+  again, rebuilt from its stored row), `PATCH /erudi/conversations/{id}`,
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,
   `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` (take the last turn back from
   both stores, in an exclusive section of the conversation),
-  `POST /erudi/conversations/star_message` and `/unstar_message`
-- **Entities**: `Conversation`, `Message`
+  `POST /erudi/conversations/star_message` and `/unstar_message`; the queue mirror:
+  `POST` / `GET /erudi/conversations/{id}/queue`, `PATCH` / `DELETE
+  /erudi/conversations/queue/{queue_id}`, `POST /erudi/conversations/queue/settle`
+- **Entities**: `Conversation`, `Message`, `ConversationQueueItem`
+- **Queued messages**: the renderer owns the queue of the messages sent while an answer is
+  being written and mirrors it in `conversation_queue`; a query carrying a `queue_id` deletes its
+  row in the transaction that writes the question, and the settle the renderer asks for at every
+  boot and reload puts the rest back as plain sent messages, running nothing (see
+  [Queued messages](guides/conversations.md#queued-messages))
 - **Conversation state**: held by the LangGraph checkpointer, not rebuilt from the
   message table; older turns are compacted by a summarization middleware when the
   conversation reaches its compaction threshold (a share of the working context
@@ -294,7 +302,7 @@ Other modules in the layer:
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
 | `reasoning_effort.py` | The five reasoning-effort levels and how each is delivered on a given model (`src/engines/reasoning_lever.py` reads that model's lever) |
-| `middleware.py` | Summarization and related agent middleware |
+| `middleware.py` | Summarization and related agent middleware, among them the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, in the request only, for a model whose template requires alternation: `src/engines/alternation_capability.py` probes it) |
 | `model_factory.py` | Builds the chat client pointed at the engine's child server |
 | `chat_model.py` | `Erudi_Chat_OpenAI`: the `ChatOpenAI` subclass carrying the streaming budgets and the servers' dedicated reasoning field |
 | `isolated_stream.py` | Iterates an async stream (the agent's LangGraph stream) from a child task, so a client disconnect reaches it as one cancellation and it is closed before the guard is released |
@@ -359,7 +367,9 @@ cause: the model never started on a prompt this size, or it started and went sil
    (`src/domains/conversations/ephemeral.py:sweep_at_start`) deletes every ephemeral
    conversation a crash or a force-quit left over, and every checkpointer thread whose
    conversation is gone (see [Ephemeral conversations](guides/conversations.md#ephemeral-conversations)).
-   A failed sweep is one `ERROR` and the start goes on.
+   A failed sweep is one `ERROR` and the start goes on. The queued messages are never put
+   back here: the renderer asks for that at its own boot (`POST /conversations/queue/settle`),
+   so a backend restarted under a living window leaves the window's queue alone.
 9. **Idle cleanup task** — `config.LLM_Engine.start_cleanup_task()`; the monitor ticks
    every 30 s and unloads the model once it has been idle longer than
    `_max_idle_time`, the Settings idle delay (5 minutes by default, so about 300-330 s
@@ -603,7 +613,12 @@ One database, three tenants:
 - **Llm** — catalog and local models (name, link, `local`, `quantized`, `param_size`,
   `is_base`, `supports_tools`, KB binding)
 - **Conversation** — chat sessions (llm_id, temperature, top_p, max_tokens, custom_prompt)
-- **Message** — individual messages (conversation_id, sender, content, starred)
+- **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id;
+  `attachments` on a user row: what its question carried — the words as typed, the images' and
+  documents' paths — which a regenerate sends again)
+- **ConversationQueueItem** — the `conversation_queue` table: a message queued behind an answer
+  (`queue_id`, conversation_id, position, question, image and attachment paths), deleted with
+  its conversation
 - **KnowledgeBase** — KB metadata and status
 - **KnowledgeDocument** — one row per ingested file, with its SHA-256 for dedup and a
   status (`active`, `empty`, `pending_vision`, `unreadable`, …)
@@ -762,11 +777,14 @@ is memoized on its text, so only the message being written is parsed again.
 ```text
 POST /erudi/conversations/{id}/query  {"question": "..."}
   ↓
-endpoints.query_and_respond (a reused client_turn_id: 409) → StreamingResponse(application/x-ndjson)
+endpoints.query_and_respond (a reused client_turn_id, a queue_id no longer queued: 409) → StreamingResponse(application/x-ndjson)
   ↓
 ConversationService.query_and_respond_stream
   ↓  waits for the conversation's earlier work (ConversationTurns.wait_for_open, 15 s bound)
-  ↓  user message persisted (client_turn_id kept) → {"t": "turn"}
+  ↓  user message persisted (client_turn_id kept; its queue row deleted in the same commit) → {"t": "turn"}
+  ↓  (regenerate: the named question and what follows leave both stores in an exclusive
+  ↓   section registered with the turn, the question is written again under the new
+  ↓   client_turn_id → {"t": "turn"}, then the attachments its send carried are read again)
 AgentRunner: create_agent(thread_id, checkpointer, summarization)
   ↓  history restored from the checkpointer; KB retrieval agentic or systematic
 engine child server /v1/chat/completions (SSE)

@@ -34,6 +34,7 @@ import {
   setViewing,
   stop,
   subscribe,
+  takeQueued,
   viewedConversation,
 } from "./turnStore";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
@@ -469,6 +470,121 @@ describe("stop", () => {
   });
 });
 
+describe("stop during the title phase", () => {
+  const FIRST = {
+    detail: { id: 7, name: "New Conversation", ephemeral: false, messages: [] },
+    rows: [],
+  };
+
+  it("still posts the message and ends it at the backend's first event, with no title", async () => {
+    const title = controlledStream();
+    const query = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: FIRST },
+      onTitle: (id, options) => {
+        title.bindSignal(options.signal);
+        return title.response;
+      },
+      onQuery: (id, options) => {
+        query.bindSignal(options.signal);
+        return query.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hello" });
+    await vi.waitFor(() =>
+      expect(fetcher.urls().some((u) => u.includes("generate_title"))).toBe(true)
+    );
+    title.push("Half a ti");
+    await vi.waitFor(() => expect(getSnapshot("7").titleDraft).toBe("Half a ti"));
+
+    stop("7");
+
+    // The title is abandoned and never shown; the message goes out anyway.
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/query"))).toBe(true));
+    expect(getSnapshot("7").titleDraft).toBeNull();
+    const queryCall = fetcher.calls.find((c) => c.url.includes("/query"));
+    expect(queryCall.options.signal.aborted).toBe(false);
+    expect(getSnapshot("7").live).not.toBeNull();
+
+    // Once the backend names the turn (the question is persisted), it ends.
+    query.push('{"t":"turn","user_message_id":5}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBeNull());
+    expect(queryCall.options.signal.aborted).toBe(true);
+    expect(getSnapshot("7").settled.userMessageId).toBe(5);
+    expect(getSnapshot("7").status).toBe("idle");
+    expect(getSnapshot("7").endedSeq).toBe(1);
+    expect(logMock.error).not.toHaveBeenCalled();
+    expect(isEngineBusy()).toBe(false);
+  });
+
+  it("stops at once once the backend has answered", async () => {
+    const query = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST },
+      onQuery: (id, options) => {
+        query.bindSignal(options.signal);
+        return query.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "hello" });
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/query"))).toBe(true));
+    query.push('{"t":"turn","user_message_id":5}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(5));
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBeNull());
+  });
+});
+
+describe("takeQueued (Stop with messages waiting)", () => {
+  it("hands the queued messages back in order, posts none, leaves other conversations alone", async () => {
+    const ctrl7 = controlledStream();
+    const ctrl9 = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST, 9: NOT_FIRST },
+      onQuery: (id, options) => {
+        const ctrl = id === "7" ? ctrl7 : ctrl9;
+        ctrl.bindSignal(options.signal);
+        return ctrl.response;
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("7", { question: "one" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    // The backend has named the turn: Stop ends it at once.
+    ctrl7.push('{"t":"turn","user_message_id":1}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(1));
+    send("7", {
+      question: "two",
+      images: ["data:x"],
+      imagePaths: ["/p.png"],
+      attachments: ["/a.pdf"],
+    });
+    send("7", { question: "three" });
+    send("9", { question: "other" });
+    expect(getSnapshot("7").queue).toHaveLength(2);
+
+    const taken = takeQueued("7");
+    expect(taken).toEqual([
+      { question: "two", images: ["data:x"], imagePaths: ["/p.png"], attachments: ["/a.pdf"] },
+      { question: "three", images: [], imagePaths: [], attachments: [] },
+    ]);
+    expect(getSnapshot("7").queue).toHaveLength(0);
+    // Another conversation's queue is untouched.
+    expect(getSnapshot("9").queue).toHaveLength(1);
+
+    stop("7");
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    await vi.waitFor(() => expect(getSnapshot("9").live?.user.content).toBe("other"));
+    const queries = fetcher.urls().filter((u) => u.endsWith("/query"));
+    expect(queries).toHaveLength(2);
+    // Stopping marks nothing unseen and notifies nobody.
+    expect(getSnapshot("7").status).toBe("idle");
+    expect(takeQueued("7")).toEqual([]);
+  });
+});
+
 describe("the memory warning across turn outcomes", () => {
   it("is kept when the backend refuses the turn (non-OK HTTP): only a streamed turn clears it", async () => {
     const ctrl = controlledStream();
@@ -746,10 +862,42 @@ describe("the turn-ended signal (system notifications)", () => {
     onTurnEnded((event) => ends.push(event));
     send("7", { question: "hi" });
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.push('{"t":"turn","user_message_id":41}\n');
     ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} failed"}\n{"t":"done"}\n`);
     ctrl.end();
     await vi.waitFor(() => expect(ends).toHaveLength(1));
     expect(ends[0].outcome).toBe("failed");
+  });
+
+  it("says nothing of a turn refused before it ran, or lost before its question was written", async () => {
+    const ctrl = controlledStream();
+    let queries = 0;
+    configureTurnStore({
+      fetcher: makeFetcher({
+        conversations: { 7: NOT_FIRST },
+        onQuery: (id, options) => {
+          queries += 1;
+          if (queries === 1) {
+            return { ok: false, status: 500 };
+          }
+          ctrl.bindSignal(options.signal);
+          return ctrl.response;
+        },
+      }),
+    });
+    const listener = vi.fn();
+    onTurnEnded(listener);
+    // Refused outright: nothing ran, the message comes back to the composer.
+    send("7", { question: "hi" });
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    // The connection drops before the backend named the question.
+    send("7", { question: "again" });
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.fail(new Error("socket hang up"));
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it("says nothing of an answer the user stopped, or of a conversation dropped", async () => {
@@ -759,8 +907,12 @@ describe("the turn-ended signal (system notifications)", () => {
     onTurnEnded(listener);
     send("7", { question: "hi" });
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    // Stopped once its question is written and the answer has begun.
+    ctrl.push('{"t":"turn","user_message_id":41}\n{"t":"answer","text":"Partial"}\n');
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("streaming"));
     stop("7");
-    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
 
     const ctrl2 = controlledStream();
     configureTurnStore({ fetcher: makeFetcher(streamed(ctrl2)) });

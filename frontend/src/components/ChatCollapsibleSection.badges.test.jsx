@@ -211,6 +211,36 @@ describe("the history rows' answering indicator", () => {
     });
   });
 
+  it("shows a conversation whose message waits behind another as waiting", async () => {
+    const query = controlledStream();
+    configureTurnStore({
+      fetcher: storeRoutes({
+        detail: { id: 7, name: "Named chat" },
+        rows: [{ id: 1, sender: "user", content: "earlier" }],
+        query,
+      }),
+    });
+    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    await act(async () => {
+      send("7", { question: "hi" });
+    });
+    await screen.findByRole("status");
+    await act(async () => {
+      send("9", { question: "me next" });
+    });
+    const label = (name) =>
+      screen
+        .getByText(name)
+        .parentElement.querySelector('[role="status"]')
+        ?.getAttribute("aria-label");
+    // The conversation being answered shows as answering, the other waits.
+    expect(label("Named chat")).toBe("Answering");
+    expect(label("Another chat")).toBe("Waiting");
+    await act(async () => {
+      query.end();
+    });
+  });
+
   it("yields to the row's action icons on hover or focus (CSS classes carry it)", async () => {
     const query = controlledStream();
     configureTurnStore({

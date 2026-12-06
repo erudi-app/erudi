@@ -25,6 +25,7 @@ import {
   dropConversation,
 } from "../shared/turns/turnStore";
 import useTurnStatuses from "../shared/turns/useTurnStatuses";
+import useCloseOnEscape from "./modals/useCloseOnEscape";
 import { dropDraft } from "../shared/composerDrafts";
 import { rememberConversationTitles } from "../shared/conversationTitles";
 const log = createLogger("ChatCollapsibleSection");
@@ -41,9 +42,10 @@ const DEFAULT_CONVERSATION_NAME = "New Conversation";
 // backend (#429).
 export const SEARCH_DEBOUNCE_MS = 300;
 // What a row's indicator says of its conversation's turn: an answer is being
-// prepared or written (a pulsing dot), or one ended out of sight and waits to
-// be seen — ready (a solid emerald dot) or failed (a solid red dot), cleared
-// when the conversation is opened or the window comes back to it.
+// prepared or written (a pulsing dot), a message waits its turn (a hollow
+// dot), or one ended out of sight and waits to be seen — ready (a solid
+// emerald dot) or failed (a solid red dot), cleared when the conversation is
+// opened or the window comes back to it.
 const TURN_INDICATORS = {
   waiting: { labelKey: "chat:history.badge.answering", className: "bg-emerald-400 animate-pulse" },
   "loading-model": {
@@ -54,6 +56,7 @@ const TURN_INDICATORS = {
     labelKey: "chat:history.badge.answering",
     className: "bg-emerald-400 animate-pulse",
   },
+  queued: { labelKey: "chat:history.badge.waiting", className: "border border-emerald-400" },
   "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
   "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
 };
@@ -116,6 +119,7 @@ export default function ChatCollapsibleSection({
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  useCloseOnEscape(showDeleteConfirm, () => setShowDeleteConfirm(false));
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   // The search (#429). `outcome` is what the backend answered for the text it
@@ -307,6 +311,7 @@ export default function ChatCollapsibleSection({
                     e.stopPropagation();
                   }
                   if (e.key === "Escape") {
+                    e.preventDefault();
                     setEditingId(null);
                   }
                 }}
@@ -447,6 +452,7 @@ export default function ChatCollapsibleSection({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
+                  e.preventDefault();
                   setQuery("");
                 }
               }}
@@ -484,9 +490,16 @@ export default function ChatCollapsibleSection({
       </div>
 
       {showDeleteConfirm && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div
+          role="dialog"
+          aria-modal={true}
+          aria-labelledby="delete-conversation-title"
+          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+        >
           <div className="bg-[#272727] text-white rounded-lg p-6 w-full max-w-sm shadow-lg">
-            <h2 className="text-lg font-semibold mb-4">{t("chat:history.deleteConfirmTitle")}</h2>
+            <h2 id="delete-conversation-title" className="text-lg font-semibold mb-4">
+              {t("chat:history.deleteConfirmTitle")}
+            </h2>
             <p className="text-sm mb-6">{t("chat:history.deleteConfirmBody")}</p>
             <div className="flex justify-end gap-3">
               <button

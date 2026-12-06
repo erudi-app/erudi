@@ -2,9 +2,9 @@
 // request at a time (the backend's generation lock is the real serializer);
 // this mutex makes that order visible and honest in the interface. Requests
 // carry a scope naming their holder — "chat" for the conversations' turn
-// store, the only holder today; "arena" is reserved for the Arena's store —
-// and the slot is granted strictly by arrival time across scopes, so the
-// waiting statuses never lie about who answers next.
+// store, "arena" for the Arena's (shared/turns/arenaStore.js) — and the slot
+// is granted strictly by arrival time across scopes, so the waiting statuses
+// never lie about who answers next.
 
 // Requests waiting for the slot, in arrival order: { scope, key, grant }.
 const waiters = [];
@@ -49,6 +49,15 @@ export function requestSlot(scope, key) {
     waiters.push(waiter);
     pump();
   });
+}
+
+/**
+ * Who holds the slot: `{ scope, key }` ("chat" and the conversation id, or
+ * "arena"), or null when it is free. What a message queued behind it is
+ * told it waits for.
+ */
+export function getSlotHolder() {
+  return current === null ? null : { scope: current.scope, key: current.key };
 }
 
 /** Whether any turn holds the slot. */

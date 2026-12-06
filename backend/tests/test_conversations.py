@@ -350,26 +350,6 @@ class TestConversationService:
         with pytest.raises(Exception):
             service.conversation_repo.get_conversation_by_id(conversation.id)
 
-    def test_store_error_message(self, test_db_session, mock_llm):
-        """Test storing error message when generation fails.
-
-        Args:
-            test_db_session: Database session fixture.
-            mock_llm: LLM entity fixture.
-        """
-        service = ConversationService(test_db_session)
-
-        conversation = service.create_conversation(
-            llm_id=mock_llm.id, temperature=0.5, top_p=0.8, max_tokens=512
-        )
-
-        message_id = service.store_error_message(conversation.id)
-
-        assert message_id is not None
-        messages = service.message_repo.get_messages_by_conversation(conversation.id)
-        assert len(messages) == 1
-        assert "[ERROR_MESSAGE_SYSTEM]" in messages[0].content
-
     async def test_generate_title_stream(self, test_db_session, mock_llm, monkeypatch):
         """Title generation streams via a stateless one-shot model."""
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)

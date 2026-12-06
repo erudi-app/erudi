@@ -19,7 +19,8 @@
     "badge": {
       "answering": "Answering",
       "ready": "Answer ready",
-      "failed": "Answer failed"
+      "failed": "Answer failed",
+      "waiting": "Waiting"
     }
   },
   "export": {
@@ -171,6 +172,7 @@
     "empty": "No installed model can be used. Open Models to download one."
   },
   "composer": {
+    "stop": "Stop — keep the answer",
     "placeholder": "Ask a question…",
     "placeholderNew": "Ask me anything...",
     "attachImage": "Attach image",
@@ -212,7 +214,21 @@
     "copy": "Copy message",
     "copyCode": "Copy code",
     "star": "Star message",
-    "interrupted": "Answer interrupted"
+    "interrupted": "Answer interrupted",
+    "takeBack": "Take back my message",
+    "takingBack": "Taking back your message…",
+    "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread.",
+    "regenerate": "Regenerate the answer"
+  },
+  "queue": {
+    "label": "Queued",
+    "pullBackHint": "Click it or press Enter to edit it.",
+    "notice": {
+      "queuedHere": "Queued in this conversation: it will be sent once the messages before it are answered.",
+      "queuedBehind": "Waiting for an answer in another conversation: it will be sent when its turn comes.",
+      "queuedBehindArena": "Waiting for the Arena comparison: it will be sent when its turn comes.",
+      "gone": "A queued message had already been sent or put back in the conversation: it was not sent again."
+    }
   },
   "thread": {
     "backToBottom": "Back to the latest message"

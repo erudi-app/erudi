@@ -693,6 +693,139 @@ def test_client_turn_id_lands_null_on_a_populated_database_and_goes_back_down(fr
 
 
 @pytest.mark.integration
+def test_conversation_queue_lands_on_a_populated_database_and_goes_back_down(fresh_cluster):
+    # 1.4.0: the messages a user queues behind an answer are mirrored in a
+    # table of their own, so a reload or a quit finds them again. Created
+    # empty on a database that already holds conversations; its rows go with
+    # their conversation (ON DELETE CASCADE, server-side).
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "c5e8a1f3d7b2")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, 'org/old', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (llm_id, name, web_search_enabled) "
+                    "SELECT id, 'Old chat', false FROM llms WHERE link='org/old'"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            columns = {c["name"]: c for c in inspector.get_columns("conversation_queue")}
+            indexes = {i["name"]: i for i in inspector.get_indexes("conversation_queue")}
+            (foreign_key,) = inspector.get_foreign_keys("conversation_queue")
+            assert conn.execute(text("SELECT count(*) FROM conversation_queue")).scalar() == 0
+        assert str(columns["id"]["type"]) == "VARCHAR(36)"
+        assert columns["question"]["nullable"] is False
+        assert columns["image_paths"]["nullable"] is True
+        assert columns["attachments"]["nullable"] is True
+        assert columns["position"]["nullable"] is False
+        assert columns["created_at"]["nullable"] is False
+        index = indexes["ix_conversation_queue_conversation_id_position"]
+        assert index["column_names"] == ["conversation_id", "position"]
+        assert foreign_key["referred_table"] == "conversations"
+        assert foreign_key["options"]["ondelete"] == "CASCADE"
+
+        # The cascade is the server's: a raw DELETE of the conversation takes
+        # its queued messages with it.
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO conversation_queue (id, conversation_id, position) "
+                    "SELECT '6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40', id, 1 FROM conversations"
+                )
+            )
+            row = conn.execute(text("SELECT question, created_at FROM conversation_queue")).one()
+            assert row.question == ""
+            assert row.created_at is not None
+            conn.execute(text("DELETE FROM conversations"))
+            assert conn.execute(text("SELECT count(*) FROM conversation_queue")).scalar() == 0
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "c5e8a1f3d7b2")
+
+    engine = create_engine(url)
+    try:
+        assert "conversation_queue" not in set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+def test_message_attachments_land_null_on_a_populated_database_and_go_back_down(fresh_cluster):
+    # 1.4.0: a user row records what its question carried (its words, its
+    # images' and documents' paths) so a regenerate sends the same question
+    # again without reading anything back from the displayed text. A message
+    # stored before the column existed has none: nothing is guessed.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "e7a3c9d1f5b8")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, 'org/old', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (llm_id, name, web_search_enabled) "
+                    "SELECT id, 'Old chat', false FROM llms WHERE link='org/old'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO messages (conversation_id, sender, content, starred) "
+                    "SELECT id, 'user', 'Old question [file_path:/d/a.txt]', false "
+                    "FROM conversations"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT content, attachments FROM messages")).one()
+    finally:
+        engine.dispose()
+    assert row == ("Old question [file_path:/d/a.txt]", None)
+    columns, _ = _messages_columns_and_indexes(url)
+    assert columns["attachments"]["nullable"] is True
+    assert str(columns["attachments"]["type"]) == "JSON"
+
+    command.downgrade(cfg, "e7a3c9d1f5b8")
+
+    columns, _ = _messages_columns_and_indexes(url)
+    assert "attachments" not in columns
+
+
+@pytest.mark.integration
 def test_system_notifications_land_on_for_a_populated_database_and_go_back_down(fresh_cluster):
     # 1.4.0: an install updated from a version without the switch announces
     # answers that end out of sight, like a fresh one; the column is NOT NULL.

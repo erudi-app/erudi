@@ -7,6 +7,8 @@
 // to localStorage). Keys are strings: a conversation id, "new" for the
 // new-conversation page, "arena" for the Arena.
 
+import { baseName } from "../utils/messageContent";
+
 // Keys of the composers that are not a conversation.
 export const NEW_CONVERSATION_DRAFT_KEY = "new";
 export const ARENA_DRAFT_KEY = "arena";
@@ -71,6 +73,7 @@ export function dropDraft(draftKey) {
 /** Test helper: forget every draft. */
 export function resetComposerDrafts() {
   drafts.clear();
+  pendingRestores.clear();
 }
 
 /**
@@ -83,4 +86,63 @@ export function mergeRestoredText(existing, restored) {
   if (current.trim() === "") return incoming;
   if (incoming.trim() === "") return current;
   return `${incoming}\n\n${current}`;
+}
+
+/**
+ * What a composer's restore takes for messages put back, in order (each as
+ * the turn store returns it: `{question, images, imagePaths, attachments}`,
+ * the attachments as paths): the texts joined by a blank line, the images and
+ * the documents appended.
+ */
+export function composerContentOf(items) {
+  return {
+    text: items
+      .map((item) => item.question)
+      .filter((text) => text.trim() !== "")
+      .join("\n\n"),
+    images: items.flatMap((item) => item.images),
+    imagePaths: items.flatMap((item) => item.imagePaths),
+    attachments: items.flatMap((item) =>
+      item.attachments.map((path) => ({ name: baseName(path), path }))
+    ),
+  };
+}
+
+// Messages put back in a composer (taking a message back, queued messages
+// returning) wait here until a composer for that conversation takes them: the
+// composer that was on screen when the request went out may be gone by the
+// time it answers (the user left and came back, and the new composer has
+// already read its draft), and a restore written into a draft behind a live
+// composer is overwritten by its next keystroke. Whichever composer is alive
+// for the key drains the queue, now or when it mounts.
+const pendingRestores = new Map();
+const restoreListeners = new Map();
+
+/** Queue `content` ({text, images, imagePaths, attachments}) for the composer of `draftKey`. */
+export function queueRestore(draftKey, content) {
+  if (noKey(draftKey)) return;
+  const k = key(draftKey);
+  pendingRestores.set(k, [...(pendingRestores.get(k) ?? []), content]);
+  restoreListeners.get(k)?.forEach((listener) => listener());
+}
+
+/** The contents waiting for `draftKey`, in the order they were queued; the queue empties. */
+export function takeRestores(draftKey) {
+  if (noKey(draftKey)) return [];
+  const k = key(draftKey);
+  const taken = pendingRestores.get(k) ?? [];
+  pendingRestores.delete(k);
+  return taken;
+}
+
+/** `listener` runs whenever something is queued for `draftKey`; returns the unsubscribe. */
+export function subscribeRestore(draftKey, listener) {
+  const k = key(draftKey);
+  const set = restoreListeners.get(k) ?? new Set();
+  set.add(listener);
+  restoreListeners.set(k, set);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) restoreListeners.delete(k);
+  };
 }

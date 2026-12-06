@@ -50,9 +50,9 @@ Note:
 """
 Pydantic schemas for conversation-related data validation.
 """
-from pydantic import AfterValidator, BaseModel, Field, validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator, validator
 from datetime import datetime
-from typing import Annotated, List, Optional
+from typing import Annotated, Dict, List, Optional
 
 from src.domains.user_settings.schemas import CompactionThreshold, ReasoningEffort
 from src.entities.Conversation import TEMPERATURE_MAX, TEMPERATURE_MIN, TOP_P_MAX, TOP_P_MIN
@@ -79,6 +79,10 @@ ClientTurnId = Annotated[
     Field(pattern=CLIENT_TURN_ID_PATTERN),
     AfterValidator(str.lower),
 ]
+# The client's name for a queued message: the same form as a turn's name. A
+# queued message put back in its conversation by the settle keeps it as its
+# turn name (``client_turn_id``).
+QueueId = ClientTurnId
 
 
 class MessageBase(BaseModel):
@@ -377,6 +381,24 @@ class ConversationQuery(BaseModel):
             as the id of the question's ``HumanMessage`` in the checkpointer
             thread; the ``turn`` event echoes it. Left out, the row has none
             and the thread's question gets a generated id.
+        regenerate: Answer a question again, as a new turn named
+            ``client_turn_id`` (required, a new name): the question is the
+            user row ``regenerate_user_message_id`` (required), which must
+            still be the conversation's last question. The server removes it
+            and everything after it from both stores and rebuilds it from its
+            stored row (text, images, documents). The request carries no
+            question of its own: ``question`` is left out or empty, and
+            ``images``, ``image_paths`` and ``attachments`` are left out
+            (anything else is a 422).
+        regenerate_user_message_id: With ``regenerate``, the row id of the
+            question whose answer the user asked to regenerate; refused when
+            another question came after it meanwhile.
+        queue_id: Optional name of the queued message this query sends
+            (``QueueItemCreate.queue_id``). The queued row is deleted in the
+            transaction that writes the question, so the message is never
+            both queued and sent; an unknown or already sent one is refused
+            (409) before anything is written. The question keeps
+            ``client_turn_id`` as its name.
 
     Example:
         ::
@@ -387,7 +409,9 @@ class ConversationQuery(BaseModel):
             )
     """
 
-    question: str
+    # Required on a normal turn (``_check_regenerate``); a regenerate
+    # carries none.
+    question: str = ""
     images: Optional[List[str]] = Field(
         default=None,
         description="Optional base64 data-URL images attached to the question (vision models)",
@@ -414,6 +438,138 @@ class ConversationQuery(BaseModel):
             "user row and as the question's id in the checkpointer thread"
         ),
     )
+    regenerate: bool = Field(
+        default=False,
+        description=(
+            "Answer the conversation's last question again as a new turn: the "
+            "server rebuilds the question from its stored row"
+        ),
+    )
+
+    regenerate_user_message_id: Optional[int] = Field(
+        default=None,
+        description=("With regenerate: the row id of the question whose answer is regenerated"),
+    )
+
+    @model_validator(mode="after")
+    def _check_regenerate(self):
+        if not self.regenerate:
+            if "question" not in self.model_fields_set:
+                raise ValueError("question is required")
+            if self.regenerate_user_message_id is not None:
+                raise ValueError("regenerate_user_message_id goes with regenerate")
+            return self
+        if self.client_turn_id is None or self.regenerate_user_message_id is None:
+            raise ValueError(
+                "a regenerate needs a new client_turn_id and the regenerate_user_message_id "
+                "of its question"
+            )
+        if self.question or self.images or self.image_paths or self.attachments:
+            raise ValueError(
+                "a regenerate carries no question, images or attachments: "
+                "the server rebuilds them from the stored message"
+            )
+        if self.queue_id is not None:
+            raise ValueError("a regenerate sends no queued message")
+        return self
+
+    queue_id: Optional[QueueId] = Field(
+        default=None,
+        description=(
+            "The queued message this query sends (POST /conversations/{id}/queue): "
+            "deleted from the queue in the transaction that writes the question; "
+            "an unknown or already sent one is refused (409) before anything is written"
+        ),
+    )
+
+
+def has_queued_content(question: Optional[str], image_paths, attachments) -> bool:
+    """Whether a queued message carries something to send: text, or the path
+    of an image, a document or a folder (a blank path does not count)."""
+    paths = [*(image_paths or []), *(attachments or [])]
+    return bool((question or "").strip() or any(p and p.strip() for p in paths))
+
+
+class QueueItemCreate(BaseModel):
+    """A message to queue behind the answer being written
+    (``POST /conversations/{id}/queue``).
+
+    Attributes:
+        queue_id: The client's name for the queued message, a UUID it
+            generates (``ClientTurnId``'s form, kept in lowercase). Posting
+            the same one again returns the queued message unchanged.
+        question: The typed text; ``''`` when the attachments carry the
+            message.
+        image_paths: Local paths of the attached images (saved files: a
+            pasted image is saved before it is queued).
+        attachments: Local paths of the attached documents or folders.
+
+    A message with no text, no image and no document is refused (422).
+    """
+
+    queue_id: QueueId
+    question: str = ""
+    image_paths: Optional[List[str]] = None
+    attachments: Optional[List[str]] = None
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not has_queued_content(self.question, self.image_paths, self.attachments):
+            raise ValueError("A queued message needs text, an image or a document")
+        return self
+
+
+class QueueItemUpdate(BaseModel):
+    """An edit of a queued message (``PATCH /conversations/queue/{queue_id}``):
+    each field sent replaces the stored one (``null`` clears a list), each
+    field left out is kept. An edit that leaves the message empty is refused
+    (422)."""
+
+    question: Optional[str] = None
+    image_paths: Optional[List[str]] = None
+    attachments: Optional[List[str]] = None
+
+
+class QueueItemResponse(BaseModel):
+    """A queued message as stored: its name, its conversation, its place in
+    the conversation's queue and what it carries."""
+
+    queue_id: str
+    conversation_id: int
+    position: int
+    question: str
+    image_paths: Optional[List[str]] = None
+    attachments: Optional[List[str]] = None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, item) -> "QueueItemResponse":
+        return cls(
+            queue_id=item.id,
+            conversation_id=item.conversation_id,
+            position=item.position,
+            question=item.question,
+            image_paths=item.image_paths,
+            attachments=item.attachments,
+            created_at=item.created_at,
+        )
+
+
+class QueueDeleteResponse(BaseModel):
+    """``DELETE /conversations/queue/{queue_id}``: whether the message was
+    still queued (the delete is idempotent)."""
+
+    deleted: bool
+
+
+class QueueSettleResponse(BaseModel):
+    """``POST /conversations/queue/settle``: how many queued messages were put
+    back in each conversation, by conversation id (conversations with none
+    left out), and the conversations whose settle failed (their messages stay
+    queued for the next settle)."""
+
+    dumped: Dict[int, int]
+    failed: List[int]
 
 
 class MessageStarRequest(BaseModel):

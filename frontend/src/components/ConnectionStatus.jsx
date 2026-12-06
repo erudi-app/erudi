@@ -6,6 +6,7 @@ import Tooltip from "./Tooltip";
 import { getApiBaseUrl } from "../config/api";
 import { isNetworkOnline, subscribeNetworkStatus } from "../utils/networkStatus";
 import { createLogger } from "../utils/logger";
+import { holdForBackendRestart, resumeAfterBackendRestart } from "../shared/turns/turnStore";
 
 const log = createLogger("ConnectionStatus");
 
@@ -153,11 +154,17 @@ export default function ConnectionStatus({
   }, [healthPollMs]);
 
   const handleRestart = useCallback(() => {
+    // The conversations' queue holds through the restart: nothing is sent to
+    // a backend that is not there, and App.jsx resumes it on `ready`.
+    holdForBackendRestart();
     const pending = window.backendAPI?.restartBackend?.();
     if (pending && typeof pending.catch === "function") {
       pending.catch((error) => {
         log.error("The backend restart the user asked for did not happen", error);
+        resumeAfterBackendRestart();
       });
+    } else {
+      resumeAfterBackendRestart();
     }
   }, []);
 

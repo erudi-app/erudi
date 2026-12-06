@@ -6,6 +6,7 @@ import SpinnerDots from "../components/Spinner";
 import { API_BASE_URL } from "../config/api";
 import { tracedFetch } from "../services/api/client";
 import { createLogger } from "../utils/logger";
+import useCloseOnEscape from "../components/modals/useCloseOnEscape";
 import { failureForLog, requestErrorText, responseError } from "../utils/apiErrors";
 const log = createLogger("KnowledgeBaseContext");
 
@@ -35,6 +36,7 @@ export function KnowledgeBaseProvider({ children }) {
   }, []);
 
   const cancelConfirm = useCallback(() => setIsConfirmOpen(false), []);
+  useCloseOnEscape(isConfirmOpen && Boolean(task), cancelConfirm);
 
   const checkCreationStatus = useCallback(
     async (assistantId) => {
@@ -189,7 +191,11 @@ export function KnowledgeBaseProvider({ children }) {
       {isConfirmOpen &&
         task &&
         ReactDOM.createPortal(
-          <div className="fixed inset-0 flex items-center justify-center z-50">
+          <div
+            role="dialog"
+            aria-modal={true}
+            className="fixed inset-0 flex items-center justify-center z-50"
+          >
             {/* Backdrop */}
             <div className="absolute inset-0 bg-black bg-opacity-70" onClick={cancelConfirm} />
 
