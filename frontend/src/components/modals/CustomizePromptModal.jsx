@@ -48,7 +48,7 @@ export default function CustomizePromptModal({ isOpen, onClose, customPrompt, on
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
           role="dialog"
-          aria-modal="true"
+          aria-modal={true}
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[9999] p-4"
         >
           <motion.div

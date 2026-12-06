@@ -193,7 +193,7 @@ export function KnowledgeBaseProvider({ children }) {
         ReactDOM.createPortal(
           <div
             role="dialog"
-            aria-modal="true"
+            aria-modal={true}
             className="fixed inset-0 flex items-center justify-center z-50"
           >
             {/* Backdrop */}

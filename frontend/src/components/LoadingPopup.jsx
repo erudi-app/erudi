@@ -12,7 +12,7 @@ export default function HardwareLoadingPopup({ show, loading, onClose }) {
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      aria-modal={true}
       className="fixed inset-0 bg-black bg-opacity-80 backdrop-blur-sm flex items-center justify-center z-[60] p-4"
     >
       <div className="bg-[#1B1B1B] rounded-2xl border border-white/20 shadow-2xl max-w-md w-full">

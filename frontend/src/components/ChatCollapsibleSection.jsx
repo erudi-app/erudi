@@ -483,7 +483,7 @@ export default function ChatCollapsibleSection({
       {showDeleteConfirm && (
         <div
           role="dialog"
-          aria-modal="true"
+          aria-modal={true}
           aria-labelledby="delete-conversation-title"
           className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
         >
