@@ -47,7 +47,12 @@ vi.mock("../components/MarkdownRenderer", () => ({
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
 import { resetTurnStore, send as sendTurn, getSnapshot } from "../shared/turns/turnStore";
-import { requestSlot } from "../shared/turns/engineSlot";
+import {
+  getArenaSnapshot,
+  initArena,
+  resetArenaStore,
+  sendArena,
+} from "../shared/turns/arenaStore";
 import { resetComposerDrafts, takeRestores } from "../shared/composerDrafts";
 import i18n from "../i18n";
 
@@ -189,6 +194,7 @@ const precedes = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_
 
 beforeEach(() => {
   resetTurnStore();
+  resetArenaStore();
   resetComposerDrafts();
   vi.clearAllMocks();
   queries = [];
@@ -200,7 +206,10 @@ beforeEach(() => {
   tracedFetchMock.mockImplementation(routeFetch);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetArenaStore();
+});
 
 describe("a message queued in this conversation", () => {
   it("shows below the live answer, marked as queued, and settles as the next turn", async () => {
@@ -379,20 +388,35 @@ describe("the notice near the composer", () => {
     expect(describedBy(queuedBubble("mine"))).toContain(QUEUED);
   });
 
-  it("says, with a third sentence, that it waits behind the Arena", async () => {
-    await renderPage();
-    // SIMULATED: the slot is taken by hand as the Arena's store does
-    // (`requestSlot("arena", "arena")` in arenaStore.js, feat/140-arena); an
-    // integration test with the real Arena comes once both branches land.
-    let releaseArena;
-    await act(async () => {
-      releaseArena = await requestSlot("arena", "arena");
+  it("says, with a third sentence, that it waits behind the Arena, and starts after it", async () => {
+    // The real Arena store takes the slot: a comparison runs (two panels on
+    // the installed model), then a message is sent here.
+    const MODEL = { id: 1, name: "Qwen3-4B" };
+    apiClient.get.mockImplementation(async (path) => (path === "/llms/local" ? [MODEL] : []));
+    const arenaStreams = [];
+    tracedFetchMock.mockImplementation(async (url, options = {}) => {
+      if (String(url).includes("/arena/")) {
+        const stream = controlledStream(options.signal);
+        arenaStreams.push(stream);
+        return stream.response;
+      }
+      return routeFetch(url, options);
     });
+    await renderPage();
+    act(() => {
+      initArena([MODEL]);
+      sendArena({ question: "compare" });
+    });
+    await waitFor(() => expect(arenaStreams).toHaveLength(2));
+
     sendFromComposer("after the arena");
+
     expect(await screen.findByText(notice("queuedBehindArena"))).toBeTruthy();
     expect(queriesOf("7")).toHaveLength(0);
-    act(() => releaseArena());
+    act(() => arenaStreams.forEach((stream) => stream.end()));
     await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
+    expect(queriesOf("7")[0].body.question).toBe("after the arena");
+    expect(getArenaSnapshot().running).toBe(false);
   });
 
   it("shows nothing for a message that starts at once", async () => {
