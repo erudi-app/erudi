@@ -19,6 +19,7 @@ import {
   getSnapshot,
   getStatuses,
   holdForBackendRestart,
+  regenerate,
   resetTurnStore,
   resumeAfterBackendRestart,
   retract,
@@ -812,5 +813,102 @@ describe("the settle at boot", () => {
     answerSettle();
     await waitForQuery(backend, "7");
     expect(tracedFetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a regenerate and the queue", () => {
+  const ARGS = { userMessageId: 11, question: "stored question", baselineRowId: 12 };
+
+  // Conversation 9 holds the engine, so conversation 7's items wait.
+  const holdEngine = async (backend) => {
+    send("9", { question: "holder" });
+    await waitForQuery(backend, "9");
+  };
+
+  it("is never mirrored to the backend's queue and posts no queue_id", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    await holdEngine(backend);
+
+    regenerate("7", ARGS);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(backend.mirrors("7")).toHaveLength(0);
+
+    backend.stream("9").push({ t: "done" });
+    backend.stream("9").end();
+    await waitForQuery(backend, "7");
+    expect(backend.queries("7")[0].body).toEqual({
+      regenerate: true,
+      regenerate_user_message_id: 11,
+      client_turn_id: expect.any(String),
+    });
+    expect(backend.mirrors("7")).toHaveLength(0);
+    expect(backend.deletes()).toHaveLength(0);
+  });
+
+  it("is cancelled, never returned, by Stop's takeQueued, which still returns the plain messages", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    await holdEngine(backend);
+    regenerate("7", ARGS);
+    send("7", { question: "typed" });
+
+    expect(takeQueued("7").map((m) => m.question)).toEqual(["typed"]);
+    expect(getSnapshot("7").queue).toEqual([]);
+    backend.stream("9").push({ t: "done" });
+    backend.stream("9").end();
+    await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(backend.queries("7")).toHaveLength(0);
+  });
+
+  it("is skipped by a click on it and by Arrow Up's last queued message", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    await holdEngine(backend);
+    regenerate("7", ARGS);
+    const regenerateTurnId = getSnapshot("7").queue[0].turnId;
+
+    expect(takeQueuedItem("7", regenerateTurnId)).toBe(null);
+    expect(takeLastQueued("7")).toBe(null);
+    expect(getSnapshot("7").queue).toHaveLength(1);
+
+    send("7", { question: "typed" });
+    expect(takeLastQueued("7").question).toBe("typed");
+    // The regenerate stays queued behind it.
+    expect(getSnapshot("7").queue.map((q) => q.regenerate)).toEqual([true]);
+  });
+
+  it("a failed answer in this conversation cancels it rather than returning it to the composer", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "one" });
+    await waitForQuery(backend, "7");
+    regenerate("7", ARGS);
+    send("7", { question: "two" });
+
+    backend.stream("7").push({ t: "error", text: "[ERROR_MESSAGE_SYSTEM] failed" });
+    backend.stream("7").push({ t: "done" });
+    backend.stream("7").end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    // The lost message and the plain queued one come back; the regenerate's
+    // stored question never does.
+    expect(takeRestores("7").map((r) => r.text)).toEqual(["one\n\ntwo"]);
+    expect(getSnapshot("7").queue).toEqual([]);
+  });
+
+  it("a regenerate lost before the backend named its question does not put its question in the composer", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    regenerate("7", ARGS);
+    await waitForQuery(backend, "7");
+
+    backend.stream("7").fail(new Error("socket closed"));
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    expect(takeRestores("7")).toEqual([]);
+    expect(getSnapshot("7").regenerateNotice).toBe("unsure");
+    expect(backend.deletes()).toHaveLength(0);
   });
 });

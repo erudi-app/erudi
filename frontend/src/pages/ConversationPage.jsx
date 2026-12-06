@@ -22,8 +22,12 @@ import {
   acknowledgeSettled,
   clearEngineFailure,
   clearMemoryWarning,
+  cancelQueuedRegenerate,
+  clearRegenerateNotice,
+  coverRegenerate,
   engineVersion,
   getSnapshot,
+  regenerate as regenerateTurn,
   registerFlusher,
   retract as retractTurn,
   send as sendTurn,
@@ -46,7 +50,16 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import ErrorModal from "../components/modals/ErrorModal";
-import { AlertTriangle, Copy, Check, FileText, Loader2, Pencil, Star } from "lucide-react";
+import {
+  AlertTriangle,
+  Copy,
+  Check,
+  FileText,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  Star,
+} from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import TraceStrip from "../components/TraceStrip";
@@ -387,6 +400,11 @@ const turnTail = (snapshot, fetched) => {
   // Below the live answer, so they move down as it grows; each keeps its id
   // when it becomes the live turn, and settles in place.
   for (const queued of queue) {
+    // A regenerate waiting its turn shows nothing yet: the old exchange stays
+    // as it is until the engine is free (it is the answer's own pending line).
+    if (queued.regenerate) {
+      continue;
+    }
     tail.push({ ...userBubble(queued.turnId, queued.user), queuedTurnId: queued.turnId });
   }
   // The message being taken back stays, dimmed, until the backend answers.
@@ -395,6 +413,16 @@ const turnTail = (snapshot, fetched) => {
   }
   return tail;
 };
+
+// The rows a regenerate replaces are out of the thread while it runs and
+// until a refetch covers it (the store's `hidden` range).
+const withoutReplacedRows = (rows, hidden) =>
+  hidden
+    ? rows.filter(
+        (row) =>
+          !(typeof row.id === "number" && row.id >= hidden.fromRowId && row.id <= hidden.toRowId)
+      )
+    : rows;
 
 export default function ConversationPage() {
   const { t } = useTranslation();
@@ -1054,7 +1082,10 @@ export default function ConversationPage() {
   // tail (reattach shows the text accumulated while the page was elsewhere,
   // and the stream keeps growing it).
   const displayedMessages = useMemo(
-    () => [...messages, ...turnTail(turnSnapshot, messages)],
+    () => [
+      ...withoutReplacedRows(messages, turnSnapshot.hidden),
+      ...turnTail(turnSnapshot, messages),
+    ],
     [messages, turnSnapshot]
   );
 
@@ -1282,6 +1313,88 @@ export default function ConversationPage() {
     setOpenCommand(command);
   };
 
+  // The rows a regenerate replaced stay hidden until a refetch holds its
+  // rewritten question, whatever turn settled meanwhile.
+  const hiddenNewUserId = turnSnapshot.hidden?.newUserId ?? null;
+  useEffect(() => {
+    if (hiddenNewUserId !== null) {
+      coverRegenerate(
+        id,
+        messages.map((m) => m.id)
+      );
+    }
+  }, [messages, hiddenNewUserId, id]);
+
+  // "Regenerate the answer" belongs to the conversation's LAST exchange: its
+  // answer (a finished one, a red error, "Answer interrupted"), or the last
+  // question when it has none (messages put back after a restart). Only
+  // persisted rows qualify: the target is named by its row id.
+  const lastExchange = (() => {
+    if (messages.length === 0) {
+      return null;
+    }
+    const last = messages[messages.length - 1];
+    if (last.sender === "user") {
+      return typeof last.id === "number" ? { row: last, answerId: null } : null;
+    }
+    if (last.sender !== "llm") {
+      return null;
+    }
+    for (let i = messages.length - 2; i >= 0; i -= 1) {
+      if (messages[i].sender === "user") {
+        return typeof messages[i].id === "number" ? { row: messages[i], answerId: last.id } : null;
+      }
+    }
+    return null;
+  })();
+  // A regenerate waiting its turn behind another conversation's: the exchange
+  // says so, and can cancel it (Stop and Escape do too).
+  const regeneratePending = turnSnapshot.queue.some((queued) => queued.regenerate);
+  // Offered never while a turn of this conversation is live, settling,
+  // waiting or being taken back, and never on older rows. A turn that failed
+  // with nothing persisted (a 503, a reused turn id) leaves its red bubble in
+  // the tail as a settled turn: nothing is offered until a refetch releases
+  // it, and not on the previous exchange meanwhile -- the user resends.
+  const regenerateTarget =
+    turnSnapshot.live ||
+    turnSnapshot.settled ||
+    turnSnapshot.retracting ||
+    turnSnapshot.hidden ||
+    turnSnapshot.queue.length > 0 ||
+    compactingHere ||
+    isModelOrphaned
+      ? null
+      : lastExchange;
+
+  const regenerateAnswer = () => {
+    if (!regenerateTarget) {
+      return;
+    }
+    const { row } = regenerateTarget;
+    clearTimeout(scrollCheckTimerRef.current);
+    userScrolledUpRef.current = false;
+    setScrolledUp(false);
+    clearContextPanels();
+    setCommandNotice(null);
+    regenerateTurn(id, {
+      userMessageId: row.id,
+      question: row.content,
+      images: row.images ?? [],
+      attachmentNames: row.attachmentNames?.length
+        ? row.attachmentNames
+        : getAttachmentNames(row.content),
+      baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+    });
+  };
+
+  // A regenerate that wrote nothing (refused, or never answered): the old
+  // rows are back and the notice says why, in the interface language. It is
+  // the store's until the user closes it, sends or leaves.
+  const regenerateNotice = turnSnapshot.regenerateNotice
+    ? errorNotice(`chat:regenerate.${turnSnapshot.regenerateNotice}`)
+    : null;
+  useEffect(() => () => clearRegenerateNotice(id), [id]);
+
   // A sent message makes the /context snapshots stale, and drops any still
   // on its way. The turn itself belongs to the session store: it starts at
   // once when the engine is free, waits its turn otherwise, and keeps running
@@ -1295,7 +1408,7 @@ export default function ConversationPage() {
     if (taken.length === 0) return;
     queueRestore(id, composerContentOf(taken));
   };
-  useStopOnEscape(liveHere, handleStop);
+  useStopOnEscape(liveHere || regeneratePending, handleStop);
 
   // Take back my message (1.4.0): the live turn is aborted and its exchange
   // removed, and the composer gets the message back with its images and
@@ -1347,6 +1460,7 @@ export default function ConversationPage() {
     setScrolledUp(false);
     clearContextPanels();
     setCommandNotice(null);
+    clearRegenerateNotice(id);
     sendTurn(id, {
       question,
       images,
@@ -1506,6 +1620,18 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
+              // The last answer, or the last question when it has none.
+              const isLastExchangeRow =
+                !!lastExchange &&
+                (isUser
+                  ? lastExchange.answerId === null && msg.id === lastExchange.row.id
+                  : msg.id === lastExchange.answerId);
+              const waitsToRegenerate = regeneratePending && isLastExchangeRow;
+              const offersRegenerate =
+                !!regenerateTarget &&
+                (isUser
+                  ? regenerateTarget.answerId === null && msg.id === regenerateTarget.row.id
+                  : msg.id === regenerateTarget.answerId);
               // A message waiting its turn: its own bubble, which a click (or
               // Enter / Space) brings back into the composer.
               if (msg.queuedTurnId) {
@@ -1669,19 +1795,38 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
-                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                    {/* Take back my message: only on the message whose
-                        answer is being written. */}
-                    {isUser && liveHere && isLiveUserMessage(msg) && (
+                  {waitsToRegenerate && (
+                    <span className="flex items-center gap-2 text-xs italic text-gray-400">
+                      <Loader2 size={14} className="animate-spin" aria-hidden />
+                      {t("chat:regenerate.waiting")}
                       <button
                         type="button"
-                        onClick={handleTakeBack}
-                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                        onClick={() => cancelQueuedRegenerate(id)}
+                        className="not-italic underline hover:text-white transition-colors"
                       >
-                        <Pencil size={14} aria-hidden />
-                        {t("chat:message.takeBack")}
+                        {t("chat:regenerate.cancel")}
                       </button>
-                    )}
+                    </span>
+                  )}
+                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                    {/* Take back my message: only on the message whose
+                        answer is being written. Never on a regenerate's
+                        question: its row predates the turn, and retracting
+                        the turn would remove the question itself. Stop is
+                        the way out of a regenerate. */}
+                    {isUser &&
+                      liveHere &&
+                      !turnSnapshot.live.regenerate &&
+                      isLiveUserMessage(msg) && (
+                        <button
+                          type="button"
+                          onClick={handleTakeBack}
+                          className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                        >
+                          <Pencil size={14} aria-hidden />
+                          {t("chat:message.takeBack")}
+                        </button>
+                      )}
                     {/* Copy button */}
                     <button
                       onClick={() => {
@@ -1714,6 +1859,17 @@ export default function ConversationPage() {
                         fill={starredIds[msg.id] ? "currentColor" : "none"}
                       />
                     </button>
+                    {offersRegenerate && (
+                      <button
+                        type="button"
+                        onClick={regenerateAnswer}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors"
+                        title={t("chat:message.regenerate")}
+                        aria-label={t("chat:message.regenerate")}
+                      >
+                        <RotateCcw size={16} />
+                      </button>
+                    )}
                   </div>
                   {manualRuns.length > 0 && <CompactionMarker events={manualRuns} below />}
                 </div>
@@ -1800,6 +1956,7 @@ export default function ConversationPage() {
               </div>
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
+            <CommandNotice notice={regenerateNotice} onDismiss={() => clearRegenerateNotice(id)} />
             {/* Where a message that did not start at once waits. One per
                 conversation: coming back to one shows only a recent notice. */}
             <QueueNotice key={id} notice={turnSnapshot.queueNotice} />
