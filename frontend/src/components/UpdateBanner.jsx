@@ -19,6 +19,9 @@ import { bannerStateAfter } from "../utils/updaterPolicy";
  * Dismissing hides the banner for that version until the next launch: the
  * periodic check finds it again and must not bring it back. The Update Erudi
  * card in Settings still offers it.
+ *
+ * It sits at the top right: the bottom right is where the chat composer's send
+ * and Stop buttons live, and a notice there takes the click meant for them.
  */
 export default function UpdateBanner() {
   const { t } = useTranslation();
@@ -56,12 +59,12 @@ export default function UpdateBanner() {
   return (
     <div
       className={[
-        "fixed bottom-4 right-4 z-50 flex items-center gap-3 px-4 py-3 rounded-xl",
+        "fixed top-4 right-4 z-50 flex items-center gap-3 px-4 py-3 rounded-xl",
         "bg-[rgba(22,40,36,0.92)] backdrop-blur-[12px] saturate-[1.3]",
         "border border-[#00B574]/30",
         "shadow-[0_4px_20px_rgba(0,0,0,0.4)]",
         "text-sm text-white max-w-sm",
-        "animate-in slide-in-from-bottom-2 duration-300",
+        "animate-in slide-in-from-top-2 duration-300",
       ].join(" ")}
     >
       <div className="shrink-0">

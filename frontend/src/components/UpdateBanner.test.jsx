@@ -46,6 +46,18 @@ const emit = (payload) => {
 
 const DISMISS = "Dismiss update notification";
 
+describe("UpdateBanner placement", () => {
+  it("sits at the top right, never over the composer at the bottom", () => {
+    const { container } = render(<UpdateBanner />);
+    emit({ event: "update-available", version: "1.2.0", downloading: false });
+
+    const classes = container.firstChild.className.split(/\s+/);
+    expect(classes).toContain("top-4");
+    expect(classes).toContain("right-4");
+    expect(classes.some((c) => c.startsWith("bottom-"))).toBe(false);
+  });
+});
+
 describe("UpdateBanner phases", () => {
   it("renders nothing until an updater event arrives", () => {
     const { container } = render(<UpdateBanner />);
