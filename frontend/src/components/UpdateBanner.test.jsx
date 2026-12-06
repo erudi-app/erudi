@@ -5,7 +5,7 @@
  *
  * - available: a version was found and nothing downloads on its own -- the
  *   banner names it and offers Download;
- * - downloading: a progress bar, no dismiss;
+ * - downloading: a progress bar, dismissible (the download goes on);
  * - ready: the update is on disk -- Install now.
  *
  * A dismissed banner stays dismissed for that version until the next launch:
@@ -45,6 +45,18 @@ const emit = (payload) => {
 };
 
 const DISMISS = "Dismiss update notification";
+
+describe("UpdateBanner placement", () => {
+  it("sits below the page headers, never over the composer or a header control", () => {
+    const { container } = render(<UpdateBanner />);
+    emit({ event: "update-available", version: "1.2.0", downloading: false });
+
+    const classes = container.firstChild.className.split(/\s+/);
+    expect(classes).toContain("top-28");
+    expect(classes).toContain("right-4");
+    expect(classes.some((c) => c.startsWith("bottom-"))).toBe(false);
+  });
+});
 
 describe("UpdateBanner phases", () => {
   it("renders nothing until an updater event arrives", () => {
@@ -101,7 +113,7 @@ describe("UpdateBanner phases", () => {
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   });
 
-  it("shows progress with a bar and no dismiss button", () => {
+  it("shows progress with a bar and a dismiss that hides it until ready", () => {
     render(<UpdateBanner />);
     emit({ event: "update-available", version: "1.2.0", downloading: true });
     emit({ event: "download-progress", percent: 60 });
@@ -110,7 +122,14 @@ describe("UpdateBanner phases", () => {
     expect(screen.getByText("60%")).toBeDefined();
     expect(screen.getByText("v1.2.0")).toBeDefined();
     expect(document.querySelector('[style*="width: 60%"]')).not.toBeNull();
-    expect(screen.queryByLabelText(DISMISS)).toBeNull();
+
+    const { container } = { container: document.body };
+    fireEvent.click(screen.getByLabelText(DISMISS));
+    expect(container.textContent).not.toMatch(/Downloading/);
+    expect(window.updaterAPI.downloadNow).not.toHaveBeenCalled();
+
+    emit({ event: "update-downloaded", version: "1.2.0" });
+    expect(screen.getByText(/ready/)).toBeDefined();
   });
 
   it("offers Install now once the update is ready", () => {
