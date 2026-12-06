@@ -57,6 +57,7 @@ from src.domains.conversations.repository import (
     ConversationRepository,
     MessageRepository,
 )
+from src.domains.conversations.regenerate import question_record
 from src.domains.conversations.schemas import has_queued_content
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.turns import conversation_turns
@@ -104,6 +105,9 @@ class _Planned:
     item: ConversationQueueItem
     content: Optional[str]
     thread_text: Optional[str]
+    # What the message carried (``regenerate.question_record``), recorded on
+    # its user row as a query records it.
+    record: Optional[dict] = None
 
 
 class ConversationQueueService:
@@ -390,7 +394,8 @@ class ConversationQueueService:
         )
         if not content.strip():
             # A folder with no document left (or none supported): its own
-            # path shows instead, so the row is never empty.
+            # path shows instead, so the row is never empty. Its record
+            # holds no document, as a send of that folder records none.
             content = ConversationService._user_display_content(
                 item.question, image_paths, image_paths, attached
             )
@@ -405,7 +410,8 @@ class ConversationQueueService:
         if not thread_text.strip():
             names = [Path(p).name or p for p in [*(files or attached), *image_paths]]
             thread_text = ATTACHED_NOT_READ.format(names=", ".join(names))
-        return _Planned(item, content, thread_text)
+        record = question_record(item.question, len(image_paths), image_paths, files)
+        return _Planned(item, content, thread_text, record)
 
     def _drop(self, conversation_id: int) -> None:
         items = self.queue_repo.list_for(conversation_id)
@@ -426,6 +432,7 @@ class ConversationQueueService:
                     sender="user",
                     content=planned.content,
                     client_turn_id=planned.item.id,
+                    attachments=planned.record,
                 )
                 written += 1
             self.queue_repo.delete(planned.item.id)

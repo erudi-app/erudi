@@ -47,7 +47,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 
 - **Responsibility**: chat sessions, streaming generation, message persistence
 - **Endpoints**: `POST /erudi/conversations/`, `GET /erudi/conversations/`,
-  `POST /erudi/conversations/{id}/query`, `PATCH /erudi/conversations/{id}`,
+  `POST /erudi/conversations/{id}/query` (`regenerate: true` answers the named last question
+  again, rebuilt from its stored row), `PATCH /erudi/conversations/{id}`,
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,
@@ -591,7 +592,9 @@ One database, three tenants:
 - **Llm** — catalog and local models (name, link, `local`, `quantized`, `param_size`,
   `is_base`, `supports_tools`, KB binding)
 - **Conversation** — chat sessions (llm_id, temperature, top_p, max_tokens, custom_prompt)
-- **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id)
+- **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id;
+  `attachments` on a user row: what its question carried — the words as typed, the images' and
+  documents' paths — which a regenerate sends again)
 - **ConversationQueueItem** — the `conversation_queue` table: a message queued behind an answer
   (`queue_id`, conversation_id, position, question, image and attachment paths), deleted with
   its conversation
@@ -758,6 +761,9 @@ endpoints.query_and_respond (a reused client_turn_id, a queue_id no longer queue
 ConversationService.query_and_respond_stream
   ↓  waits for the conversation's earlier work (ConversationTurns.wait_for_open, 15 s bound)
   ↓  user message persisted (client_turn_id kept; its queue row deleted in the same commit) → {"t": "turn"}
+  ↓  (regenerate: the named question and what follows leave both stores in an exclusive
+  ↓   section registered with the turn, the question is written again under the new
+  ↓   client_turn_id → {"t": "turn"}, then the attachments its send carried are read again)
 AgentRunner: create_agent(thread_id, checkpointer, summarization)
   ↓  history restored from the checkpointer; KB retrieval agentic or systematic
 engine child server /v1/chat/completions (SSE)
