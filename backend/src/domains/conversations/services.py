@@ -625,7 +625,9 @@ class ConversationService:
         * the thread loses the question (the ``HumanMessage`` whose id is the
           turn's name) and every message after it, or is not written at all
           when the question never reached it (``AgentRunner.aremove_turn``,
-          which also marks a prefix cache this conversation owns as stale);
+          which also deletes the thread's older checkpoints, where the turn
+          still was, and marks a prefix cache this conversation owns as
+          stale);
         * the table loses the user row carrying the name and every row after
           it (the answer, an interrupted marker, an error); a compaction marker
           one of the removed answers carried moves to the trace of the
@@ -848,7 +850,9 @@ class ConversationService:
         first, by the question's identity, never by position: where the
         question is in the thread (``regenerate.locate``: by its turn name,
         or by aligning the thread with the rows for a row without one), and
-        nothing at all when it never reached the thread. Then, in one
+        nothing at all when it never reached the thread; once written, its
+        older checkpoints, which still hold the replaced answer, are deleted
+        (``AgentRunner.aremove_turn``). Then, in one
         transaction: the compaction markers of the removed answers move to
         the answer before; the question's row and every row after it are
         deleted; the question is written again, word for word, as the new

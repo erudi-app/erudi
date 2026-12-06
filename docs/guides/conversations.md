@@ -1073,7 +1073,8 @@ turn has ended (the last answer then offers **Regenerate**), nor on any other me
 
 Taking a message back aborts the turn, takes the messages queued behind it, and calls
 `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with the id the message was sent
-with. The backend removes that exchange from the thread and from the model's memory. The composer
+with. The backend removes that exchange from the thread and from the model's memory, older copies
+included (see [Take back a turn](#take-back-a-turn)). The composer
 receives the message back, followed by the queued ones, in order: the texts joined by a blank line,
 above anything typed meanwhile, with the images and documents appended. While the request is in
 flight the message stays in the thread, dimmed, and a message sent meanwhile waits for the answer so
@@ -1618,7 +1619,9 @@ taken-back message sent again at once), a title or a `/compact` waits for the se
 the new question is written after the removal. That wait is bounded at 30 s (`SECTION_WAIT_S`,
 one `WARNING` past it, then the work goes on), and so is the section's own thread write (10 s,
 `RETRACT_WRITE_TIMEOUT_S`: past it the take-back fails with a 500 `DATABASE_ERROR`, the table
-untouched), so a database that hangs never freezes the conversation. A delete waits for the
+untouched), and the deletion of the thread's older checkpoints after it (3 s,
+`HISTORY_PRUNE_TIMEOUT_S`: past it the take-back goes on), so a database that hangs never freezes
+the conversation. A delete waits for the
 section like for any work. The section takes no generation lock: another conversation answering
 never delays it.
 
@@ -1635,6 +1638,19 @@ Then, by the turn's identity, never by position:
   the summary as it is. A compaction pause anchored on the taken-back question (the question
   whose automatic compaction failed) is cleared in the same write: the next turn tries the
   compaction again.
+- **The thread's older checkpoints** go once that write is done. The checkpointer keeps a
+  checkpoint per step of every turn, each with the whole message history of its time, so the
+  ones before the write still hold the taken-back turn; every checkpoint of the thread but the
+  latest is deleted, with the blobs and pending writes only they read (`keep_latest_checkpoint`
+  in `backend/src/agents/checkpoint.py`, one transaction scoped by the thread id; langgraph's
+  PostgreSQL saver has no prune of its own). Nothing reads an older checkpoint, and the latest
+  one — its messages, its summary, its compaction pause — is left as it is, so the conversation
+  goes on from there. No row of the thread then holds the taken-back text, and no other thread is
+  touched. A deletion that fails or passes 3 s (`HISTORY_PRUNE_TIMEOUT_S`) is one `WARNING`
+  (`Thread N: deleting the older checkpoints ...`) and the take-back still succeeds; those
+  checkpoints then stay until the conversation is deleted or its next take-back or regenerate,
+  which deletes every checkpoint older than its own write. Nothing is deleted when the thread was
+  not written.
 - **The `messages` table** loses the user row carrying that `client_turn_id` and every row after
   it: its answer, an interrupted marker, an error row. An automatic compaction that ran during the
   turn left its marker in the removed answer's trace; it moves to the trace of the answer before
@@ -1665,7 +1681,9 @@ with a **new** `client_turn_id`: the old one names the taken-back turn, and a qu
 409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
 interface offers the action only while the turn runs. An ephemeral conversation is taken back the
 same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
-thread_messages_removed=..., title_reset=...` line.
+thread_messages_removed=..., title_reset=...` line, preceded, when the thread was written, by
+`Thread N: older checkpoints deleted: checkpoint_blobs=..., checkpoint_writes=...,
+checkpoints=...`.
 
 ### Regenerate the answer
 
@@ -1702,7 +1720,8 @@ work once, in its section: for all the work registered before its turn (never fo
 turn, a `/compact` or another rewrite still open past that wait could write the conversation
 alongside it, and the regenerate is refused (`turn_in_progress`); a title still running writes the
 name only and is not waited for past it. The section then lasts at most that wait plus its thread
-write (10 s, `RETRACT_WRITE_TIMEOUT_S`): 25 s, under the 30 s (`SECTION_WAIT_S`) the work registered
+write (10 s, `RETRACT_WRITE_TIMEOUT_S`) and the deletion of the thread's older checkpoints (3 s,
+`HISTORY_PRUNE_TIMEOUT_S`): 28 s, under the 30 s (`SECTION_WAIT_S`) the work registered
 after it waits for the section, so that work never goes on while the section still rewrites. A
 delete that started before the section or during its wait ends it the same way as any query of a
 conversation being deleted. In the section, by the question's identity, never by position:
@@ -1724,7 +1743,11 @@ conversation being deleted. In the section, by the question's identity, never by
 - **The checkpointer thread** loses the question and every message after it — the answer, tool
   calls and results, reasoning, the error line a failed turn closed the thread with, the
   interrupted line of a stopped one — on the committed checkpoint (`AgentRunner.aremove_turn`),
-  and is not written at all when the question never reached it.
+  and is not written at all when the question never reached it. Once written, its older
+  checkpoints, which still hold the replaced answer, are deleted as on a
+  [take-back](#take-back-a-turn): no row of the thread holds that answer when the question runs
+  again, and a deletion that fails or passes 3 s is one `WARNING` that never stops the
+  regenerate.
 - **The `messages` table** loses the question's row and every row after it, and gets the question
   back, word for word with its markers (its star kept), under the new `client_turn_id`, in the same
   transaction: the conversation never shows a moment without it. An automatic compaction marker a
@@ -1760,7 +1783,8 @@ question. A document or an image that cannot be read again — moved, deleted, c
 put back after a restart, whose documents were never read) reads its documents this time. A
 regenerate the client stops behaves as any stopped turn: the question stays with the interrupted
 line, under the new `client_turn_id`, and can be regenerated again. `backend.log` shows
-`Regenerating the last answer of conversation N`, then `Answer to regenerate in conversation N:
+`Regenerating the last answer of conversation N`, then (when the thread was written) `Thread N:
+older checkpoints deleted: ...` and `Answer to regenerate in conversation N:
 rows_removed=..., thread_messages_removed=...`, or `Regenerate refused in conversation N:
 <reason>`.
 
@@ -1797,7 +1821,14 @@ There is **no multi-tier memory**. Two mechanisms, and only two:
    persists the agent's message history in the same embedded PostgreSQL database as the business
    tables. It is opened once for the whole application lifetime by the FastAPI lifespan and reached
    by endpoints through the `get_checkpointer` dependency. The conversation id is the thread id, so a
-   turn restores its own prior history without the caller replaying anything.
+   turn restores its own prior history without the caller replaying anything. The saver keeps a
+   checkpoint per step, each with the whole message history of its time (`checkpoints`,
+   `checkpoint_blobs`, `checkpoint_writes`); only the latest is ever read. A
+   [take-back](#take-back-a-turn) or a [regenerate](#regenerate-the-answer) deletes the older ones
+   after its write, so the text it removed is in no row of the thread; deleting the conversation
+   deletes the whole thread. A compaction deletes nothing: the summarized messages stay in the
+   `messages` table, which the conversation still shows, and in the older checkpoints (see
+   [What a conversation keeps](../privacy.md#what-a-conversation-keeps-and-when-it-goes)).
 
 2. **Summarization middleware (compaction).** `SummarizationMiddleware`
    (`backend/src/agents/runner.py`, `_build_middleware`) runs on the **same local model**. It fires

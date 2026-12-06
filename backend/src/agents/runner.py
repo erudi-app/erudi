@@ -69,6 +69,7 @@ from typing import TYPE_CHECKING, Any, AsyncIterator, Optional, Protocol
 
 from fastapi.concurrency import run_in_threadpool
 
+from src.agents.checkpoint import keep_latest_checkpoint
 from src.agents.curated_turns import ERROR_SENTINEL, curated_answer
 from src.engines.metal_oom import find_metal_out_of_memory
 from src.agents.chat_model import (
@@ -1920,6 +1921,11 @@ INTERRUPTED_WRITE_TIMEOUT_S = 10.0
 # (``AgentRunner.aremove_turn``): past it the take-back fails, so the
 # conversation's exclusive section never hangs on a checkpointer.
 RETRACT_WRITE_TIMEOUT_S = 10.0
+# How long deleting the thread's older checkpoints after that write may take
+# (``keep_latest_checkpoint``): past it they stay, with one WARNING, and the
+# take-back still succeeds. The section's wait, the write and this stay under
+# the wait of the work registered after it (``turns.SECTION_WAIT_S``).
+HISTORY_PRUNE_TIMEOUT_S = 3.0
 # Why a take-back is refused when its turn is not the conversation's last
 # (``not_last_turn_conflict``).
 NOT_LAST_TURN = "not_last_turn"
@@ -3657,7 +3663,9 @@ class AgentRunner:
         compaction pause anchored on a removed message
         (``COMPACTION_PAUSE_KEY``) is cleared in the same write: the next
         turn tries the compaction again. Every other state value is left as
-        it is.
+        it is. Once written, the thread's older checkpoints, which still hold
+        the removed messages, are deleted (``_forget_older_checkpoints``,
+        bounded, never failing the removal).
 
         Not under the generation lock: the caller holds the conversation
         alone (``ConversationTurns.exclusive``), and a turn of another
@@ -3713,7 +3721,42 @@ class AgentRunner:
         engine = config.LLM_Engine
         if _engine_overrides(engine, "forget_prefix"):
             engine.forget_prefix(f"conv:{thread_id}")
+        await self._forget_older_checkpoints(thread_id)
         return len(removed)
+
+    async def _forget_older_checkpoints(self, thread_id: str) -> None:
+        """Delete the thread's checkpoints older than the write that just
+        removed a turn (``keep_latest_checkpoint``): each of them still holds
+        the removed messages, and nothing ever reads them again. Bounded by
+        ``HISTORY_PRUNE_TIMEOUT_S``; a failure or a timeout is one WARNING and
+        never fails the take-back or the regenerate, whose write is done: the
+        older checkpoints then stay until the conversation is deleted or its
+        next take-back or regenerate, which deletes every checkpoint older
+        than its own write."""
+        try:
+            deleted = await asyncio.wait_for(
+                keep_latest_checkpoint(self.checkpointer, thread_id),
+                timeout=HISTORY_PRUNE_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"Thread {thread_id}: deleting the older checkpoints timed out after "
+                f"{HISTORY_PRUNE_TIMEOUT_S:g} s; they keep the removed messages until "
+                f"the conversation is deleted or rewritten again"
+            )
+            return
+        except Exception:
+            logger.warning(
+                f"Thread {thread_id}: deleting the older checkpoints failed; they keep "
+                f"the removed messages until the conversation is deleted or rewritten again",
+                exc_info=True,
+            )
+            return
+        if deleted:
+            logger.info(
+                f"Thread {thread_id}: older checkpoints deleted: "
+                + ", ".join(f"{table}={rows}" for table, rows in deleted.items())
+            )
 
     async def athread_questions(self, thread_id: str) -> list[ThreadQuestion]:
         """The thread's questions on the COMMITTED checkpoint, in order (a
