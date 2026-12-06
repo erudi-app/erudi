@@ -21,7 +21,7 @@ import {
   takeBackArena,
   takeQueuedArena,
   takeQueuedItem,
-  takeReturnedArena,
+  restoreToComposer,
 } from "../shared/turns/arenaStore";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { FileText, Trash, Plus, Pencil, RotateCcw } from "lucide-react";
@@ -30,7 +30,7 @@ import CustomizePromptModal from "../components/modals/CustomizePromptModal";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import apiClient from "../services/api/client";
 import { createLogger } from "../utils/logger";
-import { baseName, getDisplayContent, isGenericFailure } from "../utils/messageContent";
+import { getDisplayContent, isGenericFailure } from "../utils/messageContent";
 import { withCuratedTurn } from "../utils/curatedTurns";
 import { withNotices } from "../utils/answerNotices";
 import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
@@ -43,13 +43,12 @@ const log = createLogger("ArenaPage");
 // the panel animations and the custom-prompt window.
 export default function ArenaPage() {
   const { t } = useTranslation();
-  const { models, panels, running, runningPanelId, queue, waiting, returned } = useArena();
+  const { models, panels, running, runningPanelId, queue, waiting } = useArena();
 
   const [addButtonAnimating, setAddButtonAnimating] = useState(false);
   const [appearingIds, setAppearingIds] = useState(() => new Set());
   const [removingIds, setRemovingIds] = useState(() => new Set());
   const [promptPanelId, setPromptPanelId] = useState(null);
-  const composerRef = useRef(null);
 
   // The short animation timers (add/remove a panel). Cleared on unmount: a
   // timer that fires after the page is gone would set state on an unmounted
@@ -89,31 +88,6 @@ export default function ArenaPage() {
       .catch((err) => log.error("Failed to fetch the local models", err));
   }, []);
 
-  // Prompts coming back into the composer (a stop with prompts queued, a take
-  // back, a queued prompt clicked), in order, above what is typed.
-  const restorePrompts = (prompts) => {
-    if (prompts.length === 0) return;
-    composerRef.current?.restore({
-      text: prompts
-        .map((prompt) => prompt.question)
-        .filter((text) => text.trim() !== "")
-        .join("\n\n"),
-      images: prompts.flatMap((prompt) => prompt.images),
-      imagePaths: prompts.flatMap((prompt) => prompt.imagePaths),
-      attachments: prompts.flatMap((prompt) =>
-        prompt.attachments.map((path) => ({ name: baseName(path), path }))
-      ),
-    });
-  };
-
-  // A comparison failed in every panel stopped the queue: its prompts come
-  // back into the composer (now, or when the page is shown again).
-  useEffect(() => {
-    if (returned.length > 0) restorePrompts(takeReturnedArena());
-    // restorePrompts reads only the composer's ref.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [returned]);
-
   // The square stops whatever the Arena runs or waits for: every panel keeps
   // its partial answer, the prompts still queued come back into the composer
   // and a regenerated answer waiting is cancelled; nothing is sent by itself.
@@ -121,20 +95,20 @@ export default function ArenaPage() {
   const handleStop = () => {
     const taken = takeQueuedArena();
     stopArena();
-    restorePrompts(taken);
+    restoreToComposer(taken);
   };
   useStopOnEscape(busy, handleStop);
 
   const handleTakeBack = () => {
     const taken = takeBackArena();
-    if (taken) restorePrompts(taken);
+    if (taken) restoreToComposer(taken);
   };
 
   // A queued prompt clicked comes back into the composer; a regenerated
   // answer clicked is cancelled.
   const handleEditQueued = (itemId) => {
     const prompt = takeQueuedItem(itemId);
-    if (prompt) restorePrompts([prompt]);
+    if (prompt) restoreToComposer([prompt]);
   };
 
   // Arrow Up in the empty composer brings back the last queued prompt.
@@ -421,7 +395,6 @@ export default function ArenaPage() {
                 a comparison runs the send button is the square Stop (Escape
                 too), and Enter queues the prompt. */}
             <QuestionInput
-              ref={composerRef}
               draftKey={ARENA_DRAFT_KEY}
               onSend={handleAsk}
               onStop={handleStop}

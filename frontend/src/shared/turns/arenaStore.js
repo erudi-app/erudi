@@ -16,6 +16,7 @@
 // queue.
 import apiClient from "../../services/api/client";
 import { askArena } from "../../services/arenaService";
+import { ARENA_DRAFT_KEY, queueRestore } from "../composerDrafts";
 import i18n from "../../i18n";
 import { createLogger } from "../../utils/logger";
 import { baseName } from "../../utils/messageContent";
@@ -56,9 +57,6 @@ let job = null;
 // stopped has none and leaves it as it is.
 let unseen = null;
 let viewing = false;
-// Prompts a failed comparison handed back (its queue stopped): they wait here
-// until the page puts them back into the Arena's composer.
-let returned = [];
 // The latest defaults request per panel: an answer for a model the panel has
 // since left is ignored.
 let defaultsRequests = {};
@@ -112,7 +110,6 @@ function buildSnapshot() {
     queue: queue.map(queuedView),
     // Something of the Arena's waits for the slot.
     waiting: queue.length > 0,
-    returned,
     status,
   });
 }
@@ -465,7 +462,7 @@ function finishJob(running) {
   // the queued prompts come back into the Arena's composer and nothing is
   // sent by itself. A partial failure keeps the queue going.
   if (!aborted && allFailed && queue.length > 0) {
-    returned = [...returned, ...drainQueue()];
+    restoreToComposer(drainQueue());
   }
   publish();
 }
@@ -584,15 +581,26 @@ export function takeQueuedItem(itemId) {
   return item.panelId === null ? promptOut(item) : null;
 }
 
-/** The prompts a failed comparison handed back, taken by the page once. */
-export function takeReturnedArena() {
-  if (returned.length === 0) {
-    return [];
+/**
+ * Puts prompts back into the Arena's composer, in order, above what is typed:
+ * the texts joined by a blank line, the images and documents appended. Queued
+ * for whichever Arena composer is alive, now or when the page is shown again.
+ */
+export function restoreToComposer(prompts) {
+  if (prompts.length === 0) {
+    return;
   }
-  const taken = returned;
-  returned = [];
-  publish();
-  return taken;
+  queueRestore(ARENA_DRAFT_KEY, {
+    text: prompts
+      .map((prompt) => prompt.question)
+      .filter((text) => text.trim() !== "")
+      .join("\n\n"),
+    images: prompts.flatMap((prompt) => prompt.images),
+    imagePaths: prompts.flatMap((prompt) => prompt.imagePaths),
+    attachments: prompts.flatMap((prompt) =>
+      prompt.attachments.map((path) => ({ name: baseName(path), path }))
+    ),
+  });
 }
 
 /**
@@ -677,7 +685,6 @@ export function resetArenaStore() {
   nextPanelId = 0;
   unseen = null;
   viewing = false;
-  returned = [];
   defaultsRequests = {};
   publish();
 }

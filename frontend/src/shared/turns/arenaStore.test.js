@@ -29,7 +29,6 @@ import {
   takeBackArena,
   takeQueuedArena,
   takeQueuedItem,
-  takeReturnedArena,
 } from "./arenaStore";
 import {
   configureTurnStore,
@@ -38,6 +37,7 @@ import {
   send as sendChat,
 } from "./turnStore";
 import { isEngineBusy } from "./engineSlot";
+import { ARENA_DRAFT_KEY, resetComposerDrafts, takeRestores } from "../composerDrafts";
 
 const enc = new TextEncoder();
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -111,6 +111,7 @@ const answers = () =>
 beforeEach(() => {
   resetTurnStore();
   resetArenaStore();
+  resetComposerDrafts();
   streams = [];
   localModels = MODELS;
   tracedFetchMock.mockReset();
@@ -454,12 +455,15 @@ describe("arenaStore", () => {
 
     expect(tracedFetchMock).not.toHaveBeenCalled();
     expect(getArenaSnapshot().queue).toEqual([]);
-    expect(getArenaSnapshot().returned).toHaveLength(2);
-    expect(takeReturnedArena()).toEqual([
-      { question: "q1", images: [], imagePaths: [], attachments: [] },
-      { question: "q2", images: [], imagePaths: [], attachments: ["/d/a.txt"] },
+    // Both come back into the Arena's composer, in order.
+    expect(takeRestores(ARENA_DRAFT_KEY)).toEqual([
+      {
+        text: "q1\n\nq2",
+        images: [],
+        imagePaths: [],
+        attachments: [{ name: "a.txt", path: "/d/a.txt" }],
+      },
     ]);
-    expect(getArenaSnapshot().returned).toEqual([]);
     expect(isEngineBusy()).toBe(false);
   });
 
@@ -472,7 +476,7 @@ describe("arenaStore", () => {
     streams.forEach((s) => s.end());
     await settle();
     expect(arenaCalls()).toHaveLength(4);
-    expect(getArenaSnapshot().returned).toEqual([]);
+    expect(takeRestores(ARENA_DRAFT_KEY)).toEqual([]);
     streams.slice(2).forEach((s) => s.end());
     await settle();
   });

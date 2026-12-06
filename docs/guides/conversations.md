@@ -606,13 +606,17 @@ app, not to the page that shows it. A session store (`turnStore.js`) owns the fe
 accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line splitting
 (`readNdjson.js`, shared with the Arena's reader) and the title stream, and serializes the
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
-backend's generation lock: one FIFO by arrival across the conversations and the Arena, which names
-its holder so a waiting message can say what it waits for). The Arena's comparison has its own
-session store (`arenaStore.js`): the panels, their answers of this session, the comparison running
-and the Arena's own queue, never mixed with a conversation's; a comparison (every panel's request)
-or one panel's regenerated answer holds the slot as one job, so leaving the Arena keeps it running,
-and one that ends out of sight marks the sidebar's Arena entry ready or failed until the Arena is
-opened. Nothing of it is persisted (the backend keeps no Arena history). The conversation page renders the rows it fetched plus the store's tail (the
+backend's generation lock: one FIFO by arrival across the conversations and the Arena). The
+Arena's comparison has its own session store (`arenaStore.js`): the panels, their answers of this
+session, the comparison running and the Arena's own queue, never mixed with a conversation's. A
+comparison (every panel's request) or one panel's regenerated answer holds the slot as one job, so
+leaving the Arena keeps it running; the model list is read again before each job, and a panel whose
+model is gone takes the model at its place. A job that ends out of sight marks the sidebar's Arena
+entry until the Arena is opened: failed when every panel of it failed, ready otherwise, a newer
+job's outcome replacing an older one and a job the user stopped leaving it as it is. As in a
+conversation, a comparison failed in every panel stops the Arena's queue and puts its prompts back
+into the Arena's composer. Nothing of it is persisted (the backend keeps no Arena history).
+The conversation page renders the rows it fetched plus the store's tail (the
 live bubbles, and the just-ended turn until a refetch of rows newer than the turn covers it), so an
 answer keeps being written when the user looks elsewhere, the sidebar marks its conversation —
 answering while it writes, then answer ready or failed until the conversation is seen again — and
