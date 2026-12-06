@@ -219,9 +219,14 @@ describe("the answer keeps running while I look elsewhere", () => {
     });
 
     switchTo(rerender, "7");
-    await waitFor(() => expect(answers()).toContain("finished while away"));
+    // The store's settled tail answers at once; the rows come from a read
+    // that lands later. Wait for that read (the first row of A's thread)
+    // before judging the copies, so the check does not depend on the order
+    // the two arrive in.
+    await screen.findByText("earlier in A");
     // One copy: the persisted row, the store's settled tail acknowledged.
-    expect(answers().filter((t) => t === "finished while away")).toHaveLength(1);
-    expect(screen.getByText("earlier in A")).toBeTruthy();
+    await waitFor(() =>
+      expect(answers().filter((t) => t === "finished while away")).toHaveLength(1)
+    );
   });
 });
