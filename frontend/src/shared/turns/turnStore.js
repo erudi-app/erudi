@@ -1,0 +1,946 @@
+// The conversation turn store: a turn belongs to the app, not to the page
+// that shows it. A session singleton like shared/compactingConversations.js,
+// keyed by conversation id (strings, the route's form), holding the NDJSON
+// fetch, the accumulation (text, trace, notices), the title stream, the queue
+// and the statuses. Pages subscribe through useSyncExternalStore
+// (useConversationTurn / useTurnStatuses) and render the store's tail after
+// the rows they fetched; the store needs no page — a turn keeps running, and
+// a queued one dispatches, with no subscriber at all.
+import { tracedFetch } from "../../services/api/client";
+import { API_BASE_URL } from "../../config/api.js";
+import { createLogger } from "../../utils/logger";
+import { baseName } from "../../utils/messageContent";
+import { createTurnAccumulator, TURN_ID_REUSED } from "./ndjsonTurn";
+import { readNdjson } from "./readNdjson";
+import { requestSlot, resetEngineSlot } from "./engineSlot";
+
+export { isEngineBusy } from "./engineSlot";
+
+const log = createLogger("turnStore");
+
+// Streamed answer and thinking text reaches the subscribers at most once per
+// this many milliseconds (about 30 renders a second): a burst of tokens costs
+// one render of the message being written (#618). A timer rather than an
+// animation frame so that a hidden or minimized window, where frames stop,
+// keeps receiving.
+export const ANSWER_FLUSH_MS = 33;
+
+// The name the backend stores for a conversation with no title: a first turn
+// on a conversation still carrying it streams the title first.
+const DEFAULT_CONVERSATION_NAME = "New Conversation";
+
+// Test seam: the stream tests inject their fetch. Product code never calls it.
+let injectedFetcher = null;
+// The fetch used for every request: the injected one in tests, tracedFetch
+// otherwise — read at call time, so a test that partially mocks the API
+// client without streaming never touches it.
+const request = (...args) => (injectedFetcher ?? tracedFetch)(...args);
+export function configureTurnStore({ fetcher: injected } = {}) {
+  injectedFetcher = injected ?? null;
+}
+
+// id -> mutable record (internal). Snapshots are immutable per id: a flush
+// produces a new object for that id only, so only its subscribers re-render.
+const records = new Map();
+const snapshots = new Map();
+const listeners = new Set();
+// The conversation the user is looking at (null between pages): what decides
+// a turn ends seen or unseen.
+let viewing = null;
+// +1 on any turn end, any conversation: the loaded model may have changed.
+let engineVersionCounter = 0;
+// The sidebar's statuses: one stable Map, rebuilt only when an entry changes.
+let statusesCache = new Map();
+
+const EMPTY_SNAPSHOT = Object.freeze({
+  status: "idle",
+  live: null,
+  settled: null,
+  queue: Object.freeze([]),
+  memoryWarning: null,
+  engineFailure: null,
+  titleDraft: null,
+  retracting: null,
+  endedSeq: 0,
+});
+
+// A v4 UUID for `client_turn_id` (the backend validates the format): through
+// randomUUID when the runtime has it, hand-rolled from getRandomValues
+// otherwise.
+const newTurnId = () => {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+const notify = () => {
+  listeners.forEach((listener) => listener());
+};
+
+function ensureRecord(id) {
+  const key = String(id);
+  let record = records.get(key);
+  if (!record) {
+    record = {
+      id: key,
+      queue: [],
+      live: null,
+      settled: null,
+      memoryWarning: null,
+      engineFailure: null,
+      titleDraft: null,
+      endedSeq: 0,
+      unseen: null,
+      // Once true, the conversation is known non-empty: the first-turn probe
+      // is skipped for the rest of the session.
+      probeSettled: false,
+      flusher: null,
+      dropped: false,
+      // While a DELETE is in flight (beginConversationDelete), queued items
+      // wait on this gate instead of posting.
+      deleteGate: null,
+      // While a take-back's request is in flight (`retract`): what the thread
+      // keeps showing, dimmed, and the gate the conversation's next dispatch
+      // waits on, so the backend has removed the exchange before the next
+      // message is read against it.
+      retracting: null,
+      retractGate: null,
+      // The highest persisted row id the backend has named for this
+      // conversation (`turn` / `done` ids), raising queued turns' baselines.
+      maxKnownRowId: null,
+    };
+    records.set(key, record);
+  }
+  return record;
+}
+
+// `view` is the live accumulator's state, computed once per publish and
+// shared with buildSnapshot (never per stream line).
+const statusOf = (record, view) => {
+  if (view) {
+    if (view.firstEventSeen) {
+      return "streaming";
+    }
+    return view.reloading || view.compacting ? "loading-model" : "waiting";
+  }
+  if (record.queue.length > 0) {
+    return "queued";
+  }
+  if (record.unseen === "error") {
+    return "error-unseen";
+  }
+  if (record.unseen === "done") {
+    return "done-unseen";
+  }
+  return "idle";
+};
+
+const userBubbleOf = (item) => ({
+  content: item.question,
+  images: item.images,
+  imagePaths: item.imagePaths,
+  attachmentNames: item.attachmentPaths.map(baseName),
+});
+
+function buildSnapshot(record) {
+  const live = record.live;
+  // One read of the accumulator per publish: the trace is copied here and
+  // nowhere else on the hot path.
+  const view = live ? live.acc.view() : null;
+  return {
+    status: statusOf(record, view),
+    live: live
+      ? {
+          turnId: live.turnId,
+          baselineRowId: live.item.baselineRowId,
+          user: userBubbleOf(live.item),
+          assistant: {
+            content: view.content,
+            trace: view.trace,
+            streaming: true,
+            reloading: view.reloading,
+            compacting: view.compacting,
+          },
+          firstReply: live.firstReply && !view.firstEventSeen,
+          userMessageId: view.userMessageId,
+        }
+      : null,
+    settled: record.settled,
+    queue: record.queue.map((item) => ({ turnId: item.turnId, user: userBubbleOf(item) })),
+    memoryWarning: record.memoryWarning,
+    engineFailure: record.engineFailure,
+    titleDraft: record.titleDraft,
+    retracting: record.retracting,
+    endedSeq: record.endedSeq,
+  };
+}
+
+const sameStatusEntry = (a, b) =>
+  a && b && a.status === b.status && a.queued === b.queued && a.titleDraft === b.titleDraft;
+
+function publish(id) {
+  const key = String(id);
+  const record = records.get(key);
+  if (!record || record.dropped) {
+    snapshots.delete(key);
+    if (statusesCache.has(key)) {
+      statusesCache = new Map(statusesCache);
+      statusesCache.delete(key);
+    }
+    notify();
+    return;
+  }
+  const snapshot = buildSnapshot(record);
+  snapshots.set(key, snapshot);
+  const entry = {
+    status: snapshot.status,
+    queued: record.queue.length,
+    titleDraft: record.titleDraft,
+  };
+  if (!sameStatusEntry(statusesCache.get(key), entry)) {
+    statusesCache = new Map(statusesCache);
+    statusesCache.set(key, entry);
+  }
+  notify();
+}
+
+// ---------------------------------------------------------------------------
+// The coalescing window (#618), moved as is from the page: the first token
+// paints at once, tokens that arrive inside the window wait for its end, and
+// one paint carries them all; every other event paints now.
+function makeCoalescer(paint) {
+  let window = null;
+  let pending = false;
+  const paintNow = () => {
+    pending = false;
+    paint();
+  };
+  const open = () => {
+    window = setTimeout(() => {
+      window = null;
+      if (pending) {
+        paintNow();
+        open();
+      }
+    }, ANSWER_FLUSH_MS);
+  };
+  return {
+    // `immediate` paints inside a window already open and leaves it running,
+    // so the tokens that follow still coalesce.
+    coalesce(immediate = false) {
+      if (window !== null && !immediate) {
+        pending = true;
+        return;
+      }
+      paintNow();
+      if (window === null) {
+        open();
+      }
+    },
+    now: paintNow,
+    // The final publication carries everything received: the window in
+    // progress has nothing left to say.
+    stop() {
+      clearTimeout(window);
+      window = null;
+      pending = false;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// First-turn probe (one GET per conversation and session, skipped once a turn
+// has run): whether this is the conversation's first exchange — no persisted
+// row before this turn, which drives the first-reply hint AND the title (plan
+// M6: a greeting that keeps the default name is never re-titled, while a
+// conversation emptied by a take-back has no rows and is titled again).
+// Derived here, never passed by the caller. The detail endpoint carries the
+// rows, so one request answers everything. On a probe failure the turn runs
+// untitled and unhinted — degraded, and the /query that follows would say
+// what is wrong.
+async function probeConversation(record, signal) {
+  if (record.probeSettled) {
+    return { first: false, title: false };
+  }
+  try {
+    const res = await request(`${API_BASE_URL}/conversations/${record.id}`, { signal });
+    const conversation = res.ok ? await res.json() : null;
+    const first = Boolean(
+      conversation && Array.isArray(conversation.messages) && conversation.messages.length === 0
+    );
+    const title = Boolean(
+      first && conversation.name === DEFAULT_CONVERSATION_NAME && !conversation.ephemeral
+    );
+    if (conversation && !first) {
+      record.probeSettled = true;
+    }
+    return { first, title };
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+    log.warn(`Could not read conversation ${record.id} before its turn`, error);
+    return { first: false, title: false };
+  }
+}
+
+// The title runs BEFORE the chat, holding the engine slot with it as ONE job:
+// llama.cpp runs one slot with no prompt cache, so a title that ran after the
+// first turn would overwrite the conversation's KV and the second message
+// would re-read the whole conversation. Both requests already serialize on
+// the backend's generation lock, so awaiting adds only the title's own time
+// before the chat request starts its attachment and Knowledge Base
+// preparation. The sidebar reads the title as it streams (`titleDraft`).
+async function streamTitle(record, question, signal) {
+  try {
+    const res = await request(`${API_BASE_URL}/conversations/${record.id}/generate_title`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+      signal,
+    });
+    if (!res.ok) {
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let fullTitle = "";
+    let titleDone = false;
+    while (!titleDone) {
+      const { done, value } = await reader.read();
+      titleDone = done;
+      if (done) {
+        break;
+      }
+      fullTitle += decoder.decode(value, { stream: true });
+      record.titleDraft = fullTitle.trim() || null;
+      publish(record.id);
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      // The user left or deleted the conversation: the caller says so once.
+      throw error;
+    }
+    log.error("Title generation failed", error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+// A 409 whose detail says the turn's `client_turn_id` already names a turn of
+// its conversation (`TURN_ID_REUSED` in
+// backend/src/domains/conversations/services.py): refused before anything was
+// written.
+async function isReusedTurnRefusal(response) {
+  if (response.status !== 409 || typeof response.json !== "function") {
+    return false;
+  }
+  try {
+    const body = await response.json();
+    return body?.error?.detail?.reason === TURN_ID_REUSED;
+  } catch {
+    // An unreadable body is not this refusal: the generic failure path says it.
+    return false;
+  }
+}
+
+async function runTurn(record, item) {
+  const id = record.id;
+  const live = record.live;
+  const { controller, acc } = live;
+  const leftByUser = () => controller.signal.aborted;
+  const paint = makeCoalescer(() => publish(id));
+
+  try {
+    // A change made just before sending (a slider still within its save
+    // delay, a save on its way) is saved first, so this turn runs on it. The
+    // conversation's stored values are then what the backend reads: the
+    // payload no longer carries them.
+    if (record.flusher) {
+      await record.flusher();
+    }
+
+    // The preparation (the first-turn probe and the title) answers to its
+    // own signal: Stop during it abandons the title but still sends the
+    // message, so the question is persisted and carries the interrupted
+    // marker (`stop`). Every other abort ends the whole turn.
+    try {
+      const probe = await probeConversation(record, live.prep.signal);
+      live.firstReply = probe.first;
+      publish(id);
+      if (probe.title) {
+        await streamTitle(record, item.question, live.prep.signal);
+      }
+    } catch (error) {
+      if (controller.signal.aborted || !live.prep.signal.aborted) {
+        throw error;
+      }
+      log.info(`Preparation of the turn of conversation ${id} stopped: the message is sent anyway`);
+    }
+    if (live.prep.signal.aborted) {
+      // A title cut short names nothing.
+      record.titleDraft = null;
+      publish(id);
+    }
+
+    const res = await request(`${API_BASE_URL}/conversations/${id}/query`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: item.question,
+        images: item.images,
+        image_paths: item.imagePaths,
+        attachments: item.attachmentPaths,
+        // The turn's id on this side (backend contract): the `turn` event
+        // echoes it with the persisted user row's id.
+        client_turn_id: item.turnId,
+      }),
+    });
+
+    if (res.ok) {
+      // The stream was read: its end may clear the amber memory warning (a
+      // refused or unsent turn says nothing about the machine's margin).
+      live.streamed = true;
+      let parseWarned = false;
+      try {
+        await readNdjson(res.body, (rawLine) => {
+          const line = rawLine.trim();
+          if (!line) {
+            return undefined;
+          }
+          let evt;
+          try {
+            evt = JSON.parse(line);
+          } catch (parseError) {
+            // The line is skipped and the stream goes on: degraded, once per
+            // turn so a garbled stream cannot flood the log.
+            if (!parseWarned) {
+              parseWarned = true;
+              log.warn(`Skipping an unparseable stream line (${line.length} chars)`, parseError);
+            }
+            return undefined;
+          }
+          // Per line: one O(1) reduction, no accumulator read (the snapshot
+          // is computed once per coalesced publish).
+          const { flush, immediate, done } = acc.apply(evt);
+          live.eventSeen = true;
+          if (live.stopRequested) {
+            // Stop came before the backend named the turn: it has persisted
+            // the question by now, so the turn ends here, with its marker.
+            controller.abort();
+          }
+          if (evt.t === "memory_warning") {
+            record.memoryWarning = {
+              reason: evt.reason,
+              footprintBytes: evt.footprint_bytes,
+            };
+          } else if (evt.t === "error" && evt.code) {
+            record.engineFailure = { code: evt.code, raw: evt.raw };
+          }
+          if (flush === "coalesce") {
+            paint.coalesce(immediate);
+          } else {
+            paint.now();
+          }
+          return done;
+        });
+      } catch (streamError) {
+        if (leftByUser()) {
+          log.info(`Answer of conversation ${id} abandoned: the user left or deleted it`);
+        } else {
+          log.error("Streaming error during response generation", streamError);
+          acc.connectionLost();
+          paint.now();
+        }
+      }
+    } else if (await isReusedTurnRefusal(res)) {
+      // Refused before anything was written: nothing to store, not a defect.
+      log.warn(`Message to conversation ${id} refused: its turn id was already used`);
+      live.persistedNothing = true;
+      acc.refusedTurnReuse();
+      paint.now();
+    } else {
+      // The backend refused the request outright (500/503/404/422): it
+      // persisted NOTHING — no user row, no answer. The red failure lives in
+      // the store's tail alone until a refetch lands; writing an error row
+      // from here (the old store_error_message POST) would store an orphan
+      // answer with no question.
+      log.error("Server error during response generation", { status: res.status });
+      live.persistedNothing = true;
+      acc.httpFailure();
+      paint.now();
+    }
+  } catch (error) {
+    if (leftByUser()) {
+      log.info(`Message to conversation ${id} abandoned: the user left or deleted it`);
+    } else {
+      // The send itself failed (the title or the POST never answered): the
+      // same red line as a dropped stream, so the turn never ends silently.
+      log.error("Failed to send message", error);
+      acc.connectionLost();
+      paint.now();
+    }
+  } finally {
+    paint.stop();
+  }
+}
+
+function finalizeTurn(record, item, aborted) {
+  if (!record.live || record.live.item !== item) {
+    return;
+  }
+  const { acc, turnId, streamed, persistedNothing, retracted } = record.live;
+  const final = acc.finalView();
+  record.live = null;
+  engineVersionCounter += 1;
+  if (retracted) {
+    // The user took this message back (`retract`): nothing of the turn
+    // settles into the thread, it is not an exchange that ran (the title
+    // probe stays armed) and `retract` raises the refetch signal itself once
+    // the backend has removed the rows.
+    record.unseen = null;
+    publish(record.id);
+    return;
+  }
+  // A turn that posted /query ran on the conversation: it is no first
+  // exchange any more, whatever the title stream produced.
+  if (streamed) {
+    record.probeSettled = true;
+  }
+  // The persisted row ids the backend named: a later queued turn's coverage
+  // baseline starts above them (an earlier identical message never covers it).
+  if (final.userMessageId !== null || final.assistantMessageId !== null) {
+    record.maxKnownRowId = Math.max(
+      record.maxKnownRowId ?? 0,
+      final.userMessageId ?? 0,
+      final.assistantMessageId ?? 0
+    );
+  }
+  if (record.dropped) {
+    // The conversation is gone (deleted, or an ephemeral one left): nothing
+    // to keep, nobody to tell beyond the engine version.
+    notify();
+    return;
+  }
+  record.settled = {
+    turnId,
+    baselineRowId: item.baselineRowId,
+    user: userBubbleOf(item),
+    assistant: {
+      content: final.content,
+      trace: final.trace,
+      streaming: false,
+    },
+    userMessageId: final.userMessageId,
+    assistantMessageId: final.assistantMessageId,
+    // Ended without `done` (stopped, connection lost): what the backend
+    // persisted for the answer is authoritative and never matches the
+    // accumulated text — the page covers it by position, not content.
+    completed: final.sawDone,
+    // The backend persisted nothing at all (a refusal before the stream):
+    // the page releases this settled turn at the first refetch.
+    transient: Boolean(persistedNothing),
+  };
+  // A turn that REALLY ended (`done`, no error) with no memory warning
+  // clears the amber block: the margin recovered (compaction sufficed, or
+  // the model changed). A refusal, a stop or a lost connection says nothing
+  // about the machine and leaves the warning alone.
+  if (final.sawDone && !final.sawError && !final.sawMemoryWarning) {
+    record.memoryWarning = null;
+  }
+  if (!persistedNothing) {
+    record.endedSeq += 1;
+  }
+  // The turn ended out of sight (another conversation, another page, a
+  // hidden window): the sidebar says so until the conversation is viewed. A
+  // turn the user aborted is not an unseen answer.
+  const seen = viewing === record.id && !(typeof document !== "undefined" && document.hidden);
+  record.unseen = seen || aborted ? null : final.sawError ? "error" : "done";
+  publish(record.id);
+}
+
+async function dispatch(record, item) {
+  const release = await requestSlot("chat", record.id);
+  // A DELETE is in flight for this conversation: the item keeps its place in
+  // the queue (the delete may fail) but posts nothing meanwhile, and the slot
+  // waits with it — the backend is busy deleting anyway.
+  if (record.deleteGate) {
+    await record.deleteGate.promise;
+  }
+  if (record.retractGate) {
+    await record.retractGate.promise;
+  }
+  if (item.cancelled || record.dropped) {
+    release();
+    return;
+  }
+  record.queue = record.queue.filter((queued) => queued !== item);
+  // A queued item was sent before the earlier turns persisted their rows:
+  // its coverage baseline rises to the ids they reported, so an earlier
+  // identical message never covers this one's bubbles.
+  if (record.maxKnownRowId !== undefined && record.maxKnownRowId !== null) {
+    item.baselineRowId = Math.max(item.baselineRowId ?? 0, record.maxKnownRowId);
+  }
+  record.live = {
+    item,
+    turnId: item.turnId,
+    controller: new AbortController(),
+    acc: createTurnAccumulator({ conversationId: record.id }),
+    firstReply: false,
+    streamed: false,
+    persistedNothing: false,
+    prep: new AbortController(),
+    eventSeen: false,
+    stopRequested: false,
+  };
+  const { prep, controller: turnController } = record.live;
+  turnController.signal.addEventListener("abort", () => prep.abort());
+  publish(record.id);
+  try {
+    await runTurn(record, item);
+  } finally {
+    finalizeTurn(record, item, record.live?.controller.signal.aborted ?? true);
+    release();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// API
+
+/**
+ * Sends a turn. Starts at once when nothing holds the engine; otherwise waits
+ * its turn — behind this conversation's own turn or another one's — and
+ * dispatches by itself, page mounted or not. `baselineRowId` is the highest
+ * persisted row id the caller saw at send time: only rows NEWER than it may
+ * cover this turn's bubbles (#303 — an old row with the same text never hides
+ * a re-sent message).
+ */
+export function send(
+  id,
+  { question, images = [], imagePaths = [], attachments = [], baselineRowId = null } = {}
+) {
+  const record = ensureRecord(id);
+  record.dropped = false;
+  const item = {
+    turnId: newTurnId(),
+    question,
+    images,
+    imagePaths,
+    attachmentPaths: attachments,
+    baselineRowId,
+    cancelled: false,
+  };
+  record.queue.push(item);
+  publish(record.id);
+  dispatch(record, item);
+}
+
+/** Aborts the live turn (the Stop gesture; also the first step of a delete).
+ * The abort is the user's, so it is neither an error nor a red bubble. */
+export function stop(id) {
+  const live = records.get(String(id))?.live;
+  if (!live) {
+    return;
+  }
+  if (live.eventSeen || live.retracted) {
+    live.controller.abort();
+    return;
+  }
+  // Nothing of the turn is persisted before the backend's first event. The
+  // title is abandoned, but the message still goes out and the turn ends at
+  // that first event: the question and its "Answer interrupted" marker are
+  // saved, and the title is never stored.
+  live.stopRequested = true;
+  live.prep.abort();
+}
+
+/**
+ * Takes back the live message: the turn is aborted (the title stream
+ * included), this conversation's queued messages leave the queue, and the
+ * backend removes the exchange by the turn's id (`POST .../turns/{id}/retract`,
+ * harmless when nothing was persisted yet). Resolves with what the composer
+ * gets back, the taken-back message first and the queued ones after it in
+ * order: `{ user, queued, failed, removed }`, each item as `takeQueued`
+ * returns it. `removed` says the backend deleted the exchange (and the pasted
+ * images' files with it). `failed` says the backend did not confirm (the exchange may remain in the
+ * thread): the content is returned all the same, nothing typed is ever lost.
+ * Resolves null when this conversation has no live turn, when `turnId` is not
+ * the live turn's, or when the turn is already being taken back. While the
+ * request is in flight the thread keeps the message (`retracting`) and the
+ * conversation's next message waits for the answer. When the removal
+ * emptied the conversation (`title_reset`) the next first message is titled
+ * again.
+ */
+export async function retract(id, turnId) {
+  const record = records.get(String(id));
+  const live = record?.live;
+  // One take-back per turn, and only of the turn the user clicked: a second
+  // click, or a click on a turn that has since been replaced, does nothing.
+  if (!live || live.retracted || (turnId !== undefined && turnId !== live.turnId)) {
+    return null;
+  }
+  const { item } = live;
+  let openGate;
+  record.retractGate = {
+    promise: new Promise((resolve) => {
+      openGate = resolve;
+    }),
+  };
+  record.retracting = { turnId: live.turnId, user: userBubbleOf(item) };
+  // Before the abort: the slot the turn frees must not start a queued item.
+  const queued = takeQueued(id);
+  live.retracted = true;
+  live.controller.abort();
+  record.titleDraft = null;
+  publish(record.id);
+  const user = {
+    question: item.question,
+    images: item.images,
+    imagePaths: item.imagePaths,
+    attachments: item.attachmentPaths,
+  };
+  let failed = false;
+  let removed = false;
+  try {
+    const res = await request(
+      `${API_BASE_URL}/conversations/${record.id}/turns/${live.turnId}/retract`,
+      { method: "POST" }
+    );
+    if (res.ok) {
+      const body = await res.json().catch(() => ({}));
+      removed = body?.removed === true;
+      if (body?.title_reset) {
+        record.probeSettled = false;
+        record.titleDraft = null;
+      }
+    } else {
+      failed = true;
+      log.warn(`Taking back the message of conversation ${record.id} failed (HTTP ${res.status})`);
+    }
+  } catch (error) {
+    failed = true;
+    log.warn(`Taking back the message of conversation ${record.id} failed`, error);
+  }
+  // The page reads the rows again either way (and the sidebar its name).
+  record.retracting = null;
+  record.retractGate = null;
+  openGate();
+  record.endedSeq += 1;
+  publish(record.id);
+  return { user, queued, failed, removed };
+}
+
+/**
+ * Stop with messages waiting: the queued messages leave the queue and are
+ * returned in order, in the shape the composer's `restore` takes, so the page
+ * puts them back above what is typed. They post nothing. Another
+ * conversation's queue is never touched.
+ */
+export function takeQueued(id) {
+  const record = records.get(String(id));
+  if (!record || record.queue.length === 0) {
+    return [];
+  }
+  const taken = record.queue.map((item) => {
+    item.cancelled = true;
+    return {
+      question: item.question,
+      images: item.images,
+      imagePaths: item.imagePaths,
+      attachments: item.attachmentPaths,
+    };
+  });
+  record.queue = [];
+  publish(record.id);
+  return taken;
+}
+
+/**
+ * A DELETE is about to go out for this conversation: its live answer is
+ * aborted (the backend deletes only once the turn has ended, and the abort
+ * ends it now), and its queued messages hold — they are dropped only once the
+ * delete succeeded (`dropConversation`), so a failed delete loses nothing.
+ */
+export function beginConversationDelete(id) {
+  const record = records.get(String(id));
+  if (!record) {
+    return;
+  }
+  if (!record.deleteGate) {
+    let open;
+    const promise = new Promise((resolve) => {
+      open = resolve;
+    });
+    record.deleteGate = { promise, open };
+  }
+  record.live?.controller.abort();
+}
+
+/** The DELETE failed: the queue runs again, nothing was lost. */
+export function conversationDeleteFailed(id) {
+  const record = records.get(String(id));
+  if (record?.deleteGate) {
+    record.deleteGate.open();
+    record.deleteGate = null;
+  }
+}
+
+/**
+ * The conversation is gone (deleted from the history row, or an ephemeral one
+ * left, #428): its answer is aborted — the user asked for it, so the abort is
+ * neither an error nor a red bubble — and its queue is dropped.
+ */
+export function dropConversation(id) {
+  const record = records.get(String(id));
+  if (!record) {
+    return;
+  }
+  record.dropped = true;
+  record.queue.forEach((item) => {
+    item.cancelled = true;
+  });
+  record.queue = [];
+  record.live?.controller.abort();
+  // A dispatch parked on the delete gate wakes up, sees the drop and
+  // releases the slot.
+  record.deleteGate?.open();
+  record.deleteGate = null;
+  records.delete(record.id);
+  publish(record.id);
+}
+
+/**
+ * The page shows conversation `id` now (null when no conversation page is
+ * mounted): what decides a turn ends seen, and what clears the unseen state.
+ */
+export function setViewing(id) {
+  viewing = id === null || id === undefined ? null : String(id);
+  const record = viewing ? records.get(viewing) : null;
+  if (record && record.unseen) {
+    record.unseen = null;
+    publish(record.id);
+  }
+}
+
+// A turn that ended while the window was hidden or unfocused marked its
+// conversation unseen even though its page is the one shown: the answer is
+// seen the moment the window comes back to it.
+if (typeof window !== "undefined") {
+  const clearUnseenOnReturn = () => {
+    if (typeof document !== "undefined" && document.hidden) {
+      return;
+    }
+    const record = viewing ? records.get(viewing) : null;
+    if (record && record.unseen) {
+      record.unseen = null;
+      publish(record.id);
+    }
+  };
+  window.addEventListener("focus", clearUnseenOnReturn);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", clearUnseenOnReturn);
+  }
+}
+
+/** The page's refetch covered the settled turn (#303): the tail drops it. */
+export function acknowledgeSettled(id) {
+  const record = records.get(String(id));
+  if (record?.settled) {
+    record.settled = null;
+    publish(record.id);
+  }
+}
+
+/**
+ * Clears the amber memory warning — when the page leaves the conversation,
+ * when its model changes, or when the contention ended (`reason` then names
+ * what may be cleared, so a warning of another reason that replaced it
+ * meanwhile stays).
+ */
+export function clearMemoryWarning(id, { reason } = {}) {
+  const record = records.get(String(id));
+  if (!record || !record.memoryWarning) {
+    return;
+  }
+  if (reason && record.memoryWarning.reason !== reason) {
+    return;
+  }
+  record.memoryWarning = null;
+  publish(record.id);
+}
+
+/** The engine-failure dialog was dismissed. */
+export function clearEngineFailure(id) {
+  const record = records.get(String(id));
+  if (record?.engineFailure) {
+    record.engineFailure = null;
+    publish(record.id);
+  }
+}
+
+/**
+ * The page registers its settings flush (useConversationSettings.flush): a
+ * turn dispatched for this conversation awaits it first, so a change still
+ * within its save delay is on the turn. Returns the unregister function.
+ */
+export function registerFlusher(id, flush) {
+  const record = ensureRecord(id);
+  record.flusher = flush;
+  return () => {
+    if (record.flusher === flush) {
+      record.flusher = null;
+    }
+  };
+}
+
+export function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The immutable snapshot of one conversation (stable between changes). */
+export function getSnapshot(id) {
+  return snapshots.get(String(id)) ?? EMPTY_SNAPSHOT;
+}
+
+/**
+ * The sidebar's statuses: a stable `Map<id, {status, queued, titleDraft}>`,
+ * a new Map only when an entry changed (never on a token flush).
+ */
+export function getStatuses() {
+  return statusesCache;
+}
+
+/** +1 on any turn end, any conversation: the loaded model may have changed. */
+export function engineVersion() {
+  return engineVersionCounter;
+}
+
+/** Test helper: abort everything and forget every conversation. */
+export function resetTurnStore() {
+  for (const record of records.values()) {
+    record.dropped = true;
+    record.queue.forEach((item) => {
+      item.cancelled = true;
+    });
+    record.queue = [];
+    record.live?.controller.abort();
+    record.deleteGate?.open();
+    record.deleteGate = null;
+  }
+  records.clear();
+  snapshots.clear();
+  statusesCache = new Map();
+  viewing = null;
+  engineVersionCounter = 0;
+  injectedFetcher = null;
+  resetEngineSlot();
+  notify();
+}

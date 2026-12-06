@@ -44,6 +44,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
@@ -137,6 +138,7 @@ const pushAndSettle = async (ctrl, str) => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();

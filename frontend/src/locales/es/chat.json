@@ -15,7 +15,12 @@
     "searchLabel": "Buscar conversaciones",
     "clearSearch": "Borrar la búsqueda",
     "noResults": "Ninguna conversación coincide.",
-    "searchFailed": "La búsqueda ha fallado. Inténtalo de nuevo."
+    "searchFailed": "La búsqueda ha fallado. Inténtalo de nuevo.",
+    "badge": {
+      "answering": "Respondiendo",
+      "ready": "Respuesta lista",
+      "failed": "La respuesta ha fallado"
+    }
   },
   "export": {
     "action": "Exportar como Markdown",
@@ -88,7 +93,8 @@
       "description": "Ver cuánto del contexto del modelo ocupa esta conversación"
     },
     "needsConversation": "{{command}} funciona cuando la conversación ya existe: envía un primer mensaje.",
-    "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero con Modelo."
+    "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero con Modelo.",
+    "waitForAnswer": "Espera a que termine la respuesta para usar /{{command}}."
   },
   "config": {
     "title": "Ajustes de la conversación",
@@ -165,6 +171,7 @@
     "empty": "No se puede usar ningún modelo instalado. Abre Modelos para descargar uno."
   },
   "composer": {
+    "stop": "Detener — conservar la respuesta",
     "placeholder": "Haz una pregunta…",
     "placeholderNew": "Pregúntame lo que quieras...",
     "attachImage": "Adjuntar imagen",
@@ -206,7 +213,10 @@
     "copy": "Copiar mensaje",
     "copyCode": "Copiar el código",
     "star": "Destacar mensaje",
-    "interrupted": "Respuesta interrumpida"
+    "interrupted": "Respuesta interrumpida",
+    "takeBack": "Retirar mi mensaje",
+    "takingBack": "Retirando el mensaje…",
+    "takeBackFailed": "No se pudo confirmar la retirada. Tu mensaje ha vuelto al cuadro de texto; la copia anterior puede seguir en la conversación."
   },
   "thread": {
     "backToBottom": "Volver al último mensaje"

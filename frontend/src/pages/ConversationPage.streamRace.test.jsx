@@ -46,6 +46,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
@@ -125,6 +126,7 @@ const pushAndSettle = async (ctrl, str) => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
@@ -195,8 +197,9 @@ describe("refetch vs stream races (#303)", () => {
       if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
       if (u.includes("fetch_messages")) {
         fetchCount += 1;
-        if (fetchCount === 2) {
-          // Turn 1's end-of-turn refetch: held until mid-turn-2.
+        // Call 1 is the page load, call 2 the first turn's store probe:
+        // call 3 is turn 1's end-of-turn refetch, held until mid-turn-2.
+        if (fetchCount === 3) {
           await staleFetch;
         }
         return { ok: true, json: async () => turn1Rows };

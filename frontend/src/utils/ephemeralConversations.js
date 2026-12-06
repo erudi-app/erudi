@@ -2,7 +2,7 @@ import { matchPath } from "react-router-dom";
 import { API_BASE_URL } from "../config/api.js";
 import { tracedFetch } from "../services/api/client";
 import { dropDraft } from "../shared/composerDrafts";
-import { abortTurns, resetConversationTurns } from "./conversationTurns";
+import { dropConversation, resetTurnStore } from "../shared/turns/turnStore";
 import { createLogger } from "./logger";
 
 // Ephemeral conversations (#428): the renderer's half. A conversation created
@@ -11,11 +11,12 @@ import { createLogger } from "./logger";
 // any other page), and when the window closes or reloads (`pagehide`).
 // `EphemeralConversationGuard` (mounted once, inside the router) watches both
 // and calls `leaveConversation`; the conversation page marks the
-// conversations it shows as ephemeral. Leaving aborts the conversation's
-// streaming answer (utils/conversationTurns.js) before the DELETE goes out.
-// The backend waits for that turn to end before it deletes anything, and
-// deletes what the renderer could not (the app quit, a crash) at shutdown
-// and at the next start.
+// conversations it shows as ephemeral. Leaving drops the conversation from
+// the turn store (shared/turns/turnStore.js) before the DELETE goes out: its
+// streaming answer is aborted and its queued messages dropped — an ephemeral
+// conversation never answers in the background. The backend waits for that
+// turn to end before it deletes anything, and deletes what the renderer could
+// not (the app quit, a crash) at shutdown and at the next start.
 
 const log = createLogger("ephemeralConversations");
 
@@ -52,7 +53,7 @@ export function isEphemeral(id) {
 export async function leaveConversation(id, { fetcher = tracedFetch, keepalive = false } = {}) {
   const k = key(id);
   if (!ephemeralIds.delete(k)) return false;
-  abortTurns(k);
+  dropConversation(k);
   dropDraft(k);
   const url = `${API_BASE_URL}/conversations/${k}`;
   if (keepalive) {
@@ -81,5 +82,5 @@ export async function leaveConversation(id, { fetcher = tracedFetch, keepalive =
 /** Test helper: forget every conversation and answer. */
 export function resetEphemeralConversations() {
   ephemeralIds.clear();
-  resetConversationTurns();
+  resetTurnStore();
 }

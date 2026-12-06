@@ -54,10 +54,12 @@ import {
   leaveConversation,
   resetEphemeralConversations,
 } from "../utils/ephemeralConversations";
-import { abortTurns } from "../utils/conversationTurns";
+import { dropConversation, getSnapshot, subscribe } from "../shared/turns/turnStore";
 
 const detail = (ephemeral) => ({
   id: 7,
+  // Still at the default name: only `ephemeral` may skip the title.
+  name: "New Conversation",
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -156,6 +158,16 @@ describe("ConversationPage, ephemeral conversation", () => {
     await renderAndSettle();
     await screen.findByText("HEADER_EPHEMERAL");
 
+    // Every state the bubble goes through is observed AS IT EXISTS: none may
+    // ever carry an error line, abort included.
+    const bubbleStates = [];
+    const unsubscribe = subscribe(() => {
+      const live = getSnapshot("7").live;
+      if (live) bubbleStates.push(live.assistant.content);
+      const settled = getSnapshot("7").settled;
+      if (settled) bubbleStates.push(settled.assistant.content);
+    });
+
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(screen.getAllByTestId("answer").at(-1).textContent).toBe("Partial"));
     const querySignal = tracedFetchMock.mock.calls.find(([u]) => String(u).includes("/query"))[1]
@@ -169,8 +181,12 @@ describe("ConversationPage, ephemeral conversation", () => {
     expect(querySignal.aborted).toBe(true);
     expect(calls("store_error_message")).toBe(0);
     await act(async () => {});
-    const answers = screen.getAllByTestId("answer").map((a) => a.textContent);
-    expect(answers.join(" ")).not.toContain("ERROR");
+    unsubscribe();
+    // The bubble streamed, then the conversation was dropped (the route has
+    // already left it in the real app): no state of it was ever red.
+    expect(bubbleStates.length).toBeGreaterThan(0);
+    expect(bubbleStates.join(" ")).not.toContain("ERROR");
+    expect(screen.queryAllByTestId("answer")).toHaveLength(0);
     expect(logMock.error).not.toHaveBeenCalled();
   });
 
@@ -186,7 +202,7 @@ describe("ConversationPage, ephemeral conversation", () => {
 
     // What the history row does before its DELETE.
     await act(async () => {
-      abortTurns("7");
+      dropConversation("7");
     });
 
     expect(querySignal.aborted).toBe(true);

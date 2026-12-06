@@ -43,6 +43,7 @@ vi.mock("../components/modals/EngineFailureModal", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore, send } from "../shared/turns/turnStore";
 
 const MODELS = [
   { id: 1, name: "Qwen3-4B", supports_tools: true, supports_tools_wire: true },
@@ -148,6 +149,7 @@ const renderPage = async () => {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   Element.prototype.scrollTo = () => {};
   detail = { ...DETAIL };
   order = [];
@@ -225,7 +227,11 @@ describe("the header", () => {
     await waitFor(() => expect(reads()).toBe(1));
 
     typeAndEnter("Hello again");
-    await waitFor(() => expect(composer().disabled).toBe(true));
+    // The composer stays usable while the answer is written (#604); the
+    // model picker locking is what says the turn is live.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Qwen3-4B/ }).disabled).toBe(true)
+    );
     await act(async () => {
       stream.push('{"t":"memory_reload","reason":"manual"}');
     });
@@ -296,11 +302,12 @@ describe("slash commands in the composer", () => {
 
     typeAndEnter("Hello");
     await waitFor(() => expect(queries()).toHaveLength(1));
-    expect(queries()[0][1]).toMatchObject({
-      temperature: 0.3,
-      top_p: 0.9,
-      custom_prompt: "Gemma rules",
-    });
+    // The turn carries no sampling or instructions: the save above landed
+    // first (the turn store awaits the settings flush), and the backend reads
+    // the conversation's stored values.
+    expect(queries()[0][1]).not.toHaveProperty("temperature");
+    expect(queries()[0][1]).not.toHaveProperty("custom_prompt");
+    expect(queries()[0][1].question).toBe("Hello");
   });
 
   it("the header's model name picks through the same PATCH as /model (#704)", async () => {
@@ -387,7 +394,9 @@ describe("sending right after a change", () => {
     await waitFor(() => expect(queries()).toHaveLength(1));
     expect(order.map(([kind]) => kind)).toEqual(["patch", "query"]);
     expect(order[0][1]).toEqual({ temperature: 1.3 });
-    expect(queries()[0][1].temperature).toBe(1.3);
+    // The turn carries no sampling: the save landed first, and the backend
+    // reads the stored value on this very turn.
+    expect(queries()[0][1]).not.toHaveProperty("temperature");
   });
 });
 
@@ -399,7 +408,11 @@ describe("while an answer streams", () => {
     );
     await renderPage();
     typeAndEnter("A long answer please");
-    await waitFor(() => expect(composer().disabled).toBe(true));
+    // The composer stays usable while the answer is written (#604); the
+    // model picker locking is what says the turn is live.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Qwen3-4B/ }).disabled).toBe(true)
+    );
     return stream;
   };
 
@@ -530,7 +543,13 @@ describe("switching conversation while the previous one still loads", () => {
 
     typeAndEnter("Hello B");
     await waitFor(() => expect(queries()).toHaveLength(1));
-    expect(queries()[0][1].custom_prompt).toBe("B's instructions");
+    // The turn goes to B's conversation; its stored row (B's instructions)
+    // is what the backend reads.
+    const queryUrls = tracedFetchMock.mock.calls
+      .map(([u]) => String(u))
+      .filter((u) => u.includes("/query"));
+    expect(queryUrls).toHaveLength(1);
+    expect(queryUrls[0]).toContain("/conversations/8/query");
   });
 });
 
@@ -674,16 +693,17 @@ describe("/config follows the conversation's model", () => {
 });
 
 describe("the first message from the new-conversation page", () => {
-  it("is sent with the values of the conversation as created", async () => {
-    locationMock.state = { initialQuestion: "First question" };
+  it("reaches the backend through the turn store, with no values (the created row holds them)", async () => {
+    // ChatPage created the conversation with the draft's values, then handed
+    // the first turn to the store — no router-state handoff. The /query body
+    // carries the question alone: the backend reads the stored row.
     detail = { ...DETAIL, temperature: 0.4, top_p: 0.6, custom_prompt: "Saved for the model" };
+    send("7", { question: "First question" });
     render(<ConversationPage />);
     await waitFor(() => expect(queries()).toHaveLength(1));
-    expect(queries()[0][1]).toMatchObject({
-      question: "First question",
-      temperature: 0.4,
-      top_p: 0.6,
-      custom_prompt: "Saved for the model",
-    });
+    expect(queries()[0][1].question).toBe("First question");
+    expect(queries()[0][1]).not.toHaveProperty("temperature");
+    expect(queries()[0][1]).not.toHaveProperty("custom_prompt");
+    expect(await screen.findByText("First question")).toBeTruthy();
   });
 });

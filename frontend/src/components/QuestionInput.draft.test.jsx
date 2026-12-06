@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
-import React, { createRef } from "react";
+import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 
-// A draft per conversation, and the restore() handle: the composer keeps
+// A draft per conversation, and the messages put back (queueRestore): the composer keeps
 // unsent text, images and documents under its draftKey, and nothing of one
 // conversation's draft reaches another.
 
 import QuestionInput from "./QuestionInput.jsx";
-import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
+import {
+  getDraft,
+  queueRestore,
+  resetComposerDrafts,
+  setDraft,
+  takeRestores,
+} from "../shared/composerDrafts";
 
 const IMG = "data:image/png;base64,AAAA";
 // A real PNG signature plus filler: enough for the composer's byte check.
@@ -85,20 +91,19 @@ describe("QuestionInput drafts", () => {
   });
 });
 
-describe("QuestionInput restore()", () => {
-  const renderWithRef = (props = {}) => {
-    const ref = createRef();
+describe("QuestionInput messages put back", () => {
+  const renderComposer = (props = {}) => {
     const onSend = vi.fn();
-    render(<QuestionInput ref={ref} draftKey="7" onSend={onSend} {...props} />);
-    return { ref, onSend };
+    render(<QuestionInput draftKey="7" onSend={onSend} {...props} />);
+    return { onSend };
   };
 
   it("puts the text, the images and the documents back, and a send emits them", async () => {
     window.imageAPI = { savePasted: vi.fn(async () => "/data/pasted-new.png") };
-    const { ref, onSend } = renderWithRef();
+    const { onSend } = renderComposer();
 
     await act(async () => {
-      await ref.current.restore({
+      queueRestore("7", {
         text: "take me back",
         images: [IMG],
         // The backend deleted the pasted file: the caller passes no path.
@@ -123,10 +128,10 @@ describe("QuestionInput restore()", () => {
 
   it("never copies an image that comes with its path (picked from disk)", async () => {
     window.imageAPI = { savePasted: vi.fn(async () => "/data/copy.png") };
-    const { ref, onSend } = renderWithRef();
+    const { onSend } = renderComposer();
 
     await act(async () => {
-      await ref.current.restore({ text: "t", images: [IMG], imagePaths: ["/photos/me.png"] });
+      queueRestore("7", { text: "t", images: [IMG], imagePaths: ["/photos/me.png"] });
     });
     fireEvent.click(screen.getByLabelText("Send"));
 
@@ -136,10 +141,10 @@ describe("QuestionInput restore()", () => {
 
   it("leaves the path empty when a pasted image cannot be saved again", async () => {
     window.imageAPI = { savePasted: vi.fn(async () => null) };
-    const { ref, onSend } = renderWithRef();
+    const { onSend } = renderComposer();
 
     await act(async () => {
-      await ref.current.restore({ text: "t", images: [IMG], imagePaths: [] });
+      queueRestore("7", { text: "t", images: [IMG], imagePaths: [] });
     });
     fireEvent.click(screen.getByLabelText("Send"));
 
@@ -154,10 +159,10 @@ describe("QuestionInput restore()", () => {
       imagePaths: ["/b.png"],
       attachments: [{ name: "b.pdf", path: "/b.pdf" }],
     });
-    const { ref, onSend } = renderWithRef();
+    const { onSend } = renderComposer();
 
     await act(async () => {
-      await ref.current.restore({
+      queueRestore("7", {
         text: "taken back",
         images: [IMG],
         imagePaths: [""],
@@ -176,10 +181,10 @@ describe("QuestionInput restore()", () => {
   });
 
   it("does not enforce the caps at restore, but a send refuses past them", async () => {
-    const { ref, onSend } = renderWithRef({ maxImages: 1, maxAttachments: 1 });
+    const { onSend } = renderComposer({ maxImages: 1, maxAttachments: 1 });
 
     await act(async () => {
-      await ref.current.restore({
+      queueRestore("7", {
         text: "t",
         images: [IMG, IMG],
         imagePaths: ["/1", "/2"],
@@ -200,18 +205,16 @@ describe("QuestionInput restore()", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("merges into the original conversation's draft when it ends after the switch", async () => {
+  it("waits for the original conversation's composer when it ends after the switch", async () => {
     let release;
     window.imageAPI = {
       savePasted: vi.fn(() => new Promise((resolve) => (release = () => resolve("/new.png")))),
     };
-    const ref = createRef();
-    const { rerender } = render(<QuestionInput ref={ref} draftKey="A" onSend={vi.fn()} />);
+    const { rerender } = render(<QuestionInput draftKey="A" onSend={vi.fn()} />);
     type("typed in A");
 
-    let pending;
     await act(async () => {
-      pending = ref.current.restore({
+      queueRestore("A", {
         text: "taken back",
         images: [IMG],
         imagePaths: [""],
@@ -219,21 +222,68 @@ describe("QuestionInput restore()", () => {
       });
     });
     // The user switches conversation while the image is being saved.
-    rerender(<QuestionInput ref={ref} draftKey="B" onSend={vi.fn()} />);
+    rerender(<QuestionInput draftKey="B" onSend={vi.fn()} />);
     await act(async () => {
       release();
-      await pending;
+      await Promise.resolve();
     });
 
+    // Nothing reaches B, and nothing is written behind A's back (an empty
+    // path never lands in a draft: the saved path is what waits).
     expect(box().value).toBe("");
     expect(screen.queryByText("a.pdf")).toBeNull();
-    expect(getDraft("A")).toEqual({
-      text: "taken back\n\ntyped in A",
+    expect(getDraft("B").text).toBe("");
+
+    // A's composer, back on screen, takes it above what was typed.
+    await act(async () => {
+      rerender(<QuestionInput draftKey="A" onSend={vi.fn()} />);
+    });
+    expect(box().value).toBe("taken back\n\ntyped in A");
+    expect(screen.getByText("a.pdf")).toBeTruthy();
+    expect(getDraft("A").imagePaths).toEqual(["/new.png"]);
+  });
+});
+
+describe("QuestionInput queued restores", () => {
+  it("a composer mounted after the queueing takes the content, and typing keeps it", async () => {
+    window.imageAPI = { savePasted: vi.fn(async () => "/saved.png") };
+    setDraft("A", { text: "draft", images: [], imagePaths: [], attachments: [] });
+    // The take-back's answer comes while the user is elsewhere.
+    queueRestore("A", {
+      text: "taken back",
       images: [IMG],
-      imagePaths: ["/new.png"],
+      imagePaths: [""],
       attachments: [{ name: "a.pdf", path: "/a.pdf" }],
     });
-    expect(getDraft("B").text).toBe("");
+
+    await act(async () => {
+      render(<QuestionInput draftKey="A" onSend={vi.fn()} />);
+    });
+
+    expect(box().value).toBe("taken back\n\ndraft");
+    expect(window.imageAPI.savePasted).toHaveBeenCalledWith(IMG);
+    expect(screen.getByText("a.pdf")).toBeTruthy();
+    // The first keystroke does not overwrite what came back.
+    type("taken back\n\ndraft!");
+    expect(getDraft("A").text).toBe("taken back\n\ndraft!");
+    expect(getDraft("A").imagePaths).toEqual(["/saved.png"]);
+    expect(takeRestores("A")).toEqual([]);
+  });
+
+  it("a mounted composer takes what is queued as it arrives, once", async () => {
+    window.imageAPI = { savePasted: vi.fn(async () => "/saved.png") };
+    await act(async () => {
+      render(<QuestionInput draftKey="A" onSend={vi.fn()} />);
+    });
+    await act(async () => {
+      queueRestore("A", { text: "back", images: [], imagePaths: [], attachments: [] });
+    });
+    expect(box().value).toBe("back");
+    await act(async () => {
+      queueRestore("B", { text: "not mine", images: [], imagePaths: [], attachments: [] });
+    });
+    expect(box().value).toBe("back");
+    expect(takeRestores("B")).toHaveLength(1);
   });
 });
 

@@ -50,6 +50,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 import i18n from "../i18n";
 import { GENERIC_ERROR_LINE } from "../utils/messageContent";
@@ -123,6 +124,7 @@ const genericWire = {
 };
 
 beforeEach(() => {
+  resetTurnStore();
   vi.clearAllMocks();
   Element.prototype.scrollTo = () => {};
   apiClient.get.mockImplementation(async () => []);
@@ -159,8 +161,12 @@ describe("a generic failure, live", () => {
 
     await send();
 
-    const bubble = await screen.findByText(/Half an answer/);
-    expect(bubble.textContent).toBe(`Half an answer\n\n❌ ${APOLOGY_EN}`);
+    // The store paints each event as it lands: wait for the final text.
+    await waitFor(() =>
+      expect(screen.getByText(/Half an answer/).textContent).toBe(
+        `Half an answer\n\n❌ ${APOLOGY_EN}`
+      )
+    );
     expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
   });
 
@@ -189,8 +195,9 @@ describe("a generic failure, live", () => {
 
     await send();
 
-    const bubble = await screen.findByText(/A notice/);
-    expect(bubble.textContent).toBe(`*A notice.*\n\n❌ ${APOLOGY_EN}`);
+    await waitFor(() =>
+      expect(screen.getByText(/A notice/).textContent).toBe(`*A notice.*\n\n❌ ${APOLOGY_EN}`)
+    );
   });
 
   it.each([
@@ -211,8 +218,11 @@ describe("a generic failure, live", () => {
 
     await send();
 
-    const bubble = await screen.findByText(/Connection interrupted while generating response/);
-    expect(bubble.textContent).toBe(expected);
+    await waitFor(() =>
+      expect(screen.getByText(/Connection interrupted while generating response/).textContent).toBe(
+        expected
+      )
+    );
   });
 
   it("logs a generic failure at ERROR", async () => {

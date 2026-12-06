@@ -145,9 +145,11 @@ push the machine into swap. With one slot and no prompt cache:
   for four sequences. `--no-cache-idle-slots` makes explicit that idle slots are not cached
   (llama-server otherwise warns at every spawn that this needs the RAM cache and disables it).
 
-The single slot is why the first message of a conversation requests its title *before* the
-chat turn (`ConversationPage.jsx`): a title run after the turn would overwrite the
-conversation's KV in the slot and the second message would re-read the whole conversation.
+The single slot is why a conversation's first turn — the only turn that generates a title —
+streams that title *before* its chat request, the two held as one job on the renderer's
+engine slot (`frontend/src/shared/turns/turnStore.js`): a title run after the turn would
+overwrite the conversation's KV in the slot and the second message would re-read the whole
+conversation.
 
 ## llama-server threads
 

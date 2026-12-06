@@ -15,7 +15,12 @@
     "searchLabel": "Search conversations",
     "clearSearch": "Clear search",
     "noResults": "No conversation matches.",
-    "searchFailed": "The search failed. Try again."
+    "searchFailed": "The search failed. Try again.",
+    "badge": {
+      "answering": "Answering",
+      "ready": "Answer ready",
+      "failed": "Answer failed"
+    }
   },
   "export": {
     "action": "Export as Markdown",
@@ -88,7 +93,8 @@
       "description": "Show how much of the model's context this conversation uses"
     },
     "needsConversation": "{{command}} works once the conversation exists: send a first message.",
-    "pickModelFirst": "This conversation has no model: pick one with Model first."
+    "pickModelFirst": "This conversation has no model: pick one with Model first.",
+    "waitForAnswer": "Wait for the answer to end to use /{{command}}."
   },
   "config": {
     "title": "Conversation settings",
@@ -165,6 +171,7 @@
     "empty": "No installed model can be used. Open Models to download one."
   },
   "composer": {
+    "stop": "Stop — keep the answer",
     "placeholder": "Ask a question…",
     "placeholderNew": "Ask me anything...",
     "attachImage": "Attach image",
@@ -206,7 +213,10 @@
     "copy": "Copy message",
     "copyCode": "Copy code",
     "star": "Star message",
-    "interrupted": "Answer interrupted"
+    "interrupted": "Answer interrupted",
+    "takeBack": "Take back my message",
+    "takingBack": "Taking back your message…",
+    "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread."
   },
   "thread": {
     "backToBottom": "Back to the latest message"

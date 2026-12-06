@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -85,6 +85,17 @@ def _queue_rows(db, conversation_id) -> list:
         .order_by(ConversationQueueItem.position)
         .all()
     ]
+
+
+def _file_marker(path) -> str:
+    """A document's marker as a turn writes it: ``str(Path(...))`` (the
+    platform's separators), encoded."""
+    return f"[file_path:{ConversationService._encode_marker_path(str(Path(path)))}]"
+
+
+def _image_marker(path) -> str:
+    """An image's marker as a turn writes it: the path as sent, encoded."""
+    return f"[image_path:{ConversationService._encode_marker_path(str(path))}]"
 
 
 def _messages(db, conversation_id) -> list:
@@ -555,8 +566,9 @@ class TestHandOff:
 
 class TestSettle:
     def test_settling_puts_the_queued_messages_in_their_conversation(
-        self, client, mock_llm, test_db_session, no_model
+        self, client, mock_llm, test_db_session, tmp_path, no_model
     ):
+        image, document, only = tmp_path / "a.png", tmp_path / "doc.pdf", tmp_path / "only.pdf"
         conversation_id = _conversation(client, mock_llm)
         _queue(client, conversation_id, Q1, "first")
         _queue(
@@ -564,10 +576,10 @@ class TestSettle:
             conversation_id,
             Q2,
             "second",
-            image_paths=["/tmp/a.png"],
-            attachments=["/tmp/doc.pdf"],
+            image_paths=[str(image)],
+            attachments=[str(document)],
         )
-        _queue(client, conversation_id, Q3, "", attachments=["/tmp/only.pdf"])
+        _queue(client, conversation_id, Q3, "", attachments=[str(only)])
 
         response = client.post("/erudi/conversations/queue/settle")
 
@@ -575,8 +587,8 @@ class TestSettle:
         assert response.json() == {"dumped": {str(conversation_id): 3}, "failed": []}
         assert _messages(test_db_session, conversation_id) == [
             ("user", "first", Q1),
-            ("user", "second [image_path:/tmp/a.png] [file_path:/tmp/doc.pdf]", Q2),
-            ("user", "[file_path:/tmp/only.pdf]", Q3),
+            ("user", f"second {_image_marker(image)} {_file_marker(document)}", Q2),
+            ("user", _file_marker(only), Q3),
         ]
         assert _queue_rows(test_db_session, conversation_id) == []
         # Nothing ran: no title either.
@@ -584,7 +596,7 @@ class TestSettle:
         assert conversation["name"] == "New Conversation"
 
     async def test_the_thread_gets_the_plain_questions_with_their_ids(
-        self, test_db_session, mock_llm, no_model
+        self, test_db_session, mock_llm, tmp_path, no_model
     ):
         """The documents are not read: the thread holds the typed text. Every
         row has its question in the thread under the same id; a message
@@ -595,9 +607,13 @@ class TestSettle:
         test_db_session.commit()
         queue = ConversationQueueService(test_db_session, checkpointer)
         queue.add(conversation.id, Q1, "first")
-        queue.add(conversation.id, Q2, "second", attachments=["/tmp/doc.pdf"])
+        queue.add(conversation.id, Q2, "second", attachments=[str(tmp_path / "doc.pdf")])
         queue.add(
-            conversation.id, Q3, "", image_paths=["/tmp/a.png"], attachments=["/tmp/only.pdf"]
+            conversation.id,
+            Q3,
+            "",
+            image_paths=[str(tmp_path / "a.png")],
+            attachments=[str(tmp_path / "only.pdf")],
         )
 
         dumped = (await queue.settle()).dumped
@@ -633,7 +649,7 @@ class TestSettle:
         assert outcome.dumped == {conversation.id: 2}
         assert outcome.failed == []
         assert _messages(test_db_session, conversation.id) == [
-            ("user", f"[file_path:{empty}]", Q1),
+            ("user", _file_marker(empty), Q1),
             ("user", "after", Q2),
         ]
         thread = await _thread(checkpointer, conversation.id)
@@ -945,10 +961,20 @@ class TestSettle:
         self, test_db_session, mock_llm, monkeypatch, caplog, no_model
     ):
         """Two conversations, each with a turn that never ends: the settle
-        waits for both at once, one WARNING each, then writes."""
+        waits for both at once (the second wait starts before the first one
+        ends), one WARNING each, then writes."""
         from src.domains.conversations import queue as queue_module
 
         monkeypatch.setattr(queue_module, "SETTLE_OPEN_WORK_WAIT_S", 0.5)
+        waits: list = []
+        real_wait = conversation_turns._wait_bounded
+
+        async def wait(conversation_id, earlier, timeout, turns_outcome):
+            waits.append(("start", timeout))
+            await real_wait(conversation_id, earlier, timeout, turns_outcome)
+            waits.append(("end", timeout))
+
+        monkeypatch.setattr(conversation_turns, "_wait_bounded", wait)
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
         one = service.create_conversation(llm_id=mock_llm.id)
@@ -959,18 +985,41 @@ class TestSettle:
         queue.add(two.id, Q2, "second")
         turns = [conversation_turns.begin(one.id), conversation_turns.begin(two.id)]
         try:
-            started = time.monotonic()
             with caplog.at_level(logging.WARNING):
                 outcome = await queue.settle()
-            elapsed = time.monotonic() - started
         finally:
             conversation_turns.end(one.id, turns[0])
             conversation_turns.end(two.id, turns[1])
 
         assert outcome.dumped == {one.id: 1, two.id: 1}
-        assert elapsed < 0.95
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert waits == [("start", 0.5), ("start", 0.5), ("end", 0.5), ("end", 0.5)]
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 2
+        assert all("the settle of its queued messages goes on" in w for w in warnings)
+
+    async def test_the_settle_runs_in_an_exclusive_section(
+        self, test_db_session, mock_llm, monkeypatch, no_model
+    ):
+        """Like a take-back: a turn, a title or a compaction registered
+        after it waits for it."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        test_db_session.commit()
+        queue = ConversationQueueService(test_db_session, checkpointer)
+        queue.add(conversation.id, Q1, "first")
+        kinds: list = []
+        real = ConversationQueueService._settle_conversation
+
+        async def settle_conversation(self, conversation_id):
+            kinds.extend(conversation_turns._open.get(conversation_id, {}).values())
+            return await real(self, conversation_id)
+
+        monkeypatch.setattr(ConversationQueueService, "_settle_conversation", settle_conversation)
+
+        await queue.settle()
+
+        assert kinds == ["exclusive"]
 
     async def test_a_query_sent_after_the_settle_is_answered_after_the_settled_messages(
         self, test_db_session, mock_llm, monkeypatch, engine

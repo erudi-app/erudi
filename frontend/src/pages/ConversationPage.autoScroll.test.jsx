@@ -38,6 +38,7 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
 
 const conversationDetail = {
@@ -130,6 +131,7 @@ const scrollUp = (pane) => {
 let scrollToMock;
 
 beforeEach(() => {
+  resetTurnStore();
   route.id = "7";
   scrollToMock = vi.fn();
   Element.prototype.scrollTo = scrollToMock;

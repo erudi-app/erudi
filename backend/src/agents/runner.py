@@ -3741,20 +3741,6 @@ class AgentRunner:
                 images = sum(1 for part in parts if part.get("type") == "image_url")
             questions.append(ThreadQuestion(id=message.id, text=text, image_count=images))
         return questions
-        messages = await self._committed_messages({"configurable": {"thread_id": thread_id}})
-        for message in reversed(messages):
-            if getattr(message, "type", None) == "human" and not _is_previous_summary(message):
-                content = message.content
-                if isinstance(content, str):
-                    text = content
-                else:
-                    text = " ".join(
-                        part.get("text") or ""
-                        for part in content
-                        if isinstance(part, dict) and part.get("type") == "text"
-                    )
-                return message.id, text
-        return None
 
     async def acontext_usage(
         self,

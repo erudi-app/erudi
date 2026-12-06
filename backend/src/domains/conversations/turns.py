@@ -38,12 +38,14 @@ turn still open past the bound can put rows out of order (a WARNING); a title
 or a compaction still running is an INFO.
 
 An exclusive section (``exclusive``, kind ``exclusive``) rewrites the
-conversation's tail alone (``ConversationService.retract_turn``, and a turn
-that regenerates its answer): it is registered like any work, waits --
-bounded the same way -- for the work registered before it, and runs its
-body. A regenerating turn registers its section together with itself
-(``begin_section``), so all the work that came after the turn waits for the
-section, and the section waits for the work that came before the turn only. New work is never refused for it: a
+conversation's tail alone (``ConversationService.retract_turn``, the
+settle of its queued messages, ``src.domains.conversations.queue``, and a
+turn that regenerates its answer): it is registered like any work, waits --
+bounded the same way (60 s for a settle) -- for the work registered before
+it, and runs its body. A regenerating turn registers its section together
+with itself (``begin_section``), so all the work that came after the turn
+waits for the section, and the section waits for the work that came before
+the turn only. New work is never refused for it: a
 turn (``wait_for_open``), a title or a compaction (``wait_for_sections``)
 registered after it waits for it to end, bounded by ``SECTION_WAIT_S`` (one
 WARNING past it). A delete waits for it like for any work, and a conversation
@@ -156,7 +158,8 @@ class ConversationTurns:
                     await work.wait()
         except TimeoutError:
             logger.warning(
-                f"Conversation {conversation_id}: a take-back still runs after {timeout:g} s; "
+                f"Conversation {conversation_id}: an exclusive section (a take-back or a "
+                f"queue settle) still runs after {timeout:g} s; "
                 f"the work after it goes on without waiting for it"
             )
 
@@ -226,6 +229,10 @@ class ConversationTurns:
         conversation_id: int,
         exclude: Optional[asyncio.Event] = None,
         section: Optional[asyncio.Event] = None,
+        open_work_wait: Optional[float] = None,
+        turns_outcome: str = (
+            "the take-back goes on (what they still write must find its question)"
+        ),
     ) -> AsyncIterator[Optional[asyncio.Event]]:
         """Run the body alone on the conversation; yields the section's
         registration, or ``None`` when the conversation is closing (nothing
@@ -235,9 +242,11 @@ class ConversationTurns:
         registered after it waits for it to end and a delete waits for it.
         Before the body it waits for the work registered before it: an
         earlier section at most ``SECTION_WAIT_S`` seconds, the rest at most
-        ``OPEN_WORK_WAIT_S``, past which the body runs anyway (one WARNING
-        when a turn is still open: it may still write after the body; a
-        caller that must not go on then reads ``open_before``).
+        ``open_work_wait`` (``OPEN_WORK_WAIT_S`` when None: a take-back), past
+        which the body runs anyway (one WARNING ending with ``turns_outcome``
+        when a turn is still open: it may still write after the body). The
+        take-back (``retract_turn``) and the settle of a queue
+        (``src.domains.conversations.queue``) run in one.
 
         A turn that regenerates its answer is itself registered work, and
         registers its section together with its turn (``begin_section``,
@@ -286,8 +295,8 @@ class ConversationTurns:
                 await self._wait_bounded(
                     conversation_id,
                     [(work, kind) for work, kind in earlier if kind != _SECTION],
-                    OPEN_WORK_WAIT_S,
-                    "the rewrite goes on (what they still write must find its question)",
+                    OPEN_WORK_WAIT_S if open_work_wait is None else open_work_wait,
+                    turns_outcome,
                 )
             yield section
         finally:

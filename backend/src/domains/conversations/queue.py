@@ -73,8 +73,8 @@ QUEUE_ID_IN_USE = "queue_id_in_use"
 # The fields an edit may change (``PATCH /conversations/queue/{queue_id}``).
 _EDITABLE = ("question", "image_paths", "attachments")
 
-# How long the settle waits for a conversation's work in flight before it
-# writes anyway (``ConversationTurns.wait_for_open``, one WARNING past it). A
+# How long the settle waits for a conversation's turns in flight before it
+# writes anyway (``ConversationTurns.exclusive``, one WARNING past it). A
 # turn the reload stopped still closes its thread and writes its answer
 # (bounded at 10 s, then a database write); the settle must land after both.
 # The conversations are waited for together, so the waits never add up.
@@ -248,12 +248,13 @@ class ConversationQueueService:
         Each conversation is settled on its own: a failure is one ERROR
         naming the conversation, its messages stay queued, and the others
         are settled all the same (``SettleOutcome.failed``). Each is settled
-        as registered work on it (``src.domains.conversations.turns``):
-        after the work registered before it -- a turn the reload stopped
-        still writes its answer, and the messages land after it -- waited
-        for at most ``SETTLE_OPEN_WORK_WAIT_S``, all conversations waiting
-        together; before any turn sent after it; never while it is being
-        deleted (its queued messages go with it). The database work runs
+        in an exclusive section of it (``ConversationTurns.exclusive``, like
+        a take-back): after the work registered before it -- a turn the
+        reload stopped still writes its answer, and the messages land after
+        it -- waited for at most ``SETTLE_OPEN_WORK_WAIT_S``, all
+        conversations waiting together; before any turn, title or compaction
+        registered after it; never while it is being deleted (its queued
+        messages go with it). The database work runs
         one conversation at a time (one session), each to its end whatever
         cancellation arrives meanwhile; the cancellation is raised again
         then.
@@ -279,24 +280,29 @@ class ConversationQueueService:
     async def _settle_one(
         self, conversation_id: int, session: asyncio.Lock
     ) -> Tuple[int, Optional[int]]:
-        """``(conversation_id, messages put back)``, None for a failure."""
-        # Registered as a turn: like a turn, a settle writes user rows.
-        work = conversation_turns.begin(conversation_id)
-        if work is None:
-            logger.info(
-                f"Queue settle: conversation {conversation_id} is being deleted; "
-                f"its queued messages go with it"
-            )
-            return conversation_id, 0
-        try:
-            await conversation_turns.wait_for_open(
-                conversation_id, exclude=work, timeout=SETTLE_OPEN_WORK_WAIT_S
-            )
+        """``(conversation_id, messages put back)``, None for a failure.
+
+        Runs in an exclusive section of the conversation (like a take-back:
+        it rewrites the conversation's tail): the work registered before it
+        is waited for, at most ``SETTLE_OPEN_WORK_WAIT_S`` for a turn, and the
+        work registered after it waits for it."""
+        async with conversation_turns.exclusive(
+            conversation_id,
+            open_work_wait=SETTLE_OPEN_WORK_WAIT_S,
+            turns_outcome=(
+                "the settle of its queued messages goes on (what those turns still "
+                "write may land after the messages put back)"
+            ),
+        ) as section:
+            if section is None:
+                logger.info(
+                    f"Queue settle: conversation {conversation_id} is being deleted; "
+                    f"its queued messages go with it"
+                )
+                return conversation_id, 0
             async with session:
                 task = asyncio.ensure_future(self._settle_conversation(conversation_id))
                 cancelled = await wait_shielded(task)
-        finally:
-            conversation_turns.end(conversation_id, work)
         if cancelled:
             raise asyncio.CancelledError()
         failure = task.exception()
@@ -377,8 +383,11 @@ class ConversationQueueService:
         if self.message_repo.has_client_turn_id(conversation_id, item.id):
             # Already a turn of the conversation: deleted, never written twice.
             return _Planned(item, None, None)
+        # As a turn writes them: the image paths as the client sent them, the
+        # documents as ``attachment_files`` lists them (``str(Path(...))``,
+        # the platform's separators) -- a folder's own path too, below.
         image_paths = [p for p in item.image_paths or [] if p and p.strip()]
-        attached = [p for p in item.attachments or [] if p and p.strip()]
+        attached = [str(Path(p.strip())) for p in item.attachments or [] if p and p.strip()]
         files = attachment_files(attached)
         content = ConversationService._user_display_content(
             item.question, image_paths, image_paths, files

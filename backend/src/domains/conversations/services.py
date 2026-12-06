@@ -533,24 +533,14 @@ class ConversationService:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
-        contents = [
-            self._image_markers_of(m)
-            for m in self.message_repo.get_messages_by_conversation(conversation_id)
-            if m.sender == "user"
-        ]
         # The images of its queued messages too: they go with it.
-        contents += [
+        queued = [
             self._user_display_content("", item.image_paths, item.image_paths)
             for item in self.queue_repo.list_for(conversation_id)
             if item.image_paths
         ]
-        return self._pasted_images_in_contents(contents)
-
-    @staticmethod
-    def _pasted_images_in_rows(rows) -> list[PastedImage]:
-        """The pasted images the user rows among ``rows`` reference."""
-        return ConversationService._pasted_images_in_contents(
-            [ConversationService._image_markers_of(m) for m in rows if m.sender == "user"]
+        return self._pasted_images_in_rows(
+            self.message_repo.get_messages_by_conversation(conversation_id), queued
         )
 
     @staticmethod
@@ -565,8 +555,13 @@ class ConversationService:
         return ConversationService._user_display_content("", paths, paths)
 
     @staticmethod
-    def _pasted_images_in_contents(contents: list[str]) -> list[PastedImage]:
-        """The pasted images the user contents ``contents`` reference."""
+    def _pasted_images_in_rows(rows, extra_contents=()) -> list[PastedImage]:
+        """The pasted images the user rows among ``rows`` reference
+        (``_image_markers_of``), and those of ``extra_contents`` (marker
+        strings: a queue's images)."""
+        contents = [
+            ConversationService._image_markers_of(m) for m in rows if m.sender == "user"
+        ] + list(extra_contents)
         if not any("[image_path:" in c for c in contents):
             return []
         return pasted_images_in(contents, pasted_images_dir())
