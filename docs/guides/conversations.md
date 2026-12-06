@@ -1046,7 +1046,11 @@ store (`frontend/src/shared/turns/turnStore.js`); neither sends anything by itse
 While this conversation has a turn in progress, the composer's send button is a square **Stop**
 button, and **Escape** does the same. Stop keeps the partial answer: the backend persists what was
 written, and a turn stopped before the model wrote a word shows the muted "Answer interrupted"
-(see [When a turn fails](#when-a-turn-fails)). The messages queued in this conversation leave the
+(see [When a turn fails](#when-a-turn-fails)). When the stop lands while the model is still loading,
+the backend writes that interrupted answer only once the load ends, so the page reads the
+conversation's rows again (after 1, 2, 4 and 8 seconds, then every 10 seconds, for about two minutes,
+then one warning in the log) until the row appears; it never waits for a turn that persisted nothing.
+The messages queued in this conversation leave the
 queue and come back into the composer, in order, above anything typed (nothing is sent).
 
 Escape is a reflex key and acts only when nothing else claims it. It does nothing when a modal
