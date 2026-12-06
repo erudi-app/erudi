@@ -107,6 +107,10 @@ function controlledStream(signal) {
       ended = true;
       wake();
     },
+    fail: (error) => {
+      failure = error;
+      wake();
+    },
   };
 }
 
@@ -306,6 +310,7 @@ describe("a message queued in this conversation", () => {
     sendFromComposer("three");
     act(() => {
       queriesOf("7")[0].stream.push(
+        { t: "turn", user_message_id: 2 },
         { t: "error", text: "[ERROR_MESSAGE_SYSTEM] boom" },
         { t: "done" }
       );
@@ -326,6 +331,7 @@ describe("a message queued in this conversation", () => {
     act(() => sendTurn("9", { question: "queued there" }));
     act(() => {
       queriesOf("9")[0].stream.push(
+        { t: "turn", user_message_id: 2 },
         { t: "error", text: "[ERROR_MESSAGE_SYSTEM] boom" },
         { t: "done" }
       );
@@ -336,6 +342,19 @@ describe("a message queued in this conversation", () => {
     expect(queriesOf("9")).toHaveLength(1);
     expect(box().value).toBe("");
     expect(takeRestores("9").map((content) => content.text)).toEqual(["queued there"]);
+  });
+});
+
+describe("a message whose question never reached the backend", () => {
+  it("comes back into the composer, the red line staying in the thread", async () => {
+    await renderPage();
+    sendFromComposer("lost on the way");
+    await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
+    act(() => queriesOf("7")[0].stream.fail(new TypeError("network error")));
+    await waitFor(() => expect(box().value).toBe("lost on the way"));
+    expect(
+      await screen.findByText(i18n.t("chat:errors.connectionInterrupted"), { exact: false })
+    ).toBeTruthy();
   });
 });
 

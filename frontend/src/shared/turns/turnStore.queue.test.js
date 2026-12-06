@@ -423,12 +423,24 @@ describe("the mirror of a queued message", () => {
 });
 
 describe("a queued message whose turn ends before its question is written", () => {
+  const LOST = {
+    text: "queued",
+    images: ["data:q"],
+    imagePaths: ["/q.png"],
+    attachments: [{ name: "q.pdf", path: "/docs/q.pdf" }],
+  };
+
   // Queue one mirrored message in 9 behind 7's answer, then let it start.
   const startQueuedTurn = async (backend) => {
     configureTurnStore({ fetcher: backend.fetcher });
     send("7", { question: "a" });
     await waitForQuery(backend, "7");
-    send("9", { question: "queued" });
+    send("9", {
+      question: "queued",
+      imagePaths: ["/q.png"],
+      images: ["data:q"],
+      attachments: ["/docs/q.pdf"],
+    });
     await vi.waitFor(() => expect(backend.mirrors("9")).toHaveLength(1));
     backend.stream("7").push({ t: "turn", user_message_id: 2 }, { t: "done" });
     backend.stream("7").end();
@@ -442,6 +454,8 @@ describe("a queued message whose turn ends before its question is written", () =
     backend.stream("9").fail(new TypeError("network error"));
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     expect(backend.deletes()[0].url).toContain(queueId);
+    // Never lost: the message comes back into its composer, with its files.
+    expect(takeRestores("9")).toEqual([LOST]);
   });
 
   it("has its mirror deleted when the stream refuses its turn id", async () => {
@@ -454,6 +468,7 @@ describe("a queued message whose turn ends before its question is written", () =
     backend.stream("9").end();
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     expect(backend.deletes()[0].url).toContain(queueId);
+    expect(takeRestores("9")).toEqual([LOST]);
   });
 
   it("has its mirror deleted when it is taken back while its title is written", async () => {
@@ -473,6 +488,32 @@ describe("a queued message whose turn ends before its question is written", () =
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     expect(backend.deletes()[0].url).toContain(queueId);
     expect(backend.queries("9")).toHaveLength(0);
+    // The take-back hands the message to the page, which restores it: the
+    // store adds no second copy.
+    expect(takeRestores("9")).toEqual([]);
+  });
+
+  it("comes back first, followed by the messages queued behind it, when the connection drops", async () => {
+    const backend = makeBackend();
+    await startQueuedTurn(backend);
+    send("9", { question: "behind" });
+    await waitForQuery(backend, "9");
+    backend.stream("9").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(getSnapshot("9").live).toBe(null));
+    expect(takeRestores("9")).toEqual([{ ...LOST, text: "queued\n\nbehind" }]);
+  });
+
+  it("is saved as interrupted, not given back, when the user stops it before the backend names it", async () => {
+    const backend = makeBackend();
+    await startQueuedTurn(backend);
+    await waitForQuery(backend, "9");
+    stop("9");
+    // The message still goes out; the backend names it, and the turn ends.
+    backend.stream("9").push({ t: "turn", user_message_id: 6 });
+    await vi.waitFor(() => expect(getSnapshot("9").live).toBe(null));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(takeRestores("9")).toEqual([]);
+    expect(backend.deletes()).toHaveLength(0);
   });
 
   it("has its mirror deleted once the backend is back when a restart cut it", async () => {
@@ -485,6 +526,9 @@ describe("a queued message whose turn ends before its question is written", () =
     await new Promise((resolve) => setTimeout(resolve, 20));
     // Nothing is asked of a backend that is restarting.
     expect(backend.deletes()).toHaveLength(0);
+    // The restart is no failure of the queue, but the message it cut comes
+    // back into its composer.
+    expect(takeRestores("9")).toEqual([LOST]);
     resumeAfterBackendRestart();
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     expect(backend.deletes()[0].url).toContain(queueId);
@@ -500,6 +544,8 @@ describe("a queued message whose turn ends before its question is written", () =
     await vi.waitFor(() => expect(getSnapshot("9").live).toBe(null));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(backend.deletes()).toHaveLength(0);
+    // Its question was saved: nothing comes back.
+    expect(takeRestores("9")).toEqual([]);
   });
 });
 
@@ -599,7 +645,9 @@ describe("a failed answer stops the queue", () => {
     send("7", { question: "three", attachments: ["/docs/a.pdf"] });
     await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
 
-    backend.stream("7").push({ t: "error", text: "[ERROR] boom" }, { t: "done" });
+    backend
+      .stream("7")
+      .push({ t: "turn", user_message_id: 2 }, { t: "error", text: "[ERROR] boom" }, { t: "done" });
     backend.stream("7").end();
 
     await waitForQuery(backend, "9");
@@ -628,7 +676,11 @@ describe("a failed answer stops the queue", () => {
     send("12", { question: "twelve" });
     backend
       .stream("7")
-      .push({ t: "error", text: "[ERROR] gpu", code: "cuda_arch_unsupported" }, { t: "done" });
+      .push(
+        { t: "turn", user_message_id: 2 },
+        { t: "error", text: "[ERROR] gpu", code: "cuda_arch_unsupported" },
+        { t: "done" }
+      );
     backend.stream("7").end();
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -669,7 +721,7 @@ describe("a queued message the backend no longer holds", () => {
     send("7", { question: "gone" });
     send("7", { question: "next" });
     await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
-    backend.stream("7", 0).push({ t: "done" });
+    backend.stream("7", 0).push({ t: "turn", user_message_id: 2 }, { t: "done" });
     backend.stream("7", 0).end();
     await waitForQuery(backend, "7", 2);
     backend.stream("7", 1).push(goneEvent, { t: "done" });
@@ -713,7 +765,7 @@ describe("a queued message the backend no longer holds", () => {
 });
 
 describe("a backend restarted while the window stays open", () => {
-  it("keeps the queue: the answer the restart cut returns nothing, the rest waits for the backend", async () => {
+  it("keeps the queue: only the cut message comes back, the rest waits for the backend", async () => {
     const backend = makeBackend();
     configureTurnStore({ fetcher: backend.fetcher });
     send("7", { question: "live" });
@@ -728,7 +780,9 @@ describe("a backend restarted while the window stays open", () => {
     backend.stream("7").fail(new TypeError("network error"));
     await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(takeRestores("7")).toEqual([]);
+    // The answer cut before its question was written comes back into the
+    // composer; the queue behind it stays queued.
+    expect(takeRestores("7").map((content) => content.text)).toEqual(["live"]);
     expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["two"]);
     expect(backend.queries("7")).toHaveLength(1);
 

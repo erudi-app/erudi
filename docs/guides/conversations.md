@@ -801,6 +801,12 @@ once shows as queued and is mirrored (below).
   model cannot run on this machine), every conversation's queued messages come back into their own
   composers, since the next one would fail the same way. A conversation that is not on screen gets
   them when its composer next mounts (`queueRestore`).
+- **A message that never reached the backend is never lost.** When a turn ends with an error before
+  the backend named its question (no `turn` event: the connection lost, the backend restarted, the
+  request or its turn id refused), the message comes back into its conversation's composer with
+  its images and documents, ahead of any queued message returned with it, and the red line stays
+  in the thread. A take-back gives the message back through the page, and a Stop before the
+  backend named it still sends it (saved as interrupted).
 
 **Kept across a restart.** Each queued message of a conversation that is not ephemeral is written
 to the backend's queue (`POST /erudi/conversations/{id}/queue` with a `queue_id` the renderer

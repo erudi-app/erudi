@@ -723,12 +723,24 @@ function finalizeTurn(record, item, aborted) {
   // conversation's queued messages come back into its composer, and when
   // the model itself cannot run, every conversation's do — the next message
   // would fail the same way.
-  if (final.sawError && !aborted && !backendGate) {
-    if (final.engineFailure) {
-      [...records.values()].forEach(returnQueueToComposer);
-    } else {
-      returnQueueToComposer(record);
-    }
+  const failedHere = final.sawError && !aborted && !backendGate;
+  if (failedHere && final.engineFailure) {
+    [...records.values()].filter((other) => other !== record).forEach(returnQueueToComposer);
+  }
+  // A message whose turn ended, for a reason that is not the user's, before
+  // the backend wrote its question (the connection lost, the backend
+  // restarted, its turn id refused, the request refused) is never lost: it
+  // comes back into its composer, first, with its images and documents, the
+  // red line staying in the thread. A take-back restores through the page,
+  // and a Stop still sends the message (saved as interrupted).
+  const lost =
+    final.sawError && final.userMessageId === null && !queueItemGone && !aborted && !record.dropped;
+  const back = lost ? [composerItemOf(item)] : [];
+  if (failedHere) {
+    back.push(...takeQueued(record.id));
+  }
+  if (back.length > 0) {
+    queueRestore(record.id, composerContentOf(back));
   }
   // A turn that posted /query ran on the conversation: it is no first
   // exchange any more, whatever the title stream produced.
