@@ -1,4 +1,5 @@
-"""Per-turn agent middleware (KB merge, image/tool-result hygiene, KB before web).
+"""Per-turn agent middleware (KB merge, image/tool-result hygiene, KB before web,
+system-role fold, alternation separators).
 
 Factored out of ``runner.py`` so the runner module itself stays free of
 module-level LangChain imports: this module subclasses ``AgentMiddleware`` at
@@ -14,6 +15,7 @@ from typing import Annotated, Optional
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import AgentState, PrivateStateAttr
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from typing_extensions import NotRequired
 
@@ -238,6 +240,59 @@ class _FoldSystemIntoUserMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request, handler):
         return await handler(self._fold(request))
+
+
+class _AlternationSeparatorMiddleware(AgentMiddleware):
+    """Put an empty assistant message between two user messages in a row, in
+    the model REQUEST only, for models whose chat template requires strict
+    user/assistant alternation.
+
+    A conversation can hold several user messages in a row: the queued
+    messages the settle put back after a reload or a quit
+    (``src.domains.conversations.queue``), then the next question. Strict
+    templates (Gemma, Mistral) raise on that ("Conversation roles must
+    alternate"). The caller adds this middleware ONLY when the model's
+    template is positively detected as strict
+    (``src.engines.alternation_capability.model_requires_alternation``):
+    every other model receives its messages exactly as before.
+
+    Never stored: the checkpointer keeps the user messages as they were sent,
+    so the compaction, the summary and the export see no invented turn, and a
+    conversation switched to a strict model later still renders. Runs
+    innermost (added last), on the final message list.
+    """
+
+    def _separate(self, request):
+        from langchain_core.messages import AIMessage
+
+        messages = list(request.messages)
+        separated = []
+        for message in messages:
+            if separated and message.type == "human" and separated[-1].type == "human":
+                separated.append(AIMessage(content=""))
+            separated.append(message)
+        if len(separated) == len(messages):
+            return request
+        return request.override(messages=separated)
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._separate(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._separate(request))
+
+
+class UnusedChatModel(BaseChatModel):
+    """The model of an agent built only to write its thread state
+    (``AgentRunner.aappend_questions``): ``create_agent`` needs one, and
+    nothing ever calls it. A call is a defect, and raises."""
+
+    @property
+    def _llm_type(self) -> str:
+        return "erudi-unused"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise RuntimeError("This agent only writes its thread state; no model may be called")
 
 
 def strip_stale_tool_results(messages, *, all_past: bool = False) -> list:
