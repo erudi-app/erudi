@@ -121,13 +121,13 @@ from src.domains.conversations.schemas import (
     ConversationWithMessagesResponse,
     MessageResponse,
     MessageStarRequest,
+    TurnRetractResponse,
     QueueDeleteResponse,
     QueueId,
     QueueItemCreate,
     QueueItemResponse,
     QueueItemUpdate,
     QueueSettleResponse,
-    TurnRetractResponse,
 )
 from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
@@ -757,11 +757,22 @@ async def query_and_respond(
         StreamingResponse: NDJSON event stream (application/x-ndjson), one event
             per line as the turn produces it, for real-time display in frontend.
 
+    With ``regenerate: true`` (the question's row id in
+    ``regenerate_user_message_id``, a new ``client_turn_id``, no question),
+    the named question and everything after it are removed from both stores
+    and the question runs again as this turn, rebuilt from its stored row
+    (``ConversationService._take_back_for_regenerate``).
+
     Raises:
         StateConflictException: 409 (``reason: turn_id_reused``) when the
             payload's ``client_turn_id`` already names a turn of this
             conversation, or 409 (``reason: queue_item_gone``) when its
-            ``queue_id`` names no message queued in it; nothing is written.
+            ``queue_id`` names no message queued in it; for a regenerate, 409
+            (``reason: nothing_to_regenerate``) when the named question is no
+            user row of the conversation, 409 (``reason: not_last_turn``) when
+            another question follows it; nothing is written.
+        ConversationNotFoundException: 404 for a regenerate in an unknown
+            conversation.
 
     Example:
         ::
@@ -787,6 +798,7 @@ async def query_and_respond(
     # A turn name already used in this conversation is a 409 before the
     # stream starts: nothing is written.
     await service.refuse_reused_turn_id(conversation_id, payload.client_turn_id)
+    await service.refuse_stale_regenerate(conversation_id, payload)
     # So is a queued message that is no longer queued (sent, put back).
     await service.refuse_gone_queue_item(conversation_id, payload.queue_id)
     return StreamingResponse(
@@ -892,55 +904,6 @@ async def get_context_usage(
     re-assigned).
     """
     return await service.context_usage(conversation_id)
-
-
-@router.post("/{conversation_id}/store_error_message")
-async def store_error_message(
-    conversation_id: int,
-    service: ConversationService = Depends(get_conversation_service),
-    db: Session = Depends(get_db),
-):
-    """Store an error message when AI generation fails (fallback mechanism).
-
-    Used by frontend to record generation failures (OOM, timeout, model crash).
-    Ensures conversation history remains consistent even after errors.
-
-    Args:
-        conversation_id: ID of the conversation where error occurred.
-        service: Injected conversation service.
-        db: Database session for transaction control.
-
-    Returns:
-        dict: ID of the created error message record.
-
-    Example:
-        ::
-
-            POST /erudi/conversations/42/store_error_message
-            → {"error_message_id": 567}
-
-    Note:
-        Error messages are stored with role="assistant" and content indicating
-        failure (e.g., "Generation failed due to system error").
-    """
-    """Store an error message in the conversation when generation fails."""
-    try:
-        error_message_id = await run_in_threadpool(
-            service.store_error_message,
-            conversation_id,
-        )
-        db.commit()
-        logger.info(
-            f"Error message stored: conversation_id={conversation_id}, "
-            f"error_message_id={error_message_id}"
-        )
-        return {
-            "message": "Error message stored successfully",
-            "error_message_id": error_message_id,
-        }
-    except Exception:
-        db.rollback()
-        raise
 
 
 @router.post("/star_message")

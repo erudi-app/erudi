@@ -492,6 +492,37 @@ class MessageRepository:
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
 
+    def get_question_tail(self, conversation_id: int, message_id: int) -> List[Message]:
+        """The user row ``message_id`` of the conversation and every row
+        written after it, in insertion order; ``[]`` when the conversation
+        holds no such user row.
+
+        The user row is locked (``FOR UPDATE``) until the transaction ends,
+        as ``get_turn_tail`` locks it: an answer being written for it
+        (``create_answer``) is committed first and read here, or waits and
+        then finds its question gone."""
+        try:
+            question = (
+                self.db.query(Message.id)
+                .filter(
+                    Message.id == message_id,
+                    Message.conversation_id == conversation_id,
+                    Message.sender == "user",
+                )
+                .with_for_update()
+                .first()
+            )
+            if question is None:
+                return []
+            return (
+                self.db.query(Message)
+                .filter(Message.conversation_id == conversation_id, Message.id >= question.id)
+                .order_by(Message.id)
+                .all()
+            )
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+
     def create_answer(
         self,
         conversation_id: int,
@@ -571,6 +602,7 @@ class MessageRepository:
         sender: str,
         trace: Optional[list] = None,
         client_turn_id: Optional[str] = None,
+        attachments: Optional[dict] = None,
     ) -> Message:
         """
         Create a new message.
@@ -584,6 +616,9 @@ class MessageRepository:
                 events, #614) for replay on reload (#90).
             client_turn_id: The client's name for the turn, on its user row
                 (also the id of the question in the checkpointer thread).
+            attachments: What a user row's question carried
+                (``{"question", "image_paths", "attachments"}``), on its user
+                row.
 
         Returns:
             The created Message object
@@ -598,6 +633,7 @@ class MessageRepository:
                 sender=sender,
                 trace=trace,
                 client_turn_id=client_turn_id,
+                attachments=attachments,
             )
             self.db.add(message)
             self.db.flush()  # Flush to get ID, no commit

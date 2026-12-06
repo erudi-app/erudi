@@ -38,10 +38,14 @@ turn still open past the bound can put rows out of order (a WARNING); a title
 or a compaction still running is an INFO.
 
 An exclusive section (``exclusive``, kind ``exclusive``) rewrites the
-conversation's tail alone (``ConversationService.retract_turn``, and the
-settle of its queued messages, ``src.domains.conversations.queue``): it is
-registered like any work, waits -- bounded the same way (60 s for a settle) -- for the work
-registered before it, and runs its body. New work is never refused for it: a
+conversation's tail alone (``ConversationService.retract_turn``, the
+settle of its queued messages, ``src.domains.conversations.queue``, and a
+turn that regenerates its answer): it is registered like any work, waits --
+bounded the same way (60 s for a settle) -- for the work registered before
+it, and runs its body. A regenerating turn registers its section together
+with itself (``begin_section``), so all the work that came after the turn
+waits for the section, and the section waits for the work that came before
+the turn only. New work is never refused for it: a
 turn (``wait_for_open``), a title or a compaction (``wait_for_sections``)
 registered after it waits for it to end, bounded by ``SECTION_WAIT_S`` (one
 WARNING past it). A delete waits for it like for any work, and a conversation
@@ -223,6 +227,8 @@ class ConversationTurns:
     async def exclusive(
         self,
         conversation_id: int,
+        exclude: Optional[asyncio.Event] = None,
+        section: Optional[asyncio.Event] = None,
         open_work_wait: Optional[float] = None,
         turns_outcome: str = (
             "the take-back goes on (what they still write must find its question)"
@@ -236,29 +242,77 @@ class ConversationTurns:
         registered after it waits for it to end and a delete waits for it.
         Before the body it waits for the work registered before it: an
         earlier section at most ``SECTION_WAIT_S`` seconds, the rest at most
-        ``open_work_wait`` (``OPEN_WORK_WAIT_S`` when None: a take-back), past which
-        the body runs anyway (one WARNING ending with ``turns_outcome`` when a
-        turn is still open: it may still write after the body). A caller
-        already registered as work on the conversation would wait on itself:
-        no such caller uses it. The take-back (``retract_turn``) and the
-        settle of a queue (``src.domains.conversations.queue``) run in one.
+        ``open_work_wait`` (``OPEN_WORK_WAIT_S`` when None: a take-back), past
+        which the body runs anyway (one WARNING ending with ``turns_outcome``
+        when a turn is still open: it may still write after the body). The
+        take-back (``retract_turn``) and the settle of a queue
+        (``src.domains.conversations.queue``) run in one.
+
+        A turn that regenerates its answer is itself registered work, and
+        registers its section together with its turn (``begin_section``,
+        with no await between the two): it passes that ``section`` and its
+        turn as ``exclude``. The section then waits for the work registered
+        before the turn only -- never for the turn itself, which ends after
+        the section -- within ``OPEN_WORK_WAIT_S`` for all of it, earlier
+        sections included, logging nothing (the caller refuses what is
+        still open, ``open_before``); and every piece of work registered
+        after the turn (a title, a compaction, a query) is registered after
+        the section and waits for it: nothing rewrites the conversation
+        alongside it. A conversation a delete started closing, before the
+        wait or during it, gives ``None``. The section ends when the body
+        does.
         """
-        section = self.begin(conversation_id, kind=_SECTION)
+        registered = section is not None
+        if section is None:
+            section = self.begin(conversation_id, kind=_SECTION)
+        elif self.is_closing(conversation_id):
+            self.end(conversation_id, section)
+            section = None
         if section is None:
             yield None
             return
         try:
-            earlier = self._earlier(conversation_id, section)
-            await self.wait_for_sections(conversation_id, section)
-            await self._wait_bounded(
-                conversation_id,
-                [(work, kind) for work, kind in earlier if kind != _SECTION],
-                OPEN_WORK_WAIT_S if open_work_wait is None else open_work_wait,
-                turns_outcome,
-            )
+            before = exclude if exclude is not None else section
+            earlier = self._earlier(conversation_id, before)
+            if registered:
+                # A regenerate: one budget for all the earlier work, sections
+                # included, and no line -- the caller reads ``open_before``
+                # and refuses. The work registered after it waits for the
+                # section ``SECTION_WAIT_S``; the section lasts at most this
+                # wait, ``OPEN_WORK_WAIT_S``, then its thread write,
+                # ``runner.RETRACT_WRITE_TIMEOUT_S``: 15 + 10 < 30, so that
+                # work never goes on while the section still rewrites.
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(OPEN_WORK_WAIT_S):
+                        for work, _ in earlier:
+                            await work.wait()
+                if self.is_closing(conversation_id):
+                    # A delete started while it waited: it rewrites nothing.
+                    yield None
+                    return
+            else:
+                await self.wait_for_sections(conversation_id, before)
+                await self._wait_bounded(
+                    conversation_id,
+                    [(work, kind) for work, kind in earlier if kind != _SECTION],
+                    OPEN_WORK_WAIT_S if open_work_wait is None else open_work_wait,
+                    turns_outcome,
+                )
             yield section
         finally:
             self.end(conversation_id, section)
+
+    def begin_section(self, conversation_id: int) -> Optional[asyncio.Event]:
+        """Register an exclusive section now, for a body that runs later
+        (``exclusive``, ``section``); ``None`` while the conversation is
+        closing. Called right after the caller's own ``begin``, with no
+        await between them, so no work is registered in between."""
+        return self.begin(conversation_id, kind=_SECTION)
+
+    def open_before(self, conversation_id: int, before: asyncio.Event) -> List[WorkKind]:
+        """The kinds of the conversation's work registered before ``before``
+        and still open (a turn or a section past the bounded waits)."""
+        return [kind for _, kind in self._earlier(conversation_id, before)]
 
     def supersede_titles(self, conversation_id: int, before: asyncio.Event) -> None:
         """The section ``before`` empties the conversation (a take-back of its

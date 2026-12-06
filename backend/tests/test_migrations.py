@@ -770,6 +770,62 @@ def test_conversation_queue_lands_on_a_populated_database_and_goes_back_down(fre
 
 
 @pytest.mark.integration
+def test_message_attachments_land_null_on_a_populated_database_and_go_back_down(fresh_cluster):
+    # 1.4.0: a user row records what its question carried (its words, its
+    # images' and documents' paths) so a regenerate sends the same question
+    # again without reading anything back from the displayed text. A message
+    # stored before the column existed has none: nothing is guessed.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "e7a3c9d1f5b8")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, 'org/old', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (llm_id, name, web_search_enabled) "
+                    "SELECT id, 'Old chat', false FROM llms WHERE link='org/old'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO messages (conversation_id, sender, content, starred) "
+                    "SELECT id, 'user', 'Old question [file_path:/d/a.txt]', false "
+                    "FROM conversations"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT content, attachments FROM messages")).one()
+    finally:
+        engine.dispose()
+    assert row == ("Old question [file_path:/d/a.txt]", None)
+    columns, _ = _messages_columns_and_indexes(url)
+    assert columns["attachments"]["nullable"] is True
+    assert str(columns["attachments"]["type"]) == "JSON"
+
+    command.downgrade(cfg, "e7a3c9d1f5b8")
+
+    columns, _ = _messages_columns_and_indexes(url)
+    assert "attachments" not in columns
+
+
+@pytest.mark.integration
 def test_backup_database_writes_a_dump(fresh_cluster):
     # pg_dump (custom format) of the LIVE cluster produces a non-empty snapshot.
     engine = create_engine(fresh_cluster.sqlalchemy_url)

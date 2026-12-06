@@ -57,6 +57,10 @@ class Message(Base):
             ``HumanMessage`` in the checkpointer thread. None on an assistant
             row, on a turn sent without one and on rows stored before it
             existed.
+        attachments: What a user row's question carried, as sent:
+            ``{"question", "image_paths", "attachments"}`` (the words as
+            typed, the images' paths, the documents' paths). None on an
+            assistant row and on rows stored before 1.4.0.
         conversation: Relationship to Conversation entity.
 
     Example:
@@ -95,6 +99,12 @@ class Message(Base):
     # thread, so a turn is found in both stores by identity, never by
     # position. One turn per name in a conversation (``__table_args__``).
     client_turn_id = Column(String(36), nullable=True)
+    # What a user row's question carried, as the query (or the queue settle)
+    # wrote it: {"question": <the words as typed>, "image_paths": [...],
+    # "attachments": [...]}. A regenerate sends the question again from it,
+    # never from ``content``, whose markers a typed text can imitate. None on
+    # assistant rows and on messages stored before 1.4.0.
+    attachments = Column(JSON, nullable=True)
 
     # Relationships
     conversation = relationship("Conversation", back_populates="messages")

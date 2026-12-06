@@ -1925,6 +1925,16 @@ RETRACT_WRITE_TIMEOUT_S = 10.0
 NOT_LAST_TURN = "not_last_turn"
 
 
+@dataclass(frozen=True)
+class ThreadQuestion:
+    """A question as the thread holds it (``AgentRunner.athread_questions``):
+    its message id, its text, and how many images rode with it."""
+
+    id: str
+    text: str
+    image_count: int = 0
+
+
 def not_last_turn_conflict() -> StateConflictException:
     """The 409 of a take-back whose turn is followed by another question:
     removing it would remove that later exchange too. Nothing is written."""
@@ -3704,6 +3714,33 @@ class AgentRunner:
         if _engine_overrides(engine, "forget_prefix"):
             engine.forget_prefix(f"conv:{thread_id}")
         return len(removed)
+
+    async def athread_questions(self, thread_id: str) -> list[ThreadQuestion]:
+        """The thread's questions on the COMMITTED checkpoint, in order (a
+        summary is not one): each one's id, its text parts joined and its
+        number of image parts -- what the model received.
+
+        A regenerate tells from them whether, and where, the question it
+        rewrites reached the thread (``src.domains.conversations.regenerate``)
+        before it removes it by id (``aremove_turn``)."""
+        if self.checkpointer is None:
+            return []
+        messages = await self._committed_messages({"configurable": {"thread_id": thread_id}})
+        questions = []
+        for message in messages:
+            if getattr(message, "type", None) != "human" or _is_previous_summary(message):
+                continue
+            content = message.content
+            if isinstance(content, str):
+                text, images = content, 0
+            else:
+                parts = [part for part in content if isinstance(part, dict)]
+                text = " ".join(
+                    part.get("text") or "" for part in parts if part.get("type") == "text"
+                )
+                images = sum(1 for part in parts if part.get("type") == "image_url")
+            questions.append(ThreadQuestion(id=message.id, text=text, image_count=images))
+        return questions
 
     async def acontext_usage(
         self,
