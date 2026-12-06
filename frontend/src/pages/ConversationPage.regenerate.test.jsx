@@ -41,7 +41,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import ConversationPage from "./ConversationPage.jsx";
 import apiClient from "../services/api/client";
-import { resetTurnStore, stop as stopTurn } from "../shared/turns/turnStore";
+import { resetTurnStore, send as sendTurn, stop as stopTurn } from "../shared/turns/turnStore";
 import { ERROR_SENTINEL } from "../utils/messageContent";
 import i18n from "../i18n";
 
@@ -78,9 +78,11 @@ const openStreamOf = (...events) => {
 let rows;
 let queryBodies;
 let onQuery;
+let busyOther;
 
 const routeFetch = async (url, options = {}) => {
   const u = String(url);
+  if (u.includes("/conversations/8/query")) return busyOther;
   if (u.includes("/query")) {
     queryBodies.push(JSON.parse(options.body));
     return onQuery(options);
@@ -116,6 +118,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.scrollTo = () => {};
   queryBodies = [];
+  busyOther = null;
   onQuery = () => streamOf();
   tracedFetchMock.mockImplementation(routeFetch);
 });
@@ -367,6 +370,71 @@ describe("a regenerate in progress", () => {
   });
 });
 
+describe("a regenerate waiting behind another conversation", () => {
+  // Conversation 8 holds the engine until the test ends.
+  const holdEngineElsewhere = async () => {
+    busyOther = openStreamOf({ t: "turn", user_message_id: 99 });
+    sendTurn("8", { question: "elsewhere" });
+    await waitFor(() =>
+      expect(tracedFetchMock.mock.calls.some(([u]) => /8\/query/.test(u))).toBe(true)
+    );
+  };
+  const postedHere = () => queryBodies.length;
+
+  it("says it is waiting on the answer, keeps it, and can be cancelled", async () => {
+    await renderWith(OLD);
+    await holdEngineElsewhere();
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    expect(await screen.findByText("Waiting to regenerate…")).toBeTruthy();
+    expect(screen.getByText("second answer")).toBeTruthy();
+    expect(regenerateButtons()).toHaveLength(0);
+    expect(postedHere()).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByText("Waiting to regenerate…")).toBeNull());
+    expect(screen.getByText("second answer")).toBeTruthy();
+    expect(regenerateButtons()).toHaveLength(1);
+    expect(postedHere()).toBe(0);
+  });
+
+  it("is cancelled by Escape in this conversation", async () => {
+    await renderWith(OLD);
+    await holdEngineElsewhere();
+    fireEvent.click(regenerateButtons()[0]);
+    await screen.findByText("Waiting to regenerate…");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByText("Waiting to regenerate…")).toBeNull());
+    expect(postedHere()).toBe(0);
+  });
+
+  it("says it in the interface language", async () => {
+    await i18n.changeLanguage("fr");
+    await renderWith(OLD);
+    await holdEngineElsewhere();
+    fireEvent.click(screen.getAllByRole("button", { name: "Relancer la réponse" })[0]);
+
+    expect(await screen.findByText("En attente pour relancer la réponse…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Annuler" })).toBeTruthy();
+  });
+});
+
+describe("a send that persisted nothing", () => {
+  it("offers no regenerate, on the previous exchange or anywhere, until the refetch", async () => {
+    onQuery = () => ({ ok: false, status: 503, json: async () => ({}) });
+    await renderWith(OLD);
+
+    fireEvent.click(screen.getByText("SEND"));
+
+    await screen.findByText(/I apologize/);
+    expect(regenerateButtons()).toHaveLength(0);
+  });
+});
+
 describe("a refused regenerate", () => {
   it.each([
     ["not_last_turn", /another message follows/],
@@ -405,6 +473,25 @@ describe("a refused regenerate", () => {
     await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
   });
 
+  it("a connection lost before the turn says the thread may not have changed", async () => {
+    onQuery = () => ({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () => {
+            throw new Error("socket closed");
+          },
+        }),
+      },
+    });
+    await renderWith(OLD);
+
+    fireEvent.click(regenerateButtons()[0]);
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/may not have been regenerated/);
+    await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
+  });
+
   it("says it in the interface language", async () => {
     await i18n.changeLanguage("fr");
     onQuery = () =>
@@ -427,6 +514,9 @@ describe("the interface strings", () => {
     "turn_in_progress",
     "history_unclear",
     "failed",
+    "unsure",
+    "waiting",
+    "cancel",
   ];
 
   it.each([
@@ -440,7 +530,7 @@ describe("the interface strings", () => {
     for (const reason of REASONS) {
       const text = i18n.t(`chat:regenerate.${reason}`);
       expect(text).not.toBe(`regenerate.${reason}`);
-      expect(text.length).toBeGreaterThan(10);
+      expect(text.length).toBeGreaterThan(1);
     }
   });
 });

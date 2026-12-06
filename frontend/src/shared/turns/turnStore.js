@@ -62,6 +62,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
   titleDraft: null,
   regenerateNotice: null,
   retracting: null,
+  hidden: null,
   endedSeq: 0,
 });
 
@@ -99,6 +100,11 @@ function ensureRecord(id) {
       // Why the last regenerate wrote nothing (a REGENERATE_REFUSALS reason
       // or REGENERATE_FAILED), until the page has said it.
       regenerateNotice: null,
+      // The old rows a regenerate replaced, out of the thread from the moment
+      // it starts until a refetch holds the rewritten question (`coverRegenerate`):
+      // per conversation, so a queued turn that settles after it cannot
+      // bring them back early. `newUserId` is the rewritten question's row.
+      hidden: null,
       endedSeq: 0,
       unseen: null,
       // Once true, the conversation is known non-empty: the first-turn probe
@@ -164,6 +170,9 @@ export const REGENERATE_REFUSALS = [
   "history_unclear",
 ];
 export const REGENERATE_FAILED = "failed";
+// The connection dropped after the backend answered and before it named the
+// turn: it may or may not have rewritten the thread, so the notice says so.
+export const REGENERATE_UNSURE = "unsure";
 
 // The old rows a regenerate replaces, hidden from the thread while it runs
 // and until a refetch covers it: the targeted question and everything after
@@ -194,7 +203,6 @@ function buildSnapshot(record) {
           },
           firstReply: live.firstReply && !view.firstEventSeen,
           userMessageId: view.userMessageId,
-          hidden: hiddenRowsOf(live.item),
           regenerate: Boolean(live.item.regenerate),
         }
       : null,
@@ -209,6 +217,7 @@ function buildSnapshot(record) {
     titleDraft: record.titleDraft,
     regenerateNotice: record.regenerateNotice,
     retracting: record.retracting,
+    hidden: record.hidden,
     endedSeq: record.endedSeq,
   };
 }
@@ -580,7 +589,8 @@ function finalizeTurn(record, item, aborted) {
   if (!record.live || record.live.item !== item) {
     return;
   }
-  const { acc, turnId, streamed, persistedNothing, refusal, retracted } = record.live;
+  const { acc, turnId, streamed, persistedNothing, refusal, retracted, stopRequested } =
+    record.live;
   const final = acc.finalView();
   record.live = null;
   engineVersionCounter += 1;
@@ -620,11 +630,21 @@ function finalizeTurn(record, item, aborted) {
   // in the thread (nothing returns to the composer).
   if (item.regenerate && (refusal || final.userMessageId === null)) {
     record.settled = null;
-    record.regenerateNotice = refusal ?? (final.sawError ? REGENERATE_FAILED : null);
+    record.hidden = null;
+    // A stop the user asked for wins over any refusal or failure: it says
+    // nothing. A dropped connection after the backend answered is not known
+    // to have changed nothing.
+    const userStopped = aborted || stopRequested;
+    record.regenerateNotice = userStopped
+      ? null
+      : (refusal ?? (final.sawError ? (streamed ? REGENERATE_UNSURE : REGENERATE_FAILED) : null));
     record.endedSeq += 1;
     record.unseen = null;
     publish(record.id);
     return;
+  }
+  if (item.regenerate) {
+    record.hidden = { ...hiddenRowsOf(item), newUserId: final.userMessageId };
   }
   record.settled = {
     turnId,
@@ -644,7 +664,6 @@ function finalizeTurn(record, item, aborted) {
     // The backend persisted nothing at all (a refusal before the stream):
     // the page releases this settled turn at the first refetch.
     transient: Boolean(persistedNothing),
-    hidden: hiddenRowsOf(item),
   };
   // A turn that REALLY ended (`done`, no error) with no memory warning
   // clears the amber block: the margin recovered (compaction sufficed, or
@@ -701,6 +720,9 @@ async function dispatch(record, item) {
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());
+  if (item.regenerate) {
+    record.hidden = { ...hiddenRowsOf(item), newUserId: null };
+  }
   publish(record.id);
   try {
     await runTurn(record, item);
@@ -771,6 +793,35 @@ export function regenerate(
   record.queue.push(item);
   publish(record.id);
   dispatch(record, item);
+}
+
+/** Cancels this conversation's regenerate waiting for its turn (nothing was sent). */
+export function cancelQueuedRegenerate(id) {
+  const record = records.get(String(id));
+  if (!record || !record.queue.some((item) => item.regenerate)) {
+    return;
+  }
+  record.queue.forEach((item) => {
+    if (item.regenerate) {
+      item.cancelled = true;
+    }
+  });
+  record.queue = record.queue.filter((item) => !item.regenerate);
+  publish(record.id);
+}
+
+/**
+ * A refetch holds these rows: once the rewritten question's row is among
+ * them, the replaced rows are gone from the backend and the thread stops
+ * hiding them.
+ */
+export function coverRegenerate(id, rowIds) {
+  const record = records.get(String(id));
+  const hidden = record?.hidden;
+  if (hidden && hidden.newUserId !== null && rowIds.includes(hidden.newUserId)) {
+    record.hidden = null;
+    publish(record.id);
+  }
 }
 
 /** The page said why the regenerate wrote nothing. */
@@ -888,14 +939,18 @@ export function takeQueued(id) {
   if (!record || record.queue.length === 0) {
     return [];
   }
-  const taken = record.queue.map((item) => {
-    item.cancelled = true;
-    return {
+  // A regenerate waiting its turn is cancelled, never returned: its question
+  // is a stored row with markers, not something the composer could resend.
+  const taken = record.queue
+    .filter((item) => !item.regenerate)
+    .map((item) => ({
       question: item.question,
       images: item.images,
       imagePaths: item.imagePaths,
       attachments: item.attachmentPaths,
-    };
+    }));
+  record.queue.forEach((item) => {
+    item.cancelled = true;
   });
   record.queue = [];
   publish(record.id);

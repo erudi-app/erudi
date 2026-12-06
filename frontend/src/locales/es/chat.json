@@ -224,7 +224,10 @@
     "nothing_to_regenerate": "No hay nada que regenerar: esa pregunta ya no está en la conversación.",
     "turn_in_progress": "No se pudo regenerar esta respuesta: la conversación sigue ocupada. Inténtalo de nuevo cuando termine.",
     "history_unclear": "No se pudo regenerar esta respuesta: el historial de la conversación no se pudo identificar con seguridad, así que no se cambió nada.",
-    "failed": "No se pudo regenerar la respuesta; la conversación se quedó como estaba."
+    "failed": "No se pudo regenerar la respuesta; la conversación se quedó como estaba.",
+    "unsure": "Se interrumpió la conexión; puede que la respuesta no se haya regenerado. El hilo muestra su estado actual.",
+    "waiting": "Esperando para regenerar la respuesta…",
+    "cancel": "Cancelar"
   },
   "thread": {
     "backToBottom": "Volver al último mensaje"

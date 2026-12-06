@@ -18,6 +18,8 @@ vi.mock("../../services/api/client", () => ({
 
 import {
   acknowledgeSettled,
+  cancelQueuedRegenerate,
+  coverRegenerate,
   beginConversationDelete,
   clearEngineFailure,
   clearMemoryWarning,
@@ -890,7 +892,7 @@ describe("turnStore.regenerate", () => {
     const live = getSnapshot("7").live;
     expect(live.user.content).toBe("hi");
     expect(live.user.attachmentNames).toEqual(["a.pdf"]);
-    expect(live.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+    expect(getSnapshot("7").hidden).toMatchObject({ fromRowId: 11, toRowId: 12 });
 
     ctrl.push('{"t":"turn","user_message_id":13}\n{"t":"answer","text":"new"}\n');
     await vi.waitFor(() => expect(getSnapshot("7").live.assistant.content).toBe("new"));
@@ -898,7 +900,7 @@ describe("turnStore.regenerate", () => {
     ctrl.end();
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
     // Settled until a refetch covers it: the old rows stay out of the thread.
-    expect(getSnapshot("7").settled.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+    expect(getSnapshot("7").hidden).toMatchObject({ fromRowId: 11, toRowId: 12, newUserId: 13 });
     expect(getSnapshot("7").settled.userMessageId).toBe(13);
   });
 
@@ -1006,7 +1008,7 @@ describe("turnStore.regenerate, stopped", () => {
     const snapshot = getSnapshot("7");
     expect(snapshot.live).toBe(null);
     expect(snapshot.settled).toBe(null);
-    expect(snapshot.regenerateNotice).toBe("failed");
+    expect(snapshot.regenerateNotice).toBe("unsure");
   });
 
   it("stopped before its turn event ends at that event: the rewrite is authoritative, nothing is restored", async () => {
@@ -1019,7 +1021,7 @@ describe("turnStore.regenerate, stopped", () => {
     const { settled, regenerateNotice } = getSnapshot("7");
     expect(regenerateNotice).toBe(null);
     expect(settled.userMessageId).toBe(13);
-    expect(settled.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+    expect(getSnapshot("7").hidden).toMatchObject({ fromRowId: 11, toRowId: 12 });
   });
 
   it("after its turn event settles like any turn, the old rows still hidden", async () => {
@@ -1032,6 +1034,122 @@ describe("turnStore.regenerate, stopped", () => {
 
     const { settled } = getSnapshot("7");
     expect(settled.userMessageId).toBe(13);
-    expect(settled.hidden).toEqual({ fromRowId: 11, toRowId: 12 });
+    expect(getSnapshot("7").hidden).toMatchObject({ fromRowId: 11, toRowId: 12 });
+  });
+});
+
+describe("turnStore.regenerate, waiting and ending", () => {
+  const ARGS = { userMessageId: 11, question: "hi", baselineRowId: 12 };
+
+  // Another conversation holds the engine: this conversation's items wait.
+  const busyElsewhere = async (fetchersExtra = {}) => {
+    const other = controlledStream();
+    const fetcher = makeFetcher({
+      conversations: { 7: NOT_FIRST, 8: NOT_FIRST },
+      onQuery: (id, options) => {
+        if (id === "8") {
+          other.bindSignal(options.signal);
+          return other.response;
+        }
+        return fetchersExtra.onQuery ? fetchersExtra.onQuery(id, options) : doneStream();
+      },
+    });
+    configureTurnStore({ fetcher });
+    send("8", { question: "other" });
+    await vi.waitFor(() => expect(getSnapshot("8").status).toBe("waiting"));
+    return { other, fetcher };
+  };
+  const posted7 = (fetcher) => fetcher.urls().some((u) => /conversations\/7\/query/.test(u));
+
+  it("takeQueued cancels a waiting regenerate and returns only the plain messages", async () => {
+    const { other, fetcher } = await busyElsewhere();
+    regenerate("7", ARGS);
+    send("7", { question: "typed" });
+
+    expect(takeQueued("7").map((m) => m.question)).toEqual(["typed"]);
+    expect(getSnapshot("7").queue).toEqual([]);
+
+    other.push('{"t":"done"}\n');
+    other.end();
+    await vi.waitFor(() => expect(getSnapshot("8").endedSeq).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted7(fetcher)).toBe(false);
+  });
+
+  it("cancelQueuedRegenerate drops it before it sends anything", async () => {
+    const { other, fetcher } = await busyElsewhere();
+    regenerate("7", ARGS);
+    expect(getSnapshot("7").queue[0].regenerate).toBe(true);
+
+    cancelQueuedRegenerate("7");
+    expect(getSnapshot("7").queue).toEqual([]);
+    expect(getSnapshot("7").hidden).toBe(null);
+
+    other.push('{"t":"done"}\n');
+    other.end();
+    await vi.waitFor(() => expect(getSnapshot("8").endedSeq).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted7(fetcher)).toBe(false);
+  });
+
+  it("a connection lost after the backend answered, before the turn, says it is unsure", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({
+      fetcher: makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response }),
+    });
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    ctrl.fail(new Error("socket closed"));
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    expect(getSnapshot("7").regenerateNotice).toBe("unsure");
+    expect(getSnapshot("7").hidden).toBe(null);
+  });
+
+  it("a regenerate the user stopped shows no refusal notice", async () => {
+    const ctrl = controlledStream();
+    configureTurnStore({
+      fetcher: makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response }),
+    });
+    regenerate("7", ARGS);
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
+    stop("7");
+    ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} refused","refused":"not_last_turn"}\n`);
+    ctrl.push('{"t":"done","user_message_id":null,"assistant_message_id":null}\n');
+    ctrl.end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
+
+    expect(getSnapshot("7").regenerateNotice).toBe(null);
+    expect(getSnapshot("7").hidden).toBe(null);
+  });
+
+  it("keeps the old rows hidden through a later turn's settle until a refetch holds the rewrite", async () => {
+    const streams = [controlledStream(), controlledStream()];
+    let n = 0;
+    configureTurnStore({
+      fetcher: makeFetcher({
+        conversations: { 7: NOT_FIRST },
+        onQuery: () => streams[n++].response,
+      }),
+    });
+    regenerate("7", ARGS);
+    send("7", { question: "next" });
+    streams[0].push(
+      '{"t":"turn","user_message_id":13}\n{"t":"done","user_message_id":13,"assistant_message_id":14}\n'
+    );
+    streams[0].end();
+    await vi.waitFor(() => expect(getSnapshot("7").live?.user.content).toBe("next"));
+    streams[1].push('{"t":"done","user_message_id":15,"assistant_message_id":16}\n');
+    streams[1].end();
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(2));
+
+    // The regenerate's settled turn was replaced by the next one's.
+    expect(getSnapshot("7").settled.userMessageId).toBe(15);
+    expect(getSnapshot("7").hidden).toMatchObject({ fromRowId: 11, toRowId: 12, newUserId: 13 });
+
+    coverRegenerate("7", [1, 2, 3]);
+    expect(getSnapshot("7").hidden).not.toBe(null);
+    coverRegenerate("7", [11, 13, 14]);
+    expect(getSnapshot("7").hidden).toBe(null);
   });
 });

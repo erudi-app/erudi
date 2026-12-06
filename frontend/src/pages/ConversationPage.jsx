@@ -22,7 +22,9 @@ import {
   acknowledgeSettled,
   clearEngineFailure,
   clearMemoryWarning,
+  cancelQueuedRegenerate,
   clearRegenerateNotice,
+  coverRegenerate,
   engineVersion,
   getSnapshot,
   regenerate as regenerateTurn,
@@ -1089,7 +1091,7 @@ export default function ConversationPage() {
   // and the stream keeps growing it).
   const displayedMessages = useMemo(
     () => [
-      ...withoutReplacedRows(messages, turnSnapshot.live?.hidden ?? turnSnapshot.settled?.hidden),
+      ...withoutReplacedRows(messages, turnSnapshot.hidden),
       ...turnTail(turnSnapshot, messages),
     ],
     [messages, turnSnapshot]
@@ -1319,21 +1321,24 @@ export default function ConversationPage() {
     setOpenCommand(command);
   };
 
-  // "Regenerate the answer": offered on the conversation's LAST answer (a
-  // finished one, a red error, "Answer interrupted"), or on a last question
-  // with no answer (messages put back after a restart); never while a turn
-  // of this conversation is live, settling or waiting, never on older rows.
-  // Only persisted rows qualify: the target is named by its row id.
-  const regenerateTarget = (() => {
-    if (
-      turnSnapshot.live ||
-      turnSnapshot.settled ||
-      turnSnapshot.retracting ||
-      turnSnapshot.queue.length > 0 ||
-      compactingHere ||
-      isModelOrphaned ||
-      messages.length === 0
-    ) {
+  // The rows a regenerate replaced stay hidden until a refetch holds its
+  // rewritten question, whatever turn settled meanwhile.
+  const hiddenNewUserId = turnSnapshot.hidden?.newUserId ?? null;
+  useEffect(() => {
+    if (hiddenNewUserId !== null) {
+      coverRegenerate(
+        id,
+        messages.map((m) => m.id)
+      );
+    }
+  }, [messages, hiddenNewUserId, id]);
+
+  // "Regenerate the answer" belongs to the conversation's LAST exchange: its
+  // answer (a finished one, a red error, "Answer interrupted"), or the last
+  // question when it has none (messages put back after a restart). Only
+  // persisted rows qualify: the target is named by its row id.
+  const lastExchange = (() => {
+    if (messages.length === 0) {
       return null;
     }
     const last = messages[messages.length - 1];
@@ -1350,6 +1355,24 @@ export default function ConversationPage() {
     }
     return null;
   })();
+  // A regenerate waiting its turn behind another conversation's: the exchange
+  // says so, and can cancel it (Stop and Escape do too).
+  const regeneratePending = turnSnapshot.queue.some((queued) => queued.regenerate);
+  // Offered never while a turn of this conversation is live, settling,
+  // waiting or being taken back, and never on older rows. A turn that failed
+  // with nothing persisted (a 503, a reused turn id) leaves its red bubble in
+  // the tail as a settled turn: nothing is offered until a refetch releases
+  // it, and not on the previous exchange meanwhile -- the user resends.
+  const regenerateTarget =
+    turnSnapshot.live ||
+    turnSnapshot.settled ||
+    turnSnapshot.retracting ||
+    turnSnapshot.hidden ||
+    turnSnapshot.queue.length > 0 ||
+    compactingHere ||
+    isModelOrphaned
+      ? null
+      : lastExchange;
 
   const regenerateAnswer = () => {
     if (!regenerateTarget) {
@@ -1393,7 +1416,7 @@ export default function ConversationPage() {
     if (taken.length === 0) return;
     queueRestore(id, composerContentOf(taken));
   };
-  useStopOnEscape(liveHere, handleStop);
+  useStopOnEscape(liveHere || regeneratePending, handleStop);
 
   // Take back my message (1.4.0): the live turn is aborted and its exchange
   // removed, and the composer gets the message back with its images and
@@ -1590,6 +1613,12 @@ export default function ConversationPage() {
                   );
               const displayText = getDisplayContent(content, failureHeadline);
               // The last answer, or the last question when it has none.
+              const isLastExchangeRow =
+                !!lastExchange &&
+                (isUser
+                  ? lastExchange.answerId === null && msg.id === lastExchange.row.id
+                  : msg.id === lastExchange.answerId);
+              const waitsToRegenerate = regeneratePending && isLastExchangeRow;
               const offersRegenerate =
                 !!regenerateTarget &&
                 (isUser
@@ -1744,6 +1773,19 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
+                  {waitsToRegenerate && (
+                    <span className="flex items-center gap-2 text-xs italic text-gray-400">
+                      <Loader2 size={14} className="animate-spin" aria-hidden />
+                      {t("chat:regenerate.waiting")}
+                      <button
+                        type="button"
+                        onClick={() => cancelQueuedRegenerate(id)}
+                        className="not-italic underline hover:text-white transition-colors"
+                      >
+                        {t("chat:regenerate.cancel")}
+                      </button>
+                    </span>
+                  )}
                   <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                     {/* Take back my message: only on the message whose
                         answer is being written. Never on a regenerate's
@@ -1891,13 +1933,8 @@ export default function ConversationPage() {
                 </button>
               </div>
             )}
-            <CommandNotice
-              notice={commandNotice ?? regenerateNotice}
-              onDismiss={() => {
-                setCommandNotice(null);
-                clearRegenerateNotice(id);
-              }}
-            />
+            <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
+            <CommandNotice notice={regenerateNotice} onDismiss={() => clearRegenerateNotice(id)} />
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}

@@ -224,7 +224,10 @@
     "nothing_to_regenerate": "Il n'y a rien à relancer : cette question n'est plus dans la conversation.",
     "turn_in_progress": "Cette réponse n'a pas pu être relancée : la conversation est encore occupée. Réessayez quand elle aura terminé.",
     "history_unclear": "Cette réponse n'a pas pu être relancée : l'historique de la conversation n'a pas pu être identifié sans risque, rien n'a été modifié.",
-    "failed": "La réponse n'a pas pu être relancée ; la conversation est restée telle quelle."
+    "failed": "La réponse n'a pas pu être relancée ; la conversation est restée telle quelle.",
+    "unsure": "La connexion s'est interrompue ; la réponse n'a peut-être pas été relancée. Le fil montre son état actuel.",
+    "waiting": "En attente pour relancer la réponse…",
+    "cancel": "Annuler"
   },
   "thread": {
     "backToBottom": "Retour au dernier message"
