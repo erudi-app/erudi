@@ -134,6 +134,12 @@ describe("App readiness", () => {
       retry.click();
     });
     expect(window.backendAPI.restartBackend).toHaveBeenCalled();
+    // The conversations' queue waits for the new backend.
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(false);
   });
 });
 

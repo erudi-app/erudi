@@ -221,11 +221,11 @@
   },
   "queue": {
     "label": "En file d'attente",
-    "pullBack": "Modifier ce message en attente",
+    "pullBackHint": "Cliquez dessus ou appuyez sur Entrée pour le modifier.",
     "notice": {
-      "queuedHere": "En file d'attente : il sera envoyé à la fin de cette réponse.",
-      "queuedBehind": "En attente d'une réponse dans une autre conversation : le vôtre sera envoyé juste après.",
-      "queuedBehindArena": "En attente de la fin de la comparaison de l'Arène : le vôtre sera envoyé juste après.",
+      "queuedHere": "En file d'attente dans cette conversation : il sera envoyé une fois les messages précédents traités.",
+      "queuedBehind": "En attente d'une réponse dans une autre conversation : il sera envoyé à son tour.",
+      "queuedBehindArena": "En attente de la comparaison de l'Arène : il sera envoyé à son tour.",
       "gone": "Un message en attente avait déjà été envoyé ou remis dans la conversation : il n'a pas été renvoyé."
     }
   },

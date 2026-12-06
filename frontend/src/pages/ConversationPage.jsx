@@ -40,6 +40,7 @@ import FreeGraphicsCardButton from "../components/FreeGraphicsCardButton";
 import CommandPopups from "../components/CommandPopups";
 import CommandNotice from "../components/CommandNotice";
 import QueueNotice from "../components/QueueNotice";
+import QueuedMessage from "../components/QueuedMessage";
 import JumpToBottomButton from "../components/JumpToBottomButton";
 import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
@@ -1505,38 +1506,26 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
-              // A message waiting its turn: dimmed, labelled, and one click
-              // (or Enter / Space) brings it back into the composer.
-              const queuedTurnId = msg.queuedTurnId ?? null;
-              const pullBackLabel = queuedTurnId ? t("chat:queue.pullBack") : undefined;
+              // A message waiting its turn: its own bubble, which a click (or
+              // Enter / Space) brings back into the composer.
+              if (msg.queuedTurnId) {
+                return (
+                  <QueuedMessage
+                    key={msg.id}
+                    text={displayText}
+                    images={msg.images ?? []}
+                    attachmentNames={attachmentNames}
+                    bubbleClassName={bubbleClass}
+                    onPullBack={() => pullBackQueued(msg.queuedTurnId)}
+                  />
+                );
+              }
 
               return (
                 <div
                   key={msg.id}
                   aria-busy={msg.retracting || undefined}
-                  role={queuedTurnId ? "button" : undefined}
-                  tabIndex={queuedTurnId ? 0 : undefined}
-                  aria-label={pullBackLabel}
-                  title={pullBackLabel}
-                  onClick={queuedTurnId ? () => pullBackQueued(queuedTurnId) : undefined}
-                  onKeyDown={
-                    queuedTurnId
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            pullBackQueued(queuedTurnId);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={[
-                    "group flex flex-col mb-2",
-                    alignmentClass,
-                    msg.retracting || queuedTurnId ? "opacity-60" : "",
-                    queuedTurnId
-                      ? "cursor-pointer rounded-2xl hover:opacity-80 focus-visible:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400/60"
-                      : "",
-                  ].join(" ")}
+                  className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting ? "opacity-60" : ""}`}
                 >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
                   {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
@@ -1680,64 +1669,52 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
-                  {queuedTurnId && (
-                    <div className="ml-auto px-1 text-xs italic text-[var(--ink-faint)]">
-                      {t("chat:queue.label")}
-                    </div>
-                  )}
-                  {/* A queued message has no actions of its own: it is not
-                      sent yet, and a click edits it. */}
-                  {!queuedTurnId && (
-                    <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                      {/* Take back my message: only on the message whose
+                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                    {/* Take back my message: only on the message whose
                         answer is being written. */}
-                      {isUser && liveHere && isLiveUserMessage(msg) && (
-                        <button
-                          type="button"
-                          onClick={handleTakeBack}
-                          className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
-                        >
-                          <Pencil size={14} aria-hidden />
-                          {t("chat:message.takeBack")}
-                        </button>
+                    {isUser && liveHere && isLiveUserMessage(msg) && (
+                      <button
+                        type="button"
+                        onClick={handleTakeBack}
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                      >
+                        <Pencil size={14} aria-hidden />
+                        {t("chat:message.takeBack")}
+                      </button>
+                    )}
+                    {/* Copy button */}
+                    <button
+                      onClick={() => {
+                        // Copy the readable text the user sees, not the raw
+                        // stored content with internal attachment markers.
+                        navigator.clipboard.writeText(displayText).then(() => {
+                          setCopiedMessageId(msg.id);
+                          clearTimeout(copiedTimerRef.current);
+                          copiedTimerRef.current = setTimeout(() => setCopiedMessageId(null), 1000);
+                        });
+                      }}
+                      className="text-gray-400 hover:text-white transition-colors"
+                      title={t("chat:message.copy")}
+                    >
+                      {copiedMessageId === msg.id ? (
+                        <Check size={16} className="text-green-400" />
+                      ) : (
+                        <Copy size={16} />
                       )}
-                      {/* Copy button */}
-                      <button
-                        onClick={() => {
-                          // Copy the readable text the user sees, not the raw
-                          // stored content with internal attachment markers.
-                          navigator.clipboard.writeText(displayText).then(() => {
-                            setCopiedMessageId(msg.id);
-                            clearTimeout(copiedTimerRef.current);
-                            copiedTimerRef.current = setTimeout(
-                              () => setCopiedMessageId(null),
-                              1000
-                            );
-                          });
-                        }}
-                        className="text-gray-400 hover:text-white transition-colors"
-                        title={t("chat:message.copy")}
-                      >
-                        {copiedMessageId === msg.id ? (
-                          <Check size={16} className="text-green-400" />
-                        ) : (
-                          <Copy size={16} />
-                        )}
-                      </button>
-                      {/* Star button */}
-                      <button
-                        onClick={() => toggleStar(msg.id)}
-                        className="text-gray-400 hover:text-white transition-colors"
-                        title={t("chat:message.star")}
-                      >
-                        <Star
-                          size={16}
-                          className={starredIds[msg.id] ? "text-yellow-400" : ""}
-                          fill={starredIds[msg.id] ? "currentColor" : "none"}
-                        />
-                      </button>
-                    </div>
-                  )}
+                    </button>
+                    {/* Star button */}
+                    <button
+                      onClick={() => toggleStar(msg.id)}
+                      className="text-gray-400 hover:text-white transition-colors"
+                      title={t("chat:message.star")}
+                    >
+                      <Star
+                        size={16}
+                        className={starredIds[msg.id] ? "text-yellow-400" : ""}
+                        fill={starredIds[msg.id] ? "currentColor" : "none"}
+                      />
+                    </button>
+                  </div>
                   {manualRuns.length > 0 && <CompactionMarker events={manualRuns} below />}
                 </div>
               );

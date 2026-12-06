@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import ConnectionStatus from "./ConnectionStatus.jsx";
 import { reportNetworkFailure, reportNetworkSuccess } from "../utils/networkStatus";
+import { isQueueHeldForBackendRestart, resetTurnStore } from "../shared/turns/turnStore";
 
 // The pill reads one local signal and one free one:
 //   GET /health/ -> {status, db: "ok"|"recovering"|"failed"}
@@ -41,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetTurnStore();
   global.fetch = originalFetch;
   delete window.backendAPI;
   setLink(true);
@@ -135,6 +137,29 @@ describe("ConnectionStatus pill (#166)", () => {
     fireEvent.click(restart);
 
     expect(window.backendAPI.restartBackend).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds the conversations' queue through the restart, and lets it go when it fails", async () => {
+    respondHealth = () => {
+      throw new Error("network down");
+    };
+    let refuse;
+    window.backendAPI = {
+      restartBackend: vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            refuse = reject;
+          })
+      ),
+    };
+    render(<ConnectionStatus />);
+    fireEvent.click(await screen.findByText("Restart"));
+    // Held until the new backend is ready (App.jsx resumes it on `ready`).
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+    await act(async () => {
+      refuse(new Error("refused"));
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(false);
   });
 });
 

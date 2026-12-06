@@ -28,7 +28,7 @@ import {
 } from "./utils/backendStatus";
 import { isEngineNotice } from "./utils/engineNotice";
 import { settleQueuedMessages } from "./shared/turns/queueSettle";
-import { resumeAfterBackendRestart } from "./shared/turns/turnStore";
+import { holdForBackendRestart, resumeAfterBackendRestart } from "./shared/turns/turnStore";
 import { createLogger } from "./utils/logger";
 
 const log = createLogger("App");
@@ -184,9 +184,14 @@ export default function App() {
     setIsBackendReady(false);
     setPhase(null);
     // Actually re-spawn the backend (not just re-poll) when the bridge exists.
-    window.backendAPI?.restartBackend?.().catch((error) => {
-      log.error("The backend restart the user asked for did not happen", error);
-    });
+    // The conversations' queue holds until it is ready.
+    if (window.backendAPI?.restartBackend) {
+      holdForBackendRestart();
+      window.backendAPI.restartBackend().catch((error) => {
+        log.error("The backend restart the user asked for did not happen", error);
+        resumeAfterBackendRestart();
+      });
+    }
     setRetryNonce((n) => n + 1);
   }, []);
 

@@ -52,7 +52,10 @@ import { resetComposerDrafts, takeRestores } from "../shared/composerDrafts";
 import i18n from "../i18n";
 
 const QUEUED = "Queued";
-const PULL_BACK = "Edit this queued message";
+// A queued message is a control named by its own text.
+const queuedBubble = (text) => screen.getByRole("button", { name: text });
+const describedBy = (el) =>
+  document.getElementById(el.getAttribute("aria-describedby")).textContent;
 const notice = (kind) => i18n.t(`chat:queue.notice.${kind}`);
 
 const encoder = new TextEncoder();
@@ -115,6 +118,10 @@ let detailExtra;
 const routeFetch = async (url, options = {}) => {
   const u = String(url);
   const body = options.body ? JSON.parse(options.body) : undefined;
+  // The conversation's model is installed: the composer is usable.
+  if (u.endsWith("/llms/local")) {
+    return { ok: true, json: async () => [{ id: 1, name: "Qwen3-4B" }] };
+  }
   const query = u.match(/conversations\/(\d+)\/query$/);
   if (query) {
     const stream = controlledStream(options.signal);
@@ -197,9 +204,8 @@ describe("a message queued in this conversation", () => {
     await startLive();
     sendFromComposer("second question");
 
-    const queued = await screen.findByRole("button", { name: PULL_BACK });
-    expect(queued.textContent).toContain("second question");
-    expect(queued.textContent).toContain(QUEUED);
+    const queued = await screen.findByRole("button", { name: "second question" });
+    expect(describedBy(queued)).toContain(QUEUED);
     expect(queued.className).toContain("opacity-60");
     expect(precedes(screen.getByText("Partial"), queued)).toBe(true);
 
@@ -216,7 +222,9 @@ describe("a message queued in this conversation", () => {
     await waitFor(() => expect(queriesOf("7")).toHaveLength(2));
     expect(queriesOf("7")[1].body.question).toBe("second question");
     expect(queriesOf("7")[1].body.queue_id).toBe(mirrors[0].queue_id);
-    await waitFor(() => expect(screen.queryByRole("button", { name: PULL_BACK })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "second question" })).toBeNull()
+    );
     expect(screen.getByText("second question")).toBeTruthy();
     expect(screen.queryByText(QUEUED)).toBeNull();
   });
@@ -228,10 +236,14 @@ describe("a message queued in this conversation", () => {
     await waitFor(() => expect(mirrors).toHaveLength(1));
     fireEvent.change(box(), { target: { value: "typed meanwhile" } });
 
-    fireEvent.click(screen.getByRole("button", { name: PULL_BACK }));
+    const queued = queuedBubble("queued text");
+    queued.focus();
+    fireEvent.click(queued);
 
     await waitFor(() => expect(box().value).toBe("queued text\n\ntyped meanwhile"));
-    expect(screen.queryByRole("button", { name: PULL_BACK })).toBeNull();
+    // The focus goes back to the composer, to edit it.
+    await waitFor(() => expect(document.activeElement).toBe(box()));
+    expect(screen.queryByRole("button", { name: "queued text" })).toBeNull();
     expect(getSnapshot("7").queue).toHaveLength(0);
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0]).toContain(mirrors[0].queue_id);
@@ -241,9 +253,23 @@ describe("a message queued in this conversation", () => {
     await renderPage();
     await startLive();
     sendFromComposer("by keyboard");
-    const queued = await screen.findByRole("button", { name: PULL_BACK });
+    const queued = await screen.findByRole("button", { name: "by keyboard" });
+    queued.focus();
     fireEvent.keyDown(queued, { key: "Enter" });
     await waitFor(() => expect(box().value).toBe("by keyboard"));
+    await waitFor(() => expect(document.activeElement).toBe(box()));
+  });
+
+  it("stays put when its text is being selected", async () => {
+    await renderPage();
+    await startLive();
+    sendFromComposer("select me");
+    const queued = await screen.findByRole("button", { name: "select me" });
+    fireEvent.mouseDown(queued, { clientX: 5, clientY: 5 });
+    fireEvent.click(queued, { clientX: 80, clientY: 5 });
+    await act(async () => {});
+    expect(getSnapshot("7").queue).toHaveLength(1);
+    expect(box().value).toBe("");
   });
 
   it("Arrow Up in an empty composer brings back the LAST queued message only", async () => {
@@ -287,7 +313,7 @@ describe("a message queued in this conversation", () => {
     });
     await waitFor(() => expect(box().value).toBe("two\n\nthree"));
     expect(queriesOf("7")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: PULL_BACK })).toBeNull();
+    expect(screen.queryByRole("button", { name: "two" })).toBeNull();
   });
 
   it("comes back into its own conversation's draft when the page shows another one", async () => {
@@ -331,11 +357,14 @@ describe("the notice near the composer", () => {
     expect(await screen.findByText(notice("queuedBehind"))).toBeTruthy();
     expect(screen.queryByText(notice("queuedHere"))).toBeNull();
     // Waiting behind another conversation, the message still shows as queued.
-    expect(screen.getByRole("button", { name: PULL_BACK }).textContent).toContain("mine");
+    expect(describedBy(queuedBubble("mine"))).toContain(QUEUED);
   });
 
   it("says, with a third sentence, that it waits behind the Arena", async () => {
     await renderPage();
+    // SIMULATED: the slot is taken by hand as the Arena's store does
+    // (`requestSlot("arena", "arena")` in arenaStore.js, feat/140-arena); an
+    // integration test with the real Arena comes once both branches land.
     let releaseArena;
     await act(async () => {
       releaseArena = await requestSlot("arena", "arena");

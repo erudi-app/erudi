@@ -96,7 +96,7 @@ const NOT_FIRST = {
  * Routes the store's requests. Each /query gets a fresh controlled stream,
  * kept in `streams[id]` (in order); `onMirror` answers the queue POSTs.
  */
-function makeBackend({ onMirror, onQuery } = {}) {
+function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {} } = {}) {
   const calls = [];
   const streams = {};
   const fetcher = vi.fn(async (url, options = {}) => {
@@ -118,13 +118,17 @@ function makeBackend({ onMirror, onQuery } = {}) {
       return onMirror ? onMirror(m[1], body) : json({ queue_id: body.queue_id }, 201);
     }
     if (u.match(/conversations\/queue\/[\w-]+$/)) {
-      return json({ deleted: true });
+      return onDelete ? onDelete(u) : json({ deleted: true });
     }
     if (u.match(/turns\/[\w-]+\/retract$/)) {
       return json({ removed: true, title_reset: false });
     }
+    if ((m = u.match(/conversations\/(\w+)\/generate_title$/))) {
+      if (onTitle) return onTitle(m[1], options);
+      return { ok: false, status: 500 };
+    }
     if ((m = u.match(/conversations\/(\w+)$/))) {
-      return json({ ...NOT_FIRST, id: Number(m[1]) });
+      return json(details[m[1]] ?? { ...NOT_FIRST, id: Number(m[1]) });
     }
     return json([]);
   });
@@ -188,12 +192,67 @@ describe("where a sent message goes", () => {
   it("queues behind the Arena when the Arena holds the engine", async () => {
     const backend = makeBackend();
     configureTurnStore({ fetcher: backend.fetcher });
+    // SIMULATED: the slot is taken by hand as the Arena's store does
+    // (`requestSlot("arena", "arena")` in arenaStore.js, feat/140-arena); an
+    // integration test with the real Arena comes once both branches land.
     const releaseArena = await requestSlot("arena", "arena");
     expect(send("9", { question: "b" })).toBe("queuedBehindArena");
     expect(getSnapshot("9").queueNotice).toMatchObject({ kind: "queuedBehindArena" });
     expect(backend.queries("9")).toHaveLength(0);
     releaseArena();
     await waitForQuery(backend, "9");
+  });
+
+  it("says behind another conversation for a queue here with no answer of its own", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "a" });
+    await waitForQuery(backend, "7");
+    expect(send("9", { question: "first" })).toBe("queuedBehind");
+    // 9 has a queued message but no answer being written: the second one
+    // still waits behind conversation 7, and says so.
+    expect(send("9", { question: "second" })).toBe("queuedBehind");
+    expect(getSnapshot("9").queueNotice).toMatchObject({ kind: "queuedBehind" });
+  });
+
+  it("queues, mirrored, a message that waits on a take-back or a backend restart", async () => {
+    let answerRetract;
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    const inner = backend.fetcher.getMockImplementation();
+    backend.fetcher.mockImplementation((url, options) =>
+      String(url).endsWith("/retract")
+        ? new Promise((resolve) => {
+            answerRetract = () => resolve(json({ removed: true }));
+          })
+        : inner(url, options)
+    );
+    const taking = retract("7", getSnapshot("7").live.turnId);
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    // The take-back's request is in flight: the next message waits for it.
+    expect(send("7", { question: "after" })).toBe("queuedHere");
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    answerRetract();
+    await taking;
+    await waitForQuery(backend, "7", 2);
+
+    backend.stream("7", 1).push({ t: "turn", user_message_id: 5 }, { t: "done" });
+    backend.stream("7", 1).end();
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    // A backend restart: the message waits, says nothing yet, and is
+    // mirrored once the backend is back.
+    holdForBackendRestart();
+    expect(send("9", { question: "during restart" })).toBe("waiting");
+    expect(getSnapshot("9").queue).toHaveLength(1);
+    expect(getSnapshot("9").queueNotice).toBe(null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(backend.mirrors("9")).toHaveLength(0);
+    resumeAfterBackendRestart();
+    await waitForQuery(backend, "9");
+    expect(backend.mirrors("9")).toHaveLength(1);
+    expect(backend.queries("9")[0].body.queue_id).toBe(backend.mirrors("9")[0].body.queue_id);
   });
 });
 
@@ -360,6 +419,172 @@ describe("the mirror of a queued message", () => {
     expect(backend.deletes()).toHaveLength(0);
     answerMirror();
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+  });
+});
+
+describe("a queued message whose turn ends before its question is written", () => {
+  // Queue one mirrored message in 9 behind 7's answer, then let it start.
+  const startQueuedTurn = async (backend) => {
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "a" });
+    await waitForQuery(backend, "7");
+    send("9", { question: "queued" });
+    await vi.waitFor(() => expect(backend.mirrors("9")).toHaveLength(1));
+    backend.stream("7").push({ t: "turn", user_message_id: 2 }, { t: "done" });
+    backend.stream("7").end();
+    return backend.mirrors("9")[0].body.queue_id;
+  };
+
+  it("has its mirror deleted when the connection drops before the backend names it", async () => {
+    const backend = makeBackend();
+    const queueId = await startQueuedTurn(backend);
+    await waitForQuery(backend, "9");
+    backend.stream("9").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    expect(backend.deletes()[0].url).toContain(queueId);
+  });
+
+  it("has its mirror deleted when the stream refuses its turn id", async () => {
+    const backend = makeBackend();
+    const queueId = await startQueuedTurn(backend);
+    await waitForQuery(backend, "9");
+    backend
+      .stream("9")
+      .push({ t: "error", text: "[ERROR] x", refused: "turn_id_reused" }, { t: "done" });
+    backend.stream("9").end();
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    expect(backend.deletes()[0].url).toContain(queueId);
+  });
+
+  it("has its mirror deleted when it is taken back while its title is written", async () => {
+    let titleSignal;
+    const backend = makeBackend({
+      details: { 9: { id: 9, name: "New Conversation", ephemeral: false, messages: [] } },
+      onTitle: (id, options) => {
+        titleSignal = options.signal;
+        const ctrl = controlledStream();
+        ctrl.bindSignal(options.signal);
+        return ctrl.response;
+      },
+    });
+    const queueId = await startQueuedTurn(backend);
+    await vi.waitFor(() => expect(titleSignal).toBeDefined());
+    await retract("9", getSnapshot("9").live.turnId);
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    expect(backend.deletes()[0].url).toContain(queueId);
+    expect(backend.queries("9")).toHaveLength(0);
+  });
+
+  it("has its mirror deleted once the backend is back when a restart cut it", async () => {
+    const backend = makeBackend();
+    const queueId = await startQueuedTurn(backend);
+    await waitForQuery(backend, "9");
+    holdForBackendRestart();
+    backend.stream("9").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(getSnapshot("9").live).toBe(null));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Nothing is asked of a backend that is restarting.
+    expect(backend.deletes()).toHaveLength(0);
+    resumeAfterBackendRestart();
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    expect(backend.deletes()[0].url).toContain(queueId);
+  });
+
+  it("keeps its mirror's row when the backend named it (the question was written)", async () => {
+    const backend = makeBackend();
+    await startQueuedTurn(backend);
+    await waitForQuery(backend, "9");
+    backend.stream("9").push({ t: "turn", user_message_id: 4 });
+    await vi.waitFor(() => expect(getSnapshot("9").live.userMessageId).toBe(4));
+    backend.stream("9").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(getSnapshot("9").live).toBe(null));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(backend.deletes()).toHaveLength(0);
+  });
+});
+
+describe("a mirror delete that fails", () => {
+  it("is retried once the backend is ready, and before the next message is sent", async () => {
+    let deleteUp = false;
+    const backend = makeBackend({
+      onDelete: () => {
+        if (!deleteUp) throw new TypeError("Failed to fetch");
+        return json({ deleted: true });
+      },
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "a" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "pulled back" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    takeLastQueued("7");
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    await vi.waitFor(() => expect(logMock.warn).toHaveBeenCalledTimes(1));
+
+    // The backend crashed: the Restart button holds the queue, nothing is
+    // asked while the backend restarts, and the row goes once it is ready.
+    holdForBackendRestart();
+    send("9", { question: "while restarting" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(backend.deletes()).toHaveLength(1);
+    deleteUp = true;
+    resumeAfterBackendRestart();
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(2));
+
+    // Once deleted, it is never asked again.
+    resumeAfterBackendRestart();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(backend.deletes()).toHaveLength(2);
+  });
+
+  it("is retried before a message is sent", async () => {
+    let deleteUp = false;
+    const backend = makeBackend({
+      onDelete: () => (deleteUp ? json({ deleted: true }) : json({}, 503)),
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "a" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "pulled back" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    takeLastQueued("7");
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    deleteUp = true;
+    send("7", { question: "next" });
+    backend.stream("7").push({ t: "done" });
+    backend.stream("7").end();
+    await waitForQuery(backend, "7", 2);
+    expect(backend.deletes()).toHaveLength(2);
+    // The retry went out before the next question.
+    expect(backend.calls.indexOf(backend.deletes()[1])).toBeLessThan(
+      backend.calls.indexOf(backend.queries("7")[1])
+    );
+  });
+});
+
+describe("the mirror writes of one conversation", () => {
+  it("go one after the other, so the backend keeps the order they were sent in", async () => {
+    const answers = [];
+    const backend = makeBackend({
+      onMirror: (id, body) =>
+        new Promise((resolve) => {
+          answers.push(() => resolve(json({ queue_id: body.queue_id }, 201)));
+        }),
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "a" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "one" });
+    send("7", { question: "two" });
+    send("7", { question: "three" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(backend.mirrors("7")).toHaveLength(1);
+    answers[0]();
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
+    answers[1]();
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(3));
+    expect(backend.mirrors("7").map((c) => c.body.question)).toEqual(["one", "two", "three"]);
   });
 });
 

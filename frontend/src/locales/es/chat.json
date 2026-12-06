@@ -221,11 +221,11 @@
   },
   "queue": {
     "label": "En cola",
-    "pullBack": "Editar este mensaje en cola",
+    "pullBackHint": "Haz clic en él o pulsa Intro para editarlo.",
     "notice": {
-      "queuedHere": "En cola: se enviará cuando termine esta respuesta.",
-      "queuedBehind": "Esperando una respuesta en otra conversación: el tuyo se enviará justo después.",
-      "queuedBehindArena": "Esperando a que termine la comparación de la Arena: el tuyo se enviará justo después.",
+      "queuedHere": "En cola en esta conversación: se enviará cuando se respondan los mensajes anteriores.",
+      "queuedBehind": "Esperando una respuesta en otra conversación: se enviará cuando le toque.",
+      "queuedBehindArena": "Esperando la comparación de la Arena: se enviará cuando le toque.",
       "gone": "Un mensaje en cola ya se había enviado o devuelto a la conversación: no se ha vuelto a enviar."
     }
   },

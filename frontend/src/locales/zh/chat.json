@@ -221,11 +221,11 @@
   },
   "queue": {
     "label": "排队中",
-    "pullBack": "编辑这条排队的消息",
+    "pullBackHint": "点击它或按回车键即可编辑。",
     "notice": {
-      "queuedHere": "已排队：本次回答结束后发送。",
-      "queuedBehind": "正在等待另一个对话的回答：之后会立即发送你的消息。",
-      "queuedBehindArena": "正在等待竞技场对比结束：之后会立即发送你的消息。",
+      "queuedHere": "已在此对话中排队：前面的消息回答完后发送。",
+      "queuedBehind": "正在等待另一个对话的回答：轮到它时发送。",
+      "queuedBehindArena": "正在等待竞技场对比：轮到它时发送。",
       "gone": "一条排队的消息已经发送或已放回对话中：没有再次发送。"
     }
   },
