@@ -161,3 +161,52 @@ class TestTruncateToTokens:
         text = "Bonjour le monde"
         exact = count_tokens(text)
         assert truncate_to_tokens(text, max_tokens=exact) == text
+
+
+# The Windows and Linux installers ship no ``transformers`` (#820), which
+# ``langchain_text_splitters`` tries at its own import. The splitters only use
+# it for ``from_huggingface_tokenizer``, which Erudi does not call
+# (``length_function=count_tokens``). Run in a fresh interpreter where
+# ``transformers`` cannot be imported, the chunker must give the chunks it gives
+# where it can.
+_CHUNK_STDIN = """
+import json
+from src.ingestion.chunking import chunk_markdown
+
+text = sys.stdin.read()
+chunks = chunk_markdown(text) + chunk_markdown(text, target_tokens=64, overlap_tokens=8)
+print(json.dumps({
+    "chunks": [[c.chunk_index, c.text, c.token_count, c.page_number] for c in chunks],
+    "refused": _TransformersNotInstalled.refused,
+}))
+"""
+
+
+def _without_transformers_corpus() -> str:
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[2] / "docs" / "guides" / "knowledge_base.md"
+    rows = "\n".join(f"| Produit {i} avec un libellé | {i * 100} € |" for i in range(60))
+    return (
+        guide.read_text(encoding="utf-8")
+        + "\n\n# Catalogue\n\n| Article | Prix |\n| --- | --- |\n"
+        + rows
+        + "\n\n## Notes\n\n"
+        + _long_paragraphs(80)
+    )
+
+
+def test_chunking_works_without_transformers_installed():
+    from tests._helpers import run_without_transformers
+
+    text = _without_transformers_corpus()
+    result = run_without_transformers(_CHUNK_STDIN, stdin=text)
+    # The splitters did try transformers and were refused: the chunks below
+    # come from the path the Windows and Linux apps take.
+    assert result["refused"] > 0
+
+    expected = chunk_markdown(text) + chunk_markdown(text, target_tokens=64, overlap_tokens=8)
+    assert len(expected) > 20
+    assert result["chunks"] == [
+        [c.chunk_index, c.text, c.token_count, c.page_number] for c in expected
+    ]

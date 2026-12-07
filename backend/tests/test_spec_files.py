@@ -58,6 +58,40 @@ def test_specs_bundle_no_torch(name):
         assert f'"{module}",' in spec
 
 
+def _list_block(spec: str, opening: str, closing: str = "\n]") -> str:
+    """The text of the list literal that ``opening`` starts in a spec."""
+    start = spec.index(opening)
+    return spec[start : spec.index(closing, start)]
+
+
+@pytest.mark.unit
+def test_llama_cpp_bundles_leave_transformers_out():
+    # Nothing in the Windows and Linux app imports transformers, and
+    # langchain_text_splitters tries it at the first KB chunking, where its
+    # import would read the ~1,400 sources its PyInstaller hook writes into the
+    # bundle (#820). backend.spec (which backend-cpu.spec
+    # executes) neither collects nor hidden-imports it, and excludes it on the
+    # llama.cpp platforms so a dev venv that carries it cannot leak it in.
+    spec = _read("backend.spec")
+    assert 'collect_data_files("transformers")' not in spec
+    assert '"transformers"' not in _list_block(spec, "_hidden_common = [")
+    assert '"transformers",' in _list_block(spec, "_excludes_llamacpp = [")
+    assert "backend.spec" in _read("backend-cpu.spec")
+
+
+@pytest.mark.unit
+def test_mac_silicon_spec_still_bundles_transformers():
+    # mlx_vlm and the MLX engine's tokenizer load (src/engines/mlx_engine.py)
+    # import it on macOS.
+    spec = _read("backend-mac-silicon.spec")
+    assert 'collect_data_files("transformers")' in spec
+    hidden = _list_block(spec, "hiddenimports=hiddenimports + [", "\n    ],")
+    assert '"transformers",' in hidden
+    excludes = _list_block(spec, "excludes=[", "\n    ],")
+    assert '"torch",' in excludes  # the slice is the excludes list
+    assert '"transformers"' not in excludes
+
+
 @pytest.mark.unit
 def test_mac_silicon_spec_bundles_py3langid_data():
     # The langid model (model.plzma) is package data loaded at runtime by
@@ -231,7 +265,7 @@ def test_release_workflow_rejects_cublas_outside_cuda_bin():
 
 
 def _release_steps():
-    import yaml  # a transformers dependency, installed on every leg
+    import yaml  # langchain-core's dependency, in every lock (and meta/dev.txt)
 
     root = _BACKEND.parent
     workflow = yaml.safe_load((root / ".github/workflows/release.yml").read_text(encoding="utf-8"))
