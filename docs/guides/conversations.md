@@ -788,13 +788,22 @@ the model call's stream runs in a cancel scope the turn's stop cancels (`TurnSto
 runner gets the cancellation a Stop delivers, honoured at the same points (a model being loaded
 is waited for, as for a Stop), and closes the turn in the thread. The service persists the answer
 like a Stop's, the text streamed so far or the interrupted line, and the stream still ends on
-`done` with both row ids: the renderer reads a finished turn. The lifespan's first shutdown step
-waits, bounded, for every piece of conversation work to end before the engine, the checkpointer
-and the database stop (see [Shutdown and orphan prevention](backend-run.md#shutdown-and-orphan-prevention)).
+`done` with both row ids: the renderer reads a finished turn. A turn asked for once the backend
+is stopping, or stopped while it still waited for the earlier work or read its documents, is
+refused before it writes anything, like a turn on a conversation being deleted: the `error` event
+and `done` without ids, no question row, no queued message consumed, no regenerate taken back. The
+lifespan's first shutdown step waits, bounded, for every piece of conversation work and every
+conversation delete to end before the engine, the checkpointer and the database stop (see
+[Shutdown and orphan prevention](backend-run.md#shutdown-and-orphan-prevention)).
 The renderer side: a stream a restart the user asked for still cuts after its question was written
-settles as interrupted, never red (the backend saved it), and the conversation page reads the
-conversation and the models again each time a restarted backend is ready (`backend_ready`,
-`useBackendReadyCount`), which clears the error a read made while the backend was gone.
+settles as interrupted, no red line, until the new backend is ready; the turn store then reads the
+conversation's rows, and without an answer row after the question (the backend was killed before
+it could save it, or the rows cannot be read) the turn shows the lost connection after all. The
+conversation page reads the conversation and the models again each time a restarted backend is
+ready (`backend_ready`, `useBackendReadyCount`), which clears the error a read made while the
+backend was gone. Before a quit or Clear All Data stops the backend, the main process tells the
+window (`backend_stopping`): its queue holds, so nothing more is sent, and the main process
+neither notifies nor badges an answer that ends while the app quits.
 
 ## Queued messages
 

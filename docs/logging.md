@@ -518,9 +518,18 @@ Embedded PostgreSQL stopped
   before stopping the services`), and a `WARNING` says what it left after 15 s
   (`N piece(s) of conversation work still running 15 s after the shutdown
   began; stopping without them (what they still write may be lost)`).
+- A turn asked for while the backend stops is refused before it writes
+  anything: `Query refused: the backend is stopping (conversation N)`, at
+  `INFO`.
 - The renderer writes `Answer of conversation N cut by a backend restart: kept
   as interrupted` (`info`) for a stream the restart still cut after its
-  question was saved.
+  question was saved. When the new backend has no answer row for it, the turn
+  shows the lost connection after all and the renderer writes the
+  `Streaming error during response generation` `error` it would have written.
+- A server loop too stuck to begin the lifespan shutdown is given up 8 s after
+  the request: `The server loop did not start its shutdown 8s after it was
+  requested (it is stuck); exiting without it ...`, an `ERROR` (the database
+  was not stopped).
 - A next start that logs `Postgres crash recovery finished after ...`, or a
   `Shutting down` without `Embedded PostgreSQL stopped` before it, means the
   previous backend did not finish its shutdown: the Electron log says whether
