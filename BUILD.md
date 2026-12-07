@@ -369,6 +369,44 @@ deepest directory must stay below 248 characters and its deepest file below
 It logs the deepest path of the base release's CUDA installer too, without
 failing on it.
 
+The script also reads the Start menu shortcut (`Erudi.lnk` in the user's
+Programs folder) before and after each update and fails unless it exists both
+times with the same target, the AppUserModelID `com.erudi.app` and the same last
+write time. The write time is what detects the loss: without the fix the old
+uninstaller deletes the shortcut and the new installer writes a new one with the
+same target and ID (NTFS tunnelling keeps the creation time, not the write
+time). The gate proves the shortcut was not recreated; it does not read the pin
+itself, which is a step of `docs/dev/release-qa-checklist.md`.
+
+#### Shortcuts, the taskbar pin and the installation folder
+
+The installer offers no installation folder (`allowToChangeInstallationDirectory:
+false` in `electron-builder.yml`). With that option on, electron-builder's
+`setIsTryToKeepShortcuts` (`installUtil.nsh`) turns `KeepShortcuts` off for an
+installer started by hand, without `--updated` (`$isTryToKeepShortcuts` becomes
+`"false"`, whatever the `KeepShortcuts` registry value says): the old uninstaller then deletes
+the Start menu and desktop shortcuts and unregisters the AppUserModelID, the new
+installer recreates the shortcuts as new files, and the taskbar pin is lost.
+Without the option the shortcuts are kept, by hand and through the updater.
+
+A first install goes under the user's programs folder (`FOLDERID_UserProgramFiles`,
+`%LOCALAPPDATA%\Programs\Erudi` by default). An install over an
+existing one reuses the folder the previous install recorded: with `oneClick:
+false` and `perMachine: false`, `setInstallModePerUser` (`multiUser.nsh`) reads
+`InstallLocation` from `HKCU\Software\<app GUID>` in `.onInit` and sets
+`$INSTDIR` to it, so a user who had chosen another folder in an earlier version
+keeps it, and no second copy is installed in the default folder. Only the
+`/D=<folder>` switch overrides it. The two editions share the app id, hence the
+registry key and the folder: CUDA over CPU, or the reverse, is an install over
+the existing one.
+
+The installer still shows the "anyone who uses this computer / only for me" page.
+Choosing "anyone" is a per-machine install: the folder comes from HKLM
+`InstallLocation` or defaults to Program Files, the installer asks for elevation,
+and the shortcuts of an earlier per-user install are recreated, so the taskbar
+pin is lost, as it was before this change. The gate and the QA steps cover the
+per-user install only.
+
 ---
 
 ## Development mode
