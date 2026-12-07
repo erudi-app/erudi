@@ -55,11 +55,21 @@
 # The deepest path of the base release's CUDA installer is logged too, without
 # failing on it (that edition is not installed here).
 #
+# Shortcut kept: the installer offers no installation folder
+# (allowToChangeInstallationDirectory: false), so electron-builder keeps the
+# shortcuts when it runs over an existing install. A taskbar pin is a shortcut of
+# its own that Windows ties to the Start menu one through its AppUserModelID, so
+# the script reads the Start menu shortcut before and after each update and
+# fails unless the file exists both times, with the same target and the
+# AppUserModelID com.erudi.app. The pin itself is not checked here: it is a step
+# of docs/dev/release-qa-checklist.md.
+#
 # Checks after each update: the installer exits 0 within the timeout (a failed
 # update shows a message box even in silent mode, so a failure can surface as a
 # timeout), the uninstall entry reports the new version, every file of the
 # build's win-unpacked tree is installed and the main binaries match it byte for
-# byte, and no old-install directory is left under TEMP.
+# byte, the Start menu shortcut is still there with the same target and the
+# AppUserModelID com.erudi.app, and no old-install directory is left under TEMP.
 
 [CmdletBinding()]
 param(
@@ -77,6 +87,8 @@ Set-StrictMode -Version Latest
 $UninstallRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 $LicenseFile = '^\\resources\\backend\\_internal\\[^\\]+\.dist-info\\licenses\\'
 $LicenseDir = '^\\resources\\backend\\_internal\\[^\\]+\.dist-info\\licenses(\\|$)'
+$ExpectedAumid = "com.erudi.app"
+$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Erudi.lnk"
 $DirLimit = 248
 $FileLimit = 260
 
@@ -158,6 +170,70 @@ function Get-OldInstallDirs([string] $TempDir) {
   )
 }
 
+# The Start menu shortcut's target and AppUserModelID (the System.AppUserModel.ID
+# property, read through the shell's property store); $null when it is missing.
+function Get-StartMenuShortcut {
+  if (-not (Test-Path -LiteralPath $StartMenuShortcut)) { return $null }
+  if (-not ("ErudiShortcutAumid" -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class ErudiShortcutAumid {
+  [StructLayout(LayoutKind.Sequential, Pack = 4)]
+  struct PropertyKey { public Guid fmtid; public uint pid; }
+  // PROPVARIANT is 16 bytes on x86 and 24 on x64; the last field pads to 24 so
+  // GetValue never writes past the struct.
+  [StructLayout(LayoutKind.Explicit)]
+  struct PropVariant {
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr pointer;
+    [FieldOffset(16)] public IntPtr padding;
+  }
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore {
+    void GetCount(out uint count);
+    void GetAt(uint index, out PropertyKey key);
+    void GetValue(ref PropertyKey key, out PropVariant value);
+    void SetValue(ref PropertyKey key, ref PropVariant value);
+    void Commit();
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr bindContext, int flags, ref Guid riid, out IPropertyStore store);
+  [DllImport("ole32.dll")]
+  static extern int PropVariantClear(ref PropVariant value);
+  public static string Read(string path) {
+    Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    IPropertyStore store;
+    SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 0, ref iid, out store);
+    // PKEY_AppUserModel_ID
+    PropertyKey key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+    PropVariant value;
+    store.GetValue(ref key, out value);
+    string result = value.vt == 31 ? Marshal.PtrToStringUni(value.pointer) : null; // VT_LPWSTR
+    PropVariantClear(ref value);
+    return result;
+  }
+}
+"@
+  }
+  $shell = New-Object -ComObject WScript.Shell
+  return [pscustomobject]@{
+    Target = $shell.CreateShortcut($StartMenuShortcut).TargetPath
+    Aumid  = [ErudiShortcutAumid]::Read($StartMenuShortcut)
+  }
+}
+
+# Fails unless the Start menu shortcut exists and carries the app's AppUserModelID.
+function Assert-StartMenuShortcut([string] $When) {
+  $lnk = Get-StartMenuShortcut
+  if (-not $lnk) { Fail "$When`: no Start menu shortcut at $StartMenuShortcut." }
+  if ($lnk.Aumid -ne $ExpectedAumid) {
+    Fail "$When`: the Start menu shortcut carries the AppUserModelID '$($lnk.Aumid)', expected '$ExpectedAumid'."
+  }
+  Write-Host "$When`: Start menu shortcut -> $($lnk.Target), AppUserModelID $($lnk.Aumid)"
+  return $lnk
+}
+
 function Install-Base {
   $code = Invoke-Installer $baseInstaller @("/S")
   if ($code -ne 0) { Fail "Installing $($asset.name) exited $code." }
@@ -184,6 +260,7 @@ function Assert-CanReproduce($Old) {
 # Runs the new installer over $Old with $Arguments, counting the old
 # uninstaller's starts, checks the result, and returns the number of starts.
 function Update-Over($Old, [string[]] $Arguments) {
+  $shortcutBefore = Assert-StartMenuShortcut "Before the update"
   $leftoversBefore = @(Get-OldInstallDirs $gateTemp)
   $source = "erudi-uninstaller-starts"
   try {
@@ -227,6 +304,11 @@ function Update-Over($Old, [string[]] $Arguments) {
     if ($a -ne $b) { Fail "$rel differs from the build's copy after the update." }
   }
   Write-Host "All $($newFiles.Count) files of the build are installed; Erudi.exe, app.asar and backend.exe match it."
+
+  $shortcutAfter = Assert-StartMenuShortcut "After the update"
+  if ($shortcutAfter.Target -ne $shortcutBefore.Target) {
+    Fail "The Start menu shortcut target changed from $($shortcutBefore.Target) to $($shortcutAfter.Target)."
+  }
 
   $leftovers = @(Get-OldInstallDirs $gateTemp | Where-Object { $leftoversBefore -notcontains $_ })
   if ($leftovers.Count -gt 0) { Fail "old-install left under TEMP: $($leftovers -join ', ')" }
