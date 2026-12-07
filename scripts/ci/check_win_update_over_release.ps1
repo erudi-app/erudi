@@ -55,11 +55,26 @@
 # The deepest path of the base release's CUDA installer is logged too, without
 # failing on it (that edition is not installed here).
 #
+# Shortcut kept: the installer offers no installation folder
+# (allowToChangeInstallationDirectory: false), so electron-builder keeps the
+# shortcuts when it runs over an existing install. A taskbar pin is a shortcut of
+# its own that Windows ties to the Start menu one through its AppUserModelID, so
+# the script reads the Start menu shortcut before and after each update and
+# fails unless the file exists both times, with the same target, the
+# AppUserModelID com.erudi.app and the SAME LAST WRITE TIME: the old uninstaller
+# deletes a shortcut it was not told to keep and the new installer writes a new
+# one with the same target and ID, so only the write time (NTFS tunnelling keeps
+# the creation time, not the write time) shows the recreation that loses the
+# pin. The pin itself is not read here (it is a step of
+# docs/dev/release-qa-checklist.md); an unchanged shortcut is what the gate
+# can prove.
+#
 # Checks after each update: the installer exits 0 within the timeout (a failed
 # update shows a message box even in silent mode, so a failure can surface as a
 # timeout), the uninstall entry reports the new version, every file of the
 # build's win-unpacked tree is installed and the main binaries match it byte for
-# byte, and no old-install directory is left under TEMP.
+# byte, the Start menu shortcut is still there with the same target, AppUserModelID
+# com.erudi.app and write time, and no old-install directory is left under TEMP.
 
 [CmdletBinding()]
 param(
@@ -77,6 +92,8 @@ Set-StrictMode -Version Latest
 $UninstallRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 $LicenseFile = '^\\resources\\backend\\_internal\\[^\\]+\.dist-info\\licenses\\'
 $LicenseDir = '^\\resources\\backend\\_internal\\[^\\]+\.dist-info\\licenses(\\|$)'
+$ExpectedAumid = "com.erudi.app"
+$StartMenuShortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Erudi.lnk"
 $DirLimit = 248
 $FileLimit = 260
 
@@ -158,6 +175,36 @@ function Get-OldInstallDirs([string] $TempDir) {
   )
 }
 
+# The Start menu shortcut: target, AppUserModelID (System.AppUserModel.ID, read
+# through the shell, no compilation) and last write time; $null when it is
+# missing. Written is what shows a recreation: the old uninstaller deletes the
+# file and the new installer writes a new one with the same target and ID, and
+# NTFS tunnelling hands the new file the old creation time but not the old write
+# time.
+function Get-StartMenuShortcut {
+  if (-not (Test-Path -LiteralPath $StartMenuShortcut)) { return $null }
+  $dir = Split-Path -Parent $StartMenuShortcut
+  $item = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName((Split-Path -Leaf $StartMenuShortcut))
+  if (-not $item) { Fail "The shell cannot open $StartMenuShortcut." }
+  $shell = New-Object -ComObject WScript.Shell
+  return [pscustomobject]@{
+    Target  = $shell.CreateShortcut($StartMenuShortcut).TargetPath
+    Aumid   = [string]$item.ExtendedProperty("System.AppUserModel.ID")
+    Written = (Get-Item -LiteralPath $StartMenuShortcut).LastWriteTimeUtc
+  }
+}
+
+# Fails unless the Start menu shortcut exists and carries the app's AppUserModelID.
+function Assert-StartMenuShortcut([string] $When) {
+  $lnk = Get-StartMenuShortcut
+  if (-not $lnk) { Fail "$When`: no Start menu shortcut at $StartMenuShortcut." }
+  if ($lnk.Aumid -ne $ExpectedAumid) {
+    Fail "$When`: the Start menu shortcut carries the AppUserModelID '$($lnk.Aumid)', expected '$ExpectedAumid'."
+  }
+  Write-Host "$When`: Start menu shortcut -> $($lnk.Target), AppUserModelID $($lnk.Aumid), written $($lnk.Written.ToString('o'))"
+  return $lnk
+}
+
 function Install-Base {
   $code = Invoke-Installer $baseInstaller @("/S")
   if ($code -ne 0) { Fail "Installing $($asset.name) exited $code." }
@@ -184,6 +231,7 @@ function Assert-CanReproduce($Old) {
 # Runs the new installer over $Old with $Arguments, counting the old
 # uninstaller's starts, checks the result, and returns the number of starts.
 function Update-Over($Old, [string[]] $Arguments) {
+  $shortcutBefore = Assert-StartMenuShortcut "Before the update"
   $leftoversBefore = @(Get-OldInstallDirs $gateTemp)
   $source = "erudi-uninstaller-starts"
   try {
@@ -227,6 +275,14 @@ function Update-Over($Old, [string[]] $Arguments) {
     if ($a -ne $b) { Fail "$rel differs from the build's copy after the update." }
   }
   Write-Host "All $($newFiles.Count) files of the build are installed; Erudi.exe, app.asar and backend.exe match it."
+
+  $shortcutAfter = Assert-StartMenuShortcut "After the update"
+  if ($shortcutAfter.Target -ne $shortcutBefore.Target) {
+    Fail "The Start menu shortcut target changed from $($shortcutBefore.Target) to $($shortcutAfter.Target)."
+  }
+  if ($shortcutAfter.Written -ne $shortcutBefore.Written) {
+    Fail "The Start menu shortcut was recreated during the update (written $($shortcutBefore.Written.ToString('o')), then $($shortcutAfter.Written.ToString('o'))): the taskbar pin is lost."
+  }
 
   $leftovers = @(Get-OldInstallDirs $gateTemp | Where-Object { $leftoversBefore -notcontains $_ })
   if ($leftovers.Count -gt 0) { Fail "old-install left under TEMP: $($leftovers -join ', ')" }

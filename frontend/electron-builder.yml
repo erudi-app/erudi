@@ -65,7 +65,13 @@ win:
 nsis:
   oneClick: false
   perMachine: false
-  allowToChangeInstallationDirectory: true
+  # No installation folder page. With it on, electron-builder's installer does
+  # not try to keep the shortcuts when it runs by hand over an existing install
+  # (installUtil.nsh, setIsTryToKeepShortcuts): the old uninstaller deletes the
+  # Start menu and desktop shortcuts, and the taskbar pin goes with them. An
+  # install over an existing one reuses the folder recorded in the registry
+  # (InstallLocation); a first install goes under %LOCALAPPDATA%\Programs\Erudi.
+  allowToChangeInstallationDirectory: false
   installerIcon: assets/icons/icon.ico
   uninstallerIcon: assets/icons/icon.ico
   installerHeaderIcon: assets/icons/icon.ico

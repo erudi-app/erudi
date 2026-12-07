@@ -125,13 +125,23 @@ are what each OS adds.
       window of an earlier version carries Electron's default identifier, not
       `com.erudi.app`: the window may show as a second taskbar button beside
       it. Unpinning and pinning again from the Start menu fixes it.
+- [ ] **Pin kept after an install over an existing one** (installed from the
+      previous release's installer, pinned from the Start menu, launched from
+      the pin): run the new installer by hand over it, then the other edition's
+      installer (CUDA over CPU or the reverse) → the pin is still on the
+      taskbar, launching from it opens Erudi, and the running window groups
+      under it; `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Erudi.lnk`
+      keeps its **Date modified** (Properties, or `(Get-Item ...).LastWriteTime`); the creation time proves nothing, NTFS tunnelling gives a recreated file the old one. The installer shows no installation folder page.
 - [ ] Focus assist / Do not disturb → the toast goes to the notification
       center without a banner; clicking it there opens its conversation.
 - [ ] Click a toast in the notification center a few minutes after it showed →
       it still opens its conversation.
 - [ ] Quit Erudi, click an old toast in the notification center → record what
       happens (Erudi starting on its default page is acceptable).
-- [ ] Per-user install in a non-default folder → toasts still show.
+- [ ] Per-user install in a non-default folder (an install made by an earlier
+      version that offered the folder page, or `Erudi-Setup.exe /D=<folder>`) →
+      toasts still show, and a new installer run over it updates that folder
+      and leaves no second copy in `%LOCALAPPDATA%\Programs\Erudi`.
 
 **Linux (AppImage, Ubuntu 24.04 GNOME and one KDE Plasma; advisory)**
 
