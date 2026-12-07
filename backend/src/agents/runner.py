@@ -43,7 +43,10 @@ Everything runs inside ``engine.generation_guard()`` so model resolution + the
 whole stream serialize on the single-model engine and the idle-cleanup monitor
 never reaps the model mid-stream. The manual compaction (``acompact``,
 ``/compact``) takes ``engine.try_generation_guard()`` instead: it is refused,
-never queued, while the engine is busy.
+never queued, while the engine is busy. The model is resolved through
+``run_load_detached`` (a turn, a title, a manual compaction): a request
+stopped while its model loads leaves at once, and the load finishes in the
+background for the next holder of the lock (#818).
 
 LangChain imports are deferred to the methods that use them (issue #160):
 this module is imported at boot by the conversation/arena services, but the
@@ -110,6 +113,7 @@ from src.core.exceptions import (
     DatabaseException,
     EngineException,
     GenerationTimeoutException,
+    ModelLoadCancelledException,
     StateConflictException,
     log_level_for_status,
 )
@@ -122,6 +126,8 @@ from src.engines.base_engine import (
     HOLDER_TITLE,
     BaseEngine,
     GenerationHolder,
+    ModelRef,
+    run_load_detached,
     run_reset_shielded,
     wait_shielded,
 )
@@ -2538,12 +2544,14 @@ class AgentRunner:
         if stateful:
             run_config["configurable"] = {"thread_id": thread_id}
 
-        async with engine.generation_guard(
-            GenerationHolder(
-                HOLDER_CONVERSATION if stateful else HOLDER_ARENA,
-                _conversation_id_of(thread_id) if stateful else None,
-            )
-        ):
+        holder = GenerationHolder(
+            HOLDER_CONVERSATION if stateful else HOLDER_ARENA,
+            _conversation_id_of(thread_id) if stateful else None,
+        )
+        # The turn's model: a load another request left running in the
+        # background is waited for when it is this one, stopped otherwise.
+        turn_model = ModelRef.of(llm)
+        async with engine.generation_guard(holder, model=turn_model):
             try:
                 # The loaded child may serve this turn's weights under a
                 # sibling id (a KB assistant and its base, #755): re-key it
@@ -2604,28 +2612,38 @@ class AgentRunner:
                 overhead = request_overhead(
                     system_prompt, kb_context_block, kb_language_line, effective_tools
                 )
-                model = await run_in_threadpool(
-                    build_chat_model,
-                    llm,
-                    temperature=params.temperature,
-                    top_p=params.top_p,
-                    max_tokens=params.max_tokens,
-                    # Per-model extra sampling keys (#388); the user-facing three
-                    # above still come from the conversation row / arena panel.
-                    sampling=sampling,
-                    # The turn's reasoning effort (1.1.2): its wire value, when
-                    # the artifact has a native lever for it.
-                    effort_plan=effort_plan,
-                    kb_additions=overhead.added_text,
-                    # Each call's usage feeds the turn's memory measurement
-                    # (MLX); the summary and title clients push nothing.
-                    record_usage=True,
-                    # One INFO line per model call of the turn (``Model call:``).
-                    call_log_label=(
-                        f"thread_id={thread_id}"
-                        if thread_id
-                        else f"thread_id=arena:{getattr(llm, 'id', '?')}"
+                # Resolving the chat model loads the child when it is not up.
+                # A Stop during the load leaves at once (the interrupted
+                # answer is written now) and the load finishes in the
+                # background for the next turn (#818).
+                model = await run_load_detached(
+                    functools.partial(
+                        build_chat_model,
+                        llm,
+                        temperature=params.temperature,
+                        top_p=params.top_p,
+                        max_tokens=params.max_tokens,
+                        # Per-model extra sampling keys (#388); the user-facing
+                        # three above still come from the conversation row /
+                        # arena panel.
+                        sampling=sampling,
+                        # The turn's reasoning effort (1.1.2): its wire value,
+                        # when the artifact has a native lever for it.
+                        effort_plan=effort_plan,
+                        kb_additions=overhead.added_text,
+                        # Each call's usage feeds the turn's memory measurement
+                        # (MLX); the summary and title clients push nothing.
+                        record_usage=True,
+                        # One INFO line per model call of the turn
+                        # (``Model call:``).
+                        call_log_label=(
+                            f"thread_id={thread_id}"
+                            if thread_id
+                            else f"thread_id=arena:{getattr(llm, 'id', '?')}"
+                        ),
                     ),
+                    turn_model,
+                    holder,
                 )
                 # The compaction (memory accounting, windows, summary client
                 # and middleware), built AFTER build_chat_model so the child
@@ -2696,10 +2714,19 @@ class AgentRunner:
                     f"kb_context={'yes' if kb_context_block else 'no'}"
                 )
             except Exception as exc:
-                logger.exception(
-                    f"Agent construction failed: llm={getattr(llm, 'id', '?')} "
-                    f"({getattr(llm, 'name', '?')}), thread_id={thread_id}"
-                )
+                if isinstance(exc, ModelLoadCancelledException):
+                    # The shutdown stopped the load this turn still waited
+                    # for: not a failure (only the shutdown stops a load
+                    # whose request is still there).
+                    logger.info(
+                        f"Agent construction stopped: llm={getattr(llm, 'id', '?')}, "
+                        f"thread_id={thread_id}: {exc}"
+                    )
+                else:
+                    logger.exception(
+                        f"Agent construction failed: llm={getattr(llm, 'id', '?')} "
+                        f"({getattr(llm, 'name', '?')}), thread_id={thread_id}"
+                    )
                 # #252: construction failed (model load / spawn). Emit the curated
                 # sentinel as an answer event; callers map it to an error turn.
                 yield _construction_error_event(exc)
@@ -3297,30 +3324,46 @@ class AgentRunner:
         from langchain_core.messages import HumanMessage
 
         engine = config.LLM_Engine
-        async with engine.generation_guard(GenerationHolder(HOLDER_TITLE, conversation_id)):
+        holder = GenerationHolder(HOLDER_TITLE, conversation_id)
+        title_model = ModelRef.of(llm)
+        async with engine.generation_guard(holder, model=title_model):
             try:
-                model = await run_in_threadpool(
-                    build_chat_model,
-                    llm,
-                    temperature=temperature,
-                    top_p=top_p,
-                    max_tokens=max_tokens,
-                    # One-shot calls (titles) never want reasoning -- it would
-                    # burn the whole tiny token budget inside <think>. The
-                    # splitter below is the safety net for models/engines where
-                    # chat-template-level suppression does not apply.
-                    disable_thinking=True,
-                    # ...and the native effort field says the same thing to the
-                    # templates ``enable_thinking`` does not reach (1.1.2): a
-                    # template that grades its reasoning reads "none" here and
-                    # nothing at all from the chat-template kwarg.
-                    effort_plan=NO_REASONING_PLAN,
-                    # ...and that tiny budget is the point: the caller sized it
-                    # for a 2-4 word title, so the automatic window-sized budget
-                    # must not replace it.
-                    auto_output_budget=False,
-                    sampling=resolve_sampling_defaults(llm),
+                # The title of a new conversation is what loads the model: a
+                # Stop during that load ends the title at once, so the
+                # message's request (which waits for it) goes on, and the
+                # load finishes in the background for it (#818).
+                model = await run_load_detached(
+                    functools.partial(
+                        build_chat_model,
+                        llm,
+                        temperature=temperature,
+                        top_p=top_p,
+                        max_tokens=max_tokens,
+                        # One-shot calls (titles) never want reasoning -- it
+                        # would burn the whole tiny token budget inside
+                        # <think>. The splitter below is the safety net for
+                        # models/engines where chat-template-level suppression
+                        # does not apply.
+                        disable_thinking=True,
+                        # ...and the native effort field says the same thing to
+                        # the templates ``enable_thinking`` does not reach
+                        # (1.1.2): a template that grades its reasoning reads
+                        # "none" here and nothing at all from the
+                        # chat-template kwarg.
+                        effort_plan=NO_REASONING_PLAN,
+                        # ...and that tiny budget is the point: the caller sized
+                        # it for a 2-4 word title, so the automatic
+                        # window-sized budget must not replace it.
+                        auto_output_budget=False,
+                        sampling=resolve_sampling_defaults(llm),
+                    ),
+                    title_model,
+                    holder,
                 )
+            except ModelLoadCancelledException as exc:
+                # The shutdown stopped the load: the caller keeps its default.
+                logger.info(f"One-shot model construction stopped: llm={llm.id}: {exc}")
+                return
             except Exception:
                 # The caller falls back to a default title: recovered, but the
                 # cause is worth the traceback.
@@ -3428,9 +3471,9 @@ class AgentRunner:
         messages = await self._committed_messages(run_config)
         if manual_compaction_cutoff(_closed_thread(messages), compaction_threshold) <= 0:
             return nothing
-        async with engine.try_generation_guard(
-            GenerationHolder(HOLDER_COMPACT, _conversation_id_of(thread_id))
-        ):
+        holder = GenerationHolder(HOLDER_COMPACT, _conversation_id_of(thread_id))
+        compact_model = ModelRef.of(llm)
+        async with engine.try_generation_guard(holder, model=compact_model):
             # The loaded child may serve this compaction's weights under a
             # sibling id (a KB assistant and its base, #755): re-key it
             # first, like a turn, so the brake sample below is not skipped.
@@ -3451,13 +3494,19 @@ class AgentRunner:
             abandon_hook = None
             try:
                 sampling = resolve_sampling_defaults(llm)
-                model = await run_in_threadpool(
-                    build_chat_model,
-                    llm,
-                    temperature=params.temperature,
-                    top_p=params.top_p,
-                    max_tokens=params.max_tokens,
-                    sampling=sampling,
+                # Like a turn: a client gone during the load leaves at once,
+                # and the load finishes in the background (#818).
+                model = await run_load_detached(
+                    functools.partial(
+                        build_chat_model,
+                        llm,
+                        temperature=params.temperature,
+                        top_p=params.top_p,
+                        max_tokens=params.max_tokens,
+                        sampling=sampling,
+                    ),
+                    compact_model,
+                    holder,
                 )
                 abandon_hook = getattr(model, "abandon_hook", None)
                 if _engine_overrides(engine, "claim_prefix"):

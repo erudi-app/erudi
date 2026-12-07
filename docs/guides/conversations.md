@@ -1047,9 +1047,10 @@ While this conversation has a turn in progress, the composer's send button is a 
 button, and **Escape** does the same. Stop keeps the partial answer: the backend persists what was
 written, and a turn stopped before the model wrote a word shows the muted "Answer interrupted"
 (see [When a turn fails](#when-a-turn-fails)). When the stop lands while the model is still loading, the backend writes that interrupted answer
-only once the load ends, so the page reads the conversation's rows again 1, 3, 7 and 15 seconds after
-the stop, then every 10 seconds for about two minutes (then one warning in the log), until the row
-appears. A read already in flight is never overtaken, a turn that ended with `done` is not waited
+as soon as it sees the stream cut, and the load goes on in the background, so a message sent right
+after waits only for the rest of that load. The page's read of the rows at the turn's end can still
+land before that write, so it reads them again 0.3, 1, 3, 7 and 15 seconds after the stop, then every
+10 seconds for about two minutes (then one warning in the log), until the row appears. A read already in flight is never overtaken, a turn that ended with `done` is not waited
 for, and neither is a turn whose question was never written or that persisted nothing. The messages queued in this conversation leave the
 queue and come back into the composer, in order, above anything typed (nothing is sent).
 
@@ -1062,7 +1063,9 @@ menu, or while an input method is composing.
 Stop before the backend has named the turn (while the first message's title is still being written,
 or before the first stream event) cannot end the turn at once: nothing is persisted yet. The title
 is abandoned and never stored, the message is still sent, and the turn ends at its first event, so
-the question is saved and carries the "Answer interrupted" marker.
+the question is saved and carries the "Answer interrupted" marker. The title of a first message is
+what loads the model: stopped, it ends at once and leaves the load running in the background, so
+the message's request, which waits for the title, names its turn at once too.
 
 ### Take back my message
 
@@ -1668,8 +1671,9 @@ message lists, takes under a second). A deletion that fails or passes the bound 
 checkpoints then stay until the conversation is deleted or its next take-back or regenerate, which
 deletes every checkpoint but the latest. Nothing is deleted when the thread was not written.
 
-A stopped turn can outlive the section's wait: a model load is not cancellable, so the turn ends
-only once it finishes. Whatever it writes then finds its question gone: its answer row is written
+A stopped turn can outlive the section's wait (one still writing its answer, or closing its
+thread). A turn stopped while its model loads is not one of them: it ends at once and the load
+goes on in the background, writing nothing. Whatever a late turn writes finds its question gone: its answer row is written
 only while its question row exists, checked in the same transaction under a row lock the take-back
 also takes (`MessageRepository.create_answer`, `get_turn_tail`), and its thread closure has
 nothing to close, since the thread still ends on an answer. Such a turn, still writing after the
