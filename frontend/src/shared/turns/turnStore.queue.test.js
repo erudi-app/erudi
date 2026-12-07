@@ -31,6 +31,7 @@ import {
   takeQueuedItem,
 } from "./turnStore";
 import { requestSlot } from "./engineSlot";
+import { ERROR_SENTINEL } from "../../utils/messageContent";
 import { resetComposerDrafts, takeRestores } from "../composerDrafts";
 import { resetQueueSettle, settleQueuedMessages } from "./queueSettle";
 import { createConversationAttentionSource } from "../attention/conversationAttentionSource";
@@ -99,7 +100,7 @@ const NOT_FIRST = {
  * Routes the store's requests. Each /query gets a fresh controlled stream,
  * kept in `streams[id]` (in order); `onMirror` answers the queue POSTs.
  */
-function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {} } = {}) {
+function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {}, messages = {} } = {}) {
   const calls = [];
   const streams = {};
   const fetcher = vi.fn(async (url, options = {}) => {
@@ -125,6 +126,11 @@ function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {} } = {}
     }
     if (u.match(/turns\/[\w-]+\/retract$/)) {
       return json({ removed: true, title_reset: false });
+    }
+    if ((m = u.match(/conversations\/(\w+)\/fetch_messages$/))) {
+      const rows = messages[m[1]];
+      if (rows instanceof Error) throw rows;
+      return json(rows ?? []);
     }
     if ((m = u.match(/conversations\/(\w+)\/generate_title$/))) {
       if (onTitle) return onTitle(m[1], options);
@@ -794,6 +800,63 @@ describe("a backend restarted while the window stays open", () => {
     await waitForQuery(backend, "7", 2);
     expect(backend.queries("7")[1].body.question).toBe("two");
     expect(backend.queries("9")).toHaveLength(0);
+  });
+
+  // The engine switch: the backend goes before it could end the stream that
+  // had named its question (row 2) and written half an answer.
+  const cutByRestart = async (backend) => {
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend
+      .stream("7")
+      .push({ t: "turn", user_message_id: 2 }, { t: "answer", text: "Half an answer" });
+    await vi.waitFor(() => expect(getSnapshot("7").live?.assistant.content).toBe("Half an answer"));
+    holdForBackendRestart();
+    backend.stream("7").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+  };
+  const SAVED = [
+    { id: 2, sender: "user", content: "live" },
+    { id: 3, sender: "llm", content: "Half an answer" },
+  ];
+
+  it("keeps an answer the restart cut as interrupted when the backend saved it", async () => {
+    const backend = makeBackend({ messages: { 7: SAVED } });
+    await cutByRestart(backend);
+
+    // What streamed stays, as a Stop leaves it: no red line, no failure in
+    // the sidebar, and the question does not come back into the composer.
+    const { settled } = getSnapshot("7");
+    expect(settled.assistant.content).toBe("Half an answer");
+    expect(settled.completed).toBe(false);
+    expect(settled.userMessageId).toBe(2);
+    expect(takeRestores("7")).toEqual([]);
+
+    // The new backend is ready: its rows hold the answer, so it stays so.
+    resumeAfterBackendRestart();
+    await vi.waitFor(() =>
+      expect(backend.calls.some((c) => c.url.endsWith("/7/fetch_messages"))).toBe(true)
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getSnapshot("7").settled.assistant.content).toBe("Half an answer");
+    expect(getStatuses().get("7")?.status).not.toBe("error-unseen");
+  });
+
+  it.each([
+    ["the backend has no answer row after the question", { 7: [SAVED[0]] }],
+    ["the rows cannot be read", { 7: new TypeError("Failed to fetch") }],
+  ])("shows the lost connection after all when %s", async (_label, messages) => {
+    const backend = makeBackend({ messages });
+    await cutByRestart(backend);
+    expect(getSnapshot("7").settled.assistant.content).toBe("Half an answer");
+
+    resumeAfterBackendRestart();
+
+    await vi.waitFor(() =>
+      expect(getSnapshot("7").settled.assistant.content).toContain(ERROR_SENTINEL)
+    );
+    expect(getSnapshot("7").settled.assistant.content).toMatch(/^Half an answer\n\n/);
   });
 });
 

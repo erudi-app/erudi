@@ -53,16 +53,34 @@ already closing gets no section. A section that empties its conversation
 supersedes the titles still running for it (``supersede_titles``): they
 name a message that is gone and are not saved.
 
+A backend asked to stop (#817) stops the turns before anything they write
+to: ``interrupt_turns`` (``interrupt_active_turns``, called by every
+shutdown path of ``backend/run.py``, from any thread) stops each turn
+(``stop_of``, a ``TurnStop``); a turn asked for from then on
+(``is_stopping``), or one stopped before its question was written, is
+refused before it writes anything. The stop reaches the model call the way a client's Stop
+does (an anyio cancellation, so what a Stop waits for, a model being
+loaded, is waited for too), and the turn ends like a Stop (what it
+streamed is persisted, or the interrupted marker) but still says ``done``.
+The lifespan's first shutdown step (``stop_conversation_work``) interrupts
+them again and waits, bounded, for every piece of work registered here and
+every delete closing a conversation to end (``drain``): a title, a
+compaction, a section or a delete is not interrupted, only waited for.
+
 One registry per process, on the event loop: no lock is needed, since
 ``begin`` and the start of ``closing`` run without awaiting. Each turn's
-``asyncio.Event`` is created by the turn itself, on the loop that runs it.
+``asyncio.Event`` is created by the turn itself, on the loop that runs it;
+the interrupt reaches that loop through ``call_soon_threadsafe``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import AsyncIterator, Dict, List, Literal, Optional, Set, Tuple
+import time
+from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Set, Tuple
+
+import anyio
 
 from src.core.logging import logger
 
@@ -82,12 +100,59 @@ OPEN_WORK_WAIT_S = 15.0
 # after the section, outside this budget.
 SECTION_WAIT_S = 30.0
 
+# How often the shutdown's drain reads the registry again while only
+# conversation deletes (``closing``) are left: they register no event.
+_CLOSING_POLL_S = 0.05
+
 # What a registered piece of work is: a turn (``query_and_respond_stream``,
 # the only one that writes message rows), a title, a manual compaction, or an
 # exclusive section (``ConversationTurns.exclusive``).
 WorkKind = Literal["turn", "title", "compact", "exclusive"]
 _KIND_NAMES = {"title": "title", "compact": "manual compaction"}
 _SECTION: WorkKind = "exclusive"
+
+
+class TurnStopped(Exception):
+    """The turn was stopped because the backend is stopping
+    (``TurnStop.next_of``): its model call has unwound."""
+
+
+class TurnStop:
+    """A turn's stop: requested once, when the backend is stopping.
+
+    The turn reads its model call's stream through ``next_of``. Each read
+    runs in an anyio cancel scope that the stop cancels -- the same
+    cancellation a client's Stop delivers (Starlette's task group), honoured
+    at the same points: the call closes the turn in the thread and unwinds,
+    then ``next_of`` raises ``TurnStopped``. A stop that comes while the turn
+    is not reading (it is sending what it read) is seen at the next read. The
+    scope never spans a ``yield``: it opens and closes inside one read.
+    """
+
+    def __init__(self, requested: bool = False) -> None:
+        self.requested = requested
+        self._scope: Optional[anyio.CancelScope] = None
+
+    def request(self) -> None:
+        """Stop the turn (on its loop): the read in progress is cancelled."""
+        self.requested = True
+        if self._scope is not None:
+            self._scope.cancel()
+
+    async def next_of(self, source: AsyncIterator[Any]) -> Any:
+        """The next item of ``source``; ``StopAsyncIteration`` at its end,
+        ``TurnStopped`` once the stop was requested (an item ``source``
+        produced as the stop came is returned first)."""
+        if self.requested:
+            raise TurnStopped()
+        with anyio.CancelScope() as scope:
+            self._scope = scope
+            try:
+                return await source.__anext__()
+            finally:
+                self._scope = None
+        # The scope swallowed its own cancellation: the source unwound.
+        raise TurnStopped()
 
 
 class ConversationTurns:
@@ -103,15 +168,103 @@ class ConversationTurns:
         # Titles a take-back made pointless while they ran (``supersede_titles``),
         # until they end.
         self._superseded: Set[asyncio.Event] = set()
+        # Each open turn's stop (``interrupt_turns``), by its registration.
+        self._stops: Dict[asyncio.Event, TurnStop] = {}
+        # Set once by ``interrupt_turns``, from any thread: the backend is
+        # stopping, and a turn registered from then on is stopped at once.
+        self._stopping = False
+        # The loop the registered work runs on, for an interrupt from another
+        # thread.
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def begin(self, conversation_id: int, kind: WorkKind = "turn") -> Optional[asyncio.Event]:
         """Register work of ``kind`` on the conversation; ``None`` while it is
-        closing."""
+        closing. A turn gets its stop, already requested when the backend is
+        stopping."""
         if conversation_id in self._closing:
             return None
+        self._loop = asyncio.get_running_loop()
         turn = asyncio.Event()
         self._open.setdefault(conversation_id, {})[turn] = kind
+        if kind == "turn":
+            self._stops[turn] = TurnStop(requested=self._stopping)
         return turn
+
+    def stop_of(self, turn: asyncio.Event) -> Optional[TurnStop]:
+        """The stop of an open turn (``None`` for any other work), requested
+        when the backend is stopping."""
+        return self._stops.get(turn)
+
+    def interrupt_turns(self) -> None:
+        """Stop every turn because the backend is stopping, and every turn
+        registered from now on. Safe from any thread and more than once: the
+        stops are requested on the registry's loop."""
+        self._stopping = True
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            # No turn ever ran here (or its loop is gone): none to stop.
+            return
+        try:
+            on_loop = asyncio.get_running_loop() is loop
+        except RuntimeError:
+            on_loop = False
+        if on_loop:
+            self._set_stops()
+            return
+        try:
+            loop.call_soon_threadsafe(self._set_stops)
+        except RuntimeError:
+            # The loop closed since the check above: its turns are gone.
+            pass
+
+    def _set_stops(self) -> None:
+        stopping = [stop for stop in self._stops.values() if not stop.requested]
+        for stop in stopping:
+            stop.request()
+        if stopping:
+            logger.info(
+                f"Interrupting {len(stopping)} conversation turn(s): the backend is stopping"
+            )
+
+    def is_stopping(self) -> bool:
+        """Whether the backend is stopping (``interrupt_turns`` ran): a turn
+        asked for from then on is refused before anything is written."""
+        return self._stopping
+
+    async def drain(self, timeout: float) -> None:
+        """Wait for every piece of work registered here, and every delete
+        closing a conversation (``closing``), to end, at most ``timeout``
+        seconds; past it, one WARNING and the caller goes on."""
+        deadline = time.monotonic() + timeout
+        announced = False
+        while True:
+            open_work = [work for works in self._open.values() for work in works]
+            running = len(open_work) + sum(self._closing.values())
+            if not running:
+                return
+            if not announced:
+                announced = True
+                logger.info(
+                    f"Waiting for {running} piece(s) of conversation work to end "
+                    f"before stopping the services"
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    f"{running} piece(s) of conversation work still running "
+                    f"{timeout:g} s after the shutdown began; stopping without them "
+                    f"(what they still write may be lost)"
+                )
+                return
+            if not open_work:
+                # Only deletes are left: they register no event, so the
+                # registry is read again shortly.
+                await asyncio.sleep(min(_CLOSING_POLL_S, remaining))
+                continue
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(remaining):
+                    for work in open_work:
+                        await work.wait()
 
     def is_closing(self, conversation_id: int) -> bool:
         """Whether a delete of the conversation is under way: it is read as
@@ -122,6 +275,7 @@ class ConversationTurns:
         """The work registered by ``begin`` is over (idempotent)."""
         turn.set()
         self._superseded.discard(turn)
+        self._stops.pop(turn, None)
         open_turns = self._open.get(conversation_id)
         if open_turns is None:
             return
@@ -356,3 +510,20 @@ class ConversationTurns:
 
 # The process-wide registry the conversation service uses.
 conversation_turns = ConversationTurns()
+
+
+def interrupt_active_turns() -> None:
+    """Stop every conversation turn because the backend is stopping (see
+    ``ConversationTurns.interrupt_turns``). Safe from any thread and more than
+    once: ``backend/run.py`` calls it the moment a shutdown is requested, the
+    lifespan again before it stops anything (``stop_conversation_work``)."""
+    conversation_turns.interrupt_turns()
+
+
+async def stop_conversation_work(timeout: float) -> None:
+    """The lifespan's first shutdown step: interrupt the turns and wait, at
+    most ``timeout`` seconds, for every piece of conversation work to end --
+    a turn's ``finally`` persists its answer, even when uvicorn cancelled its
+    request -- before the engine, the checkpointer and the database stop."""
+    interrupt_active_turns()
+    await conversation_turns.drain(timeout)

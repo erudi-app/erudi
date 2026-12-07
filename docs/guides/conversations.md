@@ -99,11 +99,12 @@ wait does not reload it). Nothing can therefore write a row or a thread after th
 
 What the renderer cannot delete, the backend does (`backend/src/domains/conversations/ephemeral.py`):
 
-- **When the app quits**, the lifespan tries to delete every ephemeral conversation before it closes
-  the checkpointer (for at most `SHUTDOWN_PURGE_SECONDS`, 10 s). This is best effort: uvicorn first
-  waits for the requests in flight, and the Electron main process kills the backend 8 s after asking
-  it to stop (`frontend/src/utils/backendShutdown.js`), so the purge may not run or not finish. The
-  sweep of the next start is the guarantee.
+- **When the app quits**, the lifespan deletes every ephemeral conversation before it closes the
+  checkpointer (for at most `SHUTDOWN_PURGE_SECONDS`, 10 s). The Electron main process waits longer
+  than the backend's whole bounded shutdown before it kills it
+  (`frontend/src/utils/backendShutdown.js`), but a purge past its bound, or a backend that is
+  killed (the machine shutting down), leaves the rest: the sweep of the next start is the
+  guarantee.
 - **At the next start** (a crash, a force-quit, a killed backend), once the checkpointer is open
   and before the first request, every ephemeral conversation left over is deleted, then every
   checkpointer thread whose conversation no longer exists: a delete interrupted between the rows
@@ -780,6 +781,30 @@ reads its attachments) writes nothing, and neither does a turn whose question co
 or was [taken back](#take-back-a-turn) before the answer was written (the answer row is written only
 while its question row exists, checked in the same transaction).
 
+A turn the **backend stops** — the inference-engine switch, Retry, Clear All Data, a quit — ends
+the same way, by itself, before the backend stops anything it writes to. Every shutdown path
+interrupts the turns (`interrupt_active_turns`, `src/domains/conversations/turns.py`): each read of
+the model call's stream runs in a cancel scope the turn's stop cancels (`TurnStop.next_of`), so the
+runner gets the cancellation a Stop delivers, honoured at the same points (a model being loaded
+is waited for, as for a Stop), and closes the turn in the thread. The service persists the answer
+like a Stop's, the text streamed so far or the interrupted line, and the stream still ends on
+`done` with both row ids: the renderer reads a finished turn. A turn asked for once the backend
+is stopping, or stopped while it still waited for the earlier work or read its documents, is
+refused before it writes anything, like a turn on a conversation being deleted: the `error` event
+and `done` without ids, no question row, no queued message consumed, no regenerate taken back. The
+lifespan's first shutdown step waits, bounded, for every piece of conversation work and every
+conversation delete to end before the engine, the checkpointer and the database stop (see
+[Shutdown and orphan prevention](backend-run.md#shutdown-and-orphan-prevention)).
+The renderer side: a stream a restart the user asked for still cuts after its question was written
+settles as interrupted, no red line, until the new backend is ready; the turn store then reads the
+conversation's rows, and without an answer row after the question (the backend was killed before
+it could save it, or the rows cannot be read) the turn shows the lost connection after all. The
+conversation page reads the conversation and the models again each time a restarted backend is
+ready (`backend_ready`, `useBackendReadyCount`), which clears the error a read made while the
+backend was gone. Before a quit or Clear All Data stops the backend, the main process tells the
+window (`backend_stopping`): its queue holds, so nothing more is sent, and the main process
+neither notifies nor badges an answer that ends while the app quits.
+
 ## Queued messages
 
 A message sent while an answer is being written waits its turn in a queue the renderer owns (see
@@ -1029,7 +1054,8 @@ previous page left show as plain sent messages without an answer. A failed settl
 its messages stay queued for the next start. A backend restarted while the window stays open (the
 inference-engine switch, `useEngineSwitch`; the sidebar's **Restart**, `ConnectionStatus`; the
 error screen's **Retry**) is not a new page: the queue holds from just before the restart
-(`holdForBackendRestart`), the answer the restart cuts gives nothing back, and the queued messages
+(`holdForBackendRestart`), the answer the restart cuts gives nothing back (the backend saved it as
+it stopped, and it stays in the thread as interrupted), and the queued messages
 are sent, in order, once the new backend is ready (`App.jsx` calls `resumeAfterBackendRestart` on
 `ready`, as does the restart's caller when the restart fails). When a `/query` names a queued
 message the backend no longer holds (`queue_item_gone`, a 409 or the stream's `refused` reason: it

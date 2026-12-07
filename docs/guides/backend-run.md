@@ -208,13 +208,21 @@ database cluster. Two environment variables control the guards, both documented 
 
 The parent watchdog otherwise polls every couple of seconds. Whichever path triggers the
 stop (watchdog, SIGTERM relay, stdin EOF), it goes through `request_shutdown`, which first
-interrupts every model download: each transfer stops at its next chunk. uvicorn's wait for
-in-flight requests is bounded (a download is a request's background task), then the
-lifespan shutdown runs: the downloads are interrupted again and their tasks awaited for a
-few seconds, the inference child is terminated and the embedded PostgreSQL cluster is
-stopped. An interrupted download writes nothing more: its job stays `running` and its
-partial files stay on disk, and the next start resolves both (a complete artifact is
-kept, anything else removed and the job recorded as interrupted by the shutdown).
+interrupts every model download: each transfer stops at its next chunk. It then interrupts
+every conversation turn (`src/domains/conversations/turns.py`): the model call of each one
+gets the cancellation a Stop delivers, the turn is closed in the thread, the text streamed
+so far is saved (the interrupted marker when there was none), and its stream still ends on
+`done` with both row ids. uvicorn's wait for in-flight requests is bounded
+(`GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS`, 5 s; a download is a request's background task), then
+the lifespan shutdown runs. Its first step interrupts the turns again and waits, for at most
+`CONVERSATION_WORK_STOP_SECONDS` (15 s), for every piece of conversation work to end: a turn
+whose request uvicorn cancelled still writes its answer in its `finally`, and uvicorn starts
+the lifespan in the same instant as that cancellation. Then the downloads are interrupted
+again and their tasks awaited for a few seconds, the inference child is terminated and the
+embedded PostgreSQL cluster is stopped. An interrupted download writes nothing more: its
+job stays `running` and its partial files stay on disk, and the next start resolves both (a
+complete artifact is kept, anything else removed and the job recorded as interrupted by the
+shutdown).
 
 The exit itself is bounded. Once the lifespan has stopped its services, the launcher waits
 at most `EXIT_GRACE_SECONDS` (2 s) for the server thread, emits `shutdown`, and arms an exit
@@ -224,9 +232,29 @@ process logs which threads and ends. The exit deadline is armed before the `shut
 event is written: when the parent was killed, stdout is a broken pipe, and an event with
 no reader is dropped (said once at INFO), never an error. A shutdown that never reports is
 cut off `SHUTDOWN_HARD_LIMIT_SECONDS` (60 s) after the request, logged at ERROR: that last
-resort can leave the database unstopped, and the next start then runs a crash recovery.
+resort can leave the database unstopped, and the next start then runs a crash recovery. A
+server loop that is stuck (a call blocking it) never even starts the lifespan shutdown, which
+uvicorn begins at most `GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS` after the request: the lifespan sets
+`app.state.services_stopping` as it begins, and when it has not
+`LIFESPAN_START_LIMIT_SECONDS` (that timeout plus `LIFESPAN_START_MARGIN_SECONDS`, 8 s) after
+the request, the launcher leaves at once, with an ERROR (`The server loop did not start its
+shutdown ...`), instead of waiting for the hard limit.
 Each step of the lifespan shutdown is guarded, so a step that fails is logged (ERROR, with
 its traceback) and the next ones, the PostgreSQL stop above all, still run.
+
+The Electron main process asks the backend to stop (stdin closed; SIGTERM on macOS and
+Linux) for a restart (the inference-engine switch, Retry), Clear All Data and a quit, and
+kills the process tree only when the backend has not exited
+`BACKEND_SHUTDOWN_GRACE_MS` (65 s, `frontend/src/utils/backendShutdown.js`) later: longer
+than the backend's own outer bound (the stdin poll, `SHUTDOWN_HARD_LIMIT_SECONDS`, then
+`EXIT_GRACE_SECONDS`), so the kill only ever ends a backend that no longer runs its own
+shutdown. Every bounded wait of a clean shutdown fits inside the hard limit (the child stops,
+`src/core/child_stop.py`, included, and an allowance for the cluster's own stop). Both sides
+are checked against one table, `backend/tests/fixtures/shutdown_budget.json`
+(`backend/tests/test_shutdown_budget.py`, `frontend/src/utils/backendShutdown.test.js`).
+At a quit the window is hidden at once, before the wait, and a second launch during it shows
+nothing; before a quit or Clear All Data the window is told (`backend_stopping`), so it sends
+nothing more and announces nothing.
 
 ### One backend per data folder
 

@@ -9,9 +9,11 @@
 import { tracedFetch } from "../../services/api/client";
 import { API_BASE_URL } from "../../config/api.js";
 import { createLogger } from "../../utils/logger";
-import { baseName } from "../../utils/messageContent";
+import { baseName, ERROR_SENTINEL } from "../../utils/messageContent";
+import { errorTurnTrace } from "../../utils/traceEvents";
+import i18n from "../../i18n";
 import { composerContentOf, queueRestore } from "../composerDrafts";
-import { createTurnAccumulator, TURN_ID_REUSED } from "./ndjsonTurn";
+import { createTurnAccumulator, joinFailure, TURN_ID_REUSED } from "./ndjsonTurn";
 import { readNdjson } from "./readNdjson";
 import { getSlotHolder, requestSlot, resetEngineSlot } from "./engineSlot";
 import { whenQueueSettled } from "./queueSettle";
@@ -67,6 +69,10 @@ let queueNoticeSeq = 0;
 // inference-engine switch): nothing is sent until the new backend is ready,
 // and the answer the restart cuts is no failure that stops a queue.
 let backendGate = null;
+// The answers a backend restart cut after their question was written, by
+// conversation id (`{ turnId, error }`), until the new backend is ready and
+// says whether it saved them (`verifyRestartCut`).
+const restartCuts = new Map();
 
 const EMPTY_SNAPSHOT = Object.freeze({
   status: "idle",
@@ -704,6 +710,16 @@ async function runTurn(record, item) {
       } catch (streamError) {
         if (leftByUser()) {
           log.info(`Answer of conversation ${id} abandoned: the user left or deleted it`);
+        } else if (backendGate && acc.view().userMessageId !== null) {
+          // A restart the user asked for (the engine switch) took the
+          // backend before the stream ended. The backend saves the answer
+          // as interrupted when it is asked to stop (#817): the turn stays
+          // as a Stop leaves it, no red line, until the new backend says
+          // whether the answer row is there (`verifyRestartCut`). A question
+          // it never wrote falls through to the lost path and comes back to
+          // the composer.
+          log.info(`Answer of conversation ${id} cut by a backend restart: kept as interrupted`);
+          live.restartCut = streamError;
         } else {
           log.error("Streaming error during response generation", streamError);
           acc.connectionLost();
@@ -772,6 +788,7 @@ function finalizeTurn(record, item, aborted) {
     retracted,
     stopRequested,
     queueItemGone,
+    restartCut,
   } = record.live;
   const final = acc.finalView();
   // The turn ended before the backend named its question (refused, taken
@@ -899,6 +916,9 @@ function finalizeTurn(record, item, aborted) {
     // the page releases this settled turn at the first refetch.
     transient: Boolean(persistedNothing),
   };
+  if (restartCut) {
+    restartCuts.set(record.id, { turnId, error: restartCut });
+  }
   // A turn that REALLY ended (`done`, no error) with no memory warning
   // clears the amber block: the margin recovered (compaction sufficed, or
   // the model changed). A refusal, a stop or a lost connection says nothing
@@ -998,6 +1018,9 @@ async function dispatch(record, item) {
     eventSeen: false,
     stopRequested: false,
     queueItemGone: false,
+    // The stream error of an answer a backend restart cut after its
+    // question was written (kept as interrupted until verified), or null.
+    restartCut: null,
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());
@@ -1370,7 +1393,10 @@ export function dropConversation(id) {
  * inference-engine switch, `useEngineSwitch`): the queue holds — nothing is
  * sent, and the answer the restart cuts does not give the queued messages
  * back — until `resumeAfterBackendRestart`, when the new backend is ready
- * (App.jsx) or the restart did not happen.
+ * (App.jsx) or the restart did not happen. The backend ends the answer being
+ * written itself, saved like a Stop's, before it stops (#817); one whose
+ * stream the restart still cuts after its question was written stays as
+ * interrupted, never red.
  */
 export function holdForBackendRestart() {
   if (!backendGate) {
@@ -1390,6 +1416,49 @@ export function resumeAfterBackendRestart() {
   }
   // The mirror rows a DELETE could not reach (the backend was down) go now.
   retryPendingDeletes();
+  // The answers the restart cut are checked against what the backend saved.
+  const cuts = [...restartCuts];
+  restartCuts.clear();
+  cuts.forEach(([id, cut]) => verifyRestartCut(id, cut));
+}
+
+// An answer a backend restart cut after its question was written is kept as
+// interrupted only when the new backend holds its answer row (#817: the
+// stopping backend saves it). Without one — the backend was killed before it
+// could, or its rows cannot be read — it shows the lost connection after all,
+// as it would have without the restart.
+async function verifyRestartCut(id, { turnId, error }) {
+  let saved = false;
+  try {
+    const res = await request(`${API_BASE_URL}/conversations/${id}/fetch_messages`);
+    const rows = res.ok ? await res.json() : [];
+    const questionId = records.get(id)?.settled?.userMessageId;
+    const at = Array.isArray(rows) ? rows.findIndex((row) => row.id === questionId) : -1;
+    saved = at >= 0 && rows[at + 1] !== undefined && rows[at + 1].sender !== "user";
+  } catch (readError) {
+    log.warn(`Could not read conversation ${id} once the backend was back`, readError);
+  }
+  const record = records.get(id);
+  if (saved || !record || record.dropped || record.settled?.turnId !== turnId) {
+    return;
+  }
+  log.error("Streaming error during response generation", error);
+  const { assistant } = record.settled;
+  record.settled = {
+    ...record.settled,
+    assistant: {
+      ...assistant,
+      content: joinFailure(
+        assistant.content,
+        `${ERROR_SENTINEL} ${i18n.t("chat:errors.connectionInterrupted")}`
+      ),
+      trace: assistant.trace ? errorTurnTrace(assistant.trace) : assistant.trace,
+    },
+  };
+  if (record.unseen === "done") {
+    record.unseen = "error";
+  }
+  publish(id);
 }
 
 /** Whether the queue holds for a backend restart. */
@@ -1542,6 +1611,7 @@ export function resetTurnStore() {
   engineVersionCounter = 0;
   queueNoticeSeq = 0;
   pendingDeletes.clear();
+  restartCuts.clear();
   backendGate?.open();
   backendGate = null;
   injectedFetcher = null;

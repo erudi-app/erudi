@@ -39,6 +39,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Union
 
 import requests
 
+from src.core.child_stop import CHILD_STOP_TIMEOUT_S
 from src.core.config import ROOT_DIR
 from src.core.exceptions import EngineException
 from src.core.logging import logger
@@ -456,8 +457,8 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
     def _terminate_process(cls, proc: Any) -> None:
         """Idempotent terminate for `subprocess.Popen`.
 
-        macOS/Linux: SIGINT → wait 5s → SIGKILL.
-        Windows: terminate → wait 5s → kill.
+        macOS/Linux: SIGINT → wait ``CHILD_STOP_TIMEOUT_S`` → SIGKILL.
+        Windows: terminate → wait ``CHILD_STOP_TIMEOUT_S`` → kill.
         """
         if not proc:
             return
@@ -468,14 +469,15 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
                 else:
                     proc.send_signal(signal.SIGINT)
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=CHILD_STOP_TIMEOUT_S)
                 except Exception:
                     # It ignored the polite signal for 5s: a server stuck in a
                     # native call. Killed, and said so -- a child that has to
                     # be killed on every swap is a symptom worth a record.
                     logger.warning(
                         f"[{cls.__name__}] llama-server pid {getattr(proc, 'pid', '?')} "
-                        f"did not exit within 5s of the stop signal; killing it"
+                        f"did not exit within {CHILD_STOP_TIMEOUT_S:g}s of the stop signal; "
+                        f"killing it"
                     )
                     proc.kill()
         except Exception as exc:

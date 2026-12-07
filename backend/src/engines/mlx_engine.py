@@ -112,6 +112,7 @@ from src.engines import memory_brake
 from src.engines.memory_brake import BrakeOutcome, BrakeState
 from src.engines import mlx_child_log as child_log
 from src.core.logging import logger
+from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.core.exceptions import (
     EngineException,
     FileSystemException,
@@ -1714,10 +1715,10 @@ class MLX_Engine(BaseChatServerEngine):
         try:
             if proc.is_alive():
                 proc.terminate()
-                proc.join(timeout=5)
+                proc.join(timeout=CHILD_STOP_TIMEOUT_S)
                 if proc.is_alive():
                     proc.kill()
-                    proc.join(timeout=2)
+                    proc.join(timeout=CHILD_KILL_TIMEOUT_S)
                     outcome = "killed (SIGKILL after SIGTERM timeout)"
                     degraded = True
                 else:

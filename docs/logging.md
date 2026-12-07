@@ -504,6 +504,47 @@ On the first job after a start, `spawn_ms` and the first file's chunking
 describe each step (`Embedding child ready: ... ready in`, `Document chunked`,
 `Embedded batch via child`, `KB chunks added`) are still written.
 
+## A backend stopped during an answer
+
+Switching the inference engine, Retry, Clear All Data and a quit stop the
+backend; an answer being written then ends like a Stop, saved, before the
+backend stops anything it writes to (`docs/guides/backend-run.md`, "Shutdown
+and orphan prevention"). In `backend.log`, in order:
+
+```
+Interrupting 1 conversation turn(s): the backend is stopping
+Turn of conversation 12 interrupted: the backend is stopping
+Query completed for conversation 12: duration_ms=... response_chars=...
+==== Shutting down... ====
+Stopping the embedded PostgreSQL cluster (data_dir=...)
+Embedded PostgreSQL stopped
+```
+
+- The first two are `INFO`: a stop the app asked for is no defect. When the
+  lifespan starts while conversation work still runs (a title, a compaction,
+  or a turn whose request uvicorn cancelled past its own timeout), one `INFO`
+  line says it waits (`Waiting for N piece(s) of conversation work to end
+  before stopping the services`), and a `WARNING` says what it left after 15 s
+  (`N piece(s) of conversation work still running 15 s after the shutdown
+  began; stopping without them (what they still write may be lost)`).
+- A turn asked for while the backend stops is refused before it writes
+  anything: `Query refused: the backend is stopping (conversation N)`, at
+  `INFO`.
+- The renderer writes `Answer of conversation N cut by a backend restart: kept
+  as interrupted` (`info`) for a stream the restart still cut after its
+  question was saved. When the new backend has no answer row for it, the turn
+  shows the lost connection after all and the renderer writes the
+  `Streaming error during response generation` `error` it would have written.
+- A server loop too stuck to begin the lifespan shutdown is given up 8 s after
+  the request: `The server loop did not start its shutdown 8s after it was
+  requested (it is stuck); exiting without it ...`, an `ERROR` (the database
+  was not stopped).
+- A next start that logs `Postgres crash recovery finished after ...`, or a
+  `Shutting down` without `Embedded PostgreSQL stopped` before it, means the
+  previous backend did not finish its shutdown: the Electron log says whether
+  it was killed (`exited with code ..., signal ... (stop requested)` long after
+  `Stopping backend process...` or `Renderer requested a backend restart.`).
+
 ## Tracing a bug (QA recipe)
 
 1. Reproduce the problem and note the time (remember: logs are in UTC).

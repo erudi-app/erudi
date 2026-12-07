@@ -125,6 +125,73 @@ def test_the_wait_ends_at_the_hard_limit_when_the_services_never_report():
 
 
 @pytest.mark.unit
+def test_the_wait_ends_early_when_the_loop_never_starts_the_lifespan_shutdown(caplog):
+    """#817: a server loop blocked by a stuck call never reaches the lifespan
+    shutdown; waiting for the hard limit only made the restart take a minute.
+    Past the start bound, the launcher says so (ERROR: the database was not
+    stopped) and leaves."""
+    import logging
+
+    thread, release = _stuck_thread()
+    try:
+        started = time.monotonic()
+        with caplog.at_level(logging.INFO, logger="erudi"):
+            run.wait_for_server(
+                SimpleNamespace(should_exit=True),
+                thread,
+                threading.Event(),
+                services_stopping=threading.Event(),
+                start_limit=0.3,
+                grace=30,
+                hard_limit=30,
+            )
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert 0.3 <= elapsed < 3
+    (record,) = [r for r in caplog.records if "did not start its shutdown" in r.getMessage()]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage().isascii()
+
+
+@pytest.mark.unit
+def test_a_lifespan_that_began_its_shutdown_is_waited_for_until_the_hard_limit():
+    thread, release = _stuck_thread()
+    services_stopping = threading.Event()
+    services_stopping.set()
+    try:
+        started = time.monotonic()
+        run.wait_for_server(
+            SimpleNamespace(should_exit=True),
+            thread,
+            threading.Event(),
+            services_stopping=services_stopping,
+            start_limit=0.1,
+            grace=30,
+            hard_limit=0.8,
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+    assert 0.8 <= elapsed < 3
+
+
+@pytest.mark.unit
+def test_after_ready_the_wait_watches_the_start_of_the_lifespan_shutdown(monkeypatch):
+    seen: dict = {}
+    monkeypatch.setattr(run, "wait_for_server", lambda *a, **k: seen.update(k))
+    monkeypatch.setattr(run, "arm_exit_deadline", lambda *a, **k: None)
+    monkeypatch.setattr(run, "emit_event", lambda payload: None)
+    services_stopping = threading.Event()
+
+    run.finish_after_ready(
+        SimpleNamespace(should_exit=True), threading.Thread(), threading.Event(), services_stopping
+    )
+
+    assert seen["services_stopping"] is services_stopping
+
+
+@pytest.mark.unit
 def test_the_wait_has_no_limit_while_no_shutdown_was_asked():
     """A running backend is never cut short: the bounds start with the shutdown."""
     thread, release = _stuck_thread()
@@ -264,7 +331,9 @@ def test_after_ready_the_exit_deadline_is_armed_before_anything_is_written(monke
     finished.start()
     finished.join()
 
-    run.finish_after_ready(SimpleNamespace(should_exit=True), finished, threading.Event())
+    run.finish_after_ready(
+        SimpleNamespace(should_exit=True), finished, threading.Event(), threading.Event()
+    )
 
     assert order == ["armed", "shutdown"]
 
