@@ -20,12 +20,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import (
-    collect_all,
-    collect_data_files,
-    collect_submodules,
-    copy_metadata,
-)
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
@@ -38,13 +33,16 @@ datas = []
 binaries = []
 hiddenimports = []
 
-# transformers: tokenizer configs, model cards, generation configs
-datas += collect_data_files("transformers")
+# No transformers on the llama.cpp builds (#820): nothing in the Windows and
+# Linux app imports it, and its PyInstaller hook writes its ~1,400 model sources
+# into the bundle, which its first import (langchain_text_splitters attempts it
+# at the first KB chunking) walks one by one -- about 10 s on Windows. It is
+# excluded below (_excludes_llamacpp).
 
 # tqdm: needs its locale data on some systems
 datas += collect_data_files("tqdm")
 
-# filelock (used by transformers / huggingface_hub)
+# filelock (used by huggingface_hub)
 datas += collect_data_files("filelock")
 
 # py3langid: the language-ID model (model.plzma) ships as package data and is
@@ -275,7 +273,6 @@ _hidden_common = [
     "src.domains.startup.schemas",
     # ── ML / inference
     "numpy",
-        "transformers",
     "huggingface_hub",
     "tokenizers",
     # Document parsers: imported at FUNCTION scope only (the extractors in
@@ -321,18 +318,15 @@ if IS_WIN:
 if IS_MAC:
     hiddenimports += _hidden_macos
 else:
-    # llama.cpp builds (Windows/Linux, CPU + CUDA): transformers reads the GGUF
-    # chat template through the `gguf` package via a LAZY import
-    # (AutoTokenizer(gguf_file=...)), invisible to PyInstaller's static analysis.
-    # Without it, tool-calling detection fails for every downloaded GGUF and the
-    # agentic KB mode can never activate (#171). Not on macOS: the MLX env does
-    # not install gguf (requirements/meta/cpu.txt is not in mac-silicon-prod).
+    # llama.cpp builds (Windows/Linux, CPU + CUDA): `gguf` reads the GGUF header
+    # -- the chat template the tool-calling probes render
+    # (src/engines/gguf_chat_template.py) and the shape the context window is
+    # sized from (src/engines/gguf_memory.py) -- and both import it in FUNCTION
+    # scope. Pinned so an analysis change cannot drop it: without it tool-calling
+    # detection fails for every downloaded GGUF and the agentic KB mode never
+    # activates (#171). Not on macOS: the MLX env does not install gguf
+    # (requirements/meta/cpu.txt is not in mac-silicon-prod).
     hiddenimports += ["gguf"]
-    # The module alone is NOT enough: transformers gates the GGUF path through
-    # is_gguf_available(), which reads the package VERSION via importlib.metadata.
-    # Without the dist-info the version resolves to 'N/A' and version.parse()
-    # raises InvalidVersion — same product symptom as the missing module (#206).
-    datas += copy_metadata("gguf")
 # Alembic loads its dialect ddl (alembic.ddl.postgresql) and other submodules
 # dynamically — collect them so the startup migration runs in the frozen build.
 hiddenimports += collect_submodules("alembic")
@@ -369,9 +363,12 @@ _excludes_common = [
 ]
 
 # MLX is Apple-Silicon only — exclude it on the llama.cpp platforms (Windows + Linux).
+# transformers too: only the MLX engine and mlx_vlm use it (#820, see the top of
+# this file), and a dev venv that carries it must not leak it into a bundle.
 _excludes_llamacpp = [
     "mlx",
     "mlx_vlm",
+    "transformers",
 ]
 
 _excludes_macos = [

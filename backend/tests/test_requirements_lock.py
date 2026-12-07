@@ -136,6 +136,17 @@ def test_app_locks_carry_no_torch(entrypoint):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("entrypoint", ENTRYPOINTS, ids=lambda path: path.name)
+def test_only_the_macos_lock_carries_transformers(entrypoint):
+    # mlx_vlm (the MLX child) and the MLX engine's tokenizer load need it; on
+    # Windows and Linux nothing in the app does, and its first import, which
+    # langchain_text_splitters attempts, walked about 1,400 source files of the
+    # bundle and cost the first KB file after a start some 10 s on Windows (#820).
+    pins = lock_tool.read_lock(lock_tool.lock_path(entrypoint)).pins
+    assert ("transformers" in pins) == entrypoint.name.startswith("mac-")
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("entrypoint", BUILD_ENTRYPOINTS, ids=lambda path: path.name)
 def test_build_locks_leave_the_freeze_tool_out(entrypoint):
     # A build/ entrypoint is a standalone tool venv (the e5-GGUF conversion):
@@ -147,7 +158,7 @@ def test_build_locks_leave_the_freeze_tool_out(entrypoint):
 
 
 def _workflow(name):
-    import yaml  # a transformers dependency, installed on every leg
+    import yaml  # langchain-core's dependency, in every lock (and meta/dev.txt)
 
     return yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 

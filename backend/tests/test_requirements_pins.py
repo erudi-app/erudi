@@ -41,11 +41,10 @@ def test_detect_language_still_works_under_numpy2():
 
 @pytest.mark.unit
 def test_common_stack_imports_under_numpy2():
-    # Deps present on EVERY platform (base.txt). Excludes datasets/mlx_vlm
-    # (macOS/CUDA-only pins) so this stays valid on the CPU/Ubuntu CI job.
+    # Deps present on EVERY platform (base.txt). Excludes mlx_vlm and
+    # transformers (macOS-only pins) so this stays valid on the CPU/Ubuntu CI job.
     import langchain  # noqa: F401
     import langchain_postgres  # noqa: F401
     import pgserver  # noqa: F401
     import psycopg  # noqa: F401
     import jinja2  # noqa: F401
-    import transformers  # noqa: F401

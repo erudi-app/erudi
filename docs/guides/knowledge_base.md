@@ -83,8 +83,10 @@ continues either way.
    Defaults: `DEFAULT_TARGET_TOKENS = 180`, `DEFAULT_OVERLAP_TOKENS = 27` (about 15 %).
    The tokenizer ships with the app, frozen in `src/ingestion/e5_tokenizer.json.gz`: the e5
    tokenizer as `transformers` builds it (`backend_tokenizer.to_str()`, gzipped), loaded with the
-   `tokenizers` package alone. It needs no download and no `transformers`;
-   `tests/test_e5_tokenizer.py` checks it gives `transformers`' ids and the same chunks.
+   `tokenizers` package alone. It needs no download and no `transformers`, which the Windows and
+   Linux builds do not ship; `tests/test_e5_tokenizer.py` checks it gives `transformers`' ids and
+   the same chunks, and `tests/test_ingestion_chunking.py` that the chunker gives the same chunks
+   where `transformers` cannot be imported.
    Loaded, it holds about 250 MB, so it is loaded on demand (about half a second) and released
    60 seconds after its last use (`TOKENIZER_IDLE_SECONDS`, by a reaper thread that exists only while
    it is loaded and that the backend shutdown stops); on release the backend asks the allocator to
