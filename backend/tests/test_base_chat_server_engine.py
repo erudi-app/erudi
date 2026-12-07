@@ -1027,6 +1027,32 @@ class TestStoppedLoad:
         term.assert_called_once_with(spawned)
         reg.assert_not_called()
 
+    def test_a_stop_after_the_chat_ping_terminates_the_child_and_publishes_nothing(self):
+        """The stop lands once the probe passed (during the properties read):
+        the child is terminated, no atexit handler is left, and the load
+        never publishes a model the shutdown's cleanup would miss."""
+        spawned = MagicMock()
+        stop = threading.Event()
+        with (
+            patch.object(_TestEngine, "_spawn_child", return_value=_handle(19044, spawned)),
+            patch.object(_TestEngine, "_probe_ready", return_value=None),
+            patch.object(
+                _TestEngine, "_read_server_properties", side_effect=lambda handle: stop.set()
+            ),
+            patch.object(_TestEngine, "_terminate_process") as term,
+            patch("src.engines.base_chat_server_engine.atexit.register") as reg,
+            patch.object(_TestEngine, "_stop_server_if_running"),
+        ):
+            with pytest.raises(ModelLoadCancelledException):
+                _in_a_stopped_load(
+                    lambda: _TestEngine.get_model_and_tokenizer(llm_id="5", llm_local_path="/b"),
+                    stop,
+                )
+        term.assert_called_once_with(spawned)
+        reg.assert_not_called()
+        assert _TestEngine._model is None
+        assert _TestEngine._model_id is None
+
     def test_a_load_stopped_before_the_spawn_spawns_nothing(self):
         with patch.object(_TestEngine, "_spawn_child") as spawn:
             with pytest.raises(ModelLoadCancelledException):

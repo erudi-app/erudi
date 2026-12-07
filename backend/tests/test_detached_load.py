@@ -14,13 +14,18 @@ import asyncio
 import logging
 import threading
 import time
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 
 from src.core import api, config
-from src.core.exceptions import EngineBusyException, ModelLoadCancelledException
+from src.core.exceptions import (
+    EngineBusyException,
+    EngineException,
+    ModelLoadCancelledException,
+)
 from src.engines.base_engine import (
     HOLDER_CONVERSATION,
     BaseEngine,
@@ -66,8 +71,10 @@ class _Load:
 def _clean():
     BaseEngine._pending_load = None
     BaseEngine._pending_reset = None
+    BaseEngine._failed_load = None
     yield
     BaseEngine._pending_load = None
+    BaseEngine._failed_load = None
     _Engine._model = _Engine._tokenizer = _Engine._model_id = _Engine._last_used = None
     _Engine._idle_unload = None
 
@@ -182,16 +189,116 @@ async def test_a_holder_of_another_model_stops_the_load(caplog):
     assert any("Stopping the load of model 1" in r.getMessage() for r in caplog.records)
 
 
-async def test_a_maintenance_holder_waits_for_the_load():
+async def test_the_idle_tick_never_waits_for_a_load_and_reaps_nothing():
+    """A maintenance tick holding the lock while it waits for the load would
+    queue a turn of another model behind it, which then could not stop the
+    load: a tick skips a load in progress, at once."""
+    _Engine._model = object()
+    _Engine._model_id = "old"
+    load = _Load()
+    await _detach(load, MODEL_1)
+    # Idle past the delay (the stopped turn's guard restarted the clock).
+    _Engine._last_used = datetime.now() - timedelta(hours=1)
+
+    async with asyncio.timeout(0.5):
+        await _Engine._cleanup_tick()
+
+    assert _Engine._model_id == "old"
+    assert not load.saw_stop
+    load.release.set()
+    await _settled()
+
+
+async def test_a_tick_queued_behind_a_stopped_turn_lets_another_model_stop_the_load():
+    """The reviewer's case: the tick queued on the lock during the turn gets
+    it once the turn is stopped mid-load. It must leave at once, so a turn
+    of another model queued behind it stops the load instead of waiting."""
+    _Engine._model = object()
+    _Engine._model_id = "old"
+    _Engine._last_used = datetime.now() - timedelta(hours=1)
+    load = _Load()
+    model = MODEL_1
+
+    async def turn():
+        async with _Engine.generation_guard(model=model):
+            await run_load_detached(load, model)
+
+    stopped = asyncio.create_task(turn())
+    assert await asyncio.to_thread(load.started.wait, 5)
+    tick = asyncio.create_task(_Engine._cleanup_tick())
+    other = asyncio.create_task(_other_model_turn())
+    await asyncio.sleep(0.05)
+    stopped.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopped
+
+    async with asyncio.timeout(2):
+        await tick
+        await other
+    assert load.saw_stop
+
+
+async def _other_model_turn() -> None:
+    async with _Engine.generation_guard(model=MODEL_2):
+        pass
+
+
+async def test_the_pressure_tick_never_waits_for_a_load(monkeypatch):
+    from src.engines.base_chat_server_engine import BaseChatServerEngine
+
+    sampled: list = []
+
+    class _Chat(BaseChatServerEngine):
+        pass
+
+    monkeypatch.setattr(_Chat, "_proc_is_alive", classmethod(lambda cls, proc: True))
+    monkeypatch.setattr(
+        _Chat, "brake_point", classmethod(lambda cls, point, **_k: sampled.append(point))
+    )
+    _Chat._model = {"proc": object()}
+    load = _Load()
+    await _detach(load, MODEL_1)
+    try:
+        async with asyncio.timeout(0.5):
+            await _Chat._pressure_tick()
+        assert sampled == []
+    finally:
+        _Chat._model = None
+        load.release.set()
+        await _settled()
+
+
+async def test_the_contention_tick_never_waits_for_a_load(monkeypatch):
+    from src.engines.cuda_engine import CUDA_Engine
+
+    sampled: list = []
+    monkeypatch.setattr(
+        CUDA_Engine, "gpu_contention_state", classmethod(lambda cls: {"active": True})
+    )
+    monkeypatch.setattr(
+        CUDA_Engine, "_sample_gpu_contention", classmethod(lambda cls: sampled.append(1))
+    )
+    load = _Load()
+    await _detach(load, MODEL_1)
+    async with asyncio.timeout(0.5):
+        await CUDA_Engine._contention_tick()
+    assert sampled == []
+    load.release.set()
+    await _settled()
+
+
+async def test_a_labelled_maintenance_holder_still_waits_for_the_load():
+    """The re-key before an assistant delete must see the child the load
+    brings up: it waits (cancellably), unlike the ticks."""
     load = _Load()
     await _detach(load, MODEL_1)
     entered = asyncio.Event()
 
-    async def tick():
-        async with _Engine._acquire_generation_lock():
+    async def rekey():
+        async with _Engine.generation_guard(GenerationHolder()):
             entered.set()
 
-    task = asyncio.create_task(tick())
+    task = asyncio.create_task(rekey())
     await asyncio.sleep(0.2)
     assert not entered.is_set()
     load.release.set()
@@ -263,16 +370,100 @@ async def test_the_status_reports_a_background_load_as_busy():
     assert _Engine.generation_status() == {"busy": False, "holder": None, "waiting": 0}
 
 
-async def test_a_background_load_that_fails_is_one_error(caplog):
+async def test_a_background_load_that_fails_is_one_warning_kept_for_its_model(caplog):
+    """The failure is the next request's error (logged there, once, as an
+    ERROR): in the background it is one WARNING without a traceback."""
     load = _Load(fail=RuntimeError("child crashed"))
     await _detach(load, MODEL_1)
     with caplog.at_level(logging.INFO):
         load.release.set()
         await _settled()
         await asyncio.sleep(0)
-    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
-    assert len(errors) == 1
-    assert "Background load of model 1 failed" in errors[0].getMessage()
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "Background load of model 1 failed" in warnings[0].getMessage()
+    assert warnings[0].exc_info is None
+
+
+async def test_a_background_failure_reaches_the_next_holder_of_its_model_once():
+    """The next message on that model gets the load's own error, its CUDA
+    remedy code included, without loading again; the one after loads."""
+    failure = EngineException("llama-server crashed", engine_code="CUDA_OUT_OF_MEMORY")
+    load = _Load(fail=failure)
+    await _detach(load, MODEL_1)
+    load.release.set()
+    await _settled()
+    await asyncio.sleep(0)
+    calls: list = []
+
+    def again():
+        calls.append("load")
+        return "loaded"
+
+    async with _Engine.generation_guard(model=MODEL_1):
+        with pytest.raises(EngineException) as caught:
+            await run_load_detached(again, MODEL_1)
+    assert caught.value is failure
+    assert caught.value.engine_code == "CUDA_OUT_OF_MEMORY"
+    assert calls == []
+
+    async with _Engine.generation_guard(model=MODEL_1):
+        assert await run_load_detached(again, MODEL_1) == "loaded"
+    assert calls == ["load"]
+
+
+async def test_a_background_failure_waited_for_by_the_same_model_reaches_it():
+    failure = EngineException("llama-server crashed")
+    load = _Load(fail=failure)
+    await _detach(load, MODEL_1)
+
+    async def next_turn():
+        async with _Engine.generation_guard(model=MODEL_1):
+            return await run_load_detached(lambda: "loaded", MODEL_1)
+
+    task = asyncio.create_task(next_turn())
+    await asyncio.sleep(0.1)
+    load.release.set()
+    with pytest.raises(EngineException) as caught:
+        await asyncio.wait_for(task, 5)
+    assert caught.value is failure
+
+
+async def test_a_background_failure_is_dropped_for_another_model():
+    load = _Load(fail=EngineException("llama-server crashed"))
+    await _detach(load, MODEL_1)
+    load.release.set()
+    await _settled()
+    await asyncio.sleep(0)
+
+    async with _Engine.generation_guard(model=MODEL_2):
+        assert await run_load_detached(lambda: "two", MODEL_2) == "two"
+    async with _Engine.generation_guard(model=MODEL_1):
+        assert await run_load_detached(lambda: "one", MODEL_1) == "one"
+
+
+async def test_a_stopped_load_is_never_kept_as_a_failure():
+    load = _Load()
+    await _detach(load, MODEL_1)
+    async with _Engine.generation_guard(model=MODEL_2):
+        pass
+    assert load.saw_stop
+    async with _Engine.generation_guard(model=MODEL_1):
+        assert await run_load_detached(lambda: "one", MODEL_1) == "one"
+
+
+async def test_unload_that_stops_a_load_before_the_swap_is_not_another_model_loaded():
+    """The stop lands before the loaded child was stopped: the previous
+    model stays loaded, and the Unload of the stopped one is not a 409."""
+    _Engine._model = object()
+    _Engine._model_id = 9
+    load = _Load()
+    await _detach(load, MODEL_1)
+    async with asyncio.timeout(2):
+        assert await _Engine.unload(1, "/models/one") is None
+    assert load.saw_stop
+    assert _Engine._model_id == 9
 
 
 async def test_a_background_load_that_ends_well_says_so(caplog):

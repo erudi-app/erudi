@@ -671,3 +671,64 @@ def test_a_child_whose_window_was_not_sized_is_never_sampled(monkeypatch):
     for point in ("turn_start", "turn_end", "idle"):
         assert CUDA_Engine.brake_point(point, llm_id=7) == BrakeOutcome()
     assert calls == []
+
+
+# =====================================================================
+# UNIT — a load stopped during the GGUF reads (#818)
+# =====================================================================
+
+
+def _in_a_load(fn, stop):
+    """Run ``fn`` as a background load's thread does, with its stop flag."""
+    import contextvars
+
+    from src.engines import base_engine
+
+    context = contextvars.copy_context()
+    context.run(base_engine._LOAD_STOP.set, stop)
+    return context.run(fn)
+
+
+@pytest.mark.unit
+class TestStopDuringTheGgufReads:
+    """Each GGUF read of the spawn context takes seconds on a large file:
+    a load stopped during one goes no further than that read."""
+
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_a_stop_during_the_sizing_read_skips_the_tensor_read(self, gpu, monkeypatch, pinned):
+        import threading
+
+        from src.core.exceptions import ModelLoadCancelledException
+
+        if pinned:
+            monkeypatch.setenv("ERUDI_CTX", "8192")
+        stop = threading.Event()
+        tensor_reads: list = []
+
+        def sizing(path, mmproj_path=None):
+            stop.set()
+            return gpu.inputs
+
+        monkeypatch.setattr(gguf_memory, "read_sizing_inputs", sizing)
+        monkeypatch.setattr(gguf_memory, "read_tensor_bytes", lambda path: tensor_reads.append(1))
+        with pytest.raises(ModelLoadCancelledException):
+            _in_a_load(lambda: CUDA_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-9"), stop)
+        assert tensor_reads == []
+
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_a_stop_during_the_tensor_read_ends_the_context(self, gpu, monkeypatch, pinned):
+        import threading
+
+        from src.core.exceptions import ModelLoadCancelledException
+
+        if pinned:
+            monkeypatch.setenv("ERUDI_CTX", "8192")
+        stop = threading.Event()
+
+        def tensors(path):
+            stop.set()
+            return gguf_memory.TensorBytes(tok_embd_bytes=300 * MIB, exps_bytes=0)
+
+        monkeypatch.setattr(gguf_memory, "read_tensor_bytes", tensors)
+        with pytest.raises(ModelLoadCancelledException):
+            _in_a_load(lambda: CUDA_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-9"), stop)

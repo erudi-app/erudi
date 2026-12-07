@@ -48,6 +48,7 @@ from src.engines import memory_brake
 from src.engines.base_engine import (
     BaseEngine,
     _log_monitor_death,
+    load_in_progress,
     load_stop_requested,
     raise_if_load_stopped,
     run_reset_shielded,
@@ -613,7 +614,8 @@ class BaseChatServerEngine(BaseEngine):
         ctx = cls._prepare_spawn_context(
             model_path, alias, brake_cap=brake_cap, respawn_from=respawn_from
         )
-        # The spawn context can take seconds (CUDA reads NVML, and may run
+        # The spawn context can take seconds (CUDA reads NVML, reads the GGUF
+        # header and tensor table -- checked after each read -- and may run
         # ``llama-server --list-devices``): a load stopped meanwhile spawns
         # nothing.
         raise_if_load_stopped()
@@ -637,6 +639,12 @@ class BaseChatServerEngine(BaseEngine):
         # template capabilities) into the handle. Best-effort by contract.
         cls._read_server_properties(handle)
         proc = handle.get("proc")
+        if load_stop_requested():
+            # Stopped after the chat-ping: the child is up but nobody wants
+            # it, and the load must never publish a model after the
+            # shutdown's cleanup ran.
+            cls._terminate_process(proc)
+            raise ModelLoadCancelledException()
 
         def _atexit_handler() -> None:
             cls._terminate_process(proc)
@@ -835,8 +843,14 @@ class BaseChatServerEngine(BaseEngine):
     @classmethod
     async def _pressure_tick(cls) -> None:
         """One idle sample, under the generation lock (never during a turn),
-        only with a loaded, live child; shielded like a reset."""
-        async with cls._acquire_generation_lock():
+        only with a loaded, live child; shielded like a reset. Skipped while
+        a model load runs: the tick never holds the lock waiting for one
+        (``load_in_progress``)."""
+        if load_in_progress():
+            return
+        async with cls._acquire_generation_lock(settle_load=False):
+            if load_in_progress():
+                return
             handle = cls._model
             if not isinstance(handle, dict) or not cls._proc_is_alive(handle.get("proc")):
                 return

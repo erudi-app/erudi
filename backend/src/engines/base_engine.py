@@ -360,15 +360,32 @@ class _PendingLoad:
     # Who started it, for ``generation_status`` once it runs in the background.
     holder: GenerationHolder
     stop: threading.Event
+    # Why the request that started it said the model reloads (the
+    # ``memory_reload`` reason), or None: the next request for the same model,
+    # waiting for this load, says it again.
+    reload_reason: Optional[str] = None
     # Its caller was cancelled: nobody reads its outcome, so the done
     # callback says how it ended.
     detached: bool = False
 
 
+@dataclass(frozen=True)
+class _FailedLoad:
+    """A load that failed in the background, kept for the next request for
+    its model (``BaseEngine._failed_load``)."""
+
+    model: ModelRef
+    error: BaseException
+
+
 def _end_pending_load(pending: _PendingLoad, task: "asyncio.Task") -> None:
     """Done callback of a load task: unregister it, and say how a load that
     finished in the background ended (its caller is gone, nobody else will).
-    A stopped load is not a failure: whoever stopped it said so."""
+
+    A stopped load is not a failure: whoever stopped it said so. A load that
+    failed is kept as ``BaseEngine._failed_load``: the next request for the
+    same model gets that error (and its failure code) without loading again,
+    and logs it there; here it is one WARNING without the traceback."""
     if BaseEngine._pending_load is pending:
         BaseEngine._pending_load = None
     if task.cancelled():
@@ -378,8 +395,22 @@ def _end_pending_load(pending: _PendingLoad, task: "asyncio.Task") -> None:
         return
     if exc is None:
         logger.info(f"Model {pending.model.llm_id} loaded in the background")
-    else:
-        logger.error(f"Background load of model {pending.model.llm_id} failed: {exc}", exc_info=exc)
+        return
+    BaseEngine._failed_load = _FailedLoad(pending.model, exc)
+    logger.warning(
+        f"Background load of model {pending.model.llm_id} failed: "
+        f"{type(exc).__name__}: {exc}; the next request for it reports it"
+    )
+
+
+def _take_failed_load(model: ModelRef) -> Optional[BaseException]:
+    """The error of a background load of ``model`` that failed, taken once;
+    a record left by another model is dropped (this request loads anew)."""
+    failed = BaseEngine._failed_load
+    BaseEngine._failed_load = None
+    if failed is not None and model.same_model(failed.model):
+        return failed.error
+    return None
 
 
 def _running_pending_load() -> Optional[_PendingLoad]:
@@ -405,8 +436,30 @@ def pending_load_serves(model: ModelRef) -> bool:
     return pending is not None and model.same_model(pending.model)
 
 
+def load_in_progress() -> bool:
+    """Whether a model load still runs. A maintenance tick skips its sample
+    then: it must never hold the lock while it waits for a load, which would
+    queue a turn of another model -- the one that stops the load -- behind
+    it."""
+    return _running_pending_load() is not None
+
+
+def background_reload_reason(model: ModelRef) -> Optional[str]:
+    """The ``memory_reload`` reason a stopped request said for ``model``,
+    while its load goes on in the background (None otherwise): the next
+    request for that model, which waits for the load, says it too."""
+    pending = _running_pending_load()
+    if pending is None or not pending.detached or not model.same_model(pending.model):
+        return None
+    return pending.reload_reason
+
+
 async def run_load_detached(
-    fn: Any, model: ModelRef, holder: Optional[GenerationHolder] = None
+    fn: Any,
+    model: ModelRef,
+    holder: Optional[GenerationHolder] = None,
+    *,
+    reload_reason: Optional[str] = None,
 ) -> Any:
     """Run the blocking model load ``fn`` in a worker thread, without making
     its caller's cancellation wait for it.
@@ -416,9 +469,16 @@ async def run_load_detached(
     exception. Cancelled, the caller leaves at once and the load goes on in
     the background, until the next holder of the lock settles it
     (``settle_pending_load``). ``model`` is what it loads, ``holder`` who
-    asked for it. Every load a request starts goes through here: a turn's,
-    a title's, a manual compaction's.
+    asked for it, ``reload_reason`` the ``memory_reload`` reason the request
+    said (``background_reload_reason``). Every load a request starts goes
+    through here: a turn's, a title's, a manual compaction's.
+
+    A background load of ``model`` that failed is not run again: its error
+    is raised here, once (``_end_pending_load``).
     """
+    failed = _take_failed_load(model)
+    if failed is not None:
+        raise failed
     stop = threading.Event()
 
     async def _load() -> Any:
@@ -426,7 +486,7 @@ async def run_load_detached(
         return await asyncio.to_thread(fn)
 
     task = asyncio.get_running_loop().create_task(_load(), name=f"model-load-{model.llm_id}")
-    pending = _PendingLoad(task, model, holder or GenerationHolder(), stop)
+    pending = _PendingLoad(task, model, holder or GenerationHolder(), stop, reload_reason)
     task.add_done_callback(functools.partial(_end_pending_load, pending))
     BaseEngine._pending_load = pending
     try:
@@ -560,6 +620,9 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     # on ``BaseEngine`` like the reset: the next lock acquirer settles it
     # (``settle_pending_load``).
     _pending_load: ClassVar[Optional[_PendingLoad]] = None
+    # A load that failed in the background, raised once to the next request
+    # for its model (``run_load_detached``), or None.
+    _failed_load: ClassVar[Optional[_FailedLoad]] = None
 
     # --- Lifecycle management ---
     _cleanup_task = None
@@ -1321,6 +1384,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         *,
         model: Optional[ModelRef] = None,
         stop_load: bool = False,
+        settle_load: bool = True,
     ):
         """THE way to take the generation lock: acquire, then drain.
 
@@ -1332,7 +1396,10 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         Then a model load a stopped request left running is settled
         (``settle_pending_load``): waited for when the holder uses the same
         ``model`` or names none, stopped when it uses another, or when
-        ``stop_load`` (an unload, a delete) names it.
+        ``stop_load`` (an unload, a delete) names it. A maintenance tick
+        passes ``settle_load=False`` and returns at once when a load runs
+        (``load_in_progress``): it never holds the lock while it waits for
+        one.
 
         The lock's demand counter covers the whole acquisition, queued time
         included: raised before the acquire, lowered in a ``finally`` on the
@@ -1353,7 +1420,8 @@ class BaseEngine(ABC, metaclass=EngineMeta):
                 lock.holder = holder or GenerationHolder()
                 try:
                     await drain_pending_reset()
-                    await settle_pending_load(model, stop=stop_load)
+                    if settle_load:
+                        await settle_pending_load(model, stop=stop_load)
                     yield
                 finally:
                     lock.holder = None
@@ -1623,10 +1691,12 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         # Cheap check first: with a 30 s tick, an idle check must not queue
         # behind a running generation every 30 s. The re-check under the lock
         # is what guarantees no reap happens during a generation.
-        if not cls._should_cleanup():
+        # A model load in progress is not idle, and the tick must never hold
+        # the lock while it waits for one (``load_in_progress``).
+        if not cls._should_cleanup() or load_in_progress():
             return
-        async with cls._acquire_generation_lock():
-            if cls._should_cleanup():
+        async with cls._acquire_generation_lock(settle_load=False):
+            if cls._should_cleanup() and not load_in_progress():
                 await cls._unload_and_record(UNLOAD_REASON_IDLE)
 
     @classmethod
@@ -1687,13 +1757,21 @@ class BaseEngine(ABC, metaclass=EngineMeta):
             The unloaded model's id, or None when nothing was loaded (a no-op
             that leaves any earlier record alone).
         """
+        model = ModelRef(llm_id, link)
+        # A load of this model in the background, which the acquisition below
+        # stops. Stopped before it stopped the loaded child, it leaves the
+        # previous model loaded: that is not "another model loaded" for the
+        # button, which named the one being loaded.
+        stopping = pending_load_serves(model)
         async with cls.try_generation_guard(
-            GenerationHolder(HOLDER_UNLOAD), model=ModelRef(llm_id, link), stop_load=True
+            GenerationHolder(HOLDER_UNLOAD), model=model, stop_load=True
         ):
             if cls._model is None:
                 return None
             cls.adopt_loaded_model(llm_id, link)
             if cls._model_id != llm_id:
+                if stopping:
+                    return None
                 raise LoadedModelChangedException()
             unloaded_id = cls._model_id
             await cls._unload_and_record(UNLOAD_REASON_MANUAL)
@@ -1701,12 +1779,17 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         return unloaded_id
 
     @classmethod
-    def take_idle_reload(cls, llm_id: Any, link: Any = None) -> Optional[str]:
+    def take_idle_reload(
+        cls, llm_id: Any, link: Any = None, *, consume: bool = True
+    ) -> Optional[str]:
         """Why this turn reloads ``llm_id``, when an idle reap or a manual
         unload unloaded it: ``"idle"`` or ``"manual"``, else None.
 
         Returned once (the record is consumed) when the unload took
-        ``llm_id`` and nothing is loaded. A record found while a model is
+        ``llm_id`` and nothing is loaded; ``consume=False`` reads it and
+        leaves it (the runner reads it before the load and takes it once the
+        model is resolved, so a turn stopped during the load leaves it to the
+        next). A record found while a model is
         loaded is stale (the title request of a new conversation reloaded it
         first) and is dropped. Identity is ``llm.id``, or -- like the
         brake's record (#755) -- the unloaded artifact lying under ``link``:
@@ -1723,7 +1806,8 @@ class BaseEngine(ABC, metaclass=EngineMeta):
             record.get("model_path"), link
         ):
             return None
-        cls._idle_unload = None
+        if consume:
+            cls._idle_unload = None
         return record.get("reason")
 
     # Seconds between idle-cleanup ticks: a model idle past the delay is

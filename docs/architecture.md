@@ -741,14 +741,29 @@ lock released, and the load finishes in the background, registered as
 (`settle_pending_load`): a holder of the same model (same id or same weights folder) waits for
 it, cancellably, and then finds the child up, so a message sent right after a Stop pays only
 the rest of the load; a holder of another model stops it; the Unload button and a model delete
-stop a load of their model; the idle, memory and contention ticks wait for it; and
-`try_generation_guard` refuses with 409 while it runs, except for the unload that stops it.
-The shutdown stops it too (`stop_pending_load`, at most 5 s), before the engine cleanup. A load
-is stopped through a flag its worker thread reads (a context variable, so a memory-brake
-respawn in another thread never sees it): the readiness probe checks it at every poll, the
-spawn path before the old child is stopped and before the new one is spawned, and a stopped
-load terminates the child it spawned and raises `ModelLoadCancelledException`, which carries
-no failure code and is never logged as an error.
+stop a load of their model (an Unload whose stop lands before the previous child was stopped
+leaves that child loaded, and is not refused as "another model is loaded"); the idle, memory
+and contention ticks skip their sample while a load runs, before and after taking the lock
+(`load_in_progress`; they take it with `settle_load=False`), because a tick that held the
+lock while waiting for the load would queue a turn of another model, the one that stops the
+load, behind it; a model delete re-checks under the lock that its model is the loaded one
+(the lock may have waited for another model's load); and `try_generation_guard` refuses with
+409 while it runs, except for the unload that stops it. The shutdown stops it too
+(`stop_pending_load`, at most 5 s), before the engine cleanup. A load is stopped through a flag
+its worker thread reads (a context variable, so a memory-brake respawn in another thread never
+sees it): the CUDA spawn context checks it after each GGUF read (the header, then the tensor
+table, seconds each on a large file), the spawn path before the old child is stopped and
+before the new one is spawned, the readiness probe at every poll and before the chat-ping, and
+`_start_server` once more after the chat-ping, so a stopped load never publishes a model. A
+stopped load terminates the child it spawned and raises `ModelLoadCancelledException`, which
+carries no failure code and is never logged as an error; a turn whose load the shutdown stops
+ends as interrupted, a manual compaction answers the neutral 409. A background load that
+fails is one WARNING and is kept as `BaseEngine._failed_load`: the next request for the same
+model gets that error, its failure code included (the CUDA remedies), once and without a
+second load, and logs it there; a request for another model drops it. A request stopped
+during a reload leaves the reload record alone (the idle/manual record is read before the
+load and taken once the model is resolved) and hands its reason to the background load
+(`background_reload_reason`), so the next message says why the model reloads while it waits.
 
 The conversation header's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
 names) unloads that model on demand through `BaseEngine.unload`, under `try_generation_guard`:
