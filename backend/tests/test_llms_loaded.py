@@ -289,3 +289,86 @@ def test_generation_status_names_the_holder(client):
         "waiting": 0,
     }
     assert client.get(STATUS).json()["busy"] is False
+
+
+def test_generation_status_names_a_load_left_running_in_the_background(client):
+    """A turn stopped while its model loads leaves the load running (#818):
+    the engine stays busy, and the holder reads ``load``."""
+    import threading
+
+    from src.engines.base_engine import GenerationHolder, ModelRef, run_load_detached
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def load():
+        started.set()
+        release.wait(5)
+
+    async def _turn():
+        async with _Engine.generation_guard(GenerationHolder("conversation", 42)):
+            await run_load_detached(load, ModelRef(57), GenerationHolder("conversation", 42))
+
+    portal = client.portal
+    turn = portal.start_task_soon(_turn)
+    assert started.wait(5)
+    turn.cancel()
+    portal.call(asyncio.sleep, 0.05)
+    try:
+        response = client.get(STATUS)
+    finally:
+        release.set()
+    portal.call(asyncio.sleep, 0.1)
+
+    assert response.json() == {
+        "busy": True,
+        "holder": {"kind": "load", "conversation_id": 42},
+        "waiting": 0,
+    }
+    assert client.get(STATUS).json()["busy"] is False
+
+
+def test_a_delete_stops_a_background_load_of_the_model(client, test_db_session, monkeypatch):
+    """A model deleted while a stopped turn's load of it still runs (#818):
+    the load is stopped before the weights go, never waited for."""
+    import shutil
+    import threading
+    import time
+
+    from src.engines.base_engine import ModelRef, load_stop_requested, run_load_detached
+    from src.entities.Llm import Llm
+
+    llm = Llm(name="Loading", local=1, type="qwen", link="/models/9", param_size=4.0)
+    test_db_session.add(llm)
+    test_db_session.commit()
+    model = ModelRef(llm.id, llm.link)
+    started = threading.Event()
+    stopped = threading.Event()
+    removed: list = []
+    monkeypatch.setattr("os.path.exists", lambda _path: True)
+    monkeypatch.setattr(shutil, "rmtree", lambda path, **_k: removed.append(stopped.is_set()))
+
+    def load():
+        started.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if load_stop_requested():
+                stopped.set()
+                return None
+            time.sleep(0.01)
+
+    async def _turn():
+        async with _Engine.generation_guard(model=model):
+            await run_load_detached(load, model)
+
+    portal = client.portal
+    turn = portal.start_task_soon(_turn)
+    assert started.wait(5)
+    turn.cancel()
+    portal.call(asyncio.sleep, 0.05)
+
+    response = client.delete(f"/erudi/llms/{llm.id}")
+
+    assert response.status_code == 200, response.text
+    assert stopped.is_set()
+    assert removed and all(removed)

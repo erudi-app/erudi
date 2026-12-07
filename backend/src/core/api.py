@@ -85,7 +85,7 @@ from src.core.exceptions import (
 from src.core import config
 from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
 from src.core.request_context import new_request_id, request_id_var
-from src.engines.base_engine import BaseEngine, drain_pending_reset
+from src.engines.base_engine import BaseEngine, drain_pending_reset, stop_pending_load
 from src.engines.cuda_compatibility import cuda_preflight_notice
 from src.launcher.events import emit_event
 from src.core.logging import logger
@@ -500,6 +500,12 @@ async def _start_services(app: FastAPI, _phase) -> None:
 # background task), so this is a second, short chance.
 DOWNLOAD_STOP_TIMEOUT_SECONDS = 3.0
 
+# How long the shutdown waits for a model load in progress to stop (a load a
+# stopped request left running in the background, or one a request still
+# waits for). Its thread sees the stop within one readiness poll (0.4 s, or
+# a /health request's 2 s timeout), then terminates the child it spawned.
+LOAD_STOP_TIMEOUT_SECONDS = 5.0
+
 
 def _log_background_task_failure(task: "asyncio.Task") -> None:
     """Done callback for fire-and-forget tasks: log a death at ERROR.
@@ -567,9 +573,9 @@ async def lifespan(app: FastAPI):
         10. **[YIELD]** → Application handles requests
         11. Shutdown: active downloads interrupted and their tasks awaited
             (bounded) → then, in reverse order: cleanup task → pressure
-            monitor (awaited) → pending prefix-cache reset drained → engine
-            → ephemeral conversations purged (bounded) → checkpointer →
-            embedded PostgreSQL cluster last; finally
+            monitor (awaited) → pending prefix-cache reset drained → model
+            load in progress stopped (bounded) → engine → ephemeral
+            conversations purged (bounded) → checkpointer → embedded PostgreSQL cluster last; finally
             ``app.state.services_stopped`` (a ``threading.Event`` run.py
             injects) is set, so the launcher bounds the process exit from
             there
@@ -646,6 +652,10 @@ async def _stop_services(app: FastAPI) -> None:
     # stopped under a request still talking to it.
     await step("stop_pressure_task", lambda: config.LLM_Engine.stop_pressure_task())
     await step("drain_pending_reset", drain_pending_reset)
+    # A model load in progress is stopped, not waited for: its thread
+    # terminates the child it spawned, and never sets a model the cleanup
+    # below would miss.
+    await step("stop_pending_load", lambda: stop_pending_load(LOAD_STOP_TIMEOUT_SECONDS))
     await step("engine_cleanup", lambda: config.LLM_Engine.cleanup())
     # The ephemeral conversations still open when the app stops (#428), while
     # the checkpointer is still open to delete their threads.

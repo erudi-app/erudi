@@ -151,7 +151,13 @@ from src.utils.hf_model_metadata import (
 
 from src.core.logging import logger
 from src.core import config
-from src.engines.base_engine import GenerationHolder, HOLDER_MAINTENANCE, HOLDER_UNLOAD
+from src.engines.base_engine import (
+    GenerationHolder,
+    HOLDER_MAINTENANCE,
+    HOLDER_UNLOAD,
+    ModelRef,
+    pending_load_serves,
+)
 from src.database.generation_hints import (
     capture_generation_hints,
     read_local_generation_hints,
@@ -746,7 +752,10 @@ async def get_generation_status() -> GenerationStatusResponse:
     ``conversation_id`` is set for the three that belong to a conversation.
     ``maintenance`` holds last well under a second: treat them as transient.
     ``waiting`` counts the queued work other than those ticks. ``busy`` with
-    a null ``holder`` can show for a moment between two holders.
+    a null ``holder`` can show for a moment between two holders. A model load
+    a stopped request left running in the background keeps it ``busy`` with
+    ``holder.kind`` ``load`` (and that request's ``conversation_id``) while
+    nobody holds the lock.
 
     Example:
         GET /erudi/llms/generation/status ->
@@ -979,16 +988,23 @@ async def _unload_if_resident(llm_id: int, weights: Optional[str] = None) -> Non
     ``_rekey_or_unload_before_assistant_delete`` instead (#755).
 
     Takes the same lock as that sweep, so it can never land under a generation.
-    Called per delete branch rather than once up front: a delete refused with
-    409 (dependent assistants, no opt-in) must not unload anything.
+    A load of this model a stopped request left running in the background
+    (#818) is stopped under it, never waited for: it would spawn a child on
+    the weights about to go. Called per delete branch rather than once up
+    front: a delete refused with 409 (dependent assistants, no opt-in) must
+    not unload anything.
     """
     engine = config.LLM_Engine
     if engine is None:
         return
+    model = ModelRef(llm_id, weights)
     by_id = str(getattr(engine, "_model_id", None)) == str(llm_id)
-    if not by_id and not (weights and engine.serves_artifact_under(Path(weights))):
+    loading = pending_load_serves(model)
+    if not by_id and not loading and not (weights and engine.serves_artifact_under(Path(weights))):
         return
-    async with engine.generation_guard(GenerationHolder(HOLDER_UNLOAD)):
+    async with engine.generation_guard(
+        GenerationHolder(HOLDER_UNLOAD), model=model, stop_load=True
+    ):
         await asyncio.to_thread(engine.cleanup)
     logger.info(f"Unloaded model {llm_id} before deleting it")
 
@@ -1006,10 +1022,17 @@ async def _rekey_or_unload_before_assistant_delete(llm: Llm, llm_repo: Llm_Repos
     would. A child keyed to another model is left alone.
 
     Takes the same lock as ``_unload_if_resident``, re-checking the keyed id
-    under it.
+    under it. A load under the assistant's id that a stopped request left
+    running in the background (#818) is waited for under the lock (the lock's
+    default), so the child it brings up is re-keyed like any other.
     """
     engine = config.LLM_Engine
-    if engine is None or str(getattr(engine, "_model_id", None)) != str(llm.id):
+    if engine is None:
+        return
+    keyed = str(getattr(engine, "_model_id", None)) == str(llm.id)
+    # By id alone: the base shares the assistant's weights folder, and a load
+    # of the base is not this assistant's.
+    if not keyed and not pending_load_serves(ModelRef(llm.id)):
         return
     siblings = llm_repo.get_weight_siblings(llm)
     adopt = getattr(engine, "adopt_loaded_model", None)

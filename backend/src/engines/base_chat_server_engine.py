@@ -40,12 +40,18 @@ from typing import Any, Callable, ClassVar, Dict, NamedTuple, Optional, Tuple, U
 
 import requests
 
-from src.core.exceptions import EngineException
+from src.core.exceptions import EngineException, ModelLoadCancelledException
 from src.engines.cuda_compatibility import classify_cuda_failure
 from src.core.logging import logger
 from src.core.subprocess_flags import signed_exit_code
 from src.engines import memory_brake
-from src.engines.base_engine import BaseEngine, _log_monitor_death, run_reset_shielded
+from src.engines.base_engine import (
+    BaseEngine,
+    _log_monitor_death,
+    load_stop_requested,
+    raise_if_load_stopped,
+    run_reset_shielded,
+)
 from src.engines.memory_brake import BrakeState
 
 
@@ -414,6 +420,11 @@ class BaseChatServerEngine(BaseEngine):
         `probe_timeout_s` bounds stage 1 for this call only (the memory
         brake's respawn, under the generation lock); `None` is
         `_probe_timeout_s`.
+
+        A model load stopped on purpose (``base_engine.run_load_detached``:
+        the next holder wants another model, an unload, the shutdown) raises
+        ``ModelLoadCancelledException`` at the next poll, before the
+        liveness check, and before stage 2: no failure code, no crash report.
         """
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
         port = base_url.rsplit(":", 1)[-1]
@@ -423,6 +434,10 @@ class BaseChatServerEngine(BaseEngine):
         last_status: Optional[int] = None
         last_err: Optional[Exception] = None
         while time.monotonic() < deadline:
+            # A load stopped on purpose (a background load the next holder
+            # does not want, an unload, the shutdown) ends here, before the
+            # liveness check: its child dying now is the stop, not a crash.
+            raise_if_load_stopped()
             if proc is not None and not cls._proc_is_alive(proc):
                 # The tail is the only diagnostic there is, so it is shown to
                 # the user AND classified: a CUDA failure the app can propose a
@@ -469,6 +484,7 @@ class BaseChatServerEngine(BaseEngine):
             )
         # Stage 2 — cheap chat-completions ping (1 token). `model_field` is the
         # real per-subclass model identifier computed by `_start_server`.
+        raise_if_load_stopped()
         ping_start = time.monotonic()
         try:
             resp = requests.post(
@@ -597,6 +613,10 @@ class BaseChatServerEngine(BaseEngine):
         ctx = cls._prepare_spawn_context(
             model_path, alias, brake_cap=brake_cap, respawn_from=respawn_from
         )
+        # The spawn context can take seconds (CUDA reads NVML, and may run
+        # ``llama-server --list-devices``): a load stopped meanwhile spawns
+        # nothing.
+        raise_if_load_stopped()
         handle = cls._spawn_child(model_path=model_path, alias=alias, port=port, **ctx)
         try:
             cls._probe_ready(
@@ -606,8 +626,12 @@ class BaseChatServerEngine(BaseEngine):
                 api_key=handle.get("api_key"),
                 probe_timeout_s=probe_timeout_s,
             )
-        except Exception:
+        except Exception as exc:
             cls._terminate_process(handle.get("proc"))
+            if load_stop_requested() and not isinstance(exc, ModelLoadCancelledException):
+                # Whatever failed once the load was stopped (a request the
+                # stop cut short) is the stop, never a failure to classify.
+                raise ModelLoadCancelledException() from exc
             raise
         # The child is up: read what it actually allocated (context window,
         # template capabilities) into the handle. Best-effort by contract.
@@ -659,11 +683,20 @@ class BaseChatServerEngine(BaseEngine):
         if cls.adopt_loaded_model(llm_id, llm_local_path):
             return cls._return_cached_model_and_tokenizer()
         resolved = cls._resolve_model_artifact(llm_local_path)
+        # A load stopped before this point keeps the loaded child.
+        raise_if_load_stopped()
         # Stop previous child (also unregisters its stale atexit handler).
         cls._stop_server_if_running()
         alias = f"{cls._server_alias_prefix}{llm_id}"
         port = cls._pick_free_port()
-        handle = cls._start_server(model_path=resolved, alias=alias, port=port)
+        try:
+            handle = cls._start_server(model_path=resolved, alias=alias, port=port)
+        except ModelLoadCancelledException:
+            # The previous child is stopped and the new one never came up:
+            # nothing is loaded, and no probe may read the stopped handle as
+            # the loaded model.
+            cls._model = cls._tokenizer = cls._model_id = None
+            raise
         cls._model = handle
         cls._tokenizer = {"type": "remote", "provider": cls._tokenizer_provider}
         cls._model_id = llm_id

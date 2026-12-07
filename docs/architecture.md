@@ -728,13 +728,34 @@ renderer can say what a queued message waits behind, including work it did not s
 `waiting` counts the queued acquisitions other than `maintenance` ones (the ticks queue on the
 lock too, but nobody waits on them); a `maintenance` hold lasts well under a second and is
 transient. `busy: true` with `holder: null` can show for a moment between two holders, while
-the lock is handed to the next waiter.
+the lock is handed to the next waiter. A model load a stopped request left running in the
+background (below) keeps the engine `busy` while nobody holds the lock, with `holder.kind`
+`load` and the `conversation_id` of the request that started it.
+
+Model loads are detached from the request that starts them. A turn, a title or a manual
+compaction resolves its model (which spawns the child and waits for it to answer, seconds to
+tens of seconds) through `run_load_detached` (`base_engine.py`): a request stopped meanwhile
+(the Stop button, a closed window) leaves at once, so the interrupted answer is written and the
+lock released, and the load finishes in the background, registered as
+`BaseEngine._pending_load`. Whoever acquires the lock next settles it before doing anything
+(`settle_pending_load`): a holder of the same model (same id or same weights folder) waits for
+it, cancellably, and then finds the child up, so a message sent right after a Stop pays only
+the rest of the load; a holder of another model stops it; the Unload button and a model delete
+stop a load of their model; the idle, memory and contention ticks wait for it; and
+`try_generation_guard` refuses with 409 while it runs, except for the unload that stops it.
+The shutdown stops it too (`stop_pending_load`, at most 5 s), before the engine cleanup. A load
+is stopped through a flag its worker thread reads (a context variable, so a memory-brake
+respawn in another thread never sees it): the readiness probe checks it at every poll, the
+spawn path before the old child is stopped and before the new one is spawned, and a stopped
+load terminates the child it spawned and raises `ModelLoadCancelledException`, which carries
+no failure code and is never logged as an error.
 
 The conversation header's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
 names) unloads that model on demand through `BaseEngine.unload`, under `try_generation_guard`:
 refused with 409 while an answer, a reload or a memory check holds the engine, or when another
 model is loaded now, otherwise the same `cleanup()` as the idle reap (shielded from a cancelled
-request), so the next turn of that model reloads it exactly as after an idle unload.
+request), so the next turn of that model reloads it exactly as after an idle unload. A load of
+that model running in the background is stopped instead, and nothing is left loaded.
 
 ### The memory brake (Apple Silicon and CPU)
 
