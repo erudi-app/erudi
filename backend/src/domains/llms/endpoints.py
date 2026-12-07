@@ -998,13 +998,21 @@ async def _unload_if_resident(llm_id: int, weights: Optional[str] = None) -> Non
     if engine is None:
         return
     model = ModelRef(llm_id, weights)
-    by_id = str(getattr(engine, "_model_id", None)) == str(llm_id)
-    loading = pending_load_serves(model)
-    if not by_id and not loading and not (weights and engine.serves_artifact_under(Path(weights))):
+
+    def resident() -> bool:
+        by_id = str(getattr(engine, "_model_id", None)) == str(llm_id)
+        return by_id or bool(weights and engine.serves_artifact_under(Path(weights)))
+
+    if not resident() and not pending_load_serves(model):
         return
     async with engine.generation_guard(
         GenerationHolder(HOLDER_UNLOAD), model=model, stop_load=True
     ):
+        # Checked again under the lock: the guard waited for whatever held it
+        # (a load of another model brings that model up and keys it), and a
+        # stopped load of this one left nothing to unload.
+        if not resident():
+            return
         await asyncio.to_thread(engine.cleanup)
     logger.info(f"Unloaded model {llm_id} before deleting it")
 

@@ -372,3 +372,48 @@ def test_a_delete_stops_a_background_load_of_the_model(client, test_db_session, 
     assert response.status_code == 200, response.text
     assert stopped.is_set()
     assert removed and all(removed)
+
+
+def test_a_delete_never_unloads_the_model_a_background_load_brings_up(
+    client, test_db_session, monkeypatch
+):
+    """X is still keyed while Y loads in the background (the id changes at
+    the end of the load): the delete of X waits for Y's load, then finds Y
+    loaded and leaves it alone."""
+    import shutil
+    import threading
+
+    from src.engines.base_engine import ModelRef, run_load_detached
+    from src.entities.Llm import Llm
+
+    gone = Llm(name="X", local=1, type="qwen", link="/models/x", param_size=4.0)
+    test_db_session.add(gone)
+    test_db_session.commit()
+    _Engine._model = object()
+    _Engine._model_id = gone.id
+    y = ModelRef(gone.id + 1000, "/models/y")
+    started = threading.Event()
+    monkeypatch.setattr("os.path.exists", lambda _path: True)
+    monkeypatch.setattr(shutil, "rmtree", lambda path, **_k: None)
+
+    def load():
+        started.set()
+        threading.Event().wait(0.3)
+        _Engine._model = object()
+        _Engine._model_id = y.llm_id
+
+    async def _turn():
+        async with _Engine.generation_guard(model=y):
+            await run_load_detached(load, y)
+
+    portal = client.portal
+    turn = portal.start_task_soon(_turn)
+    assert started.wait(5)
+    turn.cancel()
+    portal.call(asyncio.sleep, 0.05)
+
+    response = client.delete(f"/erudi/llms/{gone.id}")
+
+    assert response.status_code == 200, response.text
+    assert _Engine._model_id == y.llm_id
+    assert _Engine.cleanups == 0
