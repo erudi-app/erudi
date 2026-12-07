@@ -4,11 +4,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 
 // A turn stopped while the model still loads (cold start): the backend writes
-// the question row at once but the interrupted answer only when the
-// non-cancellable load ends, seconds after the page's refetch. The page keeps
-// reading the rows, on a bounded backoff, while the settled turn has no
-// covering assistant row, and stops once it is covered, on a conversation
-// change, on unmount, or after the cap.
+// the question row at once and the interrupted answer once it sees the
+// disconnect, which can be after the page's refetch at the turn's end. The
+// page keeps reading the rows, on a bounded backoff starting a third of a
+// second after the stop, while the settled turn has no covering assistant
+// row, and stops once it is covered, on a conversation change, on unmount, or
+// after the cap.
 
 const { tracedFetchMock, navigateMock, locationMock, loggerMock, routeMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -181,6 +182,15 @@ afterEach(() => {
 });
 
 describe("a stop while the model loads", () => {
+  it("shows a row the backend writes right after the stop within a third of a second", async () => {
+    await stopWhileLoading();
+    expect(screen.queryByText(INTERRUPTED)).toBeNull();
+
+    rows = [USER_ROW, MARKER_ROW];
+    await tick(300);
+    expect(screen.getAllByText(INTERRUPTED)).toHaveLength(1);
+  });
+
   it("shows the interrupted line once the late row appears, then stops polling", async () => {
     await stopWhileLoading();
     expect(screen.queryByText(INTERRUPTED)).toBeNull();
