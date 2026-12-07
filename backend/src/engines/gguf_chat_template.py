@@ -9,9 +9,10 @@ the main thread: ``LoadLibraryExW`` never returns, zero CPU, forever. Every firs
 chat turn against a GGUF model hung on it (#313), as did download finalization
 (#291).
 
-This reads the template out of the GGUF key-value header instead (``import
-gguf`` is 0.16s, the header read is a few seconds on a 9GB artifact and is cached
-per model) and renders it with plain ``jinja2``. No transformers, no native
+This reads the template out of the GGUF key-value header instead
+(``gguf_header.read_header``: Erudi's own reader, which skips the tokenizer
+arrays and caches the header per file version, so the probes share the read the
+model load made) and renders it with plain ``jinja2``. No transformers, no native
 extension loading, no deadlock.
 
 The probes stay DIFFERENTIAL: they render the template twice and compare, rather
@@ -39,11 +40,9 @@ import jinja2
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from src.core.logging import logger
+from src.engines.gguf_header import read_header
 
 _CHAT_TEMPLATE_KEY = "tokenizer.chat_template"
-_TOKENS_KEY = "tokenizer.ggml.tokens"
-_BOS_ID_KEY = "tokenizer.ggml.bos_token_id"
-_EOS_ID_KEY = "tokenizer.ggml.eos_token_id"
 
 
 def _raise_exception(message: str) -> None:
@@ -127,46 +126,25 @@ class GgufChatTemplate:
         )
 
 
-def _token_at(reader: Any, index: Any) -> str:
-    """Resolve one vocabulary entry without materialising the whole vocab."""
-    field = reader.fields.get(_TOKENS_KEY)
-    if field is None or index is None:
-        return ""
-    try:
-        value = field.contents(int(index))
-    except Exception:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", errors="replace")
-    return str(value or "")
-
-
 def load_gguf_chat_template(gguf_path: Union[str, Path]) -> Optional[GgufChatTemplate]:
-    """Read the chat template out of ``gguf_path``'s KV header.
+    """Read the chat template out of ``gguf_path``'s KV header, with the
+    vocabulary entries at its bos and eos ids.
 
     Returns None when the artifact has no template or cannot be read; callers
     treat that as "unknown" and keep their graceful defaults. Never raises.
     """
     try:
-        from gguf import GGUFReader
-
-        reader = GGUFReader(str(gguf_path))
-        field = reader.fields.get(_CHAT_TEMPLATE_KEY)
-        if field is None:
+        header = read_header(gguf_path)
+        if _CHAT_TEMPLATE_KEY not in header.fields:
             logger.info(f"GGUF has no embedded chat template: {gguf_path}")
             return None
-        template = field.contents()
-        if isinstance(template, bytes):
-            template = template.decode("utf-8", errors="replace")
+        template = header.fields[_CHAT_TEMPLATE_KEY]
         if not template or not isinstance(template, str):
             return None
-
-        bos_id = reader.fields.get(_BOS_ID_KEY)
-        eos_id = reader.fields.get(_EOS_ID_KEY)
         return GgufChatTemplate(
             chat_template=template,
-            bos_token=_token_at(reader, bos_id.contents() if bos_id else None),
-            eos_token=_token_at(reader, eos_id.contents() if eos_id else None),
+            bos_token=header.bos_token,
+            eos_token=header.eos_token,
         )
     except Exception:
         logger.warning(f"Could not read the chat template from {gguf_path}", exc_info=True)

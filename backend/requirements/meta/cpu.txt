@@ -1,6 +1,8 @@
 # The llama.cpp builds' Python bits, REUSED by the CUDA entrypoints (their GPU
 # work is the CUDA-compiled llama-server binary, not Python).
-# Reads the GGUF header: the chat template the capability probes render with
-# jinja2 (src/engines/gguf_chat_template.py) and the shape the context window is
-# sized from (src/engines/gguf_memory.py). No transformers on these builds.
+# gguf: its GGML type table sizes the tensors the CUDA engine classifies a
+# placement with (src/engines/gguf_header.py, tensor_n_bytes). The header itself
+# -- the shape the context window is sized from, the chat template the
+# capability probes render with jinja2 -- is read by src/engines/gguf_header.py
+# without the package. No transformers on these builds.
 gguf==0.19.0

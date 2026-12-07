@@ -14,10 +14,11 @@ SPEC = Path(__file__).parent.parent / "backend.spec"
 
 @pytest.mark.unit
 def test_spec_ships_the_gguf_package():
-    # src/engines/gguf_chat_template.py and gguf_memory.py import `gguf` in
-    # function scope only; the hiddenimport pins it against an analysis change.
-    # Without it tool-calling detection breaks for every GGUF model in frozen
-    # builds — and with it the agentic KB mode (#171).
+    # src/engines/gguf_header.py imports `gguf` in function scope only (its
+    # GGML type table); the hiddenimport pins it against an analysis change.
+    # Without it the CUDA engine cannot size the tensors it classifies a
+    # placement with, in frozen builds (#171 was the same trap for the chat
+    # template, which the header reader now reads without the package).
     text = SPEC.read_text(encoding="utf-8")
     assert '"gguf"' in text, "backend.spec must keep the 'gguf' hiddenimport (#171)"
 

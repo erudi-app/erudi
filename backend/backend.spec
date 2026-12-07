@@ -318,14 +318,13 @@ if IS_WIN:
 if IS_MAC:
     hiddenimports += _hidden_macos
 else:
-    # llama.cpp builds (Windows/Linux, CPU + CUDA): `gguf` reads the GGUF header
-    # -- the chat template the tool-calling probes render
-    # (src/engines/gguf_chat_template.py) and the shape the context window is
-    # sized from (src/engines/gguf_memory.py) -- and both import it in FUNCTION
-    # scope. Pinned so an analysis change cannot drop it: without it tool-calling
-    # detection fails for every downloaded GGUF and the agentic KB mode never
-    # activates (#171). Not on macOS: the MLX env does not install gguf
-    # (requirements/meta/cpu.txt is not in mac-silicon-prod).
+    # llama.cpp builds (Windows/Linux, CPU + CUDA): `gguf`'s GGML type table
+    # sizes the tensors the CUDA engine classifies a placement with
+    # (src/engines/gguf_header.py, tensor_n_bytes), imported in FUNCTION scope.
+    # Pinned so an analysis change cannot drop it (#171). The header itself --
+    # the shape, the chat template -- is read without the package. Not on macOS:
+    # the MLX env does not install gguf (requirements/meta/cpu.txt is not in
+    # mac-silicon-prod).
     hiddenimports += ["gguf"]
 # Alembic loads its dialect ddl (alembic.ddl.postgresql) and other submodules
 # dynamically — collect them so the startup migration runs in the frozen build.

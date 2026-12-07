@@ -15,9 +15,11 @@ still loads at the floor: the catalog is never gated on RAM -- and folded with
 the memory brake's cap when one is carried (``min(window, cap)``, the cap
 rounded down the same way).
 
-The KV bytes per token come from the GGUF's own KV header, read with the
-``gguf`` package -- imported lazily, inside :func:`read_shape` only: the macOS
-build does not ship it, and the engines must import without it.
+The KV bytes per token come from the GGUF's own KV header, read by
+``gguf_header`` (Erudi's reader: it skips the tokenizer arrays and caches the
+header per file version). The ``gguf`` package is imported lazily, for its
+GGML type table in :func:`read_tensor_bytes` only: the macOS build does not
+ship it, and the engines must import without it.
 
     kv = sum over layers of (key_length + value_length) x kv_heads[layer] x 2 B
 
@@ -52,6 +54,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple, Union
 
 from src.core.logging import logger
+from src.engines.gguf_header import read_header, tensor_n_bytes
 from src.engines.memory_brake import LLAMA_CTX_PAD_TOKENS
 from src.engines.memory_budget import _KV_BYTES_PER_VALUE, artifact_bytes, gguf_family_parts
 from src.engines.working_window import MIN_KV_BOUND_TOKENS
@@ -225,58 +228,40 @@ def kv_bytes_per_token(shape: Optional[GgufShape]) -> Optional[int]:
     return total or None
 
 
+# The GGUF keys of the shape: the spec's names (``gguf.constants.Keys``).
+_ARCHITECTURE_KEY = "general.architecture"
+_SHAPE_KEYS = {
+    "block_count": "{arch}.block_count",
+    "context_length": "{arch}.context_length",
+    "embedding_length": "{arch}.embedding_length",
+    "head_count": "{arch}.attention.head_count",
+    "head_count_kv": "{arch}.attention.head_count_kv",
+    "key_length": "{arch}.attention.key_length",
+    "value_length": "{arch}.attention.value_length",
+    "sliding_window": "{arch}.attention.sliding_window",
+    "kv_lora_rank": "{arch}.attention.kv_lora_rank",
+    "sliding_window_pattern": "{arch}.attention.sliding_window_pattern",
+    "max_alibi_bias": "{arch}.attention.max_alibi_bias",
+}
+
+
 def read_shape(gguf_path: Union[str, Path]) -> GgufShape:
-    """The shape from the GGUF's KV header (one ``GGUFReader`` pass, the
-    memmap closed after it: an open map locks the file on Windows). Raises
-    on an unreadable file or a missing ``gguf`` package; ``spawn_window``
-    turns that into its one WARNING."""
-    from gguf import GGUFReader
-    from gguf.constants import Keys
-
-    reader = GGUFReader(str(gguf_path))
-    try:
-
-        def value(key: str) -> Any:
-            field = reader.fields.get(key)
-            return field.contents() if field is not None else None
-
-        arch = value(Keys.General.ARCHITECTURE)
-        if isinstance(arch, bytes):
-            arch = arch.decode("utf-8", errors="replace")
-        fields = {
+    """The shape from the GGUF's KV header (``gguf_header.read_header``:
+    cached per file version, the file closed after the read). Raises on an
+    unreadable file; ``spawn_window`` turns that into its one WARNING."""
+    fields = read_header(gguf_path).fields
+    arch = fields.get(_ARCHITECTURE_KEY)
+    if not isinstance(arch, str):
+        raise ValueError("the KV header names no architecture")
+    shape = shape_from_fields(
+        {
             "architecture": arch,
-            "block_count": value(Keys.LLM.BLOCK_COUNT.format(arch=arch)),
-            "context_length": value(Keys.LLM.CONTEXT_LENGTH.format(arch=arch)),
-            "embedding_length": value(Keys.LLM.EMBEDDING_LENGTH.format(arch=arch)),
-            "head_count": value(Keys.Attention.HEAD_COUNT.format(arch=arch)),
-            "head_count_kv": value(Keys.Attention.HEAD_COUNT_KV.format(arch=arch)),
-            "key_length": value(Keys.Attention.KEY_LENGTH.format(arch=arch)),
-            "value_length": value(Keys.Attention.VALUE_LENGTH.format(arch=arch)),
-            "sliding_window": value(Keys.Attention.SLIDING_WINDOW.format(arch=arch)),
-            "kv_lora_rank": value(Keys.Attention.KV_LORA_RANK.format(arch=arch)),
-            "sliding_window_pattern": value(
-                Keys.Attention.SLIDING_WINDOW_PATTERN.format(arch=arch)
-            ),
-            "max_alibi_bias": value(Keys.Attention.MAX_ALIBI_BIAS.format(arch=arch)),
+            **{name: fields.get(key.format(arch=arch)) for name, key in _SHAPE_KEYS.items()},
         }
-    finally:
-        _close_reader(reader)
-    shape = shape_from_fields(fields)
+    )
     if shape is None:
         raise ValueError("the KV header misses an essential field")
     return shape
-
-
-def _close_reader(reader: Any) -> None:
-    """Close a ``GGUFReader``'s memmap: an open map locks the file on
-    Windows."""
-    mmap = getattr(getattr(reader, "data", None), "_mmap", None)
-    if mmap is not None:
-        try:
-            mmap.close()
-        except (BufferError, ValueError):
-            # A view still exported: the map closes with the reader.
-            pass
 
 
 @dataclass(frozen=True)
@@ -297,22 +282,17 @@ _EXPS_TENSOR_RE = re.compile(r"blk\.\d+\.ffn_(up|down|gate_up|gate)_(ch|)exps")
 
 def read_tensor_bytes(gguf_path: Union[str, Path]) -> TensorBytes:
     """The bytes of ``token_embd.weight`` and of the MoE expert tensors,
-    summed over every part of a split family (one ``GGUFReader`` pass per
-    part, each memmap closed after it). Raises on an unreadable file or a
-    missing ``gguf`` package."""
-    from gguf import GGUFReader
-
+    summed over every part of a split family (each part's tensor index from
+    ``gguf_header.read_header``, cached). Raises on an unreadable file, on a
+    tensor type the ``gguf`` package does not know, or without the package
+    (its GGML type table sizes the tensors)."""
     tok_embd = exps = 0
     for part in gguf_family_parts(Path(gguf_path)):
-        reader = GGUFReader(str(part))
-        try:
-            for tensor in reader.tensors:
-                if tensor.name == "token_embd.weight":
-                    tok_embd += int(tensor.n_bytes)
-                elif _EXPS_TENSOR_RE.match(tensor.name):
-                    exps += int(tensor.n_bytes)
-        finally:
-            _close_reader(reader)
+        for tensor in read_header(part).tensors:
+            if tensor.name == "token_embd.weight":
+                tok_embd += tensor_n_bytes(tensor)
+            elif _EXPS_TENSOR_RE.match(tensor.name):
+                exps += tensor_n_bytes(tensor)
     return TensorBytes(tok_embd_bytes=tok_embd, exps_bytes=exps)
 
 

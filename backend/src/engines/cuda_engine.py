@@ -267,8 +267,8 @@ class CUDA_Engine(BaseLlamaCppEngine):
         ctx.update(gpu_layers=-1, gpu_uuid=device.uuid)
         mmproj = cls._find_mmproj(model_path)
         inputs = gguf_memory.read_sizing_inputs(model_path, mmproj)
-        # Each GGUF read takes seconds on a large file: a load stopped during
-        # one (``run_load_detached``) goes no further.
+        # A load stopped during a GGUF read (``run_load_detached``) goes no
+        # further than that read.
         raise_if_load_stopped()
         if pinned is not None:
             ctx.update(window_sized=True)
@@ -459,8 +459,9 @@ class CUDA_Engine(BaseLlamaCppEngine):
         """A brake respawn's context: the live child's static window folded
         with the cap -- no NVML sizing, so a series of respawns is
         deterministic and never reads the free VRAM a hog left -- and its
-        other facts carried over (the GGUF header is re-read for the
-        window-dependent ones: deterministic). Every layer is pinned on the
+        other facts carried over (the shape for the window-dependent ones
+        comes from the GGUF header the load read, cached by
+        ``gguf_header``: deterministic). Every layer is pinned on the
         GPU (``-ngl -2``): fit cannot change an explicit ``-ngl`` and keeps
         the placement, and WDDM spills instead of failing. Only a spill
         drives a respawn, so it happens on Windows only; Linux, where an

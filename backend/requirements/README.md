@@ -32,7 +32,7 @@ requirements/
 │   │                         #   (the suite's reference tokenizers, on every OS)
 │   ├── e5-gguf.txt           # the e5-GGUF conversion toolchain (torch CPU, transformers,
 │   │                         #   sentencepiece, protobuf, gguf-py's runtime deps) — build venv only
-│   ├── cpu.txt               # gguf (GGUF header reads) — REUSED by the CUDA entrypoints
+│   ├── cpu.txt               # gguf (GGML type table: GGUF tensor sizes) — REUSED by the CUDA entrypoints
 │   ├── cuda-specs.txt        # CUDA-only bits (pynvml)
 │   ├── cuda-win-specs.txt    # Windows CUDA build tools (cmake)
 │   ├── linux-specs.txt
