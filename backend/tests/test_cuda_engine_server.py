@@ -691,8 +691,8 @@ def _in_a_load(fn, stop):
 
 @pytest.mark.unit
 class TestStopDuringTheGgufReads:
-    """Each GGUF read of the spawn context takes seconds on a large file:
-    a load stopped during one goes no further than that read."""
+    """A load stopped during a GGUF read of the spawn context goes no
+    further than that read."""
 
     @pytest.mark.parametrize("pinned", [False, True])
     def test_a_stop_during_the_sizing_read_skips_the_tensor_read(self, gpu, monkeypatch, pinned):
@@ -732,3 +732,80 @@ class TestStopDuringTheGgufReads:
         monkeypatch.setattr(gguf_memory, "read_tensor_bytes", tensors)
         with pytest.raises(ModelLoadCancelledException):
             _in_a_load(lambda: CUDA_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-9"), stop)
+
+
+# =====================================================================
+# UNIT — the GGUF header is read once per file (#823)
+# =====================================================================
+
+_READ_SIZING_INPUTS = gguf_memory.read_sizing_inputs
+_READ_TENSOR_BYTES = gguf_memory.read_tensor_bytes
+
+
+@pytest.mark.unit
+class TestTheGgufHeaderIsReadOnce:
+    """A load reads the shape and the tensor index of one header; a reload,
+    an out-of-memory retry, a brake respawn and the template probes read it
+    again from the cache, not from the file."""
+
+    @pytest.fixture
+    def model(self, gpu, monkeypatch, tmp_path):
+        gguf = pytest.importorskip("gguf")
+        import numpy as np
+
+        from src.engines import gguf_header
+
+        path = tmp_path / "m.gguf"
+        writer = gguf.GGUFWriter(str(path), "qwen3")
+        writer.add_block_count(28)
+        writer.add_context_length(40_960)
+        writer.add_embedding_length(1024)
+        writer.add_head_count(16)
+        writer.add_head_count_kv(8)
+        writer.add_key_length(128)
+        writer.add_value_length(128)
+        writer.add_token_list([f"t{i}" for i in range(20_000)])
+        writer.add_bos_token_id(1)
+        writer.add_eos_token_id(2)
+        writer.add_chat_template("{{ messages }}")
+        writer.add_tensor("token_embd.weight", np.zeros(256, dtype=np.float32))
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+        # The real readers, over the real file.
+        monkeypatch.setattr(gguf_memory, "read_sizing_inputs", _READ_SIZING_INPUTS)
+        monkeypatch.setattr(gguf_memory, "read_tensor_bytes", _READ_TENSOR_BYTES)
+        gguf_header.clear_cache()
+        parses: list = []
+        real = gguf_header.parse_header
+
+        def counted(p):
+            parses.append(p)
+            return real(p)
+
+        monkeypatch.setattr(gguf_header, "parse_header", counted)
+        yield SimpleNamespace(path=path, parses=parses)
+        gguf_header.clear_cache()
+
+    def test_a_load_and_everything_after_it_read_the_header_once(self, model):
+        from src.engines.gguf_chat_template import load_gguf_chat_template
+
+        ctx = CUDA_Engine._prepare_spawn_context(model.path, "erudi-9")
+        assert ctx["window_sized"] is True
+        assert ctx["tok_embd_bytes"] == 256 * 4
+        assert ctx["kv_token_bytes"] == 28 * (128 + 128) * 8 * 2
+        assert len(model.parses) == 1
+        # A reload, then the out-of-memory retry at the floor.
+        CUDA_Engine._prepare_spawn_context(model.path, "erudi-9")
+        CUDA_Engine._prepare_spawn_context(model.path, "erudi-9", brake_cap=4096)
+        # A brake respawn.
+        live = {**ctx, "alias": "erudi-9", "device_budget_bytes": 8 * GIB}
+        respawn = CUDA_Engine._prepare_spawn_context(
+            model.path, "erudi-9", brake_cap=8192, respawn_from=live
+        )
+        assert respawn["ctx_size"] == 8192
+        # The template probes.
+        template = load_gguf_chat_template(model.path)
+        assert (template.bos_token, template.eos_token) == ("t1", "t2")
+        assert len(model.parses) == 1

@@ -392,6 +392,47 @@ sent by a release — the abandon barrier, the reset, the barrier — says the m
 is incomplete) and no brake line follows. A shrink or a grow the child did not apply is the applier's WARNING alone,
 and the brake forgets the decision (cap, episode count, notice) as if it never happened.
 
+### Reading the GGUF header
+
+Everything the llama.cpp engines take from a GGUF lives in its header: the shape
+(`gguf_memory.read_shape`, `read_sizing_inputs`), the tensor sizes the CUDA engine
+classifies a placement with (`read_tensor_bytes`, summed over every part of a split
+family), and the chat template with the vocabulary entries at the bos and eos ids
+(`gguf_chat_template.load_gguf_chat_template`, the capability probes). All of them read
+it through `src/engines/gguf_header.py`, which walks the format itself (GGUF v2 and v3,
+little-endian): it keeps the scalars, the strings and the arrays of at most 4096 items
+(the per-layer lists), and steps over the longer ones — the tokenizer's tokens, scores,
+token types and merges — without building them, in O(1) for fixed-size items and by
+their length prefixes for strings. `gguf.GGUFReader` builds numpy views for every
+element of those arrays: on Gemma 3 270M (262,144 tokens) one of its passes took 3.5 s
+and a transient 675 MiB on an M4, where the header reader takes about 15 ms and 4 MiB.
+
+What a damaged or hostile file can cost is bounded in memory, not in time. Every length
+is checked against the bytes left in the file and every count against what those bytes
+can hold, so no read and no allocation is sized by a declared number alone; the strings
+decoded together stay under 64 MiB and the items of the kept arrays together under
+1,048,576, so the objects built stay small whatever the file holds. Past a bound the
+read is a `GgufHeaderError`. The time is bounded by the file's size only: string arrays
+are walked by their length prefixes and the KV pairs and tensor infos one by one, so a
+file made of millions of tiny entries costs a loop proportional to its size. Version 1, a
+big-endian file, nested arrays, more than four dimensions and a tensor name of 64 bytes
+or more are refused, as llama.cpp's own reader refuses them. A failure to resolve the bos
+or eos entry (a token array that is not strings, an id outside it) leaves that token empty
+and keeps the rest of the header. The file is memory-mapped for the read and closed before the read returns, on success and on
+failure: an open handle locks a file on Windows and would keep the model from being
+deleted.
+
+`read_header` caches the result per (resolved path, device, inode, size, `mtime_ns`) —
+the inode catches another file moved over the path with the same size and time — at most
+32 file versions: a load, the out-of-memory retry, a brake respawn, a reload, the template probes
+and the `/context` gauge read a file once while it does not change, and a symlinked
+Hugging Face snapshot shares its blob's entry. A per-file lock makes two concurrent
+readers of the same file (a detached load and the gauge) parse it once; readers of other
+files do not wait. A failure is not cached. The `gguf` package is imported lazily, for
+its GGML type table only (`gguf_header.tensor_n_bytes`, used by `read_tensor_bytes` on
+the CUDA engine); the shape and the template need no package, and the macOS build does
+not ship it.
+
 ### The window on the CPU engine
 
 `llama-server` allocates (and touches) the KV cache of its whole window at load, so the
@@ -420,8 +461,8 @@ passed as `-c`; `/props` reads it back.
   memory (measured: 603.90 MiB for a 601 MiB Q8_0, 762.55 MiB for a 763 MiB Q4_K_M, with
   `CPU_REPACK`), after which the mapped file pages go cold; an unrepacked model keeps its
   mapped pages resident instead.
-- **KV bytes per token** come from the GGUF's KV header (the `gguf` package, imported
-  lazily: the macOS build does not ship it): `Σ over layers (key_length + value_length) ×
+- **KV bytes per token** come from the GGUF's KV header ([read by Erudi's own
+  reader](#reading-the-gguf-header)): `Σ over layers (key_length + value_length) ×
   kv_heads[layer] × 2 B` (f16 cache). Measured on the pinned b10883 with one slot, the
   `KV buffer size` llama-server prints is exactly `n_ctx ×` that number (Qwen3-0.6B
   114,688 B/token: 896.00 MiB at 8192 tokens, 3584.00 MiB at 32768; Llama-3.2-1B
@@ -445,7 +486,7 @@ passed as `-c`; `/props` reads it back.
   it; a respawn recomputes it from the static window), and `/context` words it as
   the estimate's cut with no amber notice; `memory_bound` keeps driving the brake, the compaction
   reason and the overflow message. A GGUF whose header
-  cannot be read (or a missing `gguf` package) is one WARNING and no `-c`.
+  cannot be read is one WARNING and no `-c`.
 
 When the budget, not the trained window, binds (and the shape is not a sliding window),
 the window is the child's memory bound: `memory_bound_tokens()` reports it, and the amber
@@ -986,8 +1027,8 @@ reset drain (`settle_pending_load`): it waits for a load of its own model (by id
 folder), stops a load of another one, and an unload or a delete of the loading model stops it.
 The stop is a `threading.Event` the load's worker thread reads through a context variable
 (`load_stop_requested`), so only that thread sees it. `CUDA_Engine._prepare_spawn_context`
-checks it after each GGUF read (`read_sizing_inputs`, then the tensor table in `_load_facts`:
-seconds each on a large file). `BaseChatServerEngine` checks it before stopping the loaded
+checks it after each GGUF read (`read_sizing_inputs`, then the tensor table in `_load_facts`).
+`BaseChatServerEngine` checks it before stopping the loaded
 child, before spawning, at every poll of `_probe_ready` (ahead of the liveness check, so a child
 killed by the stop is not an early crash), before the chat-ping, and once more in
 `_start_server` after the chat-ping and the properties read, before the atexit handler is
