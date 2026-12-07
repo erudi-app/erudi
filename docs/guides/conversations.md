@@ -791,6 +791,10 @@ like a Stop's, the text streamed so far or the interrupted line, and the stream 
 `done` with both row ids: the renderer reads a finished turn. The lifespan's first shutdown step
 waits, bounded, for every piece of conversation work to end before the engine, the checkpointer
 and the database stop (see [Shutdown and orphan prevention](backend-run.md#shutdown-and-orphan-prevention)).
+The renderer side: a stream a restart the user asked for still cuts after its question was written
+settles as interrupted, never red (the backend saved it), and the conversation page reads the
+conversation and the models again each time a restarted backend is ready (`backend_ready`,
+`useBackendReadyCount`), which clears the error a read made while the backend was gone.
 
 ## Queued messages
 
@@ -1041,7 +1045,8 @@ previous page left show as plain sent messages without an answer. A failed settl
 its messages stay queued for the next start. A backend restarted while the window stays open (the
 inference-engine switch, `useEngineSwitch`; the sidebar's **Restart**, `ConnectionStatus`; the
 error screen's **Retry**) is not a new page: the queue holds from just before the restart
-(`holdForBackendRestart`), the answer the restart cuts gives nothing back, and the queued messages
+(`holdForBackendRestart`), the answer the restart cuts gives nothing back (the backend saved it as
+it stopped, and it stays in the thread as interrupted), and the queued messages
 are sent, in order, once the new backend is ready (`App.jsx` calls `resumeAfterBackendRestart` on
 `ready`, as does the restart's caller when the restart fails). When a `/query` names a queued
 message the backend no longer holds (`queue_item_gone`, a 409 or the stream's `refused` reason: it

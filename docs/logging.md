@@ -518,6 +518,9 @@ Embedded PostgreSQL stopped
   before stopping the services`), and a `WARNING` says what it left after 15 s
   (`N piece(s) of conversation work still running 15 s after the shutdown
   began; stopping without them (what they still write may be lost)`).
+- The renderer writes `Answer of conversation N cut by a backend restart: kept
+  as interrupted` (`info`) for a stream the restart still cut after its
+  question was saved.
 - A next start that logs `Postgres crash recovery finished after ...`, or a
   `Shutting down` without `Embedded PostgreSQL stopped` before it, means the
   previous backend did not finish its shutdown: the Electron log says whether

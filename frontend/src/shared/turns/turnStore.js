@@ -704,6 +704,14 @@ async function runTurn(record, item) {
       } catch (streamError) {
         if (leftByUser()) {
           log.info(`Answer of conversation ${id} abandoned: the user left or deleted it`);
+        } else if (backendGate && acc.view().userMessageId !== null) {
+          // A restart the user asked for (the engine switch) took the
+          // backend before the stream ended. The backend saved the answer
+          // as interrupted when it was asked to stop (#817): the turn stays
+          // as a Stop leaves it, no red line, and the page reads the saved
+          // rows once the new backend is ready. A question it never wrote
+          // falls through to the lost path and comes back to the composer.
+          log.info(`Answer of conversation ${id} cut by a backend restart: kept as interrupted`);
         } else {
           log.error("Streaming error during response generation", streamError);
           acc.connectionLost();
@@ -1370,7 +1378,10 @@ export function dropConversation(id) {
  * inference-engine switch, `useEngineSwitch`): the queue holds — nothing is
  * sent, and the answer the restart cuts does not give the queued messages
  * back — until `resumeAfterBackendRestart`, when the new backend is ready
- * (App.jsx) or the restart did not happen.
+ * (App.jsx) or the restart did not happen. The backend ends the answer being
+ * written itself, saved like a Stop's, before it stops (#817); one whose
+ * stream the restart still cuts after its question was written stays as
+ * interrupted, never red.
  */
 export function holdForBackendRestart() {
   if (!backendGate) {

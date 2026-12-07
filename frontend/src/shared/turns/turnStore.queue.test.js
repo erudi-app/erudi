@@ -795,6 +795,33 @@ describe("a backend restarted while the window stays open", () => {
     expect(backend.queries("7")[1].body.question).toBe("two");
     expect(backend.queries("9")).toHaveLength(0);
   });
+
+  it("freezes an answer the restart cut after its question was written as interrupted", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend
+      .stream("7")
+      .push({ t: "turn", user_message_id: 2 }, { t: "answer", text: "Half an answer" });
+    await vi.waitFor(() => expect(getSnapshot("7").live?.assistant.content).toBe("Half an answer"));
+
+    // The engine switch: the backend goes before it could end the stream.
+    holdForBackendRestart();
+    backend.stream("7").fail(new TypeError("network error"));
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+
+    // What streamed stays, as a Stop leaves it: no red line, no failure in
+    // the sidebar. The backend persisted it; the page reads it back once the
+    // new backend is ready.
+    const { settled } = getSnapshot("7");
+    expect(settled.assistant.content).toBe("Half an answer");
+    expect(settled.completed).toBe(false);
+    expect(settled.userMessageId).toBe(2);
+    expect(getStatuses().get("7")?.status).not.toBe("error-unseen");
+    // The question was written: nothing comes back into the composer.
+    expect(takeRestores("7")).toEqual([]);
+  });
 });
 
 describe("the settle at boot", () => {
