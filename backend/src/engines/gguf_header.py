@@ -22,22 +22,31 @@ A value is a scalar, a string (u64 length + bytes) or an array (item type u32,
 count u64, items). Arrays of at most ``KEPT_ARRAY_MAX_ITEMS`` items are kept
 (the per-layer lists); a longer one is stepped over -- in O(1) for fixed-size
 items, by its length prefixes for strings -- and stands in the fields as a
-``SkippedArray``. Every length is checked against the bytes left in the file
-before it is followed, and counts against what those bytes can hold, so a
-damaged or hostile file is a ``GgufHeaderError`` rather than a giant read or a
-long loop. Version 1 (u32 lengths), a big-endian file, nested arrays, more than
-four dimensions and a tensor name of 64 bytes or more -- what llama.cpp's own
-reader (``ggml/src/gguf.cpp``) refuses -- are refused too.
+``SkippedArray``.
+
+What a damaged or hostile file can cost is bounded in memory, not in time.
+Every length is checked against the bytes left in the file before it is
+followed, and every count against what those bytes can hold, so no read and
+no allocation is sized by a declared number alone; the strings decoded
+together stay under ``MAX_DECODED_BYTES`` and the items of the kept arrays
+together under ``MAX_KEPT_ITEMS``, so the objects built stay small whatever
+the file holds. Past a bound the read is a ``GgufHeaderError``. The time is
+not bounded beyond the file's size: the reader walks string arrays by their
+length prefixes and the KV pairs and tensor infos one by one, so a file made
+of millions of tiny entries costs a loop proportional to its size. Version 1
+(u32 lengths), a big-endian file, nested arrays, more than four dimensions and
+a tensor name of 64 bytes or more -- what llama.cpp's own reader
+(``ggml/src/gguf.cpp``) refuses -- are refused too.
 
 The file is memory-mapped for the read and closed before the function
 returns, on success and on failure: an open handle or a live map locks the
 file on Windows, and would keep a model from being deleted.
 
-``read_header`` caches the result per (resolved path, size, ``mtime_ns``), so
-a load, a respawn, the probes and the ``/context`` gauge read a file once
-while it does not change; a per-key lock makes two concurrent readers of the
-same file (a detached load and the gauge, #818) parse it once. A failure is
-never cached: the next caller reads again.
+``read_header`` caches the result per (resolved path, device, inode, size,
+``mtime_ns``), so a load, a respawn, the probes and the ``/context`` gauge read
+a file once while it does not change; a per-key lock makes two concurrent
+readers of the same file (a detached load and the gauge, #818) parse it once.
+A failure is never cached: the next caller reads again.
 """
 
 from __future__ import annotations
@@ -63,6 +72,10 @@ MAX_ARRAY_ITEMS = 1 << 30
 # string arrays, tensor names), together: a real header holds a few hundred
 # KiB of them once its large arrays are skipped.
 MAX_DECODED_BYTES = 64 * 1024 * 1024
+# The items of every kept array, together: a real header keeps a few per-layer
+# lists (hundreds of items); many arrays just under ``KEPT_ARRAY_MAX_ITEMS``
+# would otherwise build several times the file's size in Python objects.
+MAX_KEPT_ITEMS = 1 << 20
 # llama.cpp's GGML_MAX_DIMS and GGML_MAX_NAME.
 MAX_TENSOR_DIMS = 4
 MAX_TENSOR_NAME_BYTES = 64
@@ -143,11 +156,14 @@ class GgufHeader:
 def tensor_n_bytes(tensor: GgufTensorInfo) -> int:
     """The bytes of ``tensor``'s data, from the GGML type table of the
     ``gguf`` package (imported here only: the shape and the template need no
-    package). Raises ``ValueError`` on a type the package does not know,
-    ``ImportError`` without the package."""
+    package). Raises ``ValueError`` on a type the package does not know or
+    does not size, ``ImportError`` without the package."""
     from gguf.constants import GGML_QUANT_SIZES, GGMLQuantizationType
 
-    block_size, type_size = GGML_QUANT_SIZES[GGMLQuantizationType(tensor.ggml_type)]
+    try:
+        block_size, type_size = GGML_QUANT_SIZES[GGMLQuantizationType(tensor.ggml_type)]
+    except KeyError as exc:
+        raise ValueError(f"no size for GGML type {tensor.ggml_type}") from exc
     return tensor.n_elements * type_size // block_size
 
 
@@ -159,6 +175,13 @@ class _Cursor:
         self.size = len(view)
         self.pos = 0
         self.decoded = 0
+        self.kept_items = 0
+
+    def keep(self, count: int, key: str) -> None:
+        """Count ``count`` more kept array items against ``MAX_KEPT_ITEMS``."""
+        self.kept_items += count
+        if self.kept_items > MAX_KEPT_ITEMS:
+            raise GgufHeaderError(f"the kept arrays exceed the items budget at {key}")
 
     def remaining(self) -> int:
         return self.size - self.pos
@@ -215,6 +238,7 @@ def _value(cursor: _Cursor, kind: int, key: str) -> Any:
         if count > KEPT_ARRAY_MAX_ITEMS:
             cursor.skip_strings(count)
             return SkippedArray(item_type=_STRING, count=count)
+        cursor.keep(count, key)
         return tuple(cursor.string(f"an item of {key}") for _ in range(count))
     packer = _SCALARS.get(item_kind)
     if packer is None:
@@ -225,6 +249,7 @@ def _value(cursor: _Cursor, kind: int, key: str) -> Any:
     if count > KEPT_ARRAY_MAX_ITEMS:
         cursor.pos += span
         return SkippedArray(item_type=item_kind, count=count)
+    cursor.keep(count, key)
     values = struct.unpack_from(f"<{count}{_SCALAR_FORMATS[item_kind]}", cursor.view, cursor.pos)
     cursor.pos += span
     return values
@@ -232,17 +257,28 @@ def _value(cursor: _Cursor, kind: int, key: str) -> Any:
 
 def _token_at(cursor: _Cursor, tokens: Any, start: Optional[int], ident: Any) -> str:
     """The vocabulary entry at ``ident``: from the kept tuple, or by walking
-    the skipped string array from ``start``."""
+    the skipped string array from ``start``. "" when it cannot be had -- a
+    token array that is not strings, an id outside it, a walk or a decode
+    that fails -- so bos and eos never cost the shape or the template."""
     if isinstance(ident, bool) or not isinstance(ident, int) or ident < 0:
         return ""
     if isinstance(tokens, tuple):
         value = tokens[ident] if ident < len(tokens) else ""
         return value if isinstance(value, str) else ""
-    if not isinstance(tokens, SkippedArray) or start is None or ident >= tokens.count:
+    if (
+        not isinstance(tokens, SkippedArray)
+        or tokens.item_type != _STRING
+        or start is None
+        or ident >= tokens.count
+    ):
         return ""
     cursor.pos = start
-    cursor.skip_strings(ident)
-    return cursor.string(f"token {ident}")
+    try:
+        cursor.skip_strings(ident)
+        return cursor.string(f"token {ident}")
+    except GgufHeaderError:
+        # The rest of the header is read: only this entry is lost.
+        return ""
 
 
 def _parse(view: _Buffer) -> GgufHeader:
@@ -317,27 +353,38 @@ def parse_header(path: Union[str, Path]) -> GgufHeader:
                 raise GgufHeaderError(f"a malformed header ({exc})") from exc
 
 
-_CacheKey = Tuple[str, int, int]
+# (resolved path, device, inode, size, mtime_ns)
+_CacheKey = Tuple[str, int, int, int, int]
 _cache: "OrderedDict[_CacheKey, GgufHeader]" = OrderedDict()
-_key_locks: Dict[_CacheKey, threading.Lock] = {}
+_key_locks: Dict[_CacheKey, Any] = {}
 _cache_lock = threading.Lock()
+# The per-file lock's type (a test spies on it).
+_new_key_lock = threading.Lock
 
 
 def read_header(path: Union[str, Path]) -> GgufHeader:
     """The header of the GGUF at ``path``, parsed once per version of the
-    file: the cache keys on the resolved path, the size and ``mtime_ns``.
-    Concurrent callers for the same file wait for one parse; callers for other
-    files do not wait. Raises like ``parse_header``; a failure is not
-    cached."""
+    file: the cache keys on the resolved path, the device and inode (another
+    file moved over the path), the size and ``mtime_ns``. Concurrent callers
+    for the same file wait for one parse; callers for other files do not
+    wait. Raises like ``parse_header``; a failure is not cached."""
     resolved = Path(path).resolve()
     stat = resolved.stat()
-    key: _CacheKey = (str(resolved), stat.st_size, stat.st_mtime_ns)
+    key: _CacheKey = (
+        str(resolved),
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_size,
+        stat.st_mtime_ns,
+    )
     with _cache_lock:
         cached = _cache.get(key)
         if cached is not None:
             _cache.move_to_end(key)
             return cached
-        lock = _key_locks.setdefault(key, threading.Lock())
+        lock = _key_locks.get(key)
+        if lock is None:
+            lock = _key_locks[key] = _new_key_lock()
     try:
         with lock:
             with _cache_lock:

@@ -407,16 +407,24 @@ their length prefixes for strings. `gguf.GGUFReader` builds numpy views for ever
 element of those arrays: on Gemma 3 270M (262,144 tokens) one of its passes took 3.5 s
 and a transient 675 MiB on an M4, where the header reader takes about 15 ms and 4 MiB.
 
-Every length is checked against the bytes left in the file and every count against what
-those bytes can hold, so a damaged file is a `GgufHeaderError`, never a giant read or a
-long loop; version 1, a big-endian file, nested arrays, more than four dimensions and a
-tensor name of 64 bytes or more are refused, as llama.cpp's own reader refuses them. The
-file is memory-mapped for the read and closed before the read returns, on success and on
+What a damaged or hostile file can cost is bounded in memory, not in time. Every length
+is checked against the bytes left in the file and every count against what those bytes
+can hold, so no read and no allocation is sized by a declared number alone; the strings
+decoded together stay under 64 MiB and the items of the kept arrays together under
+1,048,576, so the objects built stay small whatever the file holds. Past a bound the
+read is a `GgufHeaderError`. The time is bounded by the file's size only: string arrays
+are walked by their length prefixes and the KV pairs and tensor infos one by one, so a
+file made of millions of tiny entries costs a loop proportional to its size. Version 1, a
+big-endian file, nested arrays, more than four dimensions and a tensor name of 64 bytes
+or more are refused, as llama.cpp's own reader refuses them. A failure to resolve the bos
+or eos entry (a token array that is not strings, an id outside it) leaves that token empty
+and keeps the rest of the header. The file is memory-mapped for the read and closed before the read returns, on success and on
 failure: an open handle locks a file on Windows and would keep the model from being
 deleted.
 
-`read_header` caches the result per (resolved path, size, `mtime_ns`), at most 32 file
-versions: a load, the out-of-memory retry, a brake respawn, a reload, the template probes
+`read_header` caches the result per (resolved path, device, inode, size, `mtime_ns`) —
+the inode catches another file moved over the path with the same size and time — at most
+32 file versions: a load, the out-of-memory retry, a brake respawn, a reload, the template probes
 and the `/context` gauge read a file once while it does not change, and a symlinked
 Hugging Face snapshot shares its blob's entry. A per-file lock makes two concurrent
 readers of the same file (a detached load and the gauge) parse it once; readers of other

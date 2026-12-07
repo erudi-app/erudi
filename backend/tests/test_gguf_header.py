@@ -450,12 +450,88 @@ def test_an_unknown_tensor_type_fails_the_tensor_bytes_only(tmp_path):
         gguf_memory.read_tensor_bytes(path)
 
 
+def test_a_type_missing_from_the_size_table_is_a_value_error(monkeypatch):
+    gguf = pytest.importorskip("gguf")
+    f32 = gguf.constants.GGMLQuantizationType.F32
+    monkeypatch.delitem(gguf.constants.GGML_QUANT_SIZES, f32)
+    tensor = gguf_header.GgufTensorInfo(name="t", n_elements=4, ggml_type=int(f32))
+    with pytest.raises(ValueError):
+        gguf_header.tensor_n_bytes(tensor)
+
+
+def test_many_small_arrays_exceed_the_kept_items_budget(tmp_path):
+    # Each array is under the skip threshold; together they would build far
+    # more Python objects than a real header holds.
+    per_array = gguf_header.KEPT_ARRAY_MAX_ITEMS
+    count = gguf_header.MAX_KEPT_ITEMS // per_array + 1
+    array = struct.pack("<IIQ", 9, 0, per_array) + b"\0" * per_array
+    path = tmp_path / "many.gguf"
+    path.write_bytes(_kv_file(*(_key(f"k{i}") + array for i in range(count))))
+    with pytest.raises(GgufHeaderError, match="budget"):
+        gguf_header.parse_header(path)
+    # Just under the budget, the same arrays are kept.
+    path.write_bytes(_kv_file(*(_key(f"k{i}") + array for i in range(count - 1))))
+    assert len(gguf_header.parse_header(path).fields) == count - 1
+
+
+def test_a_token_array_that_is_not_strings_loses_bos_and_eos_only(tmp_path):
+    vocab = gguf_header.KEPT_ARRAY_MAX_ITEMS + 10
+    # u32 items read as string lengths would run far past the end of the file.
+    tokens = struct.pack("<IIQ", 9, 4, vocab) + struct.pack(f"<{vocab}I", *([0xFFFFFFFF] * vocab))
+    data = _kv_file(
+        _key("tokenizer.ggml.tokens") + tokens,
+        _key("tokenizer.ggml.bos_token_id") + struct.pack("<II", 4, 3),
+        _key("tokenizer.ggml.eos_token_id") + struct.pack("<II", 4, 7),
+        _key("tokenizer.chat_template") + struct.pack("<IQ", 8, 6) + b"{{ x }",
+    )
+    path = tmp_path / "m.gguf"
+    path.write_bytes(data)
+    header = gguf_header.parse_header(path)
+    assert (header.bos_token, header.eos_token) == ("", "")
+    assert header.fields["tokenizer.chat_template"] == "{{ x }"
+
+
+def test_a_token_string_past_the_budget_loses_bos_only(tmp_path, monkeypatch):
+    vocab = gguf_header.KEPT_ARRAY_MAX_ITEMS + 1
+    long_token = b"x" * 4096
+    strings = b"".join(struct.pack("<Q", len(t)) + t for t in [long_token] + [b"t"] * (vocab - 1))
+    data = _kv_file(
+        _key("tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, vocab) + strings,
+        _key("tokenizer.ggml.bos_token_id") + struct.pack("<II", 4, 0),
+        _key("tokenizer.chat_template") + struct.pack("<IQ", 8, 6) + b"{{ x }",
+    )
+    path = tmp_path / "m.gguf"
+    path.write_bytes(data)
+    # The decoding budget runs out on the bos token itself.
+    monkeypatch.setattr(gguf_header, "MAX_DECODED_BYTES", 4096)
+    header = gguf_header.parse_header(path)
+    assert header.bos_token == ""
+    assert header.fields["tokenizer.chat_template"] == "{{ x }"
+
+
 # ===================== the file is released =====================
 
 
 def _open_paths():
     psutil = pytest.importorskip("psutil")
     return {os.path.realpath(f.path) for f in psutil.Process().open_files()}
+
+
+@pytest.fixture
+def maps(monkeypatch):
+    """Every map the reader opens: each must be closed when the read returns."""
+    import mmap
+
+    opened: list = []
+
+    class SpyMap(mmap.mmap):
+        def __new__(cls, *args, **kwargs):
+            view = super().__new__(cls, *args, **kwargs)
+            opened.append(view)
+            return view
+
+    monkeypatch.setattr(gguf_header.mmap, "mmap", SpyMap)
+    return opened
 
 
 @pytest.mark.parametrize(
@@ -467,21 +543,25 @@ def _open_paths():
         pytest.param(load_gguf_chat_template, id="load_gguf_chat_template"),
     ],
 )
-def test_no_handle_stays_open_after_a_read(tmp_path, read):
+def test_no_handle_stays_open_after_a_read(tmp_path, maps, read):
+    """Checked on every OS: no file descriptor open on the model, every map
+    closed. The rename and the delete prove it on Windows only, where an
+    open handle or a live map refuses both; POSIX allows them anyway."""
     path = _write_model(tmp_path / "m.gguf", vocab=5_000, template=TEMPLATE, bos=1, eos=2)
     assert read(path) is not None
     assert os.path.realpath(path) not in _open_paths()
-    # On Windows an open handle or a live map would refuse both.
+    assert maps and all(view.closed for view in maps)
     path.rename(tmp_path / "renamed.gguf")
     (tmp_path / "renamed.gguf").unlink()
 
 
-def test_a_failed_read_releases_the_file(tmp_path):
+def test_a_failed_read_releases_the_file(tmp_path, maps):
     path = tmp_path / "bad.gguf"
     path.write_bytes(_kv_file(_key("a") + struct.pack("<I", 99) + b"\0" * 8))
     with pytest.raises(GgufHeaderError):
         gguf_header.read_header(path)
     assert os.path.realpath(path) not in _open_paths()
+    assert maps and all(view.closed for view in maps)
     path.unlink()
 
 
@@ -541,6 +621,19 @@ def test_a_new_mtime_or_size_reads_the_file_again(tmp_path, parses):
     assert len(parses) == 3
 
 
+def test_a_file_replaced_with_the_same_size_and_mtime_is_read_again(tmp_path, parses):
+    # Another file moved over the path: same size and mtime, another inode.
+    path = _write_model(tmp_path / "m.gguf", template="{{ 'A' }}")
+    other = _write_model(tmp_path / "other.gguf", template="{{ 'B' }}")
+    assert path.stat().st_size == other.stat().st_size
+    assert load_gguf_chat_template(path).chat_template == "{{ 'A' }}"
+    stat = path.stat()
+    os.utime(other, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    os.replace(other, path)
+    assert load_gguf_chat_template(path).chat_template == "{{ 'B' }}"
+    assert len(parses) == 2
+
+
 def test_a_file_rewritten_at_the_same_path_is_read_again(tmp_path, parses):
     path = _write_model(tmp_path / "m.gguf", template=TEMPLATE)
     assert load_gguf_chat_template(path).chat_template == TEMPLATE
@@ -573,14 +666,33 @@ def test_two_concurrent_readers_of_one_file_parse_it_once(tmp_path, monkeypatch)
         release.wait(5)
         return real(p)
 
+    contended = threading.Event()
+
+    class SpyLock:
+        """The per-file lock, reporting a caller that finds it held."""
+
+        def __init__(self):
+            self._lock = threading.Lock()
+
+        def __enter__(self):
+            if not self._lock.acquire(blocking=False):
+                contended.set()
+                self._lock.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            self._lock.release()
+
     monkeypatch.setattr(gguf_header, "parse_header", slow)
+    monkeypatch.setattr(gguf_header, "_new_key_lock", SpyLock)
     results: list = []
     first = threading.Thread(target=lambda: results.append(gguf_header.read_header(path)))
     second = threading.Thread(target=lambda: results.append(gguf_header.read_header(path)))
     first.start()
     assert started.wait(5)
     second.start()
-    second.join(0.3)  # waits on the first reader's parse, does not start its own
+    # The second reader is parked on the first one's lock, not parsing.
+    assert contended.wait(5)
     release.set()
     first.join(5)
     second.join(5)
