@@ -163,32 +163,21 @@ class TestTruncateToTokens:
         assert truncate_to_tokens(text, max_tokens=exact) == text
 
 
-# The Windows and Linux installers ship no ``transformers`` (#820): its first
-# import, which ``langchain_text_splitters`` attempts at its own import, walked
-# about 1,400 source files and cost the first KB file after a start some 10 s on
-# Windows. The splitters only use it for ``from_huggingface_tokenizer``, which
-# Erudi does not call (``length_function=count_tokens``). Run in a fresh
-# interpreter where ``transformers`` cannot be found, the chunker must give the
-# chunks it gives where it can.
-_WITHOUT_TRANSFORMERS = """
-import importlib.abc, json, sys
-
-class _NotInstalled(importlib.abc.MetaPathFinder):
-    def find_spec(self, name, path=None, target=None):
-        if name == "transformers" or name.startswith("transformers."):
-            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
-        return None
-
-sys.meta_path.insert(0, _NotInstalled())
-
+# The Windows and Linux installers ship no ``transformers`` (#820), which
+# ``langchain_text_splitters`` tries at its own import. The splitters only use
+# it for ``from_huggingface_tokenizer``, which Erudi does not call
+# (``length_function=count_tokens``). Run in a fresh interpreter where
+# ``transformers`` cannot be imported, the chunker must give the chunks it gives
+# where it can.
+_CHUNK_STDIN = """
+import json
 from src.ingestion.chunking import chunk_markdown
 
 text = sys.stdin.read()
 chunks = chunk_markdown(text) + chunk_markdown(text, target_tokens=64, overlap_tokens=8)
-loaded = sorted(m for m in sys.modules if m == "transformers" or m.startswith("transformers."))
 print(json.dumps({
     "chunks": [[c.chunk_index, c.text, c.token_count, c.page_number] for c in chunks],
-    "transformers": loaded,
+    "refused": _TransformersNotInstalled.refused,
 }))
 """
 
@@ -208,26 +197,13 @@ def _without_transformers_corpus() -> str:
 
 
 def test_chunking_works_without_transformers_installed():
-    import json
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
+    from tests._helpers import run_without_transformers
 
     text = _without_transformers_corpus()
-    proc = subprocess.run(
-        [sys.executable, "-c", _WITHOUT_TRANSFORMERS],
-        input=text,
-        capture_output=True,
-        encoding="utf-8",
-        # The child's stdin and stdout follow the locale otherwise (cp1252 on Windows).
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=300,
-    )
-    assert proc.returncode == 0, proc.stderr
-    result = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert result["transformers"] == []
+    result = run_without_transformers(_CHUNK_STDIN, stdin=text)
+    # The splitters did try transformers and were refused: the chunks below
+    # come from the path the Windows and Linux apps take.
+    assert result["refused"] > 0
 
     expected = chunk_markdown(text) + chunk_markdown(text, target_tokens=64, overlap_tokens=8)
     assert len(expected) > 20

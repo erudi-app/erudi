@@ -3,7 +3,8 @@
 Currently exposes platform detection helpers used by both `conftest.py`
 fixtures and per-file `pytest.mark.skipif` guards. Mirrors the dispatch
 logic of `src.engines.base_engine.BaseEngine.get_engine()` without
-re-evaluating it on every call site.
+re-evaluating it on every call site. Also runs code in a fresh interpreter
+without ``transformers`` (``run_without_transformers``).
 
 Imported explicitly by test files (not auto-discovered by pytest).
 """
@@ -138,3 +139,49 @@ class FakeDownloadQuery:
 
     def one_or_none(self):
         return self._job
+
+
+# ── transformers absent, as on the Windows and Linux builds (#820) ────────────
+# A fresh interpreter whose import system refuses ``transformers`` the way an
+# environment without it does (ModuleNotFoundError), and counts the refusals:
+# the dev venvs carry transformers (meta/dev.txt), the Windows and Linux apps
+# do not.
+TRANSFORMERS_BLOCKER = """
+import importlib.abc, sys
+
+class _TransformersNotInstalled(importlib.abc.MetaPathFinder):
+    refused = 0
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "transformers" or name.startswith("transformers."):
+            type(self).refused += 1
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return None
+
+sys.meta_path.insert(0, _TransformersNotInstalled())
+"""
+
+
+def run_without_transformers(body: str, stdin: str = "") -> dict:
+    """Run ``body`` in a fresh interpreter (cwd ``backend/``) where
+    ``transformers`` cannot be imported, and return the JSON object its last
+    stdout line holds. ``_TransformersNotInstalled.refused`` counts the
+    imports it refused."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    proc = subprocess.run(
+        [sys.executable, "-c", TRANSFORMERS_BLOCKER + body],
+        input=stdin,
+        capture_output=True,
+        encoding="utf-8",
+        # The child's stdin and stdout follow the locale otherwise (cp1252 on Windows).
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=300,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout.strip().splitlines()[-1])

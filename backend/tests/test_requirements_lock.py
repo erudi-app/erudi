@@ -139,9 +139,9 @@ def test_app_locks_carry_no_torch(entrypoint):
 @pytest.mark.parametrize("entrypoint", ENTRYPOINTS, ids=lambda path: path.name)
 def test_only_the_macos_lock_carries_transformers(entrypoint):
     # mlx_vlm (the MLX child) and the MLX engine's tokenizer load need it; on
-    # Windows and Linux nothing in the app does, and its first import, which
-    # langchain_text_splitters attempts, walked about 1,400 source files of the
-    # bundle and cost the first KB file after a start some 10 s on Windows (#820).
+    # Windows and Linux nothing in the app does, and langchain_text_splitters
+    # tries it at the first KB chunking, where its import would read about 1,400
+    # source files of the bundle (#820).
     pins = lock_tool.read_lock(lock_tool.lock_path(entrypoint)).pins
     assert ("transformers" in pins) == entrypoint.name.startswith("mac-")
 
