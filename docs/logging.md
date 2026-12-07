@@ -482,9 +482,12 @@ KB job 7 timings: total_ms=4720 spawn_ms=4712 read_ms=1 chunk_ms=745 tokenizer_m
   start beside the job and started on a second try: ...`) if that works, or
   the file's `ERROR` for the second failure if it does not.
 - `read_ms` — extracting the files; `chunk_ms` — chunking them, which includes
-  `tokenizer_ms`, the e5 tokenizer's load (0 when it was already loaded). When
-  the tokenizer was released mid-job and the input bound reloads it during the
-  embedding, that load lands in `tokenizer_ms` and in `embed_ms` instead. The
+  `tokenizer_ms`, the e5 tokenizer's load (0 when it was already loaded). The
+  tokenizer is released 60 seconds after its last use (`e5 tokenizer released
+  after 60 s unused`), so a job started more than a minute after the previous
+  one's end loads it again. When the tokenizer was released mid-job and the
+  input bound reloads it during the embedding, that load lands in
+  `tokenizer_ms` and in `embed_ms` instead. The
   rest of `chunk_ms` is the splitting, plus, on the first job after a start,
   the import of the text splitters (`langchain_text_splitters`): under a
   second. That import tries `transformers`, which the Windows and Linux builds
