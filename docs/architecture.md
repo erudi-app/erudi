@@ -388,11 +388,14 @@ At rest, after boot, the backend loads neither a model nor the document parsers 
 `python-docx`, `lxml`, `openpyxl`): the extractors import them in function scope, on the
 first document read.
 
-Shutdown reverses the order: cancel the backfill task, stop the watchdog, stop the
-cleanup task, clean up the engine, try to delete the ephemeral conversations still open
-(best effort, at most 10 s: Electron kills the backend 8 s after asking it to stop; the next
-start's sweep is the guarantee), close the checkpointer,
-close the KB store, and stop the PostgreSQL cluster last.
+Shutdown first ends the conversation work: the turns, interrupted when the shutdown was
+requested, save their answers like a Stop, and every piece of conversation work is awaited
+(at most 15 s). Then it reverses the order: interrupt the downloads, cancel the backfill
+task, stop the watchdog, stop the cleanup task, clean up the engine, delete the ephemeral
+conversations still open (at most 10 s; the next start's sweep is the guarantee), close the
+checkpointer, close the KB store, and stop the PostgreSQL cluster last. Electron waits longer
+than the backend's own bound on all of this before it kills the process tree
+(`docs/guides/backend-run.md`, "Shutdown and orphan prevention").
 
 Startup phase events are informational. Readiness is the launcher's `ready` event or a
 confirming health check — never a phase. `engine_notice` is informational too: it reports

@@ -236,6 +236,17 @@ resort can leave the database unstopped, and the next start then runs a crash re
 Each step of the lifespan shutdown is guarded, so a step that fails is logged (ERROR, with
 its traceback) and the next ones, the PostgreSQL stop above all, still run.
 
+The Electron main process asks the backend to stop (stdin closed; SIGTERM on macOS and
+Linux) for a restart (the inference-engine switch, Retry), Clear All Data and a quit, and
+kills the process tree only when the backend has not exited
+`BACKEND_SHUTDOWN_GRACE_MS` (65 s, `frontend/src/utils/backendShutdown.js`) later: longer
+than the backend's own outer bound (the stdin poll, `SHUTDOWN_HARD_LIMIT_SECONDS`, then
+`EXIT_GRACE_SECONDS`), so the kill only ever ends a backend that no longer runs its own
+shutdown. Every bounded wait of a clean shutdown fits inside the hard limit. Both sides are
+checked against one table, `backend/tests/fixtures/shutdown_budget.json`
+(`backend/tests/test_shutdown_budget.py`, `frontend/src/utils/backendShutdown.test.js`).
+At a quit the window is hidden at once, before the wait.
+
 ### One backend per data folder
 
 Before anything touches the data folder, the launcher takes an exclusive OS lock on

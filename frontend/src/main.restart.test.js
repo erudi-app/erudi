@@ -21,3 +21,21 @@ describe("backend:restart", () => {
     expect(source).toMatch(/ipcMain\.handle\(\s*"backend:restart",\s*singleFlight\(/);
   });
 });
+
+describe("stopping the backend (#817)", () => {
+  it("waits the shared budget on every path: restart, Clear All Data, quit", () => {
+    const calls = source.match(/gracefulShutdown\(backendProcess, \{[^}]*\}\)/g) ?? [];
+    expect(calls).toHaveLength(3);
+    // No path shortens the wait the backend's own bounds are checked against
+    // (utils/backendShutdown.js, backend/tests/fixtures/shutdown_budget.json).
+    calls.forEach((call) => expect(call).not.toMatch(/timeoutMs/));
+  });
+
+  it("hides the window at quit before it waits for the backend", () => {
+    const beforeQuit = source.slice(source.indexOf('app.on("before-quit"'));
+    expect(beforeQuit.indexOf("mainWindow.hide()")).toBeGreaterThan(-1);
+    expect(beforeQuit.indexOf("mainWindow.hide()")).toBeLessThan(
+      beforeQuit.indexOf("gracefulShutdown(")
+    );
+  });
+});

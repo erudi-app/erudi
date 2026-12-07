@@ -99,11 +99,12 @@ wait does not reload it). Nothing can therefore write a row or a thread after th
 
 What the renderer cannot delete, the backend does (`backend/src/domains/conversations/ephemeral.py`):
 
-- **When the app quits**, the lifespan tries to delete every ephemeral conversation before it closes
-  the checkpointer (for at most `SHUTDOWN_PURGE_SECONDS`, 10 s). This is best effort: uvicorn first
-  waits for the requests in flight, and the Electron main process kills the backend 8 s after asking
-  it to stop (`frontend/src/utils/backendShutdown.js`), so the purge may not run or not finish. The
-  sweep of the next start is the guarantee.
+- **When the app quits**, the lifespan deletes every ephemeral conversation before it closes the
+  checkpointer (for at most `SHUTDOWN_PURGE_SECONDS`, 10 s). The Electron main process waits longer
+  than the backend's whole bounded shutdown before it kills it
+  (`frontend/src/utils/backendShutdown.js`), but a purge past its bound, or a backend that is
+  killed (the machine shutting down), leaves the rest: the sweep of the next start is the
+  guarantee.
 - **At the next start** (a crash, a force-quit, a killed backend), once the checkpointer is open
   and before the first request, every ephemeral conversation left over is deleted, then every
   checkpointer thread whose conversation no longer exists: a delete interrupted between the rows

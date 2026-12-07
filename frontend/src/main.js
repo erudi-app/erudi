@@ -1439,17 +1439,20 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", (e) => {
-  // Graceful backend shutdown before we actually quit: close stdin and give the
-  // backend up to 8s to run its lifespan (checkpointer close, stop_postgres),
-  // else killBackend hard-kills the tree (#216). Deferring the quit once (via
-  // preventDefault) is the only way to await this; the re-issued app.quit()
-  // finds shuttingDown=true and this handler falls through.
+  // Graceful backend shutdown before we actually quit: close stdin and let the
+  // backend save the answers being written and run its lifespan (checkpointer
+  // close, stop_postgres), else killBackend hard-kills the tree once the
+  // shared budget is spent (#216, #817; utils/backendShutdown.js). Deferring
+  // the quit once (via preventDefault) is the only way to await this; the
+  // re-issued app.quit() finds shuttingDown=true and this handler falls through.
+  // The window goes at once: the quit the user asked for never waits on screen.
   // Quitting is marked on every quit, child or not: the supervisor clears
   // the child during its respawn sleeps and must not respawn after a quit.
   if (shuttingDown) return;
   shuttingDown = true;
   if (backendProcess) {
     e.preventDefault();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
     log("Stopping backend process before quit...");
     requestStop(backendProcess);
     gracefulShutdown(backendProcess, { killFn: killBackend }).finally(() => {
