@@ -376,6 +376,26 @@ async def test_a_busy_engine_refuses_and_changes_nothing(monkeypatch):
     assert [m.id for m in await _state(cp, "b1")] == ["h1", "a1", "h2", "a2"]
 
 
+async def test_a_load_stopped_by_the_shutdown_is_busy_not_a_server_error(monkeypatch):
+    """Only the shutdown stops a load the compaction still waits for: the
+    answer is the neutral 409, never a 500, and nothing is written."""
+    from src.core.exceptions import ModelLoadCancelledException
+
+    def _build(llm, **kw):
+        raise ModelLoadCancelledException()
+
+    monkeypatch.setattr(runner_module, "build_chat_model", _build)
+    cp = InMemorySaver()
+    await _seed(cp, "s1", _two_exchanges())
+    marker = _Store()
+
+    with pytest.raises(EngineBusyException):
+        await _compact(AgentRunner(checkpointer=cp), "s1", marker)
+
+    assert [m.id for m in await _state(cp, "s1")] == ["h1", "a1", "h2", "a2"]
+    assert marker.events == []
+
+
 # ===================== failures =====================
 
 

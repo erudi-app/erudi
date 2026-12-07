@@ -111,6 +111,7 @@ from src.core.exceptions import (
     CompactionFailedException,
     ConversationNotFoundException,
     DatabaseException,
+    EngineBusyException,
     EngineException,
     GenerationTimeoutException,
     ModelLoadCancelledException,
@@ -127,6 +128,7 @@ from src.engines.base_engine import (
     BaseEngine,
     GenerationHolder,
     ModelRef,
+    background_reload_reason,
     run_load_detached,
     run_reset_shielded,
     wait_shielded,
@@ -461,6 +463,17 @@ def _brake_reload_pending(engine: Any, llm: Any) -> bool:
     if not callable(probe):
         return False
     return bool(probe(getattr(llm, "id", None), getattr(llm, "link", None)))
+
+
+def _unload_reason_peeked(engine: Any, llm: Any) -> Optional[str]:
+    """``_unload_reason_taken`` without consuming the record: a turn reads
+    it before the load and takes it once the model is resolved, so a turn
+    stopped during the load leaves it for the next one (#818)."""
+    probe = getattr(engine, "take_idle_reload", None)
+    if not callable(probe):
+        return None
+    reason = probe(getattr(llm, "id", None), getattr(llm, "link", None), consume=False)
+    return reason if isinstance(reason, str) else None
 
 
 def _unload_reason_taken(engine: Any, llm: Any) -> Optional[str]:
@@ -2551,6 +2564,15 @@ class AgentRunner:
         # The turn's model: a load another request left running in the
         # background is waited for when it is this one, stopped otherwise.
         turn_model = ModelRef.of(llm)
+        # A request stopped while this model reloaded left the load running
+        # in the background, and this turn waits for it as it takes the lock
+        # below: why the model reloads is said now, before that wait (#818).
+        handed_reason = background_reload_reason(turn_model)
+        reload_announced = bool(handed_reason) and (
+            handed_reason == RELOAD_REASON_MEMORY or announce_idle_reload
+        )
+        if reload_announced:
+            yield {"t": "memory_reload", "reason": handed_reason}
         async with engine.generation_guard(holder, model=turn_model):
             try:
                 # The loaded child may serve this turn's weights under a
@@ -2561,16 +2583,22 @@ class AgentRunner:
                 # tight: resolving it below reloads it, which takes a while.
                 # Said first (the conversation service's attachment notices
                 # are already out), before the model is resolved.
-                reload_announced = _brake_reload_pending(engine, llm)
-                if reload_announced:
-                    yield {"t": "memory_reload", "reason": RELOAD_REASON_MEMORY}
-                elif (reason := _unload_reason_taken(engine, llm)) and announce_idle_reload:
+                reload_reason: Optional[str] = None
+                if _brake_reload_pending(engine, llm):
+                    reload_reason = RELOAD_REASON_MEMORY
+                    if not reload_announced:
+                        reload_announced = True
+                        yield {"t": "memory_reload", "reason": reload_reason}
+                elif reason := _unload_reason_peeked(engine, llm):
                     # The idle delay or the user's Unload button unloaded it
                     # (not the brake): same state on the wire, with the
-                    # reason the copy follows. The record is taken first,
-                    # whether or not this turn says it.
-                    reload_announced = True
-                    yield {"t": "memory_reload", "reason": reason}
+                    # reason the copy follows. The record is only read here,
+                    # and taken once the model is resolved: a turn stopped
+                    # during the load leaves it for the next one.
+                    reload_reason = reason
+                    if announce_idle_reload and not reload_announced:
+                        reload_announced = True
+                        yield {"t": "memory_reload", "reason": reason}
                 # The brake's turn_start sample, for the child this turn will
                 # use, BEFORE the model is resolved: a shrink here applies to
                 # this very turn. Shielded: it may talk to the child.
@@ -2584,6 +2612,7 @@ class AgentRunner:
                     # and the model reloads now): this turn re-prefills the
                     # conversation, so the reload state is said in this turn.
                     if not reload_announced and _respawned(outcome):
+                        reload_reason = RELOAD_REASON_MEMORY
                         yield {"t": "memory_reload", "reason": RELOAD_REASON_MEMORY}
                 # Another app already takes the graphics card from THIS
                 # turn's model (the eviction gauge's cached state; the
@@ -2644,7 +2673,11 @@ class AgentRunner:
                     ),
                     turn_model,
                     holder,
+                    reload_reason=reload_reason or handed_reason,
                 )
+                # The model is resolved: the unload record read above is
+                # taken now (a stale one, the model being up, is dropped).
+                _unload_reason_taken(engine, llm)
                 # The compaction (memory accounting, windows, summary client
                 # and middleware), built AFTER build_chat_model so the child
                 # is up; also what ``acompact`` builds.
@@ -2716,17 +2749,18 @@ class AgentRunner:
             except Exception as exc:
                 if isinstance(exc, ModelLoadCancelledException):
                     # The shutdown stopped the load this turn still waited
-                    # for: not a failure (only the shutdown stops a load
-                    # whose request is still there).
+                    # for (only the shutdown stops a load whose request is
+                    # still there): the turn ends the way a Stop ends it,
+                    # with its interrupted answer, never an error.
                     logger.info(
                         f"Agent construction stopped: llm={getattr(llm, 'id', '?')}, "
                         f"thread_id={thread_id}: {exc}"
                     )
-                else:
-                    logger.exception(
-                        f"Agent construction failed: llm={getattr(llm, 'id', '?')} "
-                        f"({getattr(llm, 'name', '?')}), thread_id={thread_id}"
-                    )
+                    raise asyncio.CancelledError() from exc
+                logger.exception(
+                    f"Agent construction failed: llm={getattr(llm, 'id', '?')} "
+                    f"({getattr(llm, 'name', '?')}), thread_id={thread_id}"
+                )
                 # #252: construction failed (model load / spawn). Emit the curated
                 # sentinel as an answer event; callers map it to an error turn.
                 yield _construction_error_event(exc)
@@ -3496,18 +3530,24 @@ class AgentRunner:
                 sampling = resolve_sampling_defaults(llm)
                 # Like a turn: a client gone during the load leaves at once,
                 # and the load finishes in the background (#818).
-                model = await run_load_detached(
-                    functools.partial(
-                        build_chat_model,
-                        llm,
-                        temperature=params.temperature,
-                        top_p=params.top_p,
-                        max_tokens=params.max_tokens,
-                        sampling=sampling,
-                    ),
-                    compact_model,
-                    holder,
-                )
+                try:
+                    model = await run_load_detached(
+                        functools.partial(
+                            build_chat_model,
+                            llm,
+                            temperature=params.temperature,
+                            top_p=params.top_p,
+                            max_tokens=params.max_tokens,
+                            sampling=sampling,
+                        ),
+                        compact_model,
+                        holder,
+                    )
+                except ModelLoadCancelledException as exc:
+                    # Only the shutdown stops a load whose request is still
+                    # there: the engine is going away, not failing -- the
+                    # neutral 409, never a 500, and nothing written.
+                    raise EngineBusyException(trace=str(exc)) from exc
                 abandon_hook = getattr(model, "abandon_hook", None)
                 if _engine_overrides(engine, "claim_prefix"):
                     await run_reset_shielded(

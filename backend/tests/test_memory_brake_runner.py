@@ -100,9 +100,9 @@ class _BrakeEngine(BaseEngine):
         return llm_id in cls.pending
 
     @classmethod
-    def take_idle_reload(cls, llm_id, link=None):
+    def take_idle_reload(cls, llm_id, link=None, *, consume=True):
         cls.calls.append(("take", llm_id))
-        return super().take_idle_reload(llm_id, link)
+        return super().take_idle_reload(llm_id, link, consume=consume)
 
     @classmethod
     def begin_memory_window(cls):
@@ -693,8 +693,9 @@ IDLE_RELOAD = {"t": "memory_reload", "reason": "idle"}
 
 
 async def test_a_turn_after_an_idle_reap_announces_why_the_model_reloads(monkeypatch):
-    """The record is consumed before the model is resolved, so a turn
-    cancelled before the load loses the notice (accepted)."""
+    """The record is read before the model is resolved and taken once it
+    is: a turn stopped during the load leaves the notice to the next one
+    (#818)."""
     _answer(monkeypatch)
     _BrakeEngine._idle_unload = {"model_id": 7, "reason": "idle"}
 

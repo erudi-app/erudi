@@ -36,6 +36,7 @@ import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
 from src.agents.runner import INTERRUPTED_ANSWER_MESSAGE
 from src.core import config
+from src.core.exceptions import ModelLoadCancelledException
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService, _ConversationCompactionStore
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -893,6 +894,62 @@ class TestStopDuringTheModelLoad:
         ]
         blocking_load.release.set()
         await _load_settled()
+
+    async def test_a_load_stopped_by_the_shutdown_ends_the_turn_as_interrupted(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Only the shutdown stops a load its turn still waits for: the turn
+        ends the way a Stop ends it, never with a red error."""
+
+        def stopped(llm, **kwargs):
+            raise ModelLoadCancelledException()
+
+        monkeypatch.setattr(agent_runner, "build_chat_model", stopped)
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        events: list = []
+
+        task, _ = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
+        await asyncio.wait({task}, timeout=5)
+
+        assert task.done()
+        assert not any(e["t"] == "error" for e in events)
+        assert _rows(service, conversation.id) == [
+            ("user", "Q"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+        ]
+
+    async def test_the_message_after_a_stopped_load_says_why_the_model_reloads(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        """The stopped turn leaves the reload record alone: the next message,
+        waiting for the load that goes on, says why the model reloads."""
+        _FakeEngine._idle_unload = {"model_id": mock_llm.id, "reason": "manual"}
+        try:
+            service = ConversationService(test_db_session, InMemorySaver())
+            conversation = service.create_conversation(llm_id=mock_llm.id)
+            stopped, holder = _consume(
+                service, conversation.id, ConversationQuery(question="q1"), []
+            )
+            await _load_started(blocking_load)
+            holder["scope"].cancel()
+            await asyncio.wait_for(stopped, 2)
+
+            events: list = []
+            sent, _ = _consume(service, conversation.id, ConversationQuery(question="q2"), events)
+            for _ in range(50):
+                if any(e["t"] == "memory_reload" for e in events):
+                    break
+                await asyncio.sleep(0.01)
+            assert {"t": "memory_reload", "reason": "manual"} in events
+            assert not sent.done()
+            blocking_load.release.set()
+            await asyncio.wait_for(sent, 5)
+
+            assert sum(1 for e in events if e["t"] == "memory_reload") == 1
+            assert _FakeEngine._idle_unload is None
+        finally:
+            _FakeEngine._idle_unload = None
 
     async def test_a_title_stopped_during_the_load_ends_at_once_and_the_query_goes_on(
         self, test_db_session, mock_llm, engine, blocking_load
