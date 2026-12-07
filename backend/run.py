@@ -53,8 +53,9 @@ CUDA, MLX, and CPU builds.
       into the numbered history before the logger opens it.
     * Bound the exit (#706): every shutdown path (SIGTERM/SIGINT, stdin EOF,
       parent death) goes through request_shutdown, which interrupts the model
-      downloads at once; the launcher stops waiting for the server thread
-      EXIT_GRACE_SECONDS after the lifespan reported its services stopped (or
+      downloads and the conversation turns at once (#817: each turn ends like
+      a Stop, its answer persisted, before the lifespan stops anything); the
+      launcher stops waiting for the server thread EXIT_GRACE_SECONDS after the lifespan reported its services stopped (or
       SHUTDOWN_HARD_LIMIT_SECONDS after the request), and an exit deadline ends
       the process if a thread (a transfer parked in a network read) still holds
       the interpreter's exit EXIT_GRACE_SECONDS later.
@@ -124,9 +125,16 @@ PARENT_POLL_SECONDS = 2.0
 # a SIGKILLed Electron mid-generation left the backend generating to completion
 # (#224). Bounded, every should_exit path (parent watchdog, SIGTERM relay,
 # stdin EOF) cancels the leftover tasks and still runs the lifespan shutdown
-# (inference child terminated, embedded Postgres stopped) promptly. For a
-# desktop app a quit is a quit: nobody is reading a 10s-stale stream anyway.
-GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 10
+# (inference child terminated, embedded Postgres stopped) promptly. The
+# conversation turns do not wait for it: request_shutdown interrupts them, so
+# their streams end within moments, persisted (#817); what is still open past
+# it is cancelled, and the lifespan's first step waits for what those requests
+# still write (src.core.api.CONVERSATION_WORK_STOP_SECONDS).
+#
+# Every bound of a shutdown is part of the budget shared with Electron, whose
+# wait before the hard kill is longer than this process can take to exit
+# (backend/tests/fixtures/shutdown_budget.json, checked on both sides).
+GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 5
 
 # Once the lifespan has stopped every service (embedded Postgres last), what
 # the process still runs is not worth waiting for: a model transfer parked in
@@ -136,7 +144,9 @@ GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 10
 EXIT_GRACE_SECONDS = 2.0
 # Outer bound from the shutdown request itself, for a lifespan shutdown that
 # never reports: with the data-folder lock, an immortal backend would keep
-# the next Erudi from starting.
+# the next Erudi from starting. Every bounded step of a clean shutdown fits
+# inside it, and Electron waits longer than it plus EXIT_GRACE_SECONDS before
+# its hard kill (backend/tests/fixtures/shutdown_budget.json).
 SHUTDOWN_HARD_LIMIT_SECONDS = 60.0
 
 # Held for the whole life of the process (see src/launcher/data_dir_lock.py);
@@ -463,8 +473,11 @@ def request_shutdown(server: "uvicorn.Server") -> None:
     The model downloads are interrupted first, at once (#706): a download is
     a request's background task, which uvicorn waits for (bounded by
     GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS) before the lifespan shutdown runs, so
-    an uninterrupted transfer would hold the whole shutdown. Then uvicorn's
-    exit flag is set. Safe from a signal handler and from any thread.
+    an uninterrupted transfer would hold the whole shutdown. The conversation
+    turns next (#817): each one ends like a Stop -- its answer persisted, its
+    stream ending on ``done`` -- instead of streaming on until the process is
+    killed. Then uvicorn's exit flag is set. Safe from a signal handler and
+    from any thread.
     """
     try:
         from src.domains.llms.services import interrupt_active_downloads
@@ -473,6 +486,14 @@ def request_shutdown(server: "uvicorn.Server") -> None:
     except Exception:
         # Never gate the exit flag below: the lifespan interrupts the
         # downloads again before it stops the database.
+        pass
+    try:
+        from src.domains.conversations.turns import interrupt_active_turns
+
+        interrupt_active_turns()
+    except Exception:
+        # Never gate the exit flag below: the lifespan's first step
+        # interrupts the turns again and waits for them.
         pass
     server.should_exit = True
 
@@ -606,8 +627,9 @@ def run_server(server: "uvicorn.Server") -> None:
 
 
 # How often the Windows stdin watcher checks the pipe for EOF. Shutdown
-# latency is bounded by this and Electron allows 8s of grace, so a quarter
-# second is far inside the budget while staying invisible on the CPU.
+# latency starts with this, inside the budget shared with Electron
+# (backend/tests/fixtures/shutdown_budget.json): a quarter second is far
+# inside it while staying invisible on the CPU.
 _STDIN_POLL_SECONDS = 0.25
 
 

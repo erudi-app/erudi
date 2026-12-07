@@ -73,7 +73,7 @@ from src.domains.conversations.regenerate import (
     regenerate_conflict,
 )
 from src.domains.conversations.schemas import ConversationQuery
-from src.domains.conversations.turns import conversation_turns
+from src.domains.conversations.turns import TurnStopped, conversation_turns
 from src.engines.base_engine import wait_shielded
 from src.entities.Conversation import Conversation
 from src.entities.Llm import Llm
@@ -1179,6 +1179,12 @@ class ConversationService:
         the earlier work, reading its attachments) writes nothing, and
         neither does one whose question was taken back meanwhile
         (``retract_turn``).
+
+        A turn the backend stops (#817: the engine switch, a quit; its
+        ``TurnStop``, requested by ``ConversationTurns.interrupt_turns``) ends
+        the same way, by itself: the runner gets the cancellation a Stop
+        delivers and closes the turn in the thread, the answer is persisted
+        like a Stop's, and the stream still ends on ``done`` with both ids.
         """
         start_s = time.perf_counter()
         # Local-first policy: log the question content (bounded), never image
@@ -1500,7 +1506,11 @@ class ConversationService:
             # LangGraph inside the guard, see ``src.agents.isolated_stream``),
             # but a disconnect noticed while ``send()`` is in progress leaves
             # this generator suspended at its yield, and closing it then still
-            # depends on its finalization.
+            # depends on its finalization. Each event is read through the
+            # turn's stop (#817, ``TurnStop.next_of``): the backend stopping
+            # cancels the read in progress the way a Stop does, and the turn
+            # then ends below (``TurnStopped``).
+            stop = conversation_turns.stop_of(turn)
             async with contextlib.aclosing(
                 self.runner.astream_text(
                     llm=llm,
@@ -1526,7 +1536,11 @@ class ConversationService:
                     turn_id=payload.client_turn_id,
                 )
             ) as events:
-                async for event in events:
+                while True:
+                    try:
+                        event = await stop.next_of(events)
+                    except StopAsyncIteration:
+                        break
                     if event["t"] == "answer":
                         text = event["text"]
                         # Persistence is unchanged: the full answer text
@@ -1575,6 +1589,16 @@ class ConversationService:
                         trace.append(event)
                         yield _ndjson(event)
             await _persist_assistant_once()
+            yield _ndjson(_done_event(user_message_id, assistant_message_id))
+        except TurnStopped:
+            # The backend is stopping (#817): the runner closed the turn in
+            # the thread as for a Stop; the answer is persisted the same way
+            # (what was streamed, or the interrupted line), and the stream
+            # still ends on ``done``, so the client reads a finished turn.
+            logger.info(
+                f"Turn of conversation {conversation_id} interrupted: the backend is stopping"
+            )
+            await _persist_assistant_once(interrupted=True)
             yield _ndjson(_done_event(user_message_id, assistant_message_id))
         except Exception as exc:
             logger.exception(f"Query streaming failed for conversation {conversation_id}")

@@ -208,13 +208,21 @@ database cluster. Two environment variables control the guards, both documented 
 
 The parent watchdog otherwise polls every couple of seconds. Whichever path triggers the
 stop (watchdog, SIGTERM relay, stdin EOF), it goes through `request_shutdown`, which first
-interrupts every model download: each transfer stops at its next chunk. uvicorn's wait for
-in-flight requests is bounded (a download is a request's background task), then the
-lifespan shutdown runs: the downloads are interrupted again and their tasks awaited for a
-few seconds, the inference child is terminated and the embedded PostgreSQL cluster is
-stopped. An interrupted download writes nothing more: its job stays `running` and its
-partial files stay on disk, and the next start resolves both (a complete artifact is
-kept, anything else removed and the job recorded as interrupted by the shutdown).
+interrupts every model download: each transfer stops at its next chunk. It then interrupts
+every conversation turn (`src/domains/conversations/turns.py`): the model call of each one
+gets the cancellation a Stop delivers, the turn is closed in the thread, the text streamed
+so far is saved (the interrupted marker when there was none), and its stream still ends on
+`done` with both row ids. uvicorn's wait for in-flight requests is bounded
+(`GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS`, 5 s; a download is a request's background task), then
+the lifespan shutdown runs. Its first step interrupts the turns again and waits, for at most
+`CONVERSATION_WORK_STOP_SECONDS` (15 s), for every piece of conversation work to end: a turn
+whose request uvicorn cancelled still writes its answer in its `finally`, and uvicorn starts
+the lifespan in the same instant as that cancellation. Then the downloads are interrupted
+again and their tasks awaited for a few seconds, the inference child is terminated and the
+embedded PostgreSQL cluster is stopped. An interrupted download writes nothing more: its
+job stays `running` and its partial files stay on disk, and the next start resolves both (a
+complete artifact is kept, anything else removed and the job recorded as interrupted by the
+shutdown).
 
 The exit itself is bounded. Once the lifespan has stopped its services, the launcher waits
 at most `EXIT_GRACE_SECONDS` (2 s) for the server thread, emits `shutdown`, and arms an exit

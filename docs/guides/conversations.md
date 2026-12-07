@@ -780,6 +780,17 @@ reads its attachments) writes nothing, and neither does a turn whose question co
 or was [taken back](#take-back-a-turn) before the answer was written (the answer row is written only
 while its question row exists, checked in the same transaction).
 
+A turn the **backend stops** — the inference-engine switch, Retry, Clear All Data, a quit — ends
+the same way, by itself, before the backend stops anything it writes to. Every shutdown path
+interrupts the turns (`interrupt_active_turns`, `src/domains/conversations/turns.py`): each read of
+the model call's stream runs in a cancel scope the turn's stop cancels (`TurnStop.next_of`), so the
+runner gets the cancellation a Stop delivers, honoured at the same points (a model being loaded
+is waited for, as for a Stop), and closes the turn in the thread. The service persists the answer
+like a Stop's, the text streamed so far or the interrupted line, and the stream still ends on
+`done` with both row ids: the renderer reads a finished turn. The lifespan's first shutdown step
+waits, bounded, for every piece of conversation work to end before the engine, the checkpointer
+and the database stop (see [Shutdown and orphan prevention](backend-run.md#shutdown-and-orphan-prevention)).
+
 ## Queued messages
 
 A message sent while an answer is being written waits its turn in a queue the renderer owns (see

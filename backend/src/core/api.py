@@ -96,6 +96,7 @@ from src.domains.llms.services import stop_active_downloads
 from src.domains.arena.endpoints import router as arena_router
 from src.domains.conversations.endpoints import router as conversations_router
 from src.domains.conversations.ephemeral import purge_at_shutdown, sweep_at_start
+from src.domains.conversations.turns import stop_conversation_work
 from src.domains.hardware.endpoints import router as hardware_router
 from src.domains.knowledge_base.endpoints import router as knowledge_base_router
 from src.domains.startup.endpoints import router as startup_router
@@ -494,6 +495,15 @@ async def _start_services(app: FastAPI, _phase) -> None:
     gc.freeze()
 
 
+# How long the shutdown's first step waits for the conversation work (#817):
+# the turns are interrupted when the shutdown is requested and end like a
+# Stop, which closes the thread (``runner.INTERRUPTED_WRITE_TIMEOUT_S``) and
+# writes the answer row; a title or a compaction is only waited for. Covers a
+# turn whose request uvicorn cancelled past its own graceful timeout, which
+# persists in its ``finally`` while the lifespan already runs. Part of the
+# shutdown budget shared with Electron (backend/tests/fixtures/shutdown_budget.json).
+CONVERSATION_WORK_STOP_SECONDS = 15.0
+
 # How long the shutdown waits for interrupted downloads before it stops the
 # database they write to. run.py already interrupted them when the shutdown
 # was requested and uvicorn waited for their tasks (a download is a request's
@@ -565,8 +575,10 @@ async def lifespan(app: FastAPI):
         9. Freeze the GC generations (``gc.freeze()``): boot objects are never
            scanned again
         10. **[YIELD]** → Application handles requests
-        11. Shutdown: active downloads interrupted and their tasks awaited
-            (bounded) → then, in reverse order: cleanup task → pressure
+        11. Shutdown: conversation turns interrupted (each ends like a Stop)
+            and every piece of conversation work awaited (bounded) → active
+            downloads interrupted and their tasks awaited (bounded) → then,
+            in reverse order: cleanup task → pressure
             monitor (awaited) → pending prefix-cache reset drained → engine
             → ephemeral conversations purged (bounded) → checkpointer →
             embedded PostgreSQL cluster last; finally
@@ -625,7 +637,14 @@ async def _stop_services(app: FastAPI) -> None:
         except Exception as exc:
             logger.error(f"Shutdown step {name} failed: {exc}", exc_info=exc)
 
-    # Downloads FIRST: a download task writes its progress and its outcome to
+    # The conversation work FIRST (#817): a turn interrupted by the shutdown
+    # persists its answer, and closes its thread, before the engine, the
+    # checkpointer and the database stop under it.
+    await step(
+        "stop_conversation_work",
+        lambda: stop_conversation_work(CONVERSATION_WORK_STOP_SECONDS),
+    )
+    # Then the downloads: a download task writes its progress and its outcome to
     # the database, and its transfer threads would otherwise hold the process
     # until the model is fully transferred (#706). Interrupted, a download
     # leaves its job row running and its partial files for the next start.
