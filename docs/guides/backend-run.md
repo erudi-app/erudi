@@ -217,7 +217,9 @@ so far is saved (the interrupted marker when there was none), and its stream sti
 once and the load goes on in the background, and a new conversation's title is what loads its
 model, so a load would otherwise outlast the turns and hold the drain below. It comes after the
 turns, so a turn still waiting for its load ends on the interrupted path, never on a stopped-load
-error. uvicorn's wait for in-flight requests is bounded
+error. From then on no load starts: a title, a compaction or an arena turn that takes the
+generation lock afterwards ends at once without loading (a title keeps its default name).
+uvicorn's wait for in-flight requests is bounded
 (`GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS`, 5 s; a download is a request's background task), then
 the lifespan shutdown runs. It interrupts the turns and tells the load to stop again, in that
 order (for a shutdown that did not come through `request_shutdown`), then its first step waits, for at most
@@ -225,8 +227,9 @@ order (for a shutdown that did not come through `request_shutdown`), then its fi
 whose request uvicorn cancelled still writes its answer in its `finally`, and uvicorn starts
 the lifespan in the same instant as that cancellation. Then the downloads are interrupted
 again and their tasks awaited for a few seconds, the stopped model load is awaited
-(`LOAD_STOP_TIMEOUT_SECONDS`, 5 s counted from the moment it was told to stop, so this wait
-overlaps uvicorn's and the drain; its thread terminates the child it spawned), the inference
+(`LOAD_STOP_TIMEOUT_SECONDS`, 5 s counted from the latest of the shutdown request and the
+load's own stop, so this wait overlaps uvicorn's and the drain; its thread terminates the child
+it spawned), the inference
 child is terminated and the embedded PostgreSQL cluster is stopped. An interrupted download writes nothing more: its
 job stays `running` and its partial files stay on disk, and the next start resolves both (a
 complete artifact is kept, anything else removed and the job recorded as interrupted by the

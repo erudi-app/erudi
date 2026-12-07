@@ -372,13 +372,22 @@ class _PendingLoad:
     stopped_at: Optional[float] = None
 
 
+# How long a load that failed in the background is kept for the next request
+# for its model (``BaseEngine._failed_load``): long enough for the message
+# sent right after a Stop, short enough that a later message loads anew (the
+# cause -- memory taken by another app, a driver -- may be gone by then).
+FAILED_LOAD_TTL_S = 60.0
+
+
 @dataclass(frozen=True)
 class _FailedLoad:
     """A load that failed in the background, kept for the next request for
-    its model (``BaseEngine._failed_load``)."""
+    its model (``BaseEngine._failed_load``) for ``FAILED_LOAD_TTL_S``."""
 
     model: ModelRef
     error: BaseException
+    # ``time.monotonic()`` when it failed.
+    at: float
 
 
 def _end_pending_load(pending: _PendingLoad, task: "asyncio.Task") -> None:
@@ -399,21 +408,27 @@ def _end_pending_load(pending: _PendingLoad, task: "asyncio.Task") -> None:
     if exc is None:
         logger.info(f"Model {pending.model.llm_id} loaded in the background")
         return
-    BaseEngine._failed_load = _FailedLoad(pending.model, exc)
+    BaseEngine._failed_load = _FailedLoad(pending.model, exc, time.monotonic())
     logger.warning(
         f"Background load of model {pending.model.llm_id} failed: "
         f"{type(exc).__name__}: {exc}; the next request for it reports it"
     )
 
 
-def _take_failed_load(model: ModelRef) -> Optional[BaseException]:
-    """The error of a background load of ``model`` that failed, taken once;
-    a record left by another model is dropped (this request loads anew)."""
+def _take_failed_load(model: ModelRef, *, consume: bool = True) -> Optional[BaseException]:
+    """The error of a background load of ``model`` that failed less than
+    ``FAILED_LOAD_TTL_S`` ago, taken once (``consume``: the caller reports it
+    to the user; a title reads it and leaves it for the turn). A record left
+    by another model, or past its time, is dropped: this request loads anew."""
     failed = BaseEngine._failed_load
-    BaseEngine._failed_load = None
-    if failed is not None and model.same_model(failed.model):
-        return failed.error
-    return None
+    if failed is None:
+        return None
+    if not model.same_model(failed.model) or time.monotonic() - failed.at >= FAILED_LOAD_TTL_S:
+        BaseEngine._failed_load = None
+        return None
+    if consume:
+        BaseEngine._failed_load = None
+    return failed.error
 
 
 def _running_pending_load() -> Optional[_PendingLoad]:
@@ -463,6 +478,7 @@ async def run_load_detached(
     holder: Optional[GenerationHolder] = None,
     *,
     reload_reason: Optional[str] = None,
+    report_failure: bool = True,
 ) -> Any:
     """Run the blocking model load ``fn`` in a worker thread, without making
     its caller's cancellation wait for it.
@@ -476,10 +492,20 @@ async def run_load_detached(
     said (``background_reload_reason``). Every load a request starts goes
     through here: a turn's, a title's, a manual compaction's.
 
-    A background load of ``model`` that failed is not run again: its error
-    is raised here, once (``_end_pending_load``).
+    A background load of ``model`` that failed less than
+    ``FAILED_LOAD_TTL_S`` ago is not run again: its error is raised here
+    (``_end_pending_load``), and taken when ``report_failure`` (the caller
+    shows it to the user; a title, which falls back to its default name,
+    leaves it for the turn).
+
+    Once the backend is stopping (``request_load_stop``), no load starts:
+    ``ModelLoadCancelledException`` at once, which each caller ends on like
+    a load the shutdown stopped -- nothing loads into the conversation drain
+    or past the hard limit.
     """
-    failed = _take_failed_load(model)
+    if _shutdown_requested_at is not None:
+        raise ModelLoadCancelledException("The model is not loaded: the app is shutting down.")
+    failed = _take_failed_load(model, consume=report_failure)
     if failed is not None:
         raise failed
     stop = threading.Event()
@@ -514,6 +540,13 @@ def _stop_load(pending: _PendingLoad, reason: str) -> None:
 
 _SHUTDOWN_REASON = "the app is shutting down"
 
+# ``time.monotonic()`` when the backend was asked to stop
+# (``request_load_stop``), or None: from then on no load starts
+# (``run_load_detached``), and the shutdown's wait for a load runs from
+# then at the latest (``stop_pending_load``). Never cleared in a process:
+# the tests reset it (``tests/conftest.py``).
+_shutdown_requested_at: Optional[float] = None
+
 
 def request_load_stop() -> None:
     """Tell the model load in progress, if any, to stop because the backend
@@ -524,7 +557,12 @@ def request_load_stop() -> None:
     turns' interruptions already queued there, and said there. Its thread
     then ends at its next check, so a title loading the model never holds
     the shutdown's conversation drain; the lifespan waits for it later
-    (``stop_pending_load``), bounded from this moment."""
+    (``stop_pending_load``), bounded from this moment. It is remembered:
+    a load that would start afterwards (a title, a compaction or an arena
+    turn queued on the lock) is refused (``run_load_detached``)."""
+    global _shutdown_requested_at
+    if _shutdown_requested_at is None:
+        _shutdown_requested_at = time.monotonic()
     pending = BaseEngine._pending_load
     if pending is None:
         return
@@ -575,26 +613,30 @@ async def stop_pending_load(timeout_s: float) -> None:
     most ``timeout_s`` seconds from the moment it was told to stop: the
     shutdown, before it stops the child.
 
-    A load the shutdown request already stopped (``request_load_stop``) has
-    had the time since then: only what is left of ``timeout_s`` is waited
-    for, so this wait overlaps uvicorn's and the conversation drain instead
-    of adding to them (``tests/fixtures/shutdown_budget.json``). The thread
-    sees the stop at its next check and terminates the child it spawned. A
-    load that outlasts the bound is one WARNING, and the shutdown goes on:
-    its thread still terminates the child when it gets there, and the
-    child's atexit handler covers the rest.
+    The wait runs from the latest of two moments: the shutdown request
+    (``request_load_stop``) and the load's own stop (by the shutdown, or
+    earlier by another model). A load the request already stopped has had
+    the time since then: only what is left of ``timeout_s`` is waited for, so
+    this wait overlaps uvicorn's and the conversation drain instead of
+    adding to them (``tests/fixtures/shutdown_budget.json``); a load stopped
+    long before and still running gets its full ``timeout_s`` from the
+    request. The thread sees the stop at its next check and terminates the
+    child it spawned. A load that outlasts the bound is one WARNING, and the
+    shutdown goes on: its thread still terminates the child when it gets
+    there, and the child's atexit handler covers the rest.
     """
     pending = _running_pending_load()
     if pending is None:
         return
     _stop_load(pending, _SHUTDOWN_REASON)
-    stopped_at = pending.stopped_at if pending.stopped_at is not None else time.monotonic()
-    remaining = max(0.0, timeout_s - (time.monotonic() - stopped_at))
+    marks = [t for t in (pending.stopped_at, _shutdown_requested_at) if t is not None]
+    since = max(marks) if marks else time.monotonic()
+    remaining = max(0.0, timeout_s - (time.monotonic() - since))
     done, _ = await asyncio.wait({pending.task}, timeout=remaining)
     if not done:
         logger.warning(
             f"The load of model {pending.model.llm_id} did not stop within "
-            f"{timeout_s:.0f} s; shutting down without waiting for it"
+            f"{timeout_s:g} s of being told to stop; shutting down without waiting for it"
         )
 
 
@@ -1813,6 +1855,9 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         async with cls.try_generation_guard(
             GenerationHolder(HOLDER_UNLOAD), model=model, stop_load=True
         ):
+            # A load that failed in the background is the user's to retry
+            # once they unloaded: the next message loads anew.
+            BaseEngine._failed_load = None
             if cls._model is None:
                 return None
             cls.adopt_loaded_model(llm_id, link)

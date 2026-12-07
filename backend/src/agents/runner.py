@@ -3393,6 +3393,10 @@ class AgentRunner:
                     ),
                     title_model,
                     holder,
+                    # A title falls back to its default name: a load that
+                    # failed in the background is left for the turn, which
+                    # shows it to the user.
+                    report_failure=False,
                 )
             except ModelLoadCancelledException as exc:
                 # The shutdown stopped the load: the caller keeps its default.

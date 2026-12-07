@@ -758,8 +758,12 @@ load, behind it; a model delete re-checks under the lock that its model is the l
 (the lock may have waited for another model's load); and `try_generation_guard` refuses with
 409 while it runs, except for the unload that stops it. The shutdown stops it too: the request
 tells it to stop right after the turns are interrupted (`request_load_stop`, from any thread,
-set on the load's loop), and the lifespan waits for it before the engine cleanup
-(`stop_pending_load`, at most 5 s counted from that request). A load is stopped through a flag
+set on the load's loop), and from then on no load starts: a title, a compaction or an arena
+turn that takes the lock afterwards gets `ModelLoadCancelledException` at once (a default
+title, a 409, an interrupted turn), so nothing loads into the drain. The lifespan waits for a
+load still running before the engine cleanup (`stop_pending_load`, at most 5 s counted from the
+latest of the request and the load's own stop, so a load stopped earlier by another model still
+gets its full wait). A load is stopped through a flag
 its worker thread reads (a context variable, so a memory-brake respawn in another thread never
 sees it): the CUDA spawn context checks it after each GGUF read (the header, then the tensor
 table, seconds each on a large file), the spawn path before the old child is stopped and
@@ -768,9 +772,11 @@ before the new one is spawned, the readiness probe at every poll and before the 
 stopped load terminates the child it spawned and raises `ModelLoadCancelledException`, which
 carries no failure code and is never logged as an error; a turn whose load the shutdown stops
 ends as interrupted, a manual compaction answers the neutral 409. A background load that
-fails is one WARNING and is kept as `BaseEngine._failed_load`: the next request for the same
-model gets that error, its failure code included (the CUDA remedies), once and without a
-second load, and logs it there; a request for another model drops it. A request stopped
+fails is one WARNING and is kept as `BaseEngine._failed_load` for `FAILED_LOAD_TTL_S` (60 s):
+the next request for the same model gets that error, its failure code included (the CUDA
+remedies), without a second load, and the first that shows it to the user (a turn, a manual
+compaction) takes it and logs it; a title reads it, keeps its default name and leaves it for
+the turn. A request for another model, the Unload button and the end of its time drop it. A request stopped
 during a reload leaves the reload record alone (the idle/manual record is read before the
 load and taken once the model is resolved) and hands its reason to the background load
 (`background_reload_reason`), so the next message says why the model reloads while it waits.

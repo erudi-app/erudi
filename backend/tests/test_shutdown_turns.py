@@ -589,6 +589,41 @@ class TestTheShutdownOrder:
 
 
 @pytest.mark.integration
+async def test_a_title_that_starts_after_the_stop_request_loads_nothing(
+    test_db_session, mock_llm, monkeypatch, engine
+):
+    """A title that took the lock after the request (it was queued behind
+    another holder) would start a fresh load and hold the drain: it is
+    refused at once, and the conversation keeps its default name."""
+    from src.agents import runner as agent_runner
+    from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME
+    from src.engines.base_engine import request_load_stop
+
+    loads: list = []
+
+    def load(llm, **kwargs):
+        loads.append(1)
+        time.sleep(10)
+
+    monkeypatch.setattr(agent_runner, "build_chat_model", load)
+    service = ConversationService(test_db_session, InMemorySaver())
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+    request_load_stop()
+
+    async def title():
+        async for _ in service.generate_title_stream(conversation.id, "Explain how tides work."):
+            pass
+
+    await asyncio.wait_for(title(), 2)
+
+    assert loads == []
+    test_db_session.expire_all()
+    assert service.conversation_repo.get_conversation_by_id(conversation.id).name == (
+        DEFAULT_CONVERSATION_NAME
+    )
+
+
+@pytest.mark.integration
 async def test_a_title_loading_the_model_does_not_hold_the_shutdown_drain(
     test_db_session, mock_llm, monkeypatch, engine
 ):

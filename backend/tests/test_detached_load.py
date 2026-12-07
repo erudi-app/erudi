@@ -21,6 +21,7 @@ import pytest
 from fastapi import FastAPI
 
 from src.core import api, config
+from src.engines import base_engine as base_engine_module
 from src.core.exceptions import (
     EngineBusyException,
     EngineException,
@@ -533,7 +534,106 @@ async def test_the_shutdown_wait_counts_from_the_stop_request(caplog):
     await _settled()
 
 
-async def test_a_shutdown_request_without_a_load_does_nothing():
+async def test_no_load_starts_once_the_shutdown_was_requested():
+    """A title, a compaction or an arena turn queued on the lock can start a
+    load after the request: it is refused at once, so nothing loads into the
+    drain or past the hard limit."""
+    await asyncio.to_thread(request_load_stop)
+    assert BaseEngine._pending_load is None
+    calls: list = []
+
+    async with asyncio.timeout(1):
+        async with _Engine.generation_guard(model=MODEL_1):
+            with pytest.raises(ModelLoadCancelledException):
+                await run_load_detached(lambda: calls.append(1), MODEL_1)
+    assert calls == []
+    assert BaseEngine._pending_load is None
+
+
+async def test_the_shutdown_wait_counts_from_the_latest_stop(caplog):
+    """A load stopped long before (by another model) and still running when
+    the app stops gets its full wait from the shutdown request, not none."""
+    stuck = threading.Event()
+
+    def deaf_load():
+        stuck.wait(5)
+
+    async def turn():
+        async with _Engine.generation_guard(model=MODEL_1):
+            await run_load_detached(deaf_load, MODEL_1)
+
+    task = asyncio.create_task(turn())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    pending = BaseEngine._pending_load
+    other = asyncio.create_task(_other_model_turn())
+    await asyncio.sleep(0.05)
+    other.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await other
+    assert pending.stop.is_set()
+    pending.stopped_at = time.monotonic() - 60
+    request_load_stop()
+    started = time.perf_counter()
+    with caplog.at_level(logging.WARNING):
+        await stop_pending_load(0.3)
+    assert time.perf_counter() - started >= 0.25
+    (warning,) = [r for r in caplog.records if "did not stop within" in r.getMessage()]
+    assert "within 0.3 s" in warning.getMessage()
+    stuck.set()
+    await _settled()
+
+
+async def test_a_background_failure_expires(monkeypatch):
+    monkeypatch.setattr(base_engine_module, "FAILED_LOAD_TTL_S", 0.05)
+    load = _Load(fail=EngineException("llama-server crashed"))
+    await _detach(load, MODEL_1)
+    load.release.set()
+    await _settled()
+    await asyncio.sleep(0.1)
+
+    async with _Engine.generation_guard(model=MODEL_1):
+        assert await run_load_detached(lambda: "one", MODEL_1) == "one"
+
+
+async def test_unload_forgets_a_background_failure():
+    load = _Load(fail=EngineException("llama-server crashed"))
+    await _detach(load, MODEL_1)
+    load.release.set()
+    await _settled()
+    await asyncio.sleep(0)
+
+    assert await _Engine.unload(1, "/models/one") is None
+
+    async with _Engine.generation_guard(model=MODEL_1):
+        assert await run_load_detached(lambda: "one", MODEL_1) == "one"
+
+
+async def test_a_title_never_consumes_a_background_failure():
+    """The title gets the failure (and falls back to its default) but leaves
+    it for the turn, which shows it to the user."""
+    failure = EngineException("llama-server crashed", engine_code="CUDA_OUT_OF_MEMORY")
+    load = _Load(fail=failure)
+    await _detach(load, MODEL_1)
+    load.release.set()
+    await _settled()
+    await asyncio.sleep(0)
+    calls: list = []
+
+    async with _Engine.generation_guard(model=MODEL_1):
+        with pytest.raises(EngineException) as by_title:
+            await run_load_detached(lambda: calls.append(1), MODEL_1, report_failure=False)
+    async with _Engine.generation_guard(model=MODEL_1):
+        with pytest.raises(EngineException) as by_turn:
+            await run_load_detached(lambda: calls.append(1), MODEL_1)
+
+    assert by_title.value is failure and by_turn.value is failure
+    assert calls == []
+
+
+async def test_a_shutdown_request_without_a_load_does_nothing_to_running_work():
     await asyncio.to_thread(request_load_stop)
     request_load_stop()
     assert BaseEngine._pending_load is None
@@ -604,7 +704,7 @@ async def test_the_lifespan_stops_a_background_load_before_the_engine_cleanup(mo
 
         @staticmethod
         async def stop_pressure_task():
-            await _detach(load, MODEL_1)
+            pass
 
         @staticmethod
         def cleanup():
@@ -635,7 +735,8 @@ async def test_the_lifespan_stops_a_background_load_before_the_engine_cleanup(mo
     monkeypatch.setattr(config, "LLM_Engine", None, raising=False)
 
     async with api.lifespan(FastAPI()):
-        pass
+        # A turn stopped mid-load just before the app is asked to stop.
+        await _detach(load, MODEL_1)
 
     assert order == [("cleanup", True)]
     assert BaseEngine._pending_load is None
