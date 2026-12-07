@@ -14,9 +14,9 @@ SPEC = Path(__file__).parent.parent / "backend.spec"
 
 @pytest.mark.unit
 def test_spec_ships_the_gguf_package():
-    # transformers imports `gguf` LAZILY (AutoTokenizer(gguf_file=...)), which is
-    # invisible to PyInstaller's static analysis. Dropping this hiddenimport
-    # silently breaks tool-calling detection for every GGUF model in frozen
+    # src/engines/gguf_chat_template.py and gguf_memory.py import `gguf` in
+    # function scope only; the hiddenimport pins it against an analysis change.
+    # Without it tool-calling detection breaks for every GGUF model in frozen
     # builds — and with it the agentic KB mode (#171).
     text = SPEC.read_text(encoding="utf-8")
     assert '"gguf"' in text, "backend.spec must keep the 'gguf' hiddenimport (#171)"
@@ -29,19 +29,6 @@ def test_spec_forces_utf8_mode():
     # the locale code page and Unicode log lines kill the handler (#168).
     text = SPEC.read_text(encoding="utf-8")
     assert "X utf8_mode=1" in text, "backend.spec must keep the utf8_mode option (#168)"
-
-
-@pytest.mark.unit
-def test_spec_ships_the_gguf_package_metadata():
-    # The gguf MODULE alone is not enough: transformers gates its GGUF path
-    # through is_gguf_available(), which reads the package version via
-    # importlib.metadata. Without the dist-info the version is 'N/A' and
-    # version.parse() raises — same product symptom as the missing module:
-    # tool-calling detection dead, agentic KB mode never activates (#206).
-    text = SPEC.read_text(encoding="utf-8")
-    assert (
-        'copy_metadata("gguf")' in text
-    ), "backend.spec must ship gguf's dist-info via copy_metadata (#206)"
 
 
 @pytest.mark.unit
