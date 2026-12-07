@@ -41,6 +41,7 @@ from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.turns import (
     ConversationTurns,
+    conversation_turns,
     TurnStop,
     TurnStopped,
     interrupt_active_turns,
@@ -50,6 +51,11 @@ from src.engines.base_engine import wait_shielded
 from tests.test_conversations import _parse_ndjson
 from tests.test_download_stop import TestLifespanStopsDownloadsFirst as _LifespanHarness
 from tests.test_turn_lifecycle import _FakeEngine, _HangingModel, _model, _rows, _thread
+
+
+QUEUED = "5b1d7c2e-3a4f-4e6b-9c8d-0e1f2a3b4c5d"
+TURN_A = "6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40"
+TURN_B = "a3d8f0c1-5b2e-4f69-9e7a-0c4b1d2e3f56"
 
 
 @pytest.fixture
@@ -96,14 +102,16 @@ class TestTheRegistry:
         # A title or a compaction is not interrupted: the drain waits for it.
         assert turns.stop_of(title) is None
 
-    async def test_a_turn_registered_after_the_interrupt_is_stopped_at_once(self):
+    async def test_the_registry_says_the_backend_is_stopping_once_interrupted(self):
+        """What a query reads before it registers: a turn asked for after
+        the stop is refused before anything is written (TestAQueryAfterTheStop)."""
         turns = ConversationTurns()
         turns.begin(1)
+        assert not turns.is_stopping()
+
         turns.interrupt_turns()
 
-        late = turns.begin(1)
-
-        assert turns.stop_of(late).requested
+        assert turns.is_stopping()
 
     async def test_the_interrupt_reaches_the_loop_from_another_thread(self):
         turns = ConversationTurns()
@@ -151,6 +159,24 @@ class TestTheRegistry:
         turns.end(2, title)
 
         await asyncio.wait_for(drained, 1)
+
+    async def test_the_drain_waits_for_a_conversation_being_deleted(self):
+        turns = ConversationTurns()
+        deleting = asyncio.Event()
+
+        async def delete():
+            async with turns.closing(1):
+                await deleting.wait()
+
+        deletion = asyncio.create_task(delete())
+        await asyncio.sleep(0.02)
+        drained = asyncio.create_task(turns.drain(10))
+        await asyncio.sleep(0.1)
+        assert not drained.done()
+
+        deleting.set()
+        await asyncio.wait_for(drained, 1)
+        await deletion
 
     async def test_the_drain_is_bounded_and_says_what_it_left(self, caplog):
         turns = ConversationTurns()
@@ -351,6 +377,99 @@ class TestATurnTheBackendStops:
             await task
 
 
+@pytest.mark.integration
+class TestAQueryAfterTheStop:
+    """A turn asked for once the backend is stopping is refused before
+    anything is written, like one on a conversation being deleted: no
+    question row, no queued message consumed, no regenerate taken back."""
+
+    async def _refused(self, service, conversation_id, payload) -> list:
+        events = _parse_ndjson(
+            [chunk async for chunk in service.query_and_respond_stream(conversation_id, payload)]
+        )
+        assert [e["t"] for e in events] == ["error", "done"]
+        assert events[-1]["user_message_id"] is None
+        assert events[-1]["assistant_message_id"] is None
+        return events
+
+    async def test_a_query_sent_after_the_stop_keeps_its_queued_message(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        from src.domains.conversations.queue import ConversationQueueService
+
+        _model(monkeypatch, lambda: _HangingModel(messages=iter([]), first="never "))
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        queue = ConversationQueueService(test_db_session)
+        queue.add(conversation.id, QUEUED, "queued question")
+        test_db_session.commit()
+        interrupt_active_turns()
+
+        await self._refused(
+            service,
+            conversation.id,
+            ConversationQuery(question="queued question", queue_id=QUEUED),
+        )
+
+        assert _rows(service, conversation.id) == []
+        assert [item.id for item in queue.list(conversation.id)] == [QUEUED]
+        assert await _thread(checkpointer, conversation.id) == []
+
+    async def test_a_regenerate_sent_after_the_stop_takes_nothing_back(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        from tests.test_retract_turn import _seed_rows, _seed_thread, _shape
+
+        _model(monkeypatch, lambda: _HangingModel(messages=iter([]), first="never "))
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service, conversation.id, [("user", "q0", TURN_A, None), ("llm", "a0", None, None)]
+        )
+        await _seed_thread(
+            checkpointer, conversation.id, [HumanMessage("q0", id=TURN_A), AIMessage("a0")]
+        )
+        question_id = service.message_repo.get_messages_by_conversation(conversation.id)[0].id
+        interrupt_active_turns()
+
+        await self._refused(
+            service,
+            conversation.id,
+            ConversationQuery(
+                regenerate=True, client_turn_id=TURN_B, regenerate_user_message_id=question_id
+            ),
+        )
+
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q0"),
+            ("ai", "a0"),
+        ]
+
+    async def test_a_turn_still_waiting_for_earlier_work_when_the_stop_comes_writes_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _model(monkeypatch, lambda: _HangingModel(messages=iter([]), first="never "))
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        earlier = conversation_turns.begin(conversation.id, kind="title")
+        events: list = []
+
+        task = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
+        await asyncio.sleep(0.1)
+        interrupt_active_turns()
+        conversation_turns.end(conversation.id, earlier)
+        await asyncio.wait_for(task, 10)
+
+        assert [e["t"] for e in events] == ["error", "done"]
+        assert events[-1]["user_message_id"] is None
+        assert _rows(service, conversation.id) == []
+
+
 # =====================================================================
 # UNIT - the lifespan and the launcher
 # =====================================================================
@@ -375,6 +494,26 @@ class TestTheShutdownOrder:
             "stop_active_downloads",
             "stop_postgres",
         ]
+
+    async def test_the_lifespan_says_its_shutdown_has_begun_before_its_first_step(
+        self, monkeypatch
+    ):
+        """run.py reads it: a loop too stuck to start the lifespan shutdown is
+        not waited for until the hard limit."""
+        order: list = []
+        _LifespanHarness()._arm(monkeypatch, order)
+        app = FastAPI()
+        app.state.services_stopping = threading.Event()
+
+        async def stop_work(timeout):
+            order.append(("begun", app.state.services_stopping.is_set()))
+
+        monkeypatch.setattr(api, "stop_conversation_work", stop_work)
+
+        async with api.lifespan(app):
+            assert not app.state.services_stopping.is_set()
+
+        assert order[0] == ("begun", True)
 
     def test_request_shutdown_interrupts_the_turns_before_the_exit_flag(self, monkeypatch):
         seen: list[bool] = []

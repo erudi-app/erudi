@@ -142,6 +142,13 @@ GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS = 5
 # (which joins executor threads) for as long as the transfer lasts (#706).
 # The wait for the server thread and the process exit are each bounded by it.
 EXIT_GRACE_SECONDS = 2.0
+# uvicorn starts the lifespan shutdown at most GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS
+# after should_exit (plus its loop tick and a 0.1 s pause). A lifespan that has
+# not begun stopping its services by that and this margin never will: the
+# server loop is stuck (a call blocking it), and waiting for the hard limit
+# would only make a restart take a minute (#817). The launcher leaves then.
+LIFESPAN_START_MARGIN_SECONDS = 3.0
+LIFESPAN_START_LIMIT_SECONDS = GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + LIFESPAN_START_MARGIN_SECONDS
 # Outer bound from the shutdown request itself, for a lifespan shutdown that
 # never reports: with the data-folder lock, an immortal backend would keep
 # the next Erudi from starting. Every bounded step of a clean shutdown fits
@@ -498,11 +505,25 @@ def request_shutdown(server: "uvicorn.Server") -> None:
     server.should_exit = True
 
 
+def _log_shutdown_cut_short(message: str) -> None:
+    """One ERROR for a shutdown the launcher stops waiting for: the lifespan
+    may not have stopped the database, and the next start then pays a crash
+    recovery."""
+    try:
+        from src.core.logging import logger
+
+        logger.error(message)
+    except Exception:
+        pass  # logging must never keep the process alive
+
+
 def wait_for_server(
     server: "uvicorn.Server",
     server_thread: threading.Thread,
     services_stopped: threading.Event,
     *,
+    services_stopping: "threading.Event | None" = None,
+    start_limit: float = LIFESPAN_START_LIMIT_SECONDS,
     grace: float = EXIT_GRACE_SECONDS,
     hard_limit: float = SHUTDOWN_HARD_LIMIT_SECONDS,
     poll: float = 0.25,
@@ -510,9 +531,12 @@ def wait_for_server(
     """Wait for the server thread; bounded only once a shutdown is under way.
 
     Returns when the thread ended, ``grace`` seconds after the lifespan
-    reported its services stopped, or ``hard_limit`` seconds after the
-    shutdown was requested, whichever comes first. A running backend is never
-    cut short: both bounds start with the shutdown.
+    reported its services stopped, ``start_limit`` seconds after the
+    shutdown was requested when the lifespan has not begun stopping its
+    services by then (``services_stopping``: a server loop that stuck never
+    gets there, #817), or ``hard_limit`` seconds after the request, whichever
+    comes first. A running backend is never cut short: every bound starts
+    with the shutdown.
     """
     requested_at = None
     stopped_at = None
@@ -525,19 +549,24 @@ def wait_for_server(
             stopped_at = now
         if stopped_at is not None and now - stopped_at >= grace:
             return
+        if (
+            requested_at is not None
+            and services_stopping is not None
+            and not services_stopping.is_set()
+            and now - requested_at >= start_limit
+        ):
+            _log_shutdown_cut_short(
+                f"The server loop did not start its shutdown {start_limit:g}s after it was "
+                f"requested (it is stuck); exiting without it (the next start may run a "
+                f"database crash recovery)"
+            )
+            return
         if requested_at is not None and now - requested_at >= hard_limit:
-            try:
-                from src.core.logging import logger
-
-                # The operation did not happen: the lifespan may not have
-                # stopped the database, and the next start then pays a crash
-                # recovery. A last resort, hence an ERROR.
-                logger.error(
-                    f"Shutdown not finished {hard_limit:g}s after it was requested; exiting "
-                    f"without it (the next start may run a database crash recovery)"
-                )
-            except Exception:
-                pass  # logging must never keep the process alive
+            # The operation did not happen: a last resort, hence an ERROR.
+            _log_shutdown_cut_short(
+                f"Shutdown not finished {hard_limit:g}s after it was requested; exiting "
+                f"without it (the next start may run a database crash recovery)"
+            )
             return
 
 
@@ -587,7 +616,10 @@ def arm_exit_deadline(grace: float = EXIT_GRACE_SECONDS, hard_exit=os._exit) -> 
 
 
 def finish_after_ready(
-    server: "uvicorn.Server", server_thread: threading.Thread, services_stopped: threading.Event
+    server: "uvicorn.Server",
+    server_thread: threading.Thread,
+    services_stopped: threading.Event,
+    services_stopping: threading.Event,
 ) -> None:
     """The launcher's life after ``ready``: wait for the shutdown, then leave.
 
@@ -595,7 +627,7 @@ def finish_after_ready(
     the parent was killed (#706) stdout is a broken pipe, and nothing written
     to it may stand between the shutdown and a bounded exit.
     """
-    wait_for_server(server, server_thread, services_stopped)
+    wait_for_server(server, server_thread, services_stopped, services_stopping=services_stopping)
     arm_exit_deadline()
     emit_event({"event": "shutdown"})
 
@@ -1043,6 +1075,10 @@ def main() -> None:
     # from there (wait_for_server, arm_exit_deadline).
     services_stopped = threading.Event()
     fastapi_app.state.services_stopped = services_stopped
+    # Set by the lifespan when it begins stopping its services: a loop that
+    # has not by LIFESPAN_START_LIMIT_SECONDS is stuck (wait_for_server).
+    services_stopping = threading.Event()
+    fastapi_app.state.services_stopping = services_stopping
 
     server = uvicorn.Server(
         # access_log=False: uvicorn's unstructured per-request lines are
@@ -1102,7 +1138,7 @@ def main() -> None:
         while time.time() < deadline:
             if port_open(host, port):
                 emit_event({"event": "ready", "port": port})
-                finish_after_ready(server, server_thread, services_stopped)
+                finish_after_ready(server, server_thread, services_stopped, services_stopping)
                 break
 
             if not server_thread.is_alive():

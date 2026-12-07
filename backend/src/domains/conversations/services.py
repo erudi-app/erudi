@@ -208,6 +208,13 @@ def _done_event(user_message_id: Optional[int], assistant_message_id: Optional[i
     }
 
 
+def _stopping_refusal(conversation_id: int) -> dict:
+    """The ``error`` event of a turn refused because the backend is stopping
+    (#817), logged: an outcome the app asked for, not a defect."""
+    logger.info(f"Query refused: the backend is stopping (conversation {conversation_id})")
+    return {"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()}
+
+
 def build_stream_error_event(answer_event: dict) -> dict:
     """The wire ``error`` event for a sentinel-carrying answer event.
 
@@ -1077,9 +1084,14 @@ class ConversationService:
         conversation from its first statement to its last persistence
         (``src.domains.conversations.turns``): a delete waits for it to end.
 
-        A conversation being deleted takes no new turn: the stream is the
-        ``error`` event and ``done`` (no ids), and nothing is written.
+        A conversation being deleted takes no new turn, and neither does a
+        backend that is stopping (#817): the stream is the ``error`` event
+        and ``done`` (no ids), and nothing is written.
         """
+        if conversation_turns.is_stopping():
+            yield _ndjson(_stopping_refusal(conversation_id))
+            yield _ndjson(_done_event(None, None))
+            return
         turn = conversation_turns.begin(conversation_id)
         if turn is None:
             # The user left it (an ephemeral conversation) or deleted it: an
@@ -1184,7 +1196,9 @@ class ConversationService:
         ``TurnStop``, requested by ``ConversationTurns.interrupt_turns``) ends
         the same way, by itself: the runner gets the cancellation a Stop
         delivers and closes the turn in the thread, the answer is persisted
-        like a Stop's, and the stream still ends on ``done`` with both ids.
+        like a Stop's, and the stream still ends on ``done`` with both ids. A
+        turn the backend began stopping before its question was written
+        writes nothing: the ``error`` event, then ``done`` without ids.
         """
         start_s = time.perf_counter()
         # Local-first policy: log the question content (bounded), never image
@@ -1207,6 +1221,14 @@ class ConversationService:
             # (``_take_back_for_regenerate``): two waits in a row would let
             # it outlast what the work after it waits for the section.
             await conversation_turns.wait_for_open(conversation_id, exclude=turn)
+        stop = conversation_turns.stop_of(turn)
+        if stop.requested:
+            # The backend began stopping while the turn waited (#817): it
+            # writes nothing -- no question, no queued message consumed, no
+            # regenerate taken back.
+            yield _ndjson(_stopping_refusal(conversation_id))
+            yield _ndjson(_done_event(None, None))
+            return
         if payload.client_turn_id is not None and await run_in_threadpool(
             self.message_repo.has_client_turn_id, conversation_id, payload.client_turn_id
         ):
@@ -1374,6 +1396,11 @@ class ConversationService:
                 # Read BEFORE the user message is persisted: a new conversation
                 # shows its first-reply hint, not the idle-reload notice.
                 has_turns = await run_in_threadpool(self.message_repo.has_messages, conversation_id)
+                if stop.requested:
+                    # Stopped while it read its documents: still nothing written.
+                    yield _ndjson(_stopping_refusal(conversation_id))
+                    yield _ndjson(_done_event(None, None))
+                    return
                 try:
                     await _write_shielded(
                         _persist_question,
@@ -1510,7 +1537,6 @@ class ConversationService:
             # turn's stop (#817, ``TurnStop.next_of``): the backend stopping
             # cancels the read in progress the way a Stop does, and the turn
             # then ends below (``TurnStopped``).
-            stop = conversation_turns.stop_of(turn)
             async with contextlib.aclosing(
                 self.runner.astream_text(
                     llm=llm,

@@ -56,15 +56,16 @@ name a message that is gone and are not saved.
 A backend asked to stop (#817) stops the turns before anything they write
 to: ``interrupt_turns`` (``interrupt_active_turns``, called by every
 shutdown path of ``backend/run.py``, from any thread) stops each turn
-(``stop_of``, a ``TurnStop``), and a turn registered after it is stopped
-from the start. The stop reaches the model call the way a client's Stop
+(``stop_of``, a ``TurnStop``); a turn asked for from then on
+(``is_stopping``), or one stopped before its question was written, is
+refused before it writes anything. The stop reaches the model call the way a client's Stop
 does (an anyio cancellation, so what a Stop waits for, a model being
 loaded, is waited for too), and the turn ends like a Stop (what it
 streamed is persisted, or the interrupted marker) but still says ``done``.
 The lifespan's first shutdown step (``stop_conversation_work``) interrupts
-them again and waits, bounded, for every piece of work registered here to
-end (``drain``): a title, a compaction or a section is not interrupted,
-only waited for.
+them again and waits, bounded, for every piece of work registered here and
+every delete closing a conversation to end (``drain``): a title, a
+compaction, a section or a delete is not interrupted, only waited for.
 
 One registry per process, on the event loop: no lock is needed, since
 ``begin`` and the start of ``closing`` run without awaiting. Each turn's
@@ -98,6 +99,10 @@ OPEN_WORK_WAIT_S = 15.0
 # thread's older checkpoints that follows a take-back or a regenerate runs
 # after the section, outside this budget.
 SECTION_WAIT_S = 30.0
+
+# How often the shutdown's drain reads the registry again while only
+# conversation deletes (``closing``) are left: they register no event.
+_CLOSING_POLL_S = 0.05
 
 # What a registered piece of work is: a turn (``query_and_respond_stream``,
 # the only one that writes message rows), a title, a manual compaction, or an
@@ -221,29 +226,41 @@ class ConversationTurns:
                 f"Interrupting {len(stopping)} conversation turn(s): the backend is stopping"
             )
 
+    def is_stopping(self) -> bool:
+        """Whether the backend is stopping (``interrupt_turns`` ran): a turn
+        asked for from then on is refused before anything is written."""
+        return self._stopping
+
     async def drain(self, timeout: float) -> None:
-        """Wait for every piece of work registered here to end, at most
-        ``timeout`` seconds; past it, one WARNING and the caller goes on."""
+        """Wait for every piece of work registered here, and every delete
+        closing a conversation (``closing``), to end, at most ``timeout``
+        seconds; past it, one WARNING and the caller goes on."""
         deadline = time.monotonic() + timeout
         announced = False
         while True:
             open_work = [work for works in self._open.values() for work in works]
-            if not open_work:
+            running = len(open_work) + sum(self._closing.values())
+            if not running:
                 return
             if not announced:
                 announced = True
                 logger.info(
-                    f"Waiting for {len(open_work)} piece(s) of conversation work to end "
+                    f"Waiting for {running} piece(s) of conversation work to end "
                     f"before stopping the services"
                 )
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 logger.warning(
-                    f"{len(open_work)} piece(s) of conversation work still running "
+                    f"{running} piece(s) of conversation work still running "
                     f"{timeout:g} s after the shutdown began; stopping without them "
                     f"(what they still write may be lost)"
                 )
                 return
+            if not open_work:
+                # Only deletes are left: they register no event, so the
+                # registry is read again shortly.
+                await asyncio.sleep(min(_CLOSING_POLL_S, remaining))
+                continue
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(remaining):
                     for work in open_work:

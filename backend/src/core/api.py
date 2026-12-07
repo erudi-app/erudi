@@ -627,7 +627,14 @@ async def _stop_services(app: FastAPI) -> None:
     Each step is guarded: one that fails is logged (ERROR, with its
     traceback) and the next ones still run, so the embedded PostgreSQL
     cluster is stopped whatever came before it.
+
+    ``app.state.services_stopping`` (a ``threading.Event`` run.py injects) is
+    set first: the launcher stops waiting early for a server loop too stuck
+    to get here (#817, ``run.wait_for_server``).
     """
+    services_stopping = getattr(app.state, "services_stopping", None)
+    if services_stopping is not None:
+        services_stopping.set()
 
     async def step(name: str, action) -> None:
         try:

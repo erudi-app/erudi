@@ -19,7 +19,9 @@ import pytest
 import run
 from src.agents.runner import INTERRUPTED_WRITE_TIMEOUT_S
 from src.core import api
+from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
+from src.ingestion.chunking import REAPER_JOIN_TIMEOUT_S
 
 pytestmark = pytest.mark.unit
 
@@ -29,18 +31,17 @@ _BUDGET = json.loads(
 _BACKEND = _BUDGET["backend"]
 _ELECTRON_GRACE_S = _BUDGET["electron"]["backend_shutdown_grace_ms"] / 1000
 
-# The joins of the lifespan steps whose bound is not a named constant: the
-# inference child (``_terminate_process``: 5 s, then 2 s after the kill), the
-# Knowledge Base embedding child (the same 5 + 2 s) and the e5 tokenizer's
-# reaper (5 s). What the hard limit leaves after them is the cluster's own
-# ``pg_ctl stop -m fast``.
-_CHILD_JOINS_S = 7 + 7 + 5
+# The joins of the lifespan's child stops: the inference child and the
+# Knowledge Base embedding child (each: the stop signal, then the kill), and
+# the e5 tokenizer's reaper.
+_CHILD_JOINS_S = 2 * (CHILD_STOP_TIMEOUT_S + CHILD_KILL_TIMEOUT_S) + REAPER_JOIN_TIMEOUT_S
 
 
 def test_the_backend_values_are_the_table_s():
     assert run._STDIN_POLL_SECONDS == _BACKEND["stdin_poll_seconds"]
     assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS == _BACKEND["graceful_shutdown_timeout_seconds"]
     assert api.CONVERSATION_WORK_STOP_SECONDS == _BACKEND["conversation_work_stop_seconds"]
+    assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
 
@@ -55,8 +56,22 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
         + api.DOWNLOAD_STOP_TIMEOUT_SECONDS
         + SHUTDOWN_PURGE_SECONDS
         + _CHILD_JOINS_S
+        + _BACKEND["postgres_stop_seconds"]
     )
     assert clean < run.SHUTDOWN_HARD_LIMIT_SECONDS
+
+
+def test_a_loop_that_never_starts_its_shutdown_is_given_up_well_before_the_hard_limit():
+    """uvicorn starts the lifespan shutdown at most its graceful timeout after
+    the request; past it and the margin, the loop is stuck and the launcher
+    leaves (``run.wait_for_server``) instead of waiting for the hard limit."""
+    assert run.LIFESPAN_START_LIMIT_SECONDS == (
+        run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + run.LIFESPAN_START_MARGIN_SECONDS
+    )
+    assert (
+        run._STDIN_POLL_SECONDS + run.LIFESPAN_START_LIMIT_SECONDS + run.EXIT_GRACE_SECONDS
+        < run.SHUTDOWN_HARD_LIMIT_SECONDS / 4
+    )
 
 
 def test_an_interrupted_turn_closes_its_thread_inside_the_conversation_work_wait():

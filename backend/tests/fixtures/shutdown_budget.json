@@ -1,9 +1,11 @@
 {
-  "_comment": "How long a backend asked to stop may take, and how long Electron waits for it before the hard kill (taskkill /F /T on Windows, SIGTERM to the process group elsewhere). Read by backend/tests/test_shutdown_budget.py (against backend/run.py and src/core/api.py) and by frontend/src/utils/backendShutdown.test.js (against the Electron side): Electron always gives the backend more time than the backend's own outer bound, so the hard kill is only ever the last resort for a backend that no longer runs its own shutdown. Seconds, except the Electron value (milliseconds).",
+  "_comment": "How long a backend asked to stop may take, and how long Electron waits for it before the hard kill (taskkill /F /T on Windows, SIGTERM to the process group elsewhere). Read by backend/tests/test_shutdown_budget.py (against backend/run.py and src/core/api.py) and by frontend/src/utils/backendShutdown.test.js (against the Electron side): Electron always gives the backend more time than the backend's own outer bound, so the hard kill is only ever the last resort for a backend that no longer runs its own shutdown. `postgres_stop_seconds` is an allowance, not a bound the code enforces: what a clean `pg_ctl stop -m fast` takes, reserved inside the hard limit. Seconds, except the Electron value (milliseconds).",
   "backend": {
     "stdin_poll_seconds": 0.25,
     "graceful_shutdown_timeout_seconds": 5,
     "conversation_work_stop_seconds": 15,
+    "lifespan_start_margin_seconds": 3,
+    "postgres_stop_seconds": 5,
     "shutdown_hard_limit_seconds": 60,
     "exit_grace_seconds": 2
   },
