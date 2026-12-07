@@ -32,6 +32,7 @@ from src.engines.base_engine import (
     GenerationHolder,
     ModelRef,
     load_stop_requested,
+    request_load_stop,
     run_load_detached,
     stop_pending_load,
 )
@@ -486,6 +487,56 @@ async def test_the_shutdown_stops_the_load_and_waits_for_its_thread(caplog):
     assert load.saw_stop
     assert pending.task.done()
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_a_shutdown_request_from_another_thread_stops_the_load(caplog):
+    """``run.request_shutdown`` asks from a signal handler or a watcher
+    thread: the stop is set on the load's loop, and said there."""
+    load = _Load()
+    await _detach(load, MODEL_1)
+    with caplog.at_level(logging.INFO):
+        await asyncio.to_thread(request_load_stop)
+        await _settled()
+    assert load.saw_stop
+    assert any(
+        "Stopping the load of model 1: the app is shutting down" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+async def test_the_shutdown_wait_counts_from_the_stop_request(caplog):
+    """The stop is requested at the shutdown request, long before the
+    lifespan's step: its bound runs from then, so it overlaps the
+    conversation drain instead of adding to it (the shutdown budget)."""
+    stuck = threading.Event()
+
+    def deaf_load():
+        stuck.wait(5)
+
+    async def turn():
+        async with _Engine.generation_guard(model=MODEL_1):
+            await run_load_detached(deaf_load, MODEL_1)
+
+    task = asyncio.create_task(turn())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    request_load_stop()
+    await asyncio.sleep(0.3)
+    started = time.perf_counter()
+    with caplog.at_level(logging.WARNING):
+        await stop_pending_load(0.3)
+    assert time.perf_counter() - started < 0.1
+    assert any("did not stop within" in r.getMessage() for r in caplog.records)
+    stuck.set()
+    await _settled()
+
+
+async def test_a_shutdown_request_without_a_load_does_nothing():
+    await asyncio.to_thread(request_load_stop)
+    request_load_stop()
+    assert BaseEngine._pending_load is None
 
 
 async def test_the_shutdown_wait_is_bounded(caplog):

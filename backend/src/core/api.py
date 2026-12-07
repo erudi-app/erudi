@@ -85,7 +85,12 @@ from src.core.exceptions import (
 from src.core import config
 from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
 from src.core.request_context import new_request_id, request_id_var
-from src.engines.base_engine import BaseEngine, drain_pending_reset, stop_pending_load
+from src.engines.base_engine import (
+    BaseEngine,
+    drain_pending_reset,
+    request_load_stop,
+    stop_pending_load,
+)
 from src.engines.cuda_compatibility import cuda_preflight_notice
 from src.launcher.events import emit_event
 from src.core.logging import logger
@@ -96,7 +101,7 @@ from src.domains.llms.services import stop_active_downloads
 from src.domains.arena.endpoints import router as arena_router
 from src.domains.conversations.endpoints import router as conversations_router
 from src.domains.conversations.ephemeral import purge_at_shutdown, sweep_at_start
-from src.domains.conversations.turns import stop_conversation_work
+from src.domains.conversations.turns import interrupt_active_turns, stop_conversation_work
 from src.domains.hardware.endpoints import router as hardware_router
 from src.domains.knowledge_base.endpoints import router as knowledge_base_router
 from src.domains.startup.endpoints import router as startup_router
@@ -512,8 +517,12 @@ DOWNLOAD_STOP_TIMEOUT_SECONDS = 3.0
 
 # How long the shutdown waits for a model load in progress to stop (a load a
 # stopped request left running in the background, or one a request still
-# waits for). Its thread sees the stop within one readiness poll (0.4 s, or
-# a /health request's 2 s timeout), then terminates the child it spawned.
+# waits for), counted from the moment it was told to stop: the shutdown
+# request (``run.request_shutdown``, ``request_load_stop``), so the wait
+# overlaps uvicorn's and the conversation drain (``shutdown_budget.json``).
+# Its thread sees the stop at its next check (a readiness poll, 0.4 s, or a
+# /health request's 2 s timeout; a GGUF read on CUDA), then terminates the
+# child it spawned.
 LOAD_STOP_TIMEOUT_SECONDS = 5.0
 
 
@@ -651,6 +660,13 @@ async def _stop_services(app: FastAPI) -> None:
         except Exception as exc:
             logger.error(f"Shutdown step {name} failed: {exc}", exc_info=exc)
 
+    # The turns are interrupted, then a model load in progress is told to
+    # stop (#818), as ``run.request_shutdown`` does (again here, for a
+    # shutdown that did not come through it): after the turns, so a turn
+    # still waiting for its load leaves on the interrupted path; before the
+    # drain below, which a title loading the model would otherwise hold.
+    await step("interrupt_active_turns", interrupt_active_turns)
+    await step("request_load_stop", request_load_stop)
     # The conversation work FIRST (#817): a turn interrupted by the shutdown
     # persists its answer, and closes its thread, before the engine, the
     # checkpointer and the database stop under it.

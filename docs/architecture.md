@@ -389,9 +389,13 @@ At rest, after boot, the backend loads neither a model nor the document parsers 
 first document read.
 
 Shutdown first ends the conversation work: the turns, interrupted when the shutdown was
-requested, save their answers like a Stop, and every piece of conversation work is awaited
-(at most 15 s). Then it reverses the order: interrupt the downloads, cancel the backfill
-task, stop the watchdog, stop the cleanup task, clean up the engine, delete the ephemeral
+requested, save their answers like a Stop; a model load in progress is told to stop right
+after them (a turn stopped mid-load has left it running in the background, and a new
+conversation's title is what loads its model, which would otherwise hold the drain); and every
+piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
+the downloads, cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
+the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier
+ones), clean up the engine, delete the ephemeral
 conversations still open (at most 10 s; the next start's sweep is the guarantee), close the
 checkpointer, close the KB store, and stop the PostgreSQL cluster last. Electron waits longer
 than the backend's own bound on all of this before it kills the process tree
@@ -752,8 +756,10 @@ and contention ticks skip their sample while a load runs, before and after takin
 lock while waiting for the load would queue a turn of another model, the one that stops the
 load, behind it; a model delete re-checks under the lock that its model is the loaded one
 (the lock may have waited for another model's load); and `try_generation_guard` refuses with
-409 while it runs, except for the unload that stops it. The shutdown stops it too
-(`stop_pending_load`, at most 5 s), before the engine cleanup. A load is stopped through a flag
+409 while it runs, except for the unload that stops it. The shutdown stops it too: the request
+tells it to stop right after the turns are interrupted (`request_load_stop`, from any thread,
+set on the load's loop), and the lifespan waits for it before the engine cleanup
+(`stop_pending_load`, at most 5 s counted from that request). A load is stopped through a flag
 its worker thread reads (a context variable, so a memory-brake respawn in another thread never
 sees it): the CUDA spawn context checks it after each GGUF read (the header, then the tensor
 table, seconds each on a large file), the spawn path before the old child is stopped and

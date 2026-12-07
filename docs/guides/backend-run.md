@@ -212,14 +212,22 @@ interrupts every model download: each transfer stops at its next chunk. It then 
 every conversation turn (`src/domains/conversations/turns.py`): the model call of each one
 gets the cancellation a Stop delivers, the turn is closed in the thread, the text streamed
 so far is saved (the interrupted marker when there was none), and its stream still ends on
-`done` with both row ids. uvicorn's wait for in-flight requests is bounded
+`done` with both row ids. Right after, it tells a model load in progress to stop
+(`request_load_stop`, `src/engines/base_engine.py`): a turn stopped while its model loads leaves at
+once and the load goes on in the background, and a new conversation's title is what loads its
+model, so a load would otherwise outlast the turns and hold the drain below. It comes after the
+turns, so a turn still waiting for its load ends on the interrupted path, never on a stopped-load
+error. uvicorn's wait for in-flight requests is bounded
 (`GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS`, 5 s; a download is a request's background task), then
-the lifespan shutdown runs. Its first step interrupts the turns again and waits, for at most
+the lifespan shutdown runs. It interrupts the turns and tells the load to stop again, in that
+order (for a shutdown that did not come through `request_shutdown`), then its first step waits, for at most
 `CONVERSATION_WORK_STOP_SECONDS` (15 s), for every piece of conversation work to end: a turn
 whose request uvicorn cancelled still writes its answer in its `finally`, and uvicorn starts
 the lifespan in the same instant as that cancellation. Then the downloads are interrupted
-again and their tasks awaited for a few seconds, the inference child is terminated and the
-embedded PostgreSQL cluster is stopped. An interrupted download writes nothing more: its
+again and their tasks awaited for a few seconds, the stopped model load is awaited
+(`LOAD_STOP_TIMEOUT_SECONDS`, 5 s counted from the moment it was told to stop, so this wait
+overlaps uvicorn's and the drain; its thread terminates the child it spawned), the inference
+child is terminated and the embedded PostgreSQL cluster is stopped. An interrupted download writes nothing more: its
 job stays `running` and its partial files stay on disk, and the next start resolves both (a
 complete artifact is kept, anything else removed and the job recorded as interrupted by the
 shutdown).

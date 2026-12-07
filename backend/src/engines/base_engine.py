@@ -367,6 +367,9 @@ class _PendingLoad:
     # Its caller was cancelled: nobody reads its outcome, so the done
     # callback says how it ended.
     detached: bool = False
+    # ``time.monotonic()`` when it was told to stop, or None: the shutdown's
+    # wait for it runs from then (``stop_pending_load``).
+    stopped_at: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -502,9 +505,44 @@ async def run_load_detached(
 
 
 def _stop_load(pending: _PendingLoad, reason: str) -> None:
-    if not pending.stop.is_set():
-        pending.stop.set()
-        logger.info(f"Stopping the load of model {pending.model.llm_id}: {reason}")
+    if pending.task.done() or pending.stop.is_set():
+        return
+    pending.stopped_at = time.monotonic()
+    pending.stop.set()
+    logger.info(f"Stopping the load of model {pending.model.llm_id}: {reason}")
+
+
+_SHUTDOWN_REASON = "the app is shutting down"
+
+
+def request_load_stop() -> None:
+    """Tell the model load in progress, if any, to stop because the backend
+    is stopping. Safe from a signal handler and from any thread
+    (``run.request_shutdown`` calls it right after it interrupted the
+    conversation turns, so a turn still waiting for its load leaves on the
+    interrupted path first): the stop is set on the load's loop, after the
+    turns' interruptions already queued there, and said there. Its thread
+    then ends at its next check, so a title loading the model never holds
+    the shutdown's conversation drain; the lifespan waits for it later
+    (``stop_pending_load``), bounded from this moment."""
+    pending = BaseEngine._pending_load
+    if pending is None:
+        return
+    loop = pending.task.get_loop()
+    if loop.is_closed():
+        return
+    try:
+        on_loop = asyncio.get_running_loop() is loop
+    except RuntimeError:
+        on_loop = False
+    if on_loop:
+        _stop_load(pending, _SHUTDOWN_REASON)
+        return
+    try:
+        loop.call_soon_threadsafe(_stop_load, pending, _SHUTDOWN_REASON)
+    except RuntimeError:
+        # The loop closed since the check above: nothing of the load runs.
+        pass
 
 
 async def settle_pending_load(model: Optional[ModelRef] = None, *, stop: bool = False) -> None:
@@ -534,18 +572,25 @@ async def settle_pending_load(model: Optional[ModelRef] = None, *, stop: bool = 
 
 async def stop_pending_load(timeout_s: float) -> None:
     """Stop the model load in progress, if any, and wait for its thread at
-    most ``timeout_s`` seconds: the shutdown, before it stops the child.
+    most ``timeout_s`` seconds from the moment it was told to stop: the
+    shutdown, before it stops the child.
 
-    The thread sees the stop within one readiness poll and terminates the
-    child it spawned. A load that outlasts the bound is one WARNING, and the
-    shutdown goes on: its thread still terminates the child when it gets
-    there, and the child's atexit handler covers the rest.
+    A load the shutdown request already stopped (``request_load_stop``) has
+    had the time since then: only what is left of ``timeout_s`` is waited
+    for, so this wait overlaps uvicorn's and the conversation drain instead
+    of adding to them (``tests/fixtures/shutdown_budget.json``). The thread
+    sees the stop at its next check and terminates the child it spawned. A
+    load that outlasts the bound is one WARNING, and the shutdown goes on:
+    its thread still terminates the child when it gets there, and the
+    child's atexit handler covers the rest.
     """
     pending = _running_pending_load()
     if pending is None:
         return
-    _stop_load(pending, "the app is shutting down")
-    done, _ = await asyncio.wait({pending.task}, timeout=timeout_s)
+    _stop_load(pending, _SHUTDOWN_REASON)
+    stopped_at = pending.stopped_at if pending.stopped_at is not None else time.monotonic()
+    remaining = max(0.0, timeout_s - (time.monotonic() - stopped_at))
+    done, _ = await asyncio.wait({pending.task}, timeout=remaining)
     if not done:
         logger.warning(
             f"The load of model {pending.model.llm_id} did not stop within "
