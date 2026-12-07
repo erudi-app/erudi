@@ -291,9 +291,10 @@ const settledAssistantEmpty = (settled) =>
   !settled.assistant.content && !settled.assistant.trace?.length;
 
 // Waits between re-reads of the rows while a settled turn's assistant row is
-// not written yet (1, 3, 7, 15 s after the stop, then every 10 s), until about
-// two minutes.
-const SETTLED_POLL_DELAYS_MS = [1000, 2000, 4000, 8000, 10000];
+// not written yet (0.3, 1, 3, 7, 15 s after the stop, then every 10 s), until
+// about two minutes. The backend writes the interrupted answer within a few
+// hundred milliseconds of the stop, so the first read lands close behind it.
+const SETTLED_POLL_DELAYS_MS = [300, 700, 2000, 4000, 8000, 10000];
 const SETTLED_POLL_GIVE_UP_MS = 120000;
 
 // What covers a settled turn's ASSISTANT. A completed turn (`done`) matches
@@ -869,9 +870,10 @@ export default function ConversationPage() {
     }
   }, [messages, turnSnapshot.settled, id]);
 
-  // A turn stopped while the model still loads settles right after its
-  // question was written, but the backend writes the interrupted answer only
-  // when the non-cancellable load ends, seconds later, and nothing else
+  // A turn stopped before its first word settles here as soon as the stream
+  // is cut, while the backend writes the interrupted answer only once it sees
+  // the disconnect (the load, if one runs, goes on in the background): the
+  // refetch at the turn's end can land before that write, and nothing else
   // refetches then. While a settled turn (one that persisted something) has
   // no covering assistant row yet, the rows are read again on a bounded
   // backoff, through the same guarded refetch, until a row covers it.

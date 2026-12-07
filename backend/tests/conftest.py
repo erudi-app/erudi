@@ -113,6 +113,17 @@ def _turns_running(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _loads_allowed(monkeypatch):
+    """A test that walks a real shutdown path (``run.request_shutdown``, the
+    lifespan) refuses every model load for the rest of the process, by
+    design (``base_engine.request_load_stop``); every test starts with loads
+    allowed again."""
+    from src.engines import base_engine
+
+    monkeypatch.setattr(base_engine, "_shutdown_requested_at", None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_cache_limit(request, monkeypatch):
     """Keep `run_mlx_vlm_server` from capping the test process's own MLX cache.
 

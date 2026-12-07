@@ -389,9 +389,13 @@ At rest, after boot, the backend loads neither a model nor the document parsers 
 first document read.
 
 Shutdown first ends the conversation work: the turns, interrupted when the shutdown was
-requested, save their answers like a Stop, and every piece of conversation work is awaited
-(at most 15 s). Then it reverses the order: interrupt the downloads, cancel the backfill
-task, stop the watchdog, stop the cleanup task, clean up the engine, delete the ephemeral
+requested, save their answers like a Stop; a model load in progress is told to stop right
+after them (a turn stopped mid-load has left it running in the background, and a new
+conversation's title is what loads its model, which would otherwise hold the drain); and every
+piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
+the downloads, cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
+the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier
+ones), clean up the engine, delete the ephemeral
 conversations still open (at most 10 s; the next start's sweep is the guarantee), close the
 checkpointer, close the KB store, and stop the PostgreSQL cluster last. Electron waits longer
 than the backend's own bound on all of this before it kills the process tree
@@ -732,13 +736,57 @@ renderer can say what a queued message waits behind, including work it did not s
 `waiting` counts the queued acquisitions other than `maintenance` ones (the ticks queue on the
 lock too, but nobody waits on them); a `maintenance` hold lasts well under a second and is
 transient. `busy: true` with `holder: null` can show for a moment between two holders, while
-the lock is handed to the next waiter.
+the lock is handed to the next waiter. A model load a stopped request left running in the
+background (below) keeps the engine `busy` while nobody holds the lock, with `holder.kind`
+`load` and the `conversation_id` of the request that started it.
+
+Model loads are detached from the request that starts them. A turn, a title or a manual
+compaction resolves its model (which spawns the child and waits for it to answer, seconds to
+tens of seconds) through `run_load_detached` (`base_engine.py`): a request stopped meanwhile
+(the Stop button, a closed window) leaves at once, so the interrupted answer is written and the
+lock released, and the load finishes in the background, registered as
+`BaseEngine._pending_load`. Whoever acquires the lock next settles it before doing anything
+(`settle_pending_load`): a holder of the same model (same id or same weights folder) waits for
+it, cancellably, and then finds the child up, so a message sent right after a Stop pays only
+the rest of the load; a holder of another model stops it; the Unload button and a model delete
+stop a load of their model (an Unload whose stop lands before the previous child was stopped
+leaves that child loaded, and is not refused as "another model is loaded"); the idle, memory
+and contention ticks skip their sample while a load runs, before and after taking the lock
+(`load_in_progress`; they take it with `settle_load=False`), because a tick that held the
+lock while waiting for the load would queue a turn of another model, the one that stops the
+load, behind it; a model delete re-checks under the lock that its model is the loaded one
+(the lock may have waited for another model's load); and `try_generation_guard` refuses with
+409 while it runs, except for the unload that stops it. The shutdown stops it too: the request
+tells it to stop right after the turns are interrupted (`request_load_stop`, from any thread,
+set on the load's loop), and from then on no load starts: a title, a compaction or an arena
+turn that takes the lock afterwards gets `ModelLoadCancelledException` at once (a default
+title, a 409, an interrupted turn), so nothing loads into the drain. The lifespan waits for a
+load still running before the engine cleanup (`stop_pending_load`, at most 5 s counted from the
+latest of the request and the load's own stop, so a load stopped earlier by another model still
+gets its full wait). A load is stopped through a flag
+its worker thread reads (a context variable, so a memory-brake respawn in another thread never
+sees it): the CUDA spawn context checks it after each GGUF read (the header, then the tensor
+table, seconds each on a large file), the spawn path before the old child is stopped and
+before the new one is spawned, the readiness probe at every poll and before the chat-ping, and
+`_start_server` once more after the chat-ping, so a stopped load never publishes a model. A
+stopped load terminates the child it spawned and raises `ModelLoadCancelledException`, which
+carries no failure code and is never logged as an error; a turn whose load the shutdown stops
+ends as interrupted, a manual compaction answers the neutral 409. A background load that
+fails is one WARNING and is kept as `BaseEngine._failed_load` for `FAILED_LOAD_TTL_S` (60 s):
+the next request for the same model gets that error, its failure code included (the CUDA
+remedies), without a second load, and the first that shows it to the user (a turn, a manual
+compaction) takes it and logs it; a title reads it, keeps its default name and leaves it for
+the turn. A request for another model, the Unload button and the end of its time drop it. A request stopped
+during a reload leaves the reload record alone (the idle/manual record is read before the
+load and taken once the model is resolved) and hands its reason to the background load
+(`background_reload_reason`), so the next message says why the model reloads while it waits.
 
 The conversation header's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
 names) unloads that model on demand through `BaseEngine.unload`, under `try_generation_guard`:
 refused with 409 while an answer, a reload or a memory check holds the engine, or when another
 model is loaded now, otherwise the same `cleanup()` as the idle reap (shielded from a cancelled
-request), so the next turn of that model reloads it exactly as after an idle unload.
+request), so the next turn of that model reloads it exactly as after an idle unload. A load of
+that model running in the background is stopped instead, and nothing is left loaded.
 
 ### The memory brake (Apple Silicon and CPU)
 

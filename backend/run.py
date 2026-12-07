@@ -483,8 +483,11 @@ def request_shutdown(server: "uvicorn.Server") -> None:
     an uninterrupted transfer would hold the whole shutdown. The conversation
     turns next (#817): each one ends like a Stop -- its answer persisted, its
     stream ending on ``done`` -- instead of streaming on until the process is
-    killed. Then uvicorn's exit flag is set. Safe from a signal handler and
-    from any thread.
+    killed. Then a model load in progress is told to stop (#818): after the
+    turns, so a turn still waiting for its load leaves on that interrupted
+    path, and before the lifespan's conversation drain, which a title
+    loading the model would otherwise hold. Then uvicorn's exit flag is set.
+    Safe from a signal handler and from any thread.
     """
     try:
         from src.domains.llms.services import interrupt_active_downloads
@@ -501,6 +504,14 @@ def request_shutdown(server: "uvicorn.Server") -> None:
     except Exception:
         # Never gate the exit flag below: the lifespan's first step
         # interrupts the turns again and waits for them.
+        pass
+    try:
+        from src.engines.base_engine import request_load_stop
+
+        request_load_stop()
+    except Exception:
+        # Never gate the exit flag below: the lifespan tells the load to
+        # stop again before its drain, and waits for it before the engine.
         pass
     server.should_exit = True
 

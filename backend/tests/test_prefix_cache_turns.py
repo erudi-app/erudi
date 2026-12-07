@@ -76,9 +76,9 @@ class _RecEngine(BaseEngine):
 
     @classmethod
     @asynccontextmanager
-    async def generation_guard(cls, holder=None):
+    async def generation_guard(cls, holder=None, **load_policy):
         try:
-            async with super().generation_guard(holder):
+            async with super().generation_guard(holder, **load_policy):
                 cls.events.append(("guard-acquired", None))
                 yield
         finally:

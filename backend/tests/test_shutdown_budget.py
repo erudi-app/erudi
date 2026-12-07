@@ -41,6 +41,7 @@ def test_the_backend_values_are_the_table_s():
     assert run._STDIN_POLL_SECONDS == _BACKEND["stdin_poll_seconds"]
     assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS == _BACKEND["graceful_shutdown_timeout_seconds"]
     assert api.CONVERSATION_WORK_STOP_SECONDS == _BACKEND["conversation_work_stop_seconds"]
+    assert api.LOAD_STOP_TIMEOUT_SECONDS == _BACKEND["load_stop_seconds"]
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
@@ -51,14 +52,29 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
     gives up on its own (which may cost a crash recovery)."""
     clean = (
         run._STDIN_POLL_SECONDS
-        + run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS
-        + api.CONVERSATION_WORK_STOP_SECONDS
-        + api.DOWNLOAD_STOP_TIMEOUT_SECONDS
+        # A model load in progress is told to stop with the request
+        # (``run.request_shutdown``), and the lifespan waits for it at most
+        # ``LOAD_STOP_TIMEOUT_SECONDS`` from that moment (#818): it runs
+        # beside uvicorn's wait, the conversation drain and the downloads.
+        + max(
+            run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS
+            + api.CONVERSATION_WORK_STOP_SECONDS
+            + api.DOWNLOAD_STOP_TIMEOUT_SECONDS,
+            api.LOAD_STOP_TIMEOUT_SECONDS,
+        )
         + SHUTDOWN_PURGE_SECONDS
         + _CHILD_JOINS_S
         + _BACKEND["postgres_stop_seconds"]
     )
     assert clean < run.SHUTDOWN_HARD_LIMIT_SECONDS
+
+
+def test_the_load_stop_never_lengthens_a_clean_shutdown():
+    """Its bound runs from the stop request, which comes before uvicorn's
+    wait and the conversation drain: shorter than those, it adds nothing."""
+    assert api.LOAD_STOP_TIMEOUT_SECONDS <= (
+        run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + api.CONVERSATION_WORK_STOP_SECONDS
+    )
 
 
 def test_a_loop_that_never_starts_its_shutdown_is_given_up_well_before_the_hard_limit():

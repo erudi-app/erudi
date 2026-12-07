@@ -35,9 +35,12 @@ Examples:
 """
 
 import asyncio
+import contextvars
 from dataclasses import dataclass
+import functools
 import platform
 import os
+import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, Optional, Tuple, Union, Type, Dict
@@ -45,7 +48,12 @@ from abc import ABC, abstractmethod, ABCMeta
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from src.core.exceptions import EngineBusyException, EngineException, LoadedModelChangedException
+from src.core.exceptions import (
+    EngineBusyException,
+    EngineException,
+    LoadedModelChangedException,
+    ModelLoadCancelledException,
+)
 from src.core.logging import logger
 from src.engines.memory_brake import BrakeOutcome
 
@@ -91,6 +99,10 @@ HOLDER_TITLE = "title"
 HOLDER_COMPACT = "compact"
 HOLDER_UNLOAD = "unload"
 HOLDER_MAINTENANCE = "maintenance"
+# Not a holder of the lock: what ``generation_status`` reports while a model
+# load a stopped request left running finishes in the background
+# (``run_load_detached``) and nobody holds the lock.
+HOLDER_LOAD = "load"
 
 
 @dataclass(frozen=True)
@@ -252,6 +264,382 @@ async def drain_pending_reset() -> None:
         raise asyncio.CancelledError()
 
 
+# ---------------------------------------------------------------------------
+# Model loads: detached from a stopped request, settled by the next holder
+# ---------------------------------------------------------------------------
+#
+# Loading a model (spawn the child, wait for its /health, the chat-ping) is
+# blocking and takes seconds -- tens of seconds for a large model read from a
+# cold disk -- so it runs in a worker thread. A request stopped meanwhile (the
+# user's Stop, a closed window) must settle at once: its interrupted answer
+# written, the generation lock released. So the load is never awaited
+# shielded: ``run_load_detached`` runs it as a task registered as
+# ``BaseEngine._pending_load`` and returns as soon as its caller is
+# cancelled, while the load goes on in the background. The next message most
+# likely asks for the same model, and then pays only the rest of the load.
+#
+# A thread that may still spawn a child must never run beside another holder
+# of the lock (two spawns, twice the memory, a race on ``cls._model``), so
+# whoever acquires the lock next settles the pending load before doing
+# anything (``settle_pending_load``, from ``_acquire_generation_lock``):
+#
+# * a holder that uses the same model (by id, or by weights folder: a KB
+#   assistant and its base) or names none (the maintenance ticks) waits for it;
+# * a holder that uses another model stops it, and so do an unload or a
+#   delete of the model being loaded, and the shutdown (``stop_pending_load``).
+#   The load's thread sees the stop at its next check (the engine's readiness
+#   probe polls it), terminates the child it spawned and raises
+#   ``ModelLoadCancelledException``, which is not a failure.
+#
+# Both waits are cancellable: a holder stopped while it waits leaves at once,
+# and the load stays registered for the one after it. ``try_generation_guard``
+# counts a load in the background as busy, unless it is the unload that stops
+# it.
+
+# The stop flag of the load running in this context: set by
+# ``run_load_detached`` in the load's task, so its worker thread (which runs
+# in a copy of that context) sees it, and nothing else does -- a memory-brake
+# respawn, in another thread, is never stopped by it.
+_LOAD_STOP: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
+    "erudi_load_stop", default=None
+)
+
+
+def load_stop_requested() -> bool:
+    """Whether the model load running in this thread was asked to stop."""
+    stop = _LOAD_STOP.get()
+    return stop is not None and stop.is_set()
+
+
+def raise_if_load_stopped() -> None:
+    """Raise ``ModelLoadCancelledException`` when the model load running in
+    this thread was asked to stop; a no-op anywhere else."""
+    if load_stop_requested():
+        raise ModelLoadCancelledException()
+
+
+def _same_folder(a: Any, b: Any) -> bool:
+    """Whether two weights folders are the same once resolved; False without
+    both, and False when the filesystem refuses to resolve a side."""
+    if not a or not b:
+        return False
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except (OSError, RuntimeError, ValueError):
+        # A symlink loop, a refused lookup or an unparsable path: not the
+        # same weights, like ``BaseEngine._artifact_under``.
+        return False
+
+
+@dataclass(frozen=True)
+class ModelRef:
+    """The model a holder of the generation lock uses: its ``llm.id`` and
+    its weights folder (``llm.link``)."""
+
+    llm_id: Any
+    link: Any = None
+
+    @classmethod
+    def of(cls, llm: Any) -> "ModelRef":
+        return cls(getattr(llm, "id", None), getattr(llm, "link", None))
+
+    def same_model(self, other: "ModelRef") -> bool:
+        """Same id, or the same weights folder (a KB assistant row and its
+        base share one, #755)."""
+        if self.llm_id is not None and self.llm_id == other.llm_id:
+            return True
+        return _same_folder(self.link, other.link)
+
+
+@dataclass(eq=False)
+class _PendingLoad:
+    """A model load registered as ``BaseEngine._pending_load``."""
+
+    task: "asyncio.Task"
+    model: ModelRef
+    # Who started it, for ``generation_status`` once it runs in the background.
+    holder: GenerationHolder
+    stop: threading.Event
+    # Why the request that started it said the model reloads (the
+    # ``memory_reload`` reason), or None: the next request for the same model,
+    # waiting for this load, says it again.
+    reload_reason: Optional[str] = None
+    # Its caller was cancelled: nobody reads its outcome, so the done
+    # callback says how it ended.
+    detached: bool = False
+    # ``time.monotonic()`` when it was told to stop, or None: the shutdown's
+    # wait for it runs from then (``stop_pending_load``).
+    stopped_at: Optional[float] = None
+
+
+# How long a load that failed in the background is kept for the next request
+# for its model (``BaseEngine._failed_load``): long enough for the message
+# sent right after a Stop, short enough that a later message loads anew (the
+# cause -- memory taken by another app, a driver -- may be gone by then).
+FAILED_LOAD_TTL_S = 60.0
+
+
+@dataclass(frozen=True)
+class _FailedLoad:
+    """A load that failed in the background, kept for the next request for
+    its model (``BaseEngine._failed_load``) for ``FAILED_LOAD_TTL_S``."""
+
+    model: ModelRef
+    error: BaseException
+    # ``time.monotonic()`` when it failed.
+    at: float
+
+
+def _end_pending_load(pending: _PendingLoad, task: "asyncio.Task") -> None:
+    """Done callback of a load task: unregister it, and say how a load that
+    finished in the background ended (its caller is gone, nobody else will).
+
+    A stopped load is not a failure: whoever stopped it said so. A load that
+    failed is kept as ``BaseEngine._failed_load``: the next request for the
+    same model gets that error (and its failure code) without loading again,
+    and logs it there; here it is one WARNING without the traceback."""
+    if BaseEngine._pending_load is pending:
+        BaseEngine._pending_load = None
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if not pending.detached or isinstance(exc, ModelLoadCancelledException):
+        return
+    if exc is None:
+        logger.info(f"Model {pending.model.llm_id} loaded in the background")
+        return
+    BaseEngine._failed_load = _FailedLoad(pending.model, exc, time.monotonic())
+    logger.warning(
+        f"Background load of model {pending.model.llm_id} failed: "
+        f"{type(exc).__name__}: {exc}; the next request for it reports it"
+    )
+
+
+def _take_failed_load(model: ModelRef, *, consume: bool = True) -> Optional[BaseException]:
+    """The error of a background load of ``model`` that failed less than
+    ``FAILED_LOAD_TTL_S`` ago, taken once (``consume``: the caller reports it
+    to the user; a title reads it and leaves it for the turn). A record left
+    by another model, or past its time, is dropped: this request loads anew."""
+    failed = BaseEngine._failed_load
+    if failed is None:
+        return None
+    if not model.same_model(failed.model) or time.monotonic() - failed.at >= FAILED_LOAD_TTL_S:
+        BaseEngine._failed_load = None
+        return None
+    if consume:
+        BaseEngine._failed_load = None
+    return failed.error
+
+
+def _running_pending_load() -> Optional[_PendingLoad]:
+    """The registered load while it still runs on this loop, else None (one
+    left by a closed loop is forgotten: nothing of it runs against this
+    loop's child)."""
+    pending = BaseEngine._pending_load
+    if pending is None:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    if pending.task.get_loop() is not loop:
+        BaseEngine._pending_load = None
+        return None
+    return None if pending.task.done() else pending
+
+
+def pending_load_serves(model: ModelRef) -> bool:
+    """Whether a model load still runs for ``model`` (by id or weights)."""
+    pending = _running_pending_load()
+    return pending is not None and model.same_model(pending.model)
+
+
+def load_in_progress() -> bool:
+    """Whether a model load still runs. A maintenance tick skips its sample
+    then: it must never hold the lock while it waits for a load, which would
+    queue a turn of another model -- the one that stops the load -- behind
+    it."""
+    return _running_pending_load() is not None
+
+
+def background_reload_reason(model: ModelRef) -> Optional[str]:
+    """The ``memory_reload`` reason a stopped request said for ``model``,
+    while its load goes on in the background (None otherwise): the next
+    request for that model, which waits for the load, says it too."""
+    pending = _running_pending_load()
+    if pending is None or not pending.detached or not model.same_model(pending.model):
+        return None
+    return pending.reload_reason
+
+
+async def run_load_detached(
+    fn: Any,
+    model: ModelRef,
+    holder: Optional[GenerationHolder] = None,
+    *,
+    reload_reason: Optional[str] = None,
+    report_failure: bool = True,
+) -> Any:
+    """Run the blocking model load ``fn`` in a worker thread, without making
+    its caller's cancellation wait for it.
+
+    The caller holds the generation lock. The load's task is registered as
+    ``BaseEngine._pending_load``; returns ``fn``'s result, or raises its
+    exception. Cancelled, the caller leaves at once and the load goes on in
+    the background, until the next holder of the lock settles it
+    (``settle_pending_load``). ``model`` is what it loads, ``holder`` who
+    asked for it, ``reload_reason`` the ``memory_reload`` reason the request
+    said (``background_reload_reason``). Every load a request starts goes
+    through here: a turn's, a title's, a manual compaction's.
+
+    A background load of ``model`` that failed less than
+    ``FAILED_LOAD_TTL_S`` ago is not run again: its error is raised here
+    (``_end_pending_load``), and taken when ``report_failure`` (the caller
+    shows it to the user; a title, which falls back to its default name,
+    leaves it for the turn).
+
+    Once the backend is stopping (``request_load_stop``), no load starts:
+    ``ModelLoadCancelledException`` at once, which each caller ends on like
+    a load the shutdown stopped -- nothing loads into the conversation drain
+    or past the hard limit.
+    """
+    if _shutdown_requested_at is not None:
+        raise ModelLoadCancelledException("The model is not loaded: the app is shutting down.")
+    failed = _take_failed_load(model, consume=report_failure)
+    if failed is not None:
+        raise failed
+    stop = threading.Event()
+
+    async def _load() -> Any:
+        _LOAD_STOP.set(stop)
+        return await asyncio.to_thread(fn)
+
+    task = asyncio.get_running_loop().create_task(_load(), name=f"model-load-{model.llm_id}")
+    pending = _PendingLoad(task, model, holder or GenerationHolder(), stop, reload_reason)
+    task.add_done_callback(functools.partial(_end_pending_load, pending))
+    BaseEngine._pending_load = pending
+    try:
+        await asyncio.wait({task})
+    except asyncio.CancelledError:
+        pending.detached = True
+        if not task.done():
+            logger.info(
+                f"Model load of {model.llm_id} goes on in the background: its request was stopped"
+            )
+        raise
+    return task.result()
+
+
+def _stop_load(pending: _PendingLoad, reason: str) -> None:
+    if pending.task.done() or pending.stop.is_set():
+        return
+    pending.stopped_at = time.monotonic()
+    pending.stop.set()
+    logger.info(f"Stopping the load of model {pending.model.llm_id}: {reason}")
+
+
+_SHUTDOWN_REASON = "the app is shutting down"
+
+# ``time.monotonic()`` when the backend was asked to stop
+# (``request_load_stop``), or None: from then on no load starts
+# (``run_load_detached``), and the shutdown's wait for a load runs from
+# then at the latest (``stop_pending_load``). Never cleared in a process:
+# the tests reset it (``tests/conftest.py``).
+_shutdown_requested_at: Optional[float] = None
+
+
+def request_load_stop() -> None:
+    """Tell the model load in progress, if any, to stop because the backend
+    is stopping. Safe from a signal handler and from any thread
+    (``run.request_shutdown`` calls it right after it interrupted the
+    conversation turns, so a turn still waiting for its load leaves on the
+    interrupted path first): the stop is set on the load's loop, after the
+    turns' interruptions already queued there, and said there. Its thread
+    then ends at its next check, so a title loading the model never holds
+    the shutdown's conversation drain; the lifespan waits for it later
+    (``stop_pending_load``), bounded from this moment. It is remembered:
+    a load that would start afterwards (a title, a compaction or an arena
+    turn queued on the lock) is refused (``run_load_detached``)."""
+    global _shutdown_requested_at
+    if _shutdown_requested_at is None:
+        _shutdown_requested_at = time.monotonic()
+    pending = BaseEngine._pending_load
+    if pending is None:
+        return
+    loop = pending.task.get_loop()
+    if loop.is_closed():
+        return
+    try:
+        on_loop = asyncio.get_running_loop() is loop
+    except RuntimeError:
+        on_loop = False
+    if on_loop:
+        _stop_load(pending, _SHUTDOWN_REASON)
+        return
+    try:
+        loop.call_soon_threadsafe(_stop_load, pending, _SHUTDOWN_REASON)
+    except RuntimeError:
+        # The loop closed since the check above: nothing of the load runs.
+        pass
+
+
+async def settle_pending_load(model: Optional[ModelRef] = None, *, stop: bool = False) -> None:
+    """Settle a model load an earlier lock holder left running in the
+    background, before the new holder does anything.
+
+    Called right after acquiring the generation lock
+    (``BaseEngine._acquire_generation_lock``). ``model`` is the model the new
+    holder uses. Without ``stop``, a load of another model is stopped, and a
+    load of the same model (or any load, for a holder that names none) is
+    waited for. With ``stop`` (an unload, a delete), a load of ``model`` (any
+    load, without one) is stopped, and any other waited for. Either way the
+    load's thread has ended on return. The wait is cancellable: the load
+    stays registered for the next holder. Its outcome never reaches this
+    unrelated holder.
+    """
+    pending = _running_pending_load()
+    if pending is None:
+        return
+    same = model is None or model.same_model(pending.model)
+    if stop and same:
+        _stop_load(pending, "it is being unloaded")
+    elif not stop and not same:
+        _stop_load(pending, f"model {model.llm_id} is wanted instead")
+    await asyncio.wait({pending.task})
+
+
+async def stop_pending_load(timeout_s: float) -> None:
+    """Stop the model load in progress, if any, and wait for its thread at
+    most ``timeout_s`` seconds from the moment it was told to stop: the
+    shutdown, before it stops the child.
+
+    The wait runs from the latest of two moments: the shutdown request
+    (``request_load_stop``) and the load's own stop (by the shutdown, or
+    earlier by another model). A load the request already stopped has had
+    the time since then: only what is left of ``timeout_s`` is waited for, so
+    this wait overlaps uvicorn's and the conversation drain instead of
+    adding to them (``tests/fixtures/shutdown_budget.json``); a load stopped
+    long before and still running gets its full ``timeout_s`` from the
+    request. The thread sees the stop at its next check and terminates the
+    child it spawned. A load that outlasts the bound is one WARNING, and the
+    shutdown goes on: its thread still terminates the child when it gets
+    there, and the child's atexit handler covers the rest.
+    """
+    pending = _running_pending_load()
+    if pending is None:
+        return
+    _stop_load(pending, _SHUTDOWN_REASON)
+    marks = [t for t in (pending.stopped_at, _shutdown_requested_at) if t is not None]
+    since = max(marks) if marks else time.monotonic()
+    remaining = max(0.0, timeout_s - (time.monotonic() - since))
+    done, _ = await asyncio.wait({pending.task}, timeout=remaining)
+    if not done:
+        logger.warning(
+            f"The load of model {pending.model.llm_id} did not stop within "
+            f"{timeout_s:g} s of being told to stop; shutting down without waiting for it"
+        )
+
+
 class BaseEngine(ABC, metaclass=EngineMeta):
     """Abstract base class for all LLM inference engines.
 
@@ -315,6 +703,13 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     # completes: the next lock acquirer drains it before proceeding (see
     # ``run_reset_shielded`` / ``_acquire_generation_lock``).
     _pending_reset: ClassVar[Optional["asyncio.Task"]] = None
+    # The model load in progress (``run_load_detached``), or None. Class-level
+    # on ``BaseEngine`` like the reset: the next lock acquirer settles it
+    # (``settle_pending_load``).
+    _pending_load: ClassVar[Optional[_PendingLoad]] = None
+    # A load that failed in the background, raised once to the next request
+    # for its model (``run_load_detached``), or None.
+    _failed_load: ClassVar[Optional[_FailedLoad]] = None
 
     # --- Lifecycle management ---
     _cleanup_task = None
@@ -1072,7 +1467,14 @@ class BaseEngine(ABC, metaclass=EngineMeta):
 
     @classmethod
     @asynccontextmanager
-    async def _acquire_generation_lock(cls, holder: Optional[GenerationHolder] = None):
+    async def _acquire_generation_lock(
+        cls,
+        holder: Optional[GenerationHolder] = None,
+        *,
+        model: Optional[ModelRef] = None,
+        stop_load: bool = False,
+        settle_load: bool = True,
+    ):
         """THE way to take the generation lock: acquire, then drain.
 
         Used by ``generation_guard``, ``try_generation_guard`` and the idle
@@ -1080,6 +1482,13 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         left by an earlier holder is drained (``drain_pending_reset``) before
         the new holder gets control -- so no prefill, title, model swap or
         reap can start while an orphan reset thread still talks to the child.
+        Then a model load a stopped request left running is settled
+        (``settle_pending_load``): waited for when the holder uses the same
+        ``model`` or names none, stopped when it uses another, or when
+        ``stop_load`` (an unload, a delete) names it. A maintenance tick
+        passes ``settle_load=False`` and returns at once when a load runs
+        (``load_in_progress``): it never holds the lock while it waits for
+        one.
 
         The lock's demand counter covers the whole acquisition, queued time
         included: raised before the acquire, lowered in a ``finally`` on the
@@ -1100,6 +1509,8 @@ class BaseEngine(ABC, metaclass=EngineMeta):
                 lock.holder = holder or GenerationHolder()
                 try:
                     await drain_pending_reset()
+                    if settle_load:
+                        await settle_pending_load(model, stop=stop_load)
                     yield
                 finally:
                     lock.holder = None
@@ -1121,6 +1532,11 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         well under a second: treat it as transient. ``busy`` with a null
         ``holder`` can show for a moment between two holders (the lock is
         handed to the next waiter, which has not run yet).
+
+        A model load a stopped request left running in the background
+        (``run_load_detached``) keeps the engine busy: while nobody holds the
+        lock, the holder reads ``load``, with the ``conversation_id`` of the
+        request that started it (null for one outside a conversation).
         """
         lock = BaseEngine._generation_lock
         try:
@@ -1130,7 +1546,16 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         if lock is None or BaseEngine._generation_lock_loop is not loop:
             return {"busy": False, "holder": None, "waiting": 0}
         holder = lock.holder
-        busy = lock.locked() or lock.demand > 0
+        pending = BaseEngine._pending_load
+        loading = (
+            pending is not None
+            and pending.detached
+            and pending.task.get_loop() is loop
+            and not pending.task.done()
+        )
+        if holder is None and loading:
+            holder = GenerationHolder(HOLDER_LOAD, pending.holder.conversation_id)
+        busy = lock.locked() or lock.demand > 0 or loading
         return {
             "busy": busy,
             "holder": (
@@ -1141,7 +1566,13 @@ class BaseEngine(ABC, metaclass=EngineMeta):
 
     @classmethod
     @asynccontextmanager
-    async def generation_guard(cls, holder: Optional[GenerationHolder] = None):
+    async def generation_guard(
+        cls,
+        holder: Optional[GenerationHolder] = None,
+        *,
+        model: Optional[ModelRef] = None,
+        stop_load: bool = False,
+    ):
         """Serialize a full generation and suppress idle cleanup for its duration.
 
         The agent layer wraps model resolution + the entire token stream in this
@@ -1158,14 +1589,17 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         lifecycle and concurrency inside the engine encapsulation.
 
         The lock is taken through ``_acquire_generation_lock``, which first
-        drains a prefix-cache reset an earlier holder left running.
+        drains a prefix-cache reset an earlier holder left running, then
+        settles a model load one left running: ``model`` is the model this
+        holder uses (a load of it is waited for, a load of another stopped),
+        ``stop_load`` stops a load of it instead (a delete).
         """
         lock = cls._generation_lock_for_running_loop()
         # Contention diagnostic: another generation (or the cleanup tick)
         # holds the lock right now — measure how long this request waits.
         wait_start_s = time.perf_counter()
         contended = lock.locked()
-        async with cls._acquire_generation_lock(holder):
+        async with cls._acquire_generation_lock(holder, model=model, stop_load=stop_load):
             if contended:
                 wait_ms = (time.perf_counter() - wait_start_s) * 1000
                 logger.debug(
@@ -1188,12 +1622,22 @@ class BaseEngine(ABC, metaclass=EngineMeta):
 
     @classmethod
     @asynccontextmanager
-    async def try_generation_guard(cls, holder: Optional[GenerationHolder] = None):
+    async def try_generation_guard(
+        cls,
+        holder: Optional[GenerationHolder] = None,
+        *,
+        model: Optional[ModelRef] = None,
+        stop_load: bool = False,
+    ):
         """``generation_guard`` for an action that must not queue behind one.
 
         The engine is busy while the lock is held OR anyone waits for it
         (the lock's ``demand``): a turn queued behind the holder is handed
-        the lock on release and must not be overtaken. Busy is waited out
+        the lock on release and must not be overtaken. A model load running
+        in the background (``run_load_detached``) is busy too, except for
+        the holder that stops it: ``stop_load`` with a ``model`` it loads
+        (the Unload button), and the acquisition then stops it
+        (``settle_pending_load``). Busy is waited out
         for at most ``GENERATION_BUSY_WAIT_S`` (the sub-second holds of the
         eviction-gauge and pressure ticks), then refused with
         ``EngineBusyException`` (409). Free, the lock is taken through
@@ -1214,12 +1658,19 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         lock = cls._generation_lock_for_running_loop()
         loop = asyncio.get_running_loop()
         deadline = loop.time() + GENERATION_BUSY_WAIT_S
-        while lock.locked() or lock.demand > 0:
+
+        def loading() -> bool:
+            pending = _running_pending_load()
+            if pending is None:
+                return False
+            return not (stop_load and model is not None and model.same_model(pending.model))
+
+        while lock.locked() or lock.demand > 0 or loading():
             remaining = deadline - loop.time()
             if remaining <= 0:
                 raise EngineBusyException()
             await asyncio.sleep(min(_GENERATION_BUSY_POLL_S, remaining))
-        async with cls._acquire_generation_lock(holder):
+        async with cls._acquire_generation_lock(holder, model=model, stop_load=stop_load):
             logger.info(f"[{cls.__name__}] try_generation_guard acquired (model={cls._model_id})")
             held_start_s = time.perf_counter()
             refused = False
@@ -1329,10 +1780,12 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         # Cheap check first: with a 30 s tick, an idle check must not queue
         # behind a running generation every 30 s. The re-check under the lock
         # is what guarantees no reap happens during a generation.
-        if not cls._should_cleanup():
+        # A model load in progress is not idle, and the tick must never hold
+        # the lock while it waits for one (``load_in_progress``).
+        if not cls._should_cleanup() or load_in_progress():
             return
-        async with cls._acquire_generation_lock():
-            if cls._should_cleanup():
+        async with cls._acquire_generation_lock(settle_load=False):
+            if cls._should_cleanup() and not load_in_progress():
                 await cls._unload_and_record(UNLOAD_REASON_IDLE)
 
     @classmethod
@@ -1384,17 +1837,33 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         ``cleanup()``, so on llama.cpp the per-artifact window memory
         survives and the next load keeps a recent brake reduction), and the
         record says ``manual`` so the next turn of that model says the user
-        unloaded it.
+        unloaded it. A load of this model that a stopped request left running
+        in the background (``run_load_detached``) is stopped, not waited for:
+        nothing is loaded after it, so it returns None; a background load of
+        another model is busy (409).
 
         Returns:
             The unloaded model's id, or None when nothing was loaded (a no-op
             that leaves any earlier record alone).
         """
-        async with cls.try_generation_guard(GenerationHolder(HOLDER_UNLOAD)):
+        model = ModelRef(llm_id, link)
+        # A load of this model in the background, which the acquisition below
+        # stops. Stopped before it stopped the loaded child, it leaves the
+        # previous model loaded: that is not "another model loaded" for the
+        # button, which named the one being loaded.
+        stopping = pending_load_serves(model)
+        async with cls.try_generation_guard(
+            GenerationHolder(HOLDER_UNLOAD), model=model, stop_load=True
+        ):
+            # A load that failed in the background is the user's to retry
+            # once they unloaded: the next message loads anew.
+            BaseEngine._failed_load = None
             if cls._model is None:
                 return None
             cls.adopt_loaded_model(llm_id, link)
             if cls._model_id != llm_id:
+                if stopping:
+                    return None
                 raise LoadedModelChangedException()
             unloaded_id = cls._model_id
             await cls._unload_and_record(UNLOAD_REASON_MANUAL)
@@ -1402,12 +1871,17 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         return unloaded_id
 
     @classmethod
-    def take_idle_reload(cls, llm_id: Any, link: Any = None) -> Optional[str]:
+    def take_idle_reload(
+        cls, llm_id: Any, link: Any = None, *, consume: bool = True
+    ) -> Optional[str]:
         """Why this turn reloads ``llm_id``, when an idle reap or a manual
         unload unloaded it: ``"idle"`` or ``"manual"``, else None.
 
         Returned once (the record is consumed) when the unload took
-        ``llm_id`` and nothing is loaded. A record found while a model is
+        ``llm_id`` and nothing is loaded; ``consume=False`` reads it and
+        leaves it (the runner reads it before the load and takes it once the
+        model is resolved, so a turn stopped during the load leaves it to the
+        next). A record found while a model is
         loaded is stale (the title request of a new conversation reloaded it
         first) and is dropped. Identity is ``llm.id``, or -- like the
         brake's record (#755) -- the unloaded artifact lying under ``link``:
@@ -1424,7 +1898,8 @@ class BaseEngine(ABC, metaclass=EngineMeta):
             record.get("model_path"), link
         ):
             return None
-        cls._idle_unload = None
+        if consume:
+            cls._idle_unload = None
         return record.get("reason")
 
     # Seconds between idle-cleanup ticks: a model idle past the delay is

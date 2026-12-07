@@ -1443,7 +1443,9 @@ class _Lock:
 async def test_the_contention_tick_samples_under_the_lock_only_while_active(windows, monkeypatch):
     _load(windows)
     lock = _Lock()
-    monkeypatch.setattr(CUDA_Engine, "_acquire_generation_lock", classmethod(lambda cls: lock()))
+    monkeypatch.setattr(
+        CUDA_Engine, "_acquire_generation_lock", classmethod(lambda cls, **_policy: lock())
+    )
 
     def _no_brake(cls, point, *, llm_id=None):
         raise AssertionError("the contention tick never takes a brake sample")

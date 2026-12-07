@@ -59,9 +59,11 @@ shutdown path of ``backend/run.py``, from any thread) stops each turn
 (``stop_of``, a ``TurnStop``); a turn asked for from then on
 (``is_stopping``), or one stopped before its question was written, is
 refused before it writes anything. The stop reaches the model call the way a client's Stop
-does (an anyio cancellation, so what a Stop waits for, a model being
-loaded, is waited for too), and the turn ends like a Stop (what it
-streamed is persisted, or the interrupted marker) but still says ``done``.
+does (an anyio cancellation: a turn waiting for its model to load leaves at
+once and the load goes on in the background, #818, until the shutdown
+stops it -- ``request_load_stop``, right after the turns are interrupted),
+and the turn ends like a Stop (what it streamed is persisted, or the
+interrupted marker) but still says ``done``.
 The lifespan's first shutdown step (``stop_conversation_work``) interrupts
 them again and waits, bounded, for every piece of work registered here and
 every delete closing a conversation to end (``drain``): a title, a

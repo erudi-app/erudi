@@ -90,7 +90,12 @@ from pathlib import Path
 
 from src.core.subprocess_flags import hidden_console_creationflags
 from src.engines import cuda_memory, gguf_memory, memory_brake, memory_pressure
-from src.engines.base_engine import _log_monitor_death, run_reset_shielded
+from src.engines.base_engine import (
+    _log_monitor_death,
+    load_in_progress,
+    raise_if_load_stopped,
+    run_reset_shielded,
+)
 from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine, LlamaSignals
 from src.engines.cpu_brand import get_cpu_brand
 from src.engines.cuda_compatibility import format_cuda_version
@@ -262,6 +267,9 @@ class CUDA_Engine(BaseLlamaCppEngine):
         ctx.update(gpu_layers=-1, gpu_uuid=device.uuid)
         mmproj = cls._find_mmproj(model_path)
         inputs = gguf_memory.read_sizing_inputs(model_path, mmproj)
+        # Each GGUF read takes seconds on a large file: a load stopped during
+        # one (``run_load_detached``) goes no further.
+        raise_if_load_stopped()
         if pinned is not None:
             ctx.update(window_sized=True)
             window = (
@@ -281,6 +289,7 @@ class CUDA_Engine(BaseLlamaCppEngine):
                         window, **cls._load_facts(model_path, inputs[0], mmproj is not None)
                     )
                 )
+                raise_if_load_stopped()
             cls._correct_fit_margin(ctx, device)
             return ctx
         if inputs is None:
@@ -327,6 +336,7 @@ class CUDA_Engine(BaseLlamaCppEngine):
         ctx.update(
             cls._window_facts(window, **cls._load_facts(model_path, shape, mmproj is not None))
         )
+        raise_if_load_stopped()
         cls._oom_retryable = window.window > MIN_KV_BOUND_TOKENS
         return ctx
 
@@ -1240,11 +1250,14 @@ class CUDA_Engine(BaseLlamaCppEngine):
         delay of its end: a tick that queued on the lock during the turn
         gets it as the turn ends), shielded like a brake sample -- never
         ``brake_point``, whose idle samples count toward an unload. Nothing
-        is taken or read otherwise."""
+        is taken or read otherwise, nor while a model load runs: the tick
+        never holds the lock waiting for one (``load_in_progress``)."""
         state = cls.gpu_contention_state()
-        if not (state and state.get("active")):
+        if not (state and state.get("active")) or load_in_progress():
             return
-        async with cls._acquire_generation_lock():
+        async with cls._acquire_generation_lock(settle_load=False):
+            if load_in_progress():
+                return
             state = cls.gpu_contention_state()
             if state and state.get("active"):
                 await run_reset_shielded(cls._sample_gpu_contention)

@@ -28,6 +28,7 @@ Exception Hierarchy:
     ├── TokenizationException (500, TOKENIZATION_ERROR)
     ├── ConfigurationException (500, CONFIGURATION_ERROR)
     ├── EngineException (500, LLM_ENGINE_FAILURE)
+    │   └── ModelLoadCancelledException (500, LLM_ENGINE_FAILURE)
     ├── HardwareException (500, HARDWARE_ERROR)
     ├── EngineBusyException (409, ENGINE_BUSY)
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
@@ -976,6 +977,23 @@ class EngineException(AppBaseException):
         )
         self.engine_code = engine_code
         self.engine_trace = trace
+
+
+class ModelLoadCancelledException(EngineException):
+    """Raised inside a model load that was stopped on purpose.
+
+    A load a stopped request left running in the background
+    (``src.engines.base_engine.run_load_detached``) is stopped when the next
+    holder of the generation lock wants another model, on Unload, and at
+    shutdown. The load's thread raises this at its next check
+    (``BaseChatServerEngine._probe_ready`` and the steps around the spawn),
+    and the child it spawned is terminated. It is not a failure: it carries
+    no ``engine_code``, is never classified as a CUDA failure, and is never
+    logged as an error.
+    """
+
+    def __init__(self, message: str = "The model load was stopped."):
+        super().__init__(message=message)
 
 
 class HardwareException(AppBaseException):

@@ -10,16 +10,19 @@ lifecycle without spawning real subprocesses. Integration coverage (real
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import socket as _stdlib_socket
 import sys
+import threading
 from pathlib import Path
 from typing import Iterator, List
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from src.core.exceptions import EngineException
+from src.core.exceptions import EngineException, ModelLoadCancelledException
+from src.engines import base_engine
 from src.engines.base_chat_server_engine import BaseChatServerEngine
 
 
@@ -927,3 +930,166 @@ class TestLoadLogLine:
             _TestEngine.get_model_and_tokenizer(llm_id="8", llm_local_path="/m")
         loading = [r for r in caplog.records if "Loading model '8'" in r.getMessage()]
         assert len(loading) == 1
+
+
+# =====================================================================
+# UNIT — a load stopped on purpose (#818)
+# =====================================================================
+
+
+def _in_a_stopped_load(fn, stop: threading.Event | None = None):
+    """Run ``fn`` the way a background load runs: in a context carrying the
+    load-stop flag ``stop`` (set from the start by default)."""
+    if stop is None:
+        stop = threading.Event()
+        stop.set()
+    context = contextvars.copy_context()
+    context.run(base_engine._LOAD_STOP.set, stop)
+    return context.run(fn)
+
+
+def _handle(port: int, proc=None) -> dict:
+    return {
+        "pid": 1,
+        "proc": proc if proc is not None else MagicMock(),
+        "port": port,
+        "base_url": f"http://127.0.0.1:{port}",
+        "alias": "test-x",
+        "model_path": Path("/tmp"),
+    }
+
+
+@pytest.mark.unit
+class TestStoppedLoad:
+    def test_the_probe_stops_at_its_next_poll_without_a_failure_code(self):
+        with patch(
+            "src.engines.base_chat_server_engine.requests.get",
+            return_value=MagicMock(status_code=503),
+        ):
+            with pytest.raises(ModelLoadCancelledException) as caught:
+                _in_a_stopped_load(
+                    lambda: _TestEngine._probe_ready("http://127.0.0.1:19000", proc=MagicMock())
+                )
+        assert caught.value.engine_code is None
+
+    def test_a_child_dead_once_the_stop_is_set_is_not_an_early_crash(self):
+        """A child that dies once the stop is set is the stop, never a CUDA
+        failure the renderer would offer a remedy for."""
+
+        class _Dead(_TestEngine):
+            _proc_is_alive = classmethod(lambda cls, p: False)  # type: ignore[assignment]
+            _read_child_output = classmethod(  # type: ignore[assignment]
+                lambda cls, p: "CUDA error: out of memory"
+            )
+
+        with pytest.raises(ModelLoadCancelledException):
+            _in_a_stopped_load(
+                lambda: _Dead._probe_ready("http://127.0.0.1:19000", proc=MagicMock())
+            )
+
+    def test_the_probe_is_unchanged_outside_a_stopped_load(self):
+        """A brake respawn runs in another thread: no stop flag reaches it."""
+        with (
+            patch(
+                "src.engines.base_chat_server_engine.requests.get",
+                return_value=MagicMock(status_code=200),
+            ),
+            patch(
+                "src.engines.base_chat_server_engine.requests.post",
+                return_value=MagicMock(status_code=200, text="{}"),
+            ),
+        ):
+            _TestEngine._probe_ready("http://127.0.0.1:19000")
+
+    def test_start_server_terminates_the_child_and_says_stopped(self):
+        """The stop lands during the probe and cuts a request short: the
+        failure that follows is the stop, and the child is terminated."""
+        spawned = MagicMock()
+        stop = threading.Event()
+
+        def probe(*_args, **_kwargs):
+            stop.set()
+            raise EngineException("connection reset", engine_code="CUDA_OUT_OF_MEMORY")
+
+        with (
+            patch.object(_TestEngine, "_spawn_child", return_value=_handle(19040, spawned)),
+            patch.object(_TestEngine, "_probe_ready", side_effect=probe),
+            patch.object(_TestEngine, "_terminate_process") as term,
+            patch("src.engines.base_chat_server_engine.atexit.register") as reg,
+        ):
+            with pytest.raises(ModelLoadCancelledException):
+                _in_a_stopped_load(
+                    lambda: _TestEngine._start_server(
+                        model_path=Path("/tmp"), alias="test-x", port=19040
+                    ),
+                    stop,
+                )
+        term.assert_called_once_with(spawned)
+        reg.assert_not_called()
+
+    def test_a_stop_after_the_chat_ping_terminates_the_child_and_publishes_nothing(self):
+        """The stop lands once the probe passed (during the properties read):
+        the child is terminated, no atexit handler is left, and the load
+        never publishes a model the shutdown's cleanup would miss."""
+        spawned = MagicMock()
+        stop = threading.Event()
+        with (
+            patch.object(_TestEngine, "_spawn_child", return_value=_handle(19044, spawned)),
+            patch.object(_TestEngine, "_probe_ready", return_value=None),
+            patch.object(
+                _TestEngine, "_read_server_properties", side_effect=lambda handle: stop.set()
+            ),
+            patch.object(_TestEngine, "_terminate_process") as term,
+            patch("src.engines.base_chat_server_engine.atexit.register") as reg,
+            patch.object(_TestEngine, "_stop_server_if_running"),
+        ):
+            with pytest.raises(ModelLoadCancelledException):
+                _in_a_stopped_load(
+                    lambda: _TestEngine.get_model_and_tokenizer(llm_id="5", llm_local_path="/b"),
+                    stop,
+                )
+        term.assert_called_once_with(spawned)
+        reg.assert_not_called()
+        assert _TestEngine._model is None
+        assert _TestEngine._model_id is None
+
+    def test_a_load_stopped_before_the_spawn_spawns_nothing(self):
+        with patch.object(_TestEngine, "_spawn_child") as spawn:
+            with pytest.raises(ModelLoadCancelledException):
+                _in_a_stopped_load(
+                    lambda: _TestEngine._start_server(
+                        model_path=Path("/tmp"), alias="test-x", port=19043
+                    )
+                )
+        spawn.assert_not_called()
+
+    def test_a_load_stopped_before_the_spawn_keeps_the_loaded_child(self):
+        live = _handle(19041)
+        _TestEngine._model = live
+        _TestEngine._tokenizer = {"type": "remote"}
+        _TestEngine._model_id = "1"
+        with (
+            patch.object(_TestEngine, "_stop_server_if_running") as stop,
+            patch.object(_TestEngine, "_spawn_child") as spawn,
+        ):
+            with pytest.raises(ModelLoadCancelledException):
+                _in_a_stopped_load(
+                    lambda: _TestEngine.get_model_and_tokenizer(llm_id="2", llm_local_path="/b")
+                )
+        stop.assert_not_called()
+        spawn.assert_not_called()
+        assert _TestEngine._model is live and _TestEngine._model_id == "1"
+
+    def test_a_load_stopped_after_the_old_child_went_leaves_nothing_loaded(self):
+        _TestEngine._model = _handle(19042)
+        _TestEngine._tokenizer = {"type": "remote"}
+        _TestEngine._model_id = "1"
+        with (
+            patch.object(_TestEngine, "_stop_server_if_running"),
+            patch.object(_TestEngine, "_start_server", side_effect=ModelLoadCancelledException()),
+        ):
+            with pytest.raises(ModelLoadCancelledException):
+                _TestEngine.get_model_and_tokenizer(llm_id="2", llm_local_path="/b")
+        assert _TestEngine._model is None
+        assert _TestEngine._model_id is None
+        assert _TestEngine._tokenizer is None

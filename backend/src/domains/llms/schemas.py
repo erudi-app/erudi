@@ -407,9 +407,11 @@ class LoadedModelResponse(BaseModel):
 class GenerationHolderResponse(BaseModel):
     """Who holds the generation lock: ``kind`` is conversation, arena, title,
     compact, unload or maintenance; ``conversation_id`` only when it belongs
-    to a conversation."""
+    to a conversation. ``load`` is no holder: a model load a stopped request
+    left running in the background while nobody holds the lock, with the
+    ``conversation_id`` of that request."""
 
-    kind: Literal["conversation", "arena", "title", "compact", "unload", "maintenance"]
+    kind: Literal["conversation", "arena", "title", "compact", "unload", "maintenance", "load"]
     conversation_id: Optional[int] = None
 
 

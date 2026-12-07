@@ -960,12 +960,13 @@ class TestTheSection:
 
 
 class TestAfterTheSection:
-    async def test_a_stopped_turn_still_loading_writes_no_answer_once_its_question_is_gone(
+    async def test_a_turn_stopped_while_loading_is_taken_back_whole_while_the_load_goes_on(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """A model load is not cancellable: the stopped turn stays open past
-        the section's wait, the retract removes its question, and the turn's
-        late answer write finds no question and writes nothing."""
+        """A turn stopped while its model loads settles at once (#818): its
+        interrupted answer is written and the load goes on in the background.
+        The retract then removes the question and that answer, and the load
+        that ends later writes nothing."""
         monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.2)
         loading, release = threading.Event(), threading.Event()
 
@@ -992,12 +993,15 @@ class TestAfterTheSection:
                 break
             await asyncio.sleep(0.02)
         holder["scope"].cancel()
+        await asyncio.wait_for(turn, 2)
+        assert not release.is_set()
 
         result = await asyncio.wait_for(service.retract_turn(conversation.id, TURN_2), 5)
         assert result["removed"] is True
-        assert not turn.done()
         release.set()
-        await asyncio.wait_for(turn, 10)
+        pending = BaseEngine._pending_load
+        if pending is not None:
+            await asyncio.wait({pending.task}, timeout=10)
 
         assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
         assert _shape(await _thread(checkpointer, conversation.id)) == [

@@ -978,6 +978,28 @@ the next lock acquirer drains it before doing anything should a holder ever leav
 guard while a reset still runs. A reset that raised is logged once by the task's done
 callback and never reaches the next holder.
 
+A model load is the opposite case: it is never awaited shielded. The runner resolves its
+model through `run_load_detached` (`base_engine.py`), so a turn, a title or a manual
+compaction stopped while the child loads leaves at once and the load finishes in the
+background as `BaseEngine._pending_load`; the next lock acquirer settles it right after the
+reset drain (`settle_pending_load`): it waits for a load of its own model (by id or weights
+folder), stops a load of another one, and an unload or a delete of the loading model stops it.
+The stop is a `threading.Event` the load's worker thread reads through a context variable
+(`load_stop_requested`), so only that thread sees it. `CUDA_Engine._prepare_spawn_context`
+checks it after each GGUF read (`read_sizing_inputs`, then the tensor table in `_load_facts`:
+seconds each on a large file). `BaseChatServerEngine` checks it before stopping the loaded
+child, before spawning, at every poll of `_probe_ready` (ahead of the liveness check, so a child
+killed by the stop is not an early crash), before the chat-ping, and once more in
+`_start_server` after the chat-ping and the properties read, before the atexit handler is
+registered; `_start_server` turns any failure that follows a stop into
+`ModelLoadCancelledException` after terminating the child, and `get_model_and_tokenizer` then
+leaves nothing loaded, so a stopped load never publishes a model. The exception carries no
+`engine_code`, so no CUDA remedy is ever offered for a stopped load. Only `llama-server
+--list-devices` (at most 10 s, Windows fit paths) runs to its end before the next check. The
+maintenance ticks (`_cleanup_tick`, `_pressure_tick`, `CUDA_Engine._contention_tick`) skip their
+sample while a load runs (`load_in_progress`) and take the lock with `settle_load=False`: a
+tick never waits for a load while holding the lock.
+
 ## Memory lifecycle
 
 `BaseEngine` keeps `_model`, `_tokenizer`, `_model_id` and `_last_used` as class

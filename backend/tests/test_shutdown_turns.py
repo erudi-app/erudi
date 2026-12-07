@@ -538,6 +538,137 @@ class TestTheShutdownOrder:
 
         assert server.should_exit is True
 
+    def test_request_shutdown_stops_the_model_load_right_after_the_turns(self, monkeypatch):
+        """After the turns (a turn still waiting for its load leaves it on
+        the interrupted path, never on a stopped-load error), before the exit
+        flag: a title loading the model no longer holds the drain."""
+        from src.engines import base_engine
+
+        order: list = []
+        server = SimpleNamespace(should_exit=False)
+        monkeypatch.setattr(turns_module, "interrupt_active_turns", lambda: order.append("turns"))
+        monkeypatch.setattr(
+            base_engine, "request_load_stop", lambda: order.append(("load", server.should_exit))
+        )
+
+        run.request_shutdown(server)
+
+        assert order == ["turns", ("load", False)]
+        assert server.should_exit is True
+
+    def test_request_shutdown_stops_the_load_even_if_the_turn_interrupt_fails(self, monkeypatch):
+        from src.engines import base_engine
+
+        stopped: list = []
+
+        def broken():
+            raise RuntimeError("registry gone")
+
+        monkeypatch.setattr(turns_module, "interrupt_active_turns", broken)
+        monkeypatch.setattr(base_engine, "request_load_stop", lambda: stopped.append(1))
+
+        run.request_shutdown(SimpleNamespace(should_exit=False))
+
+        assert stopped == [1]
+
+    async def test_the_lifespan_stops_the_load_between_the_turns_and_the_drain(self, monkeypatch):
+        order: list = []
+        _LifespanHarness()._arm(monkeypatch, order)
+        monkeypatch.setattr(api, "interrupt_active_turns", lambda: order.append("turns"))
+        monkeypatch.setattr(api, "request_load_stop", lambda: order.append("load"))
+
+        async def stop_work(timeout):
+            order.append("stop_conversation_work")
+
+        monkeypatch.setattr(api, "stop_conversation_work", stop_work)
+
+        async with api.lifespan(FastAPI()):
+            pass
+
+        assert order[:3] == ["turns", "load", "stop_conversation_work"]
+
+
+@pytest.mark.integration
+async def test_a_title_that_starts_after_the_stop_request_loads_nothing(
+    test_db_session, mock_llm, monkeypatch, engine
+):
+    """A title that took the lock after the request (it was queued behind
+    another holder) would start a fresh load and hold the drain: it is
+    refused at once, and the conversation keeps its default name."""
+    from src.agents import runner as agent_runner
+    from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME
+    from src.engines.base_engine import request_load_stop
+
+    loads: list = []
+
+    def load(llm, **kwargs):
+        loads.append(1)
+        time.sleep(10)
+
+    monkeypatch.setattr(agent_runner, "build_chat_model", load)
+    service = ConversationService(test_db_session, InMemorySaver())
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+    request_load_stop()
+
+    async def title():
+        async for _ in service.generate_title_stream(conversation.id, "Explain how tides work."):
+            pass
+
+    await asyncio.wait_for(title(), 2)
+
+    assert loads == []
+    test_db_session.expire_all()
+    assert service.conversation_repo.get_conversation_by_id(conversation.id).name == (
+        DEFAULT_CONVERSATION_NAME
+    )
+
+
+@pytest.mark.integration
+async def test_a_title_loading_the_model_does_not_hold_the_shutdown_drain(
+    test_db_session, mock_llm, monkeypatch, engine
+):
+    """The title of a new conversation is what loads the model, and the
+    drain only waits for a title: once the shutdown stops the load, the title
+    ends at once with the default name."""
+    from src.agents import runner as agent_runner
+    from src.core.exceptions import ModelLoadCancelledException
+    from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME
+    from src.engines.base_engine import BaseEngine, load_stop_requested, request_load_stop
+
+    started = threading.Event()
+
+    def load(llm, **kwargs):
+        started.set()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if load_stop_requested():
+                raise ModelLoadCancelledException()
+            time.sleep(0.01)
+        raise AssertionError("the load was never stopped")
+
+    monkeypatch.setattr(agent_runner, "build_chat_model", load)
+    BaseEngine._pending_load = None
+    service = ConversationService(test_db_session, InMemorySaver())
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+
+    async def title():
+        async for _ in service.generate_title_stream(conversation.id, "Explain how tides work."):
+            pass
+
+    titling = asyncio.create_task(title())
+    assert await asyncio.to_thread(started.wait, 5)
+    begun = time.monotonic()
+    interrupt_active_turns()
+    request_load_stop()
+    await stop_conversation_work(15)
+
+    assert time.monotonic() - begun < 2
+    assert titling.done()
+    test_db_session.expire_all()
+    assert service.conversation_repo.get_conversation_by_id(conversation.id).name == (
+        DEFAULT_CONVERSATION_NAME
+    )
+
 
 # =====================================================================
 # INTEGRATION - a real uvicorn server stopping mid-answer

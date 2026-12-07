@@ -36,6 +36,7 @@ import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
 from src.agents.runner import INTERRUPTED_ANSWER_MESSAGE
 from src.core import config
+from src.core.exceptions import ModelLoadCancelledException
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService, _ConversationCompactionStore
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -757,6 +758,242 @@ class TestOrder:
         await asyncio.wait_for(asyncio.gather(titling, query), 10)
 
         assert order == ["title-end", "question-persisted"]
+
+
+# =====================================================================
+# Stop while the model loads (#818): settled at once, the load goes on
+# =====================================================================
+
+
+class _BlockingLoad:
+    """``build_chat_model`` whose first call loads until released; every
+    later call finds the model loaded. Counts the loads and how many calls
+    ever ran at once."""
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.loaded = False
+        self.loads = 0
+        self.active = 0
+        self.max_active = 0
+        self._count = threading.Lock()
+
+    def __call__(self, llm, **kwargs):
+        with self._count:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            if not self.loaded:
+                self.loads += 1
+                self.started.set()
+                assert self.release.wait(10), "the load was never released"
+                self.loaded = True
+            return ToolableFakeChatModel(messages=iter([AIMessage(content="Hello.")]))
+        finally:
+            with self._count:
+                self.active -= 1
+
+
+@pytest.fixture
+def blocking_load(monkeypatch):
+    load = _BlockingLoad()
+    monkeypatch.setattr(agent_runner, "build_chat_model", load)
+    BaseEngine._pending_load = None
+    yield load
+    load.release.set()
+    BaseEngine._pending_load = None
+
+
+async def _load_started(load: _BlockingLoad) -> None:
+    assert await asyncio.to_thread(load.started.wait, 5)
+
+
+async def _load_settled() -> None:
+    pending = BaseEngine._pending_load
+    if pending is not None:
+        await asyncio.wait({pending.task}, timeout=5)
+
+
+class TestStopDuringTheModelLoad:
+    async def test_the_stop_settles_at_once_while_the_load_goes_on(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        events: list = []
+
+        task, holder = _consume(
+            service, conversation.id, ConversationQuery(question="Q", client_turn_id=TURN_1), events
+        )
+        await _load_started(blocking_load)
+        stopped = time.perf_counter()
+        holder["scope"].cancel()
+        await asyncio.wait_for(task, 2)
+
+        assert time.perf_counter() - stopped < 0.5
+        assert not blocking_load.release.is_set()
+        assert _rows(service, conversation.id) == [
+            ("user", "Q"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+        ]
+        assert [e["t"] for e in events] == ["turn"]
+        blocking_load.release.set()
+        await _load_settled()
+
+    async def test_the_next_turn_waits_for_the_load_and_uses_it(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+
+        stopped, holder = _consume(service, conversation.id, ConversationQuery(question="q1"), [])
+        await _load_started(blocking_load)
+        holder["scope"].cancel()
+        await asyncio.wait_for(stopped, 2)
+        events: list = []
+        sent, _ = _consume(service, conversation.id, ConversationQuery(question="q2"), events)
+        await asyncio.sleep(0.3)
+        assert not sent.done()
+        blocking_load.release.set()
+        await asyncio.wait_for(sent, 5)
+
+        assert blocking_load.loads == 1
+        assert blocking_load.max_active == 1
+        assert events[-1]["t"] == "done"
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+            ("user", "q2"),
+            ("llm", "Hello."),
+        ]
+
+    async def test_a_turn_stopped_while_it_waits_for_the_load_settles_at_once(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+
+        first, holder = _consume(service, conversation.id, ConversationQuery(question="q1"), [])
+        await _load_started(blocking_load)
+        holder["scope"].cancel()
+        await asyncio.wait_for(first, 2)
+        second, holder = _consume(service, conversation.id, ConversationQuery(question="q2"), [])
+        await asyncio.sleep(0.3)
+        stopped = time.perf_counter()
+        holder["scope"].cancel()
+        await asyncio.wait_for(second, 2)
+
+        assert time.perf_counter() - stopped < 0.5
+        assert not blocking_load.release.is_set()
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+            ("user", "q2"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+        ]
+        blocking_load.release.set()
+        await _load_settled()
+
+    async def test_a_load_stopped_by_the_shutdown_ends_the_turn_as_interrupted(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Only the shutdown stops a load its turn still waits for: the turn
+        ends the way a Stop ends it, never with a red error."""
+
+        def stopped(llm, **kwargs):
+            raise ModelLoadCancelledException()
+
+        monkeypatch.setattr(agent_runner, "build_chat_model", stopped)
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        events: list = []
+
+        task, _ = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
+        await asyncio.wait({task}, timeout=5)
+
+        assert task.done()
+        assert not any(e["t"] == "error" for e in events)
+        assert _rows(service, conversation.id) == [
+            ("user", "Q"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+        ]
+
+    async def test_the_message_after_a_stopped_load_says_why_the_model_reloads(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        """The stopped turn leaves the reload record alone: the next message,
+        waiting for the load that goes on, says why the model reloads."""
+        _FakeEngine._idle_unload = {"model_id": mock_llm.id, "reason": "manual"}
+        try:
+            service = ConversationService(test_db_session, InMemorySaver())
+            conversation = service.create_conversation(llm_id=mock_llm.id)
+            stopped, holder = _consume(
+                service, conversation.id, ConversationQuery(question="q1"), []
+            )
+            await _load_started(blocking_load)
+            holder["scope"].cancel()
+            await asyncio.wait_for(stopped, 2)
+
+            events: list = []
+            sent, _ = _consume(service, conversation.id, ConversationQuery(question="q2"), events)
+            for _ in range(50):
+                if any(e["t"] == "memory_reload" for e in events):
+                    break
+                await asyncio.sleep(0.01)
+            assert {"t": "memory_reload", "reason": "manual"} in events
+            assert not sent.done()
+            blocking_load.release.set()
+            await asyncio.wait_for(sent, 5)
+
+            assert sum(1 for e in events if e["t"] == "memory_reload") == 1
+            assert _FakeEngine._idle_unload is None
+        finally:
+            _FakeEngine._idle_unload = None
+
+    async def test_a_title_stopped_during_the_load_ends_at_once_and_the_query_goes_on(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        question = "Explain how tides work on Earth."
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        title_scope: dict = {}
+
+        async def title():
+            with anyio.CancelScope() as scope:
+                title_scope["scope"] = scope
+                async for _ in service.generate_title_stream(conversation.id, question):
+                    pass
+
+        titling = asyncio.create_task(title())
+        await _load_started(blocking_load)
+        stopped = time.perf_counter()
+        title_scope["scope"].cancel()
+        await asyncio.wait_for(titling, 2)
+        assert time.perf_counter() - stopped < 0.5
+
+        # The renderer sends the message anyway, and ends the turn at its
+        # first event: the turn is named before the load ends.
+        events: list = []
+        query, holder = _consume(
+            service, conversation.id, ConversationQuery(question=question), events
+        )
+        for _ in range(50):
+            if events:
+                break
+            await asyncio.sleep(0.01)
+        assert [e["t"] for e in events] == ["turn"]
+        holder["scope"].cancel()
+        await asyncio.wait_for(query, 2)
+
+        assert time.perf_counter() - stopped < 1.5
+        assert not blocking_load.release.is_set()
+        assert _rows(service, conversation.id) == [
+            ("user", question),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+        ]
+        blocking_load.release.set()
+        await _load_settled()
 
 
 # =====================================================================
