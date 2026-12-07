@@ -580,6 +580,39 @@ describe("when the conversation cannot be read", () => {
       expect(header().textContent).toBe("You are chatting with Qwen3-4B");
     }
   );
+
+  it("reads it again on its own once a restarted backend is ready (#817)", async () => {
+    // The engine switch restarts the backend: every read fails while it is
+    // gone, the models list included.
+    const listeners = [];
+    window.backendAPI = {
+      onBackendEvent: (listener) => {
+        listeners.push(listener);
+        return () => listeners.splice(listeners.indexOf(listener), 1);
+      },
+    };
+    let backendGone = true;
+    tracedFetchMock.mockImplementation(async (url, opts) =>
+      backendGone ? networkError() : routeFetch(url, opts)
+    );
+    try {
+      render(<ConversationPage />);
+      await screen.findByText("This conversation could not be loaded.");
+
+      backendGone = false;
+      // main.js says `backend_ready` once the new backend answers its health
+      // check (App.jsx has already pointed the API client at its port).
+      act(() => listeners.forEach((listener) => listener({ event: "backend_ready" })));
+
+      await waitFor(() =>
+        expect(screen.queryByText("This conversation could not be loaded.")).toBeNull()
+      );
+      await waitFor(() => expect(header().textContent).toBe("You are chatting with Qwen3-4B"));
+      expect(composer().disabled).toBe(false);
+    } finally {
+      delete window.backendAPI;
+    }
+  });
 });
 
 describe("an orphaned conversation", () => {

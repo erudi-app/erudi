@@ -88,6 +88,10 @@ HEADERS_TO_SPLIT_ON = [
 #: apart) keep it loaded; a lone question minutes later reloads it (about
 #: 0.5 s, against 250 MB held between questions).
 TOKENIZER_IDLE_SECONDS = 60.0
+# How long the shutdown waits for the idle reaper to end
+# (``shutdown_tokenizer``): part of the shutdown budget shared with Electron
+# (backend/tests/fixtures/shutdown_budget.json).
+REAPER_JOIN_TIMEOUT_S = 5.0
 
 # Lifecycle state, guarded by ``_state``: the tokenizer, how many calls hold
 # it, when the last one ended, and the reaper thread that releases it.
@@ -244,7 +248,7 @@ def shutdown_tokenizer() -> None:
             _tokenizer = None
         _state.notify_all()
     if reaper is not None and reaper is not threading.current_thread():
-        reaper.join(timeout=5)
+        reaper.join(timeout=REAPER_JOIN_TIMEOUT_S)
     if released:
         _return_freed_memory()
 

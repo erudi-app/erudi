@@ -388,11 +388,14 @@ At rest, after boot, the backend loads neither a model nor the document parsers 
 `python-docx`, `lxml`, `openpyxl`): the extractors import them in function scope, on the
 first document read.
 
-Shutdown reverses the order: cancel the backfill task, stop the watchdog, stop the
-cleanup task, clean up the engine, try to delete the ephemeral conversations still open
-(best effort, at most 10 s: Electron kills the backend 8 s after asking it to stop; the next
-start's sweep is the guarantee), close the checkpointer,
-close the KB store, and stop the PostgreSQL cluster last.
+Shutdown first ends the conversation work: the turns, interrupted when the shutdown was
+requested, save their answers like a Stop, and every piece of conversation work is awaited
+(at most 15 s). Then it reverses the order: interrupt the downloads, cancel the backfill
+task, stop the watchdog, stop the cleanup task, clean up the engine, delete the ephemeral
+conversations still open (at most 10 s; the next start's sweep is the guarantee), close the
+checkpointer, close the KB store, and stop the PostgreSQL cluster last. Electron waits longer
+than the backend's own bound on all of this before it kills the process tree
+(`docs/guides/backend-run.md`, "Shutdown and orphan prevention").
 
 Startup phase events are informational. Readiness is the launcher's `ready` event or a
 confirming health check — never a phase. `engine_notice` is informational too: it reports
@@ -651,7 +654,8 @@ KnowledgeDocument rows (SHA-256 dedup, per-file status)
 Chunk defaults live in `backend/src/ingestion/chunking.py`
 (`DEFAULT_TARGET_TOKENS = 180`, `DEFAULT_OVERLAP_TOKENS = 27`). The tokenizer is the e5 one,
 frozen in `backend/src/ingestion/e5_tokenizer.json.gz` and loaded with the `tokenizers` package,
-so chunking needs neither `transformers` nor a download. It is loaded on demand and released
+so chunking needs neither `transformers` nor a download (the Windows and Linux builds ship no
+`transformers`; on macOS only the MLX engine uses it). It is loaded on demand and released
 60 seconds after its last use (`TOKENIZER_IDLE_SECONDS`), and `truncate_to_tokens` does not load it
 for a text that provably fits the embedding window. Each chunk stores its token count
 (`token_count` in `langchain_metadata`), which the retrieval token budget reads.

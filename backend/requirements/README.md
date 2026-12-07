@@ -26,16 +26,17 @@ requirements/
 │                             #   and of each build entrypoint on its own (lock/win-e5-gguf.txt, …)
 ├── meta/
 │   ├── base.txt              # shared core: FastAPI, SQLAlchemy, pgserver,
-│   │                         #   langchain, transformers (pinned 5.14.1), jinja2, tokenizers
+│   │                         #   langchain, jinja2, tokenizers
 │   ├── build.txt             # the build tool (PyInstaller); in no entrypoint, locked with each prod one
-│   ├── dev.txt               # pytest / ruff (linter + formatter) / mkdocs
+│   ├── dev.txt               # pytest / ruff (linter + formatter) / mkdocs, transformers
+│   │                         #   (the suite's reference tokenizers, on every OS)
 │   ├── e5-gguf.txt           # the e5-GGUF conversion toolchain (torch CPU, transformers,
 │   │                         #   sentencepiece, protobuf, gguf-py's runtime deps) — build venv only
-│   ├── cpu.txt               # gguf (GGUF chat-template reads) — REUSED by the CUDA entrypoints
+│   ├── cpu.txt               # gguf (GGUF header reads) — REUSED by the CUDA entrypoints
 │   ├── cuda-specs.txt        # CUDA-only bits (pynvml)
 │   ├── cuda-win-specs.txt    # Windows CUDA build tools (cmake)
 │   ├── linux-specs.txt
-│   ├── mac-silicon-specs.txt # MLX (mlx-vlm + mlx, both pinned)
+│   ├── mac-silicon-specs.txt # MLX (mlx-vlm + mlx, both pinned), transformers (pinned 5.14.1)
 │   └── win-specs.txt         # Windows-only (currently none)
 ```
 
@@ -108,13 +109,25 @@ freely, within the locked versions of what they share with it.
   binary (built by `scripts/dev/backend/build-llamacpp-cuda-*`); the CUDA toolkit
   version lives in the **binary build**, not in pip — which is why there is a
   single `cuda` entrypoint per OS.
-- **transformers is pinned once in `base.txt` (5.14.1)** for every platform. The
-  floor comes from mlx-vlm 0.6.17 (`transformers>=5.14.0`). Without torch it
-  serves tokenizers, processors and configs, which is all Erudi asks of it.
+- **transformers is macOS-only** (`mac-silicon-specs.txt`, 5.14.1): mlx-vlm
+  needs it (its floor, `transformers>=5.14.0`, comes from mlx-vlm 0.6.17) and the
+  MLX engine loads a model's tokenizer with it. Without torch it serves
+  tokenizers, processors and configs, which is all Erudi asks of it. The Windows
+  and Linux locks carry none (`tests/test_requirements_lock.py` checks it), and
+  `backend.spec` excludes it: nothing in those apps imports it, and
+  `langchain_text_splitters` tries it at its import, which would read every
+  model source (about 1,400 files) its PyInstaller hook writes into the bundle,
+  at the first Knowledge Base chunking after a start. The same version is pinned
+  in `dev.txt` (tests on every OS import it: `test_e5_tokenizer` holds the frozen
+  e5 tokenizer to transformers' ids and chunks, `test_tool_capability`,
+  `test_system_role_capability` and `test_reasoning_lever` build
+  `PreTrainedTokenizerFast` fixtures, `test_transformers_advisory` checks its
+  advisory stays muted) and in `e5-gguf.txt` (llama.cpp's converter imports it);
+  `tests/test_requirements_pins.py` keeps the three in step.
 - **jinja2 is declared** in `base.txt`: `src/engines/gguf_chat_template.py`
-  imports it and transformers' `apply_chat_template` needs it, but transformers
-  does not declare it. A dev venv gets it through mkdocs anyway, so only the
-  prod lock shows its absence.
+  imports it and, on macOS, transformers' `apply_chat_template` needs it, but
+  transformers does not declare it. A dev venv gets it through mkdocs anyway,
+  so only the prod lock shows its absence.
 - Fine-tuning deps (peft/accelerate/datasets/bitsandbytes) were removed — the
   feature is unimplemented dead code (see the fine-tuning cleanup issue).
 

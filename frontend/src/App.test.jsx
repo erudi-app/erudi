@@ -195,6 +195,21 @@ describe("App queue settle", () => {
     expect(isQueueHeldForBackendRestart()).toBe(false);
   });
 
+  it("holds the queue as soon as main says it stops the backend (quit, Clear All Data)", async () => {
+    // #817: nothing more is sent to a backend that is going, and the answer
+    // it ends is no answer that ended unseen.
+    render(<App />);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(false);
+    await act(async () => {
+      emit({ event: "backend_stopping" });
+    });
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+    expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+  });
+
   it("does not hold the app back again when the backend comes back", async () => {
     // Only the first settle answers: a second wait would never end.
     settleMock.mockResolvedValueOnce(undefined).mockReturnValue(new Promise(() => {}));

@@ -8,6 +8,13 @@ pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 pytest-timeout==2.4.0  # a hung test must fail, not eat the whole job (#335)
 httpx==0.28.1  # For FastAPI testing
+# transformers: the app needs it on macOS only (meta/mac-silicon-specs.txt), but
+# tests on every OS import it: test_e5_tokenizer holds the frozen e5 tokenizer to
+# transformers' ids and chunks, test_tool_capability, test_system_role_capability
+# and test_reasoning_lever build PreTrainedTokenizerFast fixtures, and
+# test_transformers_advisory checks its advisory stays muted. Keep in step with
+# mac-silicon-specs.txt and e5-gguf.txt (tests/test_requirements_pins.py).
+transformers==5.14.1
 
 # Code Quality
 # ruff is both the linter and the formatter. Keep this pin in step with the

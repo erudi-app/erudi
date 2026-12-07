@@ -103,6 +103,16 @@ def _downloads_open(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _turns_running(monkeypatch):
+    """A test that walks a real shutdown path interrupts every conversation
+    turn for the rest of the process, by design (a turn registered after it
+    is stopped at once); every test starts with the turns running again."""
+    from src.domains.conversations.turns import conversation_turns
+
+    monkeypatch.setattr(conversation_turns, "_stopping", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_cache_limit(request, monkeypatch):
     """Keep `run_mlx_vlm_server` from capping the test process's own MLX cache.
 

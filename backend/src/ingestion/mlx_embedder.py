@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from src.core.exceptions import EmbeddingModelMissingException, EngineException
+from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.core.logging import logger
 from src.engines import mlx_child_log as child_log
 from src.engines._mlx_vlm_server_runner import run_mlx_vlm_server
@@ -161,10 +162,10 @@ def terminate(proc: Any) -> None:
     try:
         if proc.is_alive():
             proc.terminate()
-            proc.join(timeout=5)
+            proc.join(timeout=CHILD_STOP_TIMEOUT_S)
             if proc.is_alive():
                 proc.kill()
-                proc.join(timeout=2)
+                proc.join(timeout=CHILD_KILL_TIMEOUT_S)
                 outcome = "killed (SIGKILL after SIGTERM timeout)"
                 degraded = True
             else:

@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from src.core import config
+from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.core.exceptions import EmbeddingModelMissingException, EngineException
 from src.core.logging import logger
 from src.core.subprocess_flags import hidden_console_creationflags, signed_exit_code
@@ -277,13 +278,13 @@ def terminate(proc: Any) -> None:
 
                 proc.send_signal(signal.SIGINT)
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=CHILD_STOP_TIMEOUT_S)
                 outcome = "terminated"
                 degraded = False
             except Exception:
                 proc.kill()
                 try:
-                    proc.wait(timeout=2)
+                    proc.wait(timeout=CHILD_KILL_TIMEOUT_S)
                 except Exception:
                     pass
                 outcome = "killed (after the stop signal timed out)"

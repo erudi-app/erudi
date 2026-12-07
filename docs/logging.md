@@ -482,9 +482,18 @@ KB job 7 timings: total_ms=4720 spawn_ms=4712 read_ms=1 chunk_ms=745 tokenizer_m
   start beside the job and started on a second try: ...`) if that works, or
   the file's `ERROR` for the second failure if it does not.
 - `read_ms` — extracting the files; `chunk_ms` — chunking them, which includes
-  `tokenizer_ms`, the e5 tokenizer's load (0 when it was already loaded). When
-  the tokenizer was released mid-job and the input bound reloads it during the
-  embedding, that load lands in `tokenizer_ms` and in `embed_ms` instead.
+  `tokenizer_ms`, the e5 tokenizer's load (0 when it was already loaded). The
+  tokenizer is released 60 seconds after its last use (`e5 tokenizer released
+  after 60 s unused`), so a job started more than a minute after the previous
+  one's end loads it again. When the tokenizer was released mid-job and the
+  input bound reloads it during the embedding, that load lands in
+  `tokenizer_ms` and in `embed_ms` instead. The rest of `chunk_ms` is the
+  splitting, plus, on the first job after a start, the import of the text
+  splitters (`langchain_text_splitters`). That import tries `transformers`,
+  which the Windows and Linux builds do not ship and which, on macOS, the MLX
+  engine has usually imported already. What the first job's import costs on an
+  installed Windows or Linux app is checked in QA (`QA-SCENARIOS.md`: the
+  first Knowledge Base job after a start).
 - `embed_ms` — the embedding requests, including the wait for the child when
   it was not ready yet; `db_ms` — the vector store's writes.
 
@@ -494,6 +503,47 @@ On the first job after a start, `spawn_ms` and the first file's chunking
 (tens of milliseconds for a text, Word or small PDF file). The lines that
 describe each step (`Embedding child ready: ... ready in`, `Document chunked`,
 `Embedded batch via child`, `KB chunks added`) are still written.
+
+## A backend stopped during an answer
+
+Switching the inference engine, Retry, Clear All Data and a quit stop the
+backend; an answer being written then ends like a Stop, saved, before the
+backend stops anything it writes to (`docs/guides/backend-run.md`, "Shutdown
+and orphan prevention"). In `backend.log`, in order:
+
+```
+Interrupting 1 conversation turn(s): the backend is stopping
+Turn of conversation 12 interrupted: the backend is stopping
+Query completed for conversation 12: duration_ms=... response_chars=...
+==== Shutting down... ====
+Stopping the embedded PostgreSQL cluster (data_dir=...)
+Embedded PostgreSQL stopped
+```
+
+- The first two are `INFO`: a stop the app asked for is no defect. When the
+  lifespan starts while conversation work still runs (a title, a compaction,
+  or a turn whose request uvicorn cancelled past its own timeout), one `INFO`
+  line says it waits (`Waiting for N piece(s) of conversation work to end
+  before stopping the services`), and a `WARNING` says what it left after 15 s
+  (`N piece(s) of conversation work still running 15 s after the shutdown
+  began; stopping without them (what they still write may be lost)`).
+- A turn asked for while the backend stops is refused before it writes
+  anything: `Query refused: the backend is stopping (conversation N)`, at
+  `INFO`.
+- The renderer writes `Answer of conversation N cut by a backend restart: kept
+  as interrupted` (`info`) for a stream the restart still cut after its
+  question was saved. When the new backend has no answer row for it, the turn
+  shows the lost connection after all and the renderer writes the
+  `Streaming error during response generation` `error` it would have written.
+- A server loop too stuck to begin the lifespan shutdown is given up 8 s after
+  the request: `The server loop did not start its shutdown 8s after it was
+  requested (it is stuck); exiting without it ...`, an `ERROR` (the database
+  was not stopped).
+- A next start that logs `Postgres crash recovery finished after ...`, or a
+  `Shutting down` without `Embedded PostgreSQL stopped` before it, means the
+  previous backend did not finish its shutdown: the Electron log says whether
+  it was killed (`exited with code ..., signal ... (stop requested)` long after
+  `Stopping backend process...` or `Renderer requested a backend restart.`).
 
 ## Tracing a bug (QA recipe)
 

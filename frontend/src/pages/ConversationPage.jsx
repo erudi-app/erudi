@@ -72,6 +72,7 @@ import { conversationPath } from "../utils/routes";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor } from "../utils/slashCommands";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
+import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
 import {
   compactingVersion,
   finishCompacting,
@@ -483,6 +484,11 @@ export default function ConversationPage() {
   // the load again (`loadAttempt`); the composer stays locked meanwhile.
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // A backend restarted under this page (the inference-engine switch) was
+  // gone for a while: what the page read meanwhile failed, and the answer it
+  // cut was saved by the backend as it stopped (#817). Each time the new
+  // backend is ready, the models and the conversation are read again.
+  const backendReadyCount = useBackendReadyCount();
   const [collapsed, setCollapsed] = useState(false);
   // The first exchange's answer takes longer (the model loads cold): the
   // store derives it and clears it at the first stream event.
@@ -704,7 +710,7 @@ export default function ConversationPage() {
 
   // Load the available models list. The header names the conversation's
   // model by looking its id up in this list, whichever of the two loads lands
-  // first (#217).
+  // first (#217). Read again when a restarted backend is ready.
   useEffect(() => {
     tracedFetch(`${API_BASE_URL}/llms/local`)
       .then((res) => res.json())
@@ -717,7 +723,7 @@ export default function ConversationPage() {
       .finally(() => {
         setModelsLoaded(true);
       });
-  }, []);
+  }, [backendReadyCount]);
 
   // The session-only image bytes of a turn the store ran (the data URLs the
   // user attached): the fetched row that covers that turn's user message
@@ -948,6 +954,8 @@ export default function ConversationPage() {
   // Load conversation data when ID changes. It always runs: the old thread is
   // never shown under the new URL, whatever turn runs where (the store's tail
   // carries the live bubbles; the fetched rows are this conversation's own).
+  // It runs again on Retry (`loadAttempt`) and when a restarted backend is
+  // ready (`backendReadyCount`), which clears an error the restart caused.
   useEffect(() => {
     if (!id) {
       return;
@@ -1050,7 +1058,7 @@ export default function ConversationPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, adopt, loadStamp, loadAttempt, sessionImageRows]);
+  }, [id, adopt, loadStamp, loadAttempt, backendReadyCount, sessionImageRows]);
 
   const retryLoad = () => {
     setLoadFailed(false);
