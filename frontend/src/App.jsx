@@ -87,6 +87,12 @@ export default function App() {
           setPhase(null);
         }
         if (evt?.event === "phase") setPhase(evt.phase);
+        if (evt?.event === "backend_stopping") {
+          // Main stops the backend for good (a quit, Clear All Data, #817):
+          // nothing more is sent, and the answer it ends is no failure.
+          holdForBackendRestart();
+          return;
+        }
         if (isReadyEvent(evt)) {
           log.log("Backend is ready");
           // A respawn main made on its own came up after an error was shown:

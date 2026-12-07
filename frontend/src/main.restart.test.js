@@ -39,3 +39,35 @@ describe("stopping the backend (#817)", () => {
     );
   });
 });
+
+describe("a backend stopped for a quit or Clear All Data (#817)", () => {
+  const block = (start, end) => {
+    const from = source.indexOf(start);
+    expect(from).toBeGreaterThan(-1);
+    return source.slice(from, end ? source.indexOf(end, from) : undefined);
+  };
+
+  it("tells the window first, so its queue holds and nothing is announced", () => {
+    expect(block("function announceBackendStopping", "\n}\n")).toMatch(
+      /sendBackendEvent\(\{ event: "backend_stopping" \}\)/
+    );
+    const quit = block('app.on("before-quit"', "gracefulShutdown(");
+    expect(quit).toMatch(/announceBackendStopping\(\);/);
+    const clearAll = block("stopBackend: async () => {", "gracefulShutdown(");
+    expect(clearAll).toMatch(/announceBackendStopping\(\);/);
+  });
+
+  it("ignores the window's answer-ended and unseen signals while it quits", () => {
+    for (const channel of ["attention:answer-ended", "attention:set-unseen"]) {
+      const handler = block(`ipcMain.on("${channel}"`, "});");
+      expect(handler).toMatch(/if \(shuttingDown\) return;/);
+    }
+  });
+
+  it("does not show the hidden window again when a second launch comes during a quit", () => {
+    const handler = block('app.on("second-instance"', "\n});");
+    const guard = handler.indexOf("if (shuttingDown)");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(handler.indexOf("mainWindow.show()"));
+  });
+});

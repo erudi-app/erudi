@@ -657,6 +657,15 @@ function sendBackendEvent(event) {
   }
 }
 
+// Main is about to stop the backend for good (a quit, Clear All Data): the
+// window holds its conversations' queue (App.jsx), so nothing more is sent to
+// a backend that is going, and the answer the backend ends as it stops is no
+// answer that ended unseen (#817). A restart needs no word: the renderer asked
+// for it and holds the queue itself.
+function announceBackendStopping() {
+  sendBackendEvent({ event: "backend_stopping" });
+}
+
 const backendSupervisor = createBackendSupervisor({
   startBackend: startRealBackend,
   stopBackend: () => {
@@ -735,11 +744,15 @@ const attention = createAttentionNotifier({
   logWarn,
 });
 
+// While the app quits (or clears its data), an answer the stopping backend
+// ended is neither notified nor badged: the user is leaving (#817).
 ipcMain.on("attention:answer-ended", (event, payload) => {
+  if (shuttingDown) return;
   if (isAppWindowEvent(event, mainWindow)) attention.answerEnded(payload);
 });
 
 ipcMain.on("attention:set-unseen", (event, targets) => {
+  if (shuttingDown) return;
   if (isAppWindowEvent(event, mainWindow)) attention.setUnseen(targets);
 });
 
@@ -1171,6 +1184,7 @@ const clearAllDataFlow = createClearAllDataFlow({
   stopBackend: async () => {
     if (!backendProcess) return;
     log("Stopping backend process...");
+    announceBackendStopping();
     requestStop(backendProcess);
     await gracefulShutdown(backendProcess, { killFn: killBackend });
     backendProcess = null;
@@ -1412,6 +1426,12 @@ app
 app.on("second-instance", () => {
   // Another launch was attempted: show the window that already exists (on
   // macOS it may have been closed with the app still in the dock).
+  if (shuttingDown) {
+    // The app is quitting, its window already hidden: showing it again would
+    // put a closing window back on screen.
+    log("Another launch was attempted while Erudi is quitting; nothing to show");
+    return;
+  }
   log("Another launch was attempted; focusing the existing window");
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1452,6 +1472,7 @@ app.on("before-quit", (e) => {
   shuttingDown = true;
   if (backendProcess) {
     e.preventDefault();
+    announceBackendStopping();
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
     log("Stopping backend process before quit...");
     requestStop(backendProcess);
