@@ -131,7 +131,7 @@ are what each OS adds.
       installer (CUDA over CPU or the reverse) → the pin is still on the
       taskbar, launching from it opens Erudi, and the running window groups
       under it; `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Erudi.lnk`
-      keeps its creation time. The installer shows no installation folder page.
+      keeps its **Date modified** (Properties, or `(Get-Item ...).LastWriteTime`); the creation time proves nothing, NTFS tunnelling gives a recreated file the old one. The installer shows no installation folder page.
 - [ ] Focus assist / Do not disturb → the toast goes to the notification
       center without a banner; clicking it there opens its conversation.
 - [ ] Click a toast in the notification center a few minutes after it showed →

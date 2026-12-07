@@ -60,16 +60,21 @@
 # shortcuts when it runs over an existing install. A taskbar pin is a shortcut of
 # its own that Windows ties to the Start menu one through its AppUserModelID, so
 # the script reads the Start menu shortcut before and after each update and
-# fails unless the file exists both times, with the same target and the
-# AppUserModelID com.erudi.app. The pin itself is not checked here: it is a step
-# of docs/dev/release-qa-checklist.md.
+# fails unless the file exists both times, with the same target, the
+# AppUserModelID com.erudi.app and the SAME LAST WRITE TIME: the old uninstaller
+# deletes a shortcut it was not told to keep and the new installer writes a new
+# one with the same target and ID, so only the write time (NTFS tunnelling keeps
+# the creation time, not the write time) shows the recreation that loses the
+# pin. The pin itself is not read here (it is a step of
+# docs/dev/release-qa-checklist.md); an unchanged shortcut is what the gate
+# can prove.
 #
 # Checks after each update: the installer exits 0 within the timeout (a failed
 # update shows a message box even in silent mode, so a failure can surface as a
 # timeout), the uninstall entry reports the new version, every file of the
 # build's win-unpacked tree is installed and the main binaries match it byte for
-# byte, the Start menu shortcut is still there with the same target and the
-# AppUserModelID com.erudi.app, and no old-install directory is left under TEMP.
+# byte, the Start menu shortcut is still there with the same target, AppUserModelID
+# com.erudi.app and write time, and no old-install directory is left under TEMP.
 
 [CmdletBinding()]
 param(
@@ -88,7 +93,7 @@ $UninstallRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 $LicenseFile = '^\\resources\\backend\\_internal\\[^\\]+\.dist-info\\licenses\\'
 $LicenseDir = '^\\resources\\backend\\_internal\\[^\\]+\.dist-info\\licenses(\\|$)'
 $ExpectedAumid = "com.erudi.app"
-$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Erudi.lnk"
+$StartMenuShortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Erudi.lnk"
 $DirLimit = 248
 $FileLimit = 260
 
@@ -170,56 +175,22 @@ function Get-OldInstallDirs([string] $TempDir) {
   )
 }
 
-# The Start menu shortcut's target and AppUserModelID (the System.AppUserModel.ID
-# property, read through the shell's property store); $null when it is missing.
+# The Start menu shortcut: target, AppUserModelID (System.AppUserModel.ID, read
+# through the shell, no compilation) and last write time; $null when it is
+# missing. Written is what shows a recreation: the old uninstaller deletes the
+# file and the new installer writes a new one with the same target and ID, and
+# NTFS tunnelling hands the new file the old creation time but not the old write
+# time.
 function Get-StartMenuShortcut {
   if (-not (Test-Path -LiteralPath $StartMenuShortcut)) { return $null }
-  if (-not ("ErudiShortcutAumid" -as [type])) {
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class ErudiShortcutAumid {
-  [StructLayout(LayoutKind.Sequential, Pack = 4)]
-  struct PropertyKey { public Guid fmtid; public uint pid; }
-  // PROPVARIANT is 16 bytes on x86 and 24 on x64; the last field pads to 24 so
-  // GetValue never writes past the struct.
-  [StructLayout(LayoutKind.Explicit)]
-  struct PropVariant {
-    [FieldOffset(0)] public ushort vt;
-    [FieldOffset(8)] public IntPtr pointer;
-    [FieldOffset(16)] public IntPtr padding;
-  }
-  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IPropertyStore {
-    void GetCount(out uint count);
-    void GetAt(uint index, out PropertyKey key);
-    void GetValue(ref PropertyKey key, out PropVariant value);
-    void SetValue(ref PropertyKey key, ref PropVariant value);
-    void Commit();
-  }
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
-  static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr bindContext, int flags, ref Guid riid, out IPropertyStore store);
-  [DllImport("ole32.dll")]
-  static extern int PropVariantClear(ref PropVariant value);
-  public static string Read(string path) {
-    Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
-    IPropertyStore store;
-    SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 0, ref iid, out store);
-    // PKEY_AppUserModel_ID
-    PropertyKey key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
-    PropVariant value;
-    store.GetValue(ref key, out value);
-    string result = value.vt == 31 ? Marshal.PtrToStringUni(value.pointer) : null; // VT_LPWSTR
-    PropVariantClear(ref value);
-    return result;
-  }
-}
-"@
-  }
+  $dir = Split-Path -Parent $StartMenuShortcut
+  $item = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName((Split-Path -Leaf $StartMenuShortcut))
+  if (-not $item) { Fail "The shell cannot open $StartMenuShortcut." }
   $shell = New-Object -ComObject WScript.Shell
   return [pscustomobject]@{
-    Target = $shell.CreateShortcut($StartMenuShortcut).TargetPath
-    Aumid  = [ErudiShortcutAumid]::Read($StartMenuShortcut)
+    Target  = $shell.CreateShortcut($StartMenuShortcut).TargetPath
+    Aumid   = [string]$item.ExtendedProperty("System.AppUserModel.ID")
+    Written = (Get-Item -LiteralPath $StartMenuShortcut).LastWriteTimeUtc
   }
 }
 
@@ -230,7 +201,7 @@ function Assert-StartMenuShortcut([string] $When) {
   if ($lnk.Aumid -ne $ExpectedAumid) {
     Fail "$When`: the Start menu shortcut carries the AppUserModelID '$($lnk.Aumid)', expected '$ExpectedAumid'."
   }
-  Write-Host "$When`: Start menu shortcut -> $($lnk.Target), AppUserModelID $($lnk.Aumid)"
+  Write-Host "$When`: Start menu shortcut -> $($lnk.Target), AppUserModelID $($lnk.Aumid), written $($lnk.Written.ToString('o'))"
   return $lnk
 }
 
@@ -308,6 +279,9 @@ function Update-Over($Old, [string[]] $Arguments) {
   $shortcutAfter = Assert-StartMenuShortcut "After the update"
   if ($shortcutAfter.Target -ne $shortcutBefore.Target) {
     Fail "The Start menu shortcut target changed from $($shortcutBefore.Target) to $($shortcutAfter.Target)."
+  }
+  if ($shortcutAfter.Written -ne $shortcutBefore.Written) {
+    Fail "The Start menu shortcut was recreated during the update (written $($shortcutBefore.Written.ToString('o')), then $($shortcutAfter.Written.ToString('o'))): the taskbar pin is lost."
   }
 
   $leftovers = @(Get-OldInstallDirs $gateTemp | Where-Object { $leftoversBefore -notcontains $_ })
