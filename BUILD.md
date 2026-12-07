@@ -369,6 +369,32 @@ deepest directory must stay below 248 characters and its deepest file below
 It logs the deepest path of the base release's CUDA installer too, without
 failing on it.
 
+The script also reads the Start menu shortcut
+(`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Erudi.lnk`) before and after
+each update and fails unless it exists both times with the same target and the
+AppUserModelID `com.erudi.app`. That is the part of the taskbar pin the gate can
+see; the pin itself is a step of `docs/dev/release-qa-checklist.md`.
+
+#### Shortcuts, the taskbar pin and the installation folder
+
+The installer offers no installation folder (`allowToChangeInstallationDirectory:
+false` in `electron-builder.yml`). With that option on, electron-builder's
+`setIsTryToKeepShortcuts` (`installUtil.nsh`) turns `KeepShortcuts` off for an
+installer started by hand, without `--updated`: the old uninstaller then deletes
+the Start menu and desktop shortcuts and unregisters the AppUserModelID, the new
+installer recreates the shortcuts as new files, and the taskbar pin is lost.
+Without the option the shortcuts are kept, by hand and through the updater.
+
+A first install goes under `%LOCALAPPDATA%\Programs\Erudi`. An install over an
+existing one reuses the folder the previous install recorded: with `oneClick:
+false` and `perMachine: false`, `setInstallModePerUser` (`multiUser.nsh`) reads
+`InstallLocation` from `HKCU\Software\<app GUID>` in `.onInit` and sets
+`$INSTDIR` to it, so a user who had chosen another folder in an earlier version
+keeps it, and no second copy is installed in the default folder. Only the
+`/D=<folder>` switch overrides it. The two editions share the app id, hence the
+registry key and the folder: CUDA over CPU, or the reverse, is an install over
+the existing one.
+
 ---
 
 ## Development mode
