@@ -647,8 +647,10 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         """Load a tokenizer for static tool-calling detection (engine-specific).
 
         Returns a tokenizer-like object exposing ``apply_chat_template``, or
-        raises if the artifact cannot be read. Overridden per engine: MLX reads
-        the HuggingFace directory, llama.cpp reads the GGUF via ``gguf_file=``.
+        raises if the artifact cannot be read. Overridden per engine: MLX loads
+        the HuggingFace directory with ``transformers``, llama.cpp reads the
+        template from the GGUF header and renders it with ``jinja2``
+        (``engines.gguf_chat_template``).
         ``compute_supports_tools`` treats any failure here as "not tool-capable".
         """
         raise NotImplementedError

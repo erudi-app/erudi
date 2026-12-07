@@ -6,8 +6,9 @@ py-cpuinfo==9.0.0
 huggingface_hub==1.33.0
 pydantic==2.11.5
 # transformers is NOT here: only macOS uses it (meta/mac-silicon-specs.txt).
-# On Windows and Linux nothing imports it, and its first import (which
-# langchain_text_splitters attempts) cost the first KB file ~10 s there (#820).
+# Nothing in the Windows and Linux app imports it, and the builds leave it out:
+# langchain_text_splitters tries it at its import, and its import reads every
+# model source the PyInstaller hook writes into a bundle (#820).
 # jinja2: a direct dependency. src/engines/gguf_chat_template.py renders GGUF chat
 # templates with it, and on macOS transformers' apply_chat_template (the MLX
 # capability probes) needs it; transformers does not declare it.

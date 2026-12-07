@@ -114,13 +114,16 @@ freely, within the locked versions of what they share with it.
   MLX engine loads a model's tokenizer with it. Without torch it serves
   tokenizers, processors and configs, which is all Erudi asks of it. The Windows
   and Linux locks carry none (`tests/test_requirements_lock.py` checks it), and
-  `backend.spec` excludes it: nothing in those apps imports it, and its first
-  import, which `langchain_text_splitters` attempts, walked the ~1,400 model
-  sources its PyInstaller hook writes into the bundle — about 10 s on the first
-  Knowledge Base file after a start on Windows. The same version is pinned in
-  `dev.txt` (the suite holds the frozen e5 tokenizer and the GGUF chat-template
-  probes to transformers' results on every OS) and in `e5-gguf.txt` (llama.cpp's
-  converter imports it); keep the three in step.
+  `backend.spec` excludes it: nothing in those apps imports it, and
+  `langchain_text_splitters` tries it at its import, which would read every
+  model source (about 1,400 files) its PyInstaller hook writes into the bundle,
+  at the first Knowledge Base chunking after a start. The same version is pinned
+  in `dev.txt` (tests on every OS import it: `test_e5_tokenizer` holds the frozen
+  e5 tokenizer to transformers' ids and chunks, `test_tool_capability`,
+  `test_system_role_capability` and `test_reasoning_lever` build
+  `PreTrainedTokenizerFast` fixtures, `test_transformers_advisory` checks its
+  advisory stays muted) and in `e5-gguf.txt` (llama.cpp's converter imports it);
+  `tests/test_requirements_pins.py` keeps the three in step.
 - **jinja2 is declared** in `base.txt`: `src/engines/gguf_chat_template.py`
   imports it and, on macOS, transformers' `apply_chat_template` needs it, but
   transformers does not declare it. A dev venv gets it through mkdocs anyway,

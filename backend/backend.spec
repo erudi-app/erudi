@@ -34,10 +34,10 @@ binaries = []
 hiddenimports = []
 
 # No transformers on the llama.cpp builds (#820): nothing in the Windows and
-# Linux app imports it, and its PyInstaller hook writes its ~1,400 model sources
-# into the bundle, which its first import (langchain_text_splitters attempts it
-# at the first KB chunking) walks one by one -- about 10 s on Windows. It is
-# excluded below (_excludes_llamacpp).
+# Linux app imports it, and langchain_text_splitters tries it at the first KB
+# chunking, where its import would read one by one the ~1,400 model sources its
+# PyInstaller hook writes into the bundle. It is excluded below
+# (_excludes_llamacpp).
 
 # tqdm: needs its locale data on some systems
 datas += collect_data_files("tqdm")

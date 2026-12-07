@@ -207,8 +207,8 @@ class _RetryingHfApi(HfApi):
     paces metadata calls and retries them on 429. ``list_models`` is materialized
     inside the retry because it paginates lazily — a 429 otherwise surfaces during
     iteration (uncaught), not at call time. Callers therefore MUST pass a bounded
-    ``limit`` (they do). Downloads (hf_hub_download / AutoTokenizer) already retry
-    on their own path."""
+    ``limit`` (they do). The small file fetches (``hf_hub_download``) ride the
+    same pacing and retries; model downloads take their own path."""
 
     _PACE_SECONDS = 0.1
 
