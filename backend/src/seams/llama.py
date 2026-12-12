@@ -42,7 +42,8 @@ def _argv_prefix(name: str) -> Optional[List[str]]:
         or not all(isinstance(item, str) and item for item in prefix)
     ):
         raise EngineException(message=f"{name} must be a non-empty JSON array of non-empty strings")
-    logger.info(f"Inference mock seam {name}: spawning {prefix[0]} in place of llama-server")
+    # The variable's name only: its value (a path) never reaches the log.
+    logger.info(f"Inference mock seam {name}: spawning its command in place of llama-server")
     return prefix
 
 

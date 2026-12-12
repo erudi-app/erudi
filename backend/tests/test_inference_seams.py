@@ -115,17 +115,22 @@ def _security_flags_in(argv: list[str]) -> None:
 
 class TestLlamaSeam:
     def test_the_prefix_replaces_the_binary_on_a_tree_without_one(
-        self, monkeypatch, tmp_path, popen, data_root
+        self, monkeypatch, tmp_path, popen, data_root, caplog
     ):
         _install(monkeypatch, tmp_path / "app", with_binary=False)
         prefix = [sys.executable, str(tmp_path / "mock_server.py"), "--mode", "llama"]
         monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", json.dumps(prefix))
         model = _model(tmp_path)
 
-        CPU_Engine._spawn_child(model_path=model, alias="erudi-1", port=27201, ctx_size=4096)
+        with caplog.at_level(logging.INFO, logger="erudi"):
+            CPU_Engine._spawn_child(model_path=model, alias="erudi-1", port=27201, ctx_size=4096)
 
         (argv,) = popen
         assert argv[: len(prefix)] == prefix
+        # The spawn's INFO names the variable, never its value (a path).
+        (info,) = [r for r in caplog.records if "Inference mock seam" in r.getMessage()]
+        assert "ERUDI_MOCK_INFERENCE_ARGV" in info.getMessage()
+        assert str(tmp_path) not in info.getMessage()
         # The rest is the argv the real binary would get, flag for flag.
         expected = CPU_Engine._full_spawn_argv(
             program=prefix,
@@ -446,6 +451,8 @@ class TestMlxSeam:
         lines = [line for line in err.splitlines() if build_flags.SEAM_ACTIVE_WARNING in line]
         assert len(lines) == 1 and lines[0].startswith("[WARNING]")
         assert "ERUDI_MOCK_MLX_SERVER" in lines[0]
+        # The name, never the value (a path).
+        assert str(two_mocks["chat"][0]) not in err
         # Never the backend's logger: the child must not open backend.log.
         assert not [r for r in caplog.records if "mock" in r.getMessage().lower()]
 

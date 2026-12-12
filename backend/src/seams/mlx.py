@@ -62,7 +62,8 @@ def mock_server_main(
     mock_argv = [script, *argv[1:], *erudi_flags(runner_params)]
 
     def main() -> None:
-        child_warning(f"{SEAM_ACTIVE_WARNING}: {name} runs {script} in place of mlx_vlm.server")
+        # The variable's name only: its value (a path) never reaches the log.
+        child_warning(f"{SEAM_ACTIVE_WARNING}: {name} runs in place of mlx_vlm.server")
         sys.argv = mock_argv
         runpy.run_path(script, run_name="__main__")
 
