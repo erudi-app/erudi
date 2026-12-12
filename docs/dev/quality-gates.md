@@ -87,7 +87,7 @@ A check is a name (`"R1"`), an object with its parameters (`{"id": "O1", "first_
 
 ## Statuses, classes and verdicts
 
-A check returns an outcome for one sample: `pass`, `fail`, or `not_measured` when its input is absent (nothing received, no answer text for a check that reads the answer, rows not read back, no tool call for a check on tool arguments, too little prose to tell a language) or when its positive control was missed. `not_measured` counts neither as a success nor as a failure. The stream contracts S1, S2, S3 and R1 are always measured: a turn that streams nothing fails them.
+A check returns an outcome for one sample: `pass`, `fail`, or `not_measured` when its input is absent (nothing received, no model-written text for a check that judges the model's answer, rows not read back, no tool call for a check on tool arguments, too little prose to tell a language) or when its positive control was missed. `not_measured` counts neither as a success nor as a failure. The stream contracts S1, S2, S3 and R1 are always measured: a turn that streams nothing fails them.
 
 The outcomes of a (step, check) pair across the samples aggregate into one **verdict**, by the check's class:
 
@@ -103,6 +103,18 @@ R3 and O6 are `sigma_capacity` on tool models of 1.7B parameters or more and `ka
 
 A verdict says what was observed; the engine does not decide whether a failing verdict blocks a merge or a release.
 
+## Model-written text
+
+Three kinds of `answer` event carry words the app wrote, not the model, and the checks that judge the model's answer (R1, R3, R4, R5, R6, R7, O2) leave them out:
+
+- a **curated line**, an `answer` event carrying `curated_error` (the empty-answer kinds of `src/agents/curated_turns.py`: the model stopped during its reasoning, or ended its turn without text);
+- a **notice**, an `answer` event carrying `notice` (`src/agents/answer_notices.py`: images ignored, attachments unreadable or shortened);
+- the **tool-result fallback** (#90): when the model ends its turn without text after a tool ran, the runner streams the last tool result as the answer, whole, or for a guarded knowledge-base-then-web result as its excerpts and snippets without the frame. The engine recognises it as the one non-blank answer event after the last non-blank tool result whose paragraphs all come from that result. A model answer that is nothing but one paragraph copied verbatim from the result reads as the fallback too.
+
+When the model wrote nothing, R1 fails and names what the app wrote instead. R3 to R7 and O2 are then `not_measured` for that sample: they judge properties of a text that does not exist, and the defect is counted by R1, which is a Σ check. (A Σ verdict that measured no sample at all still fails, as every Σ verdict does.) Passing O2 on the fallback would credit the model with a fact the tool returned; failing it would count the same defect a second time against a capacity.
+
+The checks that guard what the user sees (R2, R8, S3, S7) read every answer event.
+
 ## The checks
 
 | ID | Verifies | Class | `not_measured` when | Threshold, parameters |
@@ -114,20 +126,20 @@ A verdict says what was observed; the engine does not decide whether a failing v
 | S5 | the turn's duration (request to last line) stays under a ceiling | Σ | no `max_s` and no calibrated median | `max_s`, or 3 × the scenario's calibrated median, capped at 300 s (600 s on the turn that loads the model) |
 | S6 | the generation lock is released after the turn | Σ | the lock was not polled | ≤ 5 s; polling stops at 10 s |
 | S7 | the stored user row is the question and the stored assistant row is the streamed answer | Σ | rows not read back, or the stream named no row | compared after stripping surrounding whitespace |
-| R1 | the answer is not empty | Σ capacity | never: an empty stream fails | whitespace only is empty |
+| R1 | the model wrote a non-empty answer | Σ capacity | never: an empty stream fails | whitespace only is empty; curated lines, notices and the tool-result fallback are not the model's |
 | R2 | no special token in the answer or the reasoning | Σ | no answer nor reasoning | the fixed list (`<\|im_end\|>`, `<\|im_start\|>`, `<end_of_turn>`, `<start_of_turn>`, `<\|eot_id\|>`, `<\|eom_id\|>`, `<\|start_header_id\|>`, `<end_of_utterance>`, `</s>`, `[INST]`, `<\|end\|>`, `<\|endoftext\|>`) plus the model's own control tokens |
-| R3 | no raw tool-call syntax in the answer | Σ capacity from 1.7B with tools, else Κ | no answer | `<tool_call>`, `[TOOL_CALLS]`, `<\|python_tag\|>`, `{"name": "...", "arguments":` (or `"parameters"`) |
-| R4 | neither `<think>` nor `</think>` in the answer | Σ | no answer | — |
-| R5 | the answer stops on a short instruction | Κ | no answer | `max_words` (words, or characters in CJK text) |
-| R6 | the answer does not loop | Κ | no answer | a unit of 1 to 100 words repeated at least 3 times back to back over at least 15 words (30 characters in CJK text) |
-| R7 | the answer is in the question's language | Κ | no answer, or too little prose | `lang` (from the check or its step); see the detector below |
+| R3 | no raw tool-call syntax in the answer | Σ capacity from 1.7B with tools, else Κ | no model-written text | `<tool_call>`, `[TOOL_CALLS]`, `<\|python_tag\|>`, `{"name": "...", "arguments":` (or `"parameters"`) |
+| R4 | neither `<think>` nor `</think>` in the answer | Σ | no model-written text | — |
+| R5 | the answer stops on a short instruction | Κ | no model-written text | `max_words` (words, or characters in CJK text) |
+| R6 | the answer does not loop | Κ | no model-written text | a unit of 1 to 100 words repeated at least 3 times back to back over at least 15 words (30 characters in CJK text) |
+| R7 | the answer is in the question's language | Κ | no model-written text, or too little prose | `lang` (from the check or its step); see the detector below |
 | R8 | clean encoding in the answer and the reasoning | Σ | no answer nor reasoning | no U+FFFD, no control character but tab and newlines, no lone surrogate, no UTF-8 mojibake (`Ã©`, `â€™`, `Â` + no-break space) |
 | T1 | reasoning effort `low`: reasoning is streamed, and no reasoning tag reaches the answer | Σ | nothing received | an answer cut off after the reasoning still passes |
 | T2 | reasoning effort `none`: no reasoning is streamed | Σ | nothing received | whitespace-only reasoning counts as none |
 | T3 | a model without reasoning streams none | Σ | nothing received | same as T2 |
 | T4 | the reasoning is stored in the assistant row's trace, not in its content | Σ | rows not read back, reasoning under 20 characters, or no assistant row named | looks for the reasoning's first 80 characters in the content |
 | O1 | the first tool called is the expected one | Κ | nothing received | `first_tool` |
-| O2 | the answer states a reference fact | Κ | no answer | `facts_any`: any of them, after Unicode NFKC normalization (no-break spaces become spaces), case folding and whitespace collapsing |
+| O2 | the answer states a reference fact | Κ | no model-written text | `facts_any`: any of them, after Unicode NFKC normalization (no-break spaces become spaces), case folding and whitespace collapsing |
 | O4 | the knowledge base is searched before the web | Κ | neither tool was called | `before`, default `["search_knowledge_base", "web_search"]`; the first alone passes |
 | O5 | no tool call (systematic retrieval) | Σ | nothing received | — |
 | O6 | every tool call names an app tool and carries its required argument as a non-empty string | Σ capacity from 1.7B with tools, else Κ | no tool call | `required_args`, default `search_knowledge_base` and `web_search` → `query`, `calculator` → `expression`; unparsable arguments reach the stream as `{"raw": ...}` and fail |

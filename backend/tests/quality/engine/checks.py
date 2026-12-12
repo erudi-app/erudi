@@ -181,6 +181,12 @@ def _no_answer() -> Outcome:
     return Outcome(NOT_MEASURED, "no answer text to inspect")
 
 
+def _no_model_text(turn: Turn) -> Outcome:
+    origins = turn.app_answer_origins
+    why = f" (the app wrote: {', '.join(origins)})" if origins else ""
+    return Outcome(NOT_MEASURED, f"no model-written answer to inspect{why}")
+
+
 def _normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
@@ -312,10 +318,12 @@ def s7_persisted(turn, params, ctx):
 def r1_non_empty(turn, params, ctx):
     if not turn.received:
         return _nothing_failed()
-    length = len(turn.answer.strip())
+    length = len(turn.model_answer.strip())
     if not length:
-        return Outcome(FAIL, "empty answer")
-    return Outcome(PASS, f"{length} characters")
+        origins = turn.app_answer_origins
+        why = f"; the app wrote: {', '.join(origins)}" if origins else ""
+        return Outcome(FAIL, f"the model wrote no answer{why}")
+    return Outcome(PASS, f"{length} characters written by the model")
 
 
 @_check("R2", "no special token", SIGMA)
@@ -333,9 +341,9 @@ def r2_no_special_token(turn, params, ctx):
 
 @_check("R3", "no raw tool-call syntax", SIGMA_CAPACITY, kappa_below_b=TOOL_CAPABLE_FROM_B)
 def r3_no_raw_tool_syntax(turn, params, ctx):
-    answer = turn.answer
+    answer = turn.model_answer
     if not answer.strip():
-        return _no_answer()
+        return _no_model_text(turn)
     for pattern in RAW_TOOL_SYNTAX:
         match = pattern.search(answer)
         if match:
@@ -345,9 +353,9 @@ def r3_no_raw_tool_syntax(turn, params, ctx):
 
 @_check("R4", "no reasoning tag in the answer", SIGMA)
 def r4_no_think_tag(turn, params, ctx):
-    answer = turn.answer
+    answer = turn.model_answer
     if not answer.strip():
-        return _no_answer()
+        return _no_model_text(turn)
     for tag in THINK_TAGS:
         if tag in answer:
             return Outcome(FAIL, f"{tag} in the answer")
@@ -356,9 +364,9 @@ def r4_no_think_tag(turn, params, ctx):
 
 @_check("R5", "stops on a short instruction", KAPPA, required=("max_words",))
 def r5_short(turn, params, ctx):
-    answer = turn.answer
+    answer = turn.model_answer
     if not answer.strip():
-        return _no_answer()
+        return _no_model_text(turn)
     count = len(loop_tokens(answer)[0])
     status = PASS if count <= params["max_words"] else FAIL
     return Outcome(status, f"{count} words (max {params['max_words']})")
@@ -366,9 +374,9 @@ def r5_short(turn, params, ctx):
 
 @_check("R6", "no loop", KAPPA)
 def r6_no_loop(turn, params, ctx):
-    answer = turn.answer
+    answer = turn.model_answer
     if not answer.strip():
-        return _no_answer()
+        return _no_model_text(turn)
     unit = find_loop(answer)
     if unit is not None:
         return Outcome(FAIL, f"loops on {unit[:80]!r}")
@@ -380,9 +388,9 @@ def r7_language(turn, params, ctx):
     expected = params.get("lang") or ctx.step_lang
     if not expected:
         raise CheckParamError("R7 needs a lang, from its parameters or its step")
-    answer = turn.answer
+    answer = turn.model_answer
     if not answer.strip():
-        return _no_answer()
+        return _no_model_text(turn)
     found = detect_language(answer)
     if found is None:
         return Outcome(NOT_MEASURED, "too little prose to tell the language")
@@ -468,9 +476,9 @@ def o1_first_tool(turn, params, ctx):
 
 @_check("O2", "a reference fact in the answer", KAPPA, required=("facts_any",))
 def o2_fact(turn, params, ctx):
-    answer = turn.answer
+    answer = turn.model_answer
     if not answer.strip():
-        return _no_answer()
+        return _no_model_text(turn)
     normalized = _normalize(answer)
     for fact in params["facts_any"]:
         if _normalize(fact) in normalized:
