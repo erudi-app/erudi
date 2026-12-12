@@ -870,6 +870,15 @@ tool path explicitly — a working chat proves nothing about it.*
 
 ---
 
+## Quality pass — unscripted, on the draft
+
+*A light pass by hand beside the automated end-to-end runs: real models, real
+conversations, a judgement on the whole. Note what you see freely in the QA report.*
+
+- [ ] In a conversation that searched its knowledge base or the web earlier, when a later question is about something else, then the model does not repeat old, unrelated excerpts from that earlier search.
+
+---
+
 ### How to record a run
 
 Per release candidate, note: build version, OS + hardware, who ran it, date, and
