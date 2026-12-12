@@ -10,10 +10,11 @@ Two claims, both read off the frozen executable, never off the source tree:
    ``_erudi_build_flags``, whose code object is exactly what the spec's source
    (``backend/pyi_build_flags.py``) compiles to for the expected value,
    compared without running it; a release also holds no module of a seam
-   package (``src.core.build_flags.SEAM_PACKAGES``).
+   package (``src.core.build_flags.SEAM_PACKAGES``), and a smoke build holds
+   every one of them.
 2. ``<executable> --build-flags`` exits 0, prints ``SMOKE_BUILD``,
-   ``SEAM_LOCK`` and (for a release) ``SEAM_MODULES`` as expected, and no
-   launcher event.
+   ``SEAM_LOCK`` and ``SEAM_MODULES`` as expected (``absent`` for a release,
+   ``present:src.seams`` for a smoke build), and no launcher event.
 
 release.yml runs it with ``--expect-smoke false`` on each of its five legs
 before anything is packaged or published; app-build-smoke.yml with
@@ -81,11 +82,14 @@ def toc_errors(names, value, expect_smoke: bool, seam_packages) -> list[str]:
     elif value is not expect_smoke:
         shown = "missing" if value is MISSING else repr(value)
         errors.append(f"the PYZ compiles SMOKE_BUILD={shown}, expected {expect_smoke}")
-    if not expect_smoke:
-        for package in seam_packages:
-            for name in sorted(names):
-                if name == package or name.startswith(package + "."):
-                    errors.append(f"seam module {name} is in the PYZ of a release build")
+    for package in seam_packages:
+        if expect_smoke:
+            if package not in names:
+                errors.append(f"seam package {package} is not in the PYZ of a smoke build")
+            continue
+        for name in sorted(names):
+            if name == package or name.startswith(package + "."):
+                errors.append(f"seam module {name} is in the PYZ of a release build")
     return errors
 
 
@@ -129,9 +133,11 @@ def report_errors(returncode: int, stdout: str, expect_smoke: bool) -> list[str]
     if any(line.lstrip().startswith("{") for line in lines):
         errors.append("--build-flags printed a launcher event; the mode must start nothing")
     found = dict(line.split("=", 1) for line in lines if "=" in line)
-    expected = {"SMOKE_BUILD": str(expect_smoke), "SEAM_LOCK": "open" if expect_smoke else "closed"}
-    if not expect_smoke:
-        expected["SEAM_MODULES"] = "absent"
+    expected = {
+        "SMOKE_BUILD": str(expect_smoke),
+        "SEAM_LOCK": "open" if expect_smoke else "closed",
+        "SEAM_MODULES": ("present:" + ",".join(_FLAGS.SEAM_PACKAGES) if expect_smoke else "absent"),
+    }
     for key, value in expected.items():
         if found.get(key) != value:
             errors.append(

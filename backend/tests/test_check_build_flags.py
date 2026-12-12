@@ -32,7 +32,7 @@ _SPEC.loader.exec_module(check)
 pytestmark = pytest.mark.unit
 
 _RELEASE_REPORT = "SMOKE_BUILD=False\nSEAM_LOCK=closed\nSEAM_MODULES=absent\n"
-_SMOKE_REPORT = "SMOKE_BUILD=True\nSEAM_LOCK=open\nSEAM_MODULES=absent\n"
+_SMOKE_REPORT = "SMOKE_BUILD=True\nSEAM_LOCK=open\nSEAM_MODULES=present:src.seams\n"
 
 
 def _generated(value: bool) -> str:
@@ -102,9 +102,16 @@ class TestTocErrors:
         errors = check.toc_errors({"_erudi_build_flags"}, True, False, ("src.seams",))
         assert any("SMOKE_BUILD" in e for e in errors)
 
-    def test_a_smoke_toc_passes_with_or_without_seams(self):
-        for names in ({"_erudi_build_flags"}, {"_erudi_build_flags", "src.seams.llama"}):
-            assert check.toc_errors(names, True, True, ("src.seams",)) == []
+    def test_a_smoke_toc_with_the_seams_passes(self):
+        names = {"_erudi_build_flags", "src.seams", "src.seams.llama"}
+        assert check.toc_errors(names, True, True, ("src.seams",)) == []
+
+    def test_a_smoke_toc_without_the_seams_fails(self):
+        # A smoke build whose seams were left out could not mock anything:
+        # every E2E step after it would test the real binaries, or nothing.
+        for names in ({"_erudi_build_flags"}, {"_erudi_build_flags", "src.seamstress"}):
+            errors = check.toc_errors(names, True, True, ("src.seams",))
+            assert any("src.seams" in e for e in errors), names
 
     def test_a_false_flag_in_a_smoke_build_fails(self):
         errors = check.toc_errors({"_erudi_build_flags"}, False, True, ("src.seams",))
@@ -118,9 +125,9 @@ class TestReportErrors:
     def test_a_smoke_report_passes(self):
         assert check.report_errors(0, _SMOKE_REPORT, expect_smoke=True) == []
 
-    def test_a_smoke_report_with_seams_passes(self):
-        out = _SMOKE_REPORT.replace("absent", "present:src.seams")
-        assert check.report_errors(0, out, expect_smoke=True) == []
+    def test_a_smoke_report_without_seams_fails(self):
+        out = _SMOKE_REPORT.replace("present:src.seams", "absent")
+        assert any("SEAM_MODULES" in e for e in check.report_errors(0, out, True))
 
     def test_the_wrong_build_fails(self):
         assert check.report_errors(0, _SMOKE_REPORT, expect_smoke=False)
@@ -198,9 +205,17 @@ def test_an_archive_without_the_flags_module_fails(tmp_path):
 
 
 def test_a_smoke_archive_passes_as_a_smoke_build_only(tmp_path):
-    exe = _fixture_executable(tmp_path, {"_erudi_build_flags": _generated(True)})
+    exe = _fixture_executable(
+        tmp_path,
+        {"_erudi_build_flags": _generated(True), "src.seams": "", "src.seams.llama": "X = 1\n"},
+    )
     assert check.check_toc(exe, expect_smoke=True) == []
     assert check.check_toc(exe, expect_smoke=False)
+
+
+def test_a_smoke_archive_without_the_seams_fails(tmp_path):
+    exe = _fixture_executable(tmp_path, {"_erudi_build_flags": _generated(True)})
+    assert any("src.seams" in e for e in check.check_toc(exe, expect_smoke=True))
 
 
 def test_a_file_that_is_no_archive_fails(tmp_path):

@@ -54,7 +54,8 @@ class TestPrepare:
         module = Path(flags.module_dir) / "_erudi_build_flags.py"
         assert flags.smoke is True
         assert _compiled_value(module) is True
-        assert flags.hiddenimports == ["_erudi_build_flags"]
+        assert flags.hiddenimports[0] == "_erudi_build_flags"
+        assert flags.hiddenimports[1:] == pyi_build_flags.seam_hiddenimports()
         assert flags.excludes == []
 
     def test_the_module_name_is_the_one_the_runtime_imports(self):
@@ -89,3 +90,41 @@ class TestPrepare:
         source = (Path(flags.module_dir) / "_erudi_build_flags.py").read_text(encoding="utf-8")
         code = compile(source, "_erudi_build_flags.py", "exec")
         assert set(code.co_names) <= {"__doc__", "SMOKE_BUILD"}
+
+
+class TestSeamHiddenimports:
+    """A smoke build hidden-imports the seam modules and what they import,
+    found by ``modulefinder``: E2a's mock servers, run by ``runpy`` from a
+    file, are scanned the same way, since PyInstaller never sees them."""
+
+    def test_the_seam_modules_and_their_imports(self):
+        names = pyi_build_flags.seam_hiddenimports()
+        for name in ("src.seams", "src.seams.llama", "src.seams.mlx", "runpy", "json"):
+            assert name in names, name
+        assert names == sorted(set(names))
+        assert "__main__" not in names
+
+    def test_a_release_hidden_imports_no_seam_module(self, tmp_path):
+        flags = pyi_build_flags.prepare_build_flags(tmp_path, environ={})
+        assert not [n for n in flags.hiddenimports if n.startswith("src.seams")]
+
+    def test_a_script_outside_the_package_brings_its_imports_only(self, tmp_path):
+        script = tmp_path / "mock_server.py"
+        script.write_text(
+            "import http.server\nfrom src.core import config\nimport erudi_not_a_module\n",
+            encoding="utf-8",
+        )
+        names = pyi_build_flags.seam_hiddenimports([script])
+        assert "http.server" in names
+        # Never the backend's own package (PyInstaller analyses it already),
+        # never a module that does not exist, never a builtin.
+        assert not [n for n in names if n == "src" or n.startswith("src.")]
+        assert "erudi_not_a_module" not in names
+        assert "sys" not in names
+
+    def test_the_default_sources_are_the_seam_package(self):
+        sources = pyi_build_flags.seam_sources()
+        backend = Path(pyi_build_flags.__file__).resolve().parent
+        assert sources
+        assert all(p.is_relative_to(backend / "src" / "seams") for p in sources)
+        assert backend / "src" / "seams" / "__init__.py" in sources

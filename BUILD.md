@@ -120,20 +120,28 @@ Every spec freezes one of two builds, and compiles which one into the backend.
 | Built by | `release.yml` (variable pinned to `0`), and the local build scripts | `app-build-smoke.yml` |
 | `ERUDI_SMOKE_BUILD` at build time | unset, empty or `0` | `1` |
 | `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
-| `src.seams` | excluded from the analysis | analysed like any module |
-| `backend --build-flags` | `SMOKE_BUILD=False`, `SEAM_LOCK=closed`, `SEAM_MODULES=absent` | `SMOKE_BUILD=True`, `SEAM_LOCK=open` |
+| `src.seams` | excluded from the analysis | hidden-imported, with what its modules import |
+| `backend --build-flags` | `SMOKE_BUILD=False`, `SEAM_LOCK=closed`, `SEAM_MODULES=absent` | `SMOKE_BUILD=True`, `SEAM_LOCK=open`, `SEAM_MODULES=present:src.seams` |
+| A seam variable set at boot | ignored; one INFO line `seam variable set but seam inactive: <variables>` | the seam arms (with `ERUDI_DATA_ROOT` set); one WARNING line `inference mock active: <variables>` |
 
 `src/core/build_flags.py:smoke_build_enabled()` is the lock every inference-mock seam
 checks before it reads an `ERUDI_MOCK_*` variable: open in a source tree (dev, the test
 suite), and in a frozen build open only when the PYZ's own `_erudi_build_flags` (loaded by
 PyInstaller's PYZ loader) holds `SMOKE_BUILD = True`. No module, a copy found anywhere
 else on `sys.path`, or any other value keeps it closed. `src.seams` is the package
-reserved for seam code, absent from every release.
+reserved for seam code, absent from every release: the three call sites that replace the
+inference and embedding children with test doubles import it only behind the lock, and
+read their variables (`ERUDI_MOCK_INFERENCE_ARGV`, `ERUDI_MOCK_MLX_SERVER`,
+`ERUDI_MOCK_MLX_EMBEDDER`, `ERUDI_MOCK_EMBEDDER_ARGV`, `build_flags.SEAM_VARIABLES`) only
+through it (`docs/dev/architecture/engines.md`, "Inference-mock seams").
 
 `backend/pyi_build_flags.py`, called by the three specs, reads `ERUDI_SMOKE_BUILD`,
 writes `_erudi_build_flags.py` into the build's work directory (`build/<spec>/`, never the
 source tree) and hands Analysis that directory, first in `pathex`, the module as a hidden
-import, and, for a release, `src.seams` as an exclude. After Analysis the spec fails the
+import, and, for a release, `src.seams` as an exclude. For a smoke build it also
+hidden-imports every module of `src.seams` and the modules each one imports, read with
+`modulefinder`'s bytecode scanner (`seam_hiddenimports`): the call sites import the seams
+lazily, and PyInstaller follows each hidden import with its own analysis. After Analysis the spec fails the
 build unless the module it collected is that generated file (a stray
 `_erudi_build_flags.py` elsewhere cannot win). Any value other than `1`, `0` or empty
 fails the build. Only the spec reads the variable; the frozen backend reads the constant,
@@ -146,7 +154,7 @@ ERUDI_SMOKE_BUILD=1 pyinstaller backend/backend-cpu.spec --distpath backend/dist
 `scripts/ci/check_build_flags.py <frozen backend executable> --expect-smoke {true,false}`
 checks a frozen backend from the outside: its PYZ table of contents (read with
 `PyInstaller.archive.readers`) must hold `_erudi_build_flags` and, for a release, no module
-of `src.seams`; the compiled module must be exactly what `pyi_build_flags` writes for the
+of `src.seams` (for a smoke build, `src.seams` itself); the compiled module must be exactly what `pyi_build_flags` writes for the
 expected value (its code object is compared, never run); and `backend --build-flags` must
 print the lines above and no launcher event. The smoke gate runs it with `true` on its
 three legs, `release.yml` with `false` on its five, and the local build scripts
@@ -528,11 +536,14 @@ Before anything is packaged or published, every leg also proves it froze a relea
 variable set to a value no seam could use (`ERUDI_MOCK_INFERENCE_ARGV`,
 `ERUDI_MOCK_MLX_SERVER`, `ERUDI_MOCK_MLX_EMBEDDER`, `ERUDI_MOCK_EMBEDDER_ARGV`), with
 `ERUDI_DATA_ROOT` in the runner's temporary folder and `ERUDI_FORCE_CPU=1`
-(`scripts/ci/smoke_boot.py --log-file ... --forbid-in-log "inference mock active"`).
-Nothing in the backend reads these variables yet, so the canary proves the release boots
-with them set and logs no armed seam: it must reach `ready`, its `backend.log` must not say
-`inference mock active`, and no file under `backend/dist`, which electron-builder packages
-next, may be newer than the stamp taken before the boot. The canary is the only step of
+(`scripts/ci/smoke_boot.py --log-file ... --forbid-in-log "inference mock active"
+--forbid-in-log "inference mock refused" --require-in-log "seam variable set but seam
+inactive"`). The release's lock is closed, so the canary proves the release boots with them
+set and ignores them: it must reach `ready`, its `backend.log` must say `seam variable set
+but seam inactive` (a backend that stopped checking cannot pass by saying nothing) and
+never `inference mock active` nor `inference mock refused` (either means an open lock),
+and no file under `backend/dist`, which electron-builder packages next, may be newer than
+the stamp taken before the boot. The canary is the only step of
 `release.yml` that sets a seam variable, and the freeze step's `ERUDI_SMOKE_BUILD: "0"` is
 the workflow's only mention of the smoke variable (`backend/tests/test_spec_files.py`).
 

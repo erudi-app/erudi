@@ -568,6 +568,8 @@ def test_a_release_build_compiles_the_false_flag_and_leaves_the_seams_out(
     assert "_erudi_build_flags" in analysis.kwargs["hiddenimports"]
     for package in SEAM_PACKAGES:
         assert package in analysis.kwargs["excludes"], package
+        hidden = analysis.kwargs["hiddenimports"]
+        assert not [n for n in hidden if n == package or n.startswith(package + ".")]
     # The flags module is generated in the build's work directory, never in
     # the source tree that dev runs import from.
     assert not (_BACKEND / _FLAGS_FILE).exists()
@@ -583,6 +585,10 @@ def test_a_smoke_build_compiles_the_true_flag_and_keeps_the_seams(name, tmp_path
     assert "_erudi_build_flags" in analysis.kwargs["hiddenimports"]
     for package in SEAM_PACKAGES:
         assert package not in analysis.kwargs["excludes"], package
+    # The seam modules and what they import (modulefinder), so the smoke
+    # build carries them whatever imports them lazily.
+    for module in ("src.seams", "src.seams.llama", "src.seams.mlx", "runpy"):
+        assert module in analysis.kwargs["hiddenimports"], module
 
 
 @pytest.mark.unit
@@ -726,7 +732,18 @@ def test_release_checks_the_frozen_backend_is_a_release_build_before_publishing(
     run = canary["run"]
     assert "scripts/ci/smoke_boot.py" in run
     assert '--log-file "$ERUDI_DATA_ROOT/logs/backend.log"' in run
-    assert '--forbid-in-log "inference mock active"' in run
+    # The texts the lifespan check writes (src/core/build_flags.py): no seam
+    # armed or refusing (the lock would be open), and the closed lock's line
+    # present, so a backend that stopped checking cannot pass by silence.
+    from src.core.build_flags import (
+        SEAM_ACTIVE_WARNING,
+        SEAM_INACTIVE_INFO,
+        SEAM_REFUSED_WARNING,
+    )
+
+    assert f'--forbid-in-log "{SEAM_ACTIVE_WARNING}"' in run
+    assert f'--forbid-in-log "{SEAM_REFUSED_WARNING}"' in run
+    assert f'--require-in-log "{SEAM_INACTIVE_INFO}"' in run
     # The boot writes nothing into the tree electron-builder packages next.
     stamp = run.index('touch "$stamp"')
     boot = run.index("scripts/ci/smoke_boot.py")
