@@ -420,3 +420,31 @@ def test_a_kappa_check_needs_three_samples():
         scenario([{"id": "R7"}], samples=1)
     with pytest.raises(ScenarioError, match="samples"):
         scenario([{"id": "O2", "facts_any": ["Paris"]}], samples=2)
+
+
+@pytest.mark.unit
+def test_a_failed_cold_start_fails_its_scenario_and_the_run_goes_on():
+    class ColdStartFails(FakeSession):
+        def cold_start(self):
+            super().cold_start()
+            if self.cold_starts == 1:
+                raise SessionError("unload refused")
+
+    clock = FakeClock()
+    session = ColdStartFails({}, clock=clock)
+    first = scenario(["R1", {"id": "O2", "facts_any": ["Paris"]}], sid="n1.format.a")
+    second = scenario(["R1"], sid="n1.format.b")
+    result = run_scenarios(
+        [first, second],
+        session,
+        RunContext(leg="ubuntu-cpu", model=MODEL),
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    failed, ran = result["scenarios"]
+    assert "unload refused" in failed["session_error"]
+    assert failed["samples"] == []
+    assert [(v["check"], v["status"]) for v in failed["verdicts"]] == [("R1", FAIL), ("O2", FAIL)]
+    assert all("unload refused" in v["detail"] for v in failed["verdicts"])
+    assert verdict(result, "R1", sid="n1.format.b")["status"] == PASS
+    assert result["summary"][FAIL] == 2

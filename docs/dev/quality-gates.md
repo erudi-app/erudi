@@ -23,7 +23,7 @@ backend/tests/quality/
 
 The engine imports nothing outside the Python standard library (`test_engine_stdlib_only.py` inspects every import). It runs beside a backend it shares no code with, a frozen build included, so it never imports `src`.
 
-The engine never talks HTTP itself. A `Session` (`engine/session_api.py`) owns the backend, its model and its data root, and the engine asks it for five things: a cold start (no model child running), a new conversation from a scenario's `setup`, a turn (the raw NDJSON lines as they arrive), the conversation's stored rows, and whether the generation lock is still held. A session error fails the step that raised it; the steps after it in the same sample are `not_measured`, and the next sample starts afresh.
+The engine never talks HTTP itself. A `Session` (`engine/session_api.py`) owns the backend, its model and its data root, and the engine asks it for five things: a cold start (no model child running), a new conversation from a scenario's `setup`, a turn (the raw NDJSON lines as they arrive), the conversation's stored rows, and whether the generation lock is still held. A session error fails the step that raised it; the steps after it in the same sample are `not_measured`, and the next sample starts afresh. A session error during a scenario's cold start fails every verdict of that scenario (the entry carries `session_error` and no sample), and the run goes on with the next scenario.
 
 ## The `quality` marker
 

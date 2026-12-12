@@ -186,8 +186,39 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
     return verdict
 
 
+def _failed_start(scenario: Scenario, run: RunContext, error: str) -> dict[str, Any]:
+    """A scenario whose cold start failed: no sample ran, every verdict fails."""
+    verdicts = [
+        {
+            "step": step.label,
+            "check": spec.id,
+            "class": check_class(spec.id, run.model),
+            "status": FAIL,
+            "detail": f"session error before the first sample: {error}",
+            "samples": 0,
+            "measured": 0,
+            "failures": 0,
+            "failed_samples": [],
+            "attention": [],
+        }
+        for step in scenario.steps
+        for spec in step.checks
+    ]
+    return {
+        "id": scenario.id,
+        "source": scenario.source,
+        "covers": list(scenario.covers),
+        "session_error": error,
+        "samples": [],
+        "verdicts": verdicts,
+    }
+
+
 def _run_scenario(scenario, session, run, clock, sleep) -> dict[str, Any]:
-    session.cold_start()
+    try:
+        session.cold_start()
+    except SessionError as exc:
+        return _failed_start(scenario, run, str(exc))
     first_load = True
     samples = []
     for index in range(scenario.samples):
