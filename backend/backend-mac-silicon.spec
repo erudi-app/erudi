@@ -106,9 +106,9 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 # ── Build flags: a smoke (test) build or a release ────────────────────────────
 # pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
 # True only when the build environment carries ERUDI_SMOKE_BUILD=1, which
-# app-build-smoke.yml sets and release.yml never does. A release also leaves
-# the seam packages (the inference mocks of the packaged E2E) out of the
-# analysis. The frozen backend reads the constant, never the variable
+# app-build-smoke.yml sets and release.yml pins to 0. A release also leaves
+# src.seams, the package reserved for seam code, out of the analysis. The
+# frozen backend reads the constant, never the variable
 # (src/core/build_flags.py). PyInstaller runs a spec through exec() and does
 # not put its directory on sys.path, so the helper beside it is reached
 # explicitly.

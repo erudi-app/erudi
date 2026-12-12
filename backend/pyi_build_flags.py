@@ -6,17 +6,19 @@ can unit-test it (tests/test_pyi_build_flags.py, and tests/test_spec_files.py,
 which executes each spec with PyInstaller stubbed).
 
 A spec learns it is building a smoke build from ``ERUDI_SMOKE_BUILD`` in the
-build environment: ``1`` for the test builds of ``app-build-smoke.yml``, unset
-(or empty, or ``0``) for a release; any other value fails the build, so a typo
-never picks either one silently. Only the spec reads it. The frozen backend
-never does: it reads the constant the spec compiled
+build environment: ``1`` for the test builds of ``app-build-smoke.yml``, unset,
+empty or ``0`` for a release (``release.yml`` pins ``0``); any other value
+fails the build, so a typo never picks either one silently. Only the spec
+reads it. The frozen backend reads the constant the spec compiled
 (``src/core/build_flags.py``), which no environment can change.
 
 ``prepare_build_flags`` writes ``_erudi_build_flags.py`` (``SMOKE_BUILD =
 True`` or ``False``) into a directory of the build's work path, never into the
-source tree, and returns what the spec hands to Analysis: that directory for
-``pathex``, the module for ``hiddenimports``, and, for a release, the seam
-packages for ``excludes``.
+source tree, and returns what the spec hands to Analysis: that directory, first
+in ``pathex``, the module for ``hiddenimports``, and, for a release, the seam
+packages for ``excludes``. ``check_collected_flags_module`` then fails the
+build unless Analysis collected that very file. ``scripts/ci/check_build_flags.py``
+compares the module in a frozen PYZ with ``_module_source``'s output.
 """
 
 from __future__ import annotations

@@ -309,9 +309,9 @@ spawned by Electron. Before anything else of the launcher runs, it prints three
 `KEY=value` lines and exits 0, with no JSON event and without touching the data folder:
 
 ```text
-SMOKE_BUILD=False          # the flag the PyInstaller spec compiled; `missing` in a source tree
-SEAM_LOCK=closed           # whether the inference-mock seams may act (always `open` outside a frozen build)
-SEAM_MODULES=absent        # or `present:<package>,...`
+SMOKE_BUILD=False          # the flag compiled into the PYZ; `missing` in a source tree, or for a copy not loaded from the PYZ
+SEAM_LOCK=closed           # smoke_build_enabled(), the lock every inference-mock seam checks (`open` outside a frozen build)
+SEAM_MODULES=absent        # src.seams, the package reserved for seam code; or `present:<package>,...`
 ```
 
 The release and smoke workflows read it on the frozen backend (see `BUILD.md`,

@@ -7,9 +7,10 @@ Usage:
 Two claims, both read off the frozen executable, never off the source tree:
 
 1. Its PYZ table of contents (read with ``PyInstaller.archive.readers``) holds
-   ``_erudi_build_flags``, whose compiled ``SMOKE_BUILD`` is the expected one;
-   a release also holds no module of a seam package
-   (``src.core.build_flags.SEAM_PACKAGES``).
+   ``_erudi_build_flags``, whose code object is exactly what the spec's source
+   (``backend/pyi_build_flags.py``) compiles to for the expected value,
+   compared without running it; a release also holds no module of a seam
+   package (``src.core.build_flags.SEAM_PACKAGES``).
 2. ``<executable> --build-flags`` exits 0, prints ``SMOKE_BUILD``,
    ``SEAM_LOCK`` and (for a release) ``SEAM_MODULES`` as expected, and no
    launcher event.
