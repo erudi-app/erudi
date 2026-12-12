@@ -144,7 +144,7 @@ Request body (`ConversationQuery`):
 | Field | Type | Purpose |
 |-------|------|---------|
 | `question` | string | required, except with `regenerate` (left out or empty) |
-| `images` | list of strings | base64 data-URL images attached to the question (vision models) |
+| `images` | list of strings | base64 data-URL images attached to the question (vision models), the original files' bytes: the model reads a copy at half their width and height (see [What the model reads of an image](#what-the-model-reads-of-an-image)) |
 | `image_paths` | list of strings | local paths parallel to `images`, empty string when unavailable |
 | `attachments` | list of strings | local paths of documents, or of folders of documents, attached to this question |
 | `temperature`, `top_p`, `custom_prompt` | optional | per-turn overrides of the conversation's settings; left out, the conversation's stored value applies (an explicit empty `custom_prompt` runs the turn without instructions) |
@@ -336,6 +336,40 @@ MIME type is taken from those bytes. Pasting writes only those five formats. A r
 image was; a file that is gone shows the plain image placeholder. Pasted images are written to
 `pasted-images/` in the data folder, and deleted with their conversation (see [Delete](#delete));
 an image pasted before pasted images moved into the data folder stays where it is.
+
+#### What the model reads of an image
+
+The model never reads the image the thread shows. Every image a turn sends goes through
+`build_user_message` (`src/utils/model_images.py`), the one place an image becomes model input — a
+send, a [regenerate](#regenerate-the-answer) and an Arena panel alike — which replaces it by a copy
+(an Arena panel whose model is not vision-capable keeps its images as they came: its runner strips
+them before the call, and a panel keeps nothing):
+
+- each side divided by 2, rounded down, never under 1 pixel (a 4000 × 3000 photo is read at
+  2000 × 1500, a quarter of its pixels), the same factor for every model, with no target size and
+  no token cap;
+- turned upright first by its EXIF orientation, so a phone photo taken in portrait is not read on its
+  side; the copy carries no metadata (no EXIF, no colour profile);
+- in its own format: a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its transparency (the
+  colour and the alpha are resampled apart, so a transparent pixel keeps its colour for an engine
+  that drops the alpha), a 16-bit grey PNG stays 16-bit, a BMP stays a BMP. A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
+  256-colour palette cannot hold the resampled colours without a second, lossy step, and
+  llama-server decodes images with stb_image, which reads no WebP. A multi-picture JPEG (what many
+  phones write) sends its first picture as a JPEG.
+
+The copy is made from the original every time the image is sent, and never written anywhere: the
+thread, a reload and the composer show the original file, a pasted image's file (written by
+Electron) and a picked one stay byte for byte as they were, and an image is never reduced twice. The
+copy is deterministic (one resampling filter, Lanczos, and fixed encoder settings): the same original
+gives the same bytes each time, so a regenerate or a message taken back and sent again sends what the
+first send sent, and llama.cpp's image cache, keyed on those bytes, still holds. To make the copy the
+backend decodes the whole image in memory — a JPEG straight at half its size, any other format at
+full size, so a very large PNG costs about a gigabyte of memory for that moment. What Pillow cannot
+read — a broken or truncated file, more pixels than its decompression-bomb limit (about 179
+megapixels) — goes to the model as it came, with one `WARNING` (`Image sent as it came: ...`, with
+Pillow's reason) in `backend.log`. Gemma 3 reads every image at 896 × 896 whatever its size, so the copy saves it no token
+and costs it detail; a 48-megapixel photo is still about 12 megapixels after the copy, and a 5K
+screenshot (5120 × 2880, 14.7 megapixels) about 3.7.
 
 ### Event types
 
@@ -1813,7 +1847,8 @@ it, and only its words are sent — no file is read (one `INFO` line).
 The images are read back from their paths with the checks of the renderer's reader
 (`src/utils/image_files.py`: an image extension on the real path, opened without following a
 symlink and without blocking, a regular file of at most 20 MB checked before any read, a JPEG, PNG,
-GIF, WebP or BMP signature), and the documents through the same reader as a fresh send: knowledge
+GIF, WebP or BMP signature) and sent as the copy a send makes of them ([What the model reads of an
+image](#what-the-model-reads-of-an-image)), and the documents through the same reader as a fresh send: knowledge
 base retrieval, the documents' block, vision gating and the notices behave as they do for a new
 question. A document or an image that cannot be read again — moved, deleted, changed, or a bare
 `[image]` marker that never kept a file — is named in the answer's `attachments_unreadable` notice

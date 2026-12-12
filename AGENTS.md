@@ -95,8 +95,11 @@ backend/src/
 │                        3-pass chunking (e5 tokenizer), ChildE5Embeddings, vector_store (rag.kb_chunks)
 ├── launcher/            runtime_paths.py (packaged vs. dev paths), postgres_runtime.py (embedded cluster)
 └── utils/               kb_utils (hybrid retrieval façade), attachment_utils (per-question
-                         file/folder attachments), prompt_utils, hf_model_metadata
+                         file/folder attachments), model_images (the copy of an image a
+                         model reads), prompt_utils, hf_model_metadata
 ```
+
+**Images sent to a model.** `src/utils/model_images.build_user_message` is the one place an image becomes model input (a conversation send, a regenerate, an Arena panel; anything new that sends images goes through it): each image is replaced by a copy at half its width and height (rounded down, at least 1 px), upright by its EXIF orientation, in its own format (JPEG quality 85, PNG with its alpha resampled apart from the colour and 16-bit grey kept, BMP; a GIF's first frame and a WebP as PNG), without metadata; a JPEG is decoded straight at half size (`Image.draft`). The copy is made from the original every time and never written: the screen shows the original file, no stored file is rewritten, so nothing is reduced twice, and the same original gives the same bytes (llama.cpp's image cache keys on them). Pillow (pinned in `requirements/meta/base.txt`) is imported at boot through it, so a frozen build whose `PIL._imaging` or `PIL._webp` cannot load fails its start (`tests/test_model_images.py` holds the boot import). Blocking: call it through `run_in_threadpool`. See `docs/guides/conversations.md` ("What the model reads of an image").
 
 Routers mounted under `/erudi` (in `core/api.py:register_routers`): `llms`, `hardware`, `arena`, `knowledge_base`, `conversations`, `startup`, `user_settings`, `diagnostics` (from `domains/`) plus `health` (from `core/health.py`, not a domain). The frontend hits `http://127.0.0.1:27182/erudi/...` (see `frontend/src/config/api.js`). Every route, parameter and schema property is classified in `backend/tests/quality/api_surface.json`, and every stream or trace event type (`"t"`) is registered in `EVENT_CAPABILITIES` (`src/core/capabilities.py`, an internal registry no route serves, beside `APP_CAPABILITIES` and the capability plan `backend/tests/quality/coverage.json`): `test_api_surface.py` and `test_event_registry.py` fail on a new one left out. How to update each contract file: `docs/dev/contracts.md`.
 
