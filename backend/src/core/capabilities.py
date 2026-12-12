@@ -1,7 +1,7 @@
 """The app's capabilities and the capability of each event type it emits.
 
-An internal registry: no route serves it and Diagnostics does not show it. It
-is read by the test suite and the release tooling, against
+An internal registry: no module of the app imports it, so no route serves it
+and Diagnostics does not show it. The test suite reads it, against
 ``backend/tests/quality/coverage.json``, the one machine source of the
 capability plan (each capability, its release, its state, the pull request
 that activates it and the end-to-end scenarios that prove it):
