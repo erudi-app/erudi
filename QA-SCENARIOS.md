@@ -274,6 +274,7 @@ non-functional behavior.
 - [ ] When I reload a conversation with **file-attached** images, then the thumbnails re-render (for images still present on disk).
 - [ ] When I reload a conversation whose image was **pasted from the clipboard**, then the image shows again, because pasted images are kept in `pasted-images/` in the data folder (a file that is no longer an image shows "Image not shown: …", see the scenario on stored images above).
 - [ ] When an attached image's original file was **moved/deleted**, then that image quietly shows nothing on reload (no broken-image artifact).
+- [ ] When I send, on a vision model, a **phone photo taken in portrait**, a **pasted PNG screenshot with transparency** and an **animated GIF**, then the model describes the photo upright, the screenshot's content and the GIF's first frame; the thread (and a reload) shows each image as I attached it, at full size; the pasted file in `pasted-images/` and the picked files on my disk keep their size and modification date; and taking the message back and sending it again, or regenerating the answer, gives an answer about the same images.
 
 **Attached documents**
 - [ ] When I drag a `.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt` or `.md` file onto the composer (or pick it with the attach button), then a chip with its name appears, and asking "what does it say?" produces an answer grounded in that file's content.

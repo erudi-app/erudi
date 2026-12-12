@@ -94,6 +94,7 @@ from src.utils.attachment_utils import (
     resolve_attachments,
 )
 from src.utils.image_files import read_image_data_url
+from src.utils.model_images import build_user_message
 from src.utils.kb_utils import KbExcerpt, retrieve_kb_excerpts
 from src.utils.pasted_images import PastedImage, pasted_images_in, remove_pasted_images
 from src.utils.prompt_utils import get_prompting_strategy
@@ -1447,8 +1448,10 @@ class ConversationService:
                     attachments = dataclasses.replace(
                         attachments, issues=[*image_issues, *attachments.issues]
                     )
-            user_message = self._build_user_message(
-                prepend_attachment_block(attachments.block, question), images
+            # Every image goes to the model as its reduced copy, made from the
+            # original here (``src.utils.model_images``). Blocking -> threadpool.
+            user_message = await run_in_threadpool(
+                build_user_message, prepend_attachment_block(attachments.block, question), images
             )
 
             starred = await run_in_threadpool(
@@ -1816,18 +1819,6 @@ class ConversationService:
             self.db.commit()
             llm = local_llm
         return conversation, llm
-
-    @staticmethod
-    def _build_user_message(question: str, images):
-        """Multimodal content (text + ``image_url`` parts) when images are
-        attached, else the plain question string. The base64 data-URLs ride the
-        live turn only; ``_StripStaleImagesMiddleware`` drops them on follow-ups."""
-        if not images:
-            return question
-        return [
-            {"type": "text", "text": question},
-            *[{"type": "image_url", "image_url": {"url": url}} for url in images],
-        ]
 
     @staticmethod
     def _encode_marker_path(path: str) -> str:

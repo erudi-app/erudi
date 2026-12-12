@@ -880,13 +880,6 @@ class TestConversationService:
         assert [e["t"] for e in messages[1].trace] == ["notice", "error_detail"]
         assert messages[1].trace[0] == {"t": "notice", "kind": "images_ignored", "params": {}}
 
-    def test_build_user_message_shape(self):
-        assert ConversationService._build_user_message("hi", None) == "hi"
-        msg = ConversationService._build_user_message("hi", ["data:image/png;base64,AAA"])
-        assert msg[0] == {"type": "text", "text": "hi"}
-        assert msg[1]["type"] == "image_url"
-        assert msg[1]["image_url"]["url"] == "data:image/png;base64,AAA"
-
     async def test_query_and_respond_stream_with_context(
         self, test_db_session, mock_llm, monkeypatch
     ):

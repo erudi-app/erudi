@@ -35,6 +35,7 @@ from src.utils.attachment_utils import (
     resolve_attachments,
 )
 from src.utils.kb_utils import KbExcerpt, retrieve_kb_excerpts
+from src.utils.model_images import build_user_message
 from src.agents.kb_mode import plan_turn
 from src.agents.reasoning_effort import plan_reasoning_effort
 from src.agents.answer_notices import attachment_notice_answers, images_ignored_answer
@@ -77,18 +78,6 @@ class ArenaService:
     def _get_llm(self, llm_id: int) -> Llm:
         """Retrieve LLM entity by ID via repository (raises 404 if missing)."""
         return self.arena_repo.get_llm_by_id(llm_id)
-
-    @staticmethod
-    def _build_user_message(question: str, images):
-        """Multimodal content (text + ``image_url`` parts) when images are
-        attached, else the plain question string (mirrors conversations; the
-        arena is stateless so images live for this turn only)."""
-        if not images:
-            return question
-        return [
-            {"type": "text", "text": question},
-            *[{"type": "image_url", "image_url": {"url": url}} for url in images],
-        ]
 
     def _retrieve_kb_excerpts(
         self,
@@ -213,6 +202,13 @@ class ArenaService:
         # Documents attached to this question (#492): the same resolver the
         # conversation uses, so both paths read files exactly once, the same way.
         attachments = await run_in_threadpool(resolve_attachments, payload.attachments)
+        # Every image goes to the model as its reduced copy, made from the
+        # original here (``src.utils.model_images``). Blocking -> threadpool.
+        user_message = await run_in_threadpool(
+            build_user_message,
+            prepend_attachment_block(attachments.block, payload.question),
+            payload.images,
+        )
 
         # The notices open the answer, each with the kind the panel
         # translates it from (#764), as a conversation's do.
@@ -231,9 +227,7 @@ class ArenaService:
         async with contextlib.aclosing(
             self.runner.astream_text(
                 llm=llm,
-                user_message=self._build_user_message(
-                    prepend_attachment_block(attachments.block, payload.question), payload.images
-                ),
+                user_message=user_message,
                 system_prompt=plan.system_prompt,
                 params=params,
                 thread_id=None,
