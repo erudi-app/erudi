@@ -633,10 +633,36 @@ def _workflow(name):
 
 
 @pytest.mark.unit
-def test_release_never_sets_the_smoke_build_variable():
+@pytest.mark.parametrize(
+    ("script", "freeze"),
+    [
+        ("build-mac-silicon.sh", "-m PyInstaller backend-mac-silicon.spec"),
+        ("build-win-cuda.ps1", "-m PyInstaller backend.spec"),
+    ],
+)
+def test_the_local_build_scripts_check_they_froze_a_release_build(script, freeze):
+    text = (_BACKEND.parent / "scripts" / "build" / script).read_text(encoding="utf-8")
+    # A local build is a release build: the script refuses to package anything
+    # else, right after the freeze.
+    lines = text.splitlines()
+    freeze_at = next(i for i, line in enumerate(lines) if freeze in line)
+    check_at = next(
+        i
+        for i, line in enumerate(lines)
+        if "check_build_flags.py" in line and "--expect-smoke false" in line
+    )
+    assert freeze_at < check_at
+
+
+@pytest.mark.unit
+def test_release_freezes_with_the_smoke_build_variable_pinned_off():
+    # Pinned to "0" on the freeze step, so nothing in the runner's environment
+    # can turn a release into a smoke build, and named nowhere else.
     root = _BACKEND.parent
     text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "ERUDI_SMOKE_BUILD" not in text
+    assert text.count("ERUDI_SMOKE_BUILD") == 1
+    freeze = _step(_release_steps(), "Build backend bundle")
+    assert freeze["env"]["ERUDI_SMOKE_BUILD"] == "0"
 
 
 @pytest.mark.unit
@@ -701,6 +727,11 @@ def test_release_checks_the_frozen_backend_is_a_release_build_before_publishing(
     assert "scripts/ci/smoke_boot.py" in run
     assert '--log-file "$ERUDI_DATA_ROOT/logs/backend.log"' in run
     assert '--forbid-in-log "inference mock active"' in run
+    # The boot writes nothing into the tree electron-builder packages next.
+    stamp = run.index('touch "$stamp"')
+    boot = run.index("scripts/ci/smoke_boot.py")
+    guard = run.index('find backend/dist -newer "$stamp"')
+    assert stamp < boot < guard
 
     freeze = names.index("Build backend bundle")
     publish = min(

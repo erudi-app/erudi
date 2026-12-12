@@ -7,9 +7,9 @@ name: App Build Smoke
 # packaging + backend bundling) on the real shippable artifact, without inference
 # (inference/scenarios stay in the manual draft QA). The backend is frozen as a
 # smoke (test) build (ERUDI_SMOKE_BUILD=1): it differs from a release only by the
-# compiled SMOKE_BUILD flag and the seam packages it keeps, which unlock the
-# inference doubles of the packaged E2E (BUILD.md, "Smoke builds and release
-# builds"). The Windows leg also installs
+# compiled SMOKE_BUILD flag, which opens the seam lock, and by keeping src.seams,
+# the package reserved for seam code, in its analysis (BUILD.md, "Smoke builds
+# and release builds"). The Windows leg also installs
 # a pinned published release (v1.1.2) and updates it with the new installer, the path
 # every Windows user takes to get the new version. It supersedes the backend-only
 # win smoke. Heavy, so it runs only when a PR is ready (not draft) or in the merge
@@ -120,9 +120,8 @@ jobs:
           # backend.spec fails hard there, on purpose.
           ERUDI_ALLOW_MISSING_INFERENCE_BINARY: "1"
           # A smoke (test) build: the specs compile SMOKE_BUILD=True into the
-          # PYZ and keep the seam packages, which the packaged E2E plugs its
-          # inference doubles into (backend/pyi_build_flags.py). release.yml
-          # never sets it.
+          # PYZ and keep the seam packages in the analysis
+          # (backend/pyi_build_flags.py). release.yml pins it to 0.
           ERUDI_SMOKE_BUILD: "1"
         run: pyinstaller backend/${{ matrix.spec }} --distpath backend/dist
 

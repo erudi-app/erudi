@@ -205,6 +205,10 @@ jobs:
           "$venv_py" scripts/dev/backend/build_e5_gguf.py
 
       - name: Build backend bundle
+        env:
+          # A release build, pinned: nothing in the runner's environment can
+          # make the specs compile a smoke build (backend/pyi_build_flags.py).
+          ERUDI_SMOKE_BUILD: "0"
         run: pyinstaller backend/${{ matrix.spec }} --distpath backend/dist
 
       # python-docx reads its default parts through <docx/parts>/../templates/;
@@ -404,14 +408,12 @@ jobs:
             echo "CUDA build on ${RUNNER_OS}: not started here, because it links nvcuda.dll from the NVIDIA driver and this runner has none. The DLL check above is the claim this leg makes for it; release QA on real hardware is what runs it."
           fi
 
-      # The packaged E2E replaces the inference children with test doubles
-      # through seams that only a smoke (test) build unlocks: the specs compile
-      # SMOKE_BUILD into the PYZ (backend/pyi_build_flags.py), True only under
-      # the build variable app-build-smoke.yml sets and this workflow never
-      # names (backend/tests/test_spec_files.py), and a release leaves every
-      # seam package out of its analysis (backend/src/core/build_flags.py).
-      # Checked on the frozen backend of every leg, before anything is packaged
-      # or published: its PYZ table of contents holds the flags module with
+      # The specs compile SMOKE_BUILD into the PYZ (backend/pyi_build_flags.py):
+      # False here, where the freeze step pins the build variable off, and a
+      # release leaves src.seams, the package reserved for seam code, out of
+      # its analysis (backend/src/core/build_flags.py). Checked on the frozen
+      # backend of every leg, before anything is packaged or published: its
+      # PYZ table of contents holds the generated flags module with
       # SMOKE_BUILD=False and no seam module, and `backend --build-flags`
       # prints SMOKE_BUILD=False, a closed seam lock and no seam module.
       - name: Check the frozen backend is a release build
@@ -422,13 +424,14 @@ jobs:
           python scripts/ci/check_build_flags.py "$exe" --expect-smoke false
 
       # The canary: the release backend boots with every seam variable set to
-      # a value no real seam could use, and must ignore them all. It reaches
-      # `ready`, and its backend.log (under ERUDI_DATA_ROOT) never says
-      # "inference mock active", the WARNING an armed seam writes at boot. The
-      # only step of this workflow that may set a seam variable
-      # (backend/tests/test_spec_files.py). The backend's seam startup check
-      # extends it: the variables below become its SEAM_VARIABLES, and the
-      # step also requires the INFO line "seam variable set but seam inactive".
+      # a value no seam could use. Nothing in the backend reads these
+      # variables yet, so this step proves the release boots with them set and
+      # logs no armed seam: it reaches `ready`, and its backend.log (under
+      # ERUDI_DATA_ROOT) never says "inference mock active". The only step of
+      # this workflow that sets a seam variable
+      # (backend/tests/test_spec_files.py). The boot writes nothing into
+      # backend/dist, which electron-builder packages next: any file there
+      # newer than the stamp fails the step.
       - name: Canary boot with the seam variables set
         env:
           ERUDI_DATA_ROOT: ${{ runner.temp }}/erudi-canary
@@ -442,9 +445,17 @@ jobs:
           set -euo pipefail
           exe=backend/dist/backend/backend
           if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+          stamp="${RUNNER_TEMP}/erudi-canary.stamp"
+          touch "$stamp"
           python scripts/ci/smoke_boot.py "$exe" --port 27182 \
             --log-file "$ERUDI_DATA_ROOT/logs/backend.log" \
             --forbid-in-log "inference mock active"
+          written=$(find backend/dist -newer "$stamp")
+          if [ -n "$written" ]; then
+            echo "::error::The canary boot wrote into backend/dist, which is packaged next:"
+            echo "$written"
+            exit 1
+          fi
 
       # ── Frontend: webpack build → electron-builder package + sign + publish ──
       - name: Install frontend dependencies
