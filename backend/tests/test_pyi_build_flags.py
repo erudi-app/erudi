@@ -93,9 +93,8 @@ class TestPrepare:
 
 
 class TestSeamHiddenimports:
-    """A smoke build hidden-imports the seam modules and what they import,
-    found by ``modulefinder``: E2a's mock servers, run by ``runpy`` from a
-    file, are scanned the same way, since PyInstaller never sees them."""
+    """A smoke build hidden-imports the modules of ``src/seams/`` and the
+    modules each one imports, read by ``modulefinder``'s bytecode scanner."""
 
     def test_the_seam_modules_and_their_imports(self):
         names = pyi_build_flags.seam_hiddenimports()
@@ -109,7 +108,7 @@ class TestSeamHiddenimports:
         assert not [n for n in flags.hiddenimports if n.startswith("src.seams")]
 
     def test_a_script_outside_the_package_brings_its_imports_only(self, tmp_path):
-        script = tmp_path / "mock_server.py"
+        script = tmp_path / "other.py"
         script.write_text(
             "import http.server\nfrom src.core import config\nimport erudi_not_a_module\n",
             encoding="utf-8",

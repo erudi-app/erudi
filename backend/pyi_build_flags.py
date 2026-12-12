@@ -151,14 +151,15 @@ def _is_module(name: str) -> bool:
 def seam_hiddenimports(sources: Optional[Iterable[Path]] = None) -> List[str]:
     """What a smoke build hidden-imports so its seams can run: sorted names.
 
-    ``sources`` (default ``seam_sources()``) are scanned with ``modulefinder``:
-    each file under ``backend/`` gives its own module name, and every file
-    gives the modules it imports, the standard library's included. A call site
-    imports the seams lazily, behind the lock, and the mock servers ``runpy``
-    runs are files PyInstaller never analyses; this list is what puts them,
-    and what they need, into the PYZ. The backend's own package (``src``) is
-    left to PyInstaller, which analyses it from ``run.py``, and builtin
-    modules, compiled into the interpreter, are left out.
+    The specs call it without ``sources``: it scans ``seam_sources()``, the
+    files of ``src/seams/``, with ``modulefinder``'s bytecode scanner. Each
+    file under ``backend/`` gives its own module name, and every scanned file
+    gives the modules it imports, the standard library's included. The call
+    sites import the seams lazily, behind the lock; this list puts every seam
+    module, and what it imports, into the PYZ of a smoke build. The backend's
+    own package (``src``) is left to PyInstaller, which analyses it from
+    ``run.py``, and builtin modules, compiled into the interpreter, are left
+    out.
     """
     names = set()
     for path in seam_sources() if sources is None else sources:
