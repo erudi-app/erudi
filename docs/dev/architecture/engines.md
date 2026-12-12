@@ -1210,7 +1210,7 @@ builds").
 
 | Variable | Call site | Effect |
 |---|---|---|
-| `ERUDI_MOCK_INFERENCE_ARGV` | `BaseLlamaCppEngine._spawn_program` | a JSON array replacing `[llama-server]` for the chat child; the binary is never looked up, and the rest of the argv is `_full_spawn_argv`'s, security flags included |
+| `ERUDI_MOCK_INFERENCE_ARGV` | `BaseLlamaCppEngine._spawn_program` | a JSON array replacing `[llama-server]` for the chat child, and for its `--list-devices` run on Windows (`CUDA_Engine._correct_fit_margin`); the binary is never looked up, and the rest of the argv is `_full_spawn_argv`'s, security flags included |
 | `ERUDI_MOCK_MLX_SERVER` | `_mlx_vlm_server_runner._import_mlx_vlm_server_main` | the file `runpy` runs in the MLX chat child in place of `mlx_vlm.server`, after the stdio capture, the parent watch, the buffer-cache bound, the runtime environment and the in-child patches |
 | `ERUDI_MOCK_MLX_EMBEDDER` | same, for an argv carrying `--embedding-model` | the file the MLX embedding child runs |
 | `ERUDI_MOCK_EMBEDDER_ARGV` | `llama_embedder._server_command` | a JSON array replacing `[llama-server]` for the embedding child on Windows and Linux |
