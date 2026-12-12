@@ -83,6 +83,7 @@ from src.core.exceptions import (
     unhandled_exception_handler,
 )
 from src.core import config
+from src.core.build_flags import seam_startup_record
 from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
 from src.core.request_context import new_request_id, request_id_var
 from src.engines.base_engine import (
@@ -413,6 +414,21 @@ def emit_engine_notice(app: FastAPI) -> None:
     emit(notice)
 
 
+def _log_seam_startup_check() -> None:
+    """Say at boot whether an inference-mock seam is armed (#739, plan §3.2).
+
+    WARNING ``inference mock active: <variables>`` when the smoke-build lock
+    is open and a seam variable is set, INFO ``seam variable set but seam
+    inactive: <variables>`` when one is set while the lock is closed (a
+    release: release.yml's canary requires that line), and nothing when none
+    is set (``src.core.build_flags.seam_startup_record``).
+    """
+    record = seam_startup_record()
+    if record is not None:
+        level, message = record
+        logger.log(level, message)
+
+
 async def _start_services(app: FastAPI, _phase) -> None:
     """The startup half of :func:`lifespan`, in boot order.
 
@@ -604,6 +620,7 @@ async def lifespan(app: FastAPI):
     """
     # Before yield comes the startup code
     logger.info("==== Starting up... ====")
+    _log_seam_startup_check()
     # Startup-progress phases for the Electron loader. run.py injects the emitter
     # on app.state (same process/stdout); absent (plain uvicorn in dev/tests) this
     # is a no-op. Phases are informational only — readiness is still the `ready`

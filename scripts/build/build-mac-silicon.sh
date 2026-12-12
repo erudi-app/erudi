@@ -6,7 +6,8 @@
 # Steps:
 #   1. Verify prerequisites (Python venv, Node/npm)
 #   2. Install PyInstaller into the backend venv (if missing)
-#   3. Run PyInstaller with backend-mac-silicon.spec  → backend/dist/backend/
+#   3. Run PyInstaller with backend-mac-silicon.spec  → backend/dist/backend/,
+#      then check it froze a release build (scripts/ci/check_build_flags.py)
 #   4. Copy backend bundle into frontend/             → frontend/backend/
 #   5. Run `npm run dist:mac` in frontend/            → electron-builder DMG + zip
 #   6. Verify the app signature (scripts/ci/check_mac_app_signature.sh); a build
@@ -81,6 +82,13 @@ cd "$REPO_ROOT"
 [ -f "$BACKEND_DIST/backend" ] || \
     fail "backend executable not found after PyInstaller build. Check output above."
 ok "PyInstaller build complete: $BACKEND_DIST/backend"
+
+# A local build is a release build: refuse to package a smoke build or one
+# carrying seam code (BUILD.md, "Smoke builds and release builds").
+step "Checking the frozen backend is a release build..."
+"$VENV_PYTHON" "$REPO_ROOT/scripts/ci/check_build_flags.py" "$BACKEND_DIST/backend" --expect-smoke false \
+    || fail "The frozen backend is not a release build (is ERUDI_SMOKE_BUILD set in this shell?)."
+ok "Release build"
 
 # Ensure the binary is executable
 chmod +x "$BACKEND_DIST/backend"

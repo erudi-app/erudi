@@ -462,6 +462,21 @@ class TestWindowsFitMargin:
         assert env["CUDA_VISIBLE_DEVICES"] == UUID
         assert env["PATH"].startswith(str(Path("/cuda/bin")) + os.pathsep)
 
+    def test_under_the_inference_mock_seam_list_devices_runs_the_double(
+        self, win661, monkeypatch, tmp_path
+    ):
+        # A smoke artifact carries no binary: the seam's command is run, and
+        # the binary is never looked up (it would raise).
+        def _boom(cls, install_dir=None):
+            raise AssertionError("_find_llama_server called under the seam")
+
+        monkeypatch.setattr(CUDA_Engine, "_find_llama_server", classmethod(_boom))
+        monkeypatch.setenv("ERUDI_DATA_ROOT", str(tmp_path / "root"))
+        monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", '["python", "mock_server.py"]')
+        CUDA_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-9")
+        ((argv, _env),) = win661.list_calls
+        assert argv == ["python", "mock_server.py", "--list-devices"]
+
     def test_a_calm_desktop_keeps_about_todays_margin(self, win661):
         win661.device = _device(total=TOTAL_661, free=15030 * MIB)
         win661.inputs = (dataclasses.replace(QWEN3, kv_lora_rank=512), WEIGHTS)

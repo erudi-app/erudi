@@ -53,9 +53,6 @@ class ThinkSplitter:
         self._inside = False
         self._buf = ""
 
-    def _label(self) -> str:
-        return "thinking" if self._inside else "answer"
-
     def feed(self, text: str) -> list[dict]:
         """Consume a delta; return the events it completes (may be empty)."""
         if not text:
@@ -68,7 +65,7 @@ class ThinkSplitter:
             if idx != -1:
                 before = self._buf[:idx]
                 if before:
-                    events.append({"t": self._label(), "text": before})
+                    events.append({"t": "thinking" if self._inside else "answer", "text": before})
                 # Consume the tag and flip mode; keep scanning the remainder.
                 self._buf = self._buf[idx + len(target) :]
                 self._inside = not self._inside
@@ -78,7 +75,9 @@ class ThinkSplitter:
             keep = _partial_suffix_len(self._buf, target)
             emit_upto = len(self._buf) - keep
             if emit_upto > 0:
-                events.append({"t": self._label(), "text": self._buf[:emit_upto]})
+                events.append(
+                    {"t": "thinking" if self._inside else "answer", "text": self._buf[:emit_upto]}
+                )
                 self._buf = self._buf[emit_upto:]
             break
         return events
@@ -91,6 +90,6 @@ class ThinkSplitter:
         """
         if not self._buf:
             return []
-        event = {"t": self._label(), "text": self._buf}
+        event = {"t": "thinking" if self._inside else "answer", "text": self._buf}
         self._buf = ""
         return [event]
