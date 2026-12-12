@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from .actions import ACTIONS
-from .checks import GROUPS, CheckParamError, validate_params
+from .checks import CHECKS, GROUPS, KAPPA, CheckParamError, validate_params
 from .context import RunContext
 
 SCHEMA = 1
@@ -45,6 +45,7 @@ _TOP_KEYS = {"schema", "id", "covers", "requires", "profile", "legs", "setup", "
 _REQUIRES_KEYS = {"model_capabilities", "min_params_b", "app_capabilities"}
 _STEP_KEYS = {"do", "label", "lang", "question", "paraphrases", "payload", "checks"}
 _ENGINE_PAYLOAD_KEYS = {"question", "client_turn_id"}
+KAPPA_MIN_SAMPLES = 3  # a capacity is judged two times in three
 
 
 class ScenarioError(ValueError):
@@ -222,6 +223,11 @@ def load_scenario(data: Any, source: str = "<inline>") -> Scenario:
         fail("steps must be a non-empty list")
     labels: dict[str, set[str]] = {}
     steps = tuple(_load_step(raw, i, labels, fail) for i, raw in enumerate(raw_steps))
+    kappa = sorted(
+        {spec.id for step in steps for spec in step.checks if CHECKS[spec.id].cls == KAPPA}
+    )
+    if kappa and samples < KAPPA_MIN_SAMPLES:
+        fail(f"samples must be at least {KAPPA_MIN_SAMPLES} for the capacity checks {kappa}")
     return Scenario(
         id=sid,
         covers=tuple(covers),

@@ -9,7 +9,9 @@ into one verdict by the check's class:
 - `sigma_capacity`: fails beyond one failing sample in three measured; a single
   failing sample is quoted verbatim under `attention`; and a paraphrase that
   fails twice in the run fails every verdict it failed in, across scenarios;
-- `kappa`: passes when at least two measured samples in three pass.
+- `kappa`: passes with at least two measured passes and at most one failing
+  sample in three measured; a single measured pass and no failure is
+  `not_measured`.
 
 `not_measured` samples are left out of the count. A verdict with no measured
 sample fails for the sigma classes (the scenario never exercised a contract it
@@ -39,6 +41,8 @@ from .report import build_result
 from .scenario import CheckSpec, Scenario, question_for, skip_reason
 from .session_api import Session, SessionError
 from .turn import Turn
+
+KAPPA_MIN_PASSES = 2
 
 
 def _evaluate(
@@ -141,8 +145,13 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
         status = NOT_MEASURED if cls == KAPPA else FAIL
     elif cls == SIGMA:
         status = FAIL if failed else PASS
-    else:  # sigma_capacity and kappa: at most one failing sample in three
-        status = PASS if len(failed) <= len(measured) // 3 else FAIL
+    elif len(failed) > len(measured) // 3:  # at most one failing sample in three
+        status = FAIL
+    elif cls == KAPPA and len(measured) - len(failed) < KAPPA_MIN_PASSES:
+        # One passing sample shows a capacity once, not two times in three.
+        status = NOT_MEASURED
+    else:
+        status = PASS
     if not measured:
         detail = rows[0][2]["detail"]
     elif failed:

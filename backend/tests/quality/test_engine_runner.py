@@ -14,6 +14,7 @@ from tests.quality.engine import (
     ModelInfo,
     RunContext,
     Session,
+    ScenarioError,
     SessionError,
     load_scenario,
     run_scenarios,
@@ -249,8 +250,8 @@ def test_a_missed_positive_control_makes_the_check_not_measured():
     }
     checks = [{"id": "O2", "facts_any": ["Paris"]}]
     result, _ = run(
-        [scenario(checks, samples=1, extra_steps=[follow_up])],
-        {PARAPHRASES[0]: "Lyon.", "And its river?": "The Rhone."},
+        [scenario(checks, extra_steps=[follow_up])],
+        {**{p: "Lyon." for p in PARAPHRASES}, "And its river?": "The Rhone."},
     )
     found = verdict(result, "O2", step="recall")
     assert found["status"] == NOT_MEASURED
@@ -386,3 +387,36 @@ def test_duration_medians_are_kept_per_step():
     found = verdict(result, "S5", step="next")
     assert found["status"] == FAIL
     assert "median 0.2" in found["detail"]
+
+
+EN = "Paris is the capital city of France, and it is a very old city."
+FR = "Paris est la capitale de la France, et c'est une ville très ancienne."
+SHORT = "Yes."  # too little prose: R7 is not measured
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "answers,expected",
+    [
+        ([EN, SHORT, SHORT], NOT_MEASURED),  # one measured pass shows nothing twice
+        ([FR, SHORT, SHORT], FAIL),
+        ([EN, EN, SHORT], PASS),
+        ([EN, FR, SHORT], FAIL),
+        ([EN, EN, FR], PASS),
+        ([EN, FR, FR], FAIL),
+    ],
+    ids=["1-pass", "1-fail", "2-pass", "2-one-fail", "3-two-pass", "3-one-pass"],
+)
+def test_kappa_needs_two_measured_passes(answers, expected):
+    result, _ = run([scenario([{"id": "R7"}])], dict(zip(PARAPHRASES, answers)))
+    found = verdict(result, "R7")
+    assert found["class"] == "kappa"
+    assert found["status"] == expected, found
+
+
+@pytest.mark.unit
+def test_a_kappa_check_needs_three_samples():
+    with pytest.raises(ScenarioError, match="samples"):
+        scenario([{"id": "R7"}], samples=1)
+    with pytest.raises(ScenarioError, match="samples"):
+        scenario([{"id": "O2", "facts_any": ["Paris"]}], samples=2)

@@ -95,9 +95,9 @@ The outcomes of a (step, check) pair across the samples aggregate into one **ver
 |---|---|---|
 | Σ `sigma` | a contract of the code | fails as soon as one measured sample fails |
 | Σ `sigma_capacity` | a contract a small model can still miss now and then | fails beyond one failing sample in three measured; a single failing sample is quoted verbatim (question and answer) under `attention`, since it can be a real intermittent defect; and a paraphrase that fails twice in the same run fails every verdict it failed in, across scenarios |
-| Κ `kappa` | a capacity of the model | passes when at least two measured samples in three pass |
+| Κ `kappa` | a capacity of the model | passes with at least two measured passes and at most one failing sample in three measured; one measured pass and no failure is `not_measured`, since a capacity shown once is not shown two times in three |
 
-A Σ verdict (either Σ class) with no measured sample fails: the scenario never exercised a contract it declares. A Κ verdict with no measured sample is `not_measured`. With fewer than three measured samples, no failure is tolerated.
+A Σ verdict (either Σ class) with no measured sample fails: the scenario never exercised a contract it declares. A Κ verdict with no measured sample is `not_measured`. A scenario that lists a Κ check runs at least 3 samples (a load error otherwise); R3 and O6, Κ only on small or toolless models, do not impose it. With fewer than three measured samples, no failure is tolerated: one failing sample in one or two measured fails the verdict, whatever its class.
 
 R3 and O6 are `sigma_capacity` on tool models of 1.7B parameters or more and `kappa` below or without tools: on the hosted macOS runner a 0.5B model emits malformed tool JSON that the same model produces correctly on an Apple Silicon Mac.
 
