@@ -101,6 +101,10 @@ barrier relies on (see `_apply_child_runtime_env`).
 The child also bounds MLX's buffer cache at 0 (``MLX_BUFFER_CACHE_LIMIT_BYTES``,
 see ``_bound_buffer_cache``) before the server is imported.
 
+In a smoke build, `_import_mlx_vlm_server_main` may hand back the `main` of a
+test double instead of mlx-vlm's (the inference-mock seam, `src.seams.mlx`,
+imported only behind the compiled lock): everything above still runs first.
+
 Once invoked, this function blocks for the lifetime of the HTTP server,
 exiting only when the child process is terminated by the parent.
 """
@@ -112,9 +116,11 @@ import importlib
 import inspect
 import json
 import os
+import sys
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
+from src.core.build_flags import smoke_build_enabled
 from src.core.logutils import install_data_url_record_factory
 from src.engines.mlx_child_log import child_warning, redirect_stdio_to, write_child_record
 
@@ -556,6 +562,12 @@ def _bound_buffer_cache() -> None:
     )
 
 
+#: The runner's own parameters for this child, set by `run_mlx_vlm_server`
+#: just before it asks for the server's main. Only the inference-mock seam
+#: reads them (as ``--erudi-*`` flags, `src.seams.mlx`).
+_RUNNER_PARAMS: Dict[str, Any] = {}
+
+
 def _import_mlx_vlm_server_main():
     """Import and return `mlx_vlm.server.cli.main`.
 
@@ -563,7 +575,19 @@ def _import_mlx_vlm_server_main():
     requiring `mlx-vlm` to be installed on the CI runner. The real import is
     deferred until first call, both for test isolation and to keep the
     parent-process import time low.
+
+    In a smoke build, the inference-mock seam may return the ``main`` of a
+    test double instead (``ERUDI_MOCK_MLX_SERVER``, or
+    ``ERUDI_MOCK_MLX_EMBEDDER`` for an argv carrying ``--embedding-model``):
+    `src.seams.mlx`, imported only behind the compiled lock, which a release
+    keeps closed and whose package it does not carry.
     """
+    if smoke_build_enabled():
+        from src.seams.mlx import mock_server_main
+
+        mock_main = mock_server_main(list(sys.argv), dict(_RUNNER_PARAMS))
+        if mock_main is not None:
+            return mock_main
     from mlx_vlm.server.cli import main as _main
 
     return _main
@@ -715,8 +739,6 @@ def run_mlx_vlm_server(
     Returns:
         None. This call blocks for the lifetime of the HTTP server.
     """
-    import sys
-
     sys.argv = list(argv)
     if log_path:
         try:
@@ -753,6 +775,12 @@ def run_mlx_vlm_server(
     # time, so a test can stub any of them.
     for name in _IN_CHILD_PATCHES:
         _record_unapplied_patch(name, globals()[name]())
+    _RUNNER_PARAMS.clear()
+    _RUNNER_PARAMS.update(
+        apc_num_blocks=apc_num_blocks,
+        token_queue_timeout_s=token_queue_timeout_s,
+        watch_parent=watch_parent,
+    )
     main = _import_mlx_vlm_server_main()
     main()
 

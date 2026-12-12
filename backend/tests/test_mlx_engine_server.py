@@ -2635,8 +2635,42 @@ class TestSubprocessReal:
             s.setsockopt(_stdlib_socket.SOL_SOCKET, _stdlib_socket.SO_REUSEADDR, 1)
             s.bind(("127.0.0.1", port))  # must not raise
 
-    def test_switch_model_terminates_old_subprocess(self, mlx_test_model_path):
-        """Calling get_model_and_tokenizer with a new llm_id must kill the old proc."""
+    def test_switch_to_an_id_on_the_same_weights_keeps_the_child(self, mlx_test_model_path):
+        """A second model row on the same weights folder (a KB assistant and
+        its base, #755) adopts the live child: same process, re-keyed to the
+        new id, never stopped and respawned."""
+        try:
+            m1, _ = MLX_Engine.get_model_and_tokenizer(
+                llm_id="qwen-test",
+                llm_local_path=str(mlx_test_model_path),
+            )
+            proc, pid = m1["proc"], m1["pid"]
+            assert proc.is_alive()
+
+            m2, _ = MLX_Engine.get_model_and_tokenizer(
+                llm_id="qwen-test-bis",
+                llm_local_path=str(mlx_test_model_path),
+            )
+
+            assert m2["proc"] is proc
+            assert m2["pid"] == pid
+            assert proc.is_alive(), "the child serving the same weights was stopped"
+            assert MLX_Engine._model_id == "qwen-test-bis"
+            assert MLX_Engine.loaded_child_for("qwen-test-bis")
+            assert not MLX_Engine.loaded_child_for("qwen-test")
+            # The first id still reads as served by its weights (read-only probe).
+            assert MLX_Engine.loaded_child_serves("qwen-test", str(mlx_test_model_path))
+        finally:
+            MLX_Engine.cleanup()
+
+    def test_switch_to_other_weights_terminates_the_old_child(self, mlx_test_model_path, tmp_path):
+        """A model on another weights folder stops the live child and spawns
+        its own. The second folder links to the same files: the engine tells
+        weights apart by their folder, so no second download is needed."""
+        other_weights = tmp_path / "other-weights"
+        other_weights.mkdir()
+        for entry in Path(mlx_test_model_path).iterdir():
+            (other_weights / entry.name).symlink_to(entry.resolve())
         try:
             m1, _ = MLX_Engine.get_model_and_tokenizer(
                 llm_id="qwen-test",
@@ -2646,8 +2680,8 @@ class TestSubprocessReal:
             assert old_proc.is_alive()
 
             m2, _ = MLX_Engine.get_model_and_tokenizer(
-                llm_id="qwen-test-bis",
-                llm_local_path=str(mlx_test_model_path),
+                llm_id="qwen-other",
+                llm_local_path=str(other_weights),
             )
             for _ in range(20):
                 if not old_proc.is_alive():
@@ -2656,6 +2690,9 @@ class TestSubprocessReal:
             assert not old_proc.is_alive(), "old subprocess was not terminated on switch"
             assert m2["proc"] is not old_proc
             assert m2["proc"].is_alive()
+            assert Path(m2["model_path"]) == other_weights.resolve()
+            assert MLX_Engine._model_id == "qwen-other"
+            assert not MLX_Engine.loaded_child_serves("qwen-test", str(mlx_test_model_path))
         finally:
             MLX_Engine.cleanup()
 
@@ -2697,13 +2734,31 @@ class TestToolCallReal:
     Its template shows the call as `{{"name": ..., "arguments": ...}}` and the
     model copies the doubled braces; without the tolerant parser the turn
     ends with no content and no tool call.
+
+    Each assertion carries the whole choice as JSON (a plain object would be
+    shortened in the report), and with ``ERUDI_TEST_ARTIFACTS_DIR`` set the
+    child's log is copied there before the orderly stop deletes it: CI keeps
+    both when the call does not come back as expected.
     """
+
+    @staticmethod
+    def _keep_child_log(model) -> None:
+        target = os.environ.get("ERUDI_TEST_ARTIFACTS_DIR")
+        if not target or not isinstance(model, dict):
+            return
+        log_path = MLX_Engine._child_log_path_of(model.get("proc"))
+        if log_path and Path(log_path).exists():
+            import shutil
+
+            Path(target).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(log_path, Path(target) / f"tool-call-{Path(log_path).name}")
 
     def test_the_tool_call_comes_back_structured(self, mlx_test_model_path):
         import json as _json
 
         import requests
 
+        model = None
         try:
             model, _ = MLX_Engine.get_model_and_tokenizer(
                 llm_id="qwen-test",
@@ -2741,11 +2796,13 @@ class TestToolCallReal:
             )
             assert r.status_code == 200, r.text
             choice = r.json()["choices"][0]
+            seen = _json.dumps(choice, ensure_ascii=False)
             calls = choice["message"].get("tool_calls") or []
-            assert [c["function"]["name"] for c in calls] == ["get_weather"], choice
-            assert _json.loads(calls[0]["function"]["arguments"]) == {"city": "Paris"}
-            assert choice["finish_reason"] == "tool_calls"
+            assert [c["function"]["name"] for c in calls] == ["get_weather"], seen
+            assert _json.loads(calls[0]["function"]["arguments"]) == {"city": "Paris"}, seen
+            assert choice["finish_reason"] == "tool_calls", seen
         finally:
+            self._keep_child_log(model)
             MLX_Engine.cleanup()
 
 

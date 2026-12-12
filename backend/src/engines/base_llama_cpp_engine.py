@@ -39,6 +39,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Union
 
 import requests
 
+from src.core.build_flags import smoke_build_enabled
 from src.core.child_stop import CHILD_STOP_TIMEOUT_S
 from src.core.config import ROOT_DIR
 from src.core.exceptions import EngineException
@@ -656,29 +657,51 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
             )
 
     @classmethod
-    def _spawn_child(
+    def _spawn_program(cls) -> List[str]:
+        """The command the spawn starts: ``[<llama-server>]``.
+
+        In a smoke build, the inference-mock seam may replace it with the
+        JSON-array prefix in ``ERUDI_MOCK_INFERENCE_ARGV`` (`src.seams.llama`,
+        imported only behind the compiled lock, which a release keeps closed
+        and whose package it does not carry). The binary is then never looked
+        up: a smoke artifact carries none, and `_find_llama_server` would raise.
+        """
+        if smoke_build_enabled():
+            from src.seams.llama import mock_inference_prefix
+
+            prefix = mock_inference_prefix()
+            if prefix is not None:
+                return prefix
+        return [str(cls._find_llama_server(cls._default_install_dir()))]
+
+    @classmethod
+    def _full_spawn_argv(
         cls,
         *,
+        program: List[str],
         model_path: Path,
         alias: str,
         port: int,
+        api_key: str,
         **ctx: Any,
-    ) -> Dict[str, Any]:
-        """Spawn `llama-server` via Popen. Subclasses inject CLI/env via hooks.
+    ) -> List[str]:
+        """The exact argv `_spawn_child` hands to ``Popen``, as strings.
 
-        Hooks called by this method:
-        - `_build_spawn_argv(*, llama_server, model_gguf, alias, port, **ctx)`
-        - `_build_spawn_env(**ctx)`
+        ``program`` is `_spawn_program`'s command: the engine's
+        `_build_spawn_argv` receives its first item, verbatim, as
+        ``llama_server`` and puts it first, the rest of ``program`` follows
+        it, then the engine's flags, the vision projector, and the flags every
+        spawn carries whatever the engine (below). The inference mock is held
+        to this argv flag for flag.
         """
-        install_dir = cls._default_install_dir()
-        llama_server = cls._find_llama_server(install_dir)
         argv = cls._build_spawn_argv(
-            llama_server=llama_server,
+            llama_server=program[0],
             model_gguf=model_path,
             alias=alias,
             port=port,
             **ctx,
         )
+        argv = [argv[0], *program[1:], *argv[1:]]
         mmproj = cls._find_mmproj(model_path)
         if mmproj:
             argv += ["--mmproj", str(mmproj)]
@@ -693,9 +716,7 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         # inference on the user's machine. The key is minted per spawn so a
         # disclosure dies with the child; `/slots` and the bundled web UI are
         # switched off outright because Erudi calls neither (only `/health` and
-        # `/v1/chat/completions`). Hex, never URL-safe base64: a key that starts
-        # with "-" would be read as an option by the server's argument parser.
-        api_key = secrets.token_hex(32)
+        # `/v1/chat/completions`).
         argv += ["--api-key", api_key, "--no-slots", "--no-webui"]
         # One slot and no prompt cache: the child holds a single conversation's
         # KV at a time, like the MLX engine's single-conversation prefix cache.
@@ -713,10 +734,40 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         # needs the RAM cache, and llama-server otherwise warns at every spawn
         # that it disables it.
         argv += ["-np", "1", "--cache-ram", "0", "--no-cache-idle-slots"]
+        return [str(a) for a in argv]
+
+    @classmethod
+    def _spawn_child(
+        cls,
+        *,
+        model_path: Path,
+        alias: str,
+        port: int,
+        **ctx: Any,
+    ) -> Dict[str, Any]:
+        """Spawn `llama-server` via Popen. Subclasses inject CLI/env via hooks.
+
+        Hooks called by this method:
+        - `_build_spawn_argv(*, llama_server, model_gguf, alias, port, **ctx)`
+          (through `_full_spawn_argv`)
+        - `_build_spawn_env(**ctx)`
+        """
+        program = cls._spawn_program()
+        # Hex, never URL-safe base64: a key that starts with "-" would be read
+        # as an option by the server's argument parser.
+        api_key = secrets.token_hex(32)
+        argv = cls._full_spawn_argv(
+            program=program,
+            model_path=model_path,
+            alias=alias,
+            port=port,
+            api_key=api_key,
+            **ctx,
+        )
         env = cls._build_spawn_env(**ctx)
         try:
             proc = subprocess.Popen(
-                [str(a) for a in argv],
+                argv,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
@@ -737,9 +788,7 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
             # too). Named here, because a bare OSError from Popen does not say
             # which file it was trying to run.
             raise EngineException(
-                message=(
-                    f"Could not start llama-server at {llama_server}: " f"{exc.strerror or exc}"
-                ),
+                message=(f"Could not start llama-server at {argv[0]}: {exc.strerror or exc}"),
                 trace=f"{type(exc).__name__}: {exc}",
             ) from exc
         # Start draining immediately: llama-server writes its banner and the
@@ -1194,7 +1243,7 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
     def _build_spawn_argv(
         cls,
         *,
-        llama_server: Path,
+        llama_server: Union[str, Path],
         model_gguf: Path,
         alias: str,
         port: int,

@@ -248,10 +248,11 @@ erudi/
 
 ```bash
 cd backend && pytest tests/                                       # full suite
-cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only"  # what CI runs
-cd tools/eval-harness && pytest tests --timeout=300          # the eval harness suite, also run by CI
-ruff check backend scripts tools                                        # lint
-ruff format --check backend scripts tools                               # ruff is also the formatter
+cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only and not quality"  # what backend-ci runs
+cd backend && pytest tests/ -m mlx_only                           # MLX integration (Apple Silicon; CI: quality.yml)
+cd tools/eval-harness && pytest tests --timeout=300               # the eval harness suite, also run by backend-ci
+ruff check backend scripts tools                                  # lint
+ruff format --check backend scripts tools                         # ruff is also the formatter
 
 cd frontend && npm run lint:check && npm run format:check
 ```

@@ -79,7 +79,7 @@ import os
 import platform
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
 from src.engines.cpu_brand import get_cpu_brand
@@ -177,7 +177,7 @@ class CPU_Engine(BaseLlamaCppEngine):
     def _build_spawn_argv(
         cls,
         *,
-        llama_server: Path,
+        llama_server: Union[str, Path],
         model_gguf: Path,
         alias: str,
         port: int,
