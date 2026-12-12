@@ -111,6 +111,48 @@ Which `llama-server` builds a spec bundles is decided by
 Settings runs the CPU build, which loads no NVIDIA library and starts without a driver.
 A missing build fails the freeze, naming the script that compiles it.
 
+### Smoke builds and release builds
+
+Every spec freezes one of two builds, and compiles which one into the backend.
+
+| | Release build | Smoke (test) build |
+|---|---|---|
+| Built by | `release.yml` (variable pinned to `0`), and the local build scripts | `app-build-smoke.yml` |
+| `ERUDI_SMOKE_BUILD` at build time | unset, empty or `0` | `1` |
+| `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
+| `src.seams` | excluded from the analysis | analysed like any module |
+| `backend --build-flags` | `SMOKE_BUILD=False`, `SEAM_LOCK=closed`, `SEAM_MODULES=absent` | `SMOKE_BUILD=True`, `SEAM_LOCK=open` |
+
+`src/core/build_flags.py:smoke_build_enabled()` is the lock every inference-mock seam
+checks before it reads an `ERUDI_MOCK_*` variable: open in a source tree (dev, the test
+suite), and in a frozen build open only when the PYZ's own `_erudi_build_flags` (loaded by
+PyInstaller's PYZ loader) holds `SMOKE_BUILD = True`. No module, a copy found anywhere
+else on `sys.path`, or any other value keeps it closed. `src.seams` is the package
+reserved for seam code, absent from every release.
+
+`backend/pyi_build_flags.py`, called by the three specs, reads `ERUDI_SMOKE_BUILD`,
+writes `_erudi_build_flags.py` into the build's work directory (`build/<spec>/`, never the
+source tree) and hands Analysis that directory, first in `pathex`, the module as a hidden
+import, and, for a release, `src.seams` as an exclude. After Analysis the spec fails the
+build unless the module it collected is that generated file (a stray
+`_erudi_build_flags.py` elsewhere cannot win). Any value other than `1`, `0` or empty
+fails the build. Only the spec reads the variable; the frozen backend reads the constant,
+which no environment can change. To freeze a smoke build locally:
+
+```bash
+ERUDI_SMOKE_BUILD=1 pyinstaller backend/backend-cpu.spec --distpath backend/dist
+```
+
+`scripts/ci/check_build_flags.py <frozen backend executable> --expect-smoke {true,false}`
+checks a frozen backend from the outside: its PYZ table of contents (read with
+`PyInstaller.archive.readers`) must hold `_erudi_build_flags` and, for a release, no module
+of `src.seams`; the compiled module must be exactly what `pyi_build_flags` writes for the
+expected value (its code object is compared, never run); and `backend --build-flags` must
+print the lines above and no launcher event. The smoke gate runs it with `true` on its
+three legs, `release.yml` with `false` on its five, and the local build scripts
+(`scripts/build/build-mac-silicon.sh`, `scripts/build/build-win-cuda.ps1`) with `false`
+before they package anything.
+
 ---
 
 ## Local builds
@@ -478,6 +520,21 @@ collect `cublas64_12.dll` and `cublasLt64_12.dll` (about 750 MB together) at the
 too, where nothing loads them. `backend.spec` drops them after Analysis and fails the
 build if one remains; this step checks the frozen tree again. Real hardware in the QA
 pass is the first thing that runs either.
+
+Before anything is packaged or published, every leg also proves it froze a release build
+(see [Smoke builds and release builds](#smoke-builds-and-release-builds)):
+`scripts/ci/check_build_flags.py --expect-smoke false` reads the PYZ and runs
+`backend --build-flags`, then a canary boot starts the frozen backend with every seam
+variable set to a value no seam could use (`ERUDI_MOCK_INFERENCE_ARGV`,
+`ERUDI_MOCK_MLX_SERVER`, `ERUDI_MOCK_MLX_EMBEDDER`, `ERUDI_MOCK_EMBEDDER_ARGV`), with
+`ERUDI_DATA_ROOT` in the runner's temporary folder and `ERUDI_FORCE_CPU=1`
+(`scripts/ci/smoke_boot.py --log-file ... --forbid-in-log "inference mock active"`).
+Nothing in the backend reads these variables yet, so the canary proves the release boots
+with them set and logs no armed seam: it must reach `ready`, its `backend.log` must not say
+`inference mock active`, and no file under `backend/dist`, which electron-builder packages
+next, may be newer than the stamp taken before the boot. The canary is the only step of
+`release.yml` that sets a seam variable, and the freeze step's `ERUDI_SMOKE_BUILD: "0"` is
+the workflow's only mention of the smoke variable (`backend/tests/test_spec_files.py`).
 
 Every leg installs its requirements through
 `scripts/ci/install_backend_requirements.sh`. It creates a fresh venv under

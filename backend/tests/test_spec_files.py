@@ -443,3 +443,299 @@ def test_mac_signature_script_only_verifies_and_the_local_build_signs_ad_hoc():
     assert "--prepackaged" not in build
     assert "dist/mac-arm64/Erudi.app" in build
     assert build.index("npm run dist:mac") < build.index("check_mac_app_signature.sh")
+
+
+# ── The compiled smoke-build flag (#739, plan §3.2) ───────────────────────────
+#
+# The three specs compile `_erudi_build_flags.py` into the PYZ through
+# pyi_build_flags.prepare_build_flags (tests/test_pyi_build_flags.py). A spec
+# only runs under PyInstaller, so these tests execute each one with
+# PyInstaller's spec globals stubbed. The stubbed Analysis records what it
+# receives and resolves the flags module the way PyInstaller does: the first
+# `pathex` directory that holds it wins.
+
+_SEAM_VARIABLES = (
+    # The backend's seam variables (plan §3.2.3); the canary sets every one.
+    "ERUDI_MOCK_INFERENCE_ARGV",
+    "ERUDI_MOCK_MLX_SERVER",
+    "ERUDI_MOCK_MLX_EMBEDDER",
+    "ERUDI_MOCK_EMBEDDER_ARGV",
+)
+
+_FLAGS_FILE = "_erudi_build_flags.py"
+
+
+class _Recorded:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+        self.binaries = []
+        self.datas = []
+        self.pure = []
+        self.scripts = []
+
+
+def _resolve_by_pathex(pathex):
+    for directory in pathex:
+        candidate = pathlib.Path(directory) / _FLAGS_FILE
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex):
+    """Execute a spec as PyInstaller would, and return its stubbed Analysis."""
+    import sys
+    import types
+
+    hooks = types.ModuleType("PyInstaller.utils.hooks")
+    hooks.collect_all = lambda *a, **k: ([], [], [])
+    hooks.collect_data_files = lambda *a, **k: []
+    hooks.collect_submodules = lambda *a, **k: []
+    for module_name, module in (
+        ("PyInstaller", types.ModuleType("PyInstaller")),
+        ("PyInstaller.utils", types.ModuleType("PyInstaller.utils")),
+        ("PyInstaller.utils.hooks", hooks),
+    ):
+        monkeypatch.setitem(sys.modules, module_name, module)
+    # backend-cpu.spec writes ERUDI_BUILD_VARIANT; setenv restores it afterwards.
+    monkeypatch.setenv("ERUDI_BUILD_VARIANT", "cuda")
+    monkeypatch.setenv("ERUDI_ALLOW_MISSING_INFERENCE_BINARY", "1")
+    if smoke:
+        monkeypatch.setenv("ERUDI_SMOKE_BUILD", "1")
+    else:
+        monkeypatch.delenv("ERUDI_SMOKE_BUILD", raising=False)
+    analyses = []
+
+    def analysis(*args, **kwargs):
+        recorded = _Recorded(*args, **kwargs)
+        found = resolve(kwargs["pathex"])
+        if found is not None and "_erudi_build_flags" in kwargs["hiddenimports"]:
+            recorded.pure = [("_erudi_build_flags", str(found), "PYMODULE")]
+        analyses.append(recorded)
+        return recorded
+
+    path = _BACKEND / name
+    namespace = {
+        "SPECPATH": str(_BACKEND),
+        "SPEC": str(path),
+        "specnm": path.stem,
+        "workpath": str(tmp_path / "work"),
+        "DISTPATH": str(tmp_path / "dist"),
+        "Analysis": analysis,
+        "PYZ": _Recorded,
+        "EXE": _Recorded,
+        "COLLECT": _Recorded,
+    }
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
+    (built,) = analyses
+    return built
+
+
+def _flags_value(analysis):
+    """SMOKE_BUILD of the flags module the Analysis collected."""
+    ((_, source, _),) = [e for e in analysis.pure if e[0] == "_erudi_build_flags"]
+    namespace: dict = {}
+    exec(compile(pathlib.Path(source).read_text(encoding="utf-8"), source, "exec"), namespace)
+    return namespace["SMOKE_BUILD"]
+
+
+_SPECS = ("backend.spec", "backend-cpu.spec", "backend-mac-silicon.spec")
+
+
+@pytest.fixture
+def decoy_flags_module():
+    """A stray `_erudi_build_flags.py` saying True, in the spec's own directory."""
+    decoy = _BACKEND / _FLAGS_FILE
+    if decoy.exists():
+        pytest.fail(f"{decoy} exists before the test: no build may carry it, remove it")
+    decoy.write_text("SMOKE_BUILD = True\n", encoding="utf-8")
+    try:
+        yield decoy
+    finally:
+        decoy.unlink()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_a_release_build_compiles_the_false_flag_and_leaves_the_seams_out(
+    name, tmp_path, monkeypatch
+):
+    from src.core.build_flags import SEAM_PACKAGES
+
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=False)
+    assert _flags_value(analysis) is False
+    assert "_erudi_build_flags" in analysis.kwargs["hiddenimports"]
+    for package in SEAM_PACKAGES:
+        assert package in analysis.kwargs["excludes"], package
+    # The flags module is generated in the build's work directory, never in
+    # the source tree that dev runs import from.
+    assert not (_BACKEND / _FLAGS_FILE).exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_a_smoke_build_compiles_the_true_flag_and_keeps_the_seams(name, tmp_path, monkeypatch):
+    from src.core.build_flags import SEAM_PACKAGES
+
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=True)
+    assert _flags_value(analysis) is True
+    assert "_erudi_build_flags" in analysis.kwargs["hiddenimports"]
+    for package in SEAM_PACKAGES:
+        assert package not in analysis.kwargs["excludes"], package
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_a_stray_flags_module_beside_the_spec_does_not_win(
+    name, tmp_path, monkeypatch, decoy_flags_module
+):
+    # The work directory comes first in pathex, so a stray file in backend/
+    # cannot turn a release into a smoke build.
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=False)
+    assert pathlib.Path(analysis.kwargs["pathex"][0]) == tmp_path / "work" / "erudi_build_flags"
+    assert _flags_value(analysis) is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_the_build_fails_when_the_analysis_collects_another_flags_module(
+    name, tmp_path, monkeypatch, decoy_flags_module
+):
+    # Whatever puts it first (a hook, a path added later), a flags module
+    # collected from anywhere but the generated file fails the build.
+    with pytest.raises(SystemExit, match="_erudi_build_flags"):
+        _exec_spec(
+            name, tmp_path, monkeypatch, smoke=False, resolve=lambda pathex: decoy_flags_module
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_the_build_fails_when_the_analysis_misses_the_flags_module(name, tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="_erudi_build_flags"):
+        _exec_spec(name, tmp_path, monkeypatch, smoke=False, resolve=lambda pathex: None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["backend.spec", "backend-mac-silicon.spec"])
+def test_the_specs_ship_the_build_flags_accessor(name):
+    # run.py imports it in a function (the --build-flags mode); pinned like
+    # the other modules of ours that static analysis could miss.
+    assert '"src.core.build_flags",' in _read(name)
+
+
+def _workflow(name):
+    import yaml
+
+    root = _BACKEND.parent
+    return yaml.safe_load((root / ".github/workflows" / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("script", "freeze"),
+    [
+        ("build-mac-silicon.sh", "-m PyInstaller backend-mac-silicon.spec"),
+        ("build-win-cuda.ps1", "-m PyInstaller backend.spec"),
+    ],
+)
+def test_the_local_build_scripts_check_they_froze_a_release_build(script, freeze):
+    text = (_BACKEND.parent / "scripts" / "build" / script).read_text(encoding="utf-8")
+    # A local build is a release build: the script refuses to package anything
+    # else, right after the freeze.
+    lines = text.splitlines()
+    freeze_at = next(i for i, line in enumerate(lines) if freeze in line)
+    check_at = next(
+        i
+        for i, line in enumerate(lines)
+        if "check_build_flags.py" in line and "--expect-smoke false" in line
+    )
+    assert freeze_at < check_at
+
+
+@pytest.mark.unit
+def test_release_freezes_with_the_smoke_build_variable_pinned_off():
+    # Pinned to "0" on the freeze step, so nothing in the runner's environment
+    # can turn a release into a smoke build, and named nowhere else.
+    root = _BACKEND.parent
+    text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert text.count("ERUDI_SMOKE_BUILD") == 1
+    freeze = _step(_release_steps(), "Build backend bundle")
+    assert freeze["env"]["ERUDI_SMOKE_BUILD"] == "0"
+
+
+@pytest.mark.unit
+def test_the_smoke_gate_freezes_a_smoke_build():
+    job = next(iter(_workflow("app-build-smoke.yml")["jobs"].values()))
+    (freeze,) = [s for s in job["steps"] if "pyinstaller backend/" in str(s.get("run", ""))]
+    assert freeze["env"]["ERUDI_SMOKE_BUILD"] == "1"
+    assert "ERUDI_SMOKE_BUILD" not in (job.get("env") or {})
+
+
+@pytest.mark.unit
+def test_the_smoke_gate_checks_it_froze_a_smoke_build():
+    job = next(iter(_workflow("app-build-smoke.yml")["jobs"].values()))
+    steps = job["steps"]
+    names = [s.get("name") for s in steps]
+    check = _step(steps, "Check the frozen backend is a smoke build")
+    assert "scripts/ci/check_build_flags.py" in check["run"]
+    assert "--expect-smoke true" in check["run"]
+    assert "if" not in check
+    freeze = next(i for i, s in enumerate(steps) if "pyinstaller backend/" in str(s.get("run", "")))
+    assert freeze < names.index(check["name"])
+
+
+def _mentions(step, needle):
+    env = step.get("env") or {}
+    return any(needle in key for key in env) or needle in str(step.get("run", ""))
+
+
+@pytest.mark.unit
+def test_only_the_canary_sets_seam_variables_in_release():
+    workflow = _workflow("release.yml")
+    for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+        assert variable not in str(workflow.get("env", {}))
+    for job_name, job in workflow["jobs"].items():
+        for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+            assert variable not in str(job.get("env", {})), job_name
+        for step in job["steps"]:
+            if step.get("name") == "Canary boot with the seam variables set":
+                continue
+            for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+                assert not _mentions(step, variable), (job_name, step.get("name"))
+
+
+@pytest.mark.unit
+def test_release_checks_the_frozen_backend_is_a_release_build_before_publishing():
+    steps = _release_steps()
+    names = [s.get("name") for s in steps]
+    check = _step(steps, "Check the frozen backend is a release build")
+    canary = _step(steps, "Canary boot with the seam variables set")
+    for step in (check, canary):
+        # Every leg: the five installers.
+        assert "if" not in step, step["name"]
+    assert "scripts/ci/check_build_flags.py" in check["run"]
+    assert "--expect-smoke false" in check["run"]
+
+    env = canary["env"]
+    for variable in _SEAM_VARIABLES:
+        assert env.get(variable), variable
+    assert "runner.temp" in env["ERUDI_DATA_ROOT"]
+    assert str(env["ERUDI_FORCE_CPU"]) == "1"
+    run = canary["run"]
+    assert "scripts/ci/smoke_boot.py" in run
+    assert '--log-file "$ERUDI_DATA_ROOT/logs/backend.log"' in run
+    assert '--forbid-in-log "inference mock active"' in run
+    # The boot writes nothing into the tree electron-builder packages next.
+    stamp = run.index('touch "$stamp"')
+    boot = run.index("scripts/ci/smoke_boot.py")
+    guard = run.index('find backend/dist -newer "$stamp"')
+    assert stamp < boot < guard
+
+    freeze = names.index("Build backend bundle")
+    publish = min(
+        names.index("Build, sign and publish (electron-builder)"),
+        names.index("Build and sign (electron-builder, macOS)"),
+    )
+    assert freeze < names.index(check["name"]) < names.index(canary["name"]) < publish

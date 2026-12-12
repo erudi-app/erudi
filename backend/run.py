@@ -31,6 +31,9 @@ CUDA, MLX, and CPU builds.
 
 **Key responsibilities:**
     * Parse command-line arguments (--port) for flexible port binding.
+    * Answer --build-flags (the CI checks of the frozen backend): print the
+      compiled smoke-build flag, the seam lock and the seam modules as
+      KEY=value lines, no JSON event, and exit 0 before anything else starts.
     * Normalize environment variables for deterministic third-party libs (TOKENIZERS_PARALLELISM, etc.).
     * Point SSL_CERT_FILE at the system CA bundle (Linux) or the bundled certifi file in a frozen build whose OpenSSL has no
       default CA file (#758).
@@ -189,7 +192,28 @@ def parse_args():
         default=CANONICAL_PORT,
         help=f"Port to bind FastAPI server (default: {CANONICAL_PORT})",
     )
+    parser.add_argument(
+        "--build-flags",
+        action="store_true",
+        help=(
+            "Print the compiled smoke-build flag, the seam lock and the seam modules, "
+            "then exit without starting anything"
+        ),
+    )
     return parser.parse_args()
+
+
+def print_build_flags() -> None:
+    """The ``--build-flags`` mode: one ``KEY=value`` line each, no event.
+
+    Never spawned by Electron: release.yml and app-build-smoke.yml run it on
+    the frozen backend to read what the spec compiled into it
+    (src/core/build_flags.py). It runs before anything else of the launcher,
+    so it touches no data folder, no port and no cluster.
+    """
+    from src.core.build_flags import build_flags_report
+
+    print("\n".join(build_flags_report()), flush=True)
 
 
 def configure_library_env() -> None:
@@ -932,6 +956,9 @@ def main() -> None:
     initial_ppid = os.getppid()
 
     args = parse_args()
+    if args.build_flags:
+        print_build_flags()
+        return
     requested_port = args.port
     host = "127.0.0.1"
 
