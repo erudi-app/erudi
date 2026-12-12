@@ -108,13 +108,28 @@ def children_usage(path: Path, top: int | None = None) -> list[dict[str, Any]]:
     return rows[:top] if top else rows
 
 
-def snapshot(label: str, install: dict[str, Path | None], data_root: Path | None, log_paths: dict[str, Path | None]) -> dict[str, Any]:
+def snapshot(
+    label: str,
+    install: dict[str, Path | None],
+    data_root: Path | None,
+    log_paths: dict[str, Path | None],
+) -> dict[str, Any]:
     """One storage snapshot.
 
     install: {"app": bundle/exe/AppImage path, "resources": resources dir, "backend_lib": _internal dir}
     """
-    snap: dict[str, Any] = {"label": label, "size_kind": SIZE_KIND, "install": {}, "data": {}, "logs": {}}
-    app, resources, backend_lib = install.get("app"), install.get("resources"), install.get("backend_lib")
+    snap: dict[str, Any] = {
+        "label": label,
+        "size_kind": SIZE_KIND,
+        "install": {},
+        "data": {},
+        "logs": {},
+    }
+    app, resources, backend_lib = (
+        install.get("app"),
+        install.get("resources"),
+        install.get("backend_lib"),
+    )
     if app and Path(app).exists():
         snap["install"]["total"] = usage(Path(app)).as_dict()
     if resources and Path(resources).is_dir():
@@ -172,7 +187,9 @@ def flatten(snap: dict[str, Any]) -> dict[str, int]:
     return flat
 
 
-def delta(before: dict[str, Any], after: dict[str, Any], min_bytes: int = 1) -> list[dict[str, Any]]:
+def delta(
+    before: dict[str, Any], after: dict[str, Any], min_bytes: int = 1
+) -> list[dict[str, Any]]:
     a, b = flatten(before), flatten(after)
     rows = []
     for key in sorted(set(a) | set(b)):

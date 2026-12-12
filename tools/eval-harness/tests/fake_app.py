@@ -63,14 +63,20 @@ def run_main(root: Path, api_port: int) -> None:
 
     register(root, os.getpid(), "main")
     helpers = [
-        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)", "--type=renderer"]),
-        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)", "--type=gpu-process"]),
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(3600)", "--type=renderer"]
+        ),
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(3600)", "--type=gpu-process"]
+        ),
     ]
     for h in helpers:
         register(root, h.pid, "helper")
     backend = subprocess.Popen(
         [sys.executable, __file__, "backend", "--root", str(root), "--port", str(api_port)],
-        stdout=subprocess.PIPE, text=True, start_new_session=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
     )
     register(root, backend.pid, "backend")
     log(f"Backend process spawned with PID: {backend.pid}")
@@ -112,8 +118,23 @@ class Backend:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.ids = itertools.count(100)
-        self.settings = {"web_search_enabled": False, "language": "en", "auto_update_enabled": True, "inference_backend": "auto"}
-        self.catalog = [{"id": 1, "name": "Qwen3 4B (fake)", "link": "fake/Qwen3-4B-FAKE", "local": 0, "artifact_size_bytes": 3 * MB, "supports_tools": True, "is_attached_to_kb": 0}]
+        self.settings = {
+            "web_search_enabled": False,
+            "language": "en",
+            "auto_update_enabled": True,
+            "inference_backend": "auto",
+        }
+        self.catalog = [
+            {
+                "id": 1,
+                "name": "Qwen3 4B (fake)",
+                "link": "fake/Qwen3-4B-FAKE",
+                "local": 0,
+                "artifact_size_bytes": 3 * MB,
+                "supports_tools": True,
+                "is_attached_to_kb": 0,
+            }
+        ]
         self.local: dict[int, dict] = {}
         self.jobs: dict[int, dict] = {}
         self.kb_jobs: dict[int, dict] = {}
@@ -134,7 +155,17 @@ class Backend:
 
     # -- child processes
     def start_postgres(self) -> None:
-        pg = self.root / "install" / "resources" / "backend" / "_internal" / "pgserver" / "pginstall" / "bin" / "postgres"
+        pg = (
+            self.root
+            / "install"
+            / "resources"
+            / "backend"
+            / "_internal"
+            / "pgserver"
+            / "pginstall"
+            / "bin"
+            / "postgres"
+        )
         if not pg.exists():
             return
         fifo = self.root / "pg.fifo"
@@ -157,7 +188,21 @@ class Backend:
             "import subprocess, sys; p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, start_new_session=True);"
             f" open({str(self.root / 'fake_pg.pid')!r}, 'w').write(str(p.pid))"
         )
-        subprocess.run([sys.executable, "-c", launcher, str(pg), "-c", script, str(pg), str(fifo), "-D", str(pgdata)], check=True)
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                launcher,
+                str(pg),
+                "-c",
+                script,
+                str(pg),
+                str(fifo),
+                "-D",
+                str(pgdata),
+            ],
+            check=True,
+        )
         self.pg_pid = int((self.root / "fake_pg.pid").read_text())
 
     def stop_postgres(self) -> None:
@@ -189,7 +234,11 @@ class Backend:
         while True:
             time.sleep(0.5)
             with self.lock:
-                if self.inference is not None and self.inference.is_alive() and time.monotonic() - self.last_used > IDLE_UNLOAD_S:
+                if (
+                    self.inference is not None
+                    and self.inference.is_alive()
+                    and time.monotonic() - self.last_used > IDLE_UNLOAD_S
+                ):
                     self.inference.terminate()
                     self.inference.join(5)
                     self.inference = None
@@ -205,7 +254,14 @@ class Backend:
         (target / "weights.bin").write_bytes(os.urandom(remote["artifact_size_bytes"]))
         time.sleep(0.5)
         # Like the real app: once downloaded, the row's link is the local model directory, not the catalog link.
-        llm = {**remote, "id": job["local_model_id"], "local": 1, "weights_available": True, "path": str(target), "link": str(target)}
+        llm = {
+            **remote,
+            "id": job["local_model_id"],
+            "local": 1,
+            "weights_available": True,
+            "path": str(target),
+            "link": str(target),
+        }
         self.local[llm["id"]] = llm
         job.update(status="completed", progress=100.0)
 
@@ -256,7 +312,7 @@ def make_handler(b: Backend):
             path = self.path.split("?", 1)[0]
             if not path.startswith("/erudi/"):
                 return self.send_json(404, {"detail": "not found"})
-            p = path[len("/erudi"):]
+            p = path[len("/erudi") :]
             m = lambda pattern: re.fullmatch(pattern, p)  # noqa: E731
             with b.lock:
                 if method == "GET" and p == "/health/":
@@ -266,12 +322,39 @@ def make_handler(b: Backend):
                         b.settings.update(self.body())
                     return self.send_json(200, b.settings)
                 if method == "GET" and p == "/diagnostics/":
-                    return self.send_json(200, {"environment": {"platform": sys.platform, "engine": FAKE_ENGINE, "loaded_model_id": b.loaded_model_id,
-                                                                "gpu_name": None, "frozen": True}, "recent_errors": []})
+                    return self.send_json(
+                        200,
+                        {
+                            "environment": {
+                                "platform": sys.platform,
+                                "engine": FAKE_ENGINE,
+                                "loaded_model_id": b.loaded_model_id,
+                                "gpu_name": None,
+                                "frozen": True,
+                            },
+                            "recent_errors": [],
+                        },
+                    )
                 if method == "GET" and p == "/hardware/app_startup":
-                    return self.send_json(200, {"backend_type": FAKE_BACKEND, "global_inference_score": 50, "global_inference_label": "fake"})
+                    return self.send_json(
+                        200,
+                        {
+                            "backend_type": FAKE_BACKEND,
+                            "global_inference_score": 50,
+                            "global_inference_label": "fake",
+                        },
+                    )
                 if method == "GET" and p == "/hardware/detailed":
-                    return self.send_json(200, {"hardware": {"backend_type": FAKE_BACKEND, "cpu_model": platform.processor() or "fake", "total_memory_gb": 16}})
+                    return self.send_json(
+                        200,
+                        {
+                            "hardware": {
+                                "backend_type": FAKE_BACKEND,
+                                "cpu_model": platform.processor() or "fake",
+                                "total_memory_gb": 16,
+                            }
+                        },
+                    )
                 if method == "PUT" and p == "/_test/link_mode":
                     # Test hook: switch installed rows between the two shapes seen in the wild.
                     mode = self.body()["mode"]
@@ -285,13 +368,21 @@ def make_handler(b: Backend):
                     return self.send_json(200, b.catalog)
                 if (mm := m(r"/llms/(\d+)/download")) and method == "POST":
                     remote = next((c for c in b.catalog if c["id"] == int(mm.group(1))), None)
-                    job = {"id": next(b.ids), "remote_model_id": remote["id"], "local_model_id": next(b.ids), "status": "pending", "progress": 0.0, "total_bytes": remote["artifact_size_bytes"], "error_message": None}
+                    job = {
+                        "id": next(b.ids),
+                        "remote_model_id": remote["id"],
+                        "local_model_id": next(b.ids),
+                        "status": "pending",
+                        "progress": 0.0,
+                        "total_bytes": remote["artifact_size_bytes"],
+                        "error_message": None,
+                    }
                     b.jobs[job["id"]] = job
                     threading.Thread(target=b.run_download, args=(job, remote), daemon=True).start()
                     return self.send_json(200, job)
                 if (mm := m(r"/llms/downloads/(\d+)/status")) and method == "GET":
                     return self.send_json(200, b.jobs[int(mm.group(1))])
-                if (mm := m(r"/llms/(\d+)")):
+                if mm := m(r"/llms/(\d+)"):
                     llm = b.local.get(int(mm.group(1)))
                     if llm is None:
                         return self.send_json(404, {"detail": "not found"})
@@ -306,10 +397,15 @@ def make_handler(b: Backend):
                         return self.send_json(200, {"message": "deleted"})
                 if method == "POST" and p == "/conversations/":
                     body = self.body()
-                    conv = {"id": next(b.ids), "llm_id": body["llm_id"], "web_search_enabled": bool(body.get("web_search_enabled")), "messages": []}
+                    conv = {
+                        "id": next(b.ids),
+                        "llm_id": body["llm_id"],
+                        "web_search_enabled": bool(body.get("web_search_enabled")),
+                        "messages": [],
+                    }
                     b.conversations[conv["id"]] = conv
                     return self.send_json(201, {k: v for k, v in conv.items() if k != "messages"})
-                if (mm := m(r"/conversations/(\d+)(/fetch_messages)?")):
+                if mm := m(r"/conversations/(\d+)(/fetch_messages)?"):
                     conv = b.conversations.get(int(mm.group(1)))
                     if conv is None:
                         return self.send_json(404, {"detail": "not found"})
@@ -338,22 +434,49 @@ def make_handler(b: Backend):
                     if any(m["name"] == body["modelName"] for m in b.local.values()):
                         return self.send_json(409, {"detail": "duplicate name"})
                     base = b.local[int(body["selectedModel"])]
-                    assistant = {**base, "id": next(b.ids), "name": body["modelName"], "is_attached_to_kb": 1, "kb_id": next(b.ids), "path": None}
+                    assistant = {
+                        **base,
+                        "id": next(b.ids),
+                        "name": body["modelName"],
+                        "is_attached_to_kb": 1,
+                        "kb_id": next(b.ids),
+                        "path": None,
+                    }
                     b.local[assistant["id"]] = assistant
                     job = {"status": "pending", "error_message": None}
                     b.kb_jobs[assistant["id"]] = job
                     threading.Thread(target=b.run_kb, args=(job,), daemon=True).start()
-                    return self.send_json(200, {"msg": "Knowledge Base Assistant is being created.", "model_id": assistant["id"]})
+                    return self.send_json(
+                        200,
+                        {
+                            "msg": "Knowledge Base Assistant is being created.",
+                            "model_id": assistant["id"],
+                        },
+                    )
                 if (mm := m(r"/knowledge_base/(\d+)/status")) and method == "GET":
                     job = b.kb_jobs.get(int(mm.group(1)))
-                    return self.send_json(200, {"status": job["status"], "status_updated_at": iso(), "error_message": None}) if job else self.send_json(404, {})
+                    return (
+                        self.send_json(
+                            200,
+                            {
+                                "status": job["status"],
+                                "status_updated_at": iso(),
+                                "error_message": None,
+                            },
+                        )
+                        if job
+                        else self.send_json(404, {})
+                    )
             if (mm := m(r"/conversations/(\d+)/query")) and method == "POST":
                 return self.query(int(mm.group(1)))
             if (mm := m(r"/arena/(\d+)/query")) and method == "POST":
                 self.body()
                 b.ensure_inference(int(mm.group(1)))
                 answers = ["Photosynthesis ", "turns light ", "into sugar."]
-                self.stream("application/x-ndjson", self.slow(json.dumps({"t": "answer", "text": a}) + "\n" for a in answers))
+                self.stream(
+                    "application/x-ndjson",
+                    self.slow(json.dumps({"t": "answer", "text": a}) + "\n" for a in answers),
+                )
                 b.last_used = time.monotonic()
                 return None
             return self.send_json(404, {"detail": f"no fake route for {method} {p}"})
@@ -374,15 +497,33 @@ def make_handler(b: Backend):
             b.log("INFO", self.rid(), f"Turn mode: {mode}, web_search={'on' if web else 'off'})")
             events = [{"t": "thinking", "text": "Thinking about it."}]
             if kb:
-                events.append({"t": "tool_call", "name": "search_knowledge_base", "args": {"query": body["question"][:40]}})
-                events.append({"t": "tool_result", "name": "search_knowledge_base", "text": "72 heures"})
+                events.append(
+                    {
+                        "t": "tool_call",
+                        "name": "search_knowledge_base",
+                        "args": {"query": body["question"][:40]},
+                    }
+                )
+                events.append(
+                    {"t": "tool_result", "name": "search_knowledge_base", "text": "72 heures"}
+                )
             if web:
-                events.append({"t": "tool_call", "name": "web_search", "args": {"query": "python version"}})
-            events += [{"t": "answer", "text": "Short "}, {"t": "answer", "text": "fake answer."}, {"t": "done"}]
+                events.append(
+                    {"t": "tool_call", "name": "web_search", "args": {"query": "python version"}}
+                )
+            events += [
+                {"t": "answer", "text": "Short "},
+                {"t": "answer", "text": "fake answer."},
+                {"t": "done"},
+            ]
             self.stream("application/x-ndjson", self.slow(json.dumps(e) + "\n" for e in events))
             with b.lock:
-                conv["messages"].append({"id": next(b.ids), "sender": "user", "content": body["question"]})
-                conv["messages"].append({"id": next(b.ids), "sender": "assistant", "content": "Short fake answer."})
+                conv["messages"].append(
+                    {"id": next(b.ids), "sender": "user", "content": body["question"]}
+                )
+                conv["messages"].append(
+                    {"id": next(b.ids), "sender": "assistant", "content": "Short fake answer."}
+                )
                 b.last_used = time.monotonic()
 
         def do_GET(self):
@@ -402,7 +543,16 @@ def make_handler(b: Backend):
 
 def run_backend(root: Path, port: int) -> None:
     b = Backend(root, port)
-    b.emit({"event": "starting", "arch": "arm64", "mode": "prod", "data_path": str(b.data), "port": port, "first_run": False})
+    b.emit(
+        {
+            "event": "starting",
+            "arch": "arm64",
+            "mode": "prod",
+            "data_path": str(b.data),
+            "port": port,
+            "first_run": False,
+        }
+    )
     b.emit({"event": "phase", "phase": "preparing_database"})
     b.start_postgres()
     b.emit({"event": "phase", "phase": "running_migrations"})

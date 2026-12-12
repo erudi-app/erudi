@@ -29,7 +29,13 @@ class ApiError(RuntimeError):
 class ErudiApi:
     """Talks to http://<host>:<port>/erudi. Every call carries X-Request-ID: eval-<run>-<n>."""
 
-    def __init__(self, port: int = 27182, host: str = "127.0.0.1", run_tag: str = "run", prefix: str = "/erudi"):
+    def __init__(
+        self,
+        port: int = 27182,
+        host: str = "127.0.0.1",
+        run_tag: str = "run",
+        prefix: str = "/erudi",
+    ):
         self.host, self.port, self.prefix = host, port, prefix
         self.run_tag = run_tag
         self._counter = itertools.count(1)
@@ -80,7 +86,9 @@ class ErudiApi:
         except OSError:
             return False
 
-    def stream_lines(self, path: str, body: Any, read_timeout: float = 600.0) -> Iterator[tuple[float, str]]:
+    def stream_lines(
+        self, path: str, body: Any, read_timeout: float = 600.0
+    ) -> Iterator[tuple[float, str]]:
         """POST and yield (monotonic time, line) as each line arrives. First item is ('', request id)."""
         conn, resp, rid = self._open("POST", path, body, read_timeout)
         try:
@@ -120,7 +128,9 @@ def parse_ndjson(lines: Iterable[tuple[float, str]]) -> Iterator[tuple[float, di
             yield time.monotonic(), {"t": "_unparsed", "raw": buffer[:200]}
 
 
-MIN_GENERATION_S = 0.05  # below this, a chars/s figure says more about buffering than about the model
+MIN_GENERATION_S = (
+    0.05  # below this, a chars/s figure says more about buffering than about the model
+)
 TOKEN_EVENTS = ("answer", "thinking")
 
 
@@ -204,7 +214,9 @@ def summarize_turn(sent_at: float, events: Iterable[tuple[float, dict[str, Any]]
                 m.tool_calls.append(str(ev.get("name")))
             if pending_tool_t is None:
                 pending_tool_t = t
-            last_token_t = None  # the stream stops here; the next token starts a new generation span
+            last_token_t = (
+                None  # the stream stops here; the next token starts a new generation span
+            )
         elif kind == "error":
             m.errors.append({"text": str(ev.get("text", ""))[:300], "code": ev.get("code")})
         elif kind == "memory_warning":

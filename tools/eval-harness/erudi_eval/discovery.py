@@ -138,7 +138,12 @@ def children_map(procs: list[ProcInfo]) -> dict[int, list[ProcInfo]]:
             continue
         parent = by_pid.get(p.ppid)
         # A PID can be reused (notably on Windows): a "child" older than its parent is not one.
-        if parent and p.create_time and parent.create_time and p.create_time + 1 < parent.create_time:
+        if (
+            parent
+            and p.create_time
+            and parent.create_time
+            and p.create_time + 1 < parent.create_time
+        ):
             continue
         out.setdefault(p.ppid, []).append(p)
     return out
@@ -210,7 +215,9 @@ def select_members(procs: list[ProcInfo], ctx: DiscoveryContext, main_pid: int |
             # Re-parented postmaster: only ours if it is the bundled binary or serves our data root.
             # A developer's pgserver cluster (site-packages/pgserver/pginstall) must not match.
             cmd = norm_path(" ".join(p.cmdline))
-            adopt = _under_install(p, ctx) or bool(data_root and data_root in cmd) or p.ppid in members
+            adopt = (
+                _under_install(p, ctx) or bool(data_root and data_root in cmd) or p.ppid in members
+            )
         elif ctx.install_dirs and _under_install(p, ctx):
             adopt = True  # safety scan: anything executing from inside the install
         if adopt:
@@ -219,7 +226,9 @@ def select_members(procs: list[ProcInfo], ctx: DiscoveryContext, main_pid: int |
     return members - set(ctx.exclude_pids)
 
 
-def find_backend_pids(procs: list[ProcInfo], members: set[int], main_pid: int | None, api_port: int) -> set[int]:
+def find_backend_pids(
+    procs: list[ProcInfo], members: set[int], main_pid: int | None, api_port: int
+) -> set[int]:
     by_pid = {p.pid: p for p in procs}
     out = set()
     for pid in members:
@@ -230,7 +239,11 @@ def find_backend_pids(procs: list[ProcInfo], members: set[int], main_pid: int | 
         stems = identity_stems(p)
         if BACKEND_STEM in stems and not (parent and BACKEND_STEM in identity_stems(parent)):
             out.add(pid)
-        elif main_pid is not None and p.ppid == main_pid and _cmd_option(p, "--port") == str(api_port):
+        elif (
+            main_pid is not None
+            and p.ppid == main_pid
+            and _cmd_option(p, "--port") == str(api_port)
+        ):
             out.add(pid)
     return out
 
@@ -258,7 +271,11 @@ def classify(
     if _is_pg_binary(p):
         if "postgres" in stems:
             parent = by_pid.get(p.ppid)
-            if parent is not None and _is_pg_binary(parent) and "postgres" in identity_stems(parent):
+            if (
+                parent is not None
+                and _is_pg_binary(parent)
+                and "postgres" in identity_stems(parent)
+            ):
                 return "database", "pg_child"
             return "database", "postmaster"
         tool = next((s for s in stems if s in PG_TOOL_STEMS), "pg_tool")
@@ -280,7 +297,9 @@ def classify(
     return "transient", "other"
 
 
-def classify_snapshot(procs: list[ProcInfo], ctx: DiscoveryContext) -> tuple[int | None, dict[int, Classified]]:
+def classify_snapshot(
+    procs: list[ProcInfo], ctx: DiscoveryContext
+) -> tuple[int | None, dict[int, Classified]]:
     """Select this installation's processes and classify each. Returns (main_pid, {pid: Classified})."""
     by_pid = {p.pid: p for p in procs}
     main_pid = find_main_pid(procs, ctx)

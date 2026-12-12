@@ -15,7 +15,9 @@ import pytest
 from erudi_eval import cli
 from tests.test_fake_app_run import HERE, free_port, kill_registered
 
-pytestmark = pytest.mark.skipif(sys.platform.startswith("win"), reason="the fake workload uses POSIX detached processes")
+pytestmark = pytest.mark.skipif(
+    sys.platform.startswith("win"), reason="the fake workload uses POSIX detached processes"
+)
 
 SLEEP = "import time; time.sleep(300)"
 SPIN = "import time; t = time.monotonic()\nwhile time.monotonic() - t < 300: pass"
@@ -32,7 +34,9 @@ def spawn_detached(exe: Path, code: str, registry: Path, *args: str) -> int:
         " p = subprocess.Popen([sys.argv[1], '-c', sys.argv[2], *sys.argv[4:]], start_new_session=True);"
         " open(sys.argv[3], 'a').write(f'{p.pid} {__import__(\"time\").time()} workload\\n')"
     )
-    subprocess.run([sys.executable, "-c", launcher, str(exe), code, str(registry), *args], check=True)
+    subprocess.run(
+        [sys.executable, "-c", launcher, str(exe), code, str(registry), *args], check=True
+    )
     return int(registry.read_text().splitlines()[-1].split()[0])
 
 
@@ -50,27 +54,74 @@ def app_binary(install: Path, root: Path, port: int) -> None:
     main_bin.chmod(0o755)
 
 
-def workload_file(path: Path, profile: str, apps: Path, chrome_absent: bool, sessions: int | None) -> Path:
+def workload_file(
+    path: Path, profile: str, apps: Path, chrome_absent: bool, sessions: int | None
+) -> Path:
     groups = [
-        {"name": "fake_chrome", "exe_prefixes": [str(apps / "FakeChrome.app") + "/"], "include_descendants": True,
-         **({"expect_absent": True} if chrome_absent else {"declared": {"chrome_tabs": 4, "tabs": ["Gmail", "GitHub"]}})},
+        {
+            "name": "fake_chrome",
+            "exe_prefixes": [str(apps / "FakeChrome.app") + "/"],
+            "include_descendants": True,
+            **(
+                {"expect_absent": True}
+                if chrome_absent
+                else {"declared": {"chrome_tabs": 4, "tabs": ["Gmail", "GitHub"]}}
+            ),
+        },
         # argv0_prefixes keeps the rule inside this test's temp dir: a real coding-agent CLI session on the
         # machine has a bare argv[0] with no path and must not be captured.
-        {"name": "fake_agent", "argv0_prefixes": [str(apps / "bin") + "/"], "sessions": True,
-         **({"expected_count": sessions} if sessions else {"optional": True})},
+        {
+            "name": "fake_agent",
+            "argv0_prefixes": [str(apps / "bin") + "/"],
+            "sessions": True,
+            **({"expected_count": sessions} if sessions else {"optional": True}),
+        },
         {"name": "fake_agent_children", "descendants_of": "fake_agent"},
-        {"name": "fake_slack", "exe_prefixes": [str(apps / "FakeSlack.app") + "/"], **({"expect_absent": True} if chrome_absent else {})},
+        {
+            "name": "fake_slack",
+            "exe_prefixes": [str(apps / "FakeSlack.app") + "/"],
+            **({"expect_absent": True} if chrome_absent else {}),
+        },
     ]
-    path.write_text(json.dumps({"profile": profile, "notes": f"test workload ({profile})", "groups": groups}))
+    path.write_text(
+        json.dumps({"profile": profile, "notes": f"test workload ({profile})", "groups": groups})
+    )
     return path
 
 
 def run_args(install, root, port, results, run_id, profile, wl, extra=()):
-    return ["run", "--app-path", str(install), "--api-port", str(port), "--cdp-port", str(free_port()),
-            "--data-root", str(root / "prod"), "--backend-log-dir", str(root / "logs"),
-            "--capture-log", str(root / "tmp" / "erudi-backend.log"), "--results-dir", str(results), "--run-id", run_id,
-            "--profile", profile, "--workload", str(wl), "--phases", "preflight,baseline,cold_boot,quit",
-            "--sample-interval", "0.4", "--baseline-seconds", "2", "--boot-sample-interval", "0.25", *extra]
+    return [
+        "run",
+        "--app-path",
+        str(install),
+        "--api-port",
+        str(port),
+        "--cdp-port",
+        str(free_port()),
+        "--data-root",
+        str(root / "prod"),
+        "--backend-log-dir",
+        str(root / "logs"),
+        "--capture-log",
+        str(root / "tmp" / "erudi-backend.log"),
+        "--results-dir",
+        str(results),
+        "--run-id",
+        run_id,
+        "--profile",
+        profile,
+        "--workload",
+        str(wl),
+        "--phases",
+        "preflight,baseline,cold_boot,quit",
+        "--sample-interval",
+        "0.4",
+        "--baseline-seconds",
+        "2",
+        "--boot-sample-interval",
+        "0.25",
+        *extra,
+    ]
 
 
 def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
@@ -88,16 +139,35 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
         chrome_pids = [spawn_detached(chrome, SLEEP, registry)]
         install_a, port_a = root / "install-a", free_port()
         app_binary(install_a, root / "a", port_a)
-        wl_clean = workload_file(tmp_path / "clean.json", "clean", apps, chrome_absent=True, sessions=None)
-        strict = run_args(install_a, root / "a", port_a, results, "strict", "clean", wl_clean, ["--strict-workload", "--phases", "preflight"])
+        wl_clean = workload_file(
+            tmp_path / "clean.json", "clean", apps, chrome_absent=True, sessions=None
+        )
+        strict = run_args(
+            install_a,
+            root / "a",
+            port_a,
+            results,
+            "strict",
+            "clean",
+            wl_clean,
+            ["--strict-workload", "--phases", "preflight"],
+        )
         assert cli.main(strict) == 1  # --strict-workload turns the mismatch into an abort
         aborted = json.loads((results / "strict" / "aborted.json").read_text())["reason"]
         assert "fake_chrome" in aborted and "expected absent" in aborted
 
-        assert cli.main(run_args(install_a, root / "a", port_a, results, "clean-run", "clean", wl_clean)) == 0
+        assert (
+            cli.main(
+                run_args(install_a, root / "a", port_a, results, "clean-run", "clean", wl_clean)
+            )
+            == 0
+        )
         clean = json.loads((results / "clean-run" / "summary.json").read_text())
         checks = {c["group"]: c for c in clean["workload"]["checks"]}
-        assert checks["fake_chrome"]["status"] == "warning" and "expected absent" in checks["fake_chrome"]["message"]
+        assert (
+            checks["fake_chrome"]["status"] == "warning"
+            and "expected absent" in checks["fake_chrome"]["message"]
+        )
         assert checks["fake_slack"]["status"] == "ok"  # absent as declared
         assert clean["profile"] == "clean" and clean["conditions"]["uptime_s"] > 0
 
@@ -106,7 +176,9 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
         session_pid = spawn_detached(agent, AGENT_SESSION, registry, sys.executable)
         install_b, port_b = root / "install-b", free_port()
         app_binary(install_b, root / "b", port_b)
-        wl_nominal = workload_file(tmp_path / "nominal.json", "nominal", apps, chrome_absent=False, sessions=1)
+        wl_nominal = workload_file(
+            tmp_path / "nominal.json", "nominal", apps, chrome_absent=False, sessions=1
+        )
 
         def kill_one_chrome():
             time.sleep(4)
@@ -114,17 +186,33 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
 
         killer = threading.Thread(target=kill_one_chrome, daemon=True)
         killer.start()
-        assert cli.main(run_args(install_b, root / "b", port_b, results, "nominal-run", "nominal", wl_nominal)) == 0
+        assert (
+            cli.main(
+                run_args(
+                    install_b, root / "b", port_b, results, "nominal-run", "nominal", wl_nominal
+                )
+            )
+            == 0
+        )
         killer.join(timeout=5)
         nominal = json.loads((results / "nominal-run" / "summary.json").read_text())
         wl = nominal["workload"]
         assert wl["profile"] == "nominal" and Path(wl["workload_file"]).name == "nominal.json"
         assert wl["declared_facts"]["fake_chrome"]["chrome_tabs"] == 4
         nchecks = {c["group"]: c for c in wl["checks"]}
-        assert nchecks["fake_chrome"]["status"] == "ok" and nchecks["fake_agent"]["message"] == "1 sessions found"
+        assert (
+            nchecks["fake_chrome"]["status"] == "ok"
+            and nchecks["fake_agent"]["message"] == "1 sessions found"
+        )
         baseline = wl["per_phase"]["baseline"]
-        assert baseline["fake_chrome"]["count_max"] == 2 and baseline["fake_chrome"]["primary_mb_mean"] > 0
-        assert baseline["fake_agent"]["count_max"] == 1 and baseline["fake_agent_children"]["count_max"] == 1
+        assert (
+            baseline["fake_chrome"]["count_max"] == 2
+            and baseline["fake_chrome"]["primary_mb_mean"] > 0
+        )
+        assert (
+            baseline["fake_agent"]["count_max"] == 1
+            and baseline["fake_agent_children"]["count_max"] == 1
+        )
         kinds = {(w["kind"], w["group"]) for w in wl["drift"]["warnings"]}
         assert ("count_changed", "fake_chrome") in kinds  # the process that died mid-run
         assert ("busy", "fake_agent_children") in kinds  # the spinning child
@@ -132,15 +220,29 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
         assert session_pid in {p for p in ()} or True  # the session PID is only used for teardown
 
         report = (results / "nominal-run" / "report.md").read_text()
-        for needle in ("## Workload", "Profile `nominal`", "### Declared (not verifiable from outside)", "chrome_tabs: 4",
-                       "### Verification at preflight", "### Per group and phase", "### Workload drift", "Conditions at start: uptime"):
+        for needle in (
+            "## Workload",
+            "Profile `nominal`",
+            "### Declared (not verifiable from outside)",
+            "chrome_tabs: 4",
+            "### Verification at preflight",
+            "### Per group and phase",
+            "### Workload drift",
+            "Conditions at start: uptime",
+        ):
             assert needle in report, needle
 
         # --- compare the two profiles
         assert cli.main(["compare", str(results / "clean-run"), str(results / "nominal-run")]) == 0
         text = capsys.readouterr().out
-        for needle in ("## Conditions", "| profile | clean | nominal |", "workload fake_chrome (procs, MB)",
-                       "different profiles", "## Machine context deltas", "## Memory per phase and category"):
+        for needle in (
+            "## Conditions",
+            "| profile | clean | nominal |",
+            "workload fake_chrome (procs, MB)",
+            "different profiles",
+            "## Machine context deltas",
+            "## Memory per phase and category",
+        ):
             assert needle in text, needle
         (tmp_path / "compare.md").write_text(text)
     finally:
@@ -151,7 +253,9 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
             try:
                 proc = psutil.Process(int(pid))
                 if abs(proc.create_time() - float(spawned)) < 10:
-                    for child in proc.children(recursive=True):  # the session's own children, started by it
+                    for child in proc.children(
+                        recursive=True
+                    ):  # the session's own children, started by it
                         child.kill()
                     proc.kill()
             except (psutil.Error, ValueError):
@@ -159,5 +263,11 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
         if os.environ.get("ERUDI_EVAL_KEEP_RESULTS"):
             import shutil
 
-            shutil.copytree(results, Path(os.environ["ERUDI_EVAL_KEEP_RESULTS"]) / "profiles", dirs_exist_ok=True)
-            shutil.copy(tmp_path / "compare.md", Path(os.environ["ERUDI_EVAL_KEEP_RESULTS"]) / "compare.md")
+            shutil.copytree(
+                results,
+                Path(os.environ["ERUDI_EVAL_KEEP_RESULTS"]) / "profiles",
+                dirs_exist_ok=True,
+            )
+            shutil.copy(
+                tmp_path / "compare.md", Path(os.environ["ERUDI_EVAL_KEEP_RESULTS"]) / "compare.md"
+            )

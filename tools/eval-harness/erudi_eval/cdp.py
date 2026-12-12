@@ -15,7 +15,15 @@ import time
 import urllib.request
 from typing import Any
 
-PERF_KEYS = ("JSHeapUsedSize", "JSHeapTotalSize", "Nodes", "Documents", "JSEventListeners", "LayoutCount", "RecalcStyleCount")
+PERF_KEYS = (
+    "JSHeapUsedSize",
+    "JSHeapTotalSize",
+    "Nodes",
+    "Documents",
+    "JSEventListeners",
+    "LayoutCount",
+    "RecalcStyleCount",
+)
 
 COMPOSER_JS = r"""
 (() => {
@@ -40,8 +48,16 @@ def http_json(url: str, timeout: float = 3.0) -> Any:
 
 def pick_page_target(targets: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The app window: a `page` target that is not DevTools; prefer the one on the app's hash routes."""
-    pages = [t for t in targets if t.get("type") == "page" and not str(t.get("url", "")).startswith("devtools://")]
-    app_pages = [t for t in pages if "#/erudi" in str(t.get("url", "")) or str(t.get("url", "")).startswith("file://")]
+    pages = [
+        t
+        for t in targets
+        if t.get("type") == "page" and not str(t.get("url", "")).startswith("devtools://")
+    ]
+    app_pages = [
+        t
+        for t in pages
+        if "#/erudi" in str(t.get("url", "")) or str(t.get("url", "")).startswith("file://")
+    ]
     chosen = (app_pages or pages or [None])[0]
     return chosen if chosen and chosen.get("webSocketDebuggerUrl") else None
 
@@ -72,7 +88,9 @@ class CdpClient:
             raise CdpError("no app page target")
         self.target = target
         # suppress_origin: Chromium rejects DevTools websockets that carry a foreign Origin header.
-        self.ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=timeout, suppress_origin=True)
+        self.ws = websocket.create_connection(
+            target["webSocketDebuggerUrl"], timeout=timeout, suppress_origin=True
+        )
         self.call("Performance.enable")
 
     def close(self) -> None:
@@ -87,7 +105,9 @@ class CdpClient:
     def connected(self) -> bool:
         return self.ws is not None
 
-    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 15.0) -> dict[str, Any]:
+    def call(
+        self, method: str, params: dict[str, Any] | None = None, timeout: float = 15.0
+    ) -> dict[str, Any]:
         with self._lock:
             return self._call(method, params, timeout)
 
@@ -142,15 +162,24 @@ class CdpClient:
         self.evaluate(f"location.hash = {json.dumps(hash_route)}")
 
     def composer_state(self) -> dict[str, Any] | None:
-        return self.evaluate(f"(() => {{ const t = {COMPOSER_JS}; return t ? {{disabled: t.disabled, value: t.value}} : null; }})()")
+        return self.evaluate(
+            f"(() => {{ const t = {COMPOSER_JS}; return t ? {{disabled: t.disabled, value: t.value}} : null; }})()"
+        )
 
     def type_into_composer(self, text: str) -> None:
-        if not self.evaluate(f"(() => {{ const t = {COMPOSER_JS}; if (!t || t.disabled) return false; t.focus(); return document.activeElement === t; }})()"):
+        if not self.evaluate(
+            f"(() => {{ const t = {COMPOSER_JS}; if (!t || t.disabled) return false; t.focus(); return document.activeElement === t; }})()"
+        ):
             raise CdpError("composer textarea not found or disabled")
         self.call("Input.insertText", {"text": text})
 
     def press_enter(self) -> None:
-        base = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13}
+        base = {
+            "key": "Enter",
+            "code": "Enter",
+            "windowsVirtualKeyCode": 13,
+            "nativeVirtualKeyCode": 13,
+        }
         self.call("Input.dispatchKeyEvent", {"type": "rawKeyDown", **base})
         self.call("Input.dispatchKeyEvent", {"type": "keyUp", **base})
 

@@ -27,7 +27,19 @@ from .util import JsonlWriter, utc_iso, wait_until, write_json
 HARNESS_DIR = Path(__file__).resolve().parent.parent
 OPT_IN = ("kb_stress", "web_search", "arena")
 # Phases after which storage is snapshotted (they write to the data root or the database).
-WRITING_PHASES = {"model_ready", "chat_cold", "chat_warm", "ui_stream", "long_conversation_render", "embedding_model", "kb_ingest", "kb_query", "kb_stress", "web_search", "cleanup"}
+WRITING_PHASES = {
+    "model_ready",
+    "chat_cold",
+    "chat_warm",
+    "ui_stream",
+    "long_conversation_render",
+    "embedding_model",
+    "kb_ingest",
+    "kb_query",
+    "kb_stress",
+    "web_search",
+    "cleanup",
+}
 
 
 class Skip(Exception):
@@ -101,7 +113,10 @@ class Run:
             layout.backend_log_dir = Path(cfg.backend_log_dir)
         if cfg.capture_log:
             layout.capture_logs = [Path(cfg.capture_log)]
-        self.flavour = flavour_mod.load(HARNESS_DIR, cfg.flavour or flavour_mod.default_name(layout.os_name, app_version(layout)["flavour"]))
+        self.flavour = flavour_mod.load(
+            HARNESS_DIR,
+            cfg.flavour or flavour_mod.default_name(layout.os_name, app_version(layout)["flavour"]),
+        )
         self.flavour_detected: dict[str, Any] = {}
         self.workload: Workload | None = self._load_workload()
         self.run_id = run_id or make_run_id(layout, cfg.profile, self.flavour.name)
@@ -113,9 +128,19 @@ class Run:
         self.state = DiscoveryState(layout, cfg.api_port, main_pid=cfg.main_pid)
         # The workload costs ~11 ms per sample for ~60 processes (measured on an M4), against ~70 ms for the
         # rest of a sample: cheap enough to record on every sample rather than on a slower cadence.
-        self.sampler = Sampler(JsonlWriter(self.dir / "samples.jsonl"), self.state, interval=cfg.sample_interval,
-                               workload=self.workload, workload_every_s=0.0)
-        self.renderer = RendererSampler(JsonlWriter(self.dir / "renderer.jsonl"), self.cdp, self.sampler, interval=cfg.renderer_interval)
+        self.sampler = Sampler(
+            JsonlWriter(self.dir / "samples.jsonl"),
+            self.state,
+            interval=cfg.sample_interval,
+            workload=self.workload,
+            workload_every_s=0.0,
+        )
+        self.renderer = RendererSampler(
+            JsonlWriter(self.dir / "renderer.jsonl"),
+            self.cdp,
+            self.sampler,
+            interval=cfg.renderer_interval,
+        )
         self.t0 = time.time()
         self.results: list[PhaseResult] = []
         self.created: dict[str, list[int]] = {"conversations": [], "assistants": [], "models": []}
@@ -131,12 +156,18 @@ class Run:
         self.app_prepared = False
 
     def _load_workload(self) -> Workload | None:
-        path = Path(self.cfg.workload_path) if self.cfg.workload_path else default_workload_path(HARNESS_DIR, self.cfg.profile, self.layout.os_name)
+        path = (
+            Path(self.cfg.workload_path)
+            if self.cfg.workload_path
+            else default_workload_path(HARNESS_DIR, self.cfg.profile, self.layout.os_name)
+        )
         if path is None:
             return None
         wl = load_workload(path)
         if wl.profile != self.cfg.profile:
-            raise ValueError(f"workload file {path} declares profile {wl.profile!r}, run asks for {self.cfg.profile!r}")
+            raise ValueError(
+                f"workload file {path} declares profile {wl.profile!r}, run asks for {self.cfg.profile!r}"
+            )
         return wl
 
     def model_link(self) -> str:
@@ -148,7 +179,9 @@ class Run:
         startup = self.api.get("/hardware/app_startup")
         diagnostics = self.api.get("/diagnostics/?limit=1")
         environment = (diagnostics.body or {}).get("environment", {}) if diagnostics.ok else {}
-        detected = flavour_mod.detect(self.layout.os_name, startup.body if startup.ok else {}, environment)
+        detected = flavour_mod.detect(
+            self.layout.os_name, startup.body if startup.ok else {}, environment
+        )
         ok, message = flavour_mod.check(self.flavour, detected)
         self.flavour_detected = {**detected, "ok": ok, "message": message}
         self.event("flavour_check", requested=self.flavour.name, ok=ok, message=message, **detected)
@@ -173,11 +206,23 @@ class Run:
             reported = [p.get("gpu_mem_mb") for p in inference]
             facts["inference_gpu_mem_mb"] = reported[0] if reported else None
             if not reported or reported[0] is None:
-                facts["gpu_memory_note"] = "per-process VRAM not reported by NVML/nvidia-smi (common under WDDM): recorded as unavailable"
+                facts["gpu_memory_note"] = (
+                    "per-process VRAM not reported by NVML/nvidia-smi (common under WDDM): recorded as unavailable"
+                )
         if "gpu_detail" in self.flavour.extra_checks:
             detailed = self.api.get("/hardware/detailed")
             hardware = (detailed.body or {}).get("hardware", {}) if detailed.ok else {}
-            facts["gpu"] = {k: hardware.get(k) for k in ("gpu_name", "vram_total_gb", "vram_available_gb", "cuda_version", "compute_capability") if hardware.get(k) is not None}
+            facts["gpu"] = {
+                k: hardware.get(k)
+                for k in (
+                    "gpu_name",
+                    "vram_total_gb",
+                    "vram_available_gb",
+                    "cuda_version",
+                    "compute_capability",
+                )
+                if hardware.get(k) is not None
+            }
         self.event("flavour_facts", **facts)
         return facts
 
@@ -198,7 +243,9 @@ class Run:
         if self.cdp.connected:
             return
         if not self.cdp.version():
-            raise Skip(f"no CDP endpoint on 127.0.0.1:{self.cfg.cdp_port} (launch the app with --remote-debugging-port)")
+            raise Skip(
+                f"no CDP endpoint on 127.0.0.1:{self.cfg.cdp_port} (launch the app with --remote-debugging-port)"
+            )
         try:
             self.cdp.connect()
         except Exception as e:  # noqa: BLE001 - reported as the skip reason
@@ -210,10 +257,22 @@ class Run:
         return self.model
 
     def snapshot_storage(self, label: str) -> dict[str, Any]:
-        install = {"app": self.layout.app_path, "resources": self.layout.resources_dir, "backend_lib": self.layout.backend_lib}
-        logs = {"backend_log_dir": self.layout.backend_log_dir, **{p.name: p for p in self.layout.capture_logs}}
-        if self.layout.electron_log_dir != self.layout.backend_log_dir and not self.cfg.backend_log_dir:
-            logs["electron_log_dir"] = self.layout.electron_log_dir  # same directory on case-insensitive APFS
+        install = {
+            "app": self.layout.app_path,
+            "resources": self.layout.resources_dir,
+            "backend_lib": self.layout.backend_lib,
+        }
+        logs = {
+            "backend_log_dir": self.layout.backend_log_dir,
+            **{p.name: p for p in self.layout.capture_logs},
+        }
+        if (
+            self.layout.electron_log_dir != self.layout.backend_log_dir
+            and not self.cfg.backend_log_dir
+        ):
+            logs["electron_log_dir"] = (
+                self.layout.electron_log_dir
+            )  # same directory on case-insensitive APFS
         snap = storage.snapshot(label, install, self.layout.data_root, logs)
         snap["ts"] = utc_iso()
         snap["phase"] = self.sampler.phase
@@ -233,7 +292,9 @@ class Run:
 
     def resident_model_id(self) -> Any:
         r = self.api.get("/diagnostics/?limit=1")
-        return (r.body or {}).get("environment", {}).get("loaded_model_id") if r.ok else "unavailable"
+        return (
+            (r.body or {}).get("environment", {}).get("loaded_model_id") if r.ok else "unavailable"
+        )
 
     def create_conversation(self, llm_id: int, web_search: bool = False) -> int:
         r = self.api.post("/conversations/", {"llm_id": llm_id, "web_search_enabled": web_search})
@@ -243,23 +304,38 @@ class Run:
         self.created["conversations"].append(conv_id)
         bound = self.api.get(f"/conversations/{conv_id}").body or {}
         if bound.get("llm_id") != llm_id:  # verify the state, never assume it
-            raise PhaseFailed(f"conversation {conv_id} bound to llm {bound.get('llm_id')}, expected {llm_id}")
-        self.event("conversation_created", conversation_id=conv_id, llm_id=llm_id, web_search_enabled=web_search)
+            raise PhaseFailed(
+                f"conversation {conv_id} bound to llm {bound.get('llm_id')}, expected {llm_id}"
+            )
+        self.event(
+            "conversation_created",
+            conversation_id=conv_id,
+            llm_id=llm_id,
+            web_search_enabled=web_search,
+        )
         return conv_id
 
-    def run_turn(self, conversation_id: int, question: str, label: str, model_ids: set[int]) -> dict[str, Any]:
+    def run_turn(
+        self, conversation_id: int, question: str, label: str, model_ids: set[int]
+    ) -> dict[str, Any]:
         before, _ = self.message_count(conversation_id)
         resident = self.resident_model_id()
         turn_start_wall = time.time()
         sent = time.monotonic()
-        stream = self.api.stream_lines(f"/conversations/{conversation_id}/query", {"question": question}, read_timeout=self.cfg.turn_timeout)
+        stream = self.api.stream_lines(
+            f"/conversations/{conversation_id}/query",
+            {"question": question},
+            read_timeout=self.cfg.turn_timeout,
+        )
         first = next(stream)
         request_id = first[1].split(":", 1)[1]
         metrics = summarize_turn(sent, parse_ndjson(stream))
         stream.close()
         self.last_use_t = time.time()
         # Messages are stored after the stream ends: the turn counts only once both are persisted.
-        after = wait_until(lambda: self.message_count(conversation_id)[0] >= before + 2, timeout=30, interval=1)
+        after = wait_until(
+            lambda: self.message_count(conversation_id)[0] >= before + 2, timeout=30, interval=1
+        )
         row = {
             "conversation_id": conversation_id,
             "label": label,
@@ -273,7 +349,9 @@ class Run:
         }
         self.event("turn", **row)
         if not metrics.done or metrics.errors or after is None:
-            raise PhaseFailed(f"turn did not complete: done={metrics.done} errors={metrics.errors} persisted={after is not None}")
+            raise PhaseFailed(
+                f"turn did not complete: done={metrics.done} errors={metrics.errors} persisted={after is not None}"
+            )
         return row
 
     def prepare_app(self) -> None:
@@ -301,7 +379,9 @@ class Run:
 
     def copy_logs(self) -> None:
         try:
-            counts = lifecycle.copy_logs(self.dir / "logs", self.t0, self.layout.capture_logs, self.layout.backend_log_dir)
+            counts = lifecycle.copy_logs(
+                self.dir / "logs", self.t0, self.layout.capture_logs, self.layout.backend_log_dir
+            )
             self.event("logs_copied", files=counts)
         except OSError as e:
             self.event("error", where="copy_logs", error=str(e))
@@ -320,7 +400,11 @@ class Run:
         return True, None
 
     def execute(self) -> Path:
-        write_json(self.dir / "config.json", {k: str(v) if isinstance(v, Path) else v for k, v in self.cfg.__dict__.items()} | {"run_id": self.run_id})
+        write_json(
+            self.dir / "config.json",
+            {k: str(v) if isinstance(v, Path) else v for k, v in self.cfg.__dict__.items()}
+            | {"run_id": self.run_id},
+        )
         self.sampler.phase = "preflight"
         self.sampler.start()
         self.renderer.start()
@@ -343,7 +427,11 @@ class Run:
         except KeyboardInterrupt:
             aborted = "interrupted by user"
             self.event("aborted", reason=aborted)
-            if self.launched_proc is not None and not self.cfg.leave_running and self.state.main_pid:
+            if (
+                self.launched_proc is not None
+                and not self.cfg.leave_running
+                and self.state.main_pid
+            ):
                 from .phases import phase_quit
 
                 self.run_phase("quit", phase_quit)
@@ -368,7 +456,13 @@ class Run:
         result.ended = utc_iso()
         result.duration_s = round(time.time() - started, 3)
         self.results.append(result)
-        self.event("phase_end", name=name, status=result.status, reason=result.reason, duration_s=result.duration_s)
+        self.event(
+            "phase_end",
+            name=name,
+            status=result.status,
+            reason=result.reason,
+            duration_s=result.duration_s,
+        )
         if name in WRITING_PHASES and result.status != "skipped":
             try:
                 self.snapshot_storage(f"after_{name}")
@@ -381,8 +475,14 @@ class Run:
             return
         from .util import read_jsonl
 
-        drift = workload_drift(read_jsonl(self.dir / "samples.jsonl"), self.cfg.workload_drift_pct, self.cfg.workload_busy_cpu)
-        self.event("workload_drift", reference_phase=drift["reference_phase"], warnings=drift["warnings"])
+        drift = workload_drift(
+            read_jsonl(self.dir / "samples.jsonl"),
+            self.cfg.workload_drift_pct,
+            self.cfg.workload_busy_cpu,
+        )
+        self.event(
+            "workload_drift", reference_phase=drift["reference_phase"], warnings=drift["warnings"]
+        )
 
     def finish(self, aborted: str | None) -> None:
         from . import report
@@ -410,7 +510,11 @@ class Run:
 
 def make_run_id(layout: AppLayout, profile: str = "clean", flavour_name: str = "unknown") -> str:
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    machine = platform.machine().lower().replace("x86_64", "x64").replace("amd64", "x64").replace("aarch64", "arm64")
+    machine = (
+        platform.machine()
+        .lower()
+        .replace("x86_64", "x64")
+        .replace("amd64", "x64")
+        .replace("aarch64", "arm64")
+    )
     return f"{stamp}-{machine}-{flavour_name}-{profile}"
-
-
