@@ -407,7 +407,9 @@ class CUDA_Engine(BaseLlamaCppEngine):
             return
         nvml_free_mib = device.free_bytes // _MIB
         try:
-            argv = [str(cls._find_llama_server(cls._default_install_dir())), "--list-devices"]
+            # The command the spawn starts (`_spawn_program`): under the
+            # inference-mock seam of a smoke build, the double, never a lookup.
+            argv = [*cls._spawn_program(), "--list-devices"]
             output = cls._run_list_devices(argv, cls._build_spawn_env(**ctx))
             listed = cuda_memory.list_devices_memory_mib(output)
             reason = None if listed is not None else "no CUDA0 line"
