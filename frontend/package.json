@@ -75,7 +75,7 @@
     "@tailwindcss/typography": "^0.5.20",
     "electron-log": "^5.4.4",
     "electron-updater": "^6.8.9",
-    "framer-motion": "^12.43.0",
+    "framer-motion": "^14.14.0",
     "i18next": "^26.7.2",
     "katex": "^0.19.0",
     "lucide-react": "^0.507.0",
