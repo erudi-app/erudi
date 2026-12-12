@@ -149,7 +149,7 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 
 **Loop detector (R6).** A table repeating the same cell value fifteen times in a row reads as a loop; the scenarios do not ask for such answers.
 
-**Special tokens (R2).** `read_gguf_control_tokens` reads the `CONTROL` entries of a GGUF vocabulary (header version 2 or 3), checking every length against the file and stopping at the two tokenizer arrays; `read_tokenizer_special_tokens` reads the special `added_tokens` of an MLX snapshot's `tokenizer.json`. The session passes them to the engine as `ModelInfo.special_tokens`.
+**Special tokens (R2).** `read_gguf_control_tokens` reads the `CONTROL` entries of a GGUF vocabulary (header version 2 or 3), stopping at the two tokenizer arrays. It holds a hostile file to bounded memory and no recursion, with the bounds of the app's own reader: every length checked against the bytes left, array counts above llama.cpp's bound refused, nested arrays refused, at most 64 MiB of decoded strings and 2^20 kept array items; every failure, an unreadable path included, is a `SpecialTokenError`. `read_tokenizer_special_tokens` reads the special `added_tokens` of an MLX snapshot's `tokenizer.json`. The session passes them to the engine as `ModelInfo.special_tokens`.
 
 ## The result
 

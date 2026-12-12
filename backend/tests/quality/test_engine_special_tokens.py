@@ -5,6 +5,7 @@ import struct
 
 import pytest
 
+from tests.quality.engine import special_tokens as special_tokens_module
 from tests.quality.engine import (
     FIXED_SPECIAL_TOKENS,
     SpecialTokenError,
@@ -30,7 +31,7 @@ def _array(item_type, items, pack):
     return struct.pack("<IQ", item_type, len(items)) + b"".join(pack(i) for i in items)
 
 
-def gguf_bytes(tokens, types, *, version=3, extra_before=True):
+def gguf_bytes(tokens, types, *, version=3, extra_before=True, extra_kvs=()):
     kvs = []
     if extra_before:
         kvs.append(_kv("general.architecture", STRING, _str("qwen3")))
@@ -40,16 +41,9 @@ def gguf_bytes(tokens, types, *, version=3, extra_before=True):
         kvs.append(_kv("general.size", UINT64, struct.pack("<Q", 7)))
         kvs.append(_kv("tokenizer.ggml.merges", ARRAY, _array(STRING, ["a b", "c d"], _str)))
         kvs.append(
-            _kv(
-                "tokenizer.ggml.nested",
-                ARRAY,
-                _array(
-                    ARRAY,
-                    [[1, 2]],
-                    lambda inner: _array(UINT32, inner, lambda v: struct.pack("<I", v)),
-                ),
-            )
+            _kv("general.ids", ARRAY, _array(UINT32, [1, 2, 3], lambda v: struct.pack("<I", v)))
         )
+    kvs.extend(extra_kvs)
     kvs.append(_kv("tokenizer.ggml.tokens", ARRAY, _array(STRING, tokens, _str)))
     kvs.append(
         _kv(
@@ -151,3 +145,66 @@ def test_the_fixed_list_is_the_plans():
             "<|endoftext|>",
         }
     )
+
+
+def nested_array(depth):
+    """An array of arrays `depth` levels deep around one uint32, built without recursion."""
+    payload = _array(UINT32, [7], lambda v: struct.pack("<I", v))
+    for _ in range(depth):
+        payload = struct.pack("<IQ", ARRAY, 1) + payload
+    return payload
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("depth", [1, 5000])
+def test_nested_arrays_are_refused_without_recursion(tmp_path, depth):
+    path = tmp_path / "m.gguf"
+    path.write_bytes(
+        gguf_bytes(
+            ["<eos>"], [CONTROL], extra_kvs=[_kv("general.nested", ARRAY, nested_array(depth))]
+        )
+    )
+    with pytest.raises(SpecialTokenError, match="nested"):
+        read_gguf_control_tokens(path)
+
+
+@pytest.mark.unit
+def test_decoded_strings_are_capped(tmp_path, monkeypatch):
+    path = tmp_path / "m.gguf"
+    path.write_bytes(gguf_bytes(["<eos>"] + ["x" * 100] * 20, [CONTROL] + [NORMAL] * 20))
+    assert read_gguf_control_tokens(path) == frozenset({"<eos>"})
+    monkeypatch.setattr(special_tokens_module, "MAX_DECODED_BYTES", 1024)
+    with pytest.raises(SpecialTokenError, match="decoded"):
+        read_gguf_control_tokens(path)
+
+
+@pytest.mark.unit
+def test_kept_items_are_capped(tmp_path, monkeypatch):
+    path = tmp_path / "m.gguf"
+    path.write_bytes(gguf_bytes(["<eos>"] * 50, [CONTROL] * 50))
+    monkeypatch.setattr(special_tokens_module, "MAX_KEPT_ITEMS", 64)
+    with pytest.raises(SpecialTokenError, match="items"):
+        read_gguf_control_tokens(path)
+
+
+@pytest.mark.unit
+def test_an_array_count_beyond_llama_cpp_bound_is_refused(tmp_path):
+    huge = struct.pack("<IQ", UINT32, (1 << 30) + 1)
+    path = tmp_path / "m.gguf"
+    path.write_bytes(gguf_bytes(["<eos>"], [CONTROL], extra_kvs=[_kv("general.big", ARRAY, huge)]))
+    with pytest.raises(SpecialTokenError):
+        read_gguf_control_tokens(path)
+
+
+@pytest.mark.unit
+def test_an_unreadable_path_is_a_special_token_error(tmp_path):
+    with pytest.raises(SpecialTokenError):
+        read_gguf_control_tokens(tmp_path / "absent.gguf")
+    with pytest.raises(SpecialTokenError):
+        read_gguf_control_tokens(tmp_path)  # a folder
+    with pytest.raises(SpecialTokenError):
+        read_tokenizer_special_tokens(tmp_path / "absent.json")
+    bad = tmp_path / "tokenizer.json"
+    bad.write_bytes(b"\xff\xfe not utf-8")
+    with pytest.raises(SpecialTokenError):
+        read_tokenizer_special_tokens(bad)
