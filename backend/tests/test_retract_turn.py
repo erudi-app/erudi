@@ -43,7 +43,6 @@ from src.core.exceptions import (
     DatabaseException,
     StateConflictException,
 )
-from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME, ConversationService
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -59,6 +58,7 @@ from tests.test_turn_lifecycle import (
     _model,
     _rows,
     _thread,
+    settle_checkpoint_prunes,
 )
 
 pytestmark = pytest.mark.integration
@@ -111,11 +111,9 @@ async def _send(service, conversation_id, question, turn_id=None) -> list:
         events,
     )
     await asyncio.wait_for(task, 10)
-    # The prune of older checkpoints the turn left (#815), on the real
+    # The prune of older checkpoints the turn queued (#815), on the real
     # checkpointer: what the test reads next never races it.
-    running = checkpoint_prunes.running()
-    if running:
-        await asyncio.wait_for(asyncio.gather(*running), 10)
+    await settle_checkpoint_prunes()
     return events
 
 

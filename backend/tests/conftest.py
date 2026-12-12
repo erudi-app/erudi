@@ -113,14 +113,31 @@ def _turns_running(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_checkpoint_prune_running(monkeypatch):
-    """A turn that ends normally on the real checkpointer leaves a detached
-    prune of its thread (#815) registered once per conversation; every test
-    starts with an empty registry, so a prune a previous test left on its
-    closed loop never refuses this test's."""
-    from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
+def _no_checkpoint_prune_running(request, monkeypatch):
+    """A turn that ends normally on the real checkpointer queues a prune of
+    its thread (#815) on a process-wide worker. Every test starts with an
+    empty registry (a test that walks a real shutdown path also refuses
+    every prune for the rest of the process, by design), and an async test's
+    worker still running at its end is cancelled and awaited on the test's
+    own loop, before the loop closes: it never outlives the saver the test
+    closed."""
+    import asyncio
+    import inspect
 
-    monkeypatch.setattr(checkpoint_prunes, "_running", {})
+    from src.domains.conversations.checkpoint_prunes import CheckpointPrunes, checkpoint_prunes
+
+    for name, value in vars(CheckpointPrunes()).items():
+        monkeypatch.setattr(checkpoint_prunes, name, value)
+    loop = None
+    if inspect.iscoroutinefunction(getattr(request, "function", None)):
+        # Requested here, so the test's loop is torn down after this fixture.
+        loop = request.getfixturevalue("event_loop")
+    yield
+    left = [task for task in checkpoint_prunes.running() if task.get_loop() is loop]
+    if left and not loop.is_closed():
+        for task in left:
+            task.cancel()
+        loop.run_until_complete(asyncio.wait(left, timeout=5))
 
 
 @pytest.fixture(autouse=True)

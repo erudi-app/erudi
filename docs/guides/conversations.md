@@ -2227,23 +2227,27 @@ older ones are deleted, so the storage of a conversation stays the size of its l
 instead of growing with the square of its length:
 
 - **After every turn that ends normally** (its answer, or a curated failure), the service
-  schedules a prune of the thread (`backend/src/domains/conversations/checkpoint_prunes.py`) just
-  before the `done` event: a detached task, so neither `done` nor the next turn waits for it. One
-  prune runs per conversation at most; a turn that ends while its conversation's prune still runs
-  schedules none, since that prune picks the latest checkpoint again in every batch. A turn the
-  client stopped, or the backend stopped, schedules none: the next turn that ends normally prunes
-  what it left. No prune starts once the backend is stopping.
+  queues a prune of the thread (`backend/src/domains/conversations/checkpoint_prunes.py`) just
+  before the `done` event, so neither `done` nor the next turn waits for it. One worker for the
+  whole process runs the passes one at a time, in the order they were asked for: conversations
+  that end together are pruned one after the other, never side by side. A thread already waiting
+  is not queued twice (its pass reads the latest checkpoint when it runs); a turn that ends while
+  its own thread's pass runs gets one more pass after it, since the running pass may already be
+  past the blobs the newer checkpoint no longer reads. A turn the client stopped, or the backend
+  stopped, queues none: the next turn that ends normally prunes what it left. No pass is queued
+  once the backend is stopping.
 - **After a take-back or a regenerate**, right after its section, to the end (see
   [Take back a turn](#take-back-a-turn)): the older checkpoints still hold the removed text.
 
 The deletion (`prune_thread` in `backend/src/agents/checkpoint.py`; langgraph's PostgreSQL saver
 has no prune of its own) keeps the latest checkpoint of each namespace of the thread and deletes
-every other one, with the blobs and pending writes that latest checkpoint does not read (a blob is
-keyed by its channel and version, not by a checkpoint, so it goes when the latest checkpoint reads
-another version of its channel). It works in batches, each one transaction on the saver's
+every other one, with the blobs that latest checkpoint does not read (a blob is keyed by its
+channel and version, not by a checkpoint, so it goes when the latest checkpoint reads another
+version of its channel) and the pending writes older than it (checkpoint ids are uuid6, ordered by
+time; a write for a checkpoint not written yet is newer and stays). It works in batches, each one transaction on the saver's
 connection under the saver's own lock, with `SET LOCAL statement_timeout` at 1 s
-(`PRUNE_BATCH_TIMEOUT_MS`): the lock is never held across batches, so another conversation's turn
-waits for one batch at most, and each batch picks the latest checkpoint again, so a turn of the
+(`PRUNE_BATCH_TIMEOUT_MS`): the lock is never held across batches and only one pass runs at a
+time, so another conversation's turn waits for one batch at most, and each batch picks the latest checkpoint again, so a turn of the
 same conversation that writes between two batches keeps what it reads. A batch starts at 128 rows,
 is halved when it took longer than 0.2 s and doubled when it took under a quarter of that, up to
 1,024 rows; one past the timeout rolls back and is tried again with a quarter of its rows, and a
@@ -2259,11 +2263,14 @@ connection of its own: it runs on the saver's
 checkpoint_blobs=..., checkpoint_writes=..., checkpoints=...`, followed by `the rest goes with the
 next turn` when the pass ran out of time). A pass that fails is one `WARNING` (`Thread N: deleting
 the older checkpoints failed; they stay until the next turn`, with the traceback): the
-conversation is not affected. When the backend stops, the lifespan cancels the prunes still
-running (`cancel_checkpoint_prunes`, before the ephemeral purge and the checkpointer close,
-bounded by `CHECKPOINT_PRUNE_CANCEL_SECONDS`, 2 s, in `backend/tests/fixtures/shutdown_budget.json`):
-the batch in flight is cancelled on the server and rolls back; a prune still running past the
-bound is one `WARNING` (`N checkpoint prune(s) still running ...`). Postgres reuses the space of
+conversation is not affected. When the backend stops, the lifespan cancels the pass running as
+its shutdown begins, right after the model load is told to stop
+(`request_checkpoint_prune_cancel`: the batch in flight is cancelled on the server and rolls
+back, the passes still queued are dropped, and none is queued afterwards), then waits for it
+before the ephemeral purge and the checkpointer close (`cancel_checkpoint_prunes`, at most
+`CHECKPOINT_PRUNE_CANCEL_SECONDS`, 2 s, counted from the cancel, so the wait overlaps the
+conversation drain; `backend/tests/fixtures/shutdown_budget.json`); a pass still running past the
+bound is one `WARNING` (`The checkpoint prune still runs ...`). Postgres reuses the space of
 the deleted rows once autovacuum has cleared them; the database files do not shrink.
 
 ### What the thread shows of a compaction

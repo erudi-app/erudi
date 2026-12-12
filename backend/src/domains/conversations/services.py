@@ -1617,7 +1617,7 @@ class ConversationService:
                         yield _ndjson(event)
             await _persist_assistant_once()
             # The thread's older checkpoints, which nothing reads again, go
-            # in a detached task (#815): neither ``done`` nor the next turn
+            # on the prune worker (#815): neither ``done`` nor the next turn
             # waits for it. Only here: a turn stopped by the client or by the
             # backend leaves them to the next turn that ends normally.
             checkpoint_prunes.schedule(self.checkpointer, conversation_id)

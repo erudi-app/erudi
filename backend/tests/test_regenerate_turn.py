@@ -54,6 +54,7 @@ from tests.test_turn_lifecycle import (
     _model,
     _rows,
     _thread,
+    settle_checkpoint_prunes,
 )
 
 pytestmark = pytest.mark.integration
@@ -516,6 +517,7 @@ class TestRegenerate:
                 await _send(service, conversation.id, "q1", TURN_1)
                 await _send(service, conversation.id, "q2", TURN_2)
                 await _regenerate(service, conversation.id, TURN_3)
+                await settle_checkpoint_prunes()
                 thread = await _thread(saver, conversation.id)
             finally:
                 await saver.adelete_thread(str(conversation.id))
@@ -535,8 +537,8 @@ class TestRegenerate:
     ):
         """A turn leaves its thread's latest checkpoint only (#815), which
         holds the answer; the rewrite writes a newer one and deletes every
-        older one, so the replaced answer is in no row of the thread (``keep_latest_checkpoint``), and the
-        conversation goes on."""
+        older one, so the replaced answer is in no row of the thread
+        (``keep_latest_checkpoint``), and the conversation goes on."""
         from src.agents.checkpoint import open_checkpointer
         from tests.test_checkpoint_history import SECRET, TABLES, rows_holding
 

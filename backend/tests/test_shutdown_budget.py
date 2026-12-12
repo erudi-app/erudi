@@ -58,15 +58,17 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
         # (``run.request_shutdown``), and the lifespan waits for it at most
         # ``LOAD_STOP_TIMEOUT_SECONDS`` from that moment (#818): it runs
         # beside uvicorn's wait, the conversation drain and the downloads.
+        # The checkpoint prune is cancelled as the lifespan shutdown begins,
+        # after uvicorn's wait, and waited for at most
+        # ``CHECKPOINT_PRUNE_CANCEL_SECONDS`` from then (#815): beside the
+        # conversation drain and the downloads.
         + max(
             run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS
             + api.CONVERSATION_WORK_STOP_SECONDS
             + api.DOWNLOAD_STOP_TIMEOUT_SECONDS,
             api.LOAD_STOP_TIMEOUT_SECONDS,
+            run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + CHECKPOINT_PRUNE_CANCEL_SECONDS,
         )
-        # The checkpoint prunes still running are cancelled before the
-        # ephemeral purge (#815): a batch in flight rolls back.
-        + CHECKPOINT_PRUNE_CANCEL_SECONDS
         + SHUTDOWN_PURGE_SECONDS
         + _CHILD_JOINS_S
         + _BACKEND["postgres_stop_seconds"]
@@ -78,6 +80,16 @@ def test_the_load_stop_never_lengthens_a_clean_shutdown():
     """Its bound runs from the stop request, which comes before uvicorn's
     wait and the conversation drain: shorter than those, it adds nothing."""
     assert api.LOAD_STOP_TIMEOUT_SECONDS <= (
+        run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + api.CONVERSATION_WORK_STOP_SECONDS
+    )
+
+
+def test_the_prune_cancel_never_lengthens_a_clean_shutdown():
+    """Its bound runs from the cancel request, the start of the lifespan
+    shutdown, which the conversation drain follows: shorter than the drain,
+    it adds nothing."""
+    assert CHECKPOINT_PRUNE_CANCEL_SECONDS <= api.CONVERSATION_WORK_STOP_SECONDS
+    assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + CHECKPOINT_PRUNE_CANCEL_SECONDS <= (
         run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + api.CONVERSATION_WORK_STOP_SECONDS
     )
 

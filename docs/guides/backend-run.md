@@ -230,11 +230,11 @@ again and their tasks awaited for a few seconds, the stopped model load is await
 (`LOAD_STOP_TIMEOUT_SECONDS`, 5 s counted from the latest of the shutdown request and the
 load's own stop, so this wait overlaps uvicorn's and the drain; its thread terminates the child
 it spawned), the inference
-child is terminated, the prunes of older checkpoints a turn left running are cancelled
-(`CHECKPOINT_PRUNE_CANCEL_SECONDS`, 2 s: the batch in flight rolls back,
-`docs/guides/conversations.md`, "The thread's older checkpoints") before the ephemeral
-conversations are purged and the checkpointer closes, and the embedded PostgreSQL cluster is
-stopped. An interrupted download writes nothing more: its
+child is terminated, the prune of older checkpoints the lifespan cancelled as it began (right
+after it told the load to stop) is waited for (`CHECKPOINT_PRUNE_CANCEL_SECONDS`, 2 s counted
+from that cancel: the batch in flight rolls back, `docs/guides/conversations.md`, "The thread's
+older checkpoints") before the ephemeral conversations are purged and the checkpointer closes,
+and the embedded PostgreSQL cluster is stopped. An interrupted download writes nothing more: its
 job stays `running` and its partial files stay on disk, and the next start resolves both (a
 complete artifact is kept, anything else removed and the job recorded as interrupted by the
 shutdown).

@@ -99,7 +99,10 @@ from src.agents.checkpoint import open_checkpointer
 from src.domains.llms.endpoints import router as llms_router
 from src.domains.llms.services import stop_active_downloads
 from src.domains.arena.endpoints import router as arena_router
-from src.domains.conversations.checkpoint_prunes import cancel_checkpoint_prunes
+from src.domains.conversations.checkpoint_prunes import (
+    cancel_checkpoint_prunes,
+    request_checkpoint_prune_cancel,
+)
 from src.domains.conversations.endpoints import router as conversations_router
 from src.domains.conversations.ephemeral import purge_at_shutdown, sweep_at_start
 from src.domains.conversations.turns import interrupt_active_turns, stop_conversation_work
@@ -591,13 +594,15 @@ async def lifespan(app: FastAPI):
         9. Freeze the GC generations (``gc.freeze()``): boot objects are never
            scanned again
         10. **[YIELD]** → Application handles requests
-        11. Shutdown: conversation turns interrupted (each ends like a Stop)
-            and every piece of conversation work awaited (bounded) → active
+        11. Shutdown: conversation turns interrupted (each ends like a Stop),
+            the checkpoint prune cancelled, and every piece of conversation
+            work awaited (bounded) → active
             downloads interrupted and their tasks awaited (bounded) → then,
             in reverse order: cleanup task → pressure
             monitor (awaited) → pending prefix-cache reset drained → model
-            load in progress stopped (bounded) → engine → checkpoint
-            prunes cancelled (bounded) → ephemeral conversations purged
+            load in progress stopped (bounded) → engine → the cancelled
+            checkpoint prune awaited (bounded from its cancel) → ephemeral
+            conversations purged
             (bounded) → checkpointer → embedded
             PostgreSQL cluster last; finally
             ``app.state.services_stopped`` (a ``threading.Event`` run.py
@@ -669,6 +674,10 @@ async def _stop_services(app: FastAPI) -> None:
     # drain below, which a title loading the model would otherwise hold.
     await step("interrupt_active_turns", interrupt_active_turns)
     await step("request_load_stop", request_load_stop)
+    # The prune of older checkpoints a turn left running (#815) is cancelled
+    # now, without waiting: its batch in flight rolls back while the drain
+    # runs, and the wait for it below is counted from here.
+    await step("request_checkpoint_prune_cancel", request_checkpoint_prune_cancel)
     # The conversation work FIRST (#817): a turn interrupted by the shutdown
     # persists its answer, and closes its thread, before the engine, the
     # checkpointer and the database stop under it.
@@ -702,9 +711,9 @@ async def _stop_services(app: FastAPI) -> None:
     # below would miss.
     await step("stop_pending_load", lambda: stop_pending_load(LOAD_STOP_TIMEOUT_SECONDS))
     await step("engine_cleanup", lambda: config.LLM_Engine.cleanup())
-    # The prunes of older checkpoints a turn left running (#815) are
-    # cancelled, bounded: each one's batch in flight rolls back and releases
-    # the saver's lock before the purge below and the checkpointer close.
+    # The cancelled prune has ended (bounded from its cancel request above):
+    # its batch rolled back and released the saver's lock before the purge
+    # below and the checkpointer close.
     await step("cancel_checkpoint_prunes", cancel_checkpoint_prunes)
     # The ephemeral conversations still open when the app stops (#428), while
     # the checkpointer is still open to delete their threads.

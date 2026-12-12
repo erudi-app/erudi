@@ -12,9 +12,9 @@ it held: ``checkpoints`` (one row per step, with the step's primitive values
 inline), ``checkpoint_blobs`` (the message list, one row per version of it)
 and ``checkpoint_writes`` (the pending writes of a step). Only the latest
 checkpoint is ever read, so the older ones are deleted (``prune_thread``, in
-batches bounded in time): after every turn that ends normally, by a
-detached task (``src.domains.conversations.checkpoint_prunes``, a few
-seconds of work per turn), and right after a take-back or a regenerate,
+batches bounded in time): after every turn that ends normally, by the
+process's prune worker (``src.domains.conversations.checkpoint_prunes``,
+one pass at a time, a few seconds of work each), and right after a take-back or a regenerate,
 which removes messages from the latest state while the older checkpoints
 still hold the removed text (``keep_latest_checkpoint``, to the end).
 
@@ -107,16 +107,17 @@ _BATCH_SQL = {
         WHERE b.thread_id = %(thread)s AND b.checkpoint_ns = doomed.checkpoint_ns
           AND b.channel = doomed.channel AND b.version = doomed.version
     """,
-    # The pending writes of an older step.
+    # The pending writes of an older step: older than the latest checkpoint
+    # of their namespace (checkpoint ids are uuid6, ordered by time, the
+    # order the saver itself reads the latest by). A write for a checkpoint
+    # not written yet -- a step's write can reach the table before its
+    # checkpoint -- is newer, and stays.
     "checkpoint_writes": f"""
         WITH latest AS ({_LATEST}), doomed AS (
             SELECT w.checkpoint_ns, w.checkpoint_id, w.task_id, w.idx
             FROM checkpoint_writes AS w
-            WHERE w.thread_id = %(thread)s AND NOT EXISTS (
-                SELECT 1 FROM latest
-                WHERE latest.checkpoint_ns = w.checkpoint_ns
-                  AND latest.checkpoint_id = w.checkpoint_id
-            )
+            JOIN latest ON latest.checkpoint_ns = w.checkpoint_ns
+            WHERE w.thread_id = %(thread)s AND w.checkpoint_id < latest.checkpoint_id
             LIMIT %(rows)s
         )
         DELETE FROM checkpoint_writes AS w USING doomed
