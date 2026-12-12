@@ -444,10 +444,15 @@ def mock_llm_with_kb(test_db_session):
 # (added in Phase 1 once we have the corresponding test).
 
 MLX_TEST_MODEL_REPO = "mlx-community/Qwen2.5-0.5B-Instruct-4bit"
+# The commit the fixture loads, so a new upload to the repo never changes the
+# model under the tests. quality.yml downloads the same one before the suite.
+MLX_TEST_MODEL_REVISION = "a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3"
 MLX_TEST_THINKING_MODEL_REPO_DEFAULT = "mlx-community/Qwen3-0.6B-4bit"
 
 
-def _download_mlx_model(repo_id: str, local_dir_env_var: str | None = None) -> Path:
+def _download_mlx_model(
+    repo_id: str, local_dir_env_var: str | None = None, revision: str | None = None
+) -> Path:
     """Download (or reuse cache for) an MLX-quantized model from the HF Hub.
 
     Returns the absolute local path as a `Path`. Skips the calling test on:
@@ -459,6 +464,7 @@ def _download_mlx_model(repo_id: str, local_dir_env_var: str | None = None) -> P
         repo_id: HF repo id, e.g. "mlx-community/Qwen2.5-0.5B-Instruct-4bit".
         local_dir_env_var: optional env var name that, if set and non-empty,
             overrides the HF cache directory for offline / pre-seeded setups.
+        revision: optional commit to download (None: the repo's main branch).
     """
     if not is_mlx_platform():
         pytest.skip("MLX_Engine not selected on this platform — MLX fixture skipped")
@@ -473,7 +479,7 @@ def _download_mlx_model(repo_id: str, local_dir_env_var: str | None = None) -> P
     local_dir = override or None
 
     try:
-        local_path = snapshot_download(repo_id=repo_id, local_dir=local_dir)
+        local_path = snapshot_download(repo_id=repo_id, local_dir=local_dir, revision=revision)
     except Exception as exc:
         # Covers LocalEntryNotFoundError, HfHubHTTPError, ConnectionError, etc.
         # On offline runs with cold cache we skip rather than ERROR so the
@@ -492,6 +498,7 @@ def mlx_test_model_path() -> Path:
     return _download_mlx_model(
         MLX_TEST_MODEL_REPO,
         local_dir_env_var="ERUDI_MLX_TEST_MODEL_DIR",
+        revision=MLX_TEST_MODEL_REVISION,
     )
 
 

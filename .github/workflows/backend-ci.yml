@@ -126,11 +126,11 @@ jobs:
           venv/${{ matrix.venv_bin }}/python -c "from src.main import app; print('OK')"
 
       # `-m "not mlx_only"` is kept on EVERY leg on purpose, macos-15 included.
-      # macos-15 is the one runner where the mlx_only tests could actually
-      # execute, and they pull a ~280 MB fixture model (mlx_test_model_path in
-      # tests/conftest.py). This workflow is here to get signal on the shared
-      # suite; adding a model download to CI is a separate decision. Deliberate
-      # exclusion, not an oversight.
+      # The mlx_only tests pull a ~280 MB fixture model (mlx_test_model_path in
+      # tests/conftest.py) and run in the `mlx-integration` job of quality.yml,
+      # on the pull requests that touch the MLX surface, on release tags and on
+      # dispatch. That job is not a required check; this one stays the gate on
+      # the shared suite.
       - name: Tests
         run: |
           cd backend
