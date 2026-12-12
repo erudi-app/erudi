@@ -20,12 +20,18 @@ import asyncio
 import base64
 import hashlib
 import io
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from PIL import Image, features
 
 import src.domains.conversations.services as conversation_services
+import src.utils.model_images as model_images
 from src.core import config
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
@@ -114,6 +120,12 @@ class TestTheFactor:
         assert image.format == "JPEG"
         assert image.size == (2000, 1500)
 
+    def test_a_jpeg_with_odd_sides_decoded_at_half_size_is_rounded_down(self):
+        reduced = downscale_image(_photo(4001, 3001))
+
+        assert (reduced.width, reduced.height) == (2000, 1500)
+        assert _open(reduced.data).size == (2000, 1500)
+
     def test_a_one_pixel_image_stays_one_pixel(self):
         reduced = downscale_image(_encode(Image.new("RGB", (1, 1), (9, 9, 9)), "PNG"))
 
@@ -138,6 +150,41 @@ class TestTheFormat:
         assert image.size == (32, 32)
         assert image.getpixel((4, 16))[3] == 0
         assert image.getpixel((28, 16)) == (255, 0, 0, 255)
+
+    def test_a_transparent_pixel_keeps_its_colour_once_the_alpha_is_dropped(self):
+        # The engines drop the alpha channel without compositing: a white
+        # logo on a transparent background must not turn black.
+        source = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
+        source.paste((255, 0, 0, 255), (32, 0, 64, 64))
+        reduced = downscale_image(_encode(source, "PNG"))
+
+        image = _open(reduced.data)
+        assert image.getpixel((4, 16)) == (255, 255, 255, 0)
+        assert image.convert("RGB").getpixel((4, 16)) == (255, 255, 255)
+        assert image.getpixel((28, 16)) == (255, 0, 0, 255)
+
+    def test_a_transparent_grey_pixel_keeps_its_grey_once_the_alpha_is_dropped(self):
+        source = Image.new("LA", (64, 64), (200, 0))
+        source.paste((40, 255), (32, 0, 64, 64))
+        reduced = downscale_image(_encode(source, "PNG"))
+
+        image = _open(reduced.data)
+        assert image.mode == "LA"
+        assert image.getpixel((4, 16)) == (200, 0)
+        assert image.getpixel((28, 16)) == (40, 255)
+
+    def test_a_16_bit_grey_png_keeps_its_levels(self):
+        source = Image.new("I;16", (40, 40), 32768)
+        source.paste(Image.new("I;16", (20, 40), 1000), (20, 0))
+        reduced = downscale_image(_encode(source, "PNG"))
+
+        image = _open(reduced.data)
+        assert image.format == "PNG"
+        assert image.size == (20, 20)
+        assert image.mode.startswith("I")
+        # Mid-grey stays mid-grey (clipped to 8 bits it was white).
+        assert image.getpixel((2, 5)) == 32768
+        assert image.getpixel((17, 5)) == 1000
 
     def test_a_palette_png_keeps_its_transparency(self):
         source = Image.new("P", (20, 20), 0)
@@ -191,7 +238,6 @@ class TestTheFormat:
         assert image.size == (20, 10)
         assert image.convert("RGB").getpixel((10, 5)) == (255, 0, 0)
 
-    @pytest.mark.skipif(not features.check("webp"), reason="Pillow built without WebP")
     def test_a_webp_becomes_a_png_every_engine_decodes(self):
         source = Image.new("RGBA", (40, 20), (0, 128, 0, 255))
         source.paste((0, 0, 0, 0), (0, 0, 20, 20))
@@ -249,6 +295,33 @@ class TestDeterminism:
         assert model_image_url(url) == model_image_url(url)
         assert model_image_url(url) != url
 
+    def test_two_processes_give_the_same_bytes(self, tmp_path):
+        # The bytes a turn sends again after a restart of the backend are the
+        # ones it sent before.
+        original = tmp_path / "photo.jpg"
+        original.write_bytes(_photo(1200, 900))
+        script = (
+            "import hashlib, sys\n"
+            "from pathlib import Path\n"
+            "from src.utils.model_images import downscale_image\n"
+            "print(hashlib.sha256(downscale_image(Path(sys.argv[1]).read_bytes()).data).hexdigest())\n"
+        )
+        backend = Path(__file__).resolve().parents[1]
+
+        digests = [
+            subprocess.run(
+                [sys.executable, "-c", script, str(original)],
+                capture_output=True,
+                text=True,
+                cwd=backend,
+                timeout=120,
+                check=True,
+            ).stdout.strip()
+            for _ in range(2)
+        ]
+
+        assert digests[0] == digests[1] == _sha(downscale_image(original.read_bytes()).data)
+
 
 @pytest.mark.unit
 class TestTheDataUrl:
@@ -279,6 +352,19 @@ class TestTheDataUrl:
     def test_what_cannot_be_reduced_is_sent_as_it_came(self, url):
         assert model_image_url(url) == url
 
+    def test_valid_base64_pillow_cannot_read_is_sent_as_it_came_with_one_warning(self, caplog):
+        url = _data_url(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24, "image/png")
+
+        with caplog.at_level(logging.WARNING):
+            assert model_image_url(url) == url
+
+        [record] = [r for r in caplog.records if "Image sent as it came" in r.getMessage()]
+        assert record.levelno == logging.WARNING
+        message = record.getMessage()
+        assert "could not be reduced (UnidentifiedImageError: " in message
+        assert message.isascii()
+        assert "base64" not in message
+
 
 @pytest.mark.unit
 class TestTheUserMessage:
@@ -296,6 +382,13 @@ class TestTheUserMessage:
         assert [part["type"] for part in message[1:]] == ["image_url", "image_url"]
         sizes = [_open(_decoded(part["image_url"]["url"])[1]).size for part in message[1:]]
         assert sizes == [(32, 32), (50, 30)]
+
+    def test_without_downscale_the_images_go_as_they_came(self):
+        png = _data_url(_half_transparent_png(), "image/png")
+
+        message = build_user_message("hi", [png], downscale=False)
+
+        assert message[1]["image_url"]["url"] == png
 
 
 # =====================================================================
@@ -348,6 +441,8 @@ class TestEveryEntryPoint:
         image = pasted_dir / "paste-1.png"
         original = _half_transparent_png()
         image.write_bytes(original)
+        # An mtime the filesystem cannot have set by itself during the test.
+        os.utime(image, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
 
         payload = ConversationQuery(
             question="What is it?",
@@ -360,12 +455,57 @@ class TestEveryEntryPoint:
         await asyncio.wait_for(task, 10)
         [first] = _sent_images(captured)
 
+        # The regenerate opens the stored file and reads it again.
         await _regenerate(service, conversation.id, TURN_2)
         [again] = _sent_images(captured)
 
         assert _sha(_decoded(again)[1]) == _sha(_decoded(first)[1])
         assert _open(_decoded(again)[1]).size == (32, 32)
         assert image.read_bytes() == original
+        assert image.stat().st_mtime_ns == 1_000_000_000_000_000_000
+
+    async def test_a_later_turn_forwards_the_kept_copy_without_reducing_it_again(
+        self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
+    ):
+        seen = _recording(monkeypatch, "A gradient.", "Yes.")
+        monkeypatch.setattr(conversation_services, "detect_supports_vision", lambda _link: True)
+        reductions: list = []
+        reduce = model_images.downscale_image
+        monkeypatch.setattr(
+            model_images, "downscale_image", lambda data: reductions.append(1) or reduce(data)
+        )
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        captured = _spy_user_message(monkeypatch, service)
+        original = _photo(400, 300)
+
+        first = ConversationQuery(
+            question="What is it?",
+            images=[_data_url(original, "image/jpeg")],
+            client_turn_id=TURN_1,
+        )
+        events: list = []
+        task, _ = _consume(service, conversation.id, first, events)
+        await asyncio.wait_for(task, 10)
+        [sent] = _sent_images(captured)
+        task, _ = _consume(
+            service,
+            conversation.id,
+            ConversationQuery(question="Is it grey?", client_turn_id=TURN_2),
+            events,
+        )
+        await asyncio.wait_for(task, 10)
+
+        assert len(reductions) == 1
+        forwarded = [
+            part["image_url"]["url"]
+            for message in seen[-1]
+            if message.type == "human" and isinstance(message.content, list)
+            for part in message.content
+            if isinstance(part, dict) and part.get("type") == "image_url"
+        ]
+        assert forwarded == [sent]
+        assert _open(_decoded(forwarded[0])[1]).size == (200, 150)
 
     async def test_an_arena_message_is_reduced_too(self, test_db_session, mock_llm, monkeypatch):
         import src.agents.runner as agent_runner
@@ -390,12 +530,41 @@ class TestEveryEntryPoint:
         assert _open(_decoded(sent)[1]).size == (200, 150)
         assert sent == model_image_url(_data_url(original, "image/jpeg"))
 
+    async def test_an_arena_panel_without_vision_reduces_nothing(
+        self, test_db_session, mock_llm, monkeypatch
+    ):
+        # Its runner strips the images before the call, and a panel keeps nothing.
+        import src.agents.runner as agent_runner
+        from src.core import config
+        from src.domains.arena.schemas import ArenaQueryPayload
+        from src.domains.arena.services import ArenaService
+        from tests.test_arena import _FakeEngine, _fake_chat_model
+
+        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
+        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("Text only."))
+        monkeypatch.setattr("src.domains.arena.services.detect_supports_vision", lambda _link: None)
+        reductions: list = []
+        monkeypatch.setattr(model_images, "downscale_image", lambda data: reductions.append(1))
+        service = ArenaService(test_db_session)
+        captured = _spy_user_message(monkeypatch, service)
+
+        url = _data_url(_photo(400, 300), "image/jpeg")
+        payload = ArenaQueryPayload(question="What is it?", images=[url])
+        [_ async for _ in service.query_llm_stream(mock_llm.id, payload)]
+
+        assert _sent_images(captured) == [url]
+        assert reductions == []
+
 
 @pytest.mark.unit
-def test_the_boot_loads_pillow_s_native_module():
-    """``import src.main`` loads ``PIL._imaging``: a frozen build whose Pillow
-    cannot load stops at its start (``IMPORT_ERROR``), which the app-build
-    smoke sees on every OS, instead of failing at the first image."""
+def test_the_boot_loads_pillow_s_native_modules():
+    """``import src.main`` loads ``PIL._imaging`` and ``PIL._webp``: a frozen
+    build whose Pillow cannot load, or was bundled without WebP, stops at its
+    start (``IMPORT_ERROR``), which the app-build smoke sees on every OS,
+    instead of failing at the first image."""
     from tests.test_lazy_langchain_imports import _boot_modules
 
-    assert "PIL._imaging" in _boot_modules()
+    modules = _boot_modules()
+    assert "PIL._imaging" in modules
+    assert "PIL._webp" in modules
+    assert features.check("webp")

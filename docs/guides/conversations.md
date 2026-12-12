@@ -341,15 +341,18 @@ an image pasted before pasted images moved into the data folder stays where it i
 
 The model never reads the image the thread shows. Every image a turn sends goes through
 `build_user_message` (`src/utils/model_images.py`), the one place an image becomes model input — a
-send, a [regenerate](#regenerate-the-answer) and an Arena panel alike — which replaces it by a copy:
+send, a [regenerate](#regenerate-the-answer) and an Arena panel alike — which replaces it by a copy
+(an Arena panel whose model is not vision-capable keeps its images as they came: its runner strips
+them before the call, and a panel keeps nothing):
 
 - each side divided by 2, rounded down, never under 1 pixel (a 4000 × 3000 photo is read at
   2000 × 1500, a quarter of its pixels), the same factor for every model, with no target size and
   no token cap;
 - turned upright first by its EXIF orientation, so a phone photo taken in portrait is not read on its
   side; the copy carries no metadata (no EXIF, no colour profile);
-- in its own format: a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its transparency, a
-  BMP stays a BMP. A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
+- in its own format: a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its transparency (the
+  colour and the alpha are resampled apart, so a transparent pixel keeps its colour for an engine
+  that drops the alpha), a 16-bit grey PNG stays 16-bit, a BMP stays a BMP. A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
   256-colour palette cannot hold the resampled colours without a second, lossy step, and
   llama-server decodes images with stb_image, which reads no WebP. A multi-picture JPEG (what many
   phones write) sends its first picture as a JPEG.
@@ -359,12 +362,14 @@ thread, a reload and the composer show the original file, a pasted image's file 
 Electron) and a picked one stay byte for byte as they were, and an image is never reduced twice. The
 copy is deterministic (one resampling filter, Lanczos, and fixed encoder settings): the same original
 gives the same bytes each time, so a regenerate or a message taken back and sent again sends what the
-first send sent, and llama.cpp's image cache, keyed on those bytes, still holds. What Pillow cannot
+first send sent, and llama.cpp's image cache, keyed on those bytes, still holds. To make the copy the
+backend decodes the whole image in memory — a JPEG straight at half its size, any other format at
+full size, so a very large PNG costs about a gigabyte of memory for that moment. What Pillow cannot
 read — a broken or truncated file, more pixels than its decompression-bomb limit (about 179
-megapixels) — goes to the model as it came, with one `WARNING` (`Image sent as it came: ...`) in
-`backend.log`. Gemma 3 reads every image at 896 × 896 whatever its size, so the copy saves it no token
-and costs it detail; a 48-megapixel photo or a 5K screenshot is still about 12 megapixels after the
-copy.
+megapixels) — goes to the model as it came, with one `WARNING` (`Image sent as it came: ...`, with
+Pillow's reason) in `backend.log`. Gemma 3 reads every image at 896 × 896 whatever its size, so the copy saves it no token
+and costs it detail; a 48-megapixel photo is still about 12 megapixels after the copy, and a 5K
+screenshot (5120 × 2880, 14.7 megapixels) about 3.7.
 
 ### Event types
 

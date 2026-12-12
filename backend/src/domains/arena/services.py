@@ -203,11 +203,13 @@ class ArenaService:
         # conversation uses, so both paths read files exactly once, the same way.
         attachments = await run_in_threadpool(resolve_attachments, payload.attachments)
         # Every image goes to the model as its reduced copy, made from the
-        # original here (``src.utils.model_images``). Blocking -> threadpool.
+        # original here (``src.utils.model_images``); not for a model the
+        # runner strips them for, and a panel keeps nothing. Blocking -> threadpool.
         user_message = await run_in_threadpool(
             build_user_message,
             prepend_attachment_block(attachments.block, payload.question),
             payload.images,
+            downscale=supports_vision is True,
         )
 
         # The notices open the answer, each with the kind the panel
