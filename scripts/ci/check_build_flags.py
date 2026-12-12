@@ -11,7 +11,7 @@ Two claims, both read off the frozen executable, never off the source tree:
    (``backend/pyi_build_flags.py``) compiles to for the expected value,
    compared without running it; a release also holds no module of a seam
    package (``src.core.build_flags.SEAM_PACKAGES``), and a smoke build holds
-   every one of them.
+   each of them and every module of ``src/seams/`` (``seam_modules()``).
 2. ``<executable> --build-flags`` exits 0, prints ``SMOKE_BUILD``,
    ``SEAM_LOCK`` and ``SEAM_MODULES`` as expected (``absent`` for a release,
    ``present:src.seams`` for a smoke build), and no launcher event.
@@ -74,14 +74,21 @@ def flags_value(code) -> bool:
     raise CheckFailed(f"the compiled {_FLAGS.FLAGS_MODULE} is not the module the spec writes")
 
 
-def toc_errors(names, value, expect_smoke: bool, seam_packages) -> list[str]:
-    """What is wrong with a PYZ holding ``names``, whose flag is ``value``."""
+def toc_errors(names, value, expect_smoke: bool, seam_packages, seam_modules=()) -> list[str]:
+    """What is wrong with a PYZ holding ``names``, whose flag is ``value``.
+
+    ``seam_modules``: the modules a smoke build must hold beside its packages.
+    """
     errors = []
     if _FLAGS.FLAGS_MODULE not in names:
         errors.append(f"{_FLAGS.FLAGS_MODULE} is not in the PYZ")
     elif value is not expect_smoke:
         shown = "missing" if value is MISSING else repr(value)
         errors.append(f"the PYZ compiles SMOKE_BUILD={shown}, expected {expect_smoke}")
+    if expect_smoke:
+        for module in sorted(set(seam_modules) - set(seam_packages)):
+            if module not in names:
+                errors.append(f"seam module {module} is not in the PYZ of a smoke build")
     for package in seam_packages:
         if expect_smoke:
             if package not in names:
@@ -121,7 +128,7 @@ def check_toc(exe: Path, expect_smoke: bool) -> list[str]:
         f"{'missing' if value is MISSING else repr(value)}",
         flush=True,
     )
-    return toc_errors(names, value, expect_smoke, _FLAGS.SEAM_PACKAGES)
+    return toc_errors(names, value, expect_smoke, _FLAGS.SEAM_PACKAGES, _FLAGS.seam_modules())
 
 
 def report_errors(returncode: int, stdout: str, expect_smoke: bool) -> list[str]:

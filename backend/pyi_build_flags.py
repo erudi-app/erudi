@@ -94,6 +94,12 @@ def seam_sources() -> List[Path]:
     return sources
 
 
+def seam_modules() -> List[str]:
+    """The dotted names of ``seam_sources()``: every module a smoke build's PYZ
+    must hold (``scripts/ci/check_build_flags.py``)."""
+    return sorted(_module_name(path) for path in seam_sources())
+
+
 def _module_name(path: Path) -> Optional[str]:
     """The dotted name of a file under ``backend/``, or ``None`` outside it."""
     try:

@@ -128,7 +128,8 @@ jobs:
       # The same check release.yml runs with --expect-smoke false, so the
       # script and the `backend --build-flags` mode run on every leg of every
       # ready pull request, not only at a tag. A smoke build must carry the
-      # seams: src.seams in its PYZ and SEAM_MODULES=present:src.seams.
+      # seams: every module of src/seams/ in its PYZ and
+      # SEAM_MODULES=present:src.seams.
       - name: Check the frozen backend is a smoke build
         run: |
           set -euo pipefail

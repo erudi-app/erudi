@@ -154,7 +154,7 @@ ERUDI_SMOKE_BUILD=1 pyinstaller backend/backend-cpu.spec --distpath backend/dist
 `scripts/ci/check_build_flags.py <frozen backend executable> --expect-smoke {true,false}`
 checks a frozen backend from the outside: its PYZ table of contents (read with
 `PyInstaller.archive.readers`) must hold `_erudi_build_flags` and, for a release, no module
-of `src.seams` (for a smoke build, `src.seams` itself); the compiled module must be exactly what `pyi_build_flags` writes for the
+of `src.seams` (for a smoke build, every module of `src/seams/`); the compiled module must be exactly what `pyi_build_flags` writes for the
 expected value (its code object is compared, never run); and `backend --build-flags` must
 print the lines above and no launcher event. The smoke gate runs it with `true` on its
 three legs, `release.yml` with `false` on its five, and the local build scripts

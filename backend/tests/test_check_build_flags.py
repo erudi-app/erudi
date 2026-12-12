@@ -105,6 +105,22 @@ class TestTocErrors:
     def test_a_smoke_toc_with_the_seams_passes(self):
         names = {"_erudi_build_flags", "src.seams", "src.seams.llama"}
         assert check.toc_errors(names, True, True, ("src.seams",)) == []
+        modules = ("src.seams", "src.seams.llama")
+        assert check.toc_errors(names, True, True, ("src.seams",), modules) == []
+
+    def test_a_smoke_toc_missing_one_seam_module_fails(self):
+        # Every module of src/seams/ must be in the PYZ, not the package alone.
+        names = {"_erudi_build_flags", "src.seams", "src.seams.llama"}
+        modules = ("src.seams", "src.seams.llama", "src.seams.mlx")
+        errors = check.toc_errors(names, True, True, ("src.seams",), modules)
+        assert errors == ["seam module src.seams.mlx is not in the PYZ of a smoke build"]
+
+    def test_the_seam_modules_checked_are_those_of_the_source_tree(self):
+        import pyi_build_flags
+
+        modules = check._FLAGS.seam_modules()
+        assert {"src.seams", "src.seams.llama", "src.seams.mlx"} <= set(modules)
+        assert set(modules) <= set(pyi_build_flags.seam_hiddenimports())
 
     def test_a_smoke_toc_without_the_seams_fails(self):
         # A smoke build whose seams were left out could not mock anything:
@@ -204,13 +220,24 @@ def test_an_archive_without_the_flags_module_fails(tmp_path):
     assert any("_erudi_build_flags" in e for e in check.check_toc(exe, expect_smoke=False))
 
 
+def _smoke_modules(drop=()):
+    modules = {"_erudi_build_flags": _generated(True)}
+    for name in check._FLAGS.seam_modules():
+        if name not in drop:
+            modules[name] = "X = 1\n"
+    return modules
+
+
 def test_a_smoke_archive_passes_as_a_smoke_build_only(tmp_path):
-    exe = _fixture_executable(
-        tmp_path,
-        {"_erudi_build_flags": _generated(True), "src.seams": "", "src.seams.llama": "X = 1\n"},
-    )
+    exe = _fixture_executable(tmp_path, _smoke_modules())
     assert check.check_toc(exe, expect_smoke=True) == []
     assert check.check_toc(exe, expect_smoke=False)
+
+
+def test_a_smoke_archive_missing_a_seam_module_fails(tmp_path):
+    exe = _fixture_executable(tmp_path, _smoke_modules(drop={"src.seams.mlx"}))
+    errors = check.check_toc(exe, expect_smoke=True)
+    assert any("src.seams.mlx" in e for e in errors), errors
 
 
 def test_a_smoke_archive_without_the_seams_fails(tmp_path):
