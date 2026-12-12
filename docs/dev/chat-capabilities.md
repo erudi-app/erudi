@@ -1,0 +1,24 @@
+<!--
+  Generated from backend/tests/quality/coverage.json; do not edit by hand.
+  Regenerate: python scripts/dev/contract_snapshots.py capabilities-doc
+-->
+
+# Chat capabilities
+
+The chat capabilities of each release, their state, the pull request that
+activates each one and the end-to-end scenarios that prove it. The source is
+`backend/tests/quality/coverage.json`; this page is generated from it.
+
+A capability is `planned` until the pull request that activates it lands with
+its scenarios. It is then `active` and declared in `APP_CAPABILITIES`
+(`backend/src/core/capabilities.py`); an `active` capability has at least one
+scenario. How to change the plan: [Contracts and registries](contracts.md).
+
+| Capability | What it does | Release | Status | Activated by | Scenarios |
+|---|---|---|---|---|---|
+| `edit_message` | Edit any message after the last compaction, a slipped-in one included: it and everything after it leave the conversation and the model's memory, and the conversation goes on from the edited message. | 1.5.0 | planned | PR-5 | CH-E1, CH-E2, CH-E3, CH-E4, CH-E5, CH-Z1 |
+| `regenerate_any_answer` | Regenerate any answer after the last compaction, not only the last one: everything after its message leaves, and the message is sent again word for word. | 1.5.0 | planned | PR-5 | CH-R1, CH-R2, CH-R3, CH-Z1 |
+| `take_back_last` | Take back the last exchange: the last message and everything after it leave the screen and the model's memory, and the message returns to the input with its images and documents. | 1.5.0 | planned | PR-3, PR-5 | CH-T1, CH-T2, CH-T3 |
+| `tool_result_memory` | Web and knowledge-base search results stay in the model's context until a compaction absorbs them; only the technical details of the calls leave. | 1.5.0 | planned | PR-4 | CH-W1, CH-W2 |
+| `mid_turn_insert` | A message sent while an answer is being written slips into the turn at the next tool boundary, as a message of its own. | 1.5.0 | planned | PR-7 | CH-M1, CH-M2, CH-M3, CH-M4, CH-M5, CH-M6 |
+| `image_memory` | Images are counted at their real cost and stay in the context until a summary absorbs them. | 1.5.0 | planned | PR-IMG-2 | CH-I1, CH-I2, CH-I3, CH-I4 |

@@ -23,6 +23,37 @@ def test_argparse_port(monkeypatch, port):
 
 
 @pytest.mark.unit
+def test_build_flags_mode_reports_and_exits_before_anything_starts(tmp_path):
+    # `backend --build-flags` (#739) prints the compiled smoke-build flag, the
+    # seam lock and the seam modules, then exits 0. It is a separate mode,
+    # never spawned by Electron: no launcher event on stdout, and nothing
+    # touches the data folder (no runtime paths, no lock, no cluster).
+    env = dict(os.environ, ERUDI_DATA_ROOT=str(tmp_path / "root"))
+    result = subprocess.run(
+        [sys.executable, str(LAUNCHER_PATH), "--build-flags"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    # The source tree has no compiled flag; outside a frozen build the lock is open.
+    assert lines == ["SMOKE_BUILD=missing", "SEAM_LOCK=open", "SEAM_MODULES=absent"]
+    assert not (tmp_path / "root").exists()
+
+
+@pytest.mark.unit
+def test_build_flags_is_off_by_default(monkeypatch):
+    import run
+
+    monkeypatch.setattr(sys, "argv", ["run.py", "--port", "27182"])
+    assert run.parse_args().build_flags is False
+    monkeypatch.setattr(sys, "argv", ["run.py", "--build-flags"])
+    assert run.parse_args().build_flags is True
+
+
+@pytest.mark.unit
 def test_default_port_is_canonical_27182(monkeypatch):
     # Erudi's canonical port: the leading digits of e (2.7182…).
     import run

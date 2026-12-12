@@ -7,7 +7,8 @@
 #      with their runtime DLLs, Node/npm)
 #   2. Install PyInstaller into the backend venv (if missing)
 #   3. Generate icon.ico from icon.png (if missing)
-#   4. Run PyInstaller with backend.spec  → backend/dist/backend/
+#   4. Run PyInstaller with backend.spec  → backend/dist/backend/, then check
+#      it froze a release build (scripts/ci/check_build_flags.py)
 #   5. Copy backend bundle into frontend/  → frontend/backend/
 #   6. Run `npm run dist:win` in frontend/ → electron-builder NSIS installer
 #
@@ -168,6 +169,13 @@ if (-not (Test-Path (Join-Path $BackendDist "backend.exe"))) {
     Write-Fail "backend.exe not found after PyInstaller build. Check output above."
 }
 Write-OK "PyInstaller build complete: $BackendDist\backend.exe"
+
+# A local build is a release build: refuse to package a smoke build or one
+# carrying seam code (BUILD.md, "Smoke builds and release builds").
+Write-Step "Checking the frozen backend is a release build..."
+& $VenvPython (Join-Path $RepoRoot "scripts\ci\check_build_flags.py") (Join-Path $BackendDist "backend.exe") --expect-smoke false
+if ($LASTEXITCODE -ne 0) { Write-Fail "The frozen backend is not a release build (is ERUDI_SMOKE_BUILD set in this shell?)." }
+Write-OK "Release build"
 
 # ── Copy backend bundle into frontend ─────────────────────────────────────────
 Write-Step "Copying backend bundle to frontend..."

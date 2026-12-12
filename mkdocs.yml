@@ -62,6 +62,8 @@ nav:
       - Internationalization: i18n.md
       - Exceptions: dev/exceptions.md
       - Database migrations: dev/db-migrations.md
+      - Contracts and registries: dev/contracts.md
+      - Chat capabilities: dev/chat-capabilities.md
       - Release QA checklist: dev/release-qa-checklist.md
       - RAG quality evaluation: dev/rag-quality-eval.md
       - Quality gates: dev/quality-gates.md

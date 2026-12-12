@@ -19,6 +19,9 @@ Frontend: cd frontend && npm run lint:check && npm run format:check && npx vites
 - [ ] Backend tests pass
 - [ ] Frontend lint, format and tests pass
 - [ ] I ran the change in the real app (dev stack or a packaged build) on: <!-- macOS / Windows / Linux, GPU or CPU -->
+- [ ] E2E tests, inference mocks and interface contracts (API, DB,
+      subprocesses) follow this change (CONTRIBUTING.md "Tests, mocks and
+      contracts move with the code") — or this change touches none of them
 
 ## Notes for the reviewer
 

@@ -301,3 +301,18 @@ quit stands it down before any respawn.
 - **Bundled build**: PyInstaller executes the same module; no platform-specific launcher
   is required.
 - The frontend reads stdout line by line and acts on the JSON events.
+
+### `--build-flags`
+
+`backend --build-flags` (or `python run.py --build-flags`) is a separate mode, never
+spawned by Electron. Before anything else of the launcher runs, it prints three
+`KEY=value` lines and exits 0, with no JSON event and without touching the data folder:
+
+```text
+SMOKE_BUILD=False          # the flag compiled into the PYZ; `missing` in a source tree, or for a copy not loaded from the PYZ
+SEAM_LOCK=closed           # smoke_build_enabled(), the lock every inference-mock seam checks (`open` outside a frozen build)
+SEAM_MODULES=absent        # src.seams, the package reserved for seam code; or `present:<package>,...`
+```
+
+The release and smoke workflows read it on the frozen backend (see `BUILD.md`,
+"Smoke builds and release builds").
