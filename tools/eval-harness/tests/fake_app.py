@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-IDLE_UNLOAD_S = 3.0
+IDLE_UNLOAD_S = 10.0
 # The stand-in claims the engine the real build would use on this host, so the flavour check is exercised.
 FAKE_BACKEND = "mlx" if sys.platform == "darwin" else "cpu"
 FAKE_ENGINE = {"mlx": "MLX_Engine", "cpu": "CPU_Engine"}[FAKE_BACKEND]

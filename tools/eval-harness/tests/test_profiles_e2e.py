@@ -13,6 +13,7 @@ import psutil
 import pytest
 
 from erudi_eval import cli
+from tests.helpers import real_python
 from tests.test_fake_app_run import HERE, free_port, kill_registered
 
 pytestmark = pytest.mark.skipif(
@@ -42,7 +43,7 @@ def spawn_detached(exe: Path, code: str, registry: Path, *args: str) -> int:
 
 def app_binary(install: Path, root: Path, port: int) -> None:
     (install / "bin").mkdir(parents=True)
-    (install / "bin" / "erudi").symlink_to(sys.executable)
+    (install / "bin" / "erudi").symlink_to(real_python())
     main_bin = install / "erudi"
     main_bin.write_text(
         f"#!{install / 'bin' / 'erudi'}\n"
@@ -131,8 +132,8 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
     agent = apps / "bin" / "agent-cli"
     chrome.parent.mkdir(parents=True)
     agent.parent.mkdir(parents=True)
-    chrome.symlink_to(sys.executable)
-    agent.symlink_to(sys.executable)
+    chrome.symlink_to(real_python())
+    agent.symlink_to(real_python())
     results = tmp_path / "results"
     try:
         # --- clean profile: the workload is declared absent, but one fake Chrome is running -> warning, no abort
@@ -180,9 +181,20 @@ def test_clean_and_nominal_profiles_then_compare(tmp_path, capsys):
             tmp_path / "nominal.json", "nominal", apps, chrome_absent=False, sessions=1
         )
 
+        events = results / "nominal-run" / "events.jsonl"
+
         def kill_one_chrome():
-            time.sleep(4)
-            psutil.Process(chrome_pids[-1]).kill()  # a process this test started, by PID
+            # Once the run has left the baseline (where both Chromes are counted), not after a delay.
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                if events.exists() and any(
+                    json.loads(line).get("phase") == "cold_boot"
+                    for line in events.read_text().splitlines()
+                    if line.strip().endswith("}")
+                ):
+                    psutil.Process(chrome_pids[-1]).kill()  # a process this test started, by PID
+                    return
+                time.sleep(0.05)
 
         killer = threading.Thread(target=kill_one_chrome, daemon=True)
         killer.start()

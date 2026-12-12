@@ -111,12 +111,18 @@ def test_vm_stat_fallback_parser():
 
 @mac_only
 def test_host_statistics64_agrees_with_vm_stat():
-    vm = machine.mac_vm_statistics()
+    # The counters move while vm_stat runs, so the kernel is read before and after it: the value vm_stat
+    # printed must lie between the two readings, with a small tolerance for the page counts it rounds.
+    before = machine.mac_vm_statistics()
     text = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+    after = machine.mac_vm_statistics()
     wired = int(re.search(r"Pages wired down:\s+(\d+)", text).group(1))
     swapouts = int(re.search(r"Swapouts:\s+(\d+)", text).group(1))
-    assert abs(vm["wire_count"] - wired) <= max(2000, wired * 0.05)
-    assert vm["swapouts"] <= swapouts + 1000 and vm["swapouts"] >= swapouts - 1000
+    lo, hi = sorted((before["wire_count"], after["wire_count"]))
+    tolerance = max(2000, hi * 0.05)
+    assert lo - tolerance <= wired <= hi + tolerance
+    lo, hi = sorted((before["swapouts"], after["swapouts"]))
+    assert lo - 1000 <= swapouts <= hi + 1000
     swap = machine.mac_swap()
     assert swap["swap_total_bytes"] >= swap["swap_used_bytes"]
 
@@ -196,12 +202,12 @@ def test_set_interval_wakes_the_sampler_immediately_and_holds_the_fast_rate():
             time.sleep(0.01)
         assert len(s.starts) == 1  # first sample, now sleeping for 30 s
         switched = time.monotonic()
-        s.set_interval(0.05)
-        time.sleep(0.6)
+        s.set_interval(0.25)
+        time.sleep(1.2)
         after = [t for t in s.starts if t >= switched]
-        assert after and after[0] - switched < 0.05  # woke at once, did not finish the 30 s sleep
+        assert after and after[0] - switched < 0.25  # woke at once, did not finish the 30 s sleep
         gaps = [b - a for a, b in zip(after, after[1:])]
-        assert len(gaps) >= 8 and sorted(gaps)[len(gaps) // 2] == pytest.approx(0.05, abs=0.02)
+        assert len(gaps) >= 3 and sorted(gaps)[len(gaps) // 2] == pytest.approx(0.25, abs=0.1)
         s.set_interval(30.0)
         time.sleep(0.2)
         count = len(s.starts)

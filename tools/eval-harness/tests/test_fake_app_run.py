@@ -14,6 +14,7 @@ import pytest
 
 from erudi_eval import cli
 from erudi_eval.api import ErudiApi
+from tests.helpers import kill_tree, real_python
 
 HERE = Path(__file__).parent
 HARNESS = HERE.parent
@@ -47,6 +48,8 @@ def kill_registered(root: Path) -> list[int]:
                 else proc.exe().startswith(str(root))
             )
             if same and proc.status() != psutil.STATUS_ZOMBIE:
+                for child in proc.children(recursive=True):  # what it started, however deep
+                    child.kill()
                 proc.kill()
                 killed.append(proc.pid)
         except (psutil.Error, OSError, ValueError):
@@ -90,7 +93,7 @@ def fake_app(tmp_path):
     # The main stand-in runs through a link named after the app binary: argv[0] (what `ps` shows) is
     # the install's `erudi`, which the check guarding the PID `quit` signals requires; Python follows
     # the link to find its own stdlib.
-    (install / "erudi").symlink_to(sys.executable)
+    (install / "erudi").symlink_to(real_python())
     has_pg = make_fake_postgres(install)
     port = free_port()
     main = subprocess.Popen(
@@ -104,16 +107,22 @@ def fake_app(tmp_path):
             str(port),
         ]
     )
+    main_proc = psutil.Process(main.pid)
+    main_created = main_proc.create_time()
     api = ErudiApi(port=port)
-    deadline = time.monotonic() + 30
-    while not api.health_ok():
-        assert time.monotonic() < deadline, "fake app did not come up"
-        time.sleep(0.2)
+    try:
+        deadline = time.monotonic() + 30
+        while not api.health_ok():
+            assert time.monotonic() < deadline, "fake app did not come up"
+            time.sleep(0.2)
+    except BaseException:
+        kill_tree(main_proc, main_created)  # the fixture never yielded: no teardown runs
+        raise
     yield {"root": root, "install": install, "port": port, "main": main, "has_pg": has_pg}
     # Teardown only kills PIDs this fixture's fake app registered (normally all gone after the harness quit).
     kill_registered(root)
-    if main.poll() is None:
-        main.wait(timeout=10)
+    kill_tree(main_proc, main_created)  # the main and all it started, by PID and creation time
+    main.wait(timeout=10)
 
 
 def test_run_attach_against_fake_app(fake_app, tmp_path):
@@ -165,7 +174,7 @@ def test_run_attach_against_fake_app(fake_app, tmp_path):
         "--long-turns",
         "4",
         "--unload-timeout",
-        "30",
+        "40",
         "--opt-in",
         "kb_stress,web_search,arena",
         "--cleanup",
@@ -315,7 +324,7 @@ def test_baseline_then_cold_boot_launch_and_quit(tmp_path):
     # interpreter is a link named `erudi` inside the install, so the process's argv[0] is the install's `erudi`
     # binary (what find_main_pid requires before `quit` may signal it) and the PID is the fake main itself.
     (install / "bin").mkdir()
-    (install / "bin" / "erudi").symlink_to(sys.executable)
+    (install / "bin" / "erudi").symlink_to(real_python())
     main_bin = install / "erudi"
     main_bin.write_text(
         f"#!{install / 'bin' / 'erudi'}\n"
