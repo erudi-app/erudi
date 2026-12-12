@@ -2341,12 +2341,16 @@ searched (`_StripStaleToolResults` and `past_result_text` in `backend/src/agents
 | `search_knowledge_base` with no excerpts | "No relevant excerpts were found in the user's documents for this query." | "Tell the user the information is not in their documents." |
 | `web_search` | `Web search results:` and every `[<title> - <URL>]` snippet | the citation line and the answer-language line |
 | `web_search` preceded by the documents' search (see above) | both headers, the documents' part and the web's part | the arbitration line and the answer-language line |
-| a failed search, no web results, an error text, `calculator` | everything: there is nothing to drop | — |
+| `web_search` rate-limited | `Error during Web Search: search engines are rate-limiting requests` | ", try again later" |
+| a search call the tool node answered with an error (`status: "error"`: bad arguments, a raised tool) | `[the search call failed]` | the error text and its "Please fix the error and try again." |
+| a failed search, no web results, another error text, `calculator` | everything: there is nothing to drop | — |
 
 The assistant message that made the call keeps its tool name and its arguments, the searched query
 included. Only the two closing lines are cut, and only when both stand exactly at the end of the
-result, so the copy is deterministic and a document whose text resembles an instruction is never
-cut. The checkpoint stores every result whole, as the tool returned it.
+result. The copy is deterministic and made once, from the result as the tool returned it: a document
+whose excerpt ends like an instruction is followed by the result's own closing lines, so only those
+are cut, and the summarizer counts the copies it reads as they are, without cutting them again. The
+checkpoint stores every result whole, as the tool returned it.
 
 The window therefore fills with every search, and compaction comes earlier in a conversation that
 searches. Everything that counts the request counts the light copies: the compaction trigger and

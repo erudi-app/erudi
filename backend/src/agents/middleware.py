@@ -297,7 +297,9 @@ def past_result_copy(message):
     to cut, is returned as is (the same object)."""
     if getattr(message, "type", None) != "tool":
         return message
-    content = past_result_text(getattr(message, "name", None), message.content)
+    content = past_result_text(
+        getattr(message, "name", None), message.content, getattr(message, "status", None)
+    )
     if content == message.content:
         return message
     return message.model_copy(update={"content": content})

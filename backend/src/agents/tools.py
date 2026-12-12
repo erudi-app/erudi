@@ -148,6 +148,10 @@ WEB_SEARCH_OVERALL_TIMEOUT_S = 20
 # prefix; the tail names the cause. The tool NEVER raises.
 WEB_SEARCH_ERROR_PREFIX = "Error during Web Search: "
 _WEB_NO_RESULTS_TEXT = "No results found for this query."
+# The rate-limited failure's cause, then its advice to the user (which a
+# later turn's copy drops, ``past_result_text``).
+WEB_RATE_LIMITED_FACT = "search engines are rate-limiting requests"
+WEB_RATE_LIMITED_ADVICE = ", try again later"
 # The frame of a web search's result: its header, and the citation line that
 # follows the snippets (then the answer-language line, last).
 WEB_RESULTS_HEADER = "Web search results:"
@@ -298,7 +302,7 @@ def map_web_search_error(exc: BaseException) -> str:
     if isinstance(exc, (TimeoutException, TimeoutError)):
         tail = "the request timed out"
     elif isinstance(exc, RatelimitException):
-        tail = "search engines are rate-limiting requests, try again later"
+        tail = f"{WEB_RATE_LIMITED_FACT}{WEB_RATE_LIMITED_ADVICE}"
     elif _chain_has_network_error(exc):
         tail = "no internet connection"
     else:
@@ -483,6 +487,14 @@ def kb_then_web_answer(result_text: str) -> str:
 
 # The tools whose results a later turn sends as their light copy.
 SEARCH_TOOLS = frozenset({"search_knowledge_base", "web_search"})
+# What a later turn reads of a search call the tool node answered with an
+# error (``status="error"``: bad arguments, a raised tool): the fact alone,
+# without LangGraph's "Please fix the error and try again." order.
+SEARCH_CALL_FAILED_TEXT = "[the search call failed]"
+# The rate-limited web failure, as it ends a result.
+_WEB_RATE_LIMITED_TEXT = (
+    f"{WEB_SEARCH_ERROR_PREFIX}{WEB_RATE_LIMITED_FACT}{WEB_RATE_LIMITED_ADVICE}"
+)
 
 # The instruction lines a search result ends with, written for the turn that
 # fetched it: one reminder (the Knowledge Base grounding reminder in any of
@@ -496,7 +508,7 @@ _INSTRUCTION_TAILS = tuple(
 )
 
 
-def past_result_text(name: Optional[str], text):
+def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     """What a later turn's request carries of a ``name`` tool result.
 
     A Knowledge Base or web search result (``SEARCH_TOOLS``) loses the
@@ -505,17 +517,28 @@ def past_result_text(name: Optional[str], text):
     answer-language line -- and keeps its content: the headers, the excerpts
     and snippets, and their sources (document names, titles and URLs). An
     empty Knowledge Base search keeps its fact without the order to tell the
-    user. A result with no such lines (a failed search, no web results, an
-    error text) and any other tool's result are returned as they are.
+    user, a rate-limited web search its cause without the advice to try
+    again later, and a call the tool node answered with an error
+    (``status="error"``) becomes ``SEARCH_CALL_FAILED_TEXT``. A result with
+    no such lines (a failed search, no web results, another error text) and
+    any other tool's result are returned as they are.
 
-    Deterministic and idempotent: the copy no longer ends with the lines it
-    lost, so cutting it again changes nothing.
+    Deterministic, and applied ONCE, to the result as the tool returned it:
+    a document excerpt that ends exactly like these lines is followed by the
+    result's own lines, so only those are cut; cutting the copy again could
+    take the document's. Whoever reads a copy already made (the summarizer's
+    pool) counts it as it is.
     """
     if name not in SEARCH_TOOLS or not isinstance(text, str):
         return text
+    if status == "error":
+        return SEARCH_CALL_FAILED_TEXT
     if text == KB_NO_EXCERPTS_TEXT:
         return KB_NO_EXCERPTS_FACT
     for tail in _INSTRUCTION_TAILS:
         if text.endswith(tail):
-            return text[: -len(tail)]
+            text = text[: -len(tail)]
+            break
+    if text.endswith(_WEB_RATE_LIMITED_TEXT):
+        text = text[: -len(WEB_RATE_LIMITED_ADVICE)]
     return text

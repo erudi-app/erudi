@@ -52,9 +52,11 @@ from src.agents.tools import (
     format_web_blocks,
     format_web_tool_result,
     kb_then_web_result,
+    map_web_search_error,
     search_knowledge_base,
 )
 from src.utils.kb_utils import KbExcerpt
+from ddgs.exceptions import RatelimitException
 from tests._helpers import ToolableFakeChatModel
 from tests.test_compaction_keep import (  # noqa: F401  (``_engine`` is an autouse fixture)
     SUMMARY,
@@ -170,6 +172,41 @@ def test_an_empty_kb_search_keeps_the_fact_and_drops_the_order_to_the_user():
     assert _past(KB, KB_NO_EXCERPTS_TEXT) == KB_NO_EXCERPTS_FACT
 
 
+@pytest.mark.parametrize("name", [KB, WEB])
+def test_a_failed_search_call_is_a_plain_fact_on_a_later_turn(name):
+    """A call the tool node rejected (bad arguments, a raised tool) carries
+    LangGraph's "Please fix the error and try again.": on a later turn that
+    order would be about a call already answered."""
+    error = "Error: 1 validation error for query\n Please fix the error and try again."
+    state = [
+        HumanMessage("question 1", id="q1"),
+        AIMessage(content="", tool_calls=[{"name": name, "args": {}, "id": "c1"}], id="call1"),
+        ToolMessage(error, name=name, tool_call_id="c1", id="res1", status="error"),
+        AIMessage("answer 1", id="ans1"),
+        HumanMessage("question 2", id="q2"),
+        AIMessage(content="", tool_calls=[{"name": name, "args": {}, "id": "c2"}], id="call2"),
+        ToolMessage(error, name=name, tool_call_id="c2", id="res2", status="error"),
+    ]
+
+    sent = strip_stale_tool_results(state)
+
+    assert sent[2].content == "[the search call failed]"
+    assert "try again" not in sent[2].content
+    # The current turn's error is sent whole: the model may fix its call.
+    assert sent[6].content == error
+
+
+def test_a_rate_limited_web_search_keeps_its_cause_without_the_advice():
+    full = map_web_search_error(RatelimitException("429"))
+    assert full.endswith("try again later")
+
+    past = _past(WEB, full)
+
+    assert past == f"{WEB_SEARCH_ERROR_PREFIX}search engines are rate-limiting requests"
+    guarded = kb_then_web_result(QUERY_EN, EXCERPTS, full, 1000)
+    assert "try again" not in _past(WEB, guarded)
+
+
 @pytest.mark.parametrize(
     "name, content",
     [
@@ -193,18 +230,60 @@ def test_the_current_turns_result_is_sent_whole():
     assert sent[2].content != full
 
 
-def test_the_light_copy_keeps_the_pairing_and_is_idempotent():
+def test_the_light_copy_keeps_the_pairing():
     state = _round(KB, format_kb_tool_result(EXCERPTS, QUERY_FR)) + [HumanMessage("next")]
 
     once = strip_stale_tool_results(state)
-    twice = strip_stale_tool_results(once)
 
-    assert [m.content for m in twice] == [m.content for m in once]
     assert (once[2].id, once[2].name, once[2].tool_call_id) == ("res1", KB, "c1")
     assert once[1].tool_calls[0]["args"] == {"query": "query 1"}
     assert len(once) == len(state)
     # The state itself is never touched.
     assert state[2].content == format_kb_tool_result(EXCERPTS, QUERY_FR)
+
+
+# A document whose excerpt itself ends exactly like a result's closing lines.
+_TAIL_LIKE_EXCERPT = [
+    KbExcerpt(
+        source_file="guide.md",
+        text=f"How to write a prompt.\n\n{REMINDERS[0]}\n\nAnswer in English.",
+    )
+]
+
+
+def test_a_document_ending_like_the_closing_lines_is_never_cut():
+    full = format_kb_tool_result(_TAIL_LIKE_EXCERPT, QUERY_EN)
+
+    past = _past(KB, full)
+
+    assert past == build_kb_context_block(
+        excerpts=_TAIL_LIKE_EXCERPT, question=QUERY_EN, reminder=False
+    )
+    assert past.endswith("Answer in English.")
+
+
+async def test_the_summarizer_counts_its_light_pool_as_it_is(monkeypatch):
+    """The pool is made of light copies already: its bound counts them as
+    they are, never cutting a document's own closing lines a second time."""
+    from tests.test_real_token_compaction import _mw
+
+    state = _round(KB, format_kb_tool_result(_TAIL_LIKE_EXCERPT * 40, QUERY_EN))
+    mw = _mw(100_000)
+    await mw.abefore_model({"messages": state + [HumanMessage("next", id="q2")]}, None)
+    seen = {}
+    real_bound = runner_module._bound_for_summary
+
+    def _spy(pool, budget, counter, weight_of):
+        seen["pool"], seen["counter"] = pool, counter
+        return real_bound(pool, budget, counter, weight_of)
+
+    monkeypatch.setattr(runner_module, "_bound_for_summary", _spy)
+
+    await mw._acreate_summary(state)
+
+    light = seen["pool"][2]
+    assert light.content.endswith("Answer in English.")
+    assert seen["counter"]([light]) == real_token_count([light], mw._weights)
 
 
 def test_the_middleware_sends_what_the_pure_function_returns():

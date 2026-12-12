@@ -1548,6 +1548,12 @@ def _summarization_middleware_class():
         def _real_count(self, messages) -> int:
             return real_token_count(messages, self._weights, self._past_ids)
 
+        def _pool_count(self, messages) -> int:
+            """The count of the summarizer's pool, whose past search results
+            are light copies already: counted as they are, never cut again
+            (a document's own closing lines would go with a second cut)."""
+            return real_token_count(messages, self._weights)
+
         def _weight_of(self, message) -> float:
             weight = self._weights.get(getattr(message, "id", None))
             return weight if weight is not None else counter_weight(message)
@@ -1810,14 +1816,12 @@ def _summarization_middleware_class():
                 [m for m in messages_to_summarize if m is not previous], all_past=True
             )
             budget = self.trim_tokens_to_summarize or SUMMARY_TRIM_DEFAULT_TOKENS
-            bounded = _bound_for_summary(pool, budget, self._partial_token_counter, self._weight_of)
+            bounded = _bound_for_summary(pool, budget, self._pool_count, self._weight_of)
             summary = await self._summarize(previous, bounded, attempt="first")
             if summary is not None:
                 return self._compacted(messages_to_summarize, summary)
             retry_budget = max(1, budget // 2)
-            bounded = _bound_for_summary(
-                pool, retry_budget, self._partial_token_counter, self._weight_of
-            )
+            bounded = _bound_for_summary(pool, retry_budget, self._pool_count, self._weight_of)
             summary = await self._summarize(previous, bounded, attempt="retry")
             if summary is None and self.manual:
                 raise CompactionFailedException(trace="; ".join(self._attempt_failures))
