@@ -15,19 +15,23 @@ reads it. The frozen backend reads the constant the spec compiled
 ``prepare_build_flags`` writes ``_erudi_build_flags.py`` (``SMOKE_BUILD =
 True`` or ``False``) into a directory of the build's work path, never into the
 source tree, and returns what the spec hands to Analysis: that directory, first
-in ``pathex``, the module for ``hiddenimports``, and, for a release, the seam
-packages for ``excludes``. ``check_collected_flags_module`` then fails the
-build unless Analysis collected that very file. ``scripts/ci/check_build_flags.py``
-compares the module in a frozen PYZ with ``_module_source``'s output.
+in ``pathex``, the module for ``hiddenimports`` (with, for a smoke build, the
+seam modules and what they import, ``seam_hiddenimports``), and, for a
+release, the seam packages for ``excludes``. ``check_collected_flags_module``
+then fails the build unless Analysis collected that very file.
+``scripts/ci/check_build_flags.py`` compares the module in a frozen PYZ with
+``_module_source``'s output.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import modulefinder
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Mapping
+from typing import Iterable, List, Mapping, Optional
 
 SMOKE_ENV = "ERUDI_SMOKE_BUILD"
 
@@ -81,6 +85,101 @@ def _module_source(smoke: bool) -> str:
     )
 
 
+def seam_sources() -> List[Path]:
+    """Every source file of the seam packages (``src/seams/**.py``)."""
+    sources: List[Path] = []
+    for package in SEAM_PACKAGES:
+        root = _BACKEND.joinpath(*package.split("."))
+        sources += sorted(root.rglob("*.py"))
+    return sources
+
+
+def seam_modules() -> List[str]:
+    """The dotted names of ``seam_sources()``: every module a smoke build's PYZ
+    must hold (``scripts/ci/check_build_flags.py``)."""
+    return sorted(_module_name(path) for path in seam_sources())
+
+
+def _module_name(path: Path) -> Optional[str]:
+    """The dotted name of a file under ``backend/``, or ``None`` outside it."""
+    try:
+        parts = list(path.resolve().relative_to(_BACKEND).with_suffix("").parts)
+    except ValueError:
+        return None
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _imports_of(path: Path) -> set:
+    """The absolute imports ``path``'s code names, functions' bodies included.
+
+    Read with ``modulefinder``'s own bytecode scanner, one file at a time:
+    ``from pkg import name`` gives ``pkg`` and ``pkg.name`` (a submodule, or
+    an attribute the resolution below drops). Not ``ModuleFinder.run_script``,
+    whose transitive walk follows every conditional import of the standard
+    library (``unittest``, ``test.support``, ``setuptools``) and fails on
+    namespace packages: PyInstaller computes the closure of each hidden
+    import itself, with its hooks and the spec's excludes.
+    """
+    code = compile(path.read_text(encoding="utf-8"), str(path), "exec")
+    scanner = modulefinder.ModuleFinder()
+    names = set()
+    pending = [code]
+    while pending:
+        current = pending.pop()
+        for kind, args in scanner.scan_opcodes(current):
+            if kind != "absolute_import":
+                continue
+            fromlist, name = args
+            names.add(name)
+            names.update(f"{name}.{item}" for item in fromlist or () if item != "*")
+        pending.extend(c for c in current.co_consts if isinstance(c, type(code)))
+    return names
+
+
+def _is_module(name: str) -> bool:
+    """Whether ``name`` is a module PyInstaller can collect (not a builtin).
+
+    Frozen standard modules (``os``, ``runpy`` on 3.12) count: PyInstaller
+    collects them from their source like any other.
+    """
+    if name in sys.builtin_module_names:
+        return False
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError, AttributeError):
+        # A missing parent raises instead of returning None, and so does
+        # `pkg.name` for an attribute `name` of a module.
+        return False
+
+
+def seam_hiddenimports(sources: Optional[Iterable[Path]] = None) -> List[str]:
+    """What a smoke build hidden-imports so its seams can run: sorted names.
+
+    The specs call it without ``sources``: it scans ``seam_sources()``, the
+    files of ``src/seams/``, with ``modulefinder``'s bytecode scanner. Each
+    file under ``backend/`` gives its own module name, and every scanned file
+    gives the modules it imports, the standard library's included. The call
+    sites import the seams lazily, behind the lock; this list puts every seam
+    module, and what it imports, into the PYZ of a smoke build. The backend's
+    own package (``src``) is left to PyInstaller, which analyses it from
+    ``run.py``, and builtin modules, compiled into the interpreter, are left
+    out.
+    """
+    names = set()
+    for path in seam_sources() if sources is None else sources:
+        own = _module_name(Path(path))
+        if own is not None:
+            names.add(own)
+        for name in _imports_of(Path(path)):
+            if name == "src" or name.startswith("src."):
+                continue
+            if _is_module(name):
+                names.add(name)
+    return sorted(names)
+
+
 def prepare_build_flags(workpath, environ: Mapping[str, str] = os.environ) -> BuildFlags:
     """Write the flags module under ``workpath``; return the spec's Analysis inputs."""
     smoke = smoke_build_requested(environ)
@@ -95,7 +194,7 @@ def prepare_build_flags(workpath, environ: Mapping[str, str] = os.environ) -> Bu
     return BuildFlags(
         smoke=smoke,
         module_dir=str(module_dir),
-        hiddenimports=[FLAGS_MODULE],
+        hiddenimports=[FLAGS_MODULE, *(seam_hiddenimports() if smoke else [])],
         excludes=[] if smoke else list(SEAM_PACKAGES),
     )
 

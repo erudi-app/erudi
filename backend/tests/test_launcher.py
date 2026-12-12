@@ -38,8 +38,9 @@ def test_build_flags_mode_reports_and_exits_before_anything_starts(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
-    # The source tree has no compiled flag; outside a frozen build the lock is open.
-    assert lines == ["SMOKE_BUILD=missing", "SEAM_LOCK=open", "SEAM_MODULES=absent"]
+    # The source tree has no compiled flag and carries the seam package;
+    # outside a frozen build the lock is open.
+    assert lines == ["SMOKE_BUILD=missing", "SEAM_LOCK=open", "SEAM_MODULES=present:src.seams"]
     assert not (tmp_path / "root").exists()
 
 

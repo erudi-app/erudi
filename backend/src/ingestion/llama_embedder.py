@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from src.core import config
+from src.core.build_flags import smoke_build_enabled
 from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.core.exceptions import EmbeddingModelMissingException, EngineException
 from src.core.logging import logger
@@ -155,7 +156,18 @@ def _server_command() -> List[str]:
     """The command the spawn prepends to the server flags. A seam: the HTTP
     double of the CI suite substitutes ``[python, fake_server.py]`` here and
     everything downstream (Popen, log redirect, env, key) stays the real
-    code path."""
+    code path.
+
+    In a smoke build, the inference-mock seam may return the JSON array in
+    ``ERUDI_MOCK_EMBEDDER_ARGV`` instead, without looking the binary up
+    (`src.seams.llama`, imported only behind the compiled lock, which a
+    release keeps closed and whose package it does not carry)."""
+    if smoke_build_enabled():
+        from src.seams.llama import mock_embedder_command
+
+        command = mock_embedder_command()
+        if command is not None:
+            return command
     return [str(_find_llama_server())]
 
 
