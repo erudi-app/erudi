@@ -86,8 +86,8 @@ pinned to the same version `backend/requirements/meta/dev.txt` installs and CI
 uses. Or run it by hand, from the repository root:
 
 ```bash
-ruff format backend scripts            # apply
-ruff format --check backend scripts    # what CI asks
+ruff format backend scripts tools            # apply
+ruff format --check backend scripts tools    # what CI asks
 ```
 
 The tree was reformatted in one pass, so `git blame` on a Python file can land
@@ -358,11 +358,15 @@ Run the same gates CI runs, locally, before you push.
 `ubuntu-latest`, `windows-latest` and `macos-15`):
 
 ```bash
-ruff check backend scripts
-ruff format --check backend scripts
+ruff check backend scripts tools
+ruff format --check backend scripts tools
 
 cd backend
 pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"
+
+# the eval harness suite, from its own folder
+cd ../tools/eval-harness
+pytest tests -q
 ```
 
 **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`):

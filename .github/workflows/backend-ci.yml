@@ -107,18 +107,18 @@ jobs:
       - name: Syntax check
         run: backend/venv/${{ matrix.venv_bin }}/python -m compileall backend/src -q
 
-      # `backend scripts` is every Python file in the repository, and it is
+      # `backend scripts tools` is every Python file in the repository, and it is
       # also exactly what the pre-commit hooks touch. Anything narrower lets
       # a hook autofix a file that no gate ever looks at.
       - name: Lint (ruff)
-        run: backend/venv/${{ matrix.venv_bin }}/python -m ruff check backend scripts
+        run: backend/venv/${{ matrix.venv_bin }}/python -m ruff check backend scripts tools
 
       # `ruff format` is the project's only formatter. Checking it here is what
       # stops the tree drifting away from it again. Width and exclusions come
       # from the ruff.toml nearest each file, so there are no flags to keep in
       # sync with the hooks.
       - name: Format check (ruff format)
-        run: backend/venv/${{ matrix.venv_bin }}/python -m ruff format --check backend scripts
+        run: backend/venv/${{ matrix.venv_bin }}/python -m ruff format --check backend scripts tools
 
       - name: Import check
         run: |
@@ -135,3 +135,15 @@ jobs:
         run: |
           cd backend
           venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --ignore=tests/e2e -m "not mlx_only"
+
+      # The eval harness (tools/eval-harness) is its own project: its pyproject.toml
+      # is its pytest root, so its tests import `erudi_eval` from there and the
+      # backend never can. It runs on the same venv (psutil comes from the app's
+      # requirements, websocket-client from meta/dev.txt) in a second invocation, in
+      # the same job, so no new required check exists. Its tests drive a fake app and
+      # need no model, no network and no GPU; the ones that depend on the platform
+      # skip themselves.
+      - name: Eval harness tests
+        run: |
+          cd tools/eval-harness
+          ../../backend/venv/${{ matrix.venv_bin }}/python -m pytest tests ${{ matrix.fail_fast }} -q
