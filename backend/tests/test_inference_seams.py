@@ -566,6 +566,19 @@ def _python_sources():
     )
 
 
+_BUILD_FLAGS = _BACKEND / "src" / "core" / "build_flags.py"
+
+#: The names that carry the seam variables: only build_flags (which declares
+#: them) and src.seams (which reads them) may use them.
+_SEAM_CONSTANTS = frozenset(
+    {name for name in vars(build_flags) if name.startswith("MOCK_")} | {"SEAM_VARIABLES"}
+)
+
+
+def _is_seam_module(name: str) -> bool:
+    return name == "src.seams" or name.startswith("src.seams.")
+
+
 def _guarded_by_the_lock(tree: ast.AST, target: ast.AST) -> bool:
     """Whether ``target`` sits in the body of an ``if smoke_build_enabled():``."""
     for node in ast.walk(tree):
@@ -584,30 +597,6 @@ def _guarded_by_the_lock(tree: ast.AST, target: ast.AST) -> bool:
     return False
 
 
-def test_every_import_of_the_seam_package_is_behind_the_lock():
-    # A release leaves src.seams out: an import reached with the lock closed
-    # would fail there, and the lock is what keeps a seam from ever arming.
-    sites = []
-    for path in _python_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            names = []
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module]
-            elif isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            if any(n == "src.seams" or n.startswith("src.seams.") for n in names):
-                rel = str(path.relative_to(_BACKEND))
-                sites.append(rel)
-                assert _guarded_by_the_lock(tree, node), f"{rel}:{node.lineno}"
-    # The three call sites.
-    assert sorted(set(sites)) == [
-        str(Path("src/engines/_mlx_vlm_server_runner.py")),
-        str(Path("src/engines/base_llama_cpp_engine.py")),
-        str(Path("src/ingestion/llama_embedder.py")),
-    ]
-
-
 def _docstrings(tree: ast.AST) -> set[int]:
     found = set()
     for node in ast.walk(tree):
@@ -618,24 +607,138 @@ def _docstrings(tree: ast.AST) -> set[int]:
     return found
 
 
-def test_no_seam_variable_is_read_outside_the_seam_package():
-    # In code (docstrings aside), the variables' names appear in src/ only
-    # where they are declared (build_flags, whose lifespan check reads which
-    # are set) and in src.seams, the only code that reads their values.
-    for path in _python_sources():
-        if path == _BACKEND / "src" / "core" / "build_flags.py":
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        docstrings = _docstrings(tree)
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and id(node) not in docstrings
+def _static_seam_imports(tree: ast.AST) -> list[ast.AST]:
+    """``import src.seams...``, ``from src.seams... import x``, ``from src import seams``."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(_is_seam_module(alias.name) for alias in node.names):
+                found.append(node)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            if _is_seam_module(node.module) or (
+                node.module == "src" and any(alias.name == "seams" for alias in node.names)
             ):
-                assert (
-                    "ERUDI_MOCK_" not in node.value
-                ), f"{path.relative_to(_BACKEND)}:{node.lineno}"
+                found.append(node)
+    return found
+
+
+def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = False) -> list[str]:
+    """What breaks the seam rules in a module of ``src/`` outside ``src/seams/``.
+
+    * a static import of ``src.seams`` outside ``if smoke_build_enabled():``;
+    * a dynamic import of it (``importlib.import_module``, ``__import__``),
+      which neither this guard nor PyInstaller's analysis can follow;
+    * a use of the seam-variable constants (``MOCK_*``, ``SEAM_VARIABLES``)
+      or a seam variable's name in code (docstrings aside), except in
+      ``build_flags`` (``declares_constants``), which declares them.
+    """
+    tree = ast.parse(source, filename=rel)
+    violations = []
+    for node in _static_seam_imports(tree):
+        if not _guarded_by_the_lock(tree, node):
+            violations.append(f"{rel}:{node.lineno}: src.seams imported outside the lock")
+    docstrings = _docstrings(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args:
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            first = node.args[0]
+            if (
+                name in ("import_module", "__import__")
+                and isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and _is_seam_module(first.value)
+            ):
+                violations.append(f"{rel}:{node.lineno}: dynamic import of {first.value}")
+        if declares_constants:
+            continue
+        used = None
+        if isinstance(node, ast.Name) and node.id in _SEAM_CONSTANTS:
+            used = node.id
+        elif isinstance(node, ast.Attribute) and node.attr in _SEAM_CONSTANTS:
+            used = node.attr
+        elif isinstance(node, ast.ImportFrom):
+            used = next((a.name for a in node.names if a.name in _SEAM_CONSTANTS), None)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+            and "ERUDI_MOCK_" in node.value
+        ):
+            used = repr(node.value)
+        if used is not None:
+            violations.append(f"{rel}:{node.lineno}: seam variable {used} used outside src.seams")
+    return violations
+
+
+def test_the_source_tree_keeps_the_seam_rules():
+    # A release leaves src.seams out: an import reached with the lock closed
+    # would fail there, and the lock is what keeps a seam from ever arming.
+    # The variables are read by src.seams alone.
+    violations = []
+    for path in _python_sources():
+        violations += _seam_rule_violations(
+            path.read_text(encoding="utf-8"),
+            str(path.relative_to(_BACKEND)),
+            declares_constants=path == _BUILD_FLAGS,
+        )
+    assert violations == []
+
+
+def test_the_seams_are_imported_at_the_three_call_sites_only():
+    sites = set()
+    for path in _python_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        if _static_seam_imports(tree):
+            sites.add(str(path.relative_to(_BACKEND)))
+    assert sorted(sites) == [
+        str(Path("src/engines/_mlx_vlm_server_runner.py")),
+        str(Path("src/engines/base_llama_cpp_engine.py")),
+        str(Path("src/ingestion/llama_embedder.py")),
+    ]
+
+
+_GUARDED = """
+from src.core.build_flags import smoke_build_enabled
+def f():
+    if smoke_build_enabled():
+        from src.seams.llama import mock_inference_prefix
+        from src import seams
+        import src.seams.mlx
+"""
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from src.seams.llama import mock_inference_prefix\n",
+        "import src.seams.mlx\n",
+        "from src import seams\n",
+        "from src import config, seams\n",
+        "def f():\n    if other():\n        from src.seams import read_seam\n",
+        "import importlib\nimportlib.import_module('src.seams.llama')\n",
+        "from importlib import import_module\nimport_module('src.seams')\n",
+        "__import__('src.seams.mlx')\n",
+        "if smoke_build_enabled():\n    importlib.import_module('src.seams.mlx')\n",
+        "from src.core.build_flags import MOCK_INFERENCE_ARGV\n",
+        "from src.core.build_flags import SEAM_VARIABLES\n",
+        "from src.core import build_flags\nx = build_flags.MOCK_MLX_SERVER\n",
+        "from src.core import build_flags\nfor n in build_flags.SEAM_VARIABLES: pass\n",
+        "x = MOCK_EMBEDDER_ARGV\n",
+        "import os\nos.environ.get('ERUDI_MOCK_MLX_EMBEDDER')\n",
+    ],
+)
+def test_the_guard_flags_each_kind_of_violation(source):
+    assert _seam_rule_violations(source, "x.py")
+
+
+def test_the_guard_accepts_imports_behind_the_lock_and_docstrings():
+    docstring = '"""Mentions ERUDI_MOCK_INFERENCE_ARGV in prose."""\n'
+    assert _seam_rule_violations(_GUARDED, "x.py") == []
+    assert _seam_rule_violations(docstring, "x.py") == []
+    # build_flags declares the constants and names the variables.
+    declares = 'MOCK_MLX_SERVER = "ERUDI_MOCK_MLX_SERVER"\nSEAM_VARIABLES = (MOCK_MLX_SERVER,)\n'
+    assert _seam_rule_violations(declares, "build_flags.py", declares_constants=True) == []
 
 
 # ====================== The lifespan start-up check ======================
