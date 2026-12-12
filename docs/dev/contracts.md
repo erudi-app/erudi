@@ -1,0 +1,107 @@
+# Contracts and registries
+
+The backend tests hold the code against a few committed files that describe its
+interfaces: the HTTP API, the event types of its streams, the database schema
+and the capability plan. A change to one of these interfaces turns a test red
+until the matching file changes in the same pull request. This page lists each
+file, what turns it red, and how to update it when the change is intended.
+
+All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg.
+
+| File | Holds | Test | Updated by |
+|---|---|---|---|
+| `backend/tests/quality/coverage.json` | the capability plan: each capability, its release, its state, the pull request that activates it, its scenarios | `test_capabilities_coverage.py` | hand |
+| `backend/src/core/capabilities.py` | `APP_CAPABILITIES` (the active capabilities) and `EVENT_CAPABILITIES` (every event type) | `test_capabilities_coverage.py`, `test_event_registry.py` | hand |
+| `docs/dev/chat-capabilities.md` | the capability plan, as a page | `test_capabilities_coverage.py` | `capabilities-doc` |
+| `backend/tests/quality/api_surface.json` | every route, parameter and schema property, classified | `test_api_surface.py` | `api-surface`, then hand |
+| `backend/tests/fixtures/db_schema.json` | the whole database schema | `test_db_schema_snapshot.py` | `db-schema` |
+
+The generated files come from one script, run from the repository root with the
+backend's venv active (it imports the backend):
+
+```bash
+source backend/venv/bin/activate          # Windows: backend\venv\Scripts\activate
+python scripts/dev/contract_snapshots.py capabilities-doc
+python scripts/dev/contract_snapshots.py api-surface
+python scripts/dev/contract_snapshots.py db-schema
+```
+
+Each test's failure message names the command that fixes it.
+
+## Capabilities
+
+A capability is a user-visible behaviour a release promises, proven by
+end-to-end scenarios (`CH-*`). `coverage.json` is the one machine source of the
+plan; [Chat capabilities](chat-capabilities.md) is generated from it. The
+registry is internal: no route serves it and Diagnostics does not show it
+(`test_api_surface.py` fails on a route named `capabilities`).
+
+- **Plan a capability**: add an entry to `coverage.json` with `"status": "planned"`,
+  its `description`, `release`, `activated_by` (the pull request or requests) and
+  `scenarios` (they may stay empty while planned). Then run
+  `python scripts/dev/contract_snapshots.py capabilities-doc`.
+- **Activate it**: in the pull request that delivers it, set `"status": "active"`,
+  list its scenarios (an active capability without one is refused), add its name
+  to `APP_CAPABILITIES` in `backend/src/core/capabilities.py`, and regenerate the
+  page. `APP_CAPABILITIES` and the active entries of `coverage.json` are compared
+  both ways.
+
+## API routes, parameters and properties
+
+`api_surface.json` has three flat sections, each entry classified `"base"` or
+with the capability it belongs to:
+
+- `routes`: `"<METHOD> <path>"` for every route the app serves, OpenAPI schema
+  or not;
+- `parameters`: `"<METHOD> <path> <in>:<name>"`;
+- `properties`: `"<Schema>.<property>"` for every request and response model of
+  the OpenAPI schema.
+
+After adding, renaming or removing a route, a parameter or a model property, run
+`python scripts/dev/contract_snapshots.py api-surface`. It keeps the existing
+classifications, drops what the app no longer has and writes each new entry as
+`null`; set each one to `"base"` or to the name of a capability of
+`coverage.json`. The test stays red while an entry is `null`.
+
+The test reads the OpenAPI schema, so the properties of a response the endpoint
+returns as a plain `dict`, with no `response_model`, are not in it. A typed
+response is what puts its properties under the guard.
+
+## Stream and trace events
+
+Every event of the conversation and Arena NDJSON streams, and of the trace
+stored with an answer, carries its type under `"t"`. `EVENT_CAPABILITIES` in
+`backend/src/core/capabilities.py` maps each type to `"base"` or to its
+capability.
+
+`test_event_registry.py` reads `backend/src` and finds every place a type is
+written: a dict literal with a `"t"` key, `dict(t=...)`, `event["t"] = ...`. It
+resolves string literals and module-level string constants (`COMPACTION_EVENT =
+"compaction"`, imported or not). To add an event type, emit it as a literal or
+a constant and add it to `EVENT_CAPABILITIES`; a type that is no longer emitted
+leaves the map.
+
+A type computed at run time (a call, an attribute) is a dynamic site. It is
+accepted only when `DYNAMIC_EVENT_SITES` in `backend/tests/test_event_registry.py`
+names it (`<path>:<function>:<expression>`) with the types it can produce;
+prefer a literal or a constant.
+
+## Database schema
+
+The database has three tenants: the business tables (Alembic, see
+[Database migrations](db-migrations.md)), the LangGraph checkpointer tables
+(created by `AsyncPostgresSaver.setup`) and `rag.kb_chunks` (created by
+`init_kb_store` through langchain-postgres). `db_schema.json` is the schema the
+backend builds on a fresh cluster along its boot path, read from the
+PostgreSQL catalog: every table of the `public` and `rag` schemas with its
+columns, constraints, indexes and triggers, and the installed extensions.
+
+Any change to it, a new migration or a library upgrade that alters its own
+tables, turns `test_db_schema_snapshot.py` red with the list of differences.
+When the change is intended, run
+`python scripts/dev/contract_snapshots.py db-schema` (it boots a throwaway
+cluster in a temporary folder) and commit the new snapshot with the change.
+
+What the chunks store in their JSON metadata is a contract too: retrieval reads
+`token_count` from `langchain_metadata`, held by
+`test_kb_vector_store.py::TestTokenCounts::test_stored_metadata_carries_the_token_count`.

@@ -18,7 +18,8 @@ the on-disk schema must be reconciled to the models on every launch. We use
 - **Scope.** Alembic owns only the SQLAlchemy business tables (`Base.metadata`).
   The LangGraph checkpointer tables and the `rag` vector-store schema are managed
   by their own libraries and are filtered out of autogenerate (`env.py`
-  `include_name` + `include_schemas=False`).
+  `include_name` + `include_schemas=False`); the schema snapshot
+  (`backend/tests/fixtures/db_schema.json`) holds them with the business tables.
 - **Adopting existing installs.** A database created by the old `create_all` path
   has the tables but no `alembic_version`. `run_migrations` detects this and
   **stamps** the baseline (instead of replaying its `CREATE TABLE`s, which would
@@ -48,6 +49,12 @@ the on-disk schema must be reconciled to the models on every launch. We use
 4. The migration ships automatically (auto-upgrade at next startup). The test suite
    runs the whole chain (`conftest` applies `upgrade head`) and a guard test
    asserts the models and the migration chain stay in sync (`alembic check`).
+5. Regenerate the schema snapshot and commit it with the migration:
+   `python scripts/dev/contract_snapshots.py db-schema`, from the repository root
+   with the venv active. `tests/test_db_schema_snapshot.py` compares the schema
+   the boot path builds (all three tenants: these tables, the checkpointer's and
+   `rag.kb_chunks`) with `backend/tests/fixtures/db_schema.json` and fails on any
+   difference ([Contracts and registries](contracts.md)).
 
 ## Recovery if an update's migration fails
 
