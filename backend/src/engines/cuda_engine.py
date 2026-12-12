@@ -85,7 +85,7 @@ import os
 import subprocess
 import time
 import platform
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Tuple, Union
 from pathlib import Path
 
 from src.core.subprocess_flags import hidden_console_creationflags
@@ -544,7 +544,7 @@ class CUDA_Engine(BaseLlamaCppEngine):
     def _build_spawn_argv(
         cls,
         *,
-        llama_server: Path,
+        llama_server: Union[str, Path],
         model_gguf: Path,
         alias: str,
         port: int,

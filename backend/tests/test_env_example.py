@@ -143,3 +143,12 @@ def test_secrets_scaffold_is_gone():
     assert not (BACKEND / "src" / "config").exists()
     for spec in BACKEND.glob("*.spec"):
         assert "src.config.secrets" not in spec.read_text(encoding="utf-8"), spec.name
+
+
+@pytest.mark.unit
+def test_the_inference_mock_seam_variables_are_documented():
+    # The seams read them by name through src.seams (absent from a release),
+    # so the AST scan above cannot see every read: the constant is the list.
+    from src.core.build_flags import SEAM_VARIABLES
+
+    assert set(SEAM_VARIABLES) <= _documented_names()
