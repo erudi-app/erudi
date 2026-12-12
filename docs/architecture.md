@@ -297,7 +297,7 @@ Other modules in the layer:
 
 | Module | Role |
 |---|---|
-| `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer`; `keep_latest_checkpoint` deletes a thread's older checkpoints after a take-back or a regenerate |
+| `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer`; `prune_thread` deletes a thread's older checkpoints in batches bounded in time, after every turn (`src/domains/conversations/checkpoint_prunes.py`, a detached task the shutdown cancels) and, to the end, after a take-back or a regenerate (`keep_latest_checkpoint`) |
 | `kb_mode.py` | Chooses agentic (tool-driven) vs systematic KB retrieval; `ERUDI_KB_AGENTIC` overrides |
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
@@ -395,7 +395,8 @@ conversation's title is what loads its model, which would otherwise hold the dra
 piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
 the downloads, cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
 the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier
-ones), clean up the engine, delete the ephemeral
+ones), clean up the engine, cancel the prunes of older checkpoints still running (at most
+2 s: the batch in flight rolls back), delete the ephemeral
 conversations still open (at most 10 s; the next start's sweep is the guarantee), close the
 checkpointer, close the KB store, and stop the PostgreSQL cluster last. Electron waits longer
 than the backend's own bound on all of this before it kills the process tree

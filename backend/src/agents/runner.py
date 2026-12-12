@@ -1942,7 +1942,8 @@ INTERRUPTED_WRITE_TIMEOUT_S = 10.0
 RETRACT_WRITE_TIMEOUT_S = 10.0
 # How long deleting a thread's older checkpoints may take
 # (``AgentRunner.aforget_older_checkpoints``), after the section of a
-# take-back or a regenerate: past it they stay, with one WARNING, and the
+# take-back or a regenerate: past it the ones not yet deleted stay (the
+# batches already committed stay deleted), with one WARNING, and the
 # take-back or the regenerate still succeeds. Measured on the real cluster:
 # 0.85 s for a thread of 300 turns never compacted (1,200 checkpoints, 285 MB
 # of message lists), 1 ms when its older checkpoints were already gone.
@@ -3826,13 +3827,14 @@ class AgentRunner:
 
         Called once the caller's exclusive section is over, so the work
         waiting for the section never waits for it: a turn that starts
-        meanwhile is safe, since the deletion runs in one transaction under
-        the saver's lock and keeps whatever checkpoint is the latest then.
-        Bounded by ``HISTORY_PRUNE_TIMEOUT_S``; a failure or a timeout is one
-        WARNING and never fails the take-back or the regenerate, whose write
-        is done: the older checkpoints then stay until the conversation is
-        deleted or its next take-back or regenerate, which deletes every
-        checkpoint but the latest."""
+        meanwhile is safe, since each batch of the deletion runs in one
+        transaction under the saver's lock and keeps whatever checkpoint is
+        the latest then. Bounded by ``HISTORY_PRUNE_TIMEOUT_S``; a failure or
+        a timeout is one WARNING and never fails the take-back or the
+        regenerate, whose write is done: the older checkpoints not yet
+        deleted then stay until the next turn that ends normally prunes them
+        (``src.domains.conversations.checkpoint_prunes``), or the
+        conversation is deleted."""
         if self.checkpointer is None:
             return
         try:
@@ -3843,14 +3845,14 @@ class AgentRunner:
         except asyncio.TimeoutError:
             logger.warning(
                 f"Thread {thread_id}: deleting the older checkpoints timed out after "
-                f"{HISTORY_PRUNE_TIMEOUT_S:g} s; they keep the removed messages until "
-                f"the conversation is deleted or rewritten again"
+                f"{HISTORY_PRUNE_TIMEOUT_S:g} s; those left keep the removed messages "
+                f"until the next turn or the conversation is deleted"
             )
             return
         except Exception:
             logger.warning(
-                f"Thread {thread_id}: deleting the older checkpoints failed; they keep "
-                f"the removed messages until the conversation is deleted or rewritten again",
+                f"Thread {thread_id}: deleting the older checkpoints failed; those left keep "
+                f"the removed messages until the next turn or the conversation is deleted",
                 exc_info=True,
             )
             return

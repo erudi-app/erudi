@@ -43,6 +43,7 @@ from src.core.exceptions import (
     DatabaseException,
     StateConflictException,
 )
+from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import DEFAULT_CONVERSATION_NAME, ConversationService
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -110,6 +111,11 @@ async def _send(service, conversation_id, question, turn_id=None) -> list:
         events,
     )
     await asyncio.wait_for(task, 10)
+    # The prune of older checkpoints the turn left (#815), on the real
+    # checkpointer: what the test reads next never races it.
+    running = checkpoint_prunes.running()
+    if running:
+        await asyncio.wait_for(asyncio.gather(*running), 10)
     return events
 
 
@@ -373,9 +379,10 @@ class TestRetract:
 
 
 class TestNothingOfItIsKept:
-    """The checkpointer keeps every checkpoint of a thread; the take-back
-    deletes the ones older than its own write, so the taken-back text is in
-    no row of the thread (``keep_latest_checkpoint``)."""
+    """A turn leaves its thread's latest checkpoint only (#815), which holds
+    it; the take-back writes a newer one without it and deletes every older
+    one, so the taken-back text is in no row of the thread
+    (``keep_latest_checkpoint``)."""
 
     @pytest.mark.usefixtures("checkpointer_tables")
     async def test_no_row_of_the_thread_holds_the_taken_back_turn(
@@ -404,7 +411,7 @@ class TestNothingOfItIsKept:
                     TABLES, 0
                 )
                 assert (await row_counts(url, str(conversation.id)))["checkpoints"] == 1
-                # Another conversation keeps its whole history.
+                # Another conversation is not touched.
                 assert await row_counts(url, str(other.id)) == other_rows
                 assert sum((await rows_holding(url, str(other.id), SECRET)).values()) > 0
 

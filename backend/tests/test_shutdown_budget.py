@@ -20,6 +20,7 @@ import run
 from src.agents.runner import INTERRUPTED_WRITE_TIMEOUT_S
 from src.core import api
 from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
+from src.domains.conversations.checkpoint_prunes import CHECKPOINT_PRUNE_CANCEL_SECONDS
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
 from src.ingestion.chunking import REAPER_JOIN_TIMEOUT_S
 
@@ -42,6 +43,7 @@ def test_the_backend_values_are_the_table_s():
     assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS == _BACKEND["graceful_shutdown_timeout_seconds"]
     assert api.CONVERSATION_WORK_STOP_SECONDS == _BACKEND["conversation_work_stop_seconds"]
     assert api.LOAD_STOP_TIMEOUT_SECONDS == _BACKEND["load_stop_seconds"]
+    assert CHECKPOINT_PRUNE_CANCEL_SECONDS == _BACKEND["checkpoint_prune_cancel_seconds"]
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
@@ -62,6 +64,9 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
             + api.DOWNLOAD_STOP_TIMEOUT_SECONDS,
             api.LOAD_STOP_TIMEOUT_SECONDS,
         )
+        # The checkpoint prunes still running are cancelled before the
+        # ephemeral purge (#815): a batch in flight rolls back.
+        + CHECKPOINT_PRUNE_CANCEL_SECONDS
         + SHUTDOWN_PURGE_SECONDS
         + _CHILD_JOINS_S
         + _BACKEND["postgres_stop_seconds"]

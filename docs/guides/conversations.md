@@ -1684,18 +1684,19 @@ if the table then failed: a new request would find the thread without the questi
 nothing). The checkpointer keeps a checkpoint per step of every turn, each with the whole message
 history of its time, so the ones before the write still hold the taken-back turn; every checkpoint
 of the thread but the latest is deleted, with the blobs and pending writes the latest does not read
-(`keep_latest_checkpoint` in `backend/src/agents/checkpoint.py`, one transaction scoped by the
-thread id, under the saver's own lock; langgraph's PostgreSQL saver has no prune of its own).
-Nothing reads an older checkpoint, and the latest one — its messages, its summary, its compaction
-pause — is left as it is, so the conversation goes on from there; no other thread is touched. It
-runs after the section, shielded like the writes (`AgentRunner.aforget_older_checkpoints`): the
-work that waited for the section — the message sent again at once — starts meanwhile, which is
-safe since the deletion keeps whatever checkpoint is the latest when it runs. It is bounded at 30 s
-(`HISTORY_PRUNE_TIMEOUT_S`; a thread of 300 turns never compacted, 1,200 checkpoints and 285 MB of
-message lists, takes under a second). A deletion that fails or passes the bound is one `WARNING`
-(`Thread N: deleting the older checkpoints ...`) and the take-back still succeeds; those
-checkpoints then stay until the conversation is deleted or its next take-back or regenerate, which
-deletes every checkpoint but the latest. Nothing is deleted when the thread was not written.
+(`keep_latest_checkpoint` in `backend/src/agents/checkpoint.py`: the batches of
+[The thread's older checkpoints](#the-threads-older-checkpoints), scoped by the thread id, run to
+the end). Nothing reads an older checkpoint, and the latest one — its messages, its summary, its
+compaction pause — is left as it is, so the conversation goes on from there; no other thread is
+touched. It runs after the section, shielded like the writes
+(`AgentRunner.aforget_older_checkpoints`): the work that waited for the section — the message sent
+again at once — starts meanwhile, which is safe since each batch keeps whatever checkpoint is the
+latest when it runs. It is bounded at 30 s (`HISTORY_PRUNE_TIMEOUT_S`; a thread of 300 turns never
+compacted, 1,200 checkpoints and 285 MB of message lists, takes under a second). A deletion that
+fails or passes the bound is one `WARNING` (`Thread N: deleting the older checkpoints ...`) and the
+take-back still succeeds; the checkpoints it had not deleted yet then stay until the next turn
+that ends normally prunes them, or the conversation is deleted. Nothing is deleted when the thread
+was not written.
 
 A stopped turn can outlive the section's wait (one still writing its answer, or closing its
 thread). A turn stopped while its model loads is not one of them: it ends at once and the load
@@ -1704,7 +1705,8 @@ only while its question row exists, checked in the same transaction under a row 
 also takes (`MessageRepository.create_answer`, `get_turn_tail`), and its thread closure has
 nothing to close, since the thread still ends on an answer. Such a turn, still writing after the
 section's bounded wait, may also leave a checkpoint later than the deletion that still holds the
-taken-back text; the conversation's next take-back or regenerate, or deleting it, removes it.
+taken-back text; the conversation's next turn that ends normally, its next take-back or
+regenerate, or deleting it, removes it.
 
 The thread is written before the table, and the turn's user row stays locked from the read to
 the table's commit. A failure between the two leaves the turn's rows, and the take-back answers an
@@ -1794,8 +1796,8 @@ Once the section is over, when the thread was written, its older checkpoints, wh
 replaced answer, are deleted as after a [take-back](#take-back-a-turn) (same bound, same `WARNING`,
 never stopping the regenerate), before the question runs again; the work that waited for the
 section is not held back by it. A turn still writing after the section's bounded wait may leave a
-later checkpoint that still holds the replaced answer; the conversation's next take-back or
-regenerate, or deleting it, removes it.
+later checkpoint that still holds the replaced answer; the conversation's next turn that ends
+normally, its next take-back or regenerate, or deleting it, removes it.
 
 Then the question runs as a fresh send of it would, with the attachments its send carried and
 nothing else (`regenerate.rebuild`). A row written by a query or by the queue settle records what
@@ -1860,12 +1862,13 @@ There is **no multi-tier memory**. Two mechanisms, and only two:
    by endpoints through the `get_checkpointer` dependency. The conversation id is the thread id, so a
    turn restores its own prior history without the caller replaying anything. The saver keeps a
    checkpoint per step, each with the whole message history of its time (`checkpoints`,
-   `checkpoint_blobs`, `checkpoint_writes`); only the latest is ever read. A
-   [take-back](#take-back-a-turn) or a [regenerate](#regenerate-the-answer) deletes the older ones
-   once its section is over, since they still hold the text it removed (a turn still writing after
-   the section's bounded wait may leave a later one, which the next take-back, regenerate or the
-   conversation's deletion removes); deleting the conversation deletes the whole thread. A compaction deletes nothing: the summarized messages stay in the
-   `messages` table, which the conversation still shows, and in the older checkpoints (see
+   `checkpoint_blobs`, `checkpoint_writes`); only the latest is ever read, so the older ones are
+   deleted after every turn that ends normally and right after a
+   [take-back](#take-back-a-turn) or a [regenerate](#regenerate-the-answer) (see
+   [The thread's older checkpoints](#the-threads-older-checkpoints)); deleting the conversation
+   deletes the whole thread. A compaction deletes nothing: the summarized messages stay in the
+   `messages` table, which the conversation still shows, and in the older checkpoints until the
+   turn's prune deletes them (see
    [What a conversation keeps](../privacy.md#what-a-conversation-keeps-and-when-it-goes)).
 
 2. **Summarization middleware (compaction).** `SummarizationMiddleware`
@@ -2215,6 +2218,53 @@ already in the thread would replace that message in place, which is why a reused
 the agent starts: a turn stopped before (while it waits for the generation lock or the model
 loads) leaves the thread as it was, its question and its interrupted line in the `messages`
 table only.
+
+### The thread's older checkpoints
+
+Every step of a turn writes a checkpoint, and each version of the message list it writes holds
+the whole history up to that step; only the latest checkpoint of the thread is ever read. The
+older ones are deleted, so the storage of a conversation stays the size of its latest state
+instead of growing with the square of its length:
+
+- **After every turn that ends normally** (its answer, or a curated failure), the service
+  schedules a prune of the thread (`backend/src/domains/conversations/checkpoint_prunes.py`) just
+  before the `done` event: a detached task, so neither `done` nor the next turn waits for it. One
+  prune runs per conversation at most; a turn that ends while its conversation's prune still runs
+  schedules none, since that prune picks the latest checkpoint again in every batch. A turn the
+  client stopped, or the backend stopped, schedules none: the next turn that ends normally prunes
+  what it left. No prune starts once the backend is stopping.
+- **After a take-back or a regenerate**, right after its section, to the end (see
+  [Take back a turn](#take-back-a-turn)): the older checkpoints still hold the removed text.
+
+The deletion (`prune_thread` in `backend/src/agents/checkpoint.py`; langgraph's PostgreSQL saver
+has no prune of its own) keeps the latest checkpoint of each namespace of the thread and deletes
+every other one, with the blobs and pending writes that latest checkpoint does not read (a blob is
+keyed by its channel and version, not by a checkpoint, so it goes when the latest checkpoint reads
+another version of its channel). It works in batches, each one transaction on the saver's
+connection under the saver's own lock, with `SET LOCAL statement_timeout` at 1 s
+(`PRUNE_BATCH_TIMEOUT_MS`): the lock is never held across batches, so another conversation's turn
+waits for one batch at most, and each batch picks the latest checkpoint again, so a turn of the
+same conversation that writes between two batches keeps what it reads. A batch starts at 128 rows,
+is halved when it took longer than 0.2 s and doubled when it took under a quarter of that, up to
+1,024 rows; one past the timeout rolls back and is tried again with a quarter of its rows, and a
+single row past the timeout ends the pass. Every batch that commits stays deleted: a pass after a
+turn works 5 s at most (`PRUNE_PASS_SECONDS`), and a thread holding thousands of older checkpoints
+is cleaned over a few turns, each pass going on from where the last one stopped. Measured on the
+real cluster, a thread of 300 turns never compacted (1,200 checkpoints, 285 MB of message lists)
+is pruned in under a second, and the next pass takes about a millisecond. The deletion needs no
+connection of its own: it runs on the saver's
+(`backend/src/launcher/postgres_settings.py`, `CHECKPOINTER_CONNECTIONS`).
+
+`backend.log` shows a routine pass at `DEBUG` only (`Thread N: older checkpoints deleted:
+checkpoint_blobs=..., checkpoint_writes=..., checkpoints=...`, followed by `the rest goes with the
+next turn` when the pass ran out of time). A pass that fails is one `WARNING` (`Thread N: deleting
+the older checkpoints failed; they stay until the next turn`, with the traceback): the
+conversation is not affected. When the backend stops, the lifespan cancels the prunes still
+running (`cancel_checkpoint_prunes`, before the ephemeral purge and the checkpointer close,
+bounded by `CHECKPOINT_PRUNE_CANCEL_SECONDS`, 2 s, in `backend/tests/fixtures/shutdown_budget.json`):
+the batch in flight is cancelled on the server and rolls back; a prune still running past the
+bound is one `WARNING` (`N checkpoint prune(s) still running ...`). Postgres reuses the space of
+the deleted rows once autovacuum has cleared them; the database files do not shrink.
 
 ### What the thread shows of a compaction
 

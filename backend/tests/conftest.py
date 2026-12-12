@@ -113,6 +113,17 @@ def _turns_running(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_checkpoint_prune_running(monkeypatch):
+    """A turn that ends normally on the real checkpointer leaves a detached
+    prune of its thread (#815) registered once per conversation; every test
+    starts with an empty registry, so a prune a previous test left on its
+    closed loop never refuses this test's."""
+    from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
+
+    monkeypatch.setattr(checkpoint_prunes, "_running", {})
+
+
+@pytest.fixture(autouse=True)
 def _loads_allowed(monkeypatch):
     """A test that walks a real shutdown path (``run.request_shutdown``, the
     lifespan) refuses every model load for the rest of the process, by

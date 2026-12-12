@@ -533,9 +533,9 @@ class TestRegenerate:
     async def test_no_row_of_the_thread_holds_the_replaced_answer(
         self, pg_test_cluster, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """The checkpointer keeps every checkpoint of a thread; the rewrite
-        deletes the ones older than its own write, so the replaced answer is
-        in no row of the thread (``keep_latest_checkpoint``), and the
+        """A turn leaves its thread's latest checkpoint only (#815), which
+        holds the answer; the rewrite writes a newer one and deletes every
+        older one, so the replaced answer is in no row of the thread (``keep_latest_checkpoint``), and the
         conversation goes on."""
         from src.agents.checkpoint import open_checkpointer
         from tests.test_checkpoint_history import SECRET, TABLES, rows_holding
