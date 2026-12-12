@@ -2635,8 +2635,42 @@ class TestSubprocessReal:
             s.setsockopt(_stdlib_socket.SOL_SOCKET, _stdlib_socket.SO_REUSEADDR, 1)
             s.bind(("127.0.0.1", port))  # must not raise
 
-    def test_switch_model_terminates_old_subprocess(self, mlx_test_model_path):
-        """Calling get_model_and_tokenizer with a new llm_id must kill the old proc."""
+    def test_switch_to_an_id_on_the_same_weights_keeps_the_child(self, mlx_test_model_path):
+        """A second model row on the same weights folder (a KB assistant and
+        its base, #755) adopts the live child: same process, re-keyed to the
+        new id, never stopped and respawned."""
+        try:
+            m1, _ = MLX_Engine.get_model_and_tokenizer(
+                llm_id="qwen-test",
+                llm_local_path=str(mlx_test_model_path),
+            )
+            proc, pid = m1["proc"], m1["pid"]
+            assert proc.is_alive()
+
+            m2, _ = MLX_Engine.get_model_and_tokenizer(
+                llm_id="qwen-test-bis",
+                llm_local_path=str(mlx_test_model_path),
+            )
+
+            assert m2["proc"] is proc
+            assert m2["pid"] == pid
+            assert proc.is_alive(), "the child serving the same weights was stopped"
+            assert MLX_Engine._model_id == "qwen-test-bis"
+            assert MLX_Engine.loaded_child_for("qwen-test-bis")
+            assert not MLX_Engine.loaded_child_for("qwen-test")
+            # The first id still reads as served by its weights (read-only probe).
+            assert MLX_Engine.loaded_child_serves("qwen-test", str(mlx_test_model_path))
+        finally:
+            MLX_Engine.cleanup()
+
+    def test_switch_to_other_weights_terminates_the_old_child(self, mlx_test_model_path, tmp_path):
+        """A model on another weights folder stops the live child and spawns
+        its own. The second folder links to the same files: the engine tells
+        weights apart by their folder, so no second download is needed."""
+        other_weights = tmp_path / "other-weights"
+        other_weights.mkdir()
+        for entry in Path(mlx_test_model_path).iterdir():
+            (other_weights / entry.name).symlink_to(entry.resolve())
         try:
             m1, _ = MLX_Engine.get_model_and_tokenizer(
                 llm_id="qwen-test",
@@ -2646,8 +2680,8 @@ class TestSubprocessReal:
             assert old_proc.is_alive()
 
             m2, _ = MLX_Engine.get_model_and_tokenizer(
-                llm_id="qwen-test-bis",
-                llm_local_path=str(mlx_test_model_path),
+                llm_id="qwen-other",
+                llm_local_path=str(other_weights),
             )
             for _ in range(20):
                 if not old_proc.is_alive():
@@ -2656,6 +2690,9 @@ class TestSubprocessReal:
             assert not old_proc.is_alive(), "old subprocess was not terminated on switch"
             assert m2["proc"] is not old_proc
             assert m2["proc"].is_alive()
+            assert Path(m2["model_path"]) == other_weights.resolve()
+            assert MLX_Engine._model_id == "qwen-other"
+            assert not MLX_Engine.loaded_child_serves("qwen-test", str(mlx_test_model_path))
         finally:
             MLX_Engine.cleanup()
 
