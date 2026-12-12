@@ -41,7 +41,7 @@ cd backend && pytest tests/quality -q -m "not quality"   # the engine's tests al
 
 ## Scenarios
 
-A scenario file (`*.json`) holds one scenario object or a list of them. Every key is checked at load: a typo is an error naming the file, the scenario and the fault, never a check silently skipped.
+A scenario file (`*.json`) holds one scenario object or a list of them. Every key is checked at load, and every value drawn from a declared set (languages, model capabilities, legs, profiles, checks and their parameters): a typo is an error naming the file, the scenario and the fault, never a check silently skipped. The legs and profiles are declared in `engine/scenario.py`, next to the session and workflow that provide them.
 
 ```json
 {
@@ -72,12 +72,12 @@ A scenario file (`*.json`) holds one scenario object or a list of them. Every ke
 | `schema` | `1` |
 | `id` | unique lowercase dotted name |
 | `covers` | the issues the scenario protects, as `#<number>` |
-| `requires` | `model_capabilities` (`tools`, `vision`, `thinking`), `min_params_b`, `app_capabilities`: a scenario whose needs the run does not meet is skipped, with the reason in the result |
-| `profile` | the backend environment the scenario runs under (`default` when absent); a run plays only the scenarios of its profile |
-| `legs` | the legs it runs on; absent means every leg |
+| `requires` | `model_capabilities` (among `tools`, `vision`, `thinking`), `min_params_b`, `app_capabilities`: a scenario whose needs the run does not meet is skipped, with the reason in the result |
+| `profile` | the backend environment the scenario runs under, among `default` (when absent), `ctx4096`, `kb_systematic`, `web_offline`; a run plays only the scenarios of its profile |
+| `legs` | the legs it runs on, among `ubuntu-cpu`, `windows-cpu`, `macos-mlx`; absent means every leg |
 | `setup` | handed to the session when it opens each sample's conversation |
 | `samples` | how many times the scenario runs, each in a fresh conversation (default 1) |
-| `steps` | `do` (an action: `ask`), `label` (default `s<index>`), `question` or `paraphrases` (exactly one), `lang` (ISO 639-1, needed by R7), `payload` (extra fields of the query request; never `question` nor `client_turn_id`, which the engine sets), `checks` |
+| `steps` | `do` (an action: `ask`), `label` (default `s<index>`), `question` or `paraphrases` (exactly one), `lang` (one of `en`, `fr`, `es`, `de`, `it`, `pt`, `zh`, `ja`, `ko`, the languages R7 can tell; needed by R7), `payload` (extra fields of the query request; never `question` nor `client_turn_id`, which the engine sets), `checks` |
 
 Each sample takes the next paraphrase (sample `i` asks `paraphrases[i % n]`). The model's recommended sampling settings apply: a scenario sets neither temperature nor `top_p`, and the backend resolves the model's own.
 

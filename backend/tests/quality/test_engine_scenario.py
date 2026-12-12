@@ -124,6 +124,16 @@ def test_a_valid_scenario_loads():
         (mutated(steps__1__label="notice"), "label"),
         (mutated(steps__0__payload={"question": "smuggled"}), "payload"),
         (mutated(steps__0__checks=["@structural", "R1"]), "twice"),
+        (mutated(steps__0__lang="french"), "french"),
+        (
+            mutated(
+                steps__0__checks=[{"id": "O2", "facts_any": ["x"]}, {"id": "R7", "lang": "eng"}]
+            ),
+            "eng",
+        ),
+        (mutated(requires__model_capabilities=["tool"]), "tool"),
+        (mutated(legs=["ubuntu"]), "ubuntu"),
+        (mutated(profile="ctx-4096"), "ctx-4096"),
     ],
 )
 def test_invalid_scenarios_are_refused_with_the_reason(data, needle):

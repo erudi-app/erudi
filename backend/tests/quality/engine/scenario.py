@@ -36,6 +36,7 @@ from typing import Any
 from .actions import ACTIONS
 from .checks import CHECKS, GROUPS, KAPPA, CheckParamError, validate_params
 from .context import RunContext
+from .detect import LANGUAGES
 
 SCHEMA = 1
 DEFAULT_PROFILE = "default"
@@ -45,6 +46,12 @@ _TOP_KEYS = {"schema", "id", "covers", "requires", "profile", "legs", "setup", "
 _REQUIRES_KEYS = {"model_capabilities", "min_params_b", "app_capabilities"}
 _STEP_KEYS = {"do", "label", "lang", "question", "paraphrases", "payload", "checks"}
 _ENGINE_PAYLOAD_KEYS = {"question", "client_turn_id"}
+# The declared vocabularies: a value outside them is a typo, refused at load.
+# A new leg or profile is declared here with the session and the workflow that
+# provide it.
+MODEL_CAPABILITIES = frozenset({"tools", "vision", "thinking"})
+LEGS = frozenset({"ubuntu-cpu", "windows-cpu", "macos-mlx"})
+PROFILES = frozenset({"default", "ctx4096", "kb_systematic", "web_offline"})
 KAPPA_MIN_SAMPLES = 3  # a capacity is judged two times in three
 
 
@@ -160,8 +167,8 @@ def _load_step(raw: Any, index: int, labels: dict, fail) -> Step:
     if has_paraphrases and not paraphrases:
         fail(f"step {label}: paraphrases must not be empty")
     lang = raw.get("lang")
-    if lang is not None and not (isinstance(lang, str) and lang.strip()):
-        fail(f"step {label}: lang must be an ISO 639-1 code")
+    if lang is not None and lang not in LANGUAGES:
+        fail(f"step {label}: lang {lang!r} is not one of {sorted(LANGUAGES)}")
     payload = raw.get("payload", {})
     if not isinstance(payload, dict) or set(payload) & _ENGINE_PAYLOAD_KEYS:
         fail(f"step {label}: payload must be an object without {sorted(_ENGINE_PAYLOAD_KEYS)}")
@@ -201,17 +208,24 @@ def load_scenario(data: Any, source: str = "<inline>") -> Scenario:
             _strings(caps, f"requires.{name}", fail)
         elif caps != []:
             fail(f"requires.{name} must be a list")
+    unknown_caps = set(model_caps) - MODEL_CAPABILITIES
+    if unknown_caps:
+        fail(
+            f"requires.model_capabilities: {sorted(unknown_caps)} not in {sorted(MODEL_CAPABILITIES)}"
+        )
     min_params = requires.get("min_params_b", 0.0)
     if isinstance(min_params, bool) or not isinstance(min_params, (int, float)) or min_params < 0:
         fail("requires.min_params_b must be a number of billions of parameters")
     profile = data.get("profile", DEFAULT_PROFILE)
-    if not isinstance(profile, str) or not profile:
-        fail("profile must be a name")
+    if profile not in PROFILES:
+        fail(f"profile {profile!r} is not one of {sorted(PROFILES)}")
     legs = data.get("legs")
     if legs is not None:
         legs = frozenset(_strings(legs, "legs", fail))
         if not legs:
             fail("legs must not be empty (leave it out to run on every leg)")
+        if legs - LEGS:
+            fail(f"legs {sorted(legs - LEGS)} are not in {sorted(LEGS)}")
     setup = data.get("setup", {})
     if not isinstance(setup, dict):
         fail("setup must be an object")

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .context import CheckContext, ModelInfo
-from .detect import detect_language, find_encoding_defect, find_loop, loop_tokens
+from .detect import LANGUAGES, detect_language, find_encoding_defect, find_loop, loop_tokens
 from .special_tokens import FIXED_SPECIAL_TOKENS
 from .turn import ERROR_EVENTS, Turn
 
@@ -87,7 +87,7 @@ def _is_positive(v: Any) -> bool:
 PARAM_TYPES: dict[str, tuple[Callable[[Any], bool], str]] = {
     "max_s": (_is_positive, "a positive number of seconds"),
     "max_words": (lambda v: _is_positive(v) and isinstance(v, int), "a positive integer"),
-    "lang": (_is_text, "an ISO 639-1 code"),
+    "lang": (lambda v: v in LANGUAGES, f"one of {sorted(LANGUAGES)}"),
     "first_tool": (_is_text, "a tool name"),
     "facts_any": (_is_text_list, "a non-empty list of strings"),
     "before": (lambda v: _is_text_list(v) and len(v) == 2, "two tool names"),
@@ -148,7 +148,7 @@ def validate_params(check_id: str, params: dict[str, Any]) -> None:
     for name, value in params.items():
         accepts, expected = PARAM_TYPES[name]
         if not accepts(value):
-            raise CheckParamError(f"{check_id}: {name} must be {expected}")
+            raise CheckParamError(f"{check_id}: {name} {value!r} must be {expected}")
 
 
 def check_class(check_id: str, model: ModelInfo) -> str:

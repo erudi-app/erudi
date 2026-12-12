@@ -47,6 +47,9 @@ STOPWORDS = {
     ),
 }
 
+# Every language `detect_language` can name: the only valid `lang` of a step or of R7.
+LANGUAGES = frozenset(STOPWORDS) | {"zh", "ja", "ko"}
+
 MIN_WORDS = 5  # below this, too little text to name a language
 MIN_SHARE = 0.15  # the winner's share of function words
 MIN_CJK_CHARS = 4
