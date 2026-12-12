@@ -114,7 +114,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 # explicitly.
 if str(spec_root) not in sys.path:
     sys.path.insert(0, str(spec_root))
-from pyi_build_flags import prepare_build_flags
+from pyi_build_flags import check_collected_flags_module, prepare_build_flags
 
 _build_flags = prepare_build_flags(workpath)
 print(f"[backend-mac-silicon.spec] SMOKE_BUILD={_build_flags.smoke}")
@@ -123,8 +123,9 @@ hiddenimports += _build_flags.hiddenimports
 # ── Analysis ──────────────────────────────────────────────────────────────────
 a = Analysis(
     ["run.py"],
-    # The generated build-flags module lives in the work path, not in backend/.
-    pathex=[str(spec_root), _build_flags.module_dir],
+    # The generated build-flags module lives in the work path, not in backend/,
+    # and its directory comes first so no stray copy elsewhere can win.
+    pathex=[_build_flags.module_dir, str(spec_root)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports + [
@@ -324,6 +325,10 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Fails the build unless the PYZ gets the generated build-flags module, and
+# no other `_erudi_build_flags.py` found on the way.
+check_collected_flags_module(a.pure, _build_flags)
 
 pyz = PYZ(a.pure)
 

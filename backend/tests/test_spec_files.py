@@ -450,17 +450,19 @@ def test_mac_signature_script_only_verifies_and_the_local_build_signs_ad_hoc():
 # The three specs compile `_erudi_build_flags.py` into the PYZ through
 # pyi_build_flags.prepare_build_flags (tests/test_pyi_build_flags.py). A spec
 # only runs under PyInstaller, so these tests execute each one with
-# PyInstaller's spec globals stubbed: what the stubbed Analysis receives is what
-# a real build analyses.
+# PyInstaller's spec globals stubbed. The stubbed Analysis records what it
+# receives and resolves the flags module the way PyInstaller does: the first
+# `pathex` directory that holds it wins.
 
 _SEAM_VARIABLES = (
-    # The backend's seam variables, plan §3.2.3. E1b defines them in the
-    # backend (SEAM_VARIABLES); the canary sets every one.
+    # The backend's seam variables (plan §3.2.3); the canary sets every one.
     "ERUDI_MOCK_INFERENCE_ARGV",
     "ERUDI_MOCK_MLX_SERVER",
     "ERUDI_MOCK_MLX_EMBEDDER",
     "ERUDI_MOCK_EMBEDDER_ARGV",
 )
+
+_FLAGS_FILE = "_erudi_build_flags.py"
 
 
 class _Recorded:
@@ -473,8 +475,16 @@ class _Recorded:
         self.scripts = []
 
 
-def _exec_spec(name, tmp_path, monkeypatch, *, smoke):
-    """Execute a spec as PyInstaller would, and return what its Analysis received."""
+def _resolve_by_pathex(pathex):
+    for directory in pathex:
+        candidate = pathlib.Path(directory) / _FLAGS_FILE
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex):
+    """Execute a spec as PyInstaller would, and return its stubbed Analysis."""
     import sys
     import types
 
@@ -498,8 +508,12 @@ def _exec_spec(name, tmp_path, monkeypatch, *, smoke):
     analyses = []
 
     def analysis(*args, **kwargs):
-        analyses.append(_Recorded(*args, **kwargs))
-        return analyses[-1]
+        recorded = _Recorded(*args, **kwargs)
+        found = resolve(kwargs["pathex"])
+        if found is not None and "_erudi_build_flags" in kwargs["hiddenimports"]:
+            recorded.pure = [("_erudi_build_flags", str(found), "PYMODULE")]
+        analyses.append(recorded)
+        return recorded
 
     path = _BACKEND / name
     namespace = {
@@ -515,18 +529,31 @@ def _exec_spec(name, tmp_path, monkeypatch, *, smoke):
     }
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
     (built,) = analyses
-    return built.kwargs
+    return built
 
 
-def _flags_value(pathex):
-    hits = [pathlib.Path(p) / "_erudi_build_flags.py" for p in pathex]
-    (module,) = [h for h in hits if h.is_file()]
+def _flags_value(analysis):
+    """SMOKE_BUILD of the flags module the Analysis collected."""
+    ((_, source, _),) = [e for e in analysis.pure if e[0] == "_erudi_build_flags"]
     namespace: dict = {}
-    exec(compile(module.read_text(encoding="utf-8"), str(module), "exec"), namespace)
+    exec(compile(pathlib.Path(source).read_text(encoding="utf-8"), source, "exec"), namespace)
     return namespace["SMOKE_BUILD"]
 
 
 _SPECS = ("backend.spec", "backend-cpu.spec", "backend-mac-silicon.spec")
+
+
+@pytest.fixture
+def decoy_flags_module():
+    """A stray `_erudi_build_flags.py` saying True, in the spec's own directory."""
+    decoy = _BACKEND / _FLAGS_FILE
+    if decoy.exists():
+        pytest.fail(f"{decoy} exists before the test: no build may carry it, remove it")
+    decoy.write_text("SMOKE_BUILD = True\n", encoding="utf-8")
+    try:
+        yield decoy
+    finally:
+        decoy.unlink()
 
 
 @pytest.mark.unit
@@ -537,13 +564,13 @@ def test_a_release_build_compiles_the_false_flag_and_leaves_the_seams_out(
     from src.core.build_flags import SEAM_PACKAGES
 
     analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=False)
-    assert _flags_value(analysis["pathex"]) is False
-    assert "_erudi_build_flags" in analysis["hiddenimports"]
+    assert _flags_value(analysis) is False
+    assert "_erudi_build_flags" in analysis.kwargs["hiddenimports"]
     for package in SEAM_PACKAGES:
-        assert package in analysis["excludes"], package
+        assert package in analysis.kwargs["excludes"], package
     # The flags module is generated in the build's work directory, never in
     # the source tree that dev runs import from.
-    assert not (_BACKEND / "_erudi_build_flags.py").exists()
+    assert not (_BACKEND / _FLAGS_FILE).exists()
 
 
 @pytest.mark.unit
@@ -552,10 +579,42 @@ def test_a_smoke_build_compiles_the_true_flag_and_keeps_the_seams(name, tmp_path
     from src.core.build_flags import SEAM_PACKAGES
 
     analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=True)
-    assert _flags_value(analysis["pathex"]) is True
-    assert "_erudi_build_flags" in analysis["hiddenimports"]
+    assert _flags_value(analysis) is True
+    assert "_erudi_build_flags" in analysis.kwargs["hiddenimports"]
     for package in SEAM_PACKAGES:
-        assert package not in analysis["excludes"], package
+        assert package not in analysis.kwargs["excludes"], package
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_a_stray_flags_module_beside_the_spec_does_not_win(
+    name, tmp_path, monkeypatch, decoy_flags_module
+):
+    # The work directory comes first in pathex, so a stray file in backend/
+    # cannot turn a release into a smoke build.
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=False)
+    assert pathlib.Path(analysis.kwargs["pathex"][0]) == tmp_path / "work" / "erudi_build_flags"
+    assert _flags_value(analysis) is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_the_build_fails_when_the_analysis_collects_another_flags_module(
+    name, tmp_path, monkeypatch, decoy_flags_module
+):
+    # Whatever puts it first (a hook, a path added later), a flags module
+    # collected from anywhere but the generated file fails the build.
+    with pytest.raises(SystemExit, match="_erudi_build_flags"):
+        _exec_spec(
+            name, tmp_path, monkeypatch, smoke=False, resolve=lambda pathex: decoy_flags_module
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_the_build_fails_when_the_analysis_misses_the_flags_module(name, tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="_erudi_build_flags"):
+        _exec_spec(name, tmp_path, monkeypatch, smoke=False, resolve=lambda pathex: None)
 
 
 @pytest.mark.unit

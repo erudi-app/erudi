@@ -158,7 +158,7 @@ for _absent in _llama.skipped:
 # the seam packages (the inference mocks of the packaged E2E) out of the
 # analysis. The frozen backend reads the constant, never the variable
 # (src/core/build_flags.py).
-from pyi_build_flags import prepare_build_flags
+from pyi_build_flags import check_collected_flags_module, prepare_build_flags
 
 _build_flags = prepare_build_flags(workpath)
 print(f"[backend.spec] SMOKE_BUILD={_build_flags.smoke}")
@@ -407,8 +407,9 @@ _runtime_hooks = [str(spec_root / "pyi_rth_libpq.py")] if IS_LINUX else []
 
 a = Analysis(
     ["run.py"],
-    # The generated build-flags module lives in the work path, not in backend/.
-    pathex=[str(spec_root), _build_flags.module_dir],
+    # The generated build-flags module lives in the work path, not in backend/,
+    # and its directory comes first so no stray copy elsewhere can win.
+    pathex=[_build_flags.module_dir, str(spec_root)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -447,6 +448,10 @@ for _name, _src in _llama_runtime_dlls:
 
 # Fails the build if any path (a hook, a future package) puts cuBLAS elsewhere.
 assert_cublas_only_in_cuda_bin(a.binaries, a.datas)
+
+# Fails the build unless the PYZ gets the generated build-flags module, and
+# no other `_erudi_build_flags.py` found on the way.
+check_collected_flags_module(a.pure, _build_flags)
 
 pyz = PYZ(a.pure)
 

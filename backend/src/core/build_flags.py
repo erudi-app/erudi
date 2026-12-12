@@ -1,26 +1,25 @@
 """The compiled smoke-build flag, read fail-closed.
 
-The packaged E2E replaces the inference children with test doubles through
-"seams": points in the engines that read an ``ERUDI_MOCK_*`` variable. A seam
-is a test mock, not an option of the app, so it may act only where
-``smoke_build_enabled()`` returns True:
+``smoke_build_enabled()`` is the lock every inference-mock seam checks before
+it reads an ``ERUDI_MOCK_*`` variable:
 
-* outside a frozen build (dev, the test suite): always, like a pytest mock;
-* in a frozen build: only when the ``_erudi_build_flags`` module the
+* outside a frozen build (dev, the test suite): open, like a pytest mock;
+* in a frozen build: open only when the ``_erudi_build_flags`` module the
   PyInstaller spec compiled into the PYZ says ``SMOKE_BUILD = True``, exactly.
-  A frozen build without that module, or with any other value, keeps the seams
-  closed: a frozen build never falls back to the dev answer.
+  A frozen build without that module, with one loaded from anywhere but the
+  PYZ, or with any other value, keeps the lock closed: a frozen build never
+  falls back to the dev answer.
 
-The specs write the module at build time (``backend/pyi_build_flags.py``): the
-test builds of ``app-build-smoke.yml`` compile ``True``, every release
-``False``. A release also leaves the seam code out entirely: every module of
-``SEAM_PACKAGES`` is excluded from its PyInstaller analysis, so a release has
-nothing to unlock. ``release.yml`` checks both on the frozen backend of each
-leg before it publishes (``scripts/ci/check_build_flags.py``, and a canary
-boot with every seam variable set).
+The specs write the module at build time (``backend/pyi_build_flags.py``):
+``True`` in the smoke builds of ``app-build-smoke.yml``, ``False`` in every
+release. ``src.seams`` is the package reserved for seam code (``SEAM_PACKAGES``),
+excluded from the analysis of every release, so a release carries no seam
+code at all. ``release.yml`` checks both on each leg's frozen backend before
+it publishes (``scripts/ci/check_build_flags.py``, then a canary boot with
+every seam variable set).
 
-Stdlib only, and importable by file path: the spec helper and the CI check
-load it without importing the ``src`` package.
+Stdlib only, and importable by file path: the spec helper loads it without
+importing the ``src`` package.
 """
 
 from __future__ import annotations
@@ -32,14 +31,18 @@ import sys
 #: The module the PyInstaller specs generate and compile into the PYZ.
 FLAGS_MODULE = "_erudi_build_flags"
 
-#: Packages that hold the seam code. Excluded from the analysis of every
-#: release build, and absent from its PYZ (checked at the tag). Seam code lives
-#: in these packages only, and nothing imports them but a call site that has
-#: checked ``smoke_build_enabled()`` first.
+#: The packages reserved for seam code: excluded from the analysis of every
+#: release build, absent from its PYZ (checked at the tag). Only a call site
+#: that has checked ``smoke_build_enabled()`` imports them.
 SEAM_PACKAGES: tuple[str, ...] = ("src.seams",)
 
 #: What ``compiled_smoke_build()`` returns when there is no compiled flag.
 MISSING = object()
+
+# PyInstaller's loader for the modules of the PYZ (PyInstaller 6,
+# PyInstaller/loader/pyimod02_importers.py). Matched by name: the class lives
+# in the frozen bootstrap, not in an importable package.
+_PYZ_LOADER = "PyiFrozenLoader"
 
 
 def _frozen() -> bool:
@@ -47,11 +50,22 @@ def _frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def _from_the_pyz(module) -> bool:
+    loader = getattr(getattr(module, "__spec__", None), "loader", None)
+    return type(loader).__name__ == _PYZ_LOADER
+
+
 def compiled_smoke_build() -> object:
-    """``SMOKE_BUILD`` as compiled into this build, or ``MISSING``."""
+    """``SMOKE_BUILD`` as compiled into this build, or ``MISSING``.
+
+    In a frozen build, a flags module that did not come out of the PYZ (a
+    stray ``_erudi_build_flags.py`` on ``sys.path``) counts as missing.
+    """
     try:
         flags = importlib.import_module(FLAGS_MODULE)
     except ImportError:
+        return MISSING
+    if _frozen() and not _from_the_pyz(flags):
         return MISSING
     return getattr(flags, "SMOKE_BUILD", MISSING)
 

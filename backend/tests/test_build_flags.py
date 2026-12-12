@@ -1,15 +1,16 @@
 """The compiled smoke-build flag and its fail-closed accessor (#739, plan §3.2).
 
-The inference-mock seams of the packaged E2E read their environment variables
-only when ``smoke_build_enabled()`` says so. A frozen build decides from the
-``_erudi_build_flags`` module the PyInstaller spec compiled into it, and only an
-exact ``SMOKE_BUILD = True`` opens the lock: a frozen build without the module,
-or with any other value, keeps it closed. Outside a frozen build (dev, tests)
-the lock is open, like a pytest mock.
+``smoke_build_enabled()`` is the lock every inference-mock seam checks. A
+frozen build decides from the ``_erudi_build_flags`` module the PyInstaller
+spec compiled into its PYZ, and only an exact ``SMOKE_BUILD = True`` opens the
+lock: a frozen build without the module, with one loaded from anywhere but the
+PYZ, or with any other value, keeps it closed. Outside a frozen build (dev,
+tests) the lock is open, like a pytest mock.
 """
 
 from __future__ import annotations
 
+import importlib.machinery
 import sys
 import types
 
@@ -26,8 +27,14 @@ def frozen(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
 
 
-def _install_flags(monkeypatch, **attrs):
+class PyiFrozenLoader:
+    """Stands for PyInstaller's loader of the modules in the PYZ (matched by name)."""
+
+
+def _install_flags(monkeypatch, loader=PyiFrozenLoader, **attrs):
     module = types.ModuleType(build_flags.FLAGS_MODULE)
+    if loader is not None:
+        module.__spec__ = importlib.machinery.ModuleSpec(build_flags.FLAGS_MODULE, loader())
     for name, value in attrs.items():
         setattr(module, name, value)
     monkeypatch.setitem(sys.modules, build_flags.FLAGS_MODULE, module)
@@ -41,6 +48,25 @@ def _remove_flags(monkeypatch):
 class TestFailClosed:
     def test_frozen_without_the_module_is_closed(self, frozen, monkeypatch):
         _remove_flags(monkeypatch)
+        assert build_flags.smoke_build_enabled() is False
+
+    def test_frozen_with_a_module_on_disk_is_closed(self, frozen, monkeypatch, tmp_path):
+        # A `_erudi_build_flags.py` found on sys.path (beside the executable,
+        # in the working directory) shadows nothing: only the PYZ's counts.
+        (tmp_path / f"{build_flags.FLAGS_MODULE}.py").write_text("SMOKE_BUILD = True\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        monkeypatch.delitem(sys.modules, build_flags.FLAGS_MODULE, raising=False)
+        assert build_flags.smoke_build_enabled() is False
+        assert build_flags.build_flags_report()[0] == "SMOKE_BUILD=missing"
+
+    @pytest.mark.parametrize("loader", [None, importlib.machinery.SourceFileLoader])
+    def test_frozen_with_a_module_not_loaded_from_the_pyz_is_closed(
+        self, frozen, monkeypatch, loader
+    ):
+        if loader is None:
+            _install_flags(monkeypatch, loader=None, SMOKE_BUILD=True)
+        else:
+            _install_flags(monkeypatch, loader=lambda: loader("x", "/x.py"), SMOKE_BUILD=True)
         assert build_flags.smoke_build_enabled() is False
 
     def test_frozen_with_false_is_closed(self, frozen, monkeypatch):

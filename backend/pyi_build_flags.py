@@ -96,3 +96,20 @@ def prepare_build_flags(workpath, environ: Mapping[str, str] = os.environ) -> Bu
         hiddenimports=[FLAGS_MODULE],
         excludes=[] if smoke else list(SEAM_PACKAGES),
     )
+
+
+def check_collected_flags_module(pure, flags: BuildFlags) -> None:
+    """Fail the build unless Analysis collected the generated flags module.
+
+    ``pure`` is Analysis's TOC of Python modules, ``(name, source path,
+    typecode)`` entries. A ``_erudi_build_flags.py`` found first anywhere else
+    (a stray copy beside the spec, a path a hook adds) would compile its own
+    value into the PYZ, so any other source, or none, stops the build.
+    """
+    expected = (Path(flags.module_dir) / f"{FLAGS_MODULE}.py").resolve()
+    sources = [entry[1] for entry in pure if entry[0] == FLAGS_MODULE]
+    if len(sources) != 1 or Path(sources[0]).resolve() != expected:
+        raise SystemExit(
+            f"{FLAGS_MODULE} must be collected from {expected} alone; Analysis collected "
+            f"{sources or 'nothing'}. Remove the stray copy, then build again."
+        )
