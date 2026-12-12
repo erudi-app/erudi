@@ -2734,13 +2734,31 @@ class TestToolCallReal:
     Its template shows the call as `{{"name": ..., "arguments": ...}}` and the
     model copies the doubled braces; without the tolerant parser the turn
     ends with no content and no tool call.
+
+    Each assertion carries the whole choice as JSON (a plain object would be
+    shortened in the report), and with ``ERUDI_TEST_ARTIFACTS_DIR`` set the
+    child's log is copied there before the orderly stop deletes it: CI keeps
+    both when the call does not come back as expected.
     """
+
+    @staticmethod
+    def _keep_child_log(model) -> None:
+        target = os.environ.get("ERUDI_TEST_ARTIFACTS_DIR")
+        if not target or not isinstance(model, dict):
+            return
+        log_path = MLX_Engine._child_log_path_of(model.get("proc"))
+        if log_path and Path(log_path).exists():
+            import shutil
+
+            Path(target).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(log_path, Path(target) / f"tool-call-{Path(log_path).name}")
 
     def test_the_tool_call_comes_back_structured(self, mlx_test_model_path):
         import json as _json
 
         import requests
 
+        model = None
         try:
             model, _ = MLX_Engine.get_model_and_tokenizer(
                 llm_id="qwen-test",
@@ -2778,11 +2796,13 @@ class TestToolCallReal:
             )
             assert r.status_code == 200, r.text
             choice = r.json()["choices"][0]
+            seen = _json.dumps(choice, ensure_ascii=False)
             calls = choice["message"].get("tool_calls") or []
-            assert [c["function"]["name"] for c in calls] == ["get_weather"], choice
-            assert _json.loads(calls[0]["function"]["arguments"]) == {"city": "Paris"}
-            assert choice["finish_reason"] == "tool_calls"
+            assert [c["function"]["name"] for c in calls] == ["get_weather"], seen
+            assert _json.loads(calls[0]["function"]["arguments"]) == {"city": "Paris"}, seen
+            assert choice["finish_reason"] == "tool_calls", seen
         finally:
+            self._keep_child_log(model)
             MLX_Engine.cleanup()
 
 
