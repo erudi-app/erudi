@@ -1,8 +1,7 @@
 name: Quality
 
-# The quality workflow: tests on real models, run on the hosted runners.
-# Today it holds the MLX integration suite (`pytest -m mlx_only`, the tests
-# backend-ci deselects); the regression legs on small real models join it.
+# Tests on real models, run on the hosted runners. The workflow holds the MLX
+# integration suite: `pytest -m mlx_only`, the tests backend-ci deselects.
 #
 # NOT a required check, and it must never become one. Its jobs are skipped
 # when a pull request does not touch what they test (the `paths` job below),
@@ -11,27 +10,35 @@ name: Quality
 # unfiltered, and why this one may filter.
 #
 # No `merge_group` trigger: the queue waits only on required checks, and this
-# workflow adds no macOS minute to it. No `schedule` trigger either: nothing
-# runs at night. A release tag runs it in full; `workflow_dispatch` runs it on
-# demand.
+# workflow adds no macOS minute to it. No `schedule` trigger: nothing runs at
+# night. A draft pull request runs nothing; a release tag runs everything;
+# `workflow_dispatch` runs it on demand.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       purpose:
-        description: 'run: one pass. calibrate: the repetitions that arm a regression gate (no MLX integration run).'
+        description: 'run: the MLX integration suite. calibrate: runs no test job (the integration suite does not run on calibrate).'
         type: choice
         options: [run, calibrate]
         default: run
       frozen_from:
-        description: 'Test the frozen backend of a release draft, as "release:vX.Y.Z". Empty: the source tree.'
+        description: 'Reserved for testing the frozen backend of a release draft ("release:vX.Y.Z"). No job reads it: any non-empty value fails the run.'
         type: string
         default: ''
 
 # Each job grants itself what it needs.
 permissions: {}
+
+# One run per pull request: a new push cancels the pull request's own run in
+# progress, never another pull request's. Tags and dispatches each get their
+# own group and are never cancelled.
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Decides which jobs this run needs. On a pull request: the files the pull
@@ -39,6 +46,7 @@ jobs:
   # parent is the base branch). On a tag or a dispatch: everything.
   paths:
     name: paths
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -47,7 +55,8 @@ jobs:
       mlx: ${{ steps.surface.outputs.mlx }}
     steps:
       # The inputs reach the shell through `env:` only, and are checked
-      # before anything uses them.
+      # before anything uses them. `frozen_from` fails closed: no job tests a
+      # frozen backend, so a run that asks for one must not pass as if it had.
       - name: Check the dispatch inputs
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -58,15 +67,11 @@ jobs:
             run|calibrate) ;;
             *) echo "::error::purpose must be run or calibrate"; exit 1 ;;
           esac
-          if [ -n "$FROZEN_FROM" ] && ! [[ "$FROZEN_FROM" =~ ^release:v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::frozen_from must be empty or release:vX.Y.Z"
+          if [ -n "$FROZEN_FROM" ]; then
+            echo "::error::frozen_from is not read by any job of this workflow; leave it empty"
             exit 1
           fi
-          {
-            echo "purpose: \`$PURPOSE\`, frozen_from: \`${FROZEN_FROM:-(source tree)}\`"
-            echo
-            echo "The MLX integration suite always runs from the source tree."
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "purpose: \`$PURPOSE\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout the merge commit and its parents
         if: github.event_name == 'pull_request'
@@ -85,8 +90,6 @@ jobs:
             git diff --name-only HEAD^1 HEAD > changed.txt
             python3 scripts/ci/mlx_surface.py < changed.txt >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = workflow_dispatch ] && [ "$PURPOSE" = calibrate ]; then
-            # Calibration repeats the regression legs; the integration suite
-            # would only hold the macOS runner they need.
             echo "mlx=false" >> "$GITHUB_OUTPUT"
           else
             echo "mlx=true" >> "$GITHUB_OUTPUT"
@@ -104,21 +107,24 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-    # At most one macOS job of this workflow at a time on pull requests: the
-    # five macOS runners of the organisation are shared with the required
-    # checks. A pull request run waiting here can be replaced by a newer one;
-    # the check is not required, so that costs nothing but the stale run. A tag
-    # or a dispatch gets a group of its own, so a pull request never cancels it.
+    # At most one macOS job of this workflow at a time across all pull
+    # requests: the five macOS runners of the organisation are shared with the
+    # required checks. GitHub keeps one job running and one pending in the
+    # group; when a third queues, the pending one is cancelled, even when it
+    # belongs to another pull request. A cancelled job did not run: re-run it
+    # by hand from the pull request's checks ("Re-run jobs"). A tag or a
+    # dispatch gets a group of its own, so a pull request never cancels it.
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}', github.run_id) }}
       cancel-in-progress: false
     env:
       PYTHONUNBUFFERED: 1
       # The model `mlx_test_model_path` (backend/tests/conftest.py) loads,
-      # about 280 MB. Downloaded on every run, never put in the Actions cache:
-      # the cache is written from main only and its budget goes to what main
-      # needs (pip, the e5 GGUF, llama-server).
+      # about 280 MB, at the commit it pins. Downloaded on every run, never put
+      # in the Actions cache: the cache is written from main only and its
+      # budget goes to what main needs (pip, the e5 GGUF, llama-server).
       MLX_TEST_MODEL_REPO: mlx-community/Qwen2.5-0.5B-Instruct-4bit
+      MLX_TEST_MODEL_REVISION: a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3
     defaults:
       run:
         shell: bash
@@ -128,15 +134,26 @@ jobs:
         with:
           persist-credentials: false
 
-      # The same cache key as backend-ci's macos-15 leg (same runner, same
-      # Python, same requirement files): this job reads that entry and adds
-      # none of its own.
       - name: Set up Python 3.12
+        id: python
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: backend/requirements/**
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      # Restore only: this job never writes a cache entry. The key and the
+      # folder are the ones actions/setup-python gives backend-ci's macos-15
+      # leg (same runner, same Python, same requirement files), so the job
+      # reads that entry.
+      - name: Restore backend-ci's pip cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: setup-python-macOS-arm64-python-${{ steps.python.outputs.python-version }}-pip-${{ hashFiles('backend/requirements/**') }}
+          restore-keys: setup-python-macOS-arm64-python-${{ steps.python.outputs.python-version }}-pip
 
       - name: Install pip, wheel, setuptools
         run: python -m pip install --upgrade pip wheel setuptools
@@ -151,25 +168,27 @@ jobs:
           $py -m pip install -r backend/requirements/entrypoints/dev/mac-silicon.txt -c backend/venv/lock-constraints.txt
 
       # Fetched before the tests, with retries, so a Hugging Face outage fails
-      # here under its own name instead of as skipped tests. The fixture then
-      # finds the model in the local cache.
+      # here under its own name instead of as skipped tests. The suite then
+      # runs offline on this copy.
       - name: Fetch the MLX test model
         run: |
+          fetch='import os; from huggingface_hub import snapshot_download; print(snapshot_download(os.environ["MLX_TEST_MODEL_REPO"], revision=os.environ["MLX_TEST_MODEL_REVISION"]))'
           for attempt in 1 2 3; do
-            if backend/venv/bin/python -c 'import os; from huggingface_hub import snapshot_download; print(snapshot_download(os.environ["MLX_TEST_MODEL_REPO"]))'; then
+            if backend/venv/bin/python -c "$fetch"; then
               exit 0
             fi
-            echo "::warning::download attempt $attempt of $MLX_TEST_MODEL_REPO failed"
-            sleep $((attempt * 20))
+            echo "::warning::download attempt $attempt of $MLX_TEST_MODEL_REPO@$MLX_TEST_MODEL_REVISION failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
           done
           echo "::error::could not download $MLX_TEST_MODEL_REPO from Hugging Face (infrastructure, not a test failure)"
           exit 1
 
-      # TestToolCallReal is deselected here: it measures what a 0.5B model can
-      # do, and on the runner's paravirtual GPU the model writes unbalanced
-      # braces where the Mac writes a valid call. It runs in its own step
-      # below, reported but not gating, until a calibration says otherwise.
+      # TestToolCallReal is deselected here and runs in its own step below,
+      # reported but not gating: it failed once on this runner and passes on a
+      # Mac, and the cause is not established. It stays advisory until it is.
       - name: Run the MLX integration suite
+        env:
+          HF_HUB_OFFLINE: '1'
         run: |
           cd backend
           venv/bin/python -m pytest tests/ -m mlx_only -q -rs --durations=15 \
@@ -177,28 +196,36 @@ jobs:
             --deselect tests/test_mlx_engine_server.py::TestToolCallReal
 
       # The fixture skips instead of failing when it cannot run (wrong host,
-      # failed download): a green pytest step alone proves nothing.
+      # missing model): a green pytest step alone proves nothing.
       - name: Check that the suite really ran
         if: ${{ !cancelled() }}
         run: backend/venv/bin/python scripts/ci/check_mlx_junit.py backend/mlx-junit.xml
 
+      # Advisory. When it fails, its assertion carries the whole response and
+      # the child's log is kept in test-artifacts/, both uploaded below.
       - name: Tool-call capacity of the 0.5B model (reported, not gating)
+        id: tool-call
         if: ${{ !cancelled() }}
         continue-on-error: true
+        env:
+          HF_HUB_OFFLINE: '1'
+          ERUDI_TEST_ARTIFACTS_DIR: test-artifacts
         run: |
           cd backend
-          if ! venv/bin/python -m pytest "tests/test_mlx_engine_server.py::TestToolCallReal" -q -rs; then
-            echo "::warning::TestToolCallReal failed on the runner (a capacity test, not a gate)"
+          if ! venv/bin/python -m pytest tests/test_mlx_engine_server.py::TestToolCallReal -q -rs --junitxml=tool-call-junit.xml; then
+            echo "::warning::TestToolCallReal failed on the runner (advisory: the cause is not established)"
             exit 1
           fi
 
-      - name: Upload the report and the logs
-        if: failure()
+      - name: Upload the reports and the logs
+        if: ${{ failure() || steps.tool-call.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
           name: mlx-integration-${{ github.run_id }}
           path: |
             backend/mlx-junit.xml
+            backend/tool-call-junit.xml
+            backend/test-artifacts/
             backend/logs/
           if-no-files-found: ignore
           retention-days: 14

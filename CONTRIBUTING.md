@@ -210,7 +210,7 @@ Each domain has `endpoints.py` (FastAPI routes), `repository.py` (DB queries) an
 cd backend
 source venv/bin/activate
 pytest tests/                                            # full suite (local Mac)
-pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"    # exactly what CI runs
+pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"    # exactly what backend-ci runs
 pytest tests/ -m "mlx_only"                              # only MLX integration (Mac; CI: quality.yml)
 pytest tests/ -m "e2e"                                   # only full-stack e2e tests
 ```
@@ -392,6 +392,16 @@ Every gate runs twice: once on your pull request, then again in the merge queue 
 your branch merged with `main`. A green pull request can still fail in the queue if
 `main` moved underneath it — that is the point of the second pass, not a flake.
 
+If your change touches the MLX surface (the MLX engine and its direct
+collaborators, listed in `scripts/ci/mlx_surface.py`), **`quality.yml`** adds a
+macOS check, `mlx-integration (macos-15)`: it runs `pytest tests/ -m mlx_only`
+on a real small model with the real `mlx_vlm` child. It is not required and never
+runs in the merge queue, but read it as you would a red test. A draft pull
+request does not run it. If it shows as cancelled, it did not run (only one
+such macOS job runs at a time across pull requests): re-run it by hand. It also
+runs on every release tag and on demand (`workflow_dispatch`). To run it
+locally on an Apple Silicon Mac: `cd backend && pytest tests/ -m mlx_only`.
+
 If your change touches `scripts/dev/backend/build-llamacpp-*` or the llama.cpp
 submodule, **`llamacpp-build.yml`** will compile the inference binary for you and
 then start it. It is the only place in CI that does either, so treat a failure
@@ -415,7 +425,9 @@ build as well, for the processor engine: `release.yml` compiles it on the CUDA
 legs, checks each copy at its own path, starts the CPU copy there too, and refuses
 a CPU folder that holds the CUDA runtime. `llamacpp-build.yml` compiles all four
 builds that ship (CPU and CUDA, Linux and Windows). Neither workflow runs
-inference; the release QA pass on real hardware is the first thing that does.
+inference: no CI job runs a llama.cpp model, and the release QA pass on real
+hardware is the first thing that does. The MLX engine is the exception: the
+`mlx-integration` job above runs it on a real model.
 
 Then:
 
