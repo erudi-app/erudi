@@ -153,7 +153,7 @@ def test_the_result_is_machine_readable(tmp_path):
     assert result["schema"] == RESULT_SCHEMA
     assert result["leg"] == "ubuntu-cpu"
     assert result["model"]["id"] == "qwen3-1.7b"
-    assert result["summary"] == {PASS: 1, FAIL: 0, NOT_MEASURED: 0}
+    assert result["summary"] == {PASS: 1, FAIL: 0, NOT_MEASURED: 0, "nothing_ran": False}
     path = tmp_path / "out" / "result.json"
     write_result(result, path)
     assert json.loads(path.read_text(encoding="utf-8")) == result
@@ -304,7 +304,8 @@ def test_skipped_scenarios_are_reported_with_their_reason():
     (entry,) = result["scenarios"]
     assert "vision" in entry["skipped"]
     assert session.asked == []
-    assert result["summary"] == {PASS: 0, FAIL: 0, NOT_MEASURED: 0}
+    # every scenario skipped: a run that judged nothing, which the caller counts red
+    assert result["summary"] == {PASS: 0, FAIL: 0, NOT_MEASURED: 0, "nothing_ran": True}
 
 
 @pytest.mark.unit
@@ -448,3 +449,9 @@ def test_a_failed_cold_start_fails_its_scenario_and_the_run_goes_on():
     assert all("unload refused" in v["detail"] for v in failed["verdicts"])
     assert verdict(result, "R1", sid="n1.format.b")["status"] == PASS
     assert result["summary"][FAIL] == 2
+
+
+@pytest.mark.unit
+def test_an_empty_scenario_list_ran_nothing():
+    result, _ = run([])
+    assert result["summary"]["nothing_ran"] is True

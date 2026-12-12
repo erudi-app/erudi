@@ -13,11 +13,13 @@
          "verdicts": [{"step", "check", "class", "status", "detail", "samples",
                        "measured", "failures", "failed_samples", "attention"}]}
       ],
-      "summary": {"pass": n, "fail": n, "not_measured": n}
+      "summary": {"pass": n, "fail": n, "not_measured": n, "nothing_ran": bool}
     }
 
-`summary` counts verdicts. Whether a failing verdict blocks anything is decided
-later, against the calibration ledger: the result only says what was observed.
+`summary` counts verdicts; `nothing_ran` is true when no scenario ran (every one
+skipped, or none given), a run that judged nothing, which its caller counts
+red. The result only says what was observed: whether a failing verdict blocks
+anything is not the engine's decision.
 """
 
 from __future__ import annotations
@@ -33,10 +35,12 @@ RESULT_SCHEMA = 1
 
 
 def build_result(run: RunContext, entries: list[dict[str, Any]]) -> dict[str, Any]:
-    summary = {PASS: 0, FAIL: 0, NOT_MEASURED: 0}
+    summary: dict[str, Any] = {PASS: 0, FAIL: 0, NOT_MEASURED: 0}
     for entry in entries:
         for verdict in entry.get("verdicts", []):
             summary[verdict["status"]] += 1
+    # Every scenario skipped (or none given): the run judged nothing at all.
+    summary["nothing_ran"] = not any("verdicts" in entry for entry in entries)
     return {
         "schema": RESULT_SCHEMA,
         "leg": run.leg,
