@@ -249,6 +249,7 @@ erudi/
 ```bash
 cd backend && pytest tests/                                       # full suite
 cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only"  # what CI runs
+cd tools/eval-harness && pytest tests --timeout=300          # the eval harness suite, also run by CI
 ruff check backend scripts tools                                        # lint
 ruff format --check backend scripts tools                               # ruff is also the formatter
 
