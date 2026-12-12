@@ -41,7 +41,7 @@ cd backend && pytest tests/                              # full suite (local Mac
 cd backend && pytest tests/test_engines.py -x            # single file
 cd backend && pytest tests/ -k "test_name"               # by name
 cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only"  # CI mode (Linux)
-cd backend && pytest tests/ -m mlx_only                  # MLX integration only (Mac)
+cd backend && pytest tests/ -m mlx_only                  # MLX integration only (Mac; CI: quality.yml)
 ERUDI_TEST_THINKING=1 pytest tests/ -k thinking          # opt-in regression: <think> tokens
 ERUDI_TEST_GEMMA=1 pytest tests/ -k gemma                # opt-in regression: Gemma <end_of_turn> EOS
 
@@ -188,7 +188,39 @@ wrong flavour, drop a sibling library, or lose the executable bit. The CUDA legs
 of `release.yml` compile and bundle the CPU flavour too (the processor engine runs
 it), and check each copy at its own path: the CPU copy is started there as well,
 and must not carry the CUDA runtime. Neither runs
-inference; only the release QA pass on real hardware does.
+inference: no CI job runs a llama.cpp model, only the release QA pass on real
+hardware does. The MLX engine is the exception: `quality.yml`, below, runs it on
+a real model.
+
+Not a gate either, and it must never become a required check:
+**`quality.yml`**, the tests on real models. Its `mlx-integration` job runs
+`pytest tests/ -m mlx_only` on `macos-15` (Metal works on the hosted runner) with
+the real `mlx_vlm` child and the fixture model at the commit
+`MLX_TEST_MODEL_REVISION` pins (`tests/conftest.py`), downloaded on every run
+(the suite then runs with `HF_HUB_OFFLINE=1`) and never cached. The job only
+restores backend-ci's pip cache and writes no cache entry. It runs on pull
+requests that touch the MLX surface, on `v*` tags and on `workflow_dispatch`.
+The surface (`scripts/ci/mlx_surface.py`, kept honest by
+`tests/test_mlx_integration_ci.py`) is the MLX engine and its direct
+collaborators; the agent layer the end-to-end tests also go through
+(`runner.py`, `chat_model.py`) is left off it, because it changes too often for
+the macOS runners, and is covered at the tag and on dispatch. The `paths` job
+skips the suite otherwise, which is why this workflow may filter. Dispatch
+inputs: `purpose` `run` runs the suite, `calibrate` runs no test job;
+`frozen_from` is read by no job, so any non-empty value fails the run. Never in
+the merge queue, never at night (no `schedule`), nothing on a draft pull
+request. A new push cancels the pull request's own run; across pull requests at
+most one of its macOS jobs runs at a time (`concurrency: quality-macos`), and
+GitHub cancels a pending one when another queues: a cancelled job did not run,
+re-run it by hand. The MLX fixture skips instead of failing when it cannot run,
+so `scripts/ci/check_mlx_junit.py` reads the junit report and fails the job
+unless the sentinel test passed, none failed and every skip is one of the
+opt-in ones it lists (an xfail, or a module-level skip of a module with no
+`mlx_only` test, is reported, not counted). `TestToolCallReal` runs in a
+separate step that reports without gating: it failed once on the runner and
+passes on a Mac, and the cause is not established; it stays advisory until it
+is. On a failure the step keeps the whole response in the assertion and the
+child's log (`ERUDI_TEST_ARTIFACTS_DIR`), and the job uploads both.
 
 ## Logs
 
