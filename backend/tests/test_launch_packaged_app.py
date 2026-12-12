@@ -382,6 +382,8 @@ cdp = http.server.HTTPServer(("127.0.0.1", 0), Cdp)
 health = http.server.HTTPServer(("127.0.0.1", 0), Health)
 for server in (cdp, health):
     threading.Thread(target=server.serve_forever, daemon=True).start()
+import time
+time.sleep(float(os.environ.get("FAKE_PUBLISH_DELAY", "0")))
 (root / "electron" / "DevToolsActivePort").write_text(f"{cdp.server_address[1]}\\n/devtools/x\\n")
 say(f"Backend reported ready on port {health.server_address[1]}; confirming health...")
 if mode == "sigterm":
@@ -412,6 +414,14 @@ def _fake_app(tmp_path, mode):
     return proc, root
 
 
+def _published_port(root):
+    # A cold interpreter on a loaded runner can take far longer than a second to
+    # publish its port: wait generously, and never carry on with a missing one.
+    port = launch.wait_for(lambda: launch.read_devtools_port(root), 90)
+    assert port is not None, "the fake app never published its DevTools port"
+    return port
+
+
 def _reap(proc):
     if proc.poll() is None:
         launch.kill_tree(proc)
@@ -421,7 +431,7 @@ def _reap(proc):
 def test_page_close_stage_quits_an_app_that_exits_on_json_close(tmp_path):
     proc, root = _fake_app(tmp_path, "close")
     try:
-        port = launch.wait_for(lambda: launch.read_devtools_port(root), 20)
+        port = _published_port(root)
         result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=10)
     finally:
         _reap(proc)
@@ -434,7 +444,7 @@ def test_page_close_stage_quits_an_app_that_exits_on_json_close(tmp_path):
 def test_sigterm_stage_quits_an_app_that_exits_on_sigterm(tmp_path):
     proc, root = _fake_app(tmp_path, "sigterm")
     try:
-        port = launch.wait_for(lambda: launch.read_devtools_port(root), 20)
+        port = _published_port(root)
         result = launch.stop_app(proc, launch.shutdown_stages("darwin", port), grace=10)
     finally:
         _reap(proc)
@@ -447,12 +457,38 @@ def test_sigterm_stage_quits_an_app_that_exits_on_sigterm(tmp_path):
 def test_linux_ladder_falls_through_to_sigterm_when_page_close_does_not_quit(tmp_path):
     proc, root = _fake_app(tmp_path, "sigterm")  # ignores /json/close
     try:
-        port = launch.wait_for(lambda: launch.read_devtools_port(root), 20)
+        port = _published_port(root)
         result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=2)
     finally:
         _reap(proc)
     assert result.graceful
     assert result.stage == "sigterm"
+
+
+def test_no_stage_is_built_around_a_missing_devtools_port():
+    assert [n for n, _ in launch.shutdown_stages("linux", None)] == ["sigterm"]
+    assert [n for n, _ in launch.shutdown_stages("win32", None)] == ["taskkill"]
+    assert [n for n, _ in launch.shutdown_stages("darwin", None)] == ["sigterm"]
+    with pytest.raises(ValueError):
+        launch.close_pages(None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
+def test_ladder_quits_an_app_whose_port_is_not_published_yet(tmp_path, monkeypatch):
+    """The race: the app is asked to quit before it wrote DevToolsActivePort."""
+    monkeypatch.setenv("FAKE_PUBLISH_DELAY", "3")
+    proc, root = _fake_app(tmp_path, "sigterm")
+    try:
+        assert launch.read_devtools_port(root) is None  # not published yet
+        stages = launch.shutdown_stages("linux", launch.read_devtools_port(root))
+        launch_log = []
+        result = launch.stop_app(proc, stages, grace=30)
+        launch_log.extend(result.errors)
+    finally:
+        _reap(proc)
+    assert result.graceful
+    assert result.stage == "sigterm"
+    assert launch_log == []  # no stage failed on a "None" port
 
 
 def _run_main(

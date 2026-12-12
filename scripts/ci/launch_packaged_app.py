@@ -208,6 +208,8 @@ def close_pages(cdp_port: int) -> None:
     `window-all-closed`), which runs its graceful backend shutdown. macOS keeps
     an app alive without a window, so it never uses this.
     """
+    if not isinstance(cdp_port, int) or cdp_port <= 0:
+        raise ValueError(f"no DevTools port to close pages on: {cdp_port!r}")
     base = f"http://127.0.0.1:{cdp_port}"
     with urllib.request.urlopen(f"{base}/json/list", timeout=5) as response:
         targets = json.loads(response.read())
@@ -237,18 +239,20 @@ def _sigterm(proc) -> None:
     os.kill(proc.pid, signal.SIGTERM)
 
 
-def shutdown_stages(platform: str, cdp_port: int):
+def shutdown_stages(platform: str, cdp_port: int | None):
     """The graceful ways to ask the app to quit, gentlest first.
 
     Electron on POSIX turns SIGTERM into app.quit(), hence before-quit. macOS
     has no page-close stage: closing the last window never quits there.
     """
-    close = ("cdp-close-pages", lambda proc: close_pages(cdp_port))
+    # Without a DevTools port (the app never published one) there is no page to
+    # close: the OS-level stages still run.
+    close = [("cdp-close-pages", lambda proc: close_pages(cdp_port))] if cdp_port else []
     if platform == "win32":
-        return [close, ("taskkill", _taskkill)]
+        return [*close, ("taskkill", _taskkill)]
     if platform == "darwin":
         return [("sigterm", _sigterm)]
-    return [close, ("sigterm", _sigterm)]
+    return [*close, ("sigterm", _sigterm)]
 
 
 @dataclasses.dataclass
@@ -395,7 +399,7 @@ def _check_launch(proc, started, data_root, args, result) -> None:
 
 def _check_shutdown(proc, data_root, args, result) -> None:
     """Step 3: close the app, then look for what it must not leave behind."""
-    stages = shutdown_stages(PLATFORM, result.get("cdp_port") or 0)
+    stages = shutdown_stages(PLATFORM, result.get("cdp_port") or read_devtools_port(data_root))
     stop = stop_app(proc, stages, args.grace)
     result["shutdown_stage"] = stop.stage
     result["shutdown_seconds"] = round(stop.elapsed, 1)
