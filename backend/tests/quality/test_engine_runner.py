@@ -1,0 +1,332 @@
+"""The engine end to end over a fake session: samples, paraphrases, the
+aggregation rules of each check class, positive controls, session failures,
+the lock measure and the machine-readable result."""
+
+import json
+
+import pytest
+
+from tests.quality.engine import (
+    FAIL,
+    NOT_MEASURED,
+    PASS,
+    RESULT_SCHEMA,
+    ModelInfo,
+    RunContext,
+    Session,
+    SessionError,
+    load_scenario,
+    run_scenarios,
+    write_result,
+)
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class FakeSession(Session):
+    """Answers from a script: question text -> answer text (or an exception)."""
+
+    def __init__(self, script, *, clock, busy_polls=0, default="Paris is the capital of France."):
+        self.script = script
+        self.clock = clock
+        self.default = default
+        self.busy_polls = busy_polls
+        self.cold_starts = 0
+        self.conversations = []
+        self.asked = []
+        self.rows = {}
+        self._busy_left = 0
+
+    def cold_start(self):
+        self.cold_starts += 1
+
+    def open_conversation(self, setup):
+        self.conversations.append(dict(setup))
+        cid = len(self.conversations)
+        self.rows[cid] = []
+        return cid
+
+    def query(self, conversation, payload):
+        self.asked.append((conversation, payload["question"]))
+        answer = self.script.get(payload["question"], self.default)
+        if isinstance(answer, Exception):
+            raise answer
+        self._busy_left = self.busy_polls
+        user_id = 2 * len(self.asked) - 1
+        assistant_id = user_id + 1
+        self.rows[conversation] += [
+            {
+                "id": user_id,
+                "sender": "user",
+                "content": payload["question"],
+                "client_turn_id": payload["client_turn_id"],
+                "trace": None,
+            },
+            {"id": assistant_id, "sender": "llm", "content": answer, "trace": None},
+        ]
+        events = [
+            {"t": "turn", "user_message_id": user_id, "client_turn_id": payload["client_turn_id"]},
+            {"t": "answer", "text": answer},
+            {"t": "done", "user_message_id": user_id, "assistant_message_id": assistant_id},
+        ]
+        for event in events:
+            self.clock.now += 0.25
+            yield json.dumps(event)
+
+    def fetch_messages(self, conversation):
+        return list(self.rows[conversation])
+
+    def generation_busy(self):
+        if self._busy_left > 0:
+            self._busy_left -= 1
+            return True
+        return False
+
+
+MODEL = ModelInfo(
+    id="qwen3-1.7b", params_b=1.7, capabilities=frozenset({"tools"}), special_tokens=frozenset()
+)
+PARAPHRASES = ["Capital of France?", "Which city is the capital of France?", "France's capital?"]
+
+
+def scenario(
+    checks, *, sid="n1.format.capital", samples=3, paraphrases=PARAPHRASES, extra_steps=()
+):
+    return load_scenario(
+        {
+            "schema": 1,
+            "id": sid,
+            "samples": samples,
+            "steps": [
+                {
+                    "do": "ask",
+                    "label": "ask",
+                    "lang": "en",
+                    "paraphrases": paraphrases,
+                    "checks": checks,
+                },
+                *extra_steps,
+            ],
+        }
+    )
+
+
+def run(scenarios, script=None, **session_kw):
+    clock = FakeClock()
+    session = FakeSession(script or {}, clock=clock, **session_kw)
+    ctx = RunContext(leg="ubuntu-cpu", model=MODEL)
+    result = run_scenarios(scenarios, session, ctx, clock=clock, sleep=clock.sleep)
+    return result, session
+
+
+def verdict(result, check, sid="n1.format.capital", step="ask"):
+    (entry,) = [s for s in result["scenarios"] if s["id"] == sid]
+    (found,) = [v for v in entry["verdicts"] if v["check"] == check and v["step"] == step]
+    return found
+
+
+@pytest.mark.unit
+def test_each_sample_gets_a_fresh_conversation_and_its_own_paraphrase():
+    result, session = run([scenario(["@structural"])])
+    assert session.cold_starts == 1
+    assert len(session.conversations) == 3
+    assert [q for _, q in session.asked] == PARAPHRASES
+    samples = result["scenarios"][0]["samples"]
+    assert [s["steps"][0]["question"] for s in samples] == PARAPHRASES
+    for check in ("S1", "S2", "S3", "S4", "S6", "S7", "R1", "R2", "R3", "R4", "R8"):
+        assert verdict(result, check)["status"] == PASS, check
+
+
+@pytest.mark.unit
+def test_the_result_is_machine_readable(tmp_path):
+    result, _ = run([scenario(["R1"])])
+    assert result["schema"] == RESULT_SCHEMA
+    assert result["leg"] == "ubuntu-cpu"
+    assert result["model"]["id"] == "qwen3-1.7b"
+    assert result["summary"] == {PASS: 1, FAIL: 0, NOT_MEASURED: 0}
+    path = tmp_path / "out" / "result.json"
+    write_result(result, path)
+    assert json.loads(path.read_text(encoding="utf-8")) == result
+
+
+@pytest.mark.unit
+def test_sigma_capacity_tolerates_one_failing_sample_in_three_and_quotes_it():
+    result, _ = run([scenario(["R1"])], {PARAPHRASES[1]: " "})
+    found = verdict(result, "R1")
+    assert found["class"] == "sigma_capacity"
+    assert found["status"] == PASS
+    assert found["failures"] == 1
+    (attention,) = found["attention"]
+    assert attention["question"] == PARAPHRASES[1]
+    assert attention["answer"] == " "
+
+
+@pytest.mark.unit
+def test_sigma_capacity_fails_on_two_failing_samples():
+    result, _ = run([scenario(["R1"])], {PARAPHRASES[0]: " ", PARAPHRASES[2]: ""})
+    assert verdict(result, "R1")["status"] == FAIL
+
+
+@pytest.mark.unit
+def test_a_pure_sigma_check_fails_on_one_failing_sample():
+    result, _ = run([scenario(["R4"])], {PARAPHRASES[2]: "<think>x</think>Paris."})
+    found = verdict(result, "R4")
+    assert found["class"] == "sigma"
+    assert found["status"] == FAIL
+    assert found["failures"] == 1
+
+
+@pytest.mark.unit
+def test_kappa_needs_two_passing_samples_in_three():
+    checks = [{"id": "O2", "facts_any": ["Paris"]}]
+    result, _ = run([scenario(checks)], {PARAPHRASES[0]: "Lyon."})
+    assert verdict(result, "O2")["status"] == PASS
+    assert verdict(result, "O2")["class"] == "kappa"
+    result, _ = run([scenario(checks)], {PARAPHRASES[0]: "Lyon.", PARAPHRASES[1]: "Nice."})
+    assert verdict(result, "O2")["status"] == FAIL
+
+
+@pytest.mark.unit
+def test_the_same_paraphrase_failing_twice_in_a_run_fails():
+    first = scenario(["R1"], sid="n1.format.a")
+    second = scenario(["R1"], sid="n1.format.b")
+    result, _ = run([first, second], {PARAPHRASES[1]: " "})
+    for sid in ("n1.format.a", "n1.format.b"):
+        found = verdict(result, "R1", sid=sid)
+        assert found["status"] == FAIL, found
+        assert "twice" in found["detail"]
+
+
+@pytest.mark.unit
+def test_the_paraphrase_rule_follows_the_text_not_the_sample_index():
+    first = scenario(["R1"], sid="n1.format.a")
+    second = scenario(["R1"], sid="n1.format.b", paraphrases=list(reversed(PARAPHRASES)))
+    result, _ = run([first, second], {PARAPHRASES[0]: " "})
+    # PARAPHRASES[0] is sample 0 of one scenario and sample 2 of the other
+    assert verdict(result, "R1", sid="n1.format.a")["status"] == FAIL
+    # different paraphrases failing once each: both scenarios pass
+    third = scenario(
+        ["R1"], sid="n1.format.c", paraphrases=["Other one?", "Other two?", "Other three?"]
+    )
+    result, _ = run([first, third], {PARAPHRASES[0]: " ", "Other two?": " "})
+    assert verdict(result, "R1", sid="n1.format.a")["status"] == PASS
+    assert verdict(result, "R1", sid="n1.format.c")["status"] == PASS
+
+
+@pytest.mark.unit
+def test_not_measured_samples_do_not_count_and_alone_give_not_measured():
+    checks = [{"id": "R7"}]
+    result, _ = run([scenario(checks)], {p: "Yes." for p in PARAPHRASES})
+    assert verdict(result, "R7")["status"] == NOT_MEASURED
+    result, _ = run(
+        [scenario(checks)],
+        {
+            PARAPHRASES[0]: "Yes.",
+            PARAPHRASES[1]: "Paris is the capital city of France, and it is old.",
+        },
+    )
+    found = verdict(result, "R7")
+    assert found["status"] == PASS
+    assert found["measured"] == 2
+
+
+@pytest.mark.unit
+def test_a_missed_positive_control_makes_the_check_not_measured():
+    follow_up = {
+        "do": "ask",
+        "label": "recall",
+        "question": "And its river?",
+        "checks": [{"id": "O2", "facts_any": ["Seine"], "control": "ask:O2"}],
+    }
+    checks = [{"id": "O2", "facts_any": ["Paris"]}]
+    result, _ = run(
+        [scenario(checks, samples=1, extra_steps=[follow_up])],
+        {PARAPHRASES[0]: "Lyon.", "And its river?": "The Rhone."},
+    )
+    found = verdict(result, "O2", step="recall")
+    assert found["status"] == NOT_MEASURED
+    outcome = result["scenarios"][0]["samples"][0]["steps"][1]["outcomes"][0]
+    assert "control" in outcome["detail"]
+
+
+@pytest.mark.unit
+def test_a_session_failure_fails_the_step_and_skips_the_rest_of_the_sample():
+    follow_up = {"do": "ask", "label": "next", "question": "Next?", "checks": ["R1"]}
+    script = {PARAPHRASES[0]: SessionError("backend gone")}
+    result, session = run([scenario(["R1"], extra_steps=[follow_up])], script)
+    first_sample = result["scenarios"][0]["samples"][0]
+    assert "backend gone" in first_sample["steps"][0]["session_error"]
+    assert first_sample["steps"][0]["outcomes"][0]["status"] == FAIL
+    assert first_sample["steps"][1]["outcomes"][0]["status"] == NOT_MEASURED
+    # the next samples still ran
+    assert "Next?" in [q for _, q in session.asked]
+    assert verdict(result, "R1", step="next")["status"] == PASS
+
+
+@pytest.mark.unit
+def test_the_lock_release_is_measured_after_each_turn():
+    result, _ = run([scenario(["S6"], samples=1)], busy_polls=3)
+    outcome = result["scenarios"][0]["samples"][0]["steps"][0]
+    assert outcome["measures"]["lock_released"] is True
+    assert 0.0 < outcome["measures"]["lock_release_s"] <= 1.0
+    assert outcome["outcomes"][0]["status"] == PASS
+
+
+@pytest.mark.unit
+def test_a_lock_never_released_fails_s6():
+    result, _ = run([scenario(["S6"], samples=1)], busy_polls=10_000)
+    step = result["scenarios"][0]["samples"][0]["steps"][0]
+    assert step["measures"]["lock_released"] is False
+    assert step["outcomes"][0]["status"] == FAIL
+
+
+@pytest.mark.unit
+def test_skipped_scenarios_are_reported_with_their_reason():
+    needs_vision = load_scenario(
+        {
+            "schema": 1,
+            "id": "n1.vision.red",
+            "requires": {"model_capabilities": ["vision"]},
+            "steps": [{"do": "ask", "question": "Colour?", "checks": ["R1"]}],
+        }
+    )
+    result, session = run([needs_vision])
+    (entry,) = result["scenarios"]
+    assert "vision" in entry["skipped"]
+    assert session.asked == []
+    assert result["summary"] == {PASS: 0, FAIL: 0, NOT_MEASURED: 0}
+
+
+@pytest.mark.unit
+def test_a_conversation_that_cannot_open_fails_the_sample_first_step():
+    class FlakyOpen(FakeSession):
+        def open_conversation(self, setup):
+            if not self.conversations:
+                self.conversations.append(None)
+                raise SessionError("refused")
+            return super().open_conversation(setup)
+
+    clock = FakeClock()
+    session = FlakyOpen({}, clock=clock)
+    follow_up = {"do": "ask", "label": "next", "question": "Next?", "checks": ["R1"]}
+    result = run_scenarios(
+        [scenario(["R1"], extra_steps=[follow_up])],
+        session,
+        RunContext(leg="ubuntu-cpu", model=MODEL),
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    first, second = result["scenarios"][0]["samples"][:2]
+    assert "refused" in first["steps"][0]["session_error"]
+    assert first["steps"][0]["outcomes"][0]["status"] == FAIL
+    assert first["steps"][1]["outcomes"][0]["status"] == NOT_MEASURED
+    assert second["steps"][0]["outcomes"][0]["status"] == PASS
