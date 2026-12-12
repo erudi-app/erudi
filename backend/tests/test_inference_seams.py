@@ -42,6 +42,7 @@ from src.core.exceptions import EngineException
 from src.engines import _mlx_vlm_server_runner as runner
 from src.engines import base_llama_cpp_engine
 from src.engines.cpu_engine import CPU_Engine
+from src.engines.cuda_engine import CUDA_Engine
 from src.ingestion import llama_embedder
 
 pytestmark = pytest.mark.unit
@@ -206,38 +207,165 @@ class TestLlamaSeam:
         assert popen == []
 
 
+_SERVER = str(Path("/opt/erudi/bin/llama-server"))
+
+#: What every llama-server spawn carries after the engine's own argv.
+_TAIL = [
+    "--api-key",
+    _KEY,
+    "--no-slots",
+    "--no-webui",
+    "-np",
+    "1",
+    "--cache-ram",
+    "0",
+    "--no-cache-idle-slots",
+]
+
+
+def _spawned_argv(engine, monkeypatch, popen, model: Path, **ctx) -> list[str]:
+    """The argv ``engine._spawn_child`` hands to ``Popen`` for the binary ``_SERVER``."""
+    monkeypatch.setattr(
+        engine, "_find_llama_server", classmethod(lambda cls, install_dir=None: Path(_SERVER))
+    )
+    monkeypatch.setattr(engine, "_build_spawn_env", classmethod(lambda cls, **kw: {}))
+    monkeypatch.setattr(
+        base_llama_cpp_engine.BaseLlamaCppEngine,
+        "_attach_output_drainer",
+        classmethod(lambda cls, p, d: None),
+    )
+    engine._spawn_child(model_path=model, alias="erudi-7", port=27207, **ctx)
+    (argv,) = popen
+    return argv
+
+
+def _with_mmproj(tmp_path: Path) -> tuple[Path, Path]:
+    model = _model(tmp_path)
+    mmproj = model.parent / "mmproj-m.gguf"
+    mmproj.write_bytes(b"GGUF")
+    return model, mmproj
+
+
 class TestFullSpawnArgv:
-    def test_it_is_the_argv_passed_to_popen(self, monkeypatch, tmp_path, popen):
-        server = _install(monkeypatch, tmp_path / "app", with_binary=True)
-        model = _model(tmp_path)
-        mmproj = model.parent / "mmproj-m.gguf"
-        mmproj.write_bytes(b"GGUF")
+    """The argv passed to ``Popen``, written out: ``_full_spawn_argv`` is the
+    argv the binary gets and the one the inference mock is held to."""
 
-        CPU_Engine._spawn_child(model_path=model, alias="erudi-7", port=27207, ctx_size=8192)
+    def test_cpu_with_a_window_and_a_projector(self, monkeypatch, tmp_path, popen):
+        model, mmproj = _with_mmproj(tmp_path)
+        argv = _spawned_argv(CPU_Engine, monkeypatch, popen, model, ctx_size=8192)
+        assert argv == [
+            _SERVER,
+            "-m",
+            str(model),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "27207",
+            "--alias",
+            "erudi-7",
+            "-c",
+            "8192",
+            "-ngl",
+            "0",
+            "--jinja",
+            "--mmproj",
+            str(mmproj),
+            *_TAIL,
+        ]
 
-        (argv,) = popen
+    def test_cpu_left_to_fit(self, monkeypatch, tmp_path, popen):
+        # No window sized (an unreadable header): no -c, llama-server's fit.
+        argv = _spawned_argv(CPU_Engine, monkeypatch, popen, _model(tmp_path), ctx_size=None)
+        assert argv == [
+            _SERVER,
+            "-m",
+            str(_model(tmp_path)),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "27207",
+            "--alias",
+            "erudi-7",
+            "-ngl",
+            "0",
+            "--jinja",
+            *_TAIL,
+        ]
+
+    def test_cuda_with_a_window_and_a_projector(self, monkeypatch, tmp_path, popen):
+        model, mmproj = _with_mmproj(tmp_path)
+        argv = _spawned_argv(
+            CUDA_Engine,
+            monkeypatch,
+            popen,
+            model,
+            ctx_size=40960,
+            gpu_layers=-1,
+            fit_target_mib=1024,
+        )
+        assert argv == [
+            _SERVER,
+            "-m",
+            str(model),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "27207",
+            "--alias",
+            "erudi-7",
+            "-c",
+            "40960",
+            "-ngl",
+            "-1",
+            "-fitt",
+            "1024",
+            "--jinja",
+            "--mmproj",
+            str(mmproj),
+            *_TAIL,
+        ]
+
+    def test_cuda_left_to_fit_with_the_windows_margin(self, monkeypatch, tmp_path, popen):
+        # The 4096 floor does not fit: no -c, fit places the layers with the
+        # margin CUDA overstates (#661).
+        argv = _spawned_argv(
+            CUDA_Engine,
+            monkeypatch,
+            popen,
+            _model(tmp_path),
+            ctx_size=None,
+            gpu_layers=-1,
+            fit_target_mib=12635,
+        )
+        assert argv == [
+            _SERVER,
+            "-m",
+            str(_model(tmp_path)),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "27207",
+            "--alias",
+            "erudi-7",
+            "-ngl",
+            "-1",
+            "-fitt",
+            "12635",
+            "--jinja",
+            *_TAIL,
+        ]
+
+    def test_full_spawn_argv_is_what_popen_gets(self, monkeypatch, tmp_path, popen):
+        model, _ = _with_mmproj(tmp_path)
+        argv = _spawned_argv(CPU_Engine, monkeypatch, popen, model, ctx_size=8192)
         assert argv == CPU_Engine._full_spawn_argv(
-            program=[str(server)],
+            program=[_SERVER],
             model_path=model,
             alias="erudi-7",
             port=27207,
             api_key=_KEY,
             ctx_size=8192,
         )
-        assert argv[argv.index("--mmproj") + 1] == str(mmproj)
-        assert argv[argv.index("-c") + 1] == "8192"
-        _security_flags_in(argv)
-
-    def test_every_item_is_a_string(self, tmp_path):
-        argv = CPU_Engine._full_spawn_argv(
-            program=["llama-server"],
-            model_path=_model(tmp_path),
-            alias="a",
-            port=1,
-            api_key=_KEY,
-            ctx_size=512,
-        )
-        assert all(isinstance(item, str) for item in argv)
 
 
 # ====================== The embedder seam (Windows/Linux) ======================
