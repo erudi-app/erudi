@@ -428,6 +428,58 @@ async def test_the_checkpoint_keeps_the_full_results_after_a_compaction():
     assert kept_results and kept_results[0].content == _text(1500, "r") + KB_TAIL
 
 
+def _numeric_result_under_a_marker_era_anchor():
+    """A numeric Knowledge Base result (20,000 digits: about 20,000 real
+    tokens, 5,000 at chars/4), then a later turn whose first hop was measured
+    when that result was sent as a short marker (r = 1.0 on a 600-token
+    request that did not hold the result), then the next question."""
+    return [
+        HumanMessage("question 1", id="q1"),
+        _stamped(
+            "",
+            1000,
+            1000,
+            msg_id="call1",
+            tool_calls=[{"name": KB, "args": {}, "id": "functions.kb:0"}],
+        ),
+        ToolMessage("4" * 20_000 + KB_TAIL, name=KB, tool_call_id="functions.kb:0", id="res1"),
+        AIMessage("answer 1", id="ans1"),
+        HumanMessage("question 2", id="q2"),
+        _stamped("answer 2", 600, 600, msg_id="ans2"),
+        HumanMessage("question 3", id="q3"),
+    ]
+
+
+async def test_a_light_copy_the_anchor_never_measured_costs_at_least_its_own_weight():
+    """The anchor's ratio was measured on a request that sent the past result
+    as a marker: applied to the light copy, it would count 20,000 digits as
+    5,000 tokens. A past result before the anchor costs at least its own
+    script weight, so the turn compacts instead of overflowing."""
+    window = 16_000
+    state = _numeric_result_under_a_marker_era_anchor()
+    mw = _mw(window, summary=_ScriptedSummaryModel(messages=iter([])))
+
+    after = _after(await mw.abefore_model({"messages": state}, None))
+
+    assert after[0].additional_kwargs == {"lc_source": "summarization"}
+    assert "res1" not in {m.id for m in after}
+
+
+async def test_the_counters_weigh_that_light_copy_at_its_own_weight():
+    mw = _mw(100_000)
+    state = _numeric_result_under_a_marker_era_anchor()
+    await mw.abefore_model({"messages": state}, None)
+
+    light = past_result_copy(state[2])
+    assert mw.token_counter([state[2]]) == _cost(light, counter_weight(light))
+    assert mw.token_counter([state[2]]) >= 20_000
+    # The refusals' count, at the output budget's weights, is above r = 1.0 too.
+    assert mw._budget_count([state[2]]) - mw._budget_overhead > _cost(light, 1.0)
+    # The projection of the next request counts it the same way.
+    projection = runner_module.project_next_request(state[:6], 100_000, compaction_threshold=80)
+    assert projection.message_tokens >= 20_000
+
+
 # ===================== the futility guard =====================
 
 

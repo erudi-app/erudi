@@ -597,13 +597,19 @@ async def reset_prefix_after_rewrite(engine: Any) -> None:
         await run_reset_shielded(engine.on_history_rewritten)
 
 
-def frozen_weights(messages: Any) -> tuple[dict, Optional[float]]:
+def frozen_weights(
+    messages: Any, past_ids: frozenset = frozenset()
+) -> tuple[dict, Optional[float]]:
     """``({message id: weight}, r)`` for a list of messages AS SENT, decided
     once from the whole list (``token_accounting.message_weights`` with the
-    counter's settings)."""
+    counter's settings; ``past_ids``, the past search results among them,
+    never cost less than their own weight)."""
     messages = list(messages)
     weights, ratio = message_weights(
-        messages, dense=COUNTER_DENSE_TOKENS, weight_floor=COUNTER_WEIGHT_FLOOR
+        messages,
+        dense=COUNTER_DENSE_TOKENS,
+        weight_floor=COUNTER_WEIGHT_FLOOR,
+        past_ids=past_ids,
     )
     by_id = {
         message.id: weight
@@ -937,12 +943,12 @@ def project_next_request(
     """
     from langchain_core.messages import HumanMessage
 
-    from src.agents.middleware import strip_stale_tool_results
+    from src.agents.middleware import past_tool_result_ids, strip_stale_tool_results
 
     projected = strip_stale_tool_results(messages, all_past=True) + [
         HumanMessage(content="", id="erudi-next-request")
     ]
-    weights, ratio = frozen_weights(projected)
+    weights, ratio = frozen_weights(projected, past_tool_result_ids(projected))
 
     def counter(part):
         return real_token_count(part, weights)
@@ -1556,7 +1562,7 @@ def _summarization_middleware_class():
             self._ensure_message_ids(messages)
             self._past_ids = past_tool_result_ids(messages)
             sent = strip_stale_tool_results(messages)
-            self._weights, ratio = frozen_weights(sent)
+            self._weights, ratio = frozen_weights(sent, self._past_ids)
             self._overhead = overhead_tokens(
                 self.overhead,
                 ratio,
@@ -1567,7 +1573,7 @@ def _summarization_middleware_class():
             # output budget the chat client sizes (``budget_digit_tokens``).
             digits = budget_digit_tokens(self.engine)
             budget_weights, _ratio = message_weights(
-                sent, dense=BUDGET_DENSE_TOKENS, digit_tokens=digits
+                sent, dense=BUDGET_DENSE_TOKENS, digit_tokens=digits, past_ids=self._past_ids
             )
             self._budget_weights = {
                 m.id: w for m, w in zip(sent, budget_weights) if getattr(m, "id", None) is not None

@@ -1996,7 +1996,10 @@ the prompt names it
    sources, without their instruction lines), not as the full results the checkpoint keeps, so
    the window fills with every search until a compaction absorbs it, and the refusals count the
    same copies: a turn whose kept results no longer fit compacts, or is refused with its figures
-   when no summary can be written. The weights are frozen once per model call from
+   when no summary can be written. A past result costs at least its own script weight even inside
+   the last measured request, whose ratio may not have measured its text (a conversation started
+   on a version that sent a short marker in its place): a numeric result at an English ratio
+   would otherwise count a quarter of its tokens. The weights are frozen once per model call from
    the whole state, per message, so a partial copy the summarizer trims costs its share. The
    counter counts new text a little higher than the budget — Chinese, Japanese and Korean
    characters one token each, and no script weight below 1.2 — because counting high only
