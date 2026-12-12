@@ -199,7 +199,7 @@ def _write_quit(proc):
 def test_stop_app_reports_a_graceful_exit_and_the_stage_that_worked():
     proc = _spawn(_STDIN_QUIT)
     stages = [("noop", lambda p: None), ("stdin-quit", _write_quit)]
-    result = launch.stop_app(proc, stages, grace=3)
+    result = launch.stop_app(proc, stages, grace=30)
     assert result.graceful
     assert result.stage == "stdin-quit"
     assert proc.poll() is not None
@@ -228,7 +228,7 @@ def test_stop_app_survives_a_stage_that_raises():
     def boom(p):
         raise OSError("no such tool")
 
-    result = launch.stop_app(proc, [("broken", boom), ("stdin-quit", _write_quit)], grace=3)
+    result = launch.stop_app(proc, [("broken", boom), ("stdin-quit", _write_quit)], grace=30)
     assert result.graceful
     assert result.stage == "stdin-quit"
     assert any("broken" in e for e in result.errors)
@@ -236,7 +236,7 @@ def test_stop_app_survives_a_stage_that_raises():
 
 def test_stop_app_on_an_already_exited_app():
     proc = _spawn("pass")
-    proc.wait(timeout=10)
+    proc.wait(timeout=60)
     result = launch.stop_app(proc, [("noop", lambda p: None)], grace=1)
     assert result.graceful
     assert result.stage == "already-exited"
@@ -378,6 +378,12 @@ class Health(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 assert "--remote-debugging-port=0" in sys.argv
+# Signal handlers first: the port files are the readiness signal, and a test
+# may signal the app the moment it sees them.
+if mode == "sigterm":
+    signal.signal(signal.SIGTERM, lambda *a: quit_event.set())
+if mode == "deaf" and hasattr(signal, "SIGTERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 cdp = http.server.HTTPServer(("127.0.0.1", 0), Cdp)
 health = http.server.HTTPServer(("127.0.0.1", 0), Health)
 for server in (cdp, health):
@@ -386,10 +392,6 @@ import time
 time.sleep(float(os.environ.get("FAKE_PUBLISH_DELAY", "0")))
 (root / "electron" / "DevToolsActivePort").write_text(f"{cdp.server_address[1]}\\n/devtools/x\\n")
 say(f"Backend reported ready on port {health.server_address[1]}; confirming health...")
-if mode == "sigterm":
-    signal.signal(signal.SIGTERM, lambda *a: quit_event.set())
-if mode == "deaf" and hasattr(signal, "SIGTERM"):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 quit_event.wait()
 if not os.environ.get("FAKE_SILENT"):
     say("Stopping backend process before quit...")
@@ -432,7 +434,7 @@ def test_page_close_stage_quits_an_app_that_exits_on_json_close(tmp_path):
     proc, root = _fake_app(tmp_path, "close")
     try:
         port = _published_port(root)
-        result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=10)
+        result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=60)
     finally:
         _reap(proc)
     assert result.graceful
@@ -445,7 +447,7 @@ def test_sigterm_stage_quits_an_app_that_exits_on_sigterm(tmp_path):
     proc, root = _fake_app(tmp_path, "sigterm")
     try:
         port = _published_port(root)
-        result = launch.stop_app(proc, launch.shutdown_stages("darwin", port), grace=10)
+        result = launch.stop_app(proc, launch.shutdown_stages("darwin", port), grace=60)
     finally:
         _reap(proc)
     assert result.graceful
@@ -458,7 +460,7 @@ def test_linux_ladder_falls_through_to_sigterm_when_page_close_does_not_quit(tmp
     proc, root = _fake_app(tmp_path, "sigterm")  # ignores /json/close
     try:
         port = _published_port(root)
-        result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=2)
+        result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=20)
     finally:
         _reap(proc)
     assert result.graceful
@@ -491,9 +493,7 @@ def test_ladder_quits_an_app_whose_port_is_not_published_yet(tmp_path, monkeypat
     assert launch_log == []  # no stage failed on a "None" port
 
 
-def _run_main(
-    tmp_path, monkeypatch, mode, platform="linux", grace="10", health_timeout="20", **env
-):
+def _run_main(tmp_path, monkeypatch, mode, platform="linux", grace="60", health_poll="60", **env):
     for key, value in {"FAKE_MODE": mode, **env}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(launch, "PLATFORM", platform)
@@ -512,15 +512,26 @@ def _run_main(
             str(summary),
             "--result-file",
             str(result_file),
+            # Ceilings only: the script returns as soon as the fake app signals
+            # readiness (its files), so a cold interpreter on a loaded runner
+            # (35 s seen on macos-15) costs time, never a failure.
             "--cdp-timeout",
-            "20",
+            "180",
             "--health-timeout",
-            health_timeout,
+            "180",
+            "--health-poll-timeout",
+            health_poll,
             "--grace",
             grace,
         ]
     )
     return code, json.loads(result_file.read_text(encoding="utf-8")), summary
+
+
+def test_run_waits_for_an_app_that_publishes_its_ports_late(tmp_path, monkeypatch):
+    code, result, _ = _run_main(tmp_path, monkeypatch, "close", FAKE_PUBLISH_DELAY="4")
+    assert code == 0, result
+    assert result["cdp_seconds"] >= 4
 
 
 def test_run_closes_a_fake_app_through_the_page_close_path(tmp_path, monkeypatch):
@@ -556,11 +567,10 @@ def test_run_fails_when_the_graceful_backend_stop_is_not_logged(tmp_path, monkey
 
 
 def test_run_fails_when_the_database_is_not_ok(tmp_path, monkeypatch):
-    code, result, _ = _run_main(
-        tmp_path, monkeypatch, "close", health_timeout="3", FAKE_DB="failed"
-    )
+    code, result, _ = _run_main(tmp_path, monkeypatch, "close", health_poll="3", FAKE_DB="failed")
     assert code == 1
     assert result["health_seconds"] is None
+    assert any("unexpected body" in e for e in result["errors"])
 
 
 def _smoke_steps():

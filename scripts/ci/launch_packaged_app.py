@@ -384,9 +384,11 @@ def _check_launch(proc, started, data_root, args, result) -> None:
         result["errors"].append(f"app log never said '{READY_MARKER}N'")
         log(f"app log never said '{READY_MARKER}N'")
         return
-    left = max(1.0, args.health_timeout - (time.monotonic() - started))
     health = poll_http(
-        f"http://127.0.0.1:{backend_port}{HEALTH_PATH}", left, alive=alive, accept=health_ok
+        f"http://127.0.0.1:{backend_port}{HEALTH_PATH}",
+        args.health_poll_timeout,
+        alive=alive,
+        accept=health_ok,
     )
     if health.ok:
         result["health_seconds"] = round(time.monotonic() - started, 1)
@@ -511,7 +513,18 @@ def main(argv=None) -> int:
     parser.add_argument("--arg", action="append", default=[], help="extra argument for the app")
     parser.add_argument("--data-root", required=True, help="throwaway ERUDI_DATA_ROOT")
     parser.add_argument("--cdp-timeout", type=float, default=120)
-    parser.add_argument("--health-timeout", type=float, default=300)
+    parser.add_argument(
+        "--health-timeout",
+        type=float,
+        default=300,
+        help="seconds, from the launch, for the app log to name the backend port",
+    )
+    parser.add_argument(
+        "--health-poll-timeout",
+        type=float,
+        default=60,
+        help="seconds, once the port is named, for /erudi/health/ to answer status and db ok",
+    )
     parser.add_argument(
         "--grace",
         type=float,
