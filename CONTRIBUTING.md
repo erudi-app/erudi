@@ -211,7 +211,7 @@ cd backend
 source venv/bin/activate
 pytest tests/                                            # full suite (local Mac)
 pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"    # exactly what CI runs
-pytest tests/ -m "mlx_only"                              # only MLX integration (local Mac)
+pytest tests/ -m "mlx_only"                              # only MLX integration (Mac; CI: quality.yml)
 pytest tests/ -m "e2e"                                   # only full-stack e2e tests
 ```
 
@@ -221,7 +221,10 @@ Pytest markers (declared in `backend/pytest.ini`):
 - `integration` — cross-component, may hit DB/filesystem
 - `mlx_only` — requires Apple Silicon + `mlx-vlm` + a downloaded MLX model;
   skipped automatically off Apple Silicon by `is_mlx_platform()`
-  (`backend/tests/_helpers.py`), which mirrors `BaseEngine.get_engine()`
+  (`backend/tests/_helpers.py`), which mirrors `BaseEngine.get_engine()`.
+  In CI they run in the `mlx-integration` job of `quality.yml` (macos-15, not a
+  required check), on pull requests that touch the MLX surface
+  (`scripts/ci/mlx_surface.py`), on release tags and on dispatch
 - `e2e` — full-stack via FastAPI TestClient + real model
 - `network` — hits the live Hugging Face API; opt-in via `ERUDI_TEST_NETWORK=1`
   and skipped in CI

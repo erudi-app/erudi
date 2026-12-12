@@ -41,7 +41,7 @@ cd backend && pytest tests/                              # full suite (local Mac
 cd backend && pytest tests/test_engines.py -x            # single file
 cd backend && pytest tests/ -k "test_name"               # by name
 cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only"  # CI mode (Linux)
-cd backend && pytest tests/ -m mlx_only                  # MLX integration only (Mac)
+cd backend && pytest tests/ -m mlx_only                  # MLX integration only (Mac; CI: quality.yml)
 ERUDI_TEST_THINKING=1 pytest tests/ -k thinking          # opt-in regression: <think> tokens
 ERUDI_TEST_GEMMA=1 pytest tests/ -k gemma                # opt-in regression: Gemma <end_of_turn> EOS
 
@@ -185,6 +185,23 @@ of `release.yml` compile and bundle the CPU flavour too (the processor engine ru
 it), and check each copy at its own path: the CPU copy is started there as well,
 and must not carry the CUDA runtime. Neither runs
 inference; only the release QA pass on real hardware does.
+
+Not a gate either, and it must never become a required check:
+**`quality.yml`**, the tests on real models. Its `mlx-integration` job runs
+`pytest tests/ -m mlx_only` on `macos-15` (Metal works on the hosted runner) with
+the real `mlx_vlm` child and the fixture model, which it downloads on every run
+and never caches. It runs on pull requests that touch the MLX surface (the list
+in `scripts/ci/mlx_surface.py`, kept honest by `tests/test_mlx_integration_ci.py`;
+the `paths` job skips it otherwise, which is why the workflow may filter), on
+`v*` tags and on `workflow_dispatch` (`purpose` `run` or `calibrate`,
+`frozen_from` `release:vX.Y.Z`; `calibrate` skips it). Never in the merge
+queue, never at night (no `schedule`), at most one of its macOS jobs at a time
+on pull requests (`concurrency: quality-macos`). The MLX fixture skips instead
+of failing when it cannot run, so `scripts/ci/check_mlx_junit.py` reads the
+junit report and fails the job unless a test passed, none failed and every skip
+is one of the opt-in ones it lists. `TestToolCallReal` runs in a separate step
+that reports without gating: on the runner's paravirtual GPU the 0.5B model
+writes unbalanced braces where a Mac writes a valid tool call.
 
 ## Logs
 
