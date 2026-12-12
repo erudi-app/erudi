@@ -39,9 +39,9 @@ SIGMA, SIGMA_CAPACITY, KAPPA = "sigma", "sigma_capacity", "kappa"
 
 TOOL_CAPABLE_FROM_B = 1.7  # R3/O6: sigma_capacity from this size on a tool model
 LOCK_RELEASE_MAX_S = 5.0  # S6
-DURATION_FACTOR = 3.0  # S5: ceiling = factor x calibrated median ...
-DURATION_CAP_S = 300.0  # ... capped here ...
-DURATION_CAP_FIRST_LOAD_S = 600.0  # ... or here on the turn that loads the model
+DURATION_FACTOR = 3.0  # S5: ceiling = factor x the step's calibrated median ...
+DURATION_CAP_S = 300.0  # ... capped here, and this alone without a median
+DURATION_FIRST_LOAD_S = 600.0  # S5: the turn that loads the model, whatever the median
 THINKING_PROBE_MIN = 20  # T4: shorter reasoning is too common a string to look for
 THINKING_PROBE_LEN = 80
 
@@ -265,13 +265,17 @@ def s5_duration(turn, params, ctx):
         return _nothing()
     if "max_s" in params:
         ceiling, source = float(params["max_s"]), "max_s"
+    elif turn.measures.get("first_load"):
+        # The load dominates the turn that pays for it: a warm median says nothing of it.
+        ceiling, source = DURATION_FIRST_LOAD_S, "the turn loads the model"
     elif ctx.duration_median_s:
-        first_load = bool(turn.measures.get("first_load"))
-        cap = DURATION_CAP_FIRST_LOAD_S if first_load else DURATION_CAP_S
-        ceiling = min(DURATION_FACTOR * ctx.duration_median_s, cap)
-        source = f"{DURATION_FACTOR:g} x median {ctx.duration_median_s:g} s, cap {cap:g} s"
+        ceiling = min(DURATION_FACTOR * ctx.duration_median_s, DURATION_CAP_S)
+        source = (
+            f"{DURATION_FACTOR:g} x the step's median {ctx.duration_median_s:g} s, "
+            f"cap {DURATION_CAP_S:g} s"
+        )
     else:
-        return Outcome(NOT_MEASURED, "no ceiling: neither max_s nor a calibrated median")
+        ceiling, source = DURATION_CAP_S, "no calibrated median"
     status = PASS if duration <= ceiling else FAIL
     return Outcome(status, f"{duration:.2f} s against {ceiling:.2f} s ({source})")
 

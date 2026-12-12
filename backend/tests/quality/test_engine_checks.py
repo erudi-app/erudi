@@ -140,7 +140,9 @@ CASES = [
     ("S5", "fail", lambda: make_turn(), {"max_s": 1}, {}, FAIL),
     ("S5", "fail", lambda: make_turn(), {}, {"duration_median_s": 0.4}, FAIL),
     ("S5", "limit", lambda: make_turn(), {}, {"duration_median_s": 0.5}, PASS),
-    ("S5", "not_measured", lambda: make_turn(), {}, {}, NOT_MEASURED),
+    ("S5", "fail", lambda: make_turn(step=150.0), {}, {}, FAIL),
+    ("S5", "limit", lambda: make_turn(step=100.0), {}, {}, PASS),
+    ("S5", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
     # S6 generation lock released within 5 s
     (
         "S6",
@@ -539,11 +541,15 @@ def test_unknown_event_type_is_named_as_an_alert():
 
 
 @pytest.mark.unit
-def test_first_load_raises_the_duration_cap():
-    turn = make_turn(step=150.0)  # last line at 450 s
-    assert run_check("S5", turn, {}, ctx(duration_median_s=200.0)).status == FAIL
-    first = make_turn(step=150.0, measures={"first_load": True})
-    assert run_check("S5", first, {}, ctx(duration_median_s=200.0)).status == PASS
+def test_the_turn_that_loads_the_model_has_a_fixed_ceiling():
+    """A warm turn's median says nothing of a load: the first turn of a
+    scenario (after its cold start) gets 600 s whatever the median."""
+    first = make_turn(step=150.0, measures={"first_load": True})  # last line at 450 s
+    assert run_check("S5", first, {}, ctx(duration_median_s=0.5)).status == PASS
+    too_long = make_turn(step=201.0, measures={"first_load": True})  # 603 s
+    assert run_check("S5", too_long, {}, ctx(duration_median_s=0.5)).status == FAIL
+    warm = make_turn(step=150.0)
+    assert run_check("S5", warm, {}, ctx(duration_median_s=0.5)).status == FAIL
 
 
 @pytest.mark.unit

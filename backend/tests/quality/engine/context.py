@@ -30,7 +30,8 @@ class RunContext:
     `app_capabilities` select the scenarios the app can play;
     `known_events` is the set of `t` values the backend may stream (an unknown
     one is named as an alert by S1; `None` disables the alert);
-    `duration_medians` are the calibrated turn durations per scenario id (S5).
+    `duration_medians` are the calibrated durations of a warm turn, per
+    (scenario id, step label) (S5).
     """
 
     leg: str
@@ -38,7 +39,7 @@ class RunContext:
     profile: str = "default"
     app_capabilities: frozenset[str] = frozenset()
     known_events: frozenset[str] | None = STREAM_EVENTS
-    duration_medians: Mapping[str, float] = field(default_factory=dict)
+    duration_medians: Mapping[tuple[str, str], float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

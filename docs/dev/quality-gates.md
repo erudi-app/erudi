@@ -123,7 +123,7 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 | S2 | the first event is `turn`, echoing the `client_turn_id` sent | Σ | never: an empty stream fails | compared case-insensitively (the backend lowercases it) |
 | S3 | exactly one `done`, and it is the last event; it names the assistant row whenever an answer was streamed | Σ | never: an empty stream fails | — |
 | S4 | no `error` event | Σ | nothing received | a failed turn, curated or not, reaches the stream as one `error` event (`error_detail`, `curated_error`, `notice` and `truncated` live only in a stored row's trace); `memory_warning`, `memory_reload` and `compaction` are allowed |
-| S5 | the turn's duration (request to last line) stays under a ceiling | Σ | no `max_s` and no calibrated median | `max_s`, or 3 × the scenario's calibrated median, capped at 300 s (600 s on the turn that loads the model) |
+| S5 | the turn's duration (request to last line) stays under a ceiling | Σ | nothing received | `max_s` when given; else 600 s for the turn that loads the model (the first turn after the scenario's cold start); else 3 × the calibrated median of a warm turn of that step (`duration_medians`, keyed by scenario id and step label), capped at 300 s; else 300 s |
 | S6 | the generation lock is released after the turn | Σ | the lock was not polled | ≤ 5 s; polling stops at 10 s |
 | S7 | the stored user row is the question and the stored assistant row is the streamed answer | Σ | rows not read back, or the stream named no row | compared after stripping surrounding whitespace |
 | R1 | the model wrote a non-empty answer | Σ capacity | never: an empty stream fails | whitespace only is empty; curated lines, notices and the tool-result fallback are not the model's |

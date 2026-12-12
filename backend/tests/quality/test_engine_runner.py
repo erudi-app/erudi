@@ -367,3 +367,22 @@ def test_an_empty_stream_fails_the_run():
 def test_a_kappa_verdict_without_measured_sample_stays_not_measured():
     result, _ = run([scenario([{"id": "R7"}])], {p: "Yes." for p in PARAPHRASES})
     assert verdict(result, "R7")["status"] == NOT_MEASURED
+
+
+@pytest.mark.unit
+def test_duration_medians_are_kept_per_step():
+    follow_up = {"do": "ask", "label": "next", "question": "Next?", "checks": ["S5"]}
+    clock = FakeClock()
+    session = FakeSession({}, clock=clock)
+    medians = {("n1.format.capital", "next"): 0.2}  # each turn here takes 0.75 s
+    result = run_scenarios(
+        [scenario(["S5"], extra_steps=[follow_up])],
+        session,
+        RunContext(leg="ubuntu-cpu", model=MODEL, duration_medians=medians),
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    assert verdict(result, "S5", step="ask")["status"] == PASS
+    found = verdict(result, "S5", step="next")
+    assert found["status"] == FAIL
+    assert "median 0.2" in found["detail"]
