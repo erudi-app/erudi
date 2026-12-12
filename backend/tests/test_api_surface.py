@@ -9,19 +9,25 @@ belongs to (``coverage.json``):
 - ``parameters``: ``"<METHOD> <path> <in>:<name>"`` for every path, query,
   header and cookie parameter;
 - ``properties``: ``"<Schema>.<property>"`` for every property of every
-  request and response model of the OpenAPI schema.
+  request and response model of the OpenAPI schema (names only: a property's
+  type or its ``Literal`` values are not fingerprinted);
+- ``untyped_responses``: ``"<METHOD> <path>"`` for every operation whose 2xx
+  response names no model (``$ref``): a plain ``dict``, a stream. Their
+  properties are not in the OpenAPI schema, so the list is frozen instead: a
+  new untyped route, or a typed one losing its ``response_model``, is a new
+  entry.
 
-Red when the app has an entry the file does not classify (a new route,
-parameter or property: run the generator, then classify what it leaves
-``null``), when the file lists one the app no longer has, and when a
-classification names a capability ``coverage.json`` does not plan. Properties
-of an untyped response (a plain ``dict`` with no ``response_model``) are not in
-the OpenAPI schema and escape this test. How to update: ``docs/dev/contracts.md``.
+Red when the app has an entry the file does not classify (run the generator,
+then classify what it leaves ``null``), when the file lists one the app no
+longer has, when a classification names a capability ``coverage.json`` does
+not plan, and when the file is not laid out as the generator writes it. How to
+update: ``docs/dev/contracts.md``.
 
-Also a guard: the capability registry is internal, never served (no route
-named ``capabilities``, nothing in the Diagnostics models).
+Also guards: the capability registry is internal (no route named
+``capabilities``, no module of ``backend/src`` imports it).
 """
 
+import ast
 import importlib.util
 import json
 import sys
@@ -74,30 +80,69 @@ def test_api_surface_is_classified(app_surface):
     assert problems == [], "\n".join(problems)
 
 
-def test_api_surface_file_is_in_generator_order(app_surface):
-    stored = _stored()
-    assert stored == snapshots.merge_api_surface(app_surface, stored), (
-        f"api_surface.json is not in the generator's order. "
+def test_api_surface_file_is_what_the_generator_writes(app_surface):
+    # The text, not the parsed dict: key order and layout count.
+    committed = snapshots.API_SURFACE_FILE.read_text(encoding="utf-8")
+    assert committed == snapshots.json_text(snapshots.merge_api_surface(app_surface, _stored())), (
+        f"api_surface.json is not laid out as the generator writes it. "
         f"Run `{snapshots.command('api-surface')}`."
     )
 
 
 def test_no_route_serves_the_capabilities(app_surface):
-    # Decision: the registry is internal; nothing serves it, Diagnostics included.
-    routes = [key for key in app_surface["routes"] if "capabilities" in key.split("/")]
-    assert routes == []
-    diagnostics = [
-        key
-        for key in app_surface["properties"]
-        if key.startswith("Diagnostics") and key.split(".", 1)[1] == "capabilities"
+    # Decision: the registry is internal; no route serves it.
+    assert [key for key in app_surface["routes"] if "capabilities" in key.split("/")] == []
+
+
+def _imports_capabilities(tree: ast.Module) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(alias.name == "src.core.capabilities" for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if node.module == "src.core.capabilities":
+                return True
+            if node.module == "src.core" and any(a.name == "capabilities" for a in node.names):
+                return True
+    return False
+
+
+def test_no_backend_module_reads_the_capability_registry():
+    # Nothing in the app reads it, so nothing can serve or show it (Diagnostics
+    # included): the test suite is its only reader.
+    src = REPO_ROOT / "backend" / "src"
+    readers = [
+        path.relative_to(src).as_posix()
+        for path in sorted(src.rglob("*.py"))
+        if _imports_capabilities(ast.parse(path.read_text(encoding="utf-8")))
     ]
-    assert diagnostics == []
+    assert readers == []
+
+
+def test_a_module_reading_the_registry_is_detected():
+    for source in (
+        "from src.core.capabilities import APP_CAPABILITIES\n",
+        "from src.core import capabilities\n",
+        "def f():\n    import src.core.capabilities\n",
+    ):
+        assert _imports_capabilities(ast.parse(source)), source
+    assert not _imports_capabilities(ast.parse("from src.core import config\n"))
+
+
+def test_untyped_responses_are_listed(app_surface):
+    # Today's untyped routes are frozen in the file: a new one, or a typed
+    # route losing its response_model (and its properties), turns red.
+    untyped = app_surface["untyped_responses"]
+    assert "POST /erudi/conversations/{conversation_id}/query" in untyped
+    assert "GET /erudi/diagnostics/" not in untyped
 
 
 # ------------------------------------------------ the guard on a synthetic app
 
 
-def _tiny_app(*, extra_route=False, extra_property=False, extra_parameter=False) -> FastAPI:
+def _tiny_app(
+    *, extra_route=False, extra_property=False, extra_parameter=False, untyped=False
+) -> FastAPI:
     app = FastAPI()
 
     class Ask(BaseModel):
@@ -114,7 +159,13 @@ def _tiny_app(*, extra_route=False, extra_property=False, extra_parameter=False)
         class Reply(BaseModel):
             id: int
 
-    if extra_parameter:
+    if untyped:
+
+        @app.post("/erudi/ask")
+        def ask(body: Ask):
+            return {"id": 1}
+
+    elif extra_parameter:
 
         @app.post("/erudi/ask", response_model=Reply)
         def ask(body: Ask, limit: int = Query(1)):
@@ -154,6 +205,23 @@ def test_unclassified_route_is_reported():
     problems = snapshots.api_surface_problems(keys, stored, set())
     assert any(
         "DELETE /erudi/ask/{ask_id}" in p and "unclassified" in p for p in problems
+    ), problems
+
+
+def test_tiny_app_untyped_responses_are_read():
+    assert snapshots.api_surface_keys(_tiny_app())["untyped_responses"] == set()
+    keys = snapshots.api_surface_keys(_tiny_app(extra_route=True))
+    assert keys["untyped_responses"] == {"DELETE /erudi/ask/{ask_id}"}
+
+
+def test_a_route_losing_its_response_model_is_reported():
+    # Its properties would leave the file silently; the untyped entry does not.
+    stored = _classified(_tiny_app())
+    keys = snapshots.api_surface_keys(_tiny_app(untyped=True))
+    problems = snapshots.api_surface_problems(keys, stored, set())
+    assert any(
+        p.startswith("untyped_responses: 'POST /erudi/ask'") and "unclassified" in p
+        for p in problems
     ), problems
 
 

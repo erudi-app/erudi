@@ -13,7 +13,7 @@ All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg
 | `backend/tests/quality/coverage.json` | the capability plan: each capability, its release, its state, the pull request that activates it, its scenarios | `test_capabilities_coverage.py` | hand |
 | `backend/src/core/capabilities.py` | `APP_CAPABILITIES` (the active capabilities) and `EVENT_CAPABILITIES` (every event type) | `test_capabilities_coverage.py`, `test_event_registry.py` | hand |
 | `docs/dev/chat-capabilities.md` | the capability plan, as a page | `test_capabilities_coverage.py` | `capabilities-doc` |
-| `backend/tests/quality/api_surface.json` | every route, parameter and schema property, classified | `test_api_surface.py` | `api-surface`, then hand |
+| `backend/tests/quality/api_surface.json` | every route, parameter and schema property, and the untyped responses, classified | `test_api_surface.py` | `api-surface`, then hand |
 | `backend/tests/fixtures/db_schema.json` | the whole database schema | `test_db_schema_snapshot.py` | `db-schema` |
 
 The generated files come from one script, run from the repository root with the
@@ -33,8 +33,10 @@ Each test's failure message names the command that fixes it.
 A capability is a user-visible behaviour a release promises, proven by
 end-to-end scenarios (`CH-*`). `coverage.json` is the one machine source of the
 plan; [Chat capabilities](chat-capabilities.md) is generated from it. The
-registry is internal: no route serves it and Diagnostics does not show it
-(`test_api_surface.py` fails on a route named `capabilities`).
+registry is internal: the test suite is its only reader. `test_api_surface.py`
+fails on a route named `capabilities` and on any module of `backend/src` that
+imports `src.core.capabilities`, so nothing in the app (Diagnostics included)
+can serve or show it.
 
 - **Plan a capability**: add an entry to `coverage.json` with `"status": "planned"`,
   its `description`, `release`, `activated_by` (the pull request or requests) and
@@ -48,24 +50,33 @@ registry is internal: no route serves it and Diagnostics does not show it
 
 ## API routes, parameters and properties
 
-`api_surface.json` has three flat sections, each entry classified `"base"` or
+`api_surface.json` has four flat sections, each entry classified `"base"` or
 with the capability it belongs to:
 
 - `routes`: `"<METHOD> <path>"` for every route the app serves, OpenAPI schema
   or not;
 - `parameters`: `"<METHOD> <path> <in>:<name>"`;
 - `properties`: `"<Schema>.<property>"` for every request and response model of
-  the OpenAPI schema.
+  the OpenAPI schema;
+- `untyped_responses`: `"<METHOD> <path>"` for every operation whose 2xx
+  response names no model (a plain `dict` with no `response_model`, a stream).
 
 After adding, renaming or removing a route, a parameter or a model property, run
 `python scripts/dev/contract_snapshots.py api-surface`. It keeps the existing
 classifications, drops what the app no longer has and writes each new entry as
 `null`; set each one to `"base"` or to the name of a capability of
-`coverage.json`. The test stays red while an entry is `null`.
+`coverage.json`. The test stays red while an entry is `null`, and while the
+file is not laid out exactly as the generator writes it.
 
-The test reads the OpenAPI schema, so the properties of a response the endpoint
-returns as a plain `dict`, with no `response_model`, are not in it. A typed
-response is what puts its properties under the guard.
+The properties of an untyped response are not in the OpenAPI schema, so the
+test cannot see them; the list of untyped operations is frozen instead. A new
+untyped route, or a typed route that loses its `response_model` (whose
+properties would otherwise leave the file unnoticed when another route shares
+the model), is a new entry and turns the test red. A typed response is what
+puts its properties under the guard.
+
+The guard holds names only: a property whose type changes, or a `Literal` that
+gains or loses a value, keeps its entry and goes through unseen.
 
 ## Stream and trace events
 

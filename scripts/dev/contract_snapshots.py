@@ -9,7 +9,8 @@ Run from the repository root with the backend's venv active (the commands
 import the backend). Each one rewrites one file:
 
 - ``api-surface``: ``backend/tests/quality/api_surface.json``, every route,
-  parameter and schema property of the API. Classifications already in the
+  parameter and schema property of the API, and the operations whose response
+  names no model. Classifications already in the
   file are kept, entries the app no longer has leave it, and new entries are
   written ``null``: ``tests/test_api_surface.py`` stays red until each is set
   to ``"base"`` or to the capability it belongs to.
@@ -50,7 +51,7 @@ STATUSES = ("planned", "active")
 ENTRY_KEYS = ("description", "release", "status", "activated_by", "scenarios")
 CAPABILITY_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 SCENARIO_ID = re.compile(r"^CH-[A-Z]+[0-9]+$")
-API_SECTIONS = ("routes", "parameters", "properties")
+API_SECTIONS = ("routes", "parameters", "properties", "untyped_responses")
 DB_SCHEMAS = ("public", "rag")
 
 
@@ -58,10 +59,15 @@ def command(name: str) -> str:
     return f"python scripts/dev/contract_snapshots.py {name}"
 
 
+def json_text(data: dict) -> str:
+    """How every snapshot file is written: the given key order, two-space
+    indent, ASCII, one trailing newline."""
+    return json.dumps(data, indent=2, sort_keys=False, ensure_ascii=True) + "\n"
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, indent=2, sort_keys=False, ensure_ascii=True) + "\n"
-    path.write_text(text, encoding="utf-8", newline="\n")
+    path.write_text(json_text(data), encoding="utf-8", newline="\n")
 
 
 def _read_json(path: Path) -> dict:
@@ -204,7 +210,34 @@ def api_surface_keys(app) -> dict[str, set[str]]:
         for name, model in schema.get("components", {}).get("schemas", {}).items()
         for prop in model.get("properties", {})
     }
-    return {"routes": routes, "parameters": parameters, "properties": properties}
+    untyped_responses = {
+        f"{method.upper()} {path}"
+        for path, operations in schema.get("paths", {}).items()
+        for method, operation in operations.items()
+        if not _names_a_model(
+            [
+                response
+                for code, response in operation.get("responses", {}).items()
+                if str(code).startswith("2")
+            ]
+        )
+    }
+    return {
+        "routes": routes,
+        "parameters": parameters,
+        "properties": properties,
+        "untyped_responses": untyped_responses,
+    }
+
+
+def _names_a_model(node) -> bool:
+    """Whether an OpenAPI fragment references a component schema anywhere
+    (``$ref``, also under ``items`` or ``additionalProperties``)."""
+    if isinstance(node, dict):
+        return "$ref" in node or any(_names_a_model(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_names_a_model(value) for value in node)
+    return False
 
 
 def merge_api_surface(keys: dict[str, set[str]], stored: dict) -> dict:

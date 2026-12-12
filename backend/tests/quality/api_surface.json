@@ -454,5 +454,21 @@
     "ValidationError.msg": "base",
     "ValidationError.type": "base",
     "WelcomePopupResponse.has_already_displayed": "base"
+  },
+  "untyped_responses": {
+    "DELETE /erudi/conversations/{conversation_id}": "base",
+    "DELETE /erudi/llms/{llm_id}": "base",
+    "GET /erudi/health/": "base",
+    "GET /erudi/knowledge_base/embedding-model/status": "base",
+    "GET /erudi/knowledge_base/{llm_id}/status": "base",
+    "POST /erudi/arena/{llm_id}/query": "base",
+    "POST /erudi/conversations/star_message": "base",
+    "POST /erudi/conversations/unstar_message": "base",
+    "POST /erudi/conversations/{conversation_id}/generate_title": "base",
+    "POST /erudi/conversations/{conversation_id}/query": "base",
+    "POST /erudi/hardware/refresh": "base",
+    "POST /erudi/knowledge_base/embedding-model/download": "base",
+    "POST /erudi/llms/downloads/{job_id}/cancel": "base",
+    "POST /erudi/llms/loaded/unload": "base"
   }
 }
