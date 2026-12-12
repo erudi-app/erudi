@@ -564,3 +564,88 @@ def test_the_specs_ship_the_build_flags_accessor(name):
     # run.py imports it in a function (the --build-flags mode); pinned like
     # the other modules of ours that static analysis could miss.
     assert '"src.core.build_flags",' in _read(name)
+
+
+def _workflow(name):
+    import yaml
+
+    root = _BACKEND.parent
+    return yaml.safe_load((root / ".github/workflows" / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.unit
+def test_release_never_sets_the_smoke_build_variable():
+    root = _BACKEND.parent
+    text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "ERUDI_SMOKE_BUILD" not in text
+
+
+@pytest.mark.unit
+def test_the_smoke_gate_freezes_a_smoke_build():
+    job = next(iter(_workflow("app-build-smoke.yml")["jobs"].values()))
+    (freeze,) = [s for s in job["steps"] if "pyinstaller backend/" in str(s.get("run", ""))]
+    assert freeze["env"]["ERUDI_SMOKE_BUILD"] == "1"
+    assert "ERUDI_SMOKE_BUILD" not in (job.get("env") or {})
+
+
+@pytest.mark.unit
+def test_the_smoke_gate_checks_it_froze_a_smoke_build():
+    job = next(iter(_workflow("app-build-smoke.yml")["jobs"].values()))
+    steps = job["steps"]
+    names = [s.get("name") for s in steps]
+    check = _step(steps, "Check the frozen backend is a smoke build")
+    assert "scripts/ci/check_build_flags.py" in check["run"]
+    assert "--expect-smoke true" in check["run"]
+    assert "if" not in check
+    freeze = next(i for i, s in enumerate(steps) if "pyinstaller backend/" in str(s.get("run", "")))
+    assert freeze < names.index(check["name"])
+
+
+def _mentions(step, needle):
+    env = step.get("env") or {}
+    return any(needle in key for key in env) or needle in str(step.get("run", ""))
+
+
+@pytest.mark.unit
+def test_only_the_canary_sets_seam_variables_in_release():
+    workflow = _workflow("release.yml")
+    for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+        assert variable not in str(workflow.get("env", {}))
+    for job_name, job in workflow["jobs"].items():
+        for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+            assert variable not in str(job.get("env", {})), job_name
+        for step in job["steps"]:
+            if step.get("name") == "Canary boot with the seam variables set":
+                continue
+            for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+                assert not _mentions(step, variable), (job_name, step.get("name"))
+
+
+@pytest.mark.unit
+def test_release_checks_the_frozen_backend_is_a_release_build_before_publishing():
+    steps = _release_steps()
+    names = [s.get("name") for s in steps]
+    check = _step(steps, "Check the frozen backend is a release build")
+    canary = _step(steps, "Canary boot with the seam variables set")
+    for step in (check, canary):
+        # Every leg: the five installers.
+        assert "if" not in step, step["name"]
+    assert "scripts/ci/check_build_flags.py" in check["run"]
+    assert "--expect-smoke false" in check["run"]
+
+    env = canary["env"]
+    for variable in _SEAM_VARIABLES:
+        assert env.get(variable), variable
+    assert "runner.temp" in env["ERUDI_DATA_ROOT"]
+    assert str(env["ERUDI_FORCE_CPU"]) == "1"
+    run = canary["run"]
+    assert "scripts/ci/smoke_boot.py" in run
+    assert '--log-file "$ERUDI_DATA_ROOT/logs/backend.log"' in run
+    assert '--forbid-in-log "inference mock active"' in run
+
+    freeze = names.index("Build backend bundle")
+    publish = min(
+        names.index("Build, sign and publish (electron-builder)"),
+        names.index("Build and sign (electron-builder, macOS)"),
+    )
+    assert freeze < names.index(check["name"]) < names.index(canary["name"]) < publish

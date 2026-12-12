@@ -111,6 +111,43 @@ Which `llama-server` builds a spec bundles is decided by
 Settings runs the CPU build, which loads no NVIDIA library and starts without a driver.
 A missing build fails the freeze, naming the script that compiles it.
 
+### Smoke builds and release builds
+
+Every spec freezes one of two builds, and compiles which one into the backend.
+
+| | Release build | Smoke (test) build |
+|---|---|---|
+| Built by | `release.yml`, and every local build | `app-build-smoke.yml` |
+| `ERUDI_SMOKE_BUILD` at build time | unset (or empty, or `0`) | `1` |
+| `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
+| Seam packages (`src.seams`) | excluded from the analysis | analysed like any module |
+| `backend --build-flags` | `SMOKE_BUILD=False`, `SEAM_LOCK=closed`, `SEAM_MODULES=absent` | `SMOKE_BUILD=True`, `SEAM_LOCK=open` |
+
+The seams are the points where the packaged end-to-end tests replace the inference
+children with test doubles. They are test mocks, not an option of the app: a seam acts
+only where `src/core/build_flags.py:smoke_build_enabled()` returns True, which a frozen
+build decides from the compiled `SMOKE_BUILD` alone. A frozen build without the module, or
+with anything but `True`, keeps the seams closed; only a source tree (dev, the test suite)
+has them open without it.
+
+`backend/pyi_build_flags.py`, called by the three specs, reads `ERUDI_SMOKE_BUILD`,
+writes `_erudi_build_flags.py` into the build's work directory (`build/<spec>/`, never the
+source tree) and hands Analysis that directory, the module as a hidden import, and, for a
+release, the seam packages as excludes. Any value other than `1`, `0` or empty fails the
+build. Only the spec reads the variable; the frozen backend reads the constant, which no
+environment can change. To freeze a smoke build locally:
+
+```bash
+ERUDI_SMOKE_BUILD=1 pyinstaller backend/backend-cpu.spec --distpath backend/dist
+```
+
+`scripts/ci/check_build_flags.py <frozen backend executable> --expect-smoke {true,false}`
+checks a frozen backend from the outside: its PYZ table of contents (read with
+`PyInstaller.archive.readers`) must hold `_erudi_build_flags` with the expected value and,
+for a release, no module of a seam package; and `backend --build-flags` must print the
+lines above and no launcher event. The smoke gate runs it with `true` on its three legs,
+`release.yml` with `false` on its five.
+
 ---
 
 ## Local builds
@@ -478,6 +515,18 @@ collect `cublas64_12.dll` and `cublasLt64_12.dll` (about 750 MB together) at the
 too, where nothing loads them. `backend.spec` drops them after Analysis and fails the
 build if one remains; this step checks the frozen tree again. Real hardware in the QA
 pass is the first thing that runs either.
+
+Before anything is packaged or published, every leg also proves it froze a release build
+(see [Smoke builds and release builds](#smoke-builds-and-release-builds)):
+`scripts/ci/check_build_flags.py --expect-smoke false` reads the PYZ and runs
+`backend --build-flags`, then a canary boot starts the frozen backend with every seam
+variable set to a value no seam could use (`ERUDI_MOCK_INFERENCE_ARGV`,
+`ERUDI_MOCK_MLX_SERVER`, `ERUDI_MOCK_MLX_EMBEDDER`, `ERUDI_MOCK_EMBEDDER_ARGV`), with
+`ERUDI_DATA_ROOT` in the runner's temporary folder and `ERUDI_FORCE_CPU=1`
+(`scripts/ci/smoke_boot.py --log-file ... --forbid-in-log "inference mock active"`). It
+must reach `ready`, and its `backend.log` must not carry the WARNING an armed seam writes.
+The canary is the only step of `release.yml` that sets a seam variable, and the workflow
+never names `ERUDI_SMOKE_BUILD` (`backend/tests/test_spec_files.py`).
 
 Every leg installs its requirements through
 `scripts/ci/install_backend_requirements.sh`. It creates a fresh venv under
