@@ -218,7 +218,7 @@ Each domain has `endpoints.py` (FastAPI routes), `repository.py` (DB queries) an
 cd backend
 source venv/bin/activate
 pytest tests/                                            # full suite (local Mac)
-pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"    # exactly what backend-ci runs
+pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"    # exactly what backend-ci runs
 pytest tests/ -m "mlx_only"                              # only MLX integration (Mac; CI: quality.yml)
 pytest tests/ -m "e2e"                                   # only full-stack e2e tests
 ```
@@ -236,6 +236,8 @@ Pytest markers (declared in `backend/pytest.ini`):
 - `e2e` — full-stack via FastAPI TestClient + real model
 - `network` — hits the live Hugging Face API; opt-in via `ERUDI_TEST_NETWORK=1`
   and skipped in CI
+- `quality` — drives a real backend and a real model through the quality engine
+  (`tests/quality/`); deselected in CI, see `docs/dev/quality-gates.md`
 
 `pytest.ini` sets `addopts = --strict-markers`, so any `@pytest.mark.<name>` not
 declared there is a hard error.
@@ -373,7 +375,7 @@ ruff check backend scripts
 ruff format --check backend scripts
 
 cd backend
-pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"
+pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"
 ```
 
 **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`):

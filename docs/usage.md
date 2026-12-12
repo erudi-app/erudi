@@ -248,7 +248,7 @@ erudi/
 
 ```bash
 cd backend && pytest tests/                                       # full suite
-cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only"  # what backend-ci runs
+cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only and not quality"  # what backend-ci runs
 cd backend && pytest tests/ -m mlx_only                           # MLX integration (Apple Silicon; CI: quality.yml)
 ruff check backend scripts                                        # lint
 ruff format --check backend scripts                               # ruff is also the formatter
