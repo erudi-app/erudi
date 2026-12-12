@@ -176,11 +176,13 @@ jobs:
       # the app spawned, then quits the app through its normal quit path so the
       # backend and its PostgreSQL stop with it, and publishes the durations in
       # the job summary. It runs against a throwaway ERUDI_DATA_ROOT. It is
-      # before "Update over v1.1.2" on purpose: a running app would hold the
-      # installer's single-instance logic. Linux runs it on a virtual display.
+      # before "Update over v1.1.2" on purpose: nothing may be left running
+      # before the update gate. Linux runs it on a virtual display. The
+      # timeout bounds the step so an advisory run never holds the required job.
       - name: Launch the packaged app (advisory)
         id: launch-app
         continue-on-error: true
+        timeout-minutes: 15
         env:
           LAUNCH_ROOT: ${{ runner.temp }}/erudi-launch-root
         run: |
@@ -192,7 +194,10 @@ jobs:
             Linux)
               # Extracted by the locate step above (an AppImage needs FUSE to run in place).
               APP=squashfs-root/AppRun
-              command -v Xvfb >/dev/null || sudo apt-get install -y --no-install-recommends xvfb
+              command -v Xvfb >/dev/null || {
+                sudo apt-get update
+                sudo apt-get install -y --no-install-recommends xvfb
+              }
               XVFB="--xvfb"
               ;;
             *)
@@ -201,13 +206,14 @@ jobs:
               ;;
           esac
           echo "Packaged app: '$APP'"
-          test -n "$APP"
+          test -x "$APP"
           python scripts/ci/launch_packaged_app.py "$APP" $XVFB \
-            --data-root "$LAUNCH_ROOT" --cdp-port 9222 \
+            --data-root "$LAUNCH_ROOT" \
             --result-file "$LAUNCH_ROOT.result.json"
 
       - name: Upload the app launch logs
         if: always() && steps.launch-app.outcome == 'failure'
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: app-launch-logs-${{ runner.os }}

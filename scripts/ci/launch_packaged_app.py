@@ -5,16 +5,24 @@ The full-app smoke (app-build-smoke.yml) boots the bundled backend executable on
 its own; this script launches the whole packaged app (Electron main process, which
 spawns that backend) and checks, in order:
 
-  1. the app starts with --remote-debugging-port, and `GET /json/version` answers
-     on plain HTTP (the Chromium DevTools endpoint a CDP driver connects to);
-  2. the backend the app spawned answers its health route
-     (`/erudi/health/`, redirects followed) on a port of the 27182-27199 window;
-  3. the app closes the way a user closes it, so main's `before-quit` stops the
-     backend and its PostgreSQL: after the exit, the backend's health route no
-     longer answers and no `postmaster.pid` is left under the data root.
+  1. the app starts with `--remote-debugging-port=0`; Chromium writes the port it
+     got to `<root>/electron/DevToolsActivePort` (the user data folder main.js
+     moves under ERUDI_DATA_ROOT), and `GET /json/version` answers on plain HTTP
+     with an Electron user agent;
+  2. the backend the app spawned: its port is read from the app log line
+     `Backend reported ready on port N` (`<root>/logs/erudi-backend.log`), and
+     `/erudi/health/` answers there with `status` and `db` both `ok`;
+  3. the app closes the way the OS closes it (page close on Windows and Linux,
+     SIGTERM, a non-forced `taskkill` on Windows), so main's `before-quit` stops
+     the backend and its PostgreSQL: the app log says `Stopping backend process
+     before quit`, the health route no longer answers and no `postmaster.pid` is
+     left under the data root. Every stage waits longer than Electron itself waits
+     for the backend (shutdown_budget.json), so an escalation never cuts the
+     backend's own shutdown short.
 
 The app runs against a throwaway data root (ERUDI_DATA_ROOT: data, logs and
-Electron's folders all live under it), never the runner's real home.
+Electron's folders all live under it), never the runner's real home. All
+durations count from the moment the app is started.
 
 Stdlib only. Everything is printed with timestamps so a CI log alone shows where
 a run stopped; a short Markdown summary goes to --summary-file (the workflow
@@ -22,7 +30,7 @@ passes $GITHUB_STEP_SUMMARY) and a JSON result to --result-file.
 
 Usage:
     python scripts/ci/launch_packaged_app.py <app-executable> --data-root <dir>
-        [--xvfb] [--cdp-port 9222] [--summary-file F] [--result-file F]
+        [--xvfb] [--summary-file F] [--result-file F]
 
 Exit codes: 0 = launched, answered, closed cleanly; 1 = any of those failed.
 """
@@ -32,22 +40,43 @@ import dataclasses
 import json
 import os
 import pathlib
+import select
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 
-BACKEND_PORTS = range(27182, 27200)  # backend/run.py scans 27182-27199
 HEALTH_PATH = "/erudi/health/"
+READY_MARKER = "Backend reported ready on port "
+STOP_MARKER = "Stopping backend process before quit"
+SHUTDOWN_BUDGET = (
+    pathlib.Path(__file__).resolve().parents[2]
+    / "backend"
+    / "tests"
+    / "fixtures"
+    / "shutdown_budget.json"
+)
+GRACE_MARGIN_SECONDS = 10
+PLATFORM = sys.platform
 _T0 = time.monotonic()
 
 
 def log(message: str) -> None:
     print(f"[launch +{time.monotonic() - _T0:6.1f}s] {message}", flush=True)
+
+
+def electron_grace_seconds() -> float:
+    """How long Electron waits for the backend before its own hard kill."""
+    data = json.loads(SHUTDOWN_BUDGET.read_text(encoding="utf-8"))
+    return data["electron"]["backend_shutdown_grace_ms"] / 1000
+
+
+def default_grace() -> float:
+    """Seconds to wait after each quit request: Electron's own wait plus a margin."""
+    return electron_grace_seconds() + GRACE_MARGIN_SECONDS
 
 
 @dataclasses.dataclass
@@ -60,11 +89,12 @@ class PollResult:
     port: int | None = None
 
 
-def poll_http(url, timeout, interval=0.5, alive=None, request_timeout=3.0) -> PollResult:
-    """GET `url` until it answers 200 or `timeout` seconds pass.
-
-    urllib follows redirects. `alive`, when given, is called between attempts:
-    a false answer (the app has exited) ends the wait at once.
+def poll_http(
+    url, timeout, interval=0.5, alive=None, request_timeout=3.0, accept=None
+) -> PollResult:
+    """GET `url` until it answers 200 (and `accept(body)` is true) or `timeout`
+    seconds pass. urllib follows redirects. `alive`, when given, is called between
+    attempts: a false answer (the app has exited) ends the wait at once.
     """
     start = time.monotonic()
     detail = "no attempt made"
@@ -74,9 +104,12 @@ def poll_http(url, timeout, interval=0.5, alive=None, request_timeout=3.0) -> Po
         try:
             with urllib.request.urlopen(url, timeout=request_timeout) as response:
                 body = response.read(65536).decode("utf-8", "replace")
-                if response.status == 200:
+                if response.status != 200:
+                    detail = f"HTTP {response.status}"
+                elif accept is not None and not accept(body):
+                    detail = f"unexpected body: {body.strip()[:200]}"
+                else:
                     return PollResult(True, time.monotonic() - start, response.status, body)
-                detail = f"HTTP {response.status}"
         except urllib.error.HTTPError as error:
             detail = f"HTTP {error.code}"
         except (urllib.error.URLError, OSError, ValueError) as error:
@@ -86,32 +119,64 @@ def poll_http(url, timeout, interval=0.5, alive=None, request_timeout=3.0) -> Po
         time.sleep(interval)
 
 
-def find_health(ports, timeout, interval=0.5, alive=None) -> PollResult:
-    """Wait for the backend's health route on whichever port of `ports` answers."""
-    start = time.monotonic()
-    ports = list(ports)
-    detail = "no port tried"
+def wait_for(read, timeout, interval=0.3, alive=None):
+    """Call `read()` until it returns something other than None; None on timeout
+    or when the app has exited."""
+    deadline = time.monotonic() + timeout
     while True:
-        if alive is not None and not alive():
-            return PollResult(False, time.monotonic() - start, detail="app exited while waiting")
-        for port in ports:
-            result = poll_http(
-                f"http://127.0.0.1:{port}{HEALTH_PATH}", timeout=0, alive=None, request_timeout=2.0
-            )
-            if result.ok:
-                result.port = port
-                result.elapsed = time.monotonic() - start
-                return result
-            detail = f"port {port}: {result.detail}"
-        if time.monotonic() - start >= timeout:
-            return PollResult(False, time.monotonic() - start, detail=f"last {detail}")
+        value = read()
+        if value is not None:
+            return value
+        if (alive is not None and not alive()) or time.monotonic() >= deadline:
+            return None
         time.sleep(interval)
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def read_devtools_port(data_root) -> int | None:
+    """The port Chromium bound for --remote-debugging-port=0 (first line of
+    DevToolsActivePort in the user data folder, `<root>/electron`)."""
+    try:
+        text = (pathlib.Path(data_root) / "electron" / "DevToolsActivePort").read_text()
+        return int(text.splitlines()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def app_log_path(data_root) -> pathlib.Path:
+    return pathlib.Path(data_root) / "logs" / "erudi-backend.log"
+
+
+def read_app_log(data_root) -> str:
+    try:
+        return app_log_path(data_root).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_backend_port(data_root) -> int | None:
+    """The port named by the last `Backend reported ready on port N` app log line."""
+    port = None
+    for line in read_app_log(data_root).splitlines():
+        if READY_MARKER in line:
+            tail = line.split(READY_MARKER, 1)[1]
+            digits = "".join(ch for ch in tail.split(";")[0] if ch.isdigit())
+            port = int(digits) if digits else port
+    return port
+
+
+def health_ok(body: str) -> bool:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return False
+    return data.get("status") == "ok" and data.get("db") == "ok"
+
+
+def is_electron(body: str) -> bool:
+    try:
+        return "Electron/" in json.loads(body).get("User-Agent", "")
+    except ValueError:
+        return False
 
 
 def process_group_kwargs() -> dict:
@@ -140,51 +205,50 @@ def close_pages(cdp_port: int) -> None:
     """Close every page target over the DevTools HTTP endpoint.
 
     On Windows and Linux the last window closing quits the app (main.js,
-    `window-all-closed`), which runs its graceful backend shutdown.
+    `window-all-closed`), which runs its graceful backend shutdown. macOS keeps
+    an app alive without a window, so it never uses this.
     """
     base = f"http://127.0.0.1:{cdp_port}"
     with urllib.request.urlopen(f"{base}/json/list", timeout=5) as response:
         targets = json.loads(response.read())
     for target in targets:
         if target.get("type") == "page":
-            with urllib.request.urlopen(f"{base}/json/close/{target['id']}", timeout=5):
+            try:
+                with urllib.request.urlopen(f"{base}/json/close/{target['id']}", timeout=5):
+                    pass
+            except OSError:
+                # The app may exit while answering its last close request.
                 pass
 
 
+def _taskkill(proc) -> None:
+    # No /F: a close request, not a termination (a hard kill would skip the
+    # backend's lifespan).
+    subprocess.run(
+        ["taskkill", "/PID", str(proc.pid), "/T"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def _sigterm(proc) -> None:
+    # The app's pid only: the process group would take the backend down hard.
+    os.kill(proc.pid, signal.SIGTERM)
+
+
 def shutdown_stages(platform: str, cdp_port: int):
-    """The graceful ways to ask the app to quit, gentlest first."""
-    stages = [("cdp-close-pages", lambda proc: close_pages(cdp_port))]
+    """The graceful ways to ask the app to quit, gentlest first.
+
+    Electron on POSIX turns SIGTERM into app.quit(), hence before-quit. macOS
+    has no page-close stage: closing the last window never quits there.
+    """
+    close = ("cdp-close-pages", lambda proc: close_pages(cdp_port))
     if platform == "win32":
-        # No /F: a close request, not a termination (a hard kill would skip
-        # the backend's lifespan).
-        stages.append(
-            (
-                "taskkill",
-                lambda proc: subprocess.run(
-                    ["taskkill", "/PID", str(proc.pid), "/T"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                ),
-            )
-        )
-        return stages
+        return [close, ("taskkill", _taskkill)]
     if platform == "darwin":
-        # Closing the last window leaves a macOS app running; Quit does not.
-        stages.append(
-            (
-                "osascript-quit",
-                lambda proc: subprocess.run(
-                    ["osascript", "-e", 'tell application "Erudi" to quit'],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=20,
-                    check=False,
-                ),
-            )
-        )
-    stages.append(("sigterm", lambda proc: os.kill(proc.pid, signal.SIGTERM)))
-    return stages
+        return [("sigterm", _sigterm)]
+    return [close, ("sigterm", _sigterm)]
 
 
 @dataclasses.dataclass
@@ -232,11 +296,10 @@ def render_summary(result: dict) -> str:
     def seconds(key):
         return f"{result[key]:.1f} s" if result.get(key) is not None else "not reached"
 
-    launched = result.get("launched")
     lines = [
         f"### Packaged app launch ({result.get('os', '?')}, advisory)",
         "",
-        f"- Launched: {'yes' if launched else 'no'}",
+        f"- Launched: {'yes' if result.get('launched') else 'no'}",
         f"- Time to /json/version: {seconds('cdp_seconds')}",
         f"- Backend health: {seconds('health_seconds')}"
         + (f" (port {result['health_port']})" if result.get("health_port") else ""),
@@ -246,6 +309,7 @@ def render_summary(result: dict) -> str:
             if result.get("shutdown_stage")
             else ""
         ),
+        f"- Graceful backend stop logged: {'yes' if result.get('backend_stop_logged') else 'no'}",
     ]
     if result.get("leftover_postmasters"):
         lines.append(f"- Leftover postmaster.pid: {', '.join(result['leftover_postmasters'])}")
@@ -254,25 +318,28 @@ def render_summary(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _start_xvfb(display: str):
+def _start_xvfb():
+    """Start Xvfb on a display it picks itself (-displayfd); return (proc, display)."""
     xvfb = shutil.which("Xvfb")
     if not xvfb:
         raise RuntimeError("Xvfb is not installed (apt-get install xvfb)")
+    read_fd, write_fd = os.pipe()
     proc = subprocess.Popen(
-        [xvfb, display, "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
+        [xvfb, "-displayfd", str(write_fd), "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        pass_fds=(write_fd,),
     )
-    socket_path = pathlib.Path("/tmp/.X11-unix") / f"X{display.lstrip(':')}"
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        if socket_path.exists():
-            return proc
-        if proc.poll() is not None:
-            raise RuntimeError(f"Xvfb exited with {proc.returncode}")
-        time.sleep(0.2)
-    proc.kill()
-    raise RuntimeError("Xvfb did not create its socket within 15s")
+    os.close(write_fd)
+    try:
+        ready, _, _ = select.select([read_fd], [], [], 20)
+        number = os.read(read_fd, 32).decode().strip() if ready else ""
+    finally:
+        os.close(read_fd)
+    if not number.isdigit():
+        proc.kill()
+        raise RuntimeError(f"Xvfb gave no display number within 20s (exit {proc.poll()})")
+    return proc, f":{number}"
 
 
 def _tail(path: pathlib.Path, lines: int = 60) -> str:
@@ -288,18 +355,90 @@ def _write(path, text, mode) -> None:
             handle.write(text)
 
 
+def _check_launch(proc, started, data_root, args, result) -> None:
+    """Steps 1 and 2: the DevTools endpoint, then the backend's health."""
+    alive = lambda: proc.poll() is None  # noqa: E731
+    port = wait_for(lambda: read_devtools_port(data_root), args.cdp_timeout, alive=alive)
+    if port is None:
+        result["errors"].append("DevToolsActivePort never appeared")
+        log("DevToolsActivePort never appeared")
+    else:
+        result["cdp_port"] = port
+        left = max(1.0, args.cdp_timeout - (time.monotonic() - started))
+        cdp = poll_http(f"http://127.0.0.1:{port}/json/version", left, alive=alive)
+        if cdp.ok and not is_electron(cdp.body):
+            cdp.ok, cdp.detail = False, f"not an Electron user agent: {cdp.body.strip()[:200]}"
+        if cdp.ok:
+            result["cdp_seconds"] = round(time.monotonic() - started, 1)
+            log(f"/json/version answered on {port} at +{result['cdp_seconds']}s")
+        else:
+            result["errors"].append(f"/json/version: {cdp.detail}")
+            log(f"/json/version FAILED: {cdp.detail}")
+
+    backend_port = wait_for(lambda: read_backend_port(data_root), args.health_timeout, alive=alive)
+    if backend_port is None:
+        result["errors"].append(f"app log never said '{READY_MARKER}N'")
+        log(f"app log never said '{READY_MARKER}N'")
+        return
+    left = max(1.0, args.health_timeout - (time.monotonic() - started))
+    health = poll_http(
+        f"http://127.0.0.1:{backend_port}{HEALTH_PATH}", left, alive=alive, accept=health_ok
+    )
+    if health.ok:
+        result["health_seconds"] = round(time.monotonic() - started, 1)
+        result["health_port"] = backend_port
+        log(f"backend health ok on {backend_port} at +{result['health_seconds']}s")
+    else:
+        result["errors"].append(f"backend health: {health.detail}")
+        log(f"backend health FAILED: {health.detail}")
+
+
+def _check_shutdown(proc, data_root, args, result) -> None:
+    """Step 3: close the app, then look for what it must not leave behind."""
+    stages = shutdown_stages(PLATFORM, result.get("cdp_port") or 0)
+    stop = stop_app(proc, stages, args.grace)
+    result["shutdown_stage"] = stop.stage
+    result["shutdown_seconds"] = round(stop.elapsed, 1)
+    result["errors"].extend(stop.errors)
+    log(f"app closed through {stop.stage} in {stop.elapsed:.1f}s (graceful={stop.graceful})")
+
+    result["backend_stop_logged"] = STOP_MARKER in read_app_log(data_root)
+    log(f"'{STOP_MARKER}' in the app log: {result['backend_stop_logged']}")
+
+    backend_gone = True
+    if result["health_port"]:
+        url = f"http://127.0.0.1:{result['health_port']}{HEALTH_PATH}"
+        deadline = time.monotonic() + 15  # the backend's own moment to release the port
+        while poll_http(url, timeout=0, request_timeout=2.0).ok and time.monotonic() < deadline:
+            time.sleep(1)
+        backend_gone = not poll_http(url, timeout=0, request_timeout=2.0).ok
+        if not backend_gone:
+            result["errors"].append("backend still answers after the app exited")
+    leftovers = leftover_postmasters(data_root)
+    result["leftover_postmasters"] = [str(p) for p in leftovers]
+    if leftovers:
+        result["errors"].append("postmaster.pid left behind")
+    if not result["backend_stop_logged"]:
+        result["errors"].append(f"app log lacks '{STOP_MARKER}': the graceful path did not run")
+    result["shutdown_clean"] = (
+        stop.graceful and backend_gone and not leftovers and result["backend_stop_logged"]
+    )
+
+
 def run(args) -> dict:
     result = {
         "os": {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}.get(
             sys.platform, sys.platform
         ),
         "launched": False,
+        "cdp_port": None,
         "cdp_seconds": None,
         "health_seconds": None,
         "health_port": None,
         "shutdown_clean": False,
         "shutdown_stage": None,
         "shutdown_seconds": None,
+        "backend_stop_logged": False,
         "leftover_postmasters": [],
         "errors": [],
     }
@@ -314,25 +453,26 @@ def run(args) -> dict:
 
     xvfb = None
     if args.xvfb:
-        env["DISPLAY"] = args.display
         try:
-            xvfb = _start_xvfb(args.display)
-            log(f"Xvfb up on {args.display}")
+            xvfb, display = _start_xvfb()
+            env["DISPLAY"] = display
+            log(f"Xvfb up on {display}")
         except (RuntimeError, OSError) as error:
             result["errors"].append(f"xvfb: {error}")
             return result
 
-    command = [args.exe, *args.arg, f"--remote-debugging-port={args.cdp_port}"]
+    command = [args.exe, *args.arg, "--remote-debugging-port=0"]
     log(f"launching: {' '.join(command)}")
     log(f"ERUDI_DATA_ROOT={data_root}")
     proc = None
     try:
         with open(output_log, "wb") as sink:
             try:
+                started = time.monotonic()
                 proc = subprocess.Popen(
                     command,
                     env=env,
-                    stdin=subprocess.PIPE if args.stdin_quit else subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
                     stdout=sink,
                     stderr=subprocess.STDOUT,
                     **process_group_kwargs(),
@@ -342,55 +482,10 @@ def run(args) -> dict:
                 return result
         result["launched"] = True
         log(f"app started, pid {proc.pid}")
-        alive = lambda: proc.poll() is None  # noqa: E731
-
-        cdp = poll_http(
-            f"http://127.0.0.1:{args.cdp_port}/json/version", args.cdp_timeout, alive=alive
-        )
-        if cdp.ok:
-            result["cdp_seconds"] = round(cdp.elapsed, 1)
-            log(f"/json/version answered after {cdp.elapsed:.1f}s: {cdp.body.strip()[:200]}")
-        else:
-            result["errors"].append(f"/json/version: {cdp.detail}")
-            log(f"/json/version FAILED after {cdp.elapsed:.1f}s: {cdp.detail}")
-
-        health = find_health(args.health_ports, args.health_timeout, alive=alive)
-        if health.ok:
-            result["health_seconds"] = round(health.elapsed, 1)
-            result["health_port"] = health.port
-            log(f"backend health answered on {health.port} after {health.elapsed:.1f}s")
-        else:
-            result["errors"].append(f"backend health: {health.detail}")
-            log(f"backend health FAILED after {health.elapsed:.1f}s: {health.detail}")
+        _check_launch(proc, started, data_root, args, result)
     finally:
         if proc is not None:
-            stages = shutdown_stages(sys.platform, args.cdp_port)
-            if args.stdin_quit:
-                stages = [("stdin-quit", _stdin_quit)]
-            stop = stop_app(proc, stages, args.grace)
-            result["shutdown_stage"] = stop.stage
-            result["shutdown_seconds"] = round(stop.elapsed, 1)
-            result["errors"].extend(stop.errors)
-            log(
-                f"app closed through {stop.stage} in {stop.elapsed:.1f}s (graceful={stop.graceful})"
-            )
-            backend_gone = True
-            if result["health_port"]:
-                # Give the backend its own moment to release the port.
-                health_url = f"http://127.0.0.1:{result['health_port']}{HEALTH_PATH}"
-                deadline = time.monotonic() + 15
-                after = poll_http(health_url, timeout=0, request_timeout=2.0)
-                while after.ok and time.monotonic() < deadline:
-                    time.sleep(1)
-                    after = poll_http(health_url, timeout=0, request_timeout=2.0)
-                backend_gone = not after.ok
-                if not backend_gone:
-                    result["errors"].append("backend still answers after the app exited")
-            leftovers = leftover_postmasters(data_root)
-            result["leftover_postmasters"] = [str(p) for p in leftovers]
-            if leftovers:
-                result["errors"].append("postmaster.pid left behind")
-            result["shutdown_clean"] = stop.graceful and backend_gone and not leftovers
+            _check_shutdown(proc, data_root, args, result)
         if xvfb is not None:
             xvfb.terminate()
             try:
@@ -406,30 +501,22 @@ def run(args) -> dict:
     return result
 
 
-def _stdin_quit(proc) -> None:
-    proc.stdin.write(b"quit\n")
-    proc.stdin.flush()
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("exe", help="the packaged app's executable")
     parser.add_argument("--arg", action="append", default=[], help="extra argument for the app")
     parser.add_argument("--data-root", required=True, help="throwaway ERUDI_DATA_ROOT")
-    parser.add_argument("--cdp-port", type=int, default=9222)
-    parser.add_argument(
-        "--health-ports",
-        type=lambda s: [int(p) for p in s.split(",")],
-        default=list(BACKEND_PORTS),
-    )
     parser.add_argument("--cdp-timeout", type=float, default=120)
     parser.add_argument("--health-timeout", type=float, default=300)
-    parser.add_argument("--grace", type=float, default=45, help="seconds per shutdown stage")
+    parser.add_argument(
+        "--grace",
+        type=float,
+        default=default_grace(),
+        help="seconds to wait after each quit request (default: Electron's own wait + margin)",
+    )
     parser.add_argument("--xvfb", action="store_true", help="start Xvfb and set DISPLAY (Linux)")
-    parser.add_argument("--display", default=":99")
     parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     parser.add_argument("--result-file")
-    parser.add_argument("--stdin-quit", action="store_true", help=argparse.SUPPRESS)  # test hook
     args = parser.parse_args(argv)
 
     result = run(args)

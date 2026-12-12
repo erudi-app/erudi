@@ -379,9 +379,8 @@ npm run build
 It builds the complete shippable app on all three platforms, then boots the bundled
 backend and asserts it reaches `ready`. An advisory step (`continue-on-error`) then
 launches the packaged app itself on each leg (`scripts/ci/launch_packaged_app.py`:
-`--remote-debugging-port`, a throwaway `ERUDI_DATA_ROOT`, Xvfb on Linux), waits for
-`/json/version` and the backend's health route, quits the app through its normal quit
-path and reports the durations in the job summary; its logs are uploaded for 7 days
+`--remote-debugging-port=0`, a throwaway `ERUDI_DATA_ROOT`, Xvfb on Linux), waits for
+`/json/version` and the backend's health route, quits the app the way the OS does (page close, SIGTERM) and reports the durations in the job summary; its logs are uploaded for 7 days
 when it fails. On Windows it also installs a pinned
 published release (v1.1.2) and updates it with the installer it just built. You cannot
 reproduce it in one command, but it is the gate most likely to catch a packaging

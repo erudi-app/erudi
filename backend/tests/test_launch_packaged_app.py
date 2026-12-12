@@ -2,12 +2,14 @@
 
 The script runs on the hosted runners (app-build-smoke.yml); what can be proved
 without a runner is proved here: the polling and timeout logic against a local
-fake HTTP server, and the shutdown ladder against dummy child processes.
+fake HTTP server, the real shutdown stages against fake apps (one that exits on
+`GET /json/close/<id>`, one that exits on SIGTERM), and the workflow's shape.
 """
 
 import http.server
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -112,16 +114,67 @@ def test_poll_gives_up_at_once_when_the_app_has_already_exited():
     assert time.monotonic() - started < 5
 
 
-def test_find_health_scans_the_backend_port_window():
-    with _Server({"/erudi/health/": (200, b"{}", {})}) as srv:
-        result = launch.find_health([1, srv.port], timeout=5, interval=0.1)
-    assert result.ok
-    assert result.port == srv.port
-
-
-def test_find_health_fails_when_no_port_answers():
-    result = launch.find_health([1, 2], timeout=1, interval=0.1)
+def test_poll_rejects_a_body_the_caller_does_not_accept():
+    body = b'{"status": "ok", "db": "recovering"}'
+    with _Server({"/erudi/health/": (200, body, {})}) as srv:
+        result = launch.poll_http(
+            f"http://127.0.0.1:{srv.port}/erudi/health/",
+            timeout=1,
+            interval=0.1,
+            accept=launch.health_ok,
+        )
     assert not result.ok
+    assert "recovering" in result.detail
+
+
+def test_wait_for_returns_the_value_or_none():
+    values = iter([None, None, 7])
+    assert launch.wait_for(lambda: next(values), 5, interval=0.01) == 7
+    assert launch.wait_for(lambda: None, 0.1, interval=0.01) is None
+    assert launch.wait_for(lambda: None, 5, interval=0.01, alive=lambda: False) is None
+
+
+def test_health_needs_both_status_and_db_ok():
+    assert launch.health_ok('{"status": "ok", "db": "ok"}')
+    assert not launch.health_ok('{"status": "ok", "db": "failed"}')
+    assert not launch.health_ok('{"status": "error", "db": "ok"}')
+    assert not launch.health_ok('{"status": "ok"}')
+    assert not launch.health_ok("not json")
+
+
+def test_is_electron_reads_the_user_agent():
+    assert launch.is_electron('{"User-Agent": "Mozilla/5.0 Chrome/1 Electron/30.1 Safari"}')
+    assert not launch.is_electron('{"User-Agent": "Mozilla/5.0 Chrome/1 Safari"}')
+    assert not launch.is_electron("nope")
+
+
+def test_backend_port_is_the_last_ready_line_of_the_app_log(tmp_path):
+    assert launch.read_backend_port(tmp_path) is None
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "erudi-backend.log").write_text(
+        "[t] Backend process spawned with PID: 1\n"
+        "[t] Backend reported ready on port 27182; confirming health...\n"
+        "[t] Backend reported ready on port 27185; confirming health...\n"
+    )
+    assert launch.read_backend_port(tmp_path) == 27185
+
+
+def test_devtools_port_comes_from_the_electron_user_data_folder(tmp_path):
+    assert launch.read_devtools_port(tmp_path) is None
+    (tmp_path / "electron").mkdir()
+    (tmp_path / "electron" / "DevToolsActivePort").write_text("41234\n/devtools/browser/abc\n")
+    assert launch.read_devtools_port(tmp_path) == 41234
+
+
+def test_script_grace_outlasts_electrons_own_backend_wait():
+    """An escalation inside Electron's wait would cut the backend's shutdown short."""
+    budget = json.loads(
+        (_ROOT / "backend/tests/fixtures/shutdown_budget.json").read_text(encoding="utf-8")
+    )
+    electron_seconds = budget["electron"]["backend_shutdown_grace_ms"] / 1000
+    assert launch.GRACE_MARGIN_SECONDS > 0
+    assert launch.default_grace() >= electron_seconds + launch.GRACE_MARGIN_SECONDS
 
 
 _STDIN_QUIT = "import sys\nsys.stdin.readline()\n"
@@ -156,7 +209,7 @@ def test_stop_app_never_escalates_when_the_first_stage_works():
     proc = _spawn(_STDIN_QUIT)
     called = []
     stages = [("first", _write_quit), ("second", lambda p: called.append("second"))]
-    result = launch.stop_app(proc, stages, grace=3)
+    result = launch.stop_app(proc, stages, grace=30)
     assert result.stage == "first"
     assert called == []
 
@@ -189,11 +242,19 @@ def test_stop_app_on_an_already_exited_app():
     assert result.stage == "already-exited"
 
 
-def test_shutdown_stages_are_ordered_per_platform():
-    names = lambda platform: [n for n, _ in launch.shutdown_stages(platform, 9222)]  # noqa: E731
-    assert names("win32") == ["cdp-close-pages", "taskkill"]
-    assert names("darwin") == ["cdp-close-pages", "osascript-quit", "sigterm"]
-    assert names("linux") == ["cdp-close-pages", "sigterm"]
+def test_stage_order_per_platform_and_no_application_name_is_ever_targeted():
+    assert [n for n, _ in launch.shutdown_stages("darwin", 1)] == ["sigterm"]
+    assert [n for n, _ in launch.shutdown_stages("linux", 1)] == ["cdp-close-pages", "sigterm"]
+    assert [n for n, _ in launch.shutdown_stages("win32", 1)] == ["cdp-close-pages", "taskkill"]
+    assert "osascript" not in pathlib.Path(launch.__file__).read_text(encoding="utf-8")
+
+
+def test_windows_taskkill_stage_asks_politely(monkeypatch):
+    seen = []
+    monkeypatch.setattr(launch.subprocess, "run", lambda cmd, **kw: seen.append(cmd))
+    proc = type("P", (), {"pid": 4242})()
+    dict(launch.shutdown_stages("win32", 1))["taskkill"](proc)
+    assert seen == [["taskkill", "/PID", "4242", "/T"]]  # no /F
 
 
 def test_close_pages_over_plain_http_closes_every_page_target():
@@ -248,6 +309,7 @@ def test_summary_states_each_fact_the_workflow_publishes():
             "shutdown_clean": True,
             "shutdown_stage": "sigterm",
             "shutdown_seconds": 6.5,
+            "backend_stop_logged": True,
             "leftover_postmasters": [],
             "errors": [],
         }
@@ -256,6 +318,7 @@ def test_summary_states_each_fact_the_workflow_publishes():
     assert "/json/version: 4.2 s" in text
     assert "Backend health: 31.0 s" in text
     assert "Clean shutdown: yes" in text
+    assert "Graceful backend stop logged: yes" in text
     failed = launch.render_summary({"os": "Linux", "launched": False, "errors": ["boom"]})
     assert "Launched: no" in failed
     assert "Clean shutdown: no" in failed
@@ -277,42 +340,136 @@ def test_run_reports_a_launch_that_cannot_start(tmp_path):
     assert "Launched: no" in summary.read_text(encoding="utf-8")
 
 
+# A stand-in for the packaged app: two HTTP servers (DevTools, backend health),
+# the files Electron and main.js write, and a quit trigger chosen by FAKE_MODE:
+# close = GET /json/close/<id>, sigterm = SIGTERM, deaf = nothing but a kill.
 _FAKE_APP = """
-import http.server, sys, threading
-port = int([a for a in sys.argv if a.startswith('--remote-debugging-port=')][0].split('=')[1])
-class H(http.server.BaseHTTPRequestHandler):
+import http.server, json, os, pathlib, signal, sys, threading
+root = pathlib.Path(os.environ["ERUDI_DATA_ROOT"])
+mode = os.environ["FAKE_MODE"]
+(root / "logs").mkdir(parents=True, exist_ok=True)
+(root / "electron").mkdir(parents=True, exist_ok=True)
+applog = root / "logs" / "erudi-backend.log"
+def say(message):
+    with open(applog, "a") as handle:
+        handle.write(message + "\\n")
+quit_event = threading.Event()
+def reply(handler, payload):
+    body = json.dumps(payload).encode()
+    handler.send_response(200)
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+class Cdp(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        b = b'{"Browser": "Fake"}'
-        self.send_response(200)
-        self.send_header('Content-Length', str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
+        if self.path == "/json/version":
+            reply(self, {"Browser": "Chrome/1", "User-Agent": "Mozilla/5.0 Electron/30.0"})
+        elif self.path == "/json/list":
+            reply(self, [{"id": "P1", "type": "page"}])
+        elif self.path == "/json/close/P1":
+            reply(self, "closing")
+            if mode == "close":
+                quit_event.set()
     def log_message(self, *a):
         pass
-s = http.server.HTTPServer(('127.0.0.1', port), H)
-threading.Thread(target=s.serve_forever, daemon=True).start()
-sys.stdin.readline()
+class Health(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        reply(self, {"status": "ok", "db": os.environ.get("FAKE_DB", "ok")})
+    def log_message(self, *a):
+        pass
+assert "--remote-debugging-port=0" in sys.argv
+cdp = http.server.HTTPServer(("127.0.0.1", 0), Cdp)
+health = http.server.HTTPServer(("127.0.0.1", 0), Health)
+for server in (cdp, health):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+(root / "electron" / "DevToolsActivePort").write_text(f"{cdp.server_address[1]}\\n/devtools/x\\n")
+say(f"Backend reported ready on port {health.server_address[1]}; confirming health...")
+if mode == "sigterm":
+    signal.signal(signal.SIGTERM, lambda *a: quit_event.set())
+if mode == "deaf" and hasattr(signal, "SIGTERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+quit_event.wait()
+if not os.environ.get("FAKE_SILENT"):
+    say("Stopping backend process before quit...")
+cdp.shutdown()
+health.shutdown()
 """
 
 
-def test_run_end_to_end_against_a_fake_app(tmp_path):
-    """A stand-in app answers /json/version and the health route on one port and
-    quits on a line of stdin: main() runs from launch to a clean shutdown (the
-    health route is gone after the exit, as the real backend's must be)."""
+def _fake_app(tmp_path, mode):
     app = tmp_path / "fake_app.py"
     app.write_text(_FAKE_APP)
-    port = launch.free_port()
-    summary = tmp_path / "summary.md"
+    root = tmp_path / "root"
+    root.mkdir(exist_ok=True)
+    env = {**os.environ, "ERUDI_DATA_ROOT": str(root), "FAKE_MODE": mode}
+    proc = subprocess.Popen(
+        [sys.executable, str(app), "--remote-debugging-port=0"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **launch.process_group_kwargs(),
+    )
+    return proc, root
+
+
+def _reap(proc):
+    if proc.poll() is None:
+        launch.kill_tree(proc)
+        proc.wait(timeout=10)
+
+
+def test_page_close_stage_quits_an_app_that_exits_on_json_close(tmp_path):
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        port = launch.wait_for(lambda: launch.read_devtools_port(root), 20)
+        result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=10)
+    finally:
+        _reap(proc)
+    assert result.graceful
+    assert result.stage == "cdp-close-pages"
+    assert launch.STOP_MARKER in launch.read_app_log(root)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
+def test_sigterm_stage_quits_an_app_that_exits_on_sigterm(tmp_path):
+    proc, root = _fake_app(tmp_path, "sigterm")
+    try:
+        port = launch.wait_for(lambda: launch.read_devtools_port(root), 20)
+        result = launch.stop_app(proc, launch.shutdown_stages("darwin", port), grace=10)
+    finally:
+        _reap(proc)
+    assert result.graceful
+    assert result.stage == "sigterm"
+    assert launch.STOP_MARKER in launch.read_app_log(root)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
+def test_linux_ladder_falls_through_to_sigterm_when_page_close_does_not_quit(tmp_path):
+    proc, root = _fake_app(tmp_path, "sigterm")  # ignores /json/close
+    try:
+        port = launch.wait_for(lambda: launch.read_devtools_port(root), 20)
+        result = launch.stop_app(proc, launch.shutdown_stages("linux", port), grace=2)
+    finally:
+        _reap(proc)
+    assert result.graceful
+    assert result.stage == "sigterm"
+
+
+def _run_main(
+    tmp_path, monkeypatch, mode, platform="linux", grace="10", health_timeout="20", **env
+):
+    for key, value in {"FAKE_MODE": mode, **env}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(launch, "PLATFORM", platform)
+    app = tmp_path / "fake_app.py"
+    app.write_text(_FAKE_APP)
     result_file = tmp_path / "result.json"
+    summary = tmp_path / "summary.md"
     code = launch.main(
         [
             sys.executable,
             "--arg",
             str(app),
-            "--cdp-port",
-            str(port),
-            "--health-ports",
-            str(port),
             "--data-root",
             str(tmp_path / "root"),
             "--summary-file",
@@ -322,17 +479,52 @@ def test_run_end_to_end_against_a_fake_app(tmp_path):
             "--cdp-timeout",
             "20",
             "--health-timeout",
-            "20",
+            health_timeout,
             "--grace",
-            "5",
-            "--stdin-quit",
+            grace,
         ]
     )
-    result = json.loads(result_file.read_text(encoding="utf-8"))
+    return code, json.loads(result_file.read_text(encoding="utf-8")), summary
+
+
+def test_run_closes_a_fake_app_through_the_page_close_path(tmp_path, monkeypatch):
+    code, result, summary = _run_main(tmp_path, monkeypatch, "close")
     assert code == 0, result
     assert result["launched"] and result["shutdown_clean"]
-    assert (tmp_path / "root").is_dir()
+    assert result["shutdown_stage"] == "cdp-close-pages"
+    assert result["backend_stop_logged"]
+    assert result["health_port"] and result["cdp_port"]
     assert "Clean shutdown: yes" in summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
+def test_run_closes_a_fake_app_through_sigterm_on_macos(tmp_path, monkeypatch):
+    code, result, _ = _run_main(tmp_path, monkeypatch, "sigterm", platform="darwin")
+    assert code == 0, result
+    assert result["shutdown_stage"] == "sigterm"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_run_fails_when_the_app_only_dies_by_kill(tmp_path, monkeypatch):
+    code, result, _ = _run_main(tmp_path, monkeypatch, "deaf", platform="darwin", grace="1")
+    assert code == 1
+    assert result["shutdown_stage"] == "kill"
+    assert not result["shutdown_clean"]
+
+
+def test_run_fails_when_the_graceful_backend_stop_is_not_logged(tmp_path, monkeypatch):
+    code, result, _ = _run_main(tmp_path, monkeypatch, "close", FAKE_SILENT="1")
+    assert code == 1
+    assert not result["shutdown_clean"]
+    assert any("graceful path did not run" in e for e in result["errors"])
+
+
+def test_run_fails_when_the_database_is_not_ok(tmp_path, monkeypatch):
+    code, result, _ = _run_main(
+        tmp_path, monkeypatch, "close", health_timeout="3", FAKE_DB="failed"
+    )
+    assert code == 1
+    assert result["health_seconds"] is None
 
 
 def _smoke_steps():
@@ -352,16 +544,24 @@ def test_workflow_launches_the_app_advisory_and_before_the_windows_update():
     names = [s.get("name") for s in steps]
     step = _launch_step(steps)
     assert step["continue-on-error"] is True
+    assert step["timeout-minutes"] == 15
     assert "if" not in step  # every leg: macOS, Windows, Linux
     here = names.index(step["name"])
     assert here < names.index("Update over v1.1.2")
     assert names.index("Build packaged app (unsigned, no publish)") < here
 
 
-def test_workflow_uploads_the_launch_logs_on_failure_for_seven_days():
+def test_workflow_uploads_the_launch_logs_on_failure_for_seven_days_without_gating():
     steps = _smoke_steps()
     step = _launch_step(steps)
     (upload,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact")]
     assert upload["with"]["retention-days"] == 7
+    assert upload["continue-on-error"] is True
     assert step["id"] in upload["if"]
     assert "failure" in upload["if"]
+
+
+def test_workflow_linux_prepares_xvfb_and_checks_the_executable():
+    run = _launch_step(_smoke_steps())["run"]
+    assert "apt-get update" in run
+    assert 'test -x "$APP"' in run
