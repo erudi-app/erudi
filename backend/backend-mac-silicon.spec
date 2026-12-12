@@ -103,10 +103,28 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all("pgserver")
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
+# ── Build flags: a smoke (test) build or a release ────────────────────────────
+# pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
+# True only when the build environment carries ERUDI_SMOKE_BUILD=1, which
+# app-build-smoke.yml sets and release.yml never does. A release also leaves
+# the seam packages (the inference mocks of the packaged E2E) out of the
+# analysis. The frozen backend reads the constant, never the variable
+# (src/core/build_flags.py). PyInstaller runs a spec through exec() and does
+# not put its directory on sys.path, so the helper beside it is reached
+# explicitly.
+if str(spec_root) not in sys.path:
+    sys.path.insert(0, str(spec_root))
+from pyi_build_flags import prepare_build_flags
+
+_build_flags = prepare_build_flags(workpath)
+print(f"[backend-mac-silicon.spec] SMOKE_BUILD={_build_flags.smoke}")
+hiddenimports += _build_flags.hiddenimports
+
 # ── Analysis ──────────────────────────────────────────────────────────────────
 a = Analysis(
     ["run.py"],
-    pathex=[str(spec_root)],
+    # The generated build-flags module lives in the work path, not in backend/.
+    pathex=[str(spec_root), _build_flags.module_dir],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports + [
@@ -150,6 +168,7 @@ a = Analysis(
         # ── Our own modules (some loaded dynamically via BaseEngine.get_engine)
         "src.main",
         "src.core.api",
+        "src.core.build_flags",
         "src.core.config",
         "src.core.exceptions",
         "src.core.logging",
@@ -293,6 +312,8 @@ a = Analysis(
         "torchaudio",
         "sentence_transformers",
         "sklearn",
+        # The seam packages, in a release only (see "Build flags" above).
+        *_build_flags.excludes,
     ],
     # python-docx opens its default parts (styles, settings, header, footer,
     # comments) through <docx/parts>/../templates/. "pyz" alone leaves no

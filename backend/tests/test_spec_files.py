@@ -443,3 +443,124 @@ def test_mac_signature_script_only_verifies_and_the_local_build_signs_ad_hoc():
     assert "--prepackaged" not in build
     assert "dist/mac-arm64/Erudi.app" in build
     assert build.index("npm run dist:mac") < build.index("check_mac_app_signature.sh")
+
+
+# ── The compiled smoke-build flag (#739, plan §3.2) ───────────────────────────
+#
+# The three specs compile `_erudi_build_flags.py` into the PYZ through
+# pyi_build_flags.prepare_build_flags (tests/test_pyi_build_flags.py). A spec
+# only runs under PyInstaller, so these tests execute each one with
+# PyInstaller's spec globals stubbed: what the stubbed Analysis receives is what
+# a real build analyses.
+
+_SEAM_VARIABLES = (
+    # The backend's seam variables, plan §3.2.3. E1b defines them in the
+    # backend (SEAM_VARIABLES); the canary sets every one.
+    "ERUDI_MOCK_INFERENCE_ARGV",
+    "ERUDI_MOCK_MLX_SERVER",
+    "ERUDI_MOCK_MLX_EMBEDDER",
+    "ERUDI_MOCK_EMBEDDER_ARGV",
+)
+
+
+class _Recorded:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+        self.binaries = []
+        self.datas = []
+        self.pure = []
+        self.scripts = []
+
+
+def _exec_spec(name, tmp_path, monkeypatch, *, smoke):
+    """Execute a spec as PyInstaller would, and return what its Analysis received."""
+    import sys
+    import types
+
+    hooks = types.ModuleType("PyInstaller.utils.hooks")
+    hooks.collect_all = lambda *a, **k: ([], [], [])
+    hooks.collect_data_files = lambda *a, **k: []
+    hooks.collect_submodules = lambda *a, **k: []
+    for module_name, module in (
+        ("PyInstaller", types.ModuleType("PyInstaller")),
+        ("PyInstaller.utils", types.ModuleType("PyInstaller.utils")),
+        ("PyInstaller.utils.hooks", hooks),
+    ):
+        monkeypatch.setitem(sys.modules, module_name, module)
+    # backend-cpu.spec writes ERUDI_BUILD_VARIANT; setenv restores it afterwards.
+    monkeypatch.setenv("ERUDI_BUILD_VARIANT", "cuda")
+    monkeypatch.setenv("ERUDI_ALLOW_MISSING_INFERENCE_BINARY", "1")
+    if smoke:
+        monkeypatch.setenv("ERUDI_SMOKE_BUILD", "1")
+    else:
+        monkeypatch.delenv("ERUDI_SMOKE_BUILD", raising=False)
+    analyses = []
+
+    def analysis(*args, **kwargs):
+        analyses.append(_Recorded(*args, **kwargs))
+        return analyses[-1]
+
+    path = _BACKEND / name
+    namespace = {
+        "SPECPATH": str(_BACKEND),
+        "SPEC": str(path),
+        "specnm": path.stem,
+        "workpath": str(tmp_path / "work"),
+        "DISTPATH": str(tmp_path / "dist"),
+        "Analysis": analysis,
+        "PYZ": _Recorded,
+        "EXE": _Recorded,
+        "COLLECT": _Recorded,
+    }
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
+    (built,) = analyses
+    return built.kwargs
+
+
+def _flags_value(pathex):
+    hits = [pathlib.Path(p) / "_erudi_build_flags.py" for p in pathex]
+    (module,) = [h for h in hits if h.is_file()]
+    namespace: dict = {}
+    exec(compile(module.read_text(encoding="utf-8"), str(module), "exec"), namespace)
+    return namespace["SMOKE_BUILD"]
+
+
+_SPECS = ("backend.spec", "backend-cpu.spec", "backend-mac-silicon.spec")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_a_release_build_compiles_the_false_flag_and_leaves_the_seams_out(
+    name, tmp_path, monkeypatch
+):
+    from src.core.build_flags import SEAM_PACKAGES
+
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=False)
+    assert _flags_value(analysis["pathex"]) is False
+    assert "_erudi_build_flags" in analysis["hiddenimports"]
+    for package in SEAM_PACKAGES:
+        assert package in analysis["excludes"], package
+    # The flags module is generated in the build's work directory, never in
+    # the source tree that dev runs import from.
+    assert not (_BACKEND / "_erudi_build_flags.py").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_a_smoke_build_compiles_the_true_flag_and_keeps_the_seams(name, tmp_path, monkeypatch):
+    from src.core.build_flags import SEAM_PACKAGES
+
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=True)
+    assert _flags_value(analysis["pathex"]) is True
+    assert "_erudi_build_flags" in analysis["hiddenimports"]
+    for package in SEAM_PACKAGES:
+        assert package not in analysis["excludes"], package
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["backend.spec", "backend-mac-silicon.spec"])
+def test_the_specs_ship_the_build_flags_accessor(name):
+    # run.py imports it in a function (the --build-flags mode); pinned like
+    # the other modules of ours that static analysis could miss.
+    assert '"src.core.build_flags",' in _read(name)

@@ -151,6 +151,18 @@ for _absent in _llama.skipped:
         f"CANNOT run inference and must not be released."
     )
 
+# ── Build flags: a smoke (test) build or a release ────────────────────────────
+# pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
+# True only when the build environment carries ERUDI_SMOKE_BUILD=1, which
+# app-build-smoke.yml sets and release.yml never does. A release also leaves
+# the seam packages (the inference mocks of the packaged E2E) out of the
+# analysis. The frozen backend reads the constant, never the variable
+# (src/core/build_flags.py).
+from pyi_build_flags import prepare_build_flags
+
+_build_flags = prepare_build_flags(workpath)
+print(f"[backend.spec] SMOKE_BUILD={_build_flags.smoke}")
+
 # ── Analysis ──────────────────────────────────────────────────────────────────
 _hidden_common = [
     # ── uvicorn internals
@@ -195,6 +207,7 @@ _hidden_common = [
     # ── Our own modules
     "src.main",
     "src.core.api",
+    "src.core.build_flags",
     "src.core.config",
     "src.core.exceptions",
     "src.core.logging",
@@ -313,6 +326,7 @@ _hidden_macos = [
 # += (NOT =): hiddenimports already carries pgserver's collect_all submodules
 # gathered above — a plain reassignment silently discarded them (#181).
 hiddenimports += _hidden_common
+hiddenimports += _build_flags.hiddenimports
 if IS_WIN:
     hiddenimports += _hidden_windows
 if IS_MAC:
@@ -383,6 +397,8 @@ if IS_MAC:
 # its own namespace (e.g. backend-cpu.spec sets ERUDI_EXTRA_EXCLUDES). Empty for
 # the standalone specs. OS-independent, so a CPU build excludes mlx_vlm even off Windows.
 excludes += globals().get("ERUDI_EXTRA_EXCLUDES", [])
+# The seam packages, in a release only (see "Build flags" above).
+excludes += _build_flags.excludes
 
 # Linux: preload psycopg's own (newer) libpq so it does not bind to pgserver's
 # older bundled libpq (the same @rpath/.so collision the mac spec fixes). No-op on
@@ -391,7 +407,8 @@ _runtime_hooks = [str(spec_root / "pyi_rth_libpq.py")] if IS_LINUX else []
 
 a = Analysis(
     ["run.py"],
-    pathex=[str(spec_root)],
+    # The generated build-flags module lives in the work path, not in backend/.
+    pathex=[str(spec_root), _build_flags.module_dir],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
