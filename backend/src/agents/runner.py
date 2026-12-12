@@ -91,7 +91,6 @@ from src.agents.token_accounting import (
     BUDGET_DENSE_TOKENS,
     COUNTER_DENSE_TOKENS,
     COUNTER_WEIGHT_FLOOR,
-    STALE_TOOL_RESULT_MARKERS,
     SUMMARY_SOURCE_MARKER,
     RequestOverhead,
     counter_weight,
@@ -99,7 +98,6 @@ from src.agents.token_accounting import (
     message_weights,
     overhead_tokens,
     request_overhead,
-    stale_result_copy,
     weighted_cost,
 )
 from src.database.generation_hints import resolve_sampling_defaults, trained_context_window
@@ -173,6 +171,9 @@ if TYPE_CHECKING:
 # the dominant interaction pattern and dropped the one user-stated fact (a
 # name planted early on), which a follow-up then answered wrongly. Compaction
 # is this app's memory resolver, so the prompt puts concrete facts FIRST.
+# Search results stay in the requests until a compaction absorbs their turn,
+# so the summary is what keeps them afterwards: their key facts, each with
+# its source (document name or URL), come next.
 # ASCII, addressed to the summarizing model.
 SUMMARY_PROMPT = (
     "Summarize the conversation below for the assistant's own memory. "
@@ -180,6 +181,9 @@ SUMMARY_PROMPT = (
     "their world (names, numbers, dates, preferences, decisions), each on "
     "its own line, exactly as stated -- these lines are the summary's most "
     "important content and must never be dropped or generalized. "
+    "NEXT, list the key facts the search results brought (document excerpts, "
+    "web results), each on its own line with its source: the document name "
+    "or the URL. "
     "THEN describe in a few sentences what was discussed and what the "
     "assistant did. Do not invent anything; omit nothing the user asked to "
     "remember. Use no headings and no labels, only those lines and then "
@@ -593,13 +597,6 @@ async def reset_prefix_after_rewrite(engine: Any) -> None:
         await run_reset_shielded(engine.on_history_rewritten)
 
 
-def _is_marker(message: Any) -> bool:
-    """A tool result already sent as its stale-result marker."""
-    return getattr(message, "type", None) == "tool" and getattr(
-        message, "content", None
-    ) == STALE_TOOL_RESULT_MARKERS.get(getattr(message, "name", None))
-
-
 def frozen_weights(messages: Any) -> tuple[dict, Optional[float]]:
     """``({message id: weight}, r)`` for a list of messages AS SENT, decided
     once from the whole list (``token_accounting.message_weights`` with the
@@ -626,28 +623,29 @@ def real_token_count(
     (``frozen_weights``), so the count works on any list it is handed --
     suffixes, the summarizer's bounded pool, partial copies (same id,
     shorter content: they cost their share). A ToolMessage whose id is in
-    ``past_ids`` is sent as its marker, and a marker costs the weight of its
-    OWN text, never the frozen weight of the result it replaces. A message
-    nothing was frozen for (a new summary, a re-ided copy) gets the counter's
-    rule 2 on the fly. Additive: ``count(a + b) == count(a) + count(b)``.
+    ``past_ids`` (``past_tool_result_ids``) is sent as its light copy -- its
+    content and sources, without the instruction lines -- and costs that
+    copy at the weight frozen for it. A message nothing was frozen for (a
+    new summary, a re-ided copy) gets the counter's rule 2 on the fly.
+    Additive: ``count(a + b) == count(a) + count(b)``.
 
     A distinct function on purpose: handed ``count_tokens_approximately``
     itself, LangChain's ``SummarizationMiddleware`` swaps in a variant that
     rescales the count with the last AI message's reported usage -- a stale
     total that counts messages compaction already removed.
     """
+    if past_ids:
+        from src.agents.middleware import past_result_copy
+
     weights_by_id = weights_by_id or {}
     total = 0
     for message in messages:
         message_id = getattr(message, "id", None)
         if past_ids and message_id in past_ids:
-            message = stale_result_copy(message)
-        if _is_marker(message):
+            message = past_result_copy(message)
+        weight = weights_by_id.get(message_id) if message_id is not None else None
+        if weight is None:
             weight = counter_weight(message)
-        else:
-            weight = weights_by_id.get(message_id) if message_id is not None else None
-            if weight is None:
-                weight = counter_weight(message)
         total += weighted_cost(message, weight)
     return total
 
@@ -919,9 +917,10 @@ def project_next_request(
     Shared by the amber warning (``AgentRunner._project_next_request``) and
     the context panel (``AgentRunner.acontext_usage``). ``messages`` is the
     thread state after the turn just answered: that turn is past (its KB/web
-    results count as their markers, ``strip_stale_tool_results(all_past=
-    True)``), an empty next question is appended (so the cutoff is the one
-    the next request's compaction computes), and the weights are frozen ONCE
+    results count as their light copies, excerpts and sources included,
+    ``strip_stale_tool_results(all_past=True)``), an empty next question is
+    appended (so the cutoff is the one the next request's compaction
+    computes), and the weights are frozen ONCE
     on that whole set before anything is split. ``overhead`` is what the
     request carries beyond the state: the system prompt and the tool schemas
     only (the KB block of the turn just answered is not in the next
@@ -1463,8 +1462,8 @@ def _summarization_middleware_class():
         * every count is in REAL tokens, as sent (``real_token_count``): a
           weight per message, frozen once per call from the full state
           (``_freeze``: measured ratio before the anchor, exact output tokens,
-          script weights), with past KB/web results counted as their markers
-          through the frozen set of their message ids;
+          script weights), with past KB/web results counted as their light
+          copies through the frozen set of their message ids;
         * the request overhead O (system prompt, tool schemas, KB block --
           not in the state) enters the trigger (``_should_summarize``) and the
           keep and futility guard (``compaction_cutoff``), never the counter
@@ -1476,8 +1475,8 @@ def _summarization_middleware_class():
           (``run_reset_shielded``): the old prefix is garbage once the
           history is rewritten;
         * the summarizer input always carries the previous summary, reads
-          past tool results as their markers, and a summary that fails or is
-          rejected (``summary_rejection``) never touches the history
+          past search results as their light copies, and a summary that
+          fails or is rejected (``summary_rejection``) never touches the history
           (``_acreate_summary``);
         * a new message that cannot fit the window on its own refuses the
           turn before any summary call (``_refuse_a_message_too_long``), and
@@ -1546,8 +1545,9 @@ def _summarization_middleware_class():
             return weight if weight is not None else counter_weight(message)
 
         def _freeze(self, messages) -> None:
-            """The per-call context, from the FULL raw state as sent: one
-            weight per message id, the past tool results' ids, and O -- with
+            """The per-call context, from the FULL raw state as sent (past
+            search results as their light copies): one weight per message
+            id, the ids of those past results, and O -- with
             the counter's settings (the trigger, the keep, the summarizer's
             trim) and with the output budget's, the loaded tokenizer's digit
             weight included (the refusals, ``_budget_count``)."""
@@ -1795,7 +1795,8 @@ def _summarization_middleware_class():
             self._announce(lambda: {"t": COMPACTION_EVENT, "phase": "start"})
             previous = next((m for m in messages_to_summarize if _is_previous_summary(m)), None)
             # The pool holds only past turns: their KB/web results are read as
-            # the markers the model last saw, so what the summarizer reads is
+            # the light copies the model last saw (excerpts, snippets and
+            # sources, no instruction lines), so what the summarizer reads is
             # what its bound counts.
             pool = strip_stale_tool_results(
                 [m for m in messages_to_summarize if m is not previous], all_past=True

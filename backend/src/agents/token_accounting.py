@@ -127,22 +127,6 @@ APPROX_CHARS_PER_TOKEN = 4
 
 _IMAGE_PART_TYPES = frozenset({"image", "image_url"})
 
-# Each stripped tool's directive marker (#310): past turns' KB and web results
-# are sent as these. Tools not listed here (e.g. the tiny calculator results)
-# pass through untouched.
-STALE_TOOL_RESULT_MARKERS = {
-    "search_knowledge_base": (
-        "[knowledge base results from an earlier turn omitted - call "
-        "search_knowledge_base again if this turn needs facts from the "
-        "documents]"
-    ),
-    "web_search": (
-        "[web search results from an earlier turn omitted - call "
-        "web_search again if this turn needs fresh web facts]"
-    ),
-}
-
-
 # --------------------------------------------------------------------------- shared helpers
 
 
@@ -152,15 +136,6 @@ def last_human_index(messages: Sequence[Any]) -> Optional[int]:
         if getattr(messages[i], "type", None) == "human":
             return i
     return None
-
-
-def stale_result_copy(message: Any) -> Any:
-    """``message`` as a past turn sends it: a KB/web result becomes its marker
-    (a copy; any other message is returned as is)."""
-    marker = STALE_TOOL_RESULT_MARKERS.get(getattr(message, "name", None))
-    if getattr(message, "type", None) == "tool" and marker is not None:
-        return message.model_copy(update={"content": marker})
-    return message
 
 
 def openai_tools(tools: Optional[Iterable[Any]]) -> Optional[list]:

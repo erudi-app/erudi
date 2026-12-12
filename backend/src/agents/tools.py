@@ -41,6 +41,7 @@ from langchain_core.tools import tool
 from src.agents.prompts import (
     ANSWER_LANGUAGE_LINES,
     KB_EXCERPT_HEADERS,
+    KB_REMINDERS,
     answer_language_line,
     build_kb_context_block,
 )
@@ -147,6 +148,12 @@ WEB_SEARCH_OVERALL_TIMEOUT_S = 20
 # prefix; the tail names the cause. The tool NEVER raises.
 WEB_SEARCH_ERROR_PREFIX = "Error during Web Search: "
 _WEB_NO_RESULTS_TEXT = "No results found for this query."
+# The frame of a web search's result: its header, and the citation line that
+# follows the snippets (then the answer-language line, last).
+WEB_RESULTS_HEADER = "Web search results:"
+WEB_CITATION_REMINDER = (
+    "Ground your answer on these results and cite the source URLs of the results you use."
+)
 # Default web snippet budget (measured with ``_estimate_web_tokens``, not e5
 # tokens) — plan_turn overrides it with the model's size-tier budget; this
 # default keeps a bare context bounded too.
@@ -173,11 +180,11 @@ class TurnToolContext:
 
 # What an empty Knowledge Base search returns: the fact, then the order to
 # tell the user. ``kb_then_web_result`` keeps the fact alone: beside web
-# results the order would contradict them.
+# results the order would contradict them. A later turn keeps the fact alone
+# too (``past_result_text``): the order was for the turn that searched.
 KB_NO_EXCERPTS_FACT = "No relevant excerpts were found in the user's documents for this query."
-KB_NO_EXCERPTS_TEXT = (
-    f"{KB_NO_EXCERPTS_FACT} Tell the user the information is not in their documents."
-)
+KB_NO_EXCERPTS_ORDER = "Tell the user the information is not in their documents."
+KB_NO_EXCERPTS_TEXT = f"{KB_NO_EXCERPTS_FACT} {KB_NO_EXCERPTS_ORDER}"
 # What a Knowledge Base search that failed returns (the store is down).
 KB_SEARCH_FAILED_TEXT = "The knowledge base could not be searched right now."
 
@@ -348,10 +355,9 @@ def format_web_tool_result(results: list, query: str, token_budget: int) -> str:
     if not results:
         return _WEB_NO_RESULTS_TEXT
     return (
-        "Web search results:\n\n"
+        f"{WEB_RESULTS_HEADER}\n\n"
         f"{format_web_blocks(results, token_budget)}\n\n"
-        "Ground your answer on these results and cite the source URLs of the "
-        "results you use.\n\n"
+        f"{WEB_CITATION_REMINDER}\n\n"
         f"{answer_language_line(query)}"
     )
 
@@ -471,3 +477,45 @@ def kb_then_web_answer(result_text: str) -> str:
     }
     paragraphs = [p for p in result_text.split("\n\n") if p.strip() not in frame]
     return "\n\n".join(paragraphs).strip()
+
+
+# ===================== Past turns' results =====================
+
+# The tools whose results a later turn sends as their light copy.
+SEARCH_TOOLS = frozenset({"search_knowledge_base", "web_search"})
+
+# The instruction lines a search result ends with, written for the turn that
+# fetched it: one reminder (the Knowledge Base grounding reminder in any of
+# its languages, the web citation line, or the KB-before-web arbitration),
+# then the answer-language line. The two are cut together, from the very end
+# only: content that merely resembles one of them is never cut.
+_INSTRUCTION_TAILS = tuple(
+    f"\n\n{reminder}\n\n{language_line}"
+    for reminder in sorted({*KB_REMINDERS, WEB_CITATION_REMINDER, KB_THEN_WEB_ARBITRATION})
+    for language_line in sorted(ANSWER_LANGUAGE_LINES)
+)
+
+
+def past_result_text(name: Optional[str], text):
+    """What a later turn's request carries of a ``name`` tool result.
+
+    A Knowledge Base or web search result (``SEARCH_TOOLS``) loses the
+    instruction lines it carried for the turn that searched -- the grounding
+    reminder, the citation line or the arbitration line, and the
+    answer-language line -- and keeps its content: the headers, the excerpts
+    and snippets, and their sources (document names, titles and URLs). An
+    empty Knowledge Base search keeps its fact without the order to tell the
+    user. A result with no such lines (a failed search, no web results, an
+    error text) and any other tool's result are returned as they are.
+
+    Deterministic and idempotent: the copy no longer ends with the lines it
+    lost, so cutting it again changes nothing.
+    """
+    if name not in SEARCH_TOOLS or not isinstance(text, str):
+        return text
+    if text == KB_NO_EXCERPTS_TEXT:
+        return KB_NO_EXCERPTS_FACT
+    for tail in _INSTRUCTION_TAILS:
+        if text.endswith(tail):
+            return text[: -len(tail)]
+    return text

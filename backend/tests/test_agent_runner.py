@@ -1035,7 +1035,11 @@ async def test_images_stripped_when_vision_capability_unknown(monkeypatch):
 
 from unittest.mock import MagicMock  # noqa: E402
 
-from src.agents.tools import TurnToolContext, search_knowledge_base  # noqa: E402
+from src.agents.tools import (  # noqa: E402
+    TurnToolContext,
+    format_kb_tool_result,
+    search_knowledge_base,
+)
 from src.utils.kb_utils import KbExcerpt  # noqa: E402
 
 
@@ -1124,11 +1128,11 @@ def test_build_middleware_includes_kb_tool_strip():
     assert any(type(m).__name__ == "_StripStaleToolResults" for m in built)
 
 
-async def test_stale_kb_tool_results_placeholdered_on_followup(monkeypatch):
+async def test_past_kb_tool_results_stay_light_on_followup(monkeypatch):
     """The checkpointer persists every KB ToolMessage; on a follow-up the model
-    request must placeholder PAST turns' (bulky) excerpts to avoid multi-turn
-    pollution, while keeping the CURRENT turn's result intact and the
-    AIMessage(tool_calls) -> ToolMessage pairing valid."""
+    request carries PAST turns' excerpts and sources without their instruction
+    lines, the CURRENT turn's result whole, and the AIMessage(tool_calls) ->
+    ToolMessage pairing valid."""
     ex1 = [KbExcerpt(source_file="d1.pdf", text="Le préavis est de 90 jours.")]
     ex2 = [KbExcerpt(source_file="d2.pdf", text="Le SLA est de 99,7 pourcent.")]
     monkeypatch.setattr("src.agents.tools.retrieve_kb_excerpts", MagicMock(side_effect=[ex1, ex2]))
@@ -1166,20 +1170,13 @@ async def test_stale_kb_tool_results_placeholdered_on_followup(monkeypatch):
     tool_msgs = [m for m in last_call if m.type == "tool"]
     # Pairing preserved: both ToolMessages still present (none dropped).
     assert len(tool_msgs) == 2
-    # Past turn's real excerpts are gone (placeholdered)…
-    assert "90 jours" not in "".join(m.text for m in last_call)
-    assert any("earlier turn omitted" in m.content for m in tool_msgs)
-    # #304: the placeholder is DIRECTIVE - the model must be told to search
-    # again rather than trust its memory of removed excerpts (observed live:
-    # a 4B asserted "not in the documents" from a placeholdered turn while the
-    # fact sat in the spec sheet).
-    assert any(
-        "call search_knowledge_base again" in m.content
-        for m in tool_msgs
-        if "earlier turn omitted" in m.content
-    )
-    # …and the current turn's KB result is intact.
-    assert any("99,7" in m.text for m in tool_msgs)
+    past, current = tool_msgs
+    # The past turn's excerpts and source stay, its instruction lines leave…
+    assert "[Document: d1.pdf]" in past.content and "90 jours" in past.content
+    assert len(past.content) < len(current.content)
+    # …and the current turn's KB result is whole.
+    assert "99,7" in current.text
+    assert current.content == format_kb_tool_result(ex2, "sla")
 
 
 # ===================== Structured event stream (issue #90) =====================

@@ -5,7 +5,7 @@ the measured ratio of the anchor for what was inside the measured request, the
 exact ``output_tokens`` for an answer without reasoning, the script weight of
 its own text for anything new (floor 1.2) -- frozen once per ``abefore_model``
 from the full state, by message id, with past KB/web results counted as their
-markers. The request overhead O (system prompt, tool schemas, KB block -- not
+light copies (content and sources, no instruction lines). The request overhead O (system prompt, tool schemas, KB block -- not
 in the state) enters only where the whole request matters: the trigger, the
 keep and the warning projection. A futility guard skips a compaction that
 gains less than 256 tokens unless the request would overflow without it.
@@ -23,7 +23,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from langchain_core.messages.utils import count_tokens_approximately as approx_token_count
 from src.agents import runner as runner_module
-from src.agents.middleware import STALE_TOOL_RESULT_MARKERS, strip_stale_tool_results
+from src.agents.middleware import past_result_copy, strip_stale_tool_results
+from src.agents.prompts import KB_REMINDERS
 from src.agents.runner import (
     AgentRunner,
     compaction_cutoff,
@@ -62,7 +63,9 @@ from tests.test_compaction_keep import (  # noqa: F401  (``_engine`` is an autou
 pytestmark = pytest.mark.unit
 
 KB = "search_knowledge_base"
-KB_MARKER = STALE_TOOL_RESULT_MARKERS[KB]
+# The instruction lines a Knowledge Base result ends with on the turn that
+# searched; a later turn sends the result without them.
+KB_TAIL = f"\n\n{sorted(KB_REMINDERS)[0]}\n\nAnswer in English."
 FLOOR = COUNTER_WEIGHT_FLOOR
 
 
@@ -110,7 +113,9 @@ def _kb_round(n, result_tokens, *, first_r=1.0, last_r=None, call_id="functions.
             msg_id=f"call{n}",
             tool_calls=[{"name": KB, "args": {}, "id": call_id}],
         ),
-        ToolMessage(_text(result_tokens, "r"), name=KB, tool_call_id=call_id, id=f"res{n}"),
+        ToolMessage(
+            _text(result_tokens, "r") + KB_TAIL, name=KB, tool_call_id=call_id, id=f"res{n}"
+        ),
         answer,
     ]
 
@@ -144,27 +149,27 @@ def _cost(message, weight):
 # ===================== the counter =====================
 
 
-async def test_each_message_costs_its_own_weight_with_past_results_as_markers():
+async def test_each_message_costs_its_own_weight_with_past_results_as_light_copies():
     mw = _mw(100_000)
     state = _kb_round(1, 3000, first_r=2.0) + [HumanMessage("next question", id="q2")]
 
     assert await mw.abefore_model({"messages": state}, None) is None
 
     as_sent = strip_stale_tool_results(state)
-    marker = as_sent[2]
-    assert marker.content == KB_MARKER
+    light = as_sent[2]
+    assert light.content == _text(3000, "r")
     # The anchor is the stamped first hop (index 1): the question before it
-    # at r = 2.0, the hop at its exact output, the marker at its OWN weight,
-    # the answer and the new question at their script weight (floor 1.2).
+    # at r = 2.0, the hop at its exact output, the light copy (new since that
+    # hop) at its own script weight, the answer and the new question at
+    # theirs (floor 1.2).
     expected = (
         _cost(state[0], 2.0)
         + exact_tokens(state[1])
-        + _cost(marker, counter_weight(marker))
+        + _cost(light, counter_weight(light))
         + _cost(state[3], FLOOR)
         + _cost(state[4], FLOOR)
     )
     assert mw.token_counter(state) == expected
-    assert mw.token_counter(state) < approx_token_count(state)
 
 
 async def test_weights_are_frozen_by_id_so_a_suffix_counts_its_share():
@@ -181,9 +186,9 @@ async def test_weights_are_frozen_by_id_so_a_suffix_counts_its_share():
     assert mw.token_counter([half]) == _cost(half, 2.0)
 
 
-async def test_a_marker_never_takes_the_frozen_weight_of_the_result_it_replaces():
+async def test_a_past_result_costs_its_light_copy_at_the_weight_frozen_for_it():
     mw = _mw(100_000)
-    # Both turns' calls carry the SAME call id; only the past result is a marker.
+    # Both turns' calls carry the SAME call id; only the past result is light.
     state = (
         _kb_round(1, 3000, first_r=1.0)
         + [HumanMessage("question 2", id="q2")]
@@ -195,14 +200,21 @@ async def test_a_marker_never_takes_the_frozen_weight_of_the_result_it_replaces(
                 msg_id="call2",
                 tool_calls=[{"name": KB, "args": {}, "id": "functions.kb:0"}],
             ),
-            ToolMessage(_text(3000, "c"), name=KB, tool_call_id="functions.kb:0", id="res2"),
+            ToolMessage(
+                _text(3000, "c") + KB_TAIL, name=KB, tool_call_id="functions.kb:0", id="res2"
+            ),
         ]
     )
     await mw.abefore_model({"messages": state}, None)
 
-    marker = state[2].model_copy(update={"content": KB_MARKER})
-    assert mw.token_counter([state[2]]) == _cost(marker, counter_weight(marker))
-    # The current result is not past: it counts in full at its own weight.
+    # The anchor is turn 2's stamped hop (r = 3.0): the light copy of the past
+    # result was inside that request, and costs its own text at r.
+    light = past_result_copy(state[2])
+    assert light.content == _text(3000, "r")
+    assert mw.token_counter([state[2]]) == _cost(light, 3.0)
+    assert mw._budget_count([state[2]]) == mw._budget_overhead + _cost(light, 3.0)
+    # The current result is not past: it counts in full, its instruction
+    # lines included, at its own weight.
     assert mw.token_counter([state[-1]]) == _cost(state[-1], FLOOR)
 
 
@@ -368,13 +380,19 @@ def test_the_trims_allocated_term_uses_the_heterogeneity_factor_2():
 # ===================== counted as sent =====================
 
 
-async def test_large_past_kb_results_count_as_markers_for_trigger_gain_and_keep():
+async def test_large_past_kb_results_count_in_full_and_trigger_the_compaction():
+    """Past results stay in the request: a history too large with them
+    compacts, and the compaction absorbs the oldest search."""
     window = 10_000
     state = _kb_round(1, 6000) + _kb_round(2, 6000) + [HumanMessage("question 3", id="q3")]
-    assert approx_token_count(state) > window
     mw = _mw(window)
+    assert mw.token_counter(state) > window
 
-    assert await mw.abefore_model({"messages": state}, None) is None
+    after = _after(await mw.abefore_model({"messages": state}, None))
+
+    assert after[0].additional_kwargs == {"lc_source": "summarization"}
+    assert "res1" not in {m.id for m in after}
+    assert mw.token_counter(after) < window
 
 
 async def test_a_kb_pool_yields_a_summarizer_prompt_within_the_trim_budget():
@@ -386,26 +404,28 @@ async def test_a_kb_pool_yields_a_summarizer_prompt_within_the_trim_budget():
     await mw._acreate_summary(pool)
 
     (prompt,) = summary.prompts
-    assert KB_MARKER in prompt
-    assert "rrrrrrrr" not in prompt
+    # The excerpts reach the summarizer, bounded by fair share, without the
+    # instruction lines the past results lost.
+    assert "rrrrrrrr" in prompt
+    assert sorted(KB_REMINDERS)[0] not in prompt
     assert real_token_count([HumanMessage(prompt)]) <= mw.trim_tokens_to_summarize + 400
 
 
 async def test_the_checkpoint_keeps_the_full_results_after_a_compaction():
-    """The counter's markers never reach the state: a kept past result is
-    written back whole (the request strips it again, at send time)."""
+    """The counter's light copies never reach the state: a kept past result
+    is written back whole (the request lightens it again, at send time)."""
     window = 10_000
     state = (
         [HumanMessage(_text(3000), id="h0"), AIMessage(_text(3000), id="a0")]
-        + _kb_round(1, 2000)
-        + [HumanMessage(_text(2000), id="q2")]
+        + _kb_round(1, 1500)
+        + [HumanMessage("next question", id="q2")]
     )
     mw = _mw(window, overhead=1000)
 
     after = _after(await mw.abefore_model({"messages": state}, None))
 
     kept_results = [m for m in after if isinstance(m, ToolMessage)]
-    assert kept_results and kept_results[0].content.startswith("rrrr")
+    assert kept_results and kept_results[0].content == _text(1500, "r") + KB_TAIL
 
 
 # ===================== the futility guard =====================
@@ -695,7 +715,7 @@ async def test_the_projection_counts_the_turn_just_answered_as_past():
     projected_tokens = await _project(state, window)
 
     projected, counter, _ = _projection(state)
-    assert projected[2].content == KB_MARKER
+    assert projected[2].content == _text(5000, "r")
     assert projected_tokens == counter(projected)
 
 

@@ -19,17 +19,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from typing_extensions import NotRequired
 
+from src.agents.token_accounting import last_human_index
+from src.agents.tools import SEARCH_TOOLS, past_result_text
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
-
-# One substitution helper and one marker table, shared with the real-token
-# counters (``src.agents.token_accounting``); re-exported here for the
-# middleware's own users.
-from src.agents.token_accounting import (
-    STALE_TOOL_RESULT_MARKERS,
-    last_human_index,
-    stale_result_copy,
-)
 
 
 class CompactionState(AgentState):
@@ -102,12 +95,13 @@ class _KbContextMiddleware(AgentMiddleware):
         # question feeds the English attractor (run-5 eval finding).
         question_text, image_parts = _split_multimodal(last.content)
         merged_text = f"{self.context_block}\n\n{question_text}\n\n{self.language_line}"
-        if image_parts:
-            # Multimodal turn: merge the KB block into the text part and keep
-            # the screenshot(s) attached for the VLM.
-            merged = HumanMessage(content=[{"type": "text", "text": merged_text}, *image_parts])
-        else:
-            merged = HumanMessage(content=merged_text)
+        # Multimodal turn: merge the KB block into the text part and keep the
+        # screenshot(s) attached for the VLM. A copy, not a new message: the
+        # question's id and kwargs survive the merge.
+        content = (
+            [{"type": "text", "text": merged_text}, *image_parts] if image_parts else merged_text
+        )
+        merged = last.model_copy(update={"content": content})
         return request.override(messages=[*messages[:-1], merged])
 
     def wrap_model_call(self, request, handler):
@@ -295,12 +289,26 @@ class UnusedChatModel(BaseChatModel):
         raise RuntimeError("This agent only writes its thread state; no model may be called")
 
 
+def past_result_copy(message):
+    """``message`` as a later turn sends it: a Knowledge Base or web search
+    result becomes its light copy (``src.agents.tools.past_result_text``: the
+    content and its sources, without the instruction lines), a copy keeping
+    its id, name and call id; any other message, and a result with nothing
+    to cut, is returned as is (the same object)."""
+    if getattr(message, "type", None) != "tool":
+        return message
+    content = past_result_text(getattr(message, "name", None), message.content)
+    if content == message.content:
+        return message
+    return message.model_copy(update={"content": content})
+
+
 def strip_stale_tool_results(messages, *, all_past: bool = False) -> list:
-    """``messages`` as sent: past turns' KB/web results replaced by their markers.
+    """``messages`` as sent: past turns' KB/web results as their light copy.
 
     Pure (copies, never mutates). A result is past when it lies before the
     last user message -- the positional rule ``_StripStaleToolResults``
-    applies to every request. ``all_past=True`` replaces every such result:
+    applies to every request. ``all_past=True`` lightens every such result:
     the summarizer's pool holds only past turns, and the amber-warning
     projection judges the NEXT request, where the turn just answered is past.
     """
@@ -312,12 +320,13 @@ def strip_stale_tool_results(messages, *, all_past: bool = False) -> list:
         if keep is None:
             return messages
     for i, message in enumerate(messages[:keep]):
-        messages[i] = stale_result_copy(message)
+        messages[i] = past_result_copy(message)
     return messages
 
 
 def past_tool_result_ids(messages) -> frozenset:
-    """Message ids of the tool results ``strip_stale_tool_results`` marks.
+    """Message ids of the past search results ``strip_stale_tool_results``
+    sends as their light copy.
 
     Message ids, not tool-call ids: a parser with deterministic call ids
     (mlx_vlm's kimi_k2 parser emits ``functions.<name>:0``) reuses the same
@@ -336,31 +345,29 @@ def past_tool_result_ids(messages) -> frozenset:
         for message in messages[:keep]
         if message.type == "tool"
         and message.id is not None
-        and getattr(message, "name", None) in STALE_TOOL_RESULT_MARKERS
+        and getattr(message, "name", None) in SEARCH_TOOLS
     )
 
 
 class _StripStaleToolResults(AgentMiddleware):
-    """Placeholder PAST turns' bulky tool results (KB search, web search).
+    """Send PAST turns' search results (KB search, web search) as their light copy.
 
-    The checkpointer persists every ToolMessage, so without this each
-    follow-up would re-send every past turn's (bulky) excerpts/snippets and
-    re-introduce the multi-turn context pollution the request-time design of
-    issue #81 had eliminated. The CURRENT turn's results stay intact (the
-    model just fetched them and must read them); only past ones shrink to a
-    short PER-TOOL directive marker telling the model to search again. We
-    rewrite content only, never dropping the message, so the
-    ``AIMessage(tool_calls) -> ToolMessage`` pairing the chat template requires
-    stays valid. The checkpointer keeps the full result, so the UI is
-    unaffected — symmetric to ``_StripStaleImagesMiddleware`` for images.
-    Name-keyed (#310): each stripped tool carries its own marker
-    (``STALE_TOOL_RESULT_MARKERS``). The substitution is the pure
+    The checkpointer persists every ToolMessage, and a past search's
+    excerpts and snippets stay in every request until a compaction absorbs
+    their turn: the model can come back to them on a later turn without
+    searching again. What leaves is the plumbing written for the turn that
+    searched -- the grounding reminder, the citation or arbitration line,
+    the answer-language line, the order of an empty search
+    (``src.agents.tools.past_result_text``) -- so a past result never
+    carries an instruction into a later turn. The CURRENT turn's results are
+    sent whole, instructions included. Content only, never a dropped
+    message, so the ``AIMessage(tool_calls) -> ToolMessage`` pairing the
+    chat template requires stays valid; the checkpointer keeps the result
+    as the tool returned it. The substitution is the pure
     ``strip_stale_tool_results``, which the compaction counter, the
     summarizer's pool and the amber-warning projection share, so what they
     count is what this middleware sends.
     """
-
-    _MARKERS = STALE_TOOL_RESULT_MARKERS
 
     def _strip(self, request):
         messages = list(request.messages)
@@ -428,12 +435,11 @@ class _KbBeforeWebMiddleware(AgentMiddleware):
     query; the middleware is built per turn, so the sharing never outlives
     it).
 
-    On a later turn this result, like every past web result, is replaced by
-    the ``web_search`` marker of ``STALE_TOOL_RESULT_MARKERS`` ("call
-    web_search again"): the document excerpts it carried go with it, and the
-    model is pointed at the web, not at the documents. The guard searches the
-    documents again on that turn's first web search, and the KB section of
-    the system prompt tells the model to search again for document facts.
+    On a later turn this result, like every past search result, is sent as
+    its light copy: the document excerpts and the web snippets with their
+    sources stay, the arbitration and answer-language lines leave
+    (``src.agents.tools.past_result_text``). The guard runs again on that
+    turn's first web search that precedes any Knowledge Base search.
 
     Why a guard and not words: the system prompt already says document
     questions go to ``search_knowledge_base`` (``_WEB_KB_ARBITRATION`` in
