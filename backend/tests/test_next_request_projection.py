@@ -3,7 +3,7 @@
 The amber memory warning and the ``/context`` panel count the same thing:
 what the NEXT request of a conversation carries, in real tokens -- the
 system prompt and tool schemas (O), the previous summary and the messages,
-with past knowledge-base and web results sent as their markers. The
+with past knowledge-base and web results sent as their light copies. The
 projection is ``project_next_request``; ``AgentRunner._project_next_request``
 only reads the thread state and calls it.
 """
@@ -26,15 +26,18 @@ from src.agents.runner import (
 from src.agents.token_accounting import (
     COUNTER_DENSE_TOKENS,
     COUNTER_WEIGHT_FLOOR,
-    STALE_TOOL_RESULT_MARKERS,
     overhead_tokens,
     request_overhead,
 )
+from src.agents.prompts import KB_REMINDERS
 from tests.test_compaction_keep import _alternating, _previous_summary_message, _text
 
 pytestmark = pytest.mark.unit
 
 _OVERHEAD = request_overhead("You are a helpful assistant. " * 20)
+# The instruction lines a Knowledge Base result ends with on its own turn.
+_KB_REMINDER = sorted(KB_REMINDERS)[0]
+_LANGUAGE = "Answer in English."
 
 
 def _agent_with_state(messages):
@@ -67,7 +70,10 @@ def _states():
 # ``(projected_tokens, conversation_tokens)`` as the warning's projection
 # computed them BEFORE it was extracted into ``project_next_request``
 # (runner.py at d4c3e61), on these states, with this overhead, at 80 %.
-# Literal on purpose: the extraction must not move a single token.
+# Literal on purpose: the extraction must not move a single token. The
+# kb-round rows count the past result as its light copy, which is the whole
+# 2000-token result here (it carries no instruction lines): a past search
+# stays in the request, and at 4096 the projection compacts it away.
 _GOLDEN = {
     ("one-exchange", 10_000): (200, 200),
     ("one-exchange", 4096): (200, 200),
@@ -75,8 +81,8 @@ _GOLDEN = {
     ("long", 4096): (1798, 11180),
     ("summary", 10_000): (1080, 1080),
     ("summary", 4096): (1080, 1080),
-    ("kb-round", 10_000): (291, 291),
-    ("kb-round", 4096): (291, 291),
+    ("kb-round", 10_000): (2651, 2651),
+    ("kb-round", 4096): (707, 2651),
     ("summary-long", 10_000): (4616, 14328),
     ("summary-long", 4096): (1185, 14328),
 }
@@ -127,15 +133,17 @@ def test_without_a_summary_the_summary_counts_zero():
     assert pure.summary_tokens == 0
 
 
-def test_a_past_tool_result_counts_as_its_marker():
+def test_a_past_tool_result_counts_as_its_light_copy():
     state = _states()["kb-round"]
+    full = state[2].content
+    state[2] = state[2].model_copy(update={"content": f"{full}\n\n{_KB_REMINDER}\n\n{_LANGUAGE}"})
     pure = project_next_request(state, 10_000, compaction_threshold=80)
-    marker = STALE_TOOL_RESULT_MARKERS["search_knowledge_base"]
-    as_sent = [*state[:2], state[2].model_copy(update={"content": marker}), state[3]]
+    as_sent = [*state[:2], state[2].model_copy(update={"content": full}), state[3]]
     as_sent.append(HumanMessage("", id="erudi-next-request"))
     weights, _ = frozen_weights(as_sent)
     assert pure.message_tokens == real_token_count(as_sent, weights)
-    assert pure.message_tokens < 500
+    # The 2000-token result is counted, its instruction lines are not.
+    assert pure.message_tokens > 2000
 
 
 def test_the_overhead_is_o_in_real_tokens_at_the_states_ratio():

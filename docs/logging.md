@@ -242,6 +242,21 @@ only, no content and no path; they are one per call, like the `ChatOpenAI built`
 and the summary and title clients write none. They are what the prompt size per hop is read from
 when a memory problem is measured.
 
+### Inference mocks (smoke builds only)
+
+The end-to-end suite replaces the inference and embedding children with test doubles in a
+smoke build (`docs/dev/architecture/engines.md`, "Inference-mock seams"). At boot the
+backend writes one line about them, and none when no `ERUDI_MOCK_*` variable is set:
+
+| Line | Level | When |
+|------|-------|------|
+| `inference mock active: <variables>` | `WARNING` | a seam is armed: the inference children of this run are test doubles |
+| `inference mock refused: ERUDI_DATA_ROOT is not set, ignoring <variables>` | `WARNING` | a seam would arm, but a mock never runs without its own data root; the real children run |
+| `seam variable set but seam inactive: <variables>` | `INFO` | a variable is set in a build that ignores it (every release) |
+
+The lines name the variables, never their values. An MLX child running a double says so in
+its own log (`mlx-child-<port>.log`, `embedder-child-<port>.log`), at `WARNING`.
+
 ## What the libraries say
 
 The backend runs on other people's code, and when that code has something to

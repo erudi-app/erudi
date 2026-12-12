@@ -11,26 +11,78 @@ multiprocessing uses spawn (not fork).
 
 Usage:
     python scripts/ci/smoke_boot.py <path-to-frozen-exe> [--port N]
+        [--log-file PATH [--forbid-in-log TEXT ...] [--require-in-log TEXT ...]]
 
-Exit codes: 0 = booted (ready seen), 1 = startup_error / timeout / crash.
+With --log-file, once the backend has reached `ready` and ended, the log file
+must exist, contain none of the --forbid-in-log texts and every one of the
+--require-in-log texts. release.yml's canary boot uses it to prove the release
+backend ignores every seam variable: its backend.log (under ERUDI_DATA_ROOT)
+must not say "inference mock active" nor "inference mock refused", and must say
+"seam variable set but seam inactive" (src/core/build_flags.py), so a backend
+that stopped checking cannot pass by saying nothing.
+
+Exit codes: 0 = booted (ready seen, log clean), 1 = startup_error / timeout /
+crash / log check failed.
 Env: SMOKE_TIMEOUT (seconds, default 240).
 """
 
+import argparse
 import json
 import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 
-def main() -> int:
-    if len(sys.argv) < 2:
-        print("SMOKE FAIL: missing path to frozen exe", flush=True)
-        return 1
-    exe = sys.argv[1]
-    port = "27182"  # Erudi's canonical port (digits of e); see backend/run.py
-    if "--port" in sys.argv:
-        port = sys.argv[sys.argv.index("--port") + 1]
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description="Boot a frozen Erudi backend to 'ready'.")
+    parser.add_argument("exe", help="the frozen backend executable")
+    # Erudi's canonical port (digits of e); see backend/run.py
+    parser.add_argument("--port", default="27182")
+    parser.add_argument("--log-file", type=Path, help="the backend.log to read after the boot")
+    parser.add_argument(
+        "--forbid-in-log",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="fail if the log file contains TEXT (repeatable)",
+    )
+    parser.add_argument(
+        "--require-in-log",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="fail unless the log file contains TEXT (repeatable)",
+    )
+    args = parser.parse_args(argv)
+    if args.forbid_in_log and args.log_file is None:
+        parser.error("--forbid-in-log needs --log-file")
+    if args.require_in_log and args.log_file is None:
+        parser.error("--require-in-log needs --log-file")
+    return args
+
+
+def log_errors(log_file: Path, forbidden, required=()) -> list[str]:
+    """What the backend log says that it must not, or lacks (or that it is missing)."""
+    if not log_file.is_file():
+        return [f"log file not found at {log_file}: nothing to check"]
+    text = log_file.read_text(encoding="utf-8", errors="replace")
+    errors = []
+    for needle in forbidden:
+        lines = [line for line in text.splitlines() if needle in line]
+        if lines:
+            errors.append(f"{log_file} contains {needle!r}: {lines[0].strip()}")
+    for needle in required:
+        if needle not in text:
+            errors.append(f"{log_file} does not contain {needle!r}")
+    return errors
+
+
+def main(argv=None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    exe = args.exe
+    port = args.port
     timeout = int(os.environ.get("SMOKE_TIMEOUT", "240"))
 
     if not os.path.exists(exe):
@@ -90,6 +142,16 @@ def main() -> int:
             proc.kill()
 
     if ready:
+        # Read after the process has ended, so every record is on disk.
+        errors = (
+            log_errors(args.log_file, args.forbid_in_log, args.require_in_log)
+            if args.log_file
+            else []
+        )
+        for error in errors:
+            print(f"SMOKE FAIL: {error}", flush=True)
+        if errors:
+            return 1
         print("SMOKE PASS: backend reached 'ready'", flush=True)
         return 0
     if timed_out["hit"]:

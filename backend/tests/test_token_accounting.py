@@ -27,7 +27,6 @@ from src.agents.token_accounting import (
     REQUEST_EST_KEY,
     REQUEST_FIRST_HOP_KEY,
     REQUEST_HAS_IMAGES_KEY,
-    STALE_TOOL_RESULT_MARKERS,
     RequestOverhead,
     estimate,
     exact_tokens,
@@ -42,7 +41,6 @@ from src.agents.token_accounting import (
     request_overhead,
     request_tokens_est,
     script_weight,
-    stale_result_copy,
     weighted_cost,
 )
 
@@ -117,17 +115,10 @@ def test_images_are_detected_in_content_parts():
     )
 
 
-def test_one_last_human_index_and_one_marker_helper():
-    from src.agents import middleware
-
+def test_the_last_human_index():
     messages = [HumanMessage("a"), AIMessage("b"), HumanMessage("c"), AIMessage("d")]
     assert last_human_index(messages) == 2
     assert last_human_index([AIMessage("x")]) is None
-    result = ToolMessage("big", name="web_search", tool_call_id="c", id="t")
-    marked = stale_result_copy(result)
-    assert marked.content == STALE_TOOL_RESULT_MARKERS["web_search"] and marked.id == "t"
-    assert stale_result_copy(ToolMessage("4", name="calculator", tool_call_id="c")).content == "4"
-    assert middleware.STALE_TOOL_RESULT_MARKERS is STALE_TOOL_RESULT_MARKERS
 
 
 # ===================== a hop's measured ratio =====================
