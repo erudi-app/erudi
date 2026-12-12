@@ -347,10 +347,36 @@ async def test_after_a_compaction_the_results_leave_the_request_for_the_summary(
     assert any(m.additional_kwargs.get("lc_source") == "summarization" for m in request)
 
 
-def test_the_summary_prompt_keeps_the_facts_and_sources_of_search_results():
+def test_the_summary_prompt_keeps_the_facts_and_sources_of_search_results_when_there_are_some():
     prompt = SUMMARY_PROMPT.lower()
-    assert "search results" in prompt
+    # Conditional: a conversation without searches gets no invented sources.
+    assert "if the conversation contains search results" in prompt
     assert "source" in prompt and "url" in prompt
+
+
+# What the summary template may cost in the compaction counter's tokens,
+# filled with its longest language line and no transcript: the memory term of
+# the summarizer's trim budget (``W - 2 cap - SUMMARY_TRIM_MEMORY_MARGIN_TOKENS``)
+# keeps the margin for it, and at least 32 tokens of that margin stay free for
+# the chat template's own wrapping of the prompt.
+SUMMARY_TEMPLATE_MAX_TOKENS = runner_module.SUMMARY_TRIM_MEMORY_MARGIN_TOKENS - 32
+
+
+def test_the_summary_template_fits_the_margin_the_trim_budget_keeps_for_it():
+    from src.agents.language import LANGUAGE_NAMES
+    from src.agents.token_accounting import counter_text_tokens
+
+    lines = [runner_module.SUMMARY_LANGUAGE_LINE_GENERIC] + [
+        runner_module.SUMMARY_LANGUAGE_LINE.format(language=name)
+        for name in LANGUAGE_NAMES.values()
+    ]
+    longest = max(
+        counter_text_tokens(
+            SUMMARY_PROMPT.replace("{language_line}", line).replace("{messages}", "")
+        )
+        for line in lines
+    )
+    assert longest <= SUMMARY_TEMPLATE_MAX_TOKENS
 
 
 # ===================== counting what is sent =====================

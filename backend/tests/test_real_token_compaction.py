@@ -408,7 +408,11 @@ async def test_a_kb_pool_yields_a_summarizer_prompt_within_the_trim_budget():
     # instruction lines the past results lost.
     assert "rrrrrrrr" in prompt
     assert sorted(KB_REMINDERS)[0] not in prompt
-    assert real_token_count([HumanMessage(prompt)]) <= mw.trim_tokens_to_summarize + 400
+    # The pool fills its trim budget; the template rides the margin the
+    # memory term keeps for it.
+    assert real_token_count([HumanMessage(prompt)]) <= (
+        mw.trim_tokens_to_summarize + runner_module.SUMMARY_TRIM_MEMORY_MARGIN_TOKENS
+    )
 
 
 async def test_the_checkpoint_keeps_the_full_results_after_a_compaction():

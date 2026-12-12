@@ -1943,9 +1943,11 @@ each message is detected on its own and the language with the most of the user's
 the prompt names it
    ("Write the whole summary in French, ..."), or asks for the user's language when detection is not
    confident. The prompt has no fixed headings to translate: the summary is the user's stated facts,
-   one per line, then the key facts the knowledge-base and web search results brought, one per line
-   with their source (the document name or the URL), then plain sentences. The `messages` table is
-   untouched — the UI still shows the whole conversation.
+   one per line, then, when the conversation holds knowledge-base or web search results, their key
+   facts and sources (the document name or the URL), then plain sentences. The template, filled with
+   its longest language line, is held at 224 tokens or less (`test_tool_result_memory.py`): the
+   summarizer's trim budget keeps 256 tokens for it. The `messages` table is untouched — the UI
+   still shows the whole conversation.
 
    **What a compaction keeps** (`compaction_cutoff` in `runner.py`) starts from a **token budget**
    of `max(1, min(0.4 × W, T − summary_cap(W) − max(256, T / 5)) − O)` tokens, `W` being the

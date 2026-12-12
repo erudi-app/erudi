@@ -172,8 +172,10 @@ if TYPE_CHECKING:
 # name planted early on), which a follow-up then answered wrongly. Compaction
 # is this app's memory resolver, so the prompt puts concrete facts FIRST.
 # Search results stay in the requests until a compaction absorbs their turn,
-# so the summary is what keeps them afterwards: their key facts, each with
-# its source (document name or URL), come next.
+# so the summary is what keeps them afterwards: when there are some, their
+# key facts and sources (document name or URL) come next. The template rides
+# the ``SUMMARY_TRIM_MEMORY_MARGIN_TOKENS`` of the trim budget, so its size is
+# pinned (``test_tool_result_memory.py``: 224 tokens at most).
 # ASCII, addressed to the summarizing model.
 SUMMARY_PROMPT = (
     "Summarize the conversation below for the assistant's own memory. "
@@ -181,9 +183,8 @@ SUMMARY_PROMPT = (
     "their world (names, numbers, dates, preferences, decisions), each on "
     "its own line, exactly as stated -- these lines are the summary's most "
     "important content and must never be dropped or generalized. "
-    "NEXT, list the key facts the search results brought (document excerpts, "
-    "web results), each on its own line with its source: the document name "
-    "or the URL. "
+    "If the conversation contains search results, NEXT list their key facts "
+    "and sources (document or URL). "
     "THEN describe in a few sentences what was discussed and what the "
     "assistant did. Do not invent anything; omit nothing the user asked to "
     "remember. Use no headings and no labels, only those lines and then "
@@ -286,8 +287,9 @@ SUMMARY_CAP_CEILING_TOKENS = 1024
 #                W - 2 cap - 256,
 #                (W_alloc - 2 cap - 512) // 2))
 # -- the second term keeps the summarizer prompt (input + the prepended
-# previous summary + the summary it writes, each up to ``cap``) inside the
-# MEMORY window, the third inside the ALLOCATED window. The counter is in real
+# previous summary + the summary it writes, each up to ``cap``, + the
+# template, within the 256-token margin) inside the MEMORY window, the third
+# inside the ALLOCATED window. The counter is in real
 # tokens now (a measured ratio), but that ratio is a whole-REQUEST average: an
 # English system prompt and tool schemas around a CJK history (O_est 1500 at
 # r ~ 1.1, history at r ~ 3: r = 2.37) under-count the history by ~1.3x. The
