@@ -556,6 +556,10 @@ def run_backend(root: Path, port: int) -> None:
     b.emit({"event": "phase", "phase": "preparing_database"})
     b.start_postgres()
     b.emit({"event": "phase", "phase": "running_migrations"})
+    # A real backend takes seconds to get here; a fake one ready within one sampling
+    # interval of its launch leaves no sample of the app near the `ready` mark (the
+    # nearest one predates the process tree), so the boot table would read 0 MB there.
+    time.sleep(1.0)
     b.emit({"event": "phase", "phase": "loading_catalog"})
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(b))
     server.daemon_threads = True
