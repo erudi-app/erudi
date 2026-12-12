@@ -205,6 +205,10 @@ jobs:
           "$venv_py" scripts/dev/backend/build_e5_gguf.py
 
       - name: Build backend bundle
+        env:
+          # A release build, pinned: nothing in the runner's environment can
+          # make the specs compile a smoke build (backend/pyi_build_flags.py).
+          ERUDI_SMOKE_BUILD: "0"
         run: pyinstaller backend/${{ matrix.spec }} --distpath backend/dist
 
       # python-docx reads its default parts through <docx/parts>/../templates/;
@@ -402,6 +406,59 @@ jobs:
             echo "Every dependency of the bundled CUDA binary resolves except libcuda.so.1, which comes from the NVIDIA driver."
           elif [ "$LLAMA_FLAVOUR" = "cuda" ]; then
             echo "CUDA build on ${RUNNER_OS}: not started here, because it links nvcuda.dll from the NVIDIA driver and this runner has none. The DLL check above is the claim this leg makes for it; release QA on real hardware is what runs it."
+          fi
+
+      # The specs compile SMOKE_BUILD into the PYZ (backend/pyi_build_flags.py):
+      # False here, where the freeze step pins the build variable off, and a
+      # release leaves src.seams, the package reserved for seam code, out of
+      # its analysis (backend/src/core/build_flags.py). Checked on the frozen
+      # backend of every leg, before anything is packaged or published: its
+      # PYZ table of contents holds the generated flags module with
+      # SMOKE_BUILD=False and no seam module, and `backend --build-flags`
+      # prints SMOKE_BUILD=False, a closed seam lock and no seam module.
+      - name: Check the frozen backend is a release build
+        run: |
+          set -euo pipefail
+          exe=backend/dist/backend/backend
+          if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+          python scripts/ci/check_build_flags.py "$exe" --expect-smoke false
+
+      # The canary: the release backend boots with every seam variable set to
+      # a value no seam could use. The lock is closed in a release, so the
+      # lifespan logs that it ignores them (src/core/build_flags.py): the boot
+      # reaches `ready`, and its backend.log (under ERUDI_DATA_ROOT) says
+      # "seam variable set but seam inactive" and never "inference mock
+      # active" nor "inference mock refused" (either would mean an open lock).
+      # Requiring the INFO line keeps a backend that stopped checking from
+      # passing by silence. The only step of this workflow that sets a seam
+      # variable (backend/tests/test_spec_files.py). The boot writes nothing
+      # into backend/dist, which electron-builder packages next: any file
+      # there newer than the stamp fails the step.
+      - name: Canary boot with the seam variables set
+        env:
+          ERUDI_DATA_ROOT: ${{ runner.temp }}/erudi-canary
+          ERUDI_FORCE_CPU: "1"
+          ERUDI_MOCK_INFERENCE_ARGV: '["erudi-canary-must-be-ignored"]'
+          ERUDI_MOCK_MLX_SERVER: erudi-canary-must-be-ignored
+          ERUDI_MOCK_MLX_EMBEDDER: erudi-canary-must-be-ignored
+          ERUDI_MOCK_EMBEDDER_ARGV: '["erudi-canary-must-be-ignored"]'
+          SMOKE_TIMEOUT: "300" # a first boot: the embedded cluster's initdb
+        run: |
+          set -euo pipefail
+          exe=backend/dist/backend/backend
+          if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+          stamp="${RUNNER_TEMP}/erudi-canary.stamp"
+          touch "$stamp"
+          python scripts/ci/smoke_boot.py "$exe" --port 27182 \
+            --log-file "$ERUDI_DATA_ROOT/logs/backend.log" \
+            --forbid-in-log "inference mock active" \
+            --forbid-in-log "inference mock refused" \
+            --require-in-log "seam variable set but seam inactive"
+          written=$(find backend/dist -newer "$stamp")
+          if [ -n "$written" ]; then
+            echo "::error::The canary boot wrote into backend/dist, which is packaged next:"
+            echo "$written"
+            exit 1
           fi
 
       # ── Frontend: webpack build → electron-builder package + sign + publish ──

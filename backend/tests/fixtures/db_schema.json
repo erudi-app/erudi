@@ -1,0 +1,426 @@
+{
+  "extensions": [
+    "plpgsql",
+    "vector"
+  ],
+  "tables": {
+    "public.alembic_version": {
+      "kind": "table",
+      "columns": {
+        "version_num": "character varying(32) not null"
+      },
+      "constraints": {
+        "alembic_version_pkc": "PRIMARY KEY (version_num)"
+      },
+      "indexes": {
+        "alembic_version_pkc": "CREATE UNIQUE INDEX alembic_version_pkc ON public.alembic_version USING btree (version_num)"
+      },
+      "triggers": {}
+    },
+    "public.checkpoint_blobs": {
+      "kind": "table",
+      "columns": {
+        "blob": "bytea",
+        "channel": "text not null",
+        "checkpoint_ns": "text not null default ''::text",
+        "thread_id": "text not null",
+        "type": "text not null",
+        "version": "text not null"
+      },
+      "constraints": {
+        "checkpoint_blobs_pkey": "PRIMARY KEY (thread_id, checkpoint_ns, channel, version)"
+      },
+      "indexes": {
+        "checkpoint_blobs_pkey": "CREATE UNIQUE INDEX checkpoint_blobs_pkey ON public.checkpoint_blobs USING btree (thread_id, checkpoint_ns, channel, version)",
+        "checkpoint_blobs_thread_id_idx": "CREATE INDEX checkpoint_blobs_thread_id_idx ON public.checkpoint_blobs USING btree (thread_id)"
+      },
+      "triggers": {}
+    },
+    "public.checkpoint_migrations": {
+      "kind": "table",
+      "columns": {
+        "v": "integer not null"
+      },
+      "constraints": {
+        "checkpoint_migrations_pkey": "PRIMARY KEY (v)"
+      },
+      "indexes": {
+        "checkpoint_migrations_pkey": "CREATE UNIQUE INDEX checkpoint_migrations_pkey ON public.checkpoint_migrations USING btree (v)"
+      },
+      "triggers": {}
+    },
+    "public.checkpoint_writes": {
+      "kind": "table",
+      "columns": {
+        "blob": "bytea not null",
+        "channel": "text not null",
+        "checkpoint_id": "text not null",
+        "checkpoint_ns": "text not null default ''::text",
+        "idx": "integer not null",
+        "task_id": "text not null",
+        "task_path": "text not null default ''::text",
+        "thread_id": "text not null",
+        "type": "text"
+      },
+      "constraints": {
+        "checkpoint_writes_pkey": "PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)"
+      },
+      "indexes": {
+        "checkpoint_writes_pkey": "CREATE UNIQUE INDEX checkpoint_writes_pkey ON public.checkpoint_writes USING btree (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)",
+        "checkpoint_writes_thread_id_idx": "CREATE INDEX checkpoint_writes_thread_id_idx ON public.checkpoint_writes USING btree (thread_id)"
+      },
+      "triggers": {}
+    },
+    "public.checkpoints": {
+      "kind": "table",
+      "columns": {
+        "checkpoint": "jsonb not null",
+        "checkpoint_id": "text not null",
+        "checkpoint_ns": "text not null default ''::text",
+        "metadata": "jsonb not null default '{}'::jsonb",
+        "parent_checkpoint_id": "text",
+        "thread_id": "text not null",
+        "type": "text"
+      },
+      "constraints": {
+        "checkpoints_pkey": "PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)"
+      },
+      "indexes": {
+        "checkpoints_pkey": "CREATE UNIQUE INDEX checkpoints_pkey ON public.checkpoints USING btree (thread_id, checkpoint_ns, checkpoint_id)",
+        "checkpoints_thread_id_idx": "CREATE INDEX checkpoints_thread_id_idx ON public.checkpoints USING btree (thread_id)"
+      },
+      "triggers": {}
+    },
+    "public.conversation_queue": {
+      "kind": "table",
+      "columns": {
+        "attachments": "json",
+        "conversation_id": "integer not null",
+        "created_at": "timestamp without time zone not null default now()",
+        "id": "character varying(36) not null",
+        "image_paths": "json",
+        "position": "integer not null",
+        "question": "text not null default ''::text"
+      },
+      "constraints": {
+        "conversation_queue_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "conversation_queue_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "conversation_queue_pkey": "CREATE UNIQUE INDEX conversation_queue_pkey ON public.conversation_queue USING btree (id)",
+        "ix_conversation_queue_conversation_id_position": "CREATE INDEX ix_conversation_queue_conversation_id_position ON public.conversation_queue USING btree (conversation_id, \"position\")"
+      },
+      "triggers": {}
+    },
+    "public.conversations": {
+      "kind": "table",
+      "columns": {
+        "compaction_threshold": "smallint not null default '80'::smallint",
+        "created_at": "timestamp without time zone not null default now()",
+        "custom_prompt": "text",
+        "ephemeral": "boolean not null default false",
+        "id": "integer not null default nextval('public.conversations_id_seq'::regclass)",
+        "llm_id": "integer",
+        "max_tokens": "integer",
+        "name": "character varying(255) not null",
+        "reasoning_effort": "character varying(8) not null default 'medium'::character varying",
+        "temperature": "double precision",
+        "top_p": "double precision",
+        "updated_at": "timestamp without time zone not null default now()",
+        "web_search_enabled": "boolean not null default false"
+      },
+      "constraints": {
+        "conversations_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE SET NULL",
+        "conversations_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "conversations_pkey": "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)",
+        "ix_conversations_id": "CREATE INDEX ix_conversations_id ON public.conversations USING btree (id)",
+        "ix_conversations_name": "CREATE INDEX ix_conversations_name ON public.conversations USING btree (name)"
+      },
+      "triggers": {}
+    },
+    "public.download_jobs": {
+      "kind": "table",
+      "columns": {
+        "created_at": "timestamp with time zone default now()",
+        "error_code": "character varying",
+        "error_message": "text",
+        "final_local_model_link": "character varying",
+        "id": "integer not null default nextval('public.download_jobs_id_seq'::regclass)",
+        "local_model_id": "integer",
+        "progress": "double precision not null",
+        "remote_model_id": "character varying not null",
+        "remote_model_link": "character varying not null",
+        "status": "character varying not null",
+        "temp_local_model_link": "character varying",
+        "time_left": "double precision not null",
+        "total_bytes": "double precision not null",
+        "total_time_elapsed": "double precision not null",
+        "updated_at": "timestamp with time zone default now()"
+      },
+      "constraints": {
+        "download_jobs_local_model_id_fkey": "FOREIGN KEY (local_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
+        "download_jobs_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "download_jobs_pkey": "CREATE UNIQUE INDEX download_jobs_pkey ON public.download_jobs USING btree (id)",
+        "ix_download_jobs_id": "CREATE INDEX ix_download_jobs_id ON public.download_jobs USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.hardware_profiles": {
+      "kind": "table",
+      "columns": {
+        "architecture": "character varying",
+        "available_memory_gb": "double precision not null",
+        "backend_type": "character varying not null",
+        "compute_capability": "character varying",
+        "cpu_model": "character varying not null",
+        "cpu_performance_units": "double precision",
+        "cpu_score": "double precision not null",
+        "created_at": "timestamp without time zone not null default now()",
+        "cuda_cores": "integer",
+        "cuda_version": "character varying",
+        "disk_available_gb": "double precision not null",
+        "disk_total_gb": "double precision not null",
+        "estimated_tflops": "double precision",
+        "global_inference_label": "character varying not null",
+        "global_inference_score": "double precision not null",
+        "gpu_name": "character varying",
+        "gpu_score": "double precision",
+        "id": "integer not null default nextval('public.hardware_profiles_id_seq'::regclass)",
+        "memory_bandwidth_gbs": "double precision",
+        "memory_score": "double precision not null",
+        "mlx_chip_model": "character varying",
+        "mlx_gpu_cores": "integer",
+        "mps_available": "boolean",
+        "neural_engine_tops": "double precision",
+        "performance_breakdown": "json",
+        "profiling_version": "integer",
+        "system_platform": "character varying",
+        "total_memory_gb": "double precision not null",
+        "unified_memory": "boolean",
+        "updated_at": "timestamp without time zone not null default now()",
+        "vram_available_gb": "double precision",
+        "vram_total_gb": "double precision"
+      },
+      "constraints": {
+        "hardware_profiles_pkey": "PRIMARY KEY (id)",
+        "valid_backend_type": "CHECK (((backend_type)::text = ANY ((ARRAY['mlx'::character varying, 'cuda'::character varying, 'cpu'::character varying])::text[])))"
+      },
+      "indexes": {
+        "hardware_profiles_pkey": "CREATE UNIQUE INDEX hardware_profiles_pkey ON public.hardware_profiles USING btree (id)",
+        "ix_hardware_profiles_id": "CREATE INDEX ix_hardware_profiles_id ON public.hardware_profiles USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.kb_jobs": {
+      "kind": "table",
+      "columns": {
+        "base_model_id": "integer",
+        "created_at": "timestamp with time zone default now()",
+        "error_message": "text",
+        "id": "integer not null default nextval('public.kb_jobs_id_seq'::regclass)",
+        "kb_id": "integer",
+        "new_model_id": "integer",
+        "status": "character varying",
+        "updated_at": "timestamp with time zone default now()"
+      },
+      "constraints": {
+        "kb_jobs_base_model_id_fkey": "FOREIGN KEY (base_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
+        "kb_jobs_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE SET NULL",
+        "kb_jobs_new_model_id_fkey": "FOREIGN KEY (new_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
+        "kb_jobs_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "ix_kb_jobs_id": "CREATE INDEX ix_kb_jobs_id ON public.kb_jobs USING btree (id)",
+        "kb_jobs_pkey": "CREATE UNIQUE INDEX kb_jobs_pkey ON public.kb_jobs USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.knowledge_base": {
+      "kind": "table",
+      "columns": {
+        "created_at": "timestamp without time zone not null default now()",
+        "id": "integer not null default nextval('public.knowledge_base_id_seq'::regclass)"
+      },
+      "constraints": {
+        "knowledge_base_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "ix_knowledge_base_id": "CREATE INDEX ix_knowledge_base_id ON public.knowledge_base USING btree (id)",
+        "knowledge_base_pkey": "CREATE UNIQUE INDEX knowledge_base_pkey ON public.knowledge_base USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.knowledge_documents": {
+      "kind": "table",
+      "columns": {
+        "content_hash_sha256": "character varying(64) not null",
+        "created_at": "timestamp with time zone not null default now()",
+        "id": "integer not null default nextval('public.knowledge_documents_id_seq'::regclass)",
+        "kb_id": "integer not null",
+        "name": "character varying not null",
+        "size_bytes": "bigint not null",
+        "status": "character varying not null"
+      },
+      "constraints": {
+        "knowledge_documents_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE CASCADE",
+        "knowledge_documents_pkey": "PRIMARY KEY (id)",
+        "uq_knowledge_documents_kb_hash": "UNIQUE (kb_id, content_hash_sha256)"
+      },
+      "indexes": {
+        "ix_knowledge_documents_id": "CREATE INDEX ix_knowledge_documents_id ON public.knowledge_documents USING btree (id)",
+        "ix_knowledge_documents_kb_id": "CREATE INDEX ix_knowledge_documents_kb_id ON public.knowledge_documents USING btree (kb_id)",
+        "knowledge_documents_pkey": "CREATE UNIQUE INDEX knowledge_documents_pkey ON public.knowledge_documents USING btree (id)",
+        "uq_knowledge_documents_kb_hash": "CREATE UNIQUE INDEX uq_knowledge_documents_kb_hash ON public.knowledge_documents USING btree (kb_id, content_hash_sha256)"
+      },
+      "triggers": {}
+    },
+    "public.llms": {
+      "kind": "table",
+      "columns": {
+        "artifact_size_bytes": "bigint",
+        "category": "character varying not null",
+        "conversational": "boolean",
+        "description": "character varying",
+        "generation_hints": "json",
+        "id": "integer not null default nextval('public.llms_id_seq'::regclass)",
+        "is_attached_to_kb": "boolean not null",
+        "is_base": "boolean not null",
+        "kb_id": "integer",
+        "link": "character varying",
+        "local": "integer not null",
+        "model_metadata": "character varying",
+        "name": "character varying not null",
+        "param_size": "double precision",
+        "quantized": "boolean not null",
+        "supports_tools": "boolean",
+        "supports_tools_wire": "boolean",
+        "type": "character varying not null"
+      },
+      "constraints": {
+        "llms_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE SET NULL",
+        "llms_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "ix_llms_id": "CREATE INDEX ix_llms_id ON public.llms USING btree (id)",
+        "ix_llms_name": "CREATE INDEX ix_llms_name ON public.llms USING btree (name)",
+        "llms_pkey": "CREATE UNIQUE INDEX llms_pkey ON public.llms USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.messages": {
+      "kind": "table",
+      "columns": {
+        "attachments": "json",
+        "client_turn_id": "character varying(36)",
+        "content": "text not null",
+        "conversation_id": "integer not null",
+        "id": "integer not null default nextval('public.messages_id_seq'::regclass)",
+        "sender": "character varying(50) not null",
+        "starred": "boolean not null",
+        "timestamp": "timestamp without time zone not null default now()",
+        "trace": "json"
+      },
+      "constraints": {
+        "messages_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "messages_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "ix_messages_conversation_id_client_turn_id": "CREATE UNIQUE INDEX ix_messages_conversation_id_client_turn_id ON public.messages USING btree (conversation_id, client_turn_id)",
+        "ix_messages_id": "CREATE INDEX ix_messages_id ON public.messages USING btree (id)",
+        "messages_pkey": "CREATE UNIQUE INDEX messages_pkey ON public.messages USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.model_defaults": {
+      "kind": "table",
+      "columns": {
+        "compaction_threshold": "smallint",
+        "custom_prompt": "text",
+        "llm_id": "integer not null",
+        "reasoning_effort": "character varying(8)",
+        "temperature": "double precision",
+        "top_p": "double precision",
+        "web_search_enabled": "boolean"
+      },
+      "constraints": {
+        "model_defaults_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE CASCADE",
+        "model_defaults_pkey": "PRIMARY KEY (llm_id)"
+      },
+      "indexes": {
+        "model_defaults_pkey": "CREATE UNIQUE INDEX model_defaults_pkey ON public.model_defaults USING btree (llm_id)"
+      },
+      "triggers": {}
+    },
+    "public.startup_variables": {
+      "kind": "table",
+      "columns": {
+        "id": "integer not null default nextval('public.startup_variables_id_seq'::regclass)",
+        "last_seeded_at": "timestamp without time zone",
+        "models_seeded": "boolean not null",
+        "offline_mode": "boolean not null",
+        "welcome_popup_has_already_displayed": "boolean not null"
+      },
+      "constraints": {
+        "startup_variables_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "ix_startup_variables_id": "CREATE INDEX ix_startup_variables_id ON public.startup_variables USING btree (id)",
+        "startup_variables_pkey": "CREATE UNIQUE INDEX startup_variables_pkey ON public.startup_variables USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.user_settings": {
+      "kind": "table",
+      "columns": {
+        "auto_download_updates": "boolean not null default false",
+        "auto_install_updates": "boolean not null default false",
+        "auto_update_enabled": "boolean not null default true",
+        "default_compaction_threshold": "smallint not null default '80'::smallint",
+        "default_reasoning_effort": "character varying(8) not null default 'medium'::character varying",
+        "id": "integer not null default nextval('public.user_settings_id_seq'::regclass)",
+        "idle_unload_minutes": "smallint not null default '5'::smallint",
+        "inference_backend": "character varying(8) not null default 'auto'::character varying",
+        "language": "character varying(8) not null default 'en'::character varying",
+        "system_notifications_enabled": "boolean not null default true",
+        "web_search_enabled": "boolean not null default false"
+      },
+      "constraints": {
+        "user_settings_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "ix_user_settings_id": "CREATE INDEX ix_user_settings_id ON public.user_settings USING btree (id)",
+        "user_settings_pkey": "CREATE UNIQUE INDEX user_settings_pkey ON public.user_settings USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "rag.kb_chunks": {
+      "kind": "table",
+      "columns": {
+        "chunk_index": "integer",
+        "content": "text not null",
+        "content_tsv": "tsvector not null",
+        "document_id": "integer not null",
+        "embedding": "public.vector(384) not null",
+        "kb_id": "integer not null",
+        "langchain_id": "uuid not null",
+        "langchain_metadata": "json",
+        "page": "integer",
+        "source_file": "text"
+      },
+      "constraints": {
+        "fk_kb_chunks_document_id": "FOREIGN KEY (document_id) REFERENCES public.knowledge_documents(id) ON DELETE CASCADE",
+        "fk_kb_chunks_kb_id": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE CASCADE",
+        "kb_chunks_pkey": "PRIMARY KEY (langchain_id)"
+      },
+      "indexes": {
+        "idx_kb_chunks_embedding_hnsw": "CREATE INDEX idx_kb_chunks_embedding_hnsw ON rag.kb_chunks USING hnsw (embedding public.vector_cosine_ops) WITH (m='16', ef_construction='64')",
+        "kb_chunks_pkey": "CREATE UNIQUE INDEX kb_chunks_pkey ON rag.kb_chunks USING btree (langchain_id)"
+      },
+      "triggers": {}
+    }
+  }
+}

@@ -20,7 +20,10 @@ whole list:
    latest request is an exact prefix of the next one), else the last stamped
    FIRST hop (a request that ended with a user message). Every message BEFORE
    k was inside that measured request and costs ``r * est(m)`` -- except a
-   compaction summary (``lc_source``), written after that request.
+   compaction summary (``lc_source``), written after that request, and a past
+   search result sent as its light copy (``past_ids``), which costs
+   ``max(r, its rule-2 weight)``: the request may have carried it in another
+   form.
 2. Everything else was never measured as input. An AI message that carries
    ``usage_metadata.output_tokens`` and no reasoning costs exactly that, plus
    the estimator's per-message overhead: the server generated those tokens
@@ -127,22 +130,6 @@ APPROX_CHARS_PER_TOKEN = 4
 
 _IMAGE_PART_TYPES = frozenset({"image", "image_url"})
 
-# Each stripped tool's directive marker (#310): past turns' KB and web results
-# are sent as these. Tools not listed here (e.g. the tiny calculator results)
-# pass through untouched.
-STALE_TOOL_RESULT_MARKERS = {
-    "search_knowledge_base": (
-        "[knowledge base results from an earlier turn omitted - call "
-        "search_knowledge_base again if this turn needs facts from the "
-        "documents]"
-    ),
-    "web_search": (
-        "[web search results from an earlier turn omitted - call "
-        "web_search again if this turn needs fresh web facts]"
-    ),
-}
-
-
 # --------------------------------------------------------------------------- shared helpers
 
 
@@ -152,15 +139,6 @@ def last_human_index(messages: Sequence[Any]) -> Optional[int]:
         if getattr(messages[i], "type", None) == "human":
             return i
     return None
-
-
-def stale_result_copy(message: Any) -> Any:
-    """``message`` as a past turn sends it: a KB/web result becomes its marker
-    (a copy; any other message is returned as is)."""
-    marker = STALE_TOOL_RESULT_MARKERS.get(getattr(message, "name", None))
-    if getattr(message, "type", None) == "tool" and marker is not None:
-        return message.model_copy(update={"content": marker})
-    return message
 
 
 def openai_tools(tools: Optional[Iterable[Any]]) -> Optional[list]:
@@ -488,20 +466,34 @@ def message_weights(
     dense: float,
     weight_floor: float = 0.0,
     digit_tokens: float = DIGIT_TOKENS,
+    past_ids: frozenset = frozenset(),
 ) -> Tuple[List[float], Optional[float]]:
     """``(weights, r)``: real tokens per estimated token for each message
     (position-aligned), decided once from the whole list, and the measured
-    ratio of the anchor (``None`` when nothing is measured)."""
+    ratio of the anchor (``None`` when nothing is measured).
+
+    ``past_ids`` names the past search results sent as their light copy. One
+    that lies before the anchor costs ``max(r, its own weight)``: the
+    anchor's request may have carried it in another form -- a conversation
+    from a version that sent a short marker in its place -- so ``r`` may
+    never have measured its text, and a numeric result at an English ratio
+    would be counted at a quarter of its tokens."""
     messages = list(messages)
     k, ratio = measured_anchor(messages)
-    weights = [
-        ratio
-        if _measured_before_anchor(i, message, k)
-        else fresh_weight(
+
+    def fresh(message: Any) -> float:
+        return fresh_weight(
             message, dense=dense, weight_floor=weight_floor, digit_tokens=digit_tokens
         )
-        for i, message in enumerate(messages)
-    ]
+
+    weights = []
+    for i, message in enumerate(messages):
+        if not _measured_before_anchor(i, message, k):
+            weights.append(fresh(message))
+        elif past_ids and getattr(message, "id", None) in past_ids:
+            weights.append(max(ratio, fresh(message)))
+        else:
+            weights.append(ratio)
     return weights, ratio
 
 

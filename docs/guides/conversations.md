@@ -1591,7 +1591,8 @@ panel renders and never stores:
 
 The counts are estimates in real tokens, from the same projection the compaction trigger and the
 memory notice use (`project_next_request`): the committed thread, past knowledge-base and web
-results as the short marker that replaces them in every request, an empty next question, the
+results as the light copy every request sends (see
+[Search results in later turns](#search-results-in-later-turns)), an empty next question, the
 weights frozen once on the whole set and then split by category — the system prompt and the tool
 schemas share the overhead's weight, and the previous summary is never counted inside the
 messages. The system prompt is planned the way a turn plans it: the conversation's own
@@ -1599,7 +1600,7 @@ instructions (its stored value), its starred messages, its reasoning-effort sect
 its mode carries. An assistant that searches its knowledge base on every question is counted in
 that mode — its knowledge-base instructions, no tools — without the excerpts a question retrieves
 (`kb_excerpts_excluded: true`); an assistant that searches through a tool counts the tool and the
-markers of its earlier searches.
+results of its earlier searches that no compaction has absorbed yet.
 
 `used` is `system_prompt + tools + messages + summary`. The denominator `W` is the working window
 when this conversation's model is the loaded one — the allocated window, folded with the memory
@@ -1945,8 +1946,11 @@ each message is detected on its own and the language with the most of the user's
 the prompt names it
    ("Write the whole summary in French, ..."), or asks for the user's language when detection is not
    confident. The prompt has no fixed headings to translate: the summary is the user's stated facts,
-   one per line, then plain sentences. The `messages` table is untouched — the UI still shows the whole
-   conversation.
+   one per line, then, when the conversation holds knowledge-base or web search results, their key
+   facts and sources (the document name or the URL), then plain sentences. The template, filled with
+   its longest language line, is held at 224 tokens or less (`test_tool_result_memory.py`): the
+   summarizer's trim budget keeps 256 tokens for it. The `messages` table is untouched — the UI
+   still shows the whole conversation.
 
    **What a compaction keeps** (`compaction_cutoff` in `runner.py`) starts from a **token budget**
    of `max(1, min(0.4 × W, T − summary_cap(W) − max(256, T / 5)) − O)` tokens, `W` being the
@@ -1993,8 +1997,14 @@ the prompt names it
    **Every count is in real tokens, as sent.** The trigger, the keep, the summarizer's trim and the
    warning projection cost each message as the output budget does (see
    [Output budget](#output-budget)) over the history as the model receives it: past turns'
-   knowledge-base and web results count as the short markers that replace them in the request,
-   not as the full results the checkpoint keeps. The weights are frozen once per model call from
+   knowledge-base and web results count as the light copy the request sends (their content and
+   sources, without their instruction lines), not as the full results the checkpoint keeps, so
+   the window fills with every search until a compaction absorbs it, and the refusals count the
+   same copies: a turn whose kept results no longer fit compacts, or is refused with its figures
+   when no summary can be written. A past result costs at least its own script weight even inside
+   the last measured request, whose ratio may not have measured its text (a conversation started
+   on a version that sent a short marker in its place): a numeric result at an English ratio
+   would otherwise count a quarter of its tokens. The weights are frozen once per model call from
    the whole state, per message, so a partial copy the summarizer trims costs its share. The
    counter counts new text a little higher than the budget — Chinese, Japanese and Korean
    characters one token each, and no script weight below 1.2 — because counting high only
@@ -2021,8 +2031,9 @@ the prompt names it
    **whole** — nothing is dropped from its head, whatever message it starts on. Only when even a
    64-token cap does not fit — too many messages for the budget — are the oldest dropped, with one
    warning saying how many. Past
-   knowledge-base and web results reach the summarizer as their markers, exactly as the model last
-   saw them. The **previous summary is always part of what the summarizer reads**, prepended on top
+   knowledge-base and web results reach the summarizer as their light copies, exactly as the model
+   last saw them, and the summary prompt asks it to keep their key facts with their sources. The
+   **previous summary is always part of what the summarizer reads**, prepended on top
    of that budget, so the facts it carries survive every compaction.
 
    With a large window, compaction is **rare and reads a large pool**. On a 40,960-token window at
@@ -2171,8 +2182,10 @@ the prompt names it
    then carries the smaller window), and the turn that re-reads the conversation shows the same
    reload state. The `pressure` notice is shown once the smaller window applies.
 
-Two more middlewares run alongside it: stale images and stale tool results are stripped from the
-replayed state before the model is called.
+Two more middlewares run alongside it, on the replayed state before the model is called: images
+older than the most recent image-bearing turn become `[image]` markers, and past knowledge-base
+and web results lose their instruction lines (see
+[Search results in later turns](#search-results-in-later-turns)).
 
 A thread can hold several user messages in a row: the queued messages the settle put back (see
 [Queued messages](#queued-messages)), then the next question. Some chat templates reject that
@@ -2370,6 +2383,43 @@ On a Knowledge Base assistant's agentic turn, a `web_search` call made before th
 documents searches the Knowledge Base first with the same query, and the call's result carries both
 (see [Knowledge Base](knowledge_base.md#with-web-search-on-the-documents-first)). The trace shows
 the model's one `web_search` call and its one result.
+
+### Search results in later turns
+
+A knowledge-base or web search result stays in every request of the conversation until a
+compaction absorbs its turn: a follow-up can draw on it, quote it or cite its sources without
+searching again. The turn that searched receives the whole result; every later turn receives its
+**light copy**, which keeps the content and drops the instruction lines written for the turn that
+searched (`_StripStaleToolResults` and `past_result_text` in `backend/src/agents/`):
+
+| Result | Kept | Dropped |
+|---|---|---|
+| `search_knowledge_base` with excerpts | the excerpt header (in the question's language) and every `[Document: <name>]` excerpt | the grounding reminder and the answer-language line |
+| `search_knowledge_base` with no excerpts | "No relevant excerpts were found in the user's documents for this query." | "Tell the user the information is not in their documents." |
+| `web_search` | `Web search results:` and every `[<title> - <URL>]` snippet | the citation line and the answer-language line |
+| `web_search` preceded by the documents' search (see above) | both headers, the documents' part and the web's part | the arbitration line and the answer-language line |
+| `web_search` rate-limited | `Error during Web Search: search engines are rate-limiting requests` | ", try again later" |
+| a search call the tool node answered with an error (`status: "error"`: bad arguments, a raised tool) | `[the search call failed]` | the error text and its "Please fix the error and try again." |
+| a failed search, no web results, another error text, `calculator` | everything: there is nothing to drop | — |
+
+The assistant message that made the call keeps its tool name and its arguments, the searched query
+included. Only the two closing lines are cut, and only when both stand exactly at the end of the
+result. The copy is deterministic and made once, from the result as the tool returned it: a document
+whose excerpt ends like an instruction is followed by the result's own closing lines, so only those
+are cut, and the summarizer counts the copies it reads as they are, without cutting them again. The
+checkpoint stores every result whole, as the tool returned it.
+
+The window therefore fills with every search, and compaction comes earlier in a conversation that
+searches. Everything that counts the request counts the light copies: the compaction trigger and
+keep, the refusals, the amber warning's projection and the `/context` panel. When a compaction
+absorbs a searching turn, its results leave the request and reach the summarizer as light copies;
+the summary prompt asks it to keep their key facts, each with its source (the document name or the
+URL).
+
+An assistant that searches its knowledge base on every question (no tool) is not concerned: its
+excerpts are retrieved again for each question and merged into that request only
+(`_KbContextMiddleware`), never into the thread, so no request carries the block of an earlier
+question.
 
 ## Model residency
 

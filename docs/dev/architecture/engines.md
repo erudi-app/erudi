@@ -125,9 +125,13 @@ idle). See `docs/guides/knowledge_base.md`.
 
 ## llama-server slots and prompt cache
 
-`BaseLlamaCppEngine._spawn_child` appends the same flags to every `llama-server` it spawns
-(CPU and CUDA alike), after the engine's own argv: `--api-key` (minted per spawn),
-`--no-slots`, `--no-webui`, `-np 1`, `--cache-ram 0` and `--no-cache-idle-slots`.
+`BaseLlamaCppEngine._full_spawn_argv` builds the exact argv `_spawn_child` hands to
+`Popen`: the engine's own argv (`_build_spawn_argv`), the vision projector, then the same
+flags for every `llama-server` it spawns (CPU and CUDA alike): `--api-key` (minted per
+spawn), `--no-slots`, `--no-webui`, `-np 1`, `--cache-ram 0` and `--no-cache-idle-slots`.
+The command it starts comes from `_spawn_program`: `[llama-server]`, or, in a smoke build
+under the inference-mock seam, the prefix of `ERUDI_MOCK_INFERENCE_ARGV` (see
+[Inference-mock seams](#inference-mock-seams)).
 
 `-np 1 --cache-ram 0 --no-cache-idle-slots` makes the child hold **one conversation's KV at a time**, like the MLX
 engine's single-conversation prefix cache (next sections). The upstream defaults are four
@@ -1193,6 +1197,39 @@ Engine tests mock the child process rather than loading real models:
 cd backend && pytest tests/test_engines.py -x
 cd backend && pytest tests/ -m mlx_only      # MLX integration, Apple Silicon only
 ```
+
+### Inference-mock seams
+
+The end-to-end suite drives the packaged app without a model: a smoke build replaces the
+inference and embedding children with test doubles at three call sites, and keeps
+everything around them real (port pick, probes, SSE parser, generation lock, persistence).
+Each call site imports `src.seams` only inside `if smoke_build_enabled():`, the lock
+compiled into the PYZ (`src/core/build_flags.py`, fail-closed); a release build keeps the
+lock closed and carries no module of `src.seams` (see `BUILD.md`, "Smoke builds and release
+builds").
+
+| Variable | Call site | Effect |
+|---|---|---|
+| `ERUDI_MOCK_INFERENCE_ARGV` | `BaseLlamaCppEngine._spawn_program` | a JSON array replacing `[llama-server]` for the chat child, and for its `--list-devices` run on Windows (`CUDA_Engine._correct_fit_margin`); the binary is never looked up, and the rest of the argv is `_full_spawn_argv`'s, security flags included |
+| `ERUDI_MOCK_MLX_SERVER` | `_mlx_vlm_server_runner._import_mlx_vlm_server_main` | the file `runpy` runs in the MLX chat child in place of `mlx_vlm.server`, after the stdio capture, the parent watch, the buffer-cache bound, the runtime environment and the in-child patches |
+| `ERUDI_MOCK_MLX_EMBEDDER` | same, for an argv carrying `--embedding-model` | the file the MLX embedding child runs |
+| `ERUDI_MOCK_EMBEDDER_ARGV` | `llama_embedder._server_command` | a JSON array replacing `[llama-server]` for the embedding child on Windows and Linux |
+
+The MLX double gets the real argv (its `argv[0]` is the script's path), then the runner's
+parameters as `--erudi-apc-num-blocks`, `--erudi-token-queue-timeout-s` and
+`--erudi-watch-parent` (each left out when it is `None`), flags the real server never
+sees. In the child the seam reports through `child_warning` only, into the child's
+captured log. A llama prefix that is not a non-empty JSON array of non-empty strings fails
+the spawn with an `EngineException` naming the variable.
+
+An armed seam (lock open, its variable set) needs `ERUDI_DATA_ROOT`: without it the seam
+refuses, logs `inference mock refused: ERUDI_DATA_ROOT is not set, ignoring <variable>`,
+and the real path runs. At boot the lifespan logs `inference mock active: <variables>`
+(WARNING) when a seam is armed, `seam variable set but seam inactive: <variables>` (INFO)
+when a variable is set while the lock is closed, and nothing when none is set
+(`build_flags.seam_startup_record`). `tests/test_inference_seams.py` covers each call site
+with the lock open and closed, and guards that every import of `src.seams` sits behind the
+lock.
 
 ## See also
 
