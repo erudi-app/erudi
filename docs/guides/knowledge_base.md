@@ -277,8 +277,9 @@ The cost: a Knowledge Base search (local: one query embedding and one database s
 before the first web search of every turn that has not searched the documents, and a
 tool result of up to the Knowledge Base budget plus the web budget of the model's size tier (both
 are the tier's `kb_token_budget`, see [Token budget per model size](#token-budget-per-model-size))
-instead of the web budget alone. Like every past web result, it shrinks to the `web_search`
-placeholder on later turns.
+instead of the web budget alone. Like every past search result, it stays in the later turns'
+requests until a compaction absorbs it, without its arbitration and answer-language lines (see
+[Search results in later turns](conversations.md#search-results-in-later-turns)).
 
 The fixed question set that measures this behaviour, and the manual procedure for a real model,
 are in `backend/tests/fixtures/kb/README.md`.

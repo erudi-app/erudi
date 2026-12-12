@@ -24,7 +24,7 @@
     "tool_result_memory": {
       "description": "Web and knowledge-base search results stay in the model's context until a compaction absorbs them; only the technical details of the calls leave.",
       "release": "1.5.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-4"],
       "scenarios": ["CH-W1", "CH-W2"]
     },

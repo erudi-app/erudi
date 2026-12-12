@@ -22,7 +22,7 @@ How to add a capability, an event type or a route: ``docs/dev/contracts.md``.
 # capability plan, and whatever later change is not part of one.
 BASE = "base"
 
-APP_CAPABILITIES: frozenset[str] = frozenset()
+APP_CAPABILITIES: frozenset[str] = frozenset({"tool_result_memory"})
 
 EVENT_CAPABILITIES: dict[str, str] = {
     # The streams (and, for most, the stored trace).
