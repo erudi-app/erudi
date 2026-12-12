@@ -11,8 +11,9 @@ into one verdict by the check's class:
   fails twice in the run fails every verdict it failed in, across scenarios;
 - `kappa`: passes when at least two measured samples in three pass.
 
-`not_measured` samples are left out of the count; a verdict with no measured
-sample is `not_measured`.
+`not_measured` samples are left out of the count. A verdict with no measured
+sample fails for the sigma classes (the scenario never exercised a contract it
+declares) and is `not_measured` for `kappa`.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import Any
 from .actions import ACTIONS
 from .checks import (
     FAIL,
+    KAPPA,
     NOT_MEASURED,
     PASS,
     SIGMA,
@@ -135,7 +137,8 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
     measured = [r for r in rows if r[2]["status"] != NOT_MEASURED]
     failed = [r for r in measured if r[2]["status"] == FAIL]
     if not measured:
-        status = NOT_MEASURED
+        # A sigma contract the scenario never exercised is a failure, not an absence.
+        status = NOT_MEASURED if cls == KAPPA else FAIL
     elif cls == SIGMA:
         status = FAIL if failed else PASS
     else:  # sigma_capacity and kappa: at most one failing sample in three

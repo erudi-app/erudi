@@ -80,7 +80,7 @@ CASES = [
         {"known_events": frozenset({"turn", "answer", "done"})},
         PASS,
     ),
-    ("S1", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    ("S1", "nothing", empty_turn, {}, {}, FAIL),
     # S2 `turn` first, echoing the client's turn id
     ("S2", "pass", lambda: make_turn(), {}, {}, PASS),
     ("S2", "fail", lambda: make_turn(events()[1:]), {}, {}, FAIL),
@@ -93,7 +93,7 @@ CASES = [
         {},
         PASS,
     ),
-    ("S2", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    ("S2", "nothing", empty_turn, {}, {}, FAIL),
     # S3 exactly one `done`, last, naming the answer's row
     ("S3", "pass", lambda: make_turn(), {}, {}, PASS),
     ("S3", "fail", lambda: make_turn(events(extra=[{"t": "done"}])), {}, {}, FAIL),
@@ -107,7 +107,7 @@ CASES = [
         {},
         PASS,
     ),
-    ("S3", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    ("S3", "nothing", empty_turn, {}, {}, FAIL),
     # S4 no unexpected error
     ("S4", "pass", lambda: make_turn(), {}, {}, PASS),
     (
@@ -202,7 +202,7 @@ CASES = [
     ("R1", "fail", lambda: turn_with(" \n\t"), {}, {}, FAIL),
     ("R1", "fail", lambda: turn_with(""), {}, {}, FAIL),
     ("R1", "limit", lambda: turn_with("4"), {}, {}, PASS),
-    ("R1", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    ("R1", "nothing", empty_turn, {}, {}, FAIL),
     # R2 no special token
     ("R2", "pass", lambda: turn_with(), {}, {}, PASS),
     ("R2", "fail", lambda: turn_with("Paris.<|im_end|>"), {}, {}, FAIL),
@@ -500,13 +500,25 @@ def test_check_case(check_id, kind, factory, params, ctx_kw, expected):
 
 @pytest.mark.unit
 def test_every_check_has_all_four_cases():
+    """A check that is always measured has a "nothing received" case (a fail)
+    where the others have their `not_measured` case."""
     kinds = {}
     for check_id, kind, *_ in CASES:
         kinds.setdefault(check_id, set()).add(kind)
-    expected = {"pass", "fail", "limit", "not_measured"}
-    missing = {cid: expected - kinds.get(cid, set()) for cid in CHECKS}
+    missing = {}
+    for cid, definition in CHECKS.items():
+        fourth = "nothing" if definition.always_measured else "not_measured"
+        missing[cid] = {"pass", "fail", "limit", fourth} - kinds.get(cid, set())
     assert {cid: m for cid, m in missing.items() if m} == {}
     assert set(kinds) <= set(CHECKS), "a case names an unknown check"
+
+
+@pytest.mark.unit
+def test_an_empty_stream_fails_the_stream_contracts():
+    always = sorted(cid for cid, d in CHECKS.items() if d.always_measured)
+    assert always == ["R1", "S1", "S2", "S3"]
+    for cid in always:
+        assert run_check(cid, empty_turn(), {}, ctx()).status == FAIL, cid
 
 
 @pytest.mark.unit

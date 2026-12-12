@@ -330,3 +330,40 @@ def test_a_conversation_that_cannot_open_fails_the_sample_first_step():
     assert first["steps"][0]["outcomes"][0]["status"] == FAIL
     assert first["steps"][1]["outcomes"][0]["status"] == NOT_MEASURED
     assert second["steps"][0]["outcomes"][0]["status"] == PASS
+
+
+class SilentSession(FakeSession):
+    """A backend that accepts every turn and streams nothing back."""
+
+    def query(self, conversation, payload):
+        self.asked.append((conversation, payload["question"]))
+        return iter(())
+
+
+@pytest.mark.unit
+def test_an_empty_stream_fails_the_run():
+    clock = FakeClock()
+    session = SilentSession({}, clock=clock)
+    result = run_scenarios(
+        [scenario(["@structural"])],
+        session,
+        RunContext(leg="ubuntu-cpu", model=MODEL),
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    for check in ("S1", "S2", "S3", "R1"):
+        found = verdict(result, check)
+        assert found["status"] == FAIL, (check, found)
+        assert found["failures"] == 3, check
+    # S4 and R2 measure nothing on an empty stream: a sigma verdict without a
+    # single measured sample fails as well.
+    for check in ("S4", "R2", "R4", "R8"):
+        assert verdict(result, check)["status"] == FAIL, check
+    assert result["summary"][FAIL] >= 4
+    assert result["summary"][PASS] <= 3  # S6, S7 and R3 at most
+
+
+@pytest.mark.unit
+def test_a_kappa_verdict_without_measured_sample_stays_not_measured():
+    result, _ = run([scenario([{"id": "R7"}])], {p: "Yes." for p in PARAPHRASES})
+    assert verdict(result, "R7")["status"] == NOT_MEASURED

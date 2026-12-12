@@ -87,7 +87,7 @@ A check is a name (`"R1"`), an object with its parameters (`{"id": "O1", "first_
 
 ## Statuses, classes and verdicts
 
-A check returns an outcome for one sample: `pass`, `fail`, or `not_measured` when its input is absent (nothing received, no answer text for a check that reads the answer, rows not read back, no tool call for a check on tool arguments, too little prose to tell a language) or when its positive control was missed. `not_measured` counts neither as a success nor as a failure.
+A check returns an outcome for one sample: `pass`, `fail`, or `not_measured` when its input is absent (nothing received, no answer text for a check that reads the answer, rows not read back, no tool call for a check on tool arguments, too little prose to tell a language) or when its positive control was missed. `not_measured` counts neither as a success nor as a failure. The stream contracts S1, S2, S3 and R1 are always measured: a turn that streams nothing fails them.
 
 The outcomes of a (step, check) pair across the samples aggregate into one **verdict**, by the check's class:
 
@@ -97,7 +97,7 @@ The outcomes of a (step, check) pair across the samples aggregate into one **ver
 | Σ `sigma_capacity` | a contract a small model can still miss now and then | fails beyond one failing sample in three measured; a single failing sample is quoted verbatim (question and answer) under `attention`, since it can be a real intermittent defect; and a paraphrase that fails twice in the same run fails every verdict it failed in, across scenarios |
 | Κ `kappa` | a capacity of the model | passes when at least two measured samples in three pass |
 
-A verdict with no measured sample is `not_measured`. With fewer than three measured samples, no failure is tolerated.
+A Σ verdict (either Σ class) with no measured sample fails: the scenario never exercised a contract it declares. A Κ verdict with no measured sample is `not_measured`. With fewer than three measured samples, no failure is tolerated.
 
 R3 and O6 are `sigma_capacity` on tool models of 1.7B parameters or more and `kappa` below or without tools: on the hosted macOS runner a 0.5B model emits malformed tool JSON that the same model produces correctly on an Apple Silicon Mac.
 
@@ -107,14 +107,14 @@ A verdict says what was observed; the engine does not decide whether a failing v
 
 | ID | Verifies | Class | `not_measured` when | Threshold, parameters |
 |---|---|---|---|---|
-| S1 | every non-blank line is a JSON object with a string `t` | Σ | nothing received | an unknown `t` (outside the run's `known_events`) passes with an alert naming it |
-| S2 | the first event is `turn`, echoing the `client_turn_id` sent | Σ | nothing received | compared case-insensitively (the backend lowercases it) |
-| S3 | exactly one `done`, and it is the last event; it names the assistant row whenever an answer was streamed | Σ | nothing received | — |
+| S1 | every non-blank line is a JSON object with a string `t` | Σ | never: an empty stream fails | an unknown `t` (outside the run's `known_events`) passes with an alert naming it |
+| S2 | the first event is `turn`, echoing the `client_turn_id` sent | Σ | never: an empty stream fails | compared case-insensitively (the backend lowercases it) |
+| S3 | exactly one `done`, and it is the last event; it names the assistant row whenever an answer was streamed | Σ | never: an empty stream fails | — |
 | S4 | no `error`, `error_detail` or `curated_error` event | Σ | nothing received | `notice` and `memory_*` events are allowed |
 | S5 | the turn's duration (request to last line) stays under a ceiling | Σ | no `max_s` and no calibrated median | `max_s`, or 3 × the scenario's calibrated median, capped at 300 s (600 s on the turn that loads the model) |
 | S6 | the generation lock is released after the turn | Σ | the lock was not polled | ≤ 5 s; polling stops at 10 s |
 | S7 | the stored user row is the question and the stored assistant row is the streamed answer | Σ | rows not read back, or the stream named no row | compared after stripping surrounding whitespace |
-| R1 | the answer is not empty | Σ capacity | nothing received | whitespace only is empty |
+| R1 | the answer is not empty | Σ capacity | never: an empty stream fails | whitespace only is empty |
 | R2 | no special token in the answer or the reasoning | Σ | no answer nor reasoning | the fixed list (`<\|im_end\|>`, `<\|im_start\|>`, `<end_of_turn>`, `<start_of_turn>`, `<\|eot_id\|>`, `<\|eom_id\|>`, `<\|start_header_id\|>`, `<end_of_utterance>`, `</s>`, `[INST]`, `<\|end\|>`, `<\|endoftext\|>`) plus the model's own control tokens |
 | R3 | no raw tool-call syntax in the answer | Σ capacity from 1.7B with tools, else Κ | no answer | `<tool_call>`, `[TOOL_CALLS]`, `<\|python_tag\|>`, `{"name": "...", "arguments":` (or `"parameters"`) |
 | R4 | neither `<think>` nor `</think>` in the answer | Σ | no answer | — |
@@ -169,7 +169,7 @@ A verdict says what was observed; the engine does not decide whether a failing v
 
 ## Adding a check
 
-1. Write its four cases first, in the `CASES` table of `backend/tests/quality/test_engine_checks.py`: a passing case, a failing case, a limit case (the boundary that must still pass, such as a value exactly at the threshold) and the `not_measured` case. `test_every_check_has_all_four_cases` fails until all four are there.
+1. Write its four cases first, in the `CASES` table of `backend/tests/quality/test_engine_checks.py`: a passing case, a failing case, a limit case (the boundary that must still pass, such as a value exactly at the threshold) and the `not_measured` case, or, for a check registered `always_measured`, the "nothing received" case that fails. `test_every_check_has_all_four_cases` fails until all four are there.
 2. Write the function in `backend/tests/quality/engine/checks.py`, registered with `@_check(id, title, class, required=..., optional=...)`. It is pure: it reads the `Turn`, its parameters and the `CheckContext`, and returns an `Outcome` with a detail that says why. It returns `not_measured` when its input is absent, never `pass`.
 3. Give each new parameter a validator in `PARAM_TYPES`: a scenario with a missing, unknown or mistyped parameter is refused at load.
 4. Choose its class: Σ for a contract of the code, Σ capacity when a small model can miss it now and then, Κ for a capacity of the model. Add it to `@structural` only if it holds for any question on any model.

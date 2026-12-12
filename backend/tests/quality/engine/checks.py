@@ -4,7 +4,9 @@ A check reads the turn, its own parameters and the check context, and returns
 an `Outcome`: `pass`, `fail`, or `not_measured` when its input is absent
 (nothing received, an empty answer for a check that reads the answer, rows not
 read back, no tool call for a check on tool arguments) or a positive control
-was missed. `not_measured` counts neither as a success nor as a failure.
+was missed. `not_measured` counts neither as a success nor as a failure. The
+stream contracts (S1, S2, S3, R1) are always measured: an empty stream fails
+them.
 
 Each check has a class:
 - `sigma`: a contract of the code; every sample must pass.
@@ -106,15 +108,26 @@ class CheckDef:
     required: frozenset[str] = frozenset()
     optional: frozenset[str] = frozenset()
     kappa_below_b: float | None = None
+    # The stream contracts: an empty stream is their failure, never an absence.
+    always_measured: bool = False
 
 
 CHECKS: dict[str, CheckDef] = {}
 
 
-def _check(check_id, title, cls, *, required=(), optional=(), kappa_below_b=None):
+def _check(
+    check_id, title, cls, *, required=(), optional=(), kappa_below_b=None, always_measured=False
+):
     def register(fn):
         CHECKS[check_id] = CheckDef(
-            check_id, title, cls, fn, frozenset(required), frozenset(optional), kappa_below_b
+            check_id,
+            title,
+            cls,
+            fn,
+            frozenset(required),
+            frozenset(optional),
+            kappa_below_b,
+            always_measured,
         )
         return fn
 
@@ -160,6 +173,10 @@ def _nothing() -> Outcome:
     return Outcome(NOT_MEASURED, "nothing was received")
 
 
+def _nothing_failed() -> Outcome:
+    return Outcome(FAIL, "nothing was received")
+
+
 def _no_answer() -> Outcome:
     return Outcome(NOT_MEASURED, "no answer text to inspect")
 
@@ -176,10 +193,10 @@ def _excerpt(text: str, at: int, width: int = 60) -> str:
 # -- S: stream and protocol ---------------------------------------------------
 
 
-@_check("S1", "well-formed NDJSON", SIGMA)
+@_check("S1", "well-formed NDJSON", SIGMA, always_measured=True)
 def s1_ndjson(turn, params, ctx):
     if not turn.received:
-        return _nothing()
+        return _nothing_failed()
     if turn.malformed:
         return Outcome(FAIL, f"{len(turn.malformed)} malformed line(s): {turn.malformed[0]!r}")
     alerts = ()
@@ -189,10 +206,10 @@ def s1_ndjson(turn, params, ctx):
     return Outcome(PASS, f"{len(turn.events)} events, each a JSON object with `t`", alerts)
 
 
-@_check("S2", "`turn` first, echoing the client's turn id", SIGMA)
+@_check("S2", "`turn` first, echoing the client's turn id", SIGMA, always_measured=True)
 def s2_turn_first(turn, params, ctx):
     if not turn.received:
-        return _nothing()
+        return _nothing_failed()
     if not turn.events:
         return Outcome(FAIL, "no event")
     first = turn.events[0][1]
@@ -208,10 +225,10 @@ def s2_turn_first(turn, params, ctx):
     return Outcome(PASS, f"turn first, id {got}")
 
 
-@_check("S3", "exactly one `done`, last", SIGMA)
+@_check("S3", "exactly one `done`, last", SIGMA, always_measured=True)
 def s3_single_done(turn, params, ctx):
     if not turn.received:
-        return _nothing()
+        return _nothing_failed()
     kinds = turn.kinds
     count = kinds.count("done")
     if count != 1:
@@ -291,10 +308,10 @@ def s7_persisted(turn, params, ctx):
 # -- R: the answer's form -----------------------------------------------------
 
 
-@_check("R1", "non-empty answer", SIGMA_CAPACITY)
+@_check("R1", "non-empty answer", SIGMA_CAPACITY, always_measured=True)
 def r1_non_empty(turn, params, ctx):
     if not turn.received:
-        return _nothing()
+        return _nothing_failed()
     length = len(turn.answer.strip())
     if not length:
         return Outcome(FAIL, "empty answer")
