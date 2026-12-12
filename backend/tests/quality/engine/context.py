@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from collections.abc import Mapping
 
+from .turn import STREAM_EVENTS
+
 
 @dataclass(frozen=True)
 class ModelInfo:
@@ -26,7 +28,7 @@ class RunContext:
     """One run: a leg, a model, a profile.
 
     `app_capabilities` select the scenarios the app can play;
-    `known_events` is the set of `t` values the backend may emit (an unknown
+    `known_events` is the set of `t` values the backend may stream (an unknown
     one is named as an alert by S1; `None` disables the alert);
     `duration_medians` are the calibrated turn durations per scenario id (S5).
     """
@@ -35,7 +37,7 @@ class RunContext:
     model: ModelInfo
     profile: str = "default"
     app_capabilities: frozenset[str] = frozenset()
-    known_events: frozenset[str] | None = None
+    known_events: frozenset[str] | None = STREAM_EVENTS
     duration_medians: Mapping[str, float] = field(default_factory=dict)
 
 

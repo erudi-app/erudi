@@ -118,12 +118,17 @@ CASES = [
         {},
         FAIL,
     ),
-    ("S4", "fail", lambda: make_turn(events(extra=[{"t": "curated_error"}])), {}, {}, FAIL),
     (
         "S4",
         "limit",
         lambda: make_turn(
-            events(extra=[{"t": "memory_warning"}, {"t": "notice", "kind": "k", "params": {}}])
+            events(
+                extra=[
+                    {"t": "memory_warning"},
+                    {"t": "memory_reload", "reason": "idle"},
+                    {"t": "compaction", "phase": "start"},
+                ]
+            )
         ),
         {},
         {},

@@ -247,7 +247,7 @@ def s3_single_done(turn, params, ctx):
     return Outcome(PASS, f"one done, last, naming row {row}")
 
 
-@_check("S4", "no unexpected error", SIGMA)
+@_check("S4", "no error event", SIGMA)
 def s4_no_error(turn, params, ctx):
     if not turn.received:
         return _nothing()

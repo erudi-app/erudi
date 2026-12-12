@@ -1,8 +1,8 @@
 """One recorded turn: what was sent, every NDJSON line received, what was read back.
 
 The backend streams a turn as newline-delimited JSON objects keyed by `t`
-(`turn`, `thinking`, `tool_call`, `tool_result`, `answer`, `notice`, `error`,
-`done`, ...). A `Turn` keeps the raw lines with their arrival time, so S1 can
+(`STREAM_EVENTS`: `turn`, `thinking`, `tool_call`, `tool_result`, `answer`,
+`compaction`, `memory_warning`, `memory_reload`, `error`, `done`). A `Turn` keeps the raw lines with their arrival time, so S1 can
 judge the stream itself, and derives what the other checks read: the answer
 text, the reasoning text, the tool calls, the `done` events, the rows
 `fetch_messages` returned after the turn.
@@ -14,7 +14,26 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-ERROR_EVENTS = frozenset({"error", "error_detail", "curated_error"})
+# The event types the backend streams (`src/domains/conversations/services.py`).
+# `error_detail`, `curated_error`, `notice` and `truncated` live in a stored
+# row's trace only: a failed turn reaches the stream as one `error` event (a
+# curated failure carries `curated_error` as a key of it), a notice as an
+# `answer` event carrying `notice`.
+STREAM_EVENTS = frozenset(
+    {
+        "turn",
+        "thinking",
+        "tool_call",
+        "tool_result",
+        "answer",
+        "compaction",
+        "memory_warning",
+        "memory_reload",
+        "error",
+        "done",
+    }
+)
+ERROR_EVENTS = frozenset({"error"})
 
 
 def _paragraphs(text: str) -> set[str]:

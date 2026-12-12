@@ -41,11 +41,12 @@ from .special_tokens import (
     read_gguf_control_tokens,
     read_tokenizer_special_tokens,
 )
-from .turn import Turn
+from .turn import ERROR_EVENTS, STREAM_EVENTS, Turn
 
 __all__ = [
     "ACTIONS",
     "CHECKS",
+    "ERROR_EVENTS",
     "FAIL",
     "FIXED_SPECIAL_TOKENS",
     "GROUPS",
@@ -55,6 +56,7 @@ __all__ = [
     "RESULT_SCHEMA",
     "SIGMA",
     "SIGMA_CAPACITY",
+    "STREAM_EVENTS",
     "STRUCTURAL",
     "CheckContext",
     "CheckParamError",

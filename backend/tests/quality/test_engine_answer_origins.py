@@ -18,10 +18,22 @@ import pytest
 
 from src.agents.answer_notices import images_ignored_answer
 from src.agents.curated_turns import curated_answer
+from src.agents.answer_notices import notice_trace_event
+from src.agents.curated_turns import curated_trace_event
 from src.agents.tools import format_kb_tool_result, kb_then_web_answer, kb_then_web_result
+from src.domains.conversations.services import _error_detail_event, build_stream_error_event
 from src.utils.kb_utils import KbExcerpt
 from tests.quality._turns import events, make_turn
-from tests.quality.engine import FAIL, NOT_MEASURED, PASS, CheckContext, ModelInfo, run_check
+from tests.quality.engine import (
+    ERROR_EVENTS,
+    FAIL,
+    NOT_MEASURED,
+    PASS,
+    STREAM_EVENTS,
+    CheckContext,
+    ModelInfo,
+    run_check,
+)
 
 QUESTION = "Quel est le préavis de résiliation du contrat Nimbus ?"
 EXCERPTS = [KbExcerpt("nimbus.pdf", "Le préavis de résiliation du contrat Nimbus est de 90 jours.")]
@@ -126,3 +138,30 @@ def test_a_model_answer_after_a_tool_result_is_model_text():
     assert turn.model_answer == "Le préavis est de 90 jours, selon le document nimbus.pdf."
     assert run_check("O2", turn, {"facts_any": ["90 jours"]}, CTX).status == PASS
     assert run_check("R1", turn, {}, CTX).status == PASS
+
+
+@pytest.mark.unit
+def test_the_error_events_are_stream_events():
+    assert ERROR_EVENTS == frozenset({"error"})
+    assert ERROR_EVENTS <= STREAM_EVENTS
+
+
+@pytest.mark.unit
+def test_trace_only_events_never_count_as_stream_events():
+    trace_only = [
+        _error_detail_event("detail", "req-1"),
+        curated_trace_event(curated_answer("loop_limit")["curated_error"]),
+        notice_trace_event(images_ignored_answer()["notice"]),
+        {"t": "truncated"},
+    ]
+    for event in trace_only:
+        assert event["t"] not in STREAM_EVENTS, event["t"]
+
+
+@pytest.mark.unit
+def test_a_curated_failure_reaches_the_stream_as_an_error():
+    wire = build_stream_error_event(curated_answer("loop_limit"))
+    turn = turn_of(wire)
+    outcome = run_check("S4", turn, {}, CTX)
+    assert outcome.status == FAIL
+    assert outcome.detail.startswith("error")
