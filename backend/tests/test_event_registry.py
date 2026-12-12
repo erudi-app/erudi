@@ -3,11 +3,14 @@
 The conversation and Arena streams (NDJSON) and the trace stored with each
 answer are lists of events keyed by ``"t"``. This test reads ``backend/src``
 with ``ast`` and collects every place an event type is written: a dict literal
-with a ``"t"`` key, ``dict(t=...)`` and ``event["t"] = ...``. The value is
-resolved when it is a string literal or a module-level string constant (of the
-same module, or imported from another ``src`` module); anything else is a
-dynamic site, accepted only when ``DYNAMIC_EVENT_SITES`` below names it with
-the types it can produce.
+with a ``"t"`` key, ``dict(t=...)``, ``.update(t=...)``, ``.setdefault("t", ...)``
+and ``event["t"] = ...``. The value is resolved when it is a string literal, a
+module-level string constant (of the same module, or imported from another
+``src`` module) or a conditional expression whose branches both resolve. A name
+the enclosing function binds (a parameter, an assignment) is never resolved,
+even when it shadows a module constant. Anything else is a dynamic site,
+accepted only when ``DYNAMIC_EVENT_SITES`` below names it with the types it can
+produce. Not seen: ``dict([("t", ...)])`` and event JSON written as raw text.
 
 Red when an emitted type is missing from ``EVENT_CAPABILITIES``, when a
 registered type is no longer emitted, when a dynamic site is not in the list
@@ -36,16 +39,12 @@ pytestmark = pytest.mark.unit
 
 # The sites whose event type is computed, keyed
 # "<path from backend/>:<enclosing function>:<expression>", with every type the
-# expression can produce. A new one is a deliberate choice: prefer a literal or
-# a module constant, which this test resolves by itself.
-DYNAMIC_EVENT_SITES: dict[str, frozenset[str]] = {
-    "src/agents/think_splitter.py:ThinkSplitter.feed:self._label()": frozenset(
-        {"answer", "thinking"}
-    ),
-    "src/agents/think_splitter.py:ThinkSplitter.flush:self._label()": frozenset(
-        {"answer", "thinking"}
-    ),
-}
+# expression can produce. Empty: every type the backend emits is a literal, a
+# module constant or a conditional of those, which this test resolves itself.
+# A site that cannot be written so is listed here only together with a test
+# that runs it and checks the types it emits are among the declared ones;
+# without that test the declaration could not go red.
+DYNAMIC_EVENT_SITES: dict[str, frozenset[str]] = {}
 
 
 def _load(relative: str):
@@ -100,31 +99,83 @@ def _string_constants(tree: ast.Module) -> dict[str, str]:
     return constants
 
 
+def _is_src_import(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module is not None
+        and (node.module == "src" or node.module.startswith("src."))
+    )
+
+
 def _src_imports(tree: ast.Module) -> dict[str, tuple[str, str]]:
-    """Local name -> (module, name) for every ``from src... import name``."""
+    """Local name -> (module, name) for every ``from src... import name``,
+    at module level or inside a function."""
     imports: dict[str, tuple[str, str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            if node.module == "src" or node.module.startswith("src."):
-                for alias in node.names:
-                    imports[alias.asname or alias.name] = (node.module, alias.name)
+        if _is_src_import(node):
+            for alias in node.names:
+                imports[alias.asname or alias.name] = (node.module, alias.name)
     return imports
 
 
+def _bound_names(function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> set[str]:
+    """The names a function binds locally: its parameters and every name it
+    (or a function nested in it) stores to. Over-inclusive on purpose: a name
+    counted local when it is not only makes its site dynamic, never wrong."""
+    arguments = function.args
+    names = {
+        arg.arg
+        for arg in (
+            *arguments.posonlyargs,
+            *arguments.args,
+            *arguments.kwonlyargs,
+            *(a for a in (arguments.vararg, arguments.kwarg) if a is not None),
+        )
+    }
+    body = function.body if isinstance(function.body, list) else [function.body]
+    for statement in body:
+        for node in ast.walk(statement):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                names.add(node.id)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                names.add(node.name)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)) and not _is_src_import(node):
+                # A local ``from src... import NAME`` stays resolvable (_src_imports).
+                names.update((a.asname or a.name).split(".")[0] for a in node.names)
+            elif isinstance(node, ast.arg):
+                names.add(node.arg)
+    return names
+
+
 class _SiteCollector(ast.NodeVisitor):
+    """Every expression written as an event type, with the names bound by the
+    functions around it."""
+
     def __init__(self) -> None:
         self.stack: list[str] = []
-        self.values: list[tuple[ast.expr, int, str]] = []
+        self.bound: list[set[str]] = []
+        self.values: list[tuple[ast.expr, int, str, frozenset[str]]] = []
 
-    def _scoped(self, node) -> None:
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self.stack.append(node.name)
         self.generic_visit(node)
         self.stack.pop()
 
-    visit_ClassDef = visit_FunctionDef = visit_AsyncFunctionDef = _scoped
+    def _function(self, node) -> None:
+        self.stack.append(getattr(node, "name", "<lambda>"))
+        self.bound.append(_bound_names(node))
+        self.generic_visit(node)
+        self.bound.pop()
+        self.stack.pop()
+
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = _function
 
     def _add(self, value: ast.expr, line: int) -> None:
-        self.values.append((value, line, ".".join(self.stack) or "<module>"))
+        local = frozenset().union(*self.bound)
+        self.values.append((value, line, ".".join(self.stack) or "<module>", local))
 
     def visit_Dict(self, node: ast.Dict) -> None:
         for key, value in zip(node.keys, node.values):
@@ -133,10 +184,22 @@ class _SiteCollector(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
-        if isinstance(node.func, ast.Name) and node.func.id == "dict":
+        func = node.func
+        if (isinstance(func, ast.Name) and func.id == "dict") or (
+            isinstance(func, ast.Attribute) and func.attr == "update"
+        ):
             for keyword in node.keywords:
                 if keyword.arg == "t":
                     self._add(keyword.value, node.lineno)
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr == "setdefault"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "t"
+        ):
+            default = node.args[1] if len(node.args) > 1 else ast.Constant(None)
+            self._add(default, node.lineno)
         self.generic_visit(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
@@ -169,23 +232,32 @@ def scan_event_sites(root: Path) -> Scan:
             return resolve(origin, original, seen | {(module, name)})
         return None
 
+    def types_of(value: ast.expr, module: str, local: frozenset[str]) -> set[str] | None:
+        """The event types ``value`` can take, or None when it is computed."""
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return {value.value}
+        if isinstance(value, ast.Name) and value.id not in local:
+            resolved = resolve(module, value.id)
+            return None if resolved is None else {resolved}
+        if isinstance(value, ast.IfExp):
+            body = types_of(value.body, module, local)
+            orelse = types_of(value.orelse, module, local)
+            return None if body is None or orelse is None else body | orelse
+        return None
+
     scan = Scan(literal={}, dynamic=[])
     for module, (path, tree) in trees.items():
         collector = _SiteCollector()
         collector.visit(tree)
         relative = path.relative_to(root).as_posix()
-        for value, line, function in collector.values:
+        for value, line, function, local in collector.values:
             site = Site(relative, line, function, ast.unparse(value))
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                event = value.value
-            elif isinstance(value, ast.Name):
-                event = resolve(module, value.id)
-            else:
-                event = None
-            if event is None:
+            events = types_of(value, module, local)
+            if events is None:
                 scan.dynamic.append(site)
             else:
-                scan.literal.setdefault(event, []).append(site)
+                for event in sorted(events):
+                    scan.literal.setdefault(event, []).append(site)
     return scan
 
 
@@ -325,3 +397,88 @@ def test_event_naming_an_unplanned_capability_is_reported(tmp_path):
         )
         == []
     )
+
+
+def test_conditional_of_literals_and_constants_is_resolved(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "src/a.py": 'THINKING = "thinking"\n',
+            "src/b.py": (
+                "from src.a import THINKING\n\n"
+                "class S:\n"
+                "    def go(self):\n"
+                '        return {"t": THINKING if self.inside else "answer"}\n'
+            ),
+        },
+    )
+    scan = scan_event_sites(root)
+    assert scan.dynamic == []
+    assert set(scan.literal) == {"answer", "thinking"}
+
+
+def test_conditional_with_a_computed_branch_is_dynamic(tmp_path):
+    root = _tree(
+        tmp_path,
+        {"src/s.py": 'def go(x, kind):\n    return {"t": "answer" if x else kind()}\n'},
+    )
+    assert [site.expression for site in scan_event_sites(root).dynamic] == [
+        "'answer' if x else kind()"
+    ]
+
+
+def test_update_and_setdefault_are_sites(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "src/s.py": (
+                "def go(event):\n"
+                '    event.update(t="updated")\n'
+                '    event.setdefault("t", "defaulted")\n'
+            )
+        },
+    )
+    problems = registry_problems(scan_event_sites(root), {}, {}, set())
+    assert any("'updated'" in p and "not registered" in p for p in problems), problems
+    assert any("'defaulted'" in p and "not registered" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # A parameter shadows the module constant.
+        'KIND = "answer"\n\ndef go(KIND):\n    return {"t": KIND}\n',
+        # So does an assignment inside the function.
+        'KIND = "answer"\n\ndef go(x):\n    KIND = x\n    return {"t": KIND}\n',
+        # And a name bound by the function enclosing a closure.
+        'KIND = "answer"\n\ndef go(x):\n    for KIND in x:\n'
+        '        def emit():\n            return {"t": KIND}\n',
+    ],
+    ids=["parameter", "assignment", "closure"],
+)
+def test_a_locally_bound_name_is_dynamic_even_when_it_shadows_a_constant(tmp_path, body):
+    root = _tree(tmp_path, {"src/s.py": body})
+    scan = scan_event_sites(root)
+    assert scan.literal == {}
+    assert [site.expression for site in scan.dynamic] == ["KIND"]
+
+
+def test_module_constant_unshadowed_inside_a_function_is_resolved(tmp_path):
+    root = _tree(
+        tmp_path,
+        {"src/s.py": 'KIND = "answer"\n\ndef go(x):\n    y = x\n    return {"t": KIND}\n'},
+    )
+    scan = scan_event_sites(root)
+    assert scan.dynamic == [] and set(scan.literal) == {"answer"}
+
+
+def test_the_real_code_has_no_dynamic_event_site():
+    # Every type the backend emits is static: the allowlist stays empty.
+    assert DYNAMIC_EVENT_SITES == {}
+    assert [site.key for site in scan_event_sites(BACKEND_DIR).dynamic] == []
+
+
+def test_think_splitter_types_are_resolved_statically():
+    scan = scan_event_sites(BACKEND_DIR)
+    for event in ("answer", "thinking"):
+        assert "src/agents/think_splitter.py" in {site.path for site in scan.literal[event]}

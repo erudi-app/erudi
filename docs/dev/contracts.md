@@ -75,16 +75,26 @@ stored with an answer, carries its type under `"t"`. `EVENT_CAPABILITIES` in
 capability.
 
 `test_event_registry.py` reads `backend/src` and finds every place a type is
-written: a dict literal with a `"t"` key, `dict(t=...)`, `event["t"] = ...`. It
-resolves string literals and module-level string constants (`COMPACTION_EVENT =
-"compaction"`, imported or not). To add an event type, emit it as a literal or
-a constant and add it to `EVENT_CAPABILITIES`; a type that is no longer emitted
-leaves the map.
+written: a dict literal with a `"t"` key, `dict(t=...)`, `.update(t=...)`,
+`.setdefault("t", ...)` and `event["t"] = ...`. It resolves string literals,
+module-level string constants (`COMPACTION_EVENT = "compaction"`, imported or
+not) and conditional expressions whose two branches resolve
+(`"thinking" if inside else "answer"`). A name the enclosing function binds, a
+parameter or an assignment, is never resolved, even when it shadows a module
+constant. To add an event type, emit it in one of these forms and add it to
+`EVENT_CAPABILITIES`; a type that is no longer emitted leaves the map. The test
+does not see `dict([("t", ...)])` or an event written as raw JSON text.
 
-A type computed at run time (a call, an attribute) is a dynamic site. It is
-accepted only when `DYNAMIC_EVENT_SITES` in `backend/tests/test_event_registry.py`
-names it (`<path>:<function>:<expression>`) with the types it can produce;
-prefer a literal or a constant.
+Any other expression (a call, an attribute, a local name) is a dynamic site and
+turns the test red. `DYNAMIC_EVENT_SITES` in `backend/tests/test_event_registry.py`
+is empty: a site that cannot be written statically is listed there
+(`<path>:<function>:<expression>`, with the types it can produce) only together
+with a test that runs it and checks that the types it emits are among those.
+
+The launcher's lifecycle events, keyed `"event"` (`starting`, `phase`, `ready`,
+`shutdown`, `startup_error`, `engine_notice`), are outside this registry: they
+are held by `test_events.py`, `test_launcher.py` and the frontend's
+`main.*.test.js` suites that parse them.
 
 ## Database schema
 
