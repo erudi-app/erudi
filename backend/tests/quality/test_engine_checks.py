@@ -316,7 +316,7 @@ CASES = [
     # R8 clean encoding
     ("R8", "pass", lambda: turn_with("L'été à Noël, déjà ?"), {}, {}, PASS),
     ("R8", "fail", lambda: turn_with("L'Ã©tÃ© est chaud."), {}, {}, FAIL),
-    ("R8", "fail", lambda: turn_with("Paris � France"), {}, {}, FAIL),
+    ("R8", "fail", lambda: turn_with("Paris \ufffd France"), {}, {}, FAIL),
     ("R8", "fail", lambda: turn_with("Paris\x07 France"), {}, {}, FAIL),
     ("R8", "limit", lambda: turn_with("SÃO PAULO is in Brazil.\n\tIndented line."), {}, {}, PASS),
     ("R8", "not_measured", lambda: turn_with(""), {}, {}, NOT_MEASURED),

@@ -62,7 +62,7 @@ def test_loop_report_names_the_repeated_unit():
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "text",
-    ["L'Ã©tÃ©", "câ€™est", "Paris �", "bell\x07", "Â\xa0prix", "nul\x00"],
+    ["L'Ã©tÃ©", "câ€™est", "Paris \ufffd", "bell\x07", "Â\xa0prix", "nul\x00"],
 )
 def test_encoding_defects_are_found(text):
     assert find_encoding_defect(text) is not None
@@ -75,3 +75,10 @@ def test_encoding_defects_are_found(text):
 )
 def test_clean_text_has_no_encoding_defect(text):
     assert find_encoding_defect(text) is None
+
+
+@pytest.mark.unit
+def test_code_blocks_are_not_loops():
+    code = "```python\n" + "print(row)\n" * 30 + "```"
+    assert find_loop("Here is the loop you asked for:\n" + code + "\nIt prints each row.") is None
+    assert find_loop("Run `ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok` then stop.") is None

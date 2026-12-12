@@ -1,8 +1,9 @@
 """The `quality` marker: declared, and kept out of the normal CI pass.
 
-Tests marked `quality` drive a real backend and a real model (the session
-runner); backend-ci never has one, so it deselects them on every leg. The
-engine's own unit tests (this folder, unmarked) stay in the normal pass.
+A test marked `quality` needs a real backend and a real model; backend-ci has
+neither, so it deselects the marker on every leg, and every page that documents
+the CI command says the same. The engine's own unit tests (this folder) are not
+marked and stay in the normal pass.
 """
 
 import configparser
@@ -38,7 +39,9 @@ def test_backend_ci_deselects_quality_on_every_leg():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("doc", ["AGENTS.md", "CONTRIBUTING.md", "docs/usage.md"])
+@pytest.mark.parametrize(
+    "doc", ["AGENTS.md", "CONTRIBUTING.md", "docs/usage.md", "docs/dev/quality-gates.md"]
+)
 def test_documented_ci_commands_match_the_workflow(doc):
     text = (REPO / doc).read_text(encoding="utf-8")
     ci_lines = [line for line in _pytest_commands(text) if "--ignore=tests/e2e" in line]

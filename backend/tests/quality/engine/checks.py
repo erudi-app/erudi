@@ -13,7 +13,7 @@ Each check has a class:
 - `sigma_capacity`: a contract a small model can still miss now and then; at
   most one sample in three may fail, and that sample is quoted verbatim.
 - `kappa`: a capacity of the model; reported, gated only once calibrated
-  (at least two samples in three).
+  (at least two measured passes, at most one failure in three).
 R3 and O6 are `sigma_capacity` on tool models of 1.7B parameters or more and
 `kappa` below (a 0.5B model emits malformed tool JSON on the hosted runner).
 

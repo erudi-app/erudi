@@ -137,8 +137,10 @@ def find_loop(text: str) -> str | None:
     A loop is a unit of 1 to `LOOP_MAX_UNIT` tokens repeated at least
     `LOOP_MIN_REPEATS` times back to back over at least the minimum span: what
     a small model emits when it degenerates until its token budget runs out.
+    Code blocks, inline code and links are left out: repeated code lines are
+    code, not a loop.
     """
-    tokens, joiner, span = loop_tokens(text)
+    tokens, joiner, span = loop_tokens(prose(text))
     n = len(tokens)
     for period in range(1, min(LOOP_MAX_UNIT, n // LOOP_MIN_REPEATS) + 1):
         run = 0
@@ -169,7 +171,7 @@ def find_encoding_defect(text: str) -> str | None:
     tab and newlines, a lone surrogate, UTF-8 mojibake.
     """
     for index, ch in enumerate(text):
-        if ch == "�":
+        if ch == "\ufffd":
             return f"replacement character at {index}"
         category = unicodedata.category(ch)
         if category == "Cc" and ch not in _ALLOWED_CONTROLS:

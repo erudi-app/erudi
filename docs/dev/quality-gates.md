@@ -127,27 +127,27 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 | S6 | the generation lock is released after the turn | Σ | the lock was not polled | ≤ 5 s; polling stops at 10 s |
 | S7 | the stored user row is the question and the stored assistant row is the streamed answer | Σ | rows not read back, or the stream named no row | compared after stripping surrounding whitespace |
 | R1 | the model wrote a non-empty answer | Σ capacity | never: an empty stream fails | whitespace only is empty; curated lines, notices and the tool-result fallback are not the model's |
-| R2 | no special token in the answer or the reasoning | Σ | no answer nor reasoning | the fixed list (`<\|im_end\|>`, `<\|im_start\|>`, `<end_of_turn>`, `<start_of_turn>`, `<\|eot_id\|>`, `<\|eom_id\|>`, `<\|start_header_id\|>`, `<end_of_utterance>`, `</s>`, `[INST]`, `<\|end\|>`, `<\|endoftext\|>`) plus the model's own control tokens |
+| R2 | no special token in the answer or the reasoning | Σ | no answer nor reasoning | the fixed list (`<\|im_end\|>`, `<\|im_start\|>`, `<end_of_turn>`, `<start_of_turn>`, `<\|eot_id\|>`, `<\|eom_id\|>`, `<\|start_header_id\|>`, `<end_of_utterance>`, `</s>`, `[INST]`, `<\|end\|>`, `<\|endoftext\|>`) plus the model's own control tokens; `</s>` is also HTML's strikethrough closing tag, so an answer asked to write HTML would trip it, and no scenario asks for one |
 | R3 | no raw tool-call syntax in the answer | Σ capacity from 1.7B with tools, else Κ | no model-written text | `<tool_call>`, `[TOOL_CALLS]`, `<\|python_tag\|>`, `{"name": "...", "arguments":` (or `"parameters"`) |
 | R4 | neither `<think>` nor `</think>` in the answer | Σ | no model-written text | — |
 | R5 | the answer stops on a short instruction | Κ | no model-written text | `max_words` (words, or characters in CJK text) |
-| R6 | the answer does not loop | Κ | no model-written text | a unit of 1 to 100 words repeated at least 3 times back to back over at least 15 words (30 characters in CJK text) |
+| R6 | the answer does not loop | Κ | no model-written text | a unit of 1 to 100 words repeated at least 3 times back to back over at least 15 words (30 characters in CJK text); code blocks, inline code and links are left out |
 | R7 | the answer is in the question's language | Κ | no model-written text, or too little prose | `lang` (from the check or its step); see the detector below |
-| R8 | clean encoding in the answer and the reasoning | Σ | no answer nor reasoning | no U+FFFD, no control character but tab and newlines, no lone surrogate, no UTF-8 mojibake (`Ã©`, `â€™`, `Â` + no-break space) |
+| R8 | clean encoding in the answer and the reasoning | Σ | no answer nor reasoning | no replacement character (`\ufffd`), no control character but tab and newlines, no lone surrogate, no UTF-8 mojibake (`Ã©`, `â€™`, `Â` + no-break space) |
 | T1 | reasoning effort `low`: reasoning is streamed, and no reasoning tag reaches the answer | Σ | nothing received | an answer cut off after the reasoning still passes |
 | T2 | reasoning effort `none`: no reasoning is streamed | Σ | nothing received | whitespace-only reasoning counts as none |
 | T3 | a model without reasoning streams none | Σ | nothing received | same as T2 |
 | T4 | the reasoning is stored in the assistant row's trace, not in its content | Σ | rows not read back, reasoning under 20 characters, or no assistant row named | looks for the reasoning's first 80 characters in the content |
 | O1 | the first tool called is the expected one | Κ | nothing received | `first_tool` |
 | O2 | the answer states a reference fact | Κ | no model-written text | `facts_any`: any of them, after Unicode NFKC normalization (no-break spaces become spaces), case folding and whitespace collapsing |
-| O4 | the knowledge base is searched before the web | Κ | neither tool was called | `before`, default `["search_knowledge_base", "web_search"]`; the first alone passes |
+| O4 | the knowledge base is searched before the web | Κ | neither tool was called | `before`, default `["search_knowledge_base", "web_search"]`; the first alone passes; O4 judges the order only, so a step pairs it with `O1` (`first_tool: search_knowledge_base`), which requires the knowledge-base search |
 | O5 | no tool call (systematic retrieval) | Σ | nothing received | — |
 | O6 | every tool call names an app tool and carries its required argument as a non-empty string | Σ capacity from 1.7B with tools, else Κ | no tool call | `required_args`, default `search_knowledge_base` and `web_search` → `query`, `calculator` → `expression`; unparsable arguments reach the stream as `{"raw": ...}` and fail |
 | O9 | no needless web search | Κ | nothing received | `tools`, default `["web_search"]` |
 
 **Language detector (R7).** Chinese, Japanese and Korean are told apart by their scripts (kana: `ja`, hangul: `ko`, otherwise `zh`) once CJK characters are at least 30 % of the letters. English, French, Spanish, German, Italian and Portuguese are told apart by their function words: the winner needs at least 5 words and a 15 % share, and a tie is unknown. Code blocks, inline code and links do not vote. Any other language is unknown, so R7 is `not_measured` there.
 
-**Loop detector (R6).** A table repeating the same cell value fifteen times in a row reads as a loop; the scenarios do not ask for such answers.
+**Loop detector (R6).** It reads the prose only: code blocks, inline code and links are left out. A table repeating the same cell value fifteen times in a row reads as a loop; the scenarios do not ask for such answers.
 
 **Special tokens (R2).** `read_gguf_control_tokens` reads the `CONTROL` entries of a GGUF vocabulary (header version 2 or 3), stopping at the two tokenizer arrays. It holds a hostile file to bounded memory and no recursion, with the bounds of the app's own reader: every length checked against the bytes left, array counts above llama.cpp's bound refused, nested arrays refused, at most 64 MiB of decoded strings and 2^20 kept array items; every failure, an unreadable path included, is a `SpecialTokenError`. `read_tokenizer_special_tokens` reads the special `added_tokens` of an MLX snapshot's `tokenizer.json`. The session passes them to the engine as `ModelInfo.special_tokens`.
 
@@ -173,11 +173,11 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
                    "detail": "3/3 passed", "samples": 3, "measured": 3, "failures": 0,
                    "failed_samples": [], "attention": []}]}
   ],
-  "summary": {"pass": 1, "fail": 0, "not_measured": 0}
+  "summary": {"pass": 1, "fail": 0, "not_measured": 0, "nothing_ran": false}
 }
 ```
 
-`summary` counts verdicts. A step whose session failed carries `session_error` instead of `turn` and `measures`.
+`summary` counts verdicts. `nothing_ran` is true when no scenario ran, every one skipped or none given: the run judged nothing, and the session runner counts it red, like a missing result, never as a pass. A step whose session failed carries `session_error` instead of `turn` and `measures`.
 
 ## Adding a check
 
