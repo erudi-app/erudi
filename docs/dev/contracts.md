@@ -115,7 +115,9 @@ The database has three tenants: the business tables (Alembic, see
 `init_kb_store` through langchain-postgres). `db_schema.json` is the schema the
 backend builds on a fresh cluster along its boot path, read from the
 PostgreSQL catalog: every table of the `public` and `rag` schemas with its
-columns, constraints, indexes and triggers, and the installed extensions.
+columns, constraints, indexes and triggers, and the installed extensions. It is
+read under an empty search path, so every name in it is schema-qualified
+(`public.knowledge_base`, `public.vector(384)`).
 
 Any change to it, a new migration or a library upgrade that alters its own
 tables, turns `test_db_schema_snapshot.py` red with the list of differences.

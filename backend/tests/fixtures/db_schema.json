@@ -103,7 +103,7 @@
         "question": "text not null default ''::text"
       },
       "constraints": {
-        "conversation_queue_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE",
+        "conversation_queue_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
         "conversation_queue_pkey": "PRIMARY KEY (id)"
       },
       "indexes": {
@@ -119,7 +119,7 @@
         "created_at": "timestamp without time zone not null default now()",
         "custom_prompt": "text",
         "ephemeral": "boolean not null default false",
-        "id": "integer not null default nextval('conversations_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.conversations_id_seq'::regclass)",
         "llm_id": "integer",
         "max_tokens": "integer",
         "name": "character varying(255) not null",
@@ -130,7 +130,7 @@
         "web_search_enabled": "boolean not null default false"
       },
       "constraints": {
-        "conversations_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES llms(id) ON DELETE SET NULL",
+        "conversations_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE SET NULL",
         "conversations_pkey": "PRIMARY KEY (id)"
       },
       "indexes": {
@@ -147,7 +147,7 @@
         "error_code": "character varying",
         "error_message": "text",
         "final_local_model_link": "character varying",
-        "id": "integer not null default nextval('download_jobs_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.download_jobs_id_seq'::regclass)",
         "local_model_id": "integer",
         "progress": "double precision not null",
         "remote_model_id": "character varying not null",
@@ -160,7 +160,7 @@
         "updated_at": "timestamp with time zone default now()"
       },
       "constraints": {
-        "download_jobs_local_model_id_fkey": "FOREIGN KEY (local_model_id) REFERENCES llms(id) ON DELETE SET NULL",
+        "download_jobs_local_model_id_fkey": "FOREIGN KEY (local_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
         "download_jobs_pkey": "PRIMARY KEY (id)"
       },
       "indexes": {
@@ -189,7 +189,7 @@
         "global_inference_score": "double precision not null",
         "gpu_name": "character varying",
         "gpu_score": "double precision",
-        "id": "integer not null default nextval('hardware_profiles_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.hardware_profiles_id_seq'::regclass)",
         "memory_bandwidth_gbs": "double precision",
         "memory_score": "double precision not null",
         "mlx_chip_model": "character varying",
@@ -221,16 +221,16 @@
         "base_model_id": "integer",
         "created_at": "timestamp with time zone default now()",
         "error_message": "text",
-        "id": "integer not null default nextval('kb_jobs_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.kb_jobs_id_seq'::regclass)",
         "kb_id": "integer",
         "new_model_id": "integer",
         "status": "character varying",
         "updated_at": "timestamp with time zone default now()"
       },
       "constraints": {
-        "kb_jobs_base_model_id_fkey": "FOREIGN KEY (base_model_id) REFERENCES llms(id) ON DELETE SET NULL",
-        "kb_jobs_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES knowledge_base(id) ON DELETE SET NULL",
-        "kb_jobs_new_model_id_fkey": "FOREIGN KEY (new_model_id) REFERENCES llms(id) ON DELETE SET NULL",
+        "kb_jobs_base_model_id_fkey": "FOREIGN KEY (base_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
+        "kb_jobs_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE SET NULL",
+        "kb_jobs_new_model_id_fkey": "FOREIGN KEY (new_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
         "kb_jobs_pkey": "PRIMARY KEY (id)"
       },
       "indexes": {
@@ -243,7 +243,7 @@
       "kind": "table",
       "columns": {
         "created_at": "timestamp without time zone not null default now()",
-        "id": "integer not null default nextval('knowledge_base_id_seq'::regclass)"
+        "id": "integer not null default nextval('public.knowledge_base_id_seq'::regclass)"
       },
       "constraints": {
         "knowledge_base_pkey": "PRIMARY KEY (id)"
@@ -259,14 +259,14 @@
       "columns": {
         "content_hash_sha256": "character varying(64) not null",
         "created_at": "timestamp with time zone not null default now()",
-        "id": "integer not null default nextval('knowledge_documents_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.knowledge_documents_id_seq'::regclass)",
         "kb_id": "integer not null",
         "name": "character varying not null",
         "size_bytes": "bigint not null",
         "status": "character varying not null"
       },
       "constraints": {
-        "knowledge_documents_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES knowledge_base(id) ON DELETE CASCADE",
+        "knowledge_documents_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE CASCADE",
         "knowledge_documents_pkey": "PRIMARY KEY (id)",
         "uq_knowledge_documents_kb_hash": "UNIQUE (kb_id, content_hash_sha256)"
       },
@@ -286,7 +286,7 @@
         "conversational": "boolean",
         "description": "character varying",
         "generation_hints": "json",
-        "id": "integer not null default nextval('llms_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.llms_id_seq'::regclass)",
         "is_attached_to_kb": "boolean not null",
         "is_base": "boolean not null",
         "kb_id": "integer",
@@ -301,7 +301,7 @@
         "type": "character varying not null"
       },
       "constraints": {
-        "llms_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES knowledge_base(id) ON DELETE SET NULL",
+        "llms_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE SET NULL",
         "llms_pkey": "PRIMARY KEY (id)"
       },
       "indexes": {
@@ -318,14 +318,14 @@
         "client_turn_id": "character varying(36)",
         "content": "text not null",
         "conversation_id": "integer not null",
-        "id": "integer not null default nextval('messages_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.messages_id_seq'::regclass)",
         "sender": "character varying(50) not null",
         "starred": "boolean not null",
         "timestamp": "timestamp without time zone not null default now()",
         "trace": "json"
       },
       "constraints": {
-        "messages_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE",
+        "messages_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
         "messages_pkey": "PRIMARY KEY (id)"
       },
       "indexes": {
@@ -347,7 +347,7 @@
         "web_search_enabled": "boolean"
       },
       "constraints": {
-        "model_defaults_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES llms(id) ON DELETE CASCADE",
+        "model_defaults_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE CASCADE",
         "model_defaults_pkey": "PRIMARY KEY (llm_id)"
       },
       "indexes": {
@@ -358,7 +358,7 @@
     "public.startup_variables": {
       "kind": "table",
       "columns": {
-        "id": "integer not null default nextval('startup_variables_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.startup_variables_id_seq'::regclass)",
         "last_seeded_at": "timestamp without time zone",
         "models_seeded": "boolean not null",
         "offline_mode": "boolean not null",
@@ -381,7 +381,7 @@
         "auto_update_enabled": "boolean not null default true",
         "default_compaction_threshold": "smallint not null default '80'::smallint",
         "default_reasoning_effort": "character varying(8) not null default 'medium'::character varying",
-        "id": "integer not null default nextval('user_settings_id_seq'::regclass)",
+        "id": "integer not null default nextval('public.user_settings_id_seq'::regclass)",
         "idle_unload_minutes": "smallint not null default '5'::smallint",
         "inference_backend": "character varying(8) not null default 'auto'::character varying",
         "language": "character varying(8) not null default 'en'::character varying",
@@ -404,7 +404,7 @@
         "content": "text not null",
         "content_tsv": "tsvector not null",
         "document_id": "integer not null",
-        "embedding": "vector(384) not null",
+        "embedding": "public.vector(384) not null",
         "kb_id": "integer not null",
         "langchain_id": "uuid not null",
         "langchain_metadata": "json",
@@ -412,12 +412,12 @@
         "source_file": "text"
       },
       "constraints": {
-        "fk_kb_chunks_document_id": "FOREIGN KEY (document_id) REFERENCES knowledge_documents(id) ON DELETE CASCADE",
-        "fk_kb_chunks_kb_id": "FOREIGN KEY (kb_id) REFERENCES knowledge_base(id) ON DELETE CASCADE",
+        "fk_kb_chunks_document_id": "FOREIGN KEY (document_id) REFERENCES public.knowledge_documents(id) ON DELETE CASCADE",
+        "fk_kb_chunks_kb_id": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE CASCADE",
         "kb_chunks_pkey": "PRIMARY KEY (langchain_id)"
       },
       "indexes": {
-        "idx_kb_chunks_embedding_hnsw": "CREATE INDEX idx_kb_chunks_embedding_hnsw ON rag.kb_chunks USING hnsw (embedding vector_cosine_ops) WITH (m='16', ef_construction='64')",
+        "idx_kb_chunks_embedding_hnsw": "CREATE INDEX idx_kb_chunks_embedding_hnsw ON rag.kb_chunks USING hnsw (embedding public.vector_cosine_ops) WITH (m='16', ef_construction='64')",
         "kb_chunks_pkey": "CREATE UNIQUE INDEX kb_chunks_pkey ON rag.kb_chunks USING btree (langchain_id)"
       },
       "triggers": {}

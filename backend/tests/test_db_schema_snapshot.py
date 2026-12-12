@@ -8,8 +8,9 @@ tenants share the database without Alembic: the LangGraph checkpointer tables
 
 ``backend/tests/fixtures/db_schema.json`` is the schema the backend builds on
 a fresh cluster, along the boot path (migrations, checkpointer setup, KB
-store): every table of ``public`` and ``rag`` with its columns, constraints and
-indexes. Any schema change, intended or not, turns this test red until the
+store): every table of ``public`` and ``rag`` with its columns, constraints,
+indexes and triggers, and the installed extensions, every name
+schema-qualified. Any schema change, intended or not, turns this test red until the
 snapshot is regenerated in the same change. How to: ``docs/dev/contracts.md``.
 """
 
@@ -80,6 +81,16 @@ def test_snapshot_covers_the_three_tenants():
         "public.checkpoint_migrations",
     } <= tables
     assert "rag.kb_chunks" in tables
+
+
+def test_every_name_in_the_snapshot_is_schema_qualified():
+    # Read under an empty search_path: a reference never depends on the
+    # connection's settings, and public.x cannot pass for rag.x.
+    kb_chunks = _stored()["tables"]["rag.kb_chunks"]
+    assert kb_chunks["constraints"]["fk_kb_chunks_kb_id"] == (
+        "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE CASCADE"
+    )
+    assert kb_chunks["columns"]["embedding"] == "public.vector(384) not null"
 
 
 def test_a_schema_change_on_the_cluster_is_reported(built_cluster):

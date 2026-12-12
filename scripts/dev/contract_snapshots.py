@@ -318,7 +318,13 @@ def _column_definition(
 
 def db_schema(conn) -> dict:
     """The tables of the ``public`` and ``rag`` schemas, read from the catalog
-    through the psycopg connection ``conn`` (inside its transaction)."""
+    through the psycopg connection ``conn`` (inside its transaction).
+
+    The search path is emptied first, so the catalog functions qualify every
+    name they print (``public.knowledge_base``, ``public.vector(384)``): the
+    snapshot does not depend on the connection's settings. The setting holds
+    for the rest of the session, unless the caller rolls the transaction back."""
+    conn.execute("SET search_path = ''")
     tables: dict[str, dict] = {}
     relations = conn.execute(
         "SELECT n.nspname, c.relname, c.oid, c.relkind FROM pg_class c"
