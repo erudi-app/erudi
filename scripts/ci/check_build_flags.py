@@ -28,9 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-_BUILD_FLAGS = Path(__file__).resolve().parents[2] / "backend" / "src" / "core" / "build_flags.py"
-# The compiled module assigns its docstring and the constant, nothing else.
-_ALLOWED_NAMES = {"__doc__", "SMOKE_BUILD"}
+_SPEC_HELPER = Path(__file__).resolve().parents[2] / "backend" / "pyi_build_flags.py"
 _REPORT_TIMEOUT_SECONDS = 120
 
 MISSING = object()
@@ -40,28 +38,38 @@ class CheckFailed(Exception):
     pass
 
 
-def _runtime_flags():
-    # Loaded by path: the checks need its names, not the backend package.
-    spec = importlib.util.spec_from_file_location("_erudi_runtime_build_flags", _BUILD_FLAGS)
+def _spec_helper():
+    # Loaded by path: the checks need the source the specs write and the
+    # names of the runtime module, not the backend package.
+    spec = importlib.util.spec_from_file_location("_erudi_pyi_build_flags", _SPEC_HELPER)
     module = importlib.util.module_from_spec(spec)
+    # Registered before it runs: its dataclass looks its own module up there.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-_FLAGS = _runtime_flags()
+_FLAGS = _spec_helper()
 
 
-def flags_value(code) -> object:
-    """``SMOKE_BUILD`` of the compiled flags module, or ``MISSING``."""
-    unexpected = set(code.co_names) - _ALLOWED_NAMES
-    if unexpected:
-        raise CheckFailed(
-            f"{_FLAGS.FLAGS_MODULE} holds unexpected names {sorted(unexpected)}; "
-            "it is not the module the spec writes"
-        )
-    namespace: dict = {}
-    exec(code, namespace)  # our own build output, checked above to assign constants only
-    return namespace.get("SMOKE_BUILD", MISSING)
+def _shape(code) -> tuple:
+    # Bytecode, names and constants, each constant with its type: True and 1
+    # compare equal, and a nested code object is a constant too.
+    return (code.co_code, code.co_names, tuple((type(c), c) for c in code.co_consts))
+
+
+def flags_value(code) -> bool:
+    """``SMOKE_BUILD`` of the compiled flags module, read without running it.
+
+    The code object must be the one the spec's source compiles to for True or
+    for False (its file name aside, which PyInstaller rewrites); anything
+    else is refused, and nothing is ever executed.
+    """
+    for value in (True, False):
+        source = _FLAGS._module_source(value)
+        if _shape(code) == _shape(compile(source, f"{_FLAGS.FLAGS_MODULE}.py", "exec")):
+            return value
+    raise CheckFailed(f"the compiled {_FLAGS.FLAGS_MODULE} is not the module the spec writes")
 
 
 def toc_errors(names, value, expect_smoke: bool, seam_packages) -> list[str]:
