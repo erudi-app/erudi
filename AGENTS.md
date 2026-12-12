@@ -40,7 +40,7 @@ cd backend && source venv/bin/activate && PYTHONPATH=. uvicorn src.main:app --re
 cd backend && pytest tests/                              # full suite (local Mac)
 cd backend && pytest tests/test_engines.py -x            # single file
 cd backend && pytest tests/ -k "test_name"               # by name
-cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only"  # CI mode (Linux)
+cd backend && pytest tests/ --ignore=tests/e2e -m "not mlx_only and not quality"  # CI mode (Linux)
 cd backend && pytest tests/ -m mlx_only                  # MLX integration only (Mac)
 ERUDI_TEST_THINKING=1 pytest tests/ -k thinking          # opt-in regression: <think> tokens
 ERUDI_TEST_GEMMA=1 pytest tests/ -k gemma                # opt-in regression: Gemma <end_of_turn> EOS
@@ -52,7 +52,7 @@ ruff format backend scripts              # apply
 ruff format --check backend scripts      # what CI checks
 ```
 
-`pytest.ini` sets `asyncio_mode = auto`, `pythonpath = .`, and `addopts = --strict-markers` — any `@pytest.mark.<name>` not declared in `pytest.ini:markers` is a hard error. Declared markers: `unit`, `integration`, `mlx_only`, `e2e`, `network`. Imports use `from src.*` and `from tests._helpers import is_mlx_platform` (etc.) for the platform-skip helpers.
+`pytest.ini` sets `asyncio_mode = auto`, `pythonpath = .`, and `addopts = --strict-markers` — any `@pytest.mark.<name>` not declared in `pytest.ini:markers` is a hard error. Declared markers: `unit`, `integration`, `mlx_only`, `e2e`, `network`, `quality` (a test that drives a real backend and model through the quality engine, `tests/quality/`; backend-ci deselects it, see `docs/dev/quality-gates.md`). Imports use `from src.*` and `from tests._helpers import is_mlx_platform` (etc.) for the platform-skip helpers.
 
 MLX integration tests rely on a session-scoped fixture (`mlx_test_model_path` in `tests/conftest.py`) that downloads `mlx-community/Qwen2.5-0.5B-Instruct-4bit` (~280 MB, Apache 2.0, no HF license accept) on first run. The fixture `pytest.skip`s cleanly on non-MLX hosts.
 
@@ -156,7 +156,7 @@ frontend/src/
 
 ## CI gates (must pass before merge)
 
-- **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, 3-leg matrix; the dev entrypoint installed within the versions of the leg's prod lock): `check_backend_lock.py resolution` on the prod locks of the leg's OS, `compileall`, `ruff check backend scripts`, `ruff format --check backend scripts`, `from src.main import app`, `pytest tests/ -q --ignore=tests/e2e -m "not mlx_only"`. All three legs (`ubuntu-latest`, `windows-latest`, `macos-15`) gate merges and run with `-x`. `pytest.ini` sets `timeout = 600` so a hung test fails instead of consuming the job. The Ubuntu leg runs against `CPU_Engine` only — keep CPU paths working.
+- **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, 3-leg matrix; the dev entrypoint installed within the versions of the leg's prod lock): `check_backend_lock.py resolution` on the prod locks of the leg's OS, `compileall`, `ruff check backend scripts`, `ruff format --check backend scripts`, `from src.main import app`, `pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"`. All three legs (`ubuntu-latest`, `windows-latest`, `macos-15`) gate merges and run with `-x`. `pytest.ini` sets `timeout = 600` so a hung test fails instead of consuming the job. The Ubuntu leg runs against `CPU_Engine` only — keep CPU paths working.
 - **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`): `npm ci`, `npm run lint:check`, `npm run format:check`, `npm run test:run` (Vitest), `npm run build` (webpack bundles of main, preload and renderer, on every push; the full-app smoke compiles them too, on ready-for-review PRs and in the merge queue).
 - **Full-app smoke** (`.github/workflows/app-build-smoke.yml`): builds the complete shippable app on macOS, Windows and Linux, then boots the BUNDLED backend and asserts it reaches `ready`. Like `release.yml`, it installs the backend's lock, hash-checked, into a fresh venv and fails when the venv differs from it (`scripts/ci/install_backend_requirements.sh`). The Windows leg also installs a pinned published release (v1.1.2) and updates it with the new installer (`scripts/ci/check_win_update_over_release.ps1`, see `BUILD.md`, "Windows update over an existing install"). It is the heaviest gate and the one most likely to fail on a packaging change — it runs on `pull_request` (ready for review) and in the merge queue. **The Linux leg is advisory**, not required: Linux has never had a manual pass on real hardware, so its signal is not yet trusted enough to block a merge. Read it, don't ignore it.
 
