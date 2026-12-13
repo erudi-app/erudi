@@ -28,10 +28,14 @@ from src.core.logutils import truncate_for_log
 class CompactionState(AgentState):
     """The agent state of a compacting turn: the messages, plus the
     compaction pause (``src.agents.runner.COMPACTION_PAUSE_KEY``), the id of
-    the user message whose automatic compaction failed. Private to the
-    compaction middleware, persisted with the thread by the checkpointer."""
+    the user message whose automatic compaction failed, and the pending
+    truncation (``src.agents.runner.PENDING_TRUNCATION_KEY``), the identity
+    of the user row an edit removed from the thread whose table write has
+    not committed yet. Private to the middleware, persisted with the thread
+    by the checkpointer."""
 
     erudi_compaction_paused_at: NotRequired[Annotated[Optional[str], PrivateStateAttr]]
+    erudi_pending_truncation: NotRequired[Annotated[Optional[dict], PrivateStateAttr]]
 
 
 def _split_multimodal(content):

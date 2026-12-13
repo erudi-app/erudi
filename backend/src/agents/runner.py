@@ -367,6 +367,14 @@ SUMMARY_STALE_NOVEL_SHARE = 0.05
 # ends the pause.
 COMPACTION_PAUSE_MESSAGES = 4
 COMPACTION_PAUSE_KEY = "erudi_compaction_paused_at"
+# An edit's truncation writes the thread first, the table second
+# (``ConversationService``). This key, a channel of the thread state set in
+# the same checkpoint as the removal (``AgentRunner.atruncate_thread``) and
+# cleared once the table commits, carries the identity of the edited row
+# (``{"message_id", "client_turn_id"}``) across a failure between the two
+# writes: the next gesture or turn finishes the table truncation from it
+# (``ConversationService._settle_pending_truncation``).
+PENDING_TRUNCATION_KEY = "erudi_pending_truncation"
 
 
 def summarization_triggers(working_window: Optional[int], pct: int) -> list:
@@ -3782,6 +3790,39 @@ class AgentRunner:
         it is this conversation's, is only marked stale (``forget_prefix``):
         the next claim resets it, under the lock.
         """
+        return await self._truncate_committed(
+            thread_id, turn_id, refuse_later_questions=True, pending=None
+        )
+
+    async def atruncate_thread(
+        self, thread_id: str, anchor_id: str, *, pending: Optional[dict]
+    ) -> int:
+        """Truncate the thread from the question ``anchor_id`` (an edit): the
+        ``HumanMessage`` of that id and every message after it leave, later
+        questions included -- the one difference with ``aremove_turn``, whose
+        guard protects the take-back of the last exchange only. ``pending``
+        (``PENDING_TRUNCATION_KEY``) is written in the same checkpoint: the
+        caller writes the table next and clears it then
+        (``aclear_pending_truncation``); a failure between the two leaves the
+        key for the next gesture or turn to finish the table truncation.
+        Everything else is ``aremove_turn``: found by identity on the
+        committed checkpoint (0 and no write at all when the question never
+        reached the thread -- the caller then truncates the table alone, and
+        no key is needed: that one write is atomic), the compaction pause
+        cleared when its anchor leaves, the write bounded, the prefix cache
+        marked stale."""
+        return await self._truncate_committed(
+            thread_id, anchor_id, refuse_later_questions=False, pending=pending
+        )
+
+    async def _truncate_committed(
+        self,
+        thread_id: str,
+        anchor_id: str,
+        *,
+        refuse_later_questions: bool,
+        pending: Optional[dict],
+    ) -> int:
         if self.checkpointer is None:
             return 0
         from langchain.agents import create_agent
@@ -3798,18 +3839,22 @@ class AgentRunner:
                 index
                 for index, message in enumerate(messages)
                 if getattr(message, "type", None) == "human"
-                and getattr(message, "id", None) == turn_id
+                and getattr(message, "id", None) == anchor_id
             ),
             None,
         )
         if start is None:
             return 0
         removed = messages[start:]
-        if any(getattr(message, "type", None) == "human" for message in removed[1:]):
+        if refuse_later_questions and any(
+            getattr(message, "type", None) == "human" for message in removed[1:]
+        ):
             raise not_last_turn_conflict()
         update: dict = {"messages": [RemoveMessage(id=message.id) for message in removed]}
         if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:
             update[COMPACTION_PAUSE_KEY] = None
+        if pending is not None:
+            update[PENDING_TRUNCATION_KEY] = pending
         agent = create_agent(
             _thread_editor_model_class()(),
             tools=[],
@@ -3831,6 +3876,43 @@ class AgentRunner:
         if _engine_overrides(engine, "forget_prefix"):
             engine.forget_prefix(f"conv:{thread_id}")
         return len(removed)
+
+    async def apending_truncation(self, thread_id: str) -> Optional[dict]:
+        """The thread's pending truncation (``PENDING_TRUNCATION_KEY``), read
+        on the committed checkpoint, or None: no key, or no checkpointer."""
+        if self.checkpointer is None:
+            return None
+        checkpoint = await self.checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
+        if checkpoint is None:
+            return None
+        values = (checkpoint.checkpoint or {}).get("channel_values") or {}
+        return values.get(PENDING_TRUNCATION_KEY)
+
+    async def aclear_pending_truncation(self, thread_id: str) -> None:
+        """Clear the thread's pending truncation, once the table side of the
+        edit is committed (or found already done). One bounded state write;
+        a failure raises -- the caller tolerates it, the key is cleared at
+        the next gesture or turn (``_settle_pending_truncation``)."""
+        if self.checkpointer is None:
+            return
+        from langchain.agents import create_agent
+
+        from src.agents.middleware import CompactionState
+
+        agent = create_agent(
+            _thread_editor_model_class()(),
+            tools=[],
+            checkpointer=self.checkpointer,
+            state_schema=CompactionState,
+        )
+        await asyncio.wait_for(
+            agent.aupdate_state(
+                {"configurable": {"thread_id": thread_id}},
+                {PENDING_TRUNCATION_KEY: None},
+                as_node="model",
+            ),
+            timeout=RETRACT_WRITE_TIMEOUT_S,
+        )
 
     async def aforget_older_checkpoints(self, thread_id: str) -> None:
         """Delete every checkpoint of the thread but its latest
