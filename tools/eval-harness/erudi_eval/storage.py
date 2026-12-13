@@ -68,7 +68,11 @@ def usage(path: Path, _seen: set | None = None) -> Usage:
             continue
         for entry in entries:
             try:
-                est = entry.stat(follow_symlinks=False)
+                # On Windows a DirEntry's stat leaves st_ino, st_dev and st_nlink at 0,
+                # which would count every hard link as a separate file: stat the path.
+                est = (
+                    os.lstat(entry.path) if os.name == "nt" else entry.stat(follow_symlinks=False)
+                )
             except OSError:
                 u.errors += 1
                 continue
