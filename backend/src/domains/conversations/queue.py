@@ -333,6 +333,14 @@ class ConversationQueueService:
         """
         written_ids: List[str] = []
         try:
+            # A truncation an edit left half-done is finished first (B-1):
+            # the settle writes rows and thread questions right after a crash
+            # -- exactly when such a truncation exists -- and they must land
+            # on a repaired conversation. Never ``cache_clean``: the settle
+            # goes on past its bounded wait with turns possibly still open.
+            await ConversationService(self.db, self.checkpointer)._settle_pending_truncation(
+                conversation_id, cache_clean=False
+            )
             plan = await run_in_threadpool(self._plan, conversation_id)
             if plan is None:
                 await run_in_threadpool(self._drop, conversation_id)

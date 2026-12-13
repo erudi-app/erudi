@@ -130,6 +130,15 @@ class MessageResponse(MessageBase):
             events, #614) for replay on reload (#90).
         client_turn_id: The client's name for the turn, on its user row
             (``ConversationQuery.client_turn_id``); None otherwise.
+        attachments: What a user row's question carried, as sent
+            (``messages.attachments``: ``{"question", "image_paths",
+            "attachments"}``, plus ``"mid_turn": true`` on a slipped-in row):
+            what the edit composer prefills from and what a take-back puts
+            back in the input. None on an assistant row and on rows stored
+            before 1.4.0.
+        mid_turn: Whether the row is a message that slipped into an answer
+            at a tool boundary (its record carries ``"mid_turn": true``); an
+            ordinary message everywhere, told apart for display only.
     """
 
     """Schema for message responses."""
@@ -148,6 +157,27 @@ class MessageResponse(MessageBase):
         default=None,
         description="The client's name for the turn, on its user row (None otherwise)",
     )
+    attachments: Optional[dict] = Field(
+        default=None,
+        description=(
+            "What the question carried, as sent (the words as typed, the images' "
+            "paths, the documents' paths); None on an assistant row and on rows "
+            "stored before 1.4.0"
+        ),
+    )
+    mid_turn: bool = Field(
+        default=False,
+        description=(
+            "Whether the message slipped into an answer at a tool boundary "
+            "(read from its record); an ordinary message everywhere else"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _read_mid_turn(self):
+        if not self.mid_turn and isinstance(self.attachments, dict):
+            self.mid_turn = bool(self.attachments.get("mid_turn"))
+        return self
 
     class Config:
         from_attributes = True
@@ -393,6 +423,18 @@ class ConversationQuery(BaseModel):
         regenerate_user_message_id: With ``regenerate``, the row id of the
             question whose answer the user asked to regenerate; refused when
             another question came after it meanwhile.
+        edit_of_message_id: Edit the user row of this id (any of the user's
+            messages after the last compaction marker, a slipped-in one
+            included): the row and everything after it leave both stores, and
+            this request's content -- question, images, documents, like a
+            normal send -- takes its place as the new turn named by
+            ``client_turn_id`` (required, a new name). Refused (409 from the
+            endpoint, or ``refused`` on the stream's ``error`` event):
+            ``nothing_to_edit`` (the row is gone or is no user row of the
+            conversation), ``summarized_zone`` (the row is above the last
+            compaction marker), ``history_unclear`` (a row the thread cannot
+            be aligned with), ``turn_in_progress`` (earlier work could still
+            write). Exclusive with ``regenerate`` and ``queue_id``.
         queue_id: Optional name of the queued message this query sends
             (``QueueItemCreate.queue_id``). The queued row is deleted in the
             transaction that writes the question, so the message is never
@@ -451,6 +493,16 @@ class ConversationQuery(BaseModel):
         description=("With regenerate: the row id of the question whose answer is regenerated"),
     )
 
+    edit_of_message_id: Optional[int] = Field(
+        default=None,
+        description=(
+            "Edit the user row of this id: it and everything after it leave both "
+            "stores, and this request's content takes its place as the new turn "
+            "named by client_turn_id (then required, and new). Exclusive with "
+            "regenerate and queue_id"
+        ),
+    )
+
     @model_validator(mode="after")
     def _check_regenerate(self):
         if not self.regenerate:
@@ -458,7 +510,9 @@ class ConversationQuery(BaseModel):
                 raise ValueError("question is required")
             if self.regenerate_user_message_id is not None:
                 raise ValueError("regenerate_user_message_id goes with regenerate")
-            return self
+            return self._check_edit()
+        if self.edit_of_message_id is not None:
+            raise ValueError("a regenerate edits no message: the two are exclusive")
         if self.client_turn_id is None or self.regenerate_user_message_id is None:
             raise ValueError(
                 "a regenerate needs a new client_turn_id and the regenerate_user_message_id "
@@ -471,6 +525,15 @@ class ConversationQuery(BaseModel):
             )
         if self.queue_id is not None:
             raise ValueError("a regenerate sends no queued message")
+        return self
+
+    def _check_edit(self):
+        if self.edit_of_message_id is None:
+            return self
+        if self.client_turn_id is None:
+            raise ValueError("an edit needs a new client_turn_id for the turn it starts")
+        if self.queue_id is not None:
+            raise ValueError("an edit sends no queued message")
         return self
 
     queue_id: Optional[QueueId] = Field(
