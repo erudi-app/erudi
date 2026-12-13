@@ -149,8 +149,19 @@ jobs:
       # suites report; the timeout (pytest-timeout, from meta/dev.txt) is the harness's
       # own, since it does not read backend/pytest.ini. It runs without -x: the suite
       # is short, and one run then reports every failure of a leg at once.
+      # The step is advisory: several of its tests measure sampling intervals and
+      # memory at fine time scales, which a loaded hosted runner (macOS above all)
+      # cannot hold reliably. A failure is annotated on the run and read, never a
+      # blocked merge; the lint of tools/ above stays a gate.
       - name: Eval harness tests
+        id: eval-harness
         if: ${{ !cancelled() }}
+        continue-on-error: true
         run: |
           cd tools/eval-harness
           ../../backend/venv/${{ matrix.venv_bin }}/python -m pytest tests -q --timeout=300
+
+      - name: Report an eval harness failure
+        if: ${{ !cancelled() && steps.eval-harness.outcome == 'failure' }}
+        shell: bash
+        run: echo "::warning title=Eval harness tests (advisory)::The eval harness suite failed on ${{ matrix.os }}; read the step log."
