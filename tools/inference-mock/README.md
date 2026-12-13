@@ -160,6 +160,7 @@ the text the user sees: the mock reads them, nothing strips them.
 | `[MOCK:delay=Nms]` | N milliseconds before each chunk |
 | `[MOCK:think]` | streams a reasoning (`Mock reasoning before the answer.`, 5 chunks) before the answer |
 | `[MOCK:error=oom]` | HTTP 500 `out of memory` before any stream; the real servers have no equivalent |
+| `[MOCK:error=overflow]` | llama mode: HTTP 400 with llama-server's `exceed_context_size_error` (`{"error": {"code", "message", "type", "n_prompt_tokens", "n_ctx"}}`), `n_ctx` the window of `/props`, `n_prompt_tokens` the request's `usage` prompt or one past the window; mlx mode answers 400 (mlx_vlm reports an overflow as a text detail, which the mock does not reproduce) |
 | `[MOCK:tool=<name>]` | the first hop calls tool `<name>`, which must be among the request's `tools` |
 | `[MOCK:tool-hold=<token>]` | holds the tool hop on `<token>`, then calls `calculator` (or the `tool=` tool) |
 | `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>`, and every later text hop whose carrier is the same message |
@@ -224,7 +225,7 @@ does not outlive its compaction.
   every later text hop with the same carrier. A message slipped in after the
   answer (no directive) leaves the carrier unchanged, so the hop that answers
   it holds on the same token again: a spec releases each one.
-* `error=oom` fails every request whose carrier carries it. Once a later
+* `error=oom` and `error=overflow` fail every request whose carrier carries them. Once a later
   message carries a directive, the old one is inert.
 * The same request always gets the same answer: a regenerate replays its tool
   call (same id) and its holds.
@@ -283,7 +284,7 @@ last line the mock is still writing, and skips it. Each record has `t` and
 | `event` | Fields |
 |---|---|
 | `spawn` | `mode`, `pid`, `port`, `argv` (the `--api-key` value replaced by `<redacted>`) |
-| `request` | `path`, `body`, `plan` (`ping`, `title`, `summary`, `text`, `tool_call`, `error`, `oom`), `hold` |
+| `request` | `path`, `body`, `plan` (`ping`, `title`, `summary`, `text`, `tool_call`, `error`, `oom`, `overflow`), `hold` |
 | `response` | `plan`, `status`, and `text` or `message` |
 | `hold` | `token`, `request`, `state` (`held`, `released`, `closed`, `timeout`) |
 | `client_closed` | `plan`: the client closed the connection mid-stream (`queued`: while it waited for its turn) |

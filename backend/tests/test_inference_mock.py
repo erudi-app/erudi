@@ -821,6 +821,38 @@ class TestHttp:
         assert response.status_code == 500
         assert "oom" in response.json()["error"]["message"]
 
+    def test_overflow_answers_llama_servers_context_error(self, gguf_model):
+        """``[MOCK:error=overflow]``: llama-server's ``exceed_context_size_error``,
+        which the backend's overflow parser reads, with the window of /props."""
+        from src.agents.overflow import parse_context_overflow
+
+        with running(_llama_args(gguf_model, "-c", "1000")) as (_s, url):
+            response = requests.post(
+                f"{url}/v1/chat/completions",
+                json=_chat([_user("too long [MOCK:error=overflow]")]),
+                headers=_auth(),
+                timeout=5,
+            )
+        assert response.status_code == 400
+        error = response.json()["error"]
+        assert error["type"] == "exceed_context_size_error"
+        assert error["n_ctx"] == 1024 and error["n_prompt_tokens"] > 1024
+        overflow = parse_context_overflow(SimpleNamespace(body=error))
+        assert (overflow.context_tokens, overflow.prompt_tokens) == (1024, error["n_prompt_tokens"])
+
+    def test_overflow_is_refused_in_mlx_mode(self, fixtures):
+        """mlx_vlm reports an overflow as a text detail, not this error body:
+        the directive belongs to llama mode."""
+        with running(_mlx_args(fixtures["mlx"])) as (_s, url):
+            response = requests.post(
+                f"{url}/v1/chat/completions",
+                json=_chat([_user("[MOCK:error=overflow]")], model="m"),
+                headers=_auth(),
+                timeout=5,
+            )
+        assert response.status_code == 400
+        assert "llama mode" in response.json()["error"]["message"]
+
 
 # ====================== holds ======================
 
