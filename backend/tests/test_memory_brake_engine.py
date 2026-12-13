@@ -546,22 +546,25 @@ def test_a_timeout_within_the_reload_grace_does_not_unload(child, http, sensors)
     assert MLX_Engine._model is child
 
 
+# Built when the test runs, not when it is collected: a state stamped at
+# collection is 10 s old only for the first 590 s of the session, and the
+# reload grace is 600 s.
 @pytest.mark.parametrize(
-    "brake",
+    "make_brake",
     [
-        BrakeState(reloaded_at=time.time() - 10),
-        BrakeState(in_episode=True, unloaded_this_episode=True),
+        lambda: BrakeState(reloaded_at=time.time() - 10),
+        lambda: BrakeState(in_episode=True, unloaded_this_episode=True),
     ],
     ids=["grace", "second-in-episode"],
 )
 def test_a_reset_timeout_the_law_does_not_unload_keeps_its_warning(
-    child, http, sensors, caplog, brake
+    child, http, sensors, caplog, make_brake
 ):
     """The unload's line stands for the timeout only when there is an
     unload: when the law refuses it, the reset's own WARNING is the record."""
     sensors.level = 4
     child["last_request_tokens"] = 10
-    child["brake"] = brake
+    child["brake"] = make_brake()
     http.fail["/v1/cache/reset"] = _timed_out()
 
     with caplog.at_level(logging.INFO):
