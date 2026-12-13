@@ -24,6 +24,8 @@ whose submodule is not initialised).
 
 from __future__ import annotations
 
+import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,6 +83,50 @@ def contract_inputs(environ: Mapping[str, str]) -> Optional[Inputs]:
             f"llama-server without its submodule is a failure, never a skip."
         )
     return Inputs(server=binary, vocab=vocab, source=source)
+
+
+_VERSION_COMMIT = re.compile(r"\bcommit ([0-9a-f]{7,40})\b")
+
+
+def version_commit(output: str) -> Optional[str]:
+    """The commit ``llama-server --version`` says it was built from."""
+    found = _VERSION_COMMIT.search(output)
+    return found.group(1) if found else None
+
+
+def version_problem(output: str, commit: str) -> Optional[str]:
+    """Why a server whose ``--version`` printed ``output`` is not a build of
+    ``commit``, or ``None``."""
+    built = version_commit(output)
+    if built is None:
+        return f"llama-server --version names no commit: {output.strip()[:200]!r}"
+    if not commit.startswith(built):
+        return (
+            f"llama-server was built from commit {built}, the llama.cpp source is at "
+            f"{commit[:12]}: a stale binary (rebuild it, or check the cache key)"
+        )
+    return None
+
+
+def check_version(inputs: Inputs) -> None:
+    """``ContractSetupError`` unless the binary is a build of the commit the
+    llama.cpp source is checked out at."""
+    try:
+        commit = subprocess.run(
+            ["git", "-C", str(inputs.source), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        ).stdout.strip()
+        result = subprocess.run(
+            [str(inputs.server), "--version"], capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ContractSetupError(f"cannot compare the server with its source: {exc}") from exc
+    problem = version_problem(result.stdout + result.stderr, commit)
+    if problem is not None:
+        raise ContractSetupError(problem)
 
 
 def import_gguf(source: Path):

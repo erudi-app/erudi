@@ -2,42 +2,51 @@
 contract the mock is held to (plan #739 §5.3).
 
 The server is the one compiled from the pinned llama.cpp submodule
-(``ERUDI_LLAMA_CONTRACT_SERVER``), started with the argv ``CPU_Engine``
-builds, on a GGUF the suite generates from the submodule's
-``ggml-vocab-gpt-2.gguf`` (``_real_llama.py``). It asserts what the per-PR
-contract can prove without a trained model:
+(``ERUDI_LLAMA_CONTRACT_SERVER``), and its ``--version`` must name the commit
+the llama.cpp source is at. It is started with the argv the contract records
+(``backend/tests/fixtures/wire_contract.json``, which ``test_wire_contract.py``
+holds to the engine's code), on a GGUF the suite generates from the
+submodule's ``ggml-vocab-gpt-2.gguf`` (``_real_llama.py``). It asserts what
+the per-PR contract can prove without a trained model:
 
-- the engine's argv is the contract's, and the server starts on it;
+- every llama.cpp argv of the contract starts the real server: the chat
+  variants (all but the vision one, for which the suite generates no
+  projector), the embedding child with its key in ``LLAMA_API_KEY``, and
+  ``--list-devices``;
 - ``/health`` answers without the key, every other route refuses a request
   without it;
 - ``/props`` carries every field the backend reads, and the backend's own
   ``/props`` read takes its window and template from it;
 - the stream has the shape the mock reproduces: every field the mock emits,
   the real server emits too;
-- the bodies the backend's client sends (a chat turn with every sampling
-  field, a reasoning effort and a tool; a title) are answered and parsed;
+- every body the contract records for llama-server (a chat turn with every
+  sampling field, a reasoning effort and a tool; a title; the readiness ping;
+  the embedding probe and batch) is answered, and the embedding answer
+  carries every field the backend reads;
 - a prompt over the window is refused with the error the backend parses.
 
 Not here: a reasoning stream and a tool call. A model with random weights
 never writes the markers either is parsed from, and llama-server's Qwen tool
 grammar is lazy (it constrains a call only once the model opens one), so
 ``tool_choice: required`` does not force a call. The full real-server suites
-of the quality layer assert both on a small real model.
+of the quality layer (P6, class Κ) assert both on a small real model.
 
 Skipped when ``ERUDI_LLAMA_CONTRACT_SERVER`` is unset (only backend-ci's
-ubuntu leg sets it); when it is set, a missing binary or submodule fails.
+ubuntu leg sets it); when it is set, a missing binary, a missing submodule or
+a binary built from another commit fails.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 import pytest
 import requests
@@ -56,6 +65,8 @@ READY_TIMEOUT_S = 60
 def inputs() -> _real_llama.Inputs:
     try:
         found = _real_llama.contract_inputs(os.environ)
+        if found is not None:
+            _real_llama.check_version(found)
     except _real_llama.ContractSetupError as exc:
         pytest.fail(str(exc), pytrace=False)
     if found is None:
@@ -72,32 +83,44 @@ def contract() -> Dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def server(inputs, tmp_path_factory):
-    from src.engines.cpu_engine import CPU_Engine
-
+def model(inputs, tmp_path_factory) -> Path:
     work = tmp_path_factory.mktemp("real-llama")
-    model = _real_llama.build_gguf(inputs, work / "erudi-contract-f32.gguf")
-    port = free_port()
-    argv = CPU_Engine._full_spawn_argv(
-        program=[str(inputs.server)],
-        model_path=model,
-        alias=ALIAS,
-        port=port,
-        api_key=KEY,
-        ctx_size=_real_llama.CONTEXT_LENGTH,
-    )
-    log = work / "llama-server.log"
+    return _real_llama.build_gguf(inputs, work / "erudi-contract-f32.gguf")
+
+
+def _filled(argv: List[str], inputs, model: Path, port: int) -> List[str]:
+    """A contract argv with its placeholders given this run's values."""
+    values = {
+        "<llama-server>": str(inputs.server),
+        "<model>": str(model),
+        "<port>": str(port),
+        "<api-key>": KEY,
+        "<alias>": ALIAS,
+        "<ctx>": str(_real_llama.CONTEXT_LENGTH),
+    }
+    return [values.get(item, item) for item in argv]
+
+
+def _child_env(changes: Dict[str, str]) -> Dict[str, str]:
+    env = dict(os.environ)
+    for name, value in changes.items():
+        env[name] = KEY if value == "<api-key>" else value
+    return env
+
+
+@contextlib.contextmanager
+def _started(argv: List[str], env: Dict[str, str], log: Path, port: int) -> Iterator[str]:
+    """The server started on ``argv``, once ``/health`` answers 200."""
     with open(log, "wb") as sink:
-        proc = subprocess.Popen(
-            argv, env=CPU_Engine._build_spawn_env(), stdout=sink, stderr=subprocess.STDOUT
-        )
+        proc = subprocess.Popen(argv, env=env, stdout=sink, stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
     try:
         deadline = time.monotonic() + READY_TIMEOUT_S
         while True:
             if proc.poll() is not None:
                 pytest.fail(
-                    f"llama-server exited {proc.returncode} on the engine's argv:\n" + _tail(log),
+                    f"llama-server exited {proc.returncode} on the contract's argv "
+                    f"{argv[1:]}:\n" + _tail(log),
                     pytrace=False,
                 )
             try:
@@ -111,9 +134,7 @@ def server(inputs, tmp_path_factory):
                     pytrace=False,
                 )
             time.sleep(0.1)
-        yield SimpleNamespace(
-            base=base, argv=argv, model=model, port=port, program=inputs.server, log=log
-        )
+        yield base
     finally:
         proc.terminate()
         try:
@@ -121,6 +142,16 @@ def server(inputs, tmp_path_factory):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=30)
+
+
+@pytest.fixture(scope="module")
+def server(inputs, model, contract, tmp_path_factory):
+    spawn = contract["spawn"]["llama-chat"]
+    port = free_port()
+    argv = _filled(spawn["argv"]["cpu"], inputs, model, port)
+    log = tmp_path_factory.mktemp("real-llama-log") / "llama-server.log"
+    with _started(argv, _child_env(spawn["env"]["cpu"]), log, port) as base:
+        yield SimpleNamespace(base=base, model=model, port=port)
 
 
 def _tail(log: Path, lines: int = 40) -> str:
@@ -158,6 +189,14 @@ def _sse(answer: requests.Response) -> List[Any]:
     return [json.loads(event) for event in events[:-1]]
 
 
+def _body(request: Dict[str, Any], model_value: str) -> Dict[str, Any]:
+    """A recorded body with its placeholders given this run's values."""
+    text = json.dumps(request["body"])
+    for placeholder in ("<alias>", "<model>"):
+        text = text.replace(f'"{placeholder}"', json.dumps(model_value))
+    return json.loads(text.replace('"<seed>"', "1"))
+
+
 STREAM_BODY = {
     "model": ALIAS,
     "stream": True,
@@ -189,20 +228,61 @@ def test_a_cached_server_without_its_submodule_fails_by_name(tmp_path):
         _real_llama.contract_inputs(environ)
 
 
+def test_the_version_names_the_commit_it_was_built_from():
+    output = "version: 0.4.0-dev (build 10883, commit 91f6a6cf3)\nbuilt with clang"
+    assert _real_llama.version_commit(output) == "91f6a6cf3"
+    assert _real_llama.version_problem(output, "91f6a6cf361385700bbe15981f0f39909df77498") is None
+
+
+def test_a_server_built_from_another_commit_is_refused():
+    output = "version: 0.4.0-dev (build 10883, commit 91f6a6cf3)"
+    problem = _real_llama.version_problem(output, "0123456789abcdef0123456789abcdef01234567")
+    assert problem is not None and "91f6a6cf3" in problem and "0123456789ab" in problem
+    assert _real_llama.version_problem("no version here", "0123456") is not None
+
+
 # ------------------------------------------------------------------- argv
 
 
-def test_the_engine_argv_is_the_contract_argv(server, contract):
-    placeholders = {
-        str(server.program): "<llama-server>",
-        str(server.model): "<model>",
-        str(server.port): "<port>",
-        KEY: "<api-key>",
-        ALIAS: "<alias>",
-        str(_real_llama.CONTEXT_LENGTH): "<ctx>",
-    }
-    normalized = [placeholders.get(item, item) for item in server.argv]
-    assert normalized == contract["spawn"]["llama-chat"]["argv"]["cpu"]
+@pytest.mark.parametrize("variant", ["cpu-unsized", "cuda", "cuda-unsized"])
+def test_every_chat_argv_of_the_contract_starts_the_real_server(
+    inputs, model, contract, tmp_path, variant
+):
+    """``cpu`` is the module's server; ``cpu-vision`` needs a projector the
+    suite does not generate."""
+    spawn = contract["spawn"]["llama-chat"]
+    port = free_port()
+    argv = _filled(spawn["argv"][variant], inputs, model, port)
+    env = _child_env(spawn["env"]["cpu"])  # no GPU on the runner
+    with _started(argv, env, tmp_path / "llama-server.log", port) as base:
+        assert requests.get(f"{base}/props", headers=_key(), timeout=10).status_code == 200
+
+
+def test_the_embedding_argv_starts_the_real_server_and_answers_its_bodies(
+    inputs, model, contract, tmp_path
+):
+    spawn = contract["spawn"]["llama-embedding"]
+    port = free_port()
+    argv = _filled(spawn["argv"]["cpu"], inputs, model, port)
+    with _started(argv, _child_env(spawn["env"]["cpu"]), tmp_path / "embed.log", port) as base:
+        for name, request in contract["requests"]["llama-embedding"].items():
+            method, path = request["route"].split(" ", 1)
+            alias = argv[argv.index("--alias") + 1]
+            answer = requests.request(
+                method, base + path, json=_body(request, alias), headers=_key(), timeout=30
+            )
+            assert answer.status_code == 200, (name, answer.text)
+            missing = sorted(set(contract["reads"]["embeddings"]) - _paths(answer.json()))
+            assert not missing, f"{name}: llama-server's embeddings lack {missing}"
+        refused = requests.post(f"{base}/v1/embeddings", json={"input": ["x"]}, timeout=10)
+        assert refused.status_code == 401
+
+
+def test_the_list_devices_argv_runs_on_the_real_server(inputs, contract):
+    argv = _filled(contract["spawn"]["llama-list-devices"]["argv"]["cuda"], inputs, Path(), 0)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Available devices" in result.stdout + result.stderr
 
 
 # ----------------------------------------------------------------- routes
@@ -242,10 +322,27 @@ def test_the_backend_reads_its_window_and_template_from_props(server):
     CPU_Engine._read_props(handle)
     assert handle["context_tokens"] == _real_llama.CONTEXT_LENGTH
     assert "<|im_start|>" in (handle["chat_template"] or "")
-    assert handle["chat_template_caps"].get("supports_tools") is True
+    assert isinstance(handle["chat_template_caps"].get("supports_reasoning_effort"), bool)
 
 
-# ----------------------------------------------------------------- stream
+# ----------------------------------------------------------------- bodies
+
+
+@pytest.mark.parametrize("name", ["chat-turn", "title", "ping"])
+def test_every_chat_body_the_contract_records_is_answered(server, contract, name):
+    request = contract["requests"]["llama-chat"][name]
+    method, path = request["route"].split(" ", 1)
+    body = _body(request, ALIAS)
+    answer = requests.request(
+        method, server.base + path, json=body, headers=_key(), stream=True, timeout=30
+    )
+    if body.get("stream"):
+        chunks = _sse(answer)
+        if (body.get("stream_options") or {}).get("include_usage"):
+            assert chunks[-1]["choices"] == [] and chunks[-1]["usage"]["prompt_tokens"] > 0
+    else:
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["choices"][0]["message"]["role"] == "assistant"
 
 
 def test_the_stream_has_the_shape_the_mock_reproduces(server, contract):
@@ -275,9 +372,8 @@ def test_the_stream_has_the_shape_the_mock_reproduces(server, contract):
         "<alias>": ALIAS,
         "<ctx>": str(_real_llama.CONTEXT_LENGTH),
     }
-    argv = [values.get(item, item) for item in llama[1:]]
     load(MOCK_SERVER)
-    with running(argv) as (_srv, base):
+    with running([values.get(item, item) for item in llama[1:]]) as (_srv, base):
         mocked = _sse(
             requests.post(
                 f"{base}/v1/chat/completions",
@@ -292,40 +388,31 @@ def test_the_stream_has_the_shape_the_mock_reproduces(server, contract):
     assert not invented, f"the mock streams fields llama-server never sends: {invented}"
 
 
-def _stream_with_the_backend_client(server, *, title: bool, messages) -> List[Any]:
+def test_a_prompt_over_the_window_is_the_overflow_the_backend_parses(server, contract):
+    """The backend's own client and overflow parser, against the real error;
+    every field the contract says the backend reads in it is there."""
+    from src.agents.overflow import parse_context_overflow
     from src.engines.cpu_engine import CPU_Engine
 
     handle = {"base_url": server.base, "alias": ALIAS, "model_path": "", "api_key": KEY}
-    client = generator().chat_client(CPU_Engine, handle, title=title)
+    client = generator().chat_client(CPU_Engine, handle, title=False)
+    messages = [("user", "hello " * (2 * _real_llama.CONTEXT_LENGTH))]
 
-    async def _run() -> List[Any]:
-        return [chunk async for chunk in client.astream(messages)]
-
-    return asyncio.run(_run())
-
-
-@pytest.mark.parametrize("title", [False, True], ids=["chat-turn", "title"])
-def test_the_bodies_the_backend_sends_are_answered(server, contract, title):
-    """The client the backend builds (every sampling field, the reasoning
-    effort and the tool of a chat turn; a title's thinking switch) streams an
-    answer and its usage from the real server."""
-    chunks = _stream_with_the_backend_client(
-        server, title=title, messages=[("system", "be brief"), ("user", "what is 6*7?")]
-    )
-    text = "".join(chunk.content for chunk in chunks if isinstance(chunk.content, str))
-    assert text
-    usage = [chunk.usage_metadata for chunk in chunks if chunk.usage_metadata]
-    assert usage and usage[-1]["input_tokens"] > 0
-
-
-def test_a_prompt_over_the_window_is_the_overflow_the_backend_parses(server):
-    from src.agents.overflow import parse_context_overflow
+    async def _run() -> None:
+        async for _chunk in client.astream(messages):
+            pass
 
     with pytest.raises(Exception) as caught:
-        _stream_with_the_backend_client(
-            server, title=False, messages=[("user", "hello " * (2 * _real_llama.CONTEXT_LENGTH))]
-        )
+        asyncio.run(_run())
     overflow = parse_context_overflow(caught.value)
     assert overflow is not None, repr(caught.value)
     assert overflow.context_tokens == _real_llama.CONTEXT_LENGTH
     assert overflow.prompt_tokens > _real_llama.CONTEXT_LENGTH
+    wire = requests.post(
+        f"{server.base}/v1/chat/completions",
+        json={"model": ALIAS, "messages": [{"role": "user", "content": messages[0][1]}]},
+        headers=_key(),
+        timeout=30,
+    ).json()
+    reads = {p for p in contract["reads"]["chat-error-body"] if p.startswith("error")}
+    assert reads <= _paths(wire), sorted(reads - _paths(wire))
