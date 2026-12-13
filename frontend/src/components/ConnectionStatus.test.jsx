@@ -61,6 +61,33 @@ describe("ConnectionStatus pill (#166)", () => {
     await waitFor(() => expect(called("/health/")).toBe(true));
   });
 
+  it("marks the pill checked only once a health poll has answered (the end-to-end suite waits for it)", async () => {
+    let answer;
+    respondHealth = () =>
+      new Promise((resolve) => {
+        answer = () => resolve(okJson({ status: "ok", db: "ok" }));
+      });
+    const { container } = render(<ConnectionStatus />);
+    const pill = container.querySelector('[data-testid="connection-status"]');
+    // Before any answer the pill shows its optimistic default: not a reading.
+    expect(pill.getAttribute("data-state")).toBe("connected");
+    expect(pill.hasAttribute("data-checked")).toBe(false);
+    await waitFor(() => expect(answer).toBeTypeOf("function"));
+    await act(async () => answer());
+    await waitFor(() => expect(pill.getAttribute("data-checked")).toBe("true"));
+    expect(pill.getAttribute("data-state")).toBe("connected");
+  });
+
+  it("marks a failed poll checked too: the state it shows is then a reading", async () => {
+    respondHealth = () => {
+      throw new Error("refused");
+    };
+    const { container } = render(<ConnectionStatus />);
+    const pill = container.querySelector('[data-testid="connection-status"]');
+    await waitFor(() => expect(pill.getAttribute("data-checked")).toBe("true"));
+    expect(pill.getAttribute("data-state")).toBe("unreachable");
+  });
+
   it("asks nobody about connectivity: the only request it makes is the local health check", async () => {
     render(<ConnectionStatus />);
     await screen.findByText("Connected");
