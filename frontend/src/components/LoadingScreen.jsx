@@ -32,6 +32,7 @@ export default function LoadingScreen({ phase, firstRun }) {
 
   return (
     <div
+      data-testid="loading-screen"
       className="fixed top-0 left-0 w-screen h-screen flex flex-col justify-center items-center z-[9999] px-8 text-center"
       style={{ backgroundColor: "#02130e" }}
     >

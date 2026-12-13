@@ -44,7 +44,11 @@ export default function MachineReadout({ machine, loading }) {
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] h-[132px] flex items-center justify-center">
+      <div
+        data-testid="machine-readout"
+        data-loading="true"
+        className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] h-[132px] flex items-center justify-center"
+      >
         <div className="text-[var(--ink-faint)] mono text-xs">
           {t("models:machine.readingHardware")}
         </div>
@@ -69,7 +73,11 @@ export default function MachineReadout({ machine, loading }) {
   const gbUnit = t("common:units.gb");
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] rise">
+    <div
+      data-testid="machine-readout"
+      data-loading="false"
+      className="relative overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] rise"
+    >
       {/* faint corner glow toward the recommendation — the one thing to look at */}
       <div
         className="pointer-events-none absolute -right-24 -top-24 w-72 h-72 rounded-full blur-3xl"

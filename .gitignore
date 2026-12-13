@@ -93,6 +93,8 @@ docs/session-*.md
 # Playwright CLI artefacts (local E2E exploration only)
 .playwright-cli/
 .playwright/
+# Playwright end-to-end run output (traces, screenshots of failures)
+frontend/e2e/test-results/
 erudi-landing-loaded.yaml
 
 # Local-only security report — details the app's attack surface; never commit it

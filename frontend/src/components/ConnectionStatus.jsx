@@ -172,6 +172,8 @@ export default function ConnectionStatus({
 
   return (
     <div
+      data-testid="connection-status"
+      data-state={d.state}
       className="flex items-center gap-2.5 px-4 py-3 border-t border-white/10"
       title={t(`errors:connection.${d.state}.title`)}
     >

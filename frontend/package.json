@@ -18,13 +18,14 @@
     "release:win": "npm run build && electron-builder --win --config electron-builder.yml --publish always",
     "release:mac": "npm run build && electron-builder --mac --config electron-builder.yml --publish always",
     "release:linux": "npm run build && electron-builder --linux --config electron-builder.yml --publish always",
-    "lint": "eslint src --ext .js,.jsx --fix",
-    "lint:check": "eslint src --ext .js,.jsx",
-    "format": "prettier --write \"src/**/*.{js,jsx,css,md}\"",
-    "format:check": "prettier --check \"src/**/*.{js,jsx,css,md}\"",
+    "lint": "eslint src e2e --ext .js,.jsx --fix",
+    "lint:check": "eslint src e2e --ext .js,.jsx",
+    "format": "prettier --write \"{src,e2e}/**/*.{js,jsx,css,md}\"",
+    "format:check": "prettier --check \"{src,e2e}/**/*.{js,jsx,css,md}\"",
     "test": "vitest",
     "test:run": "vitest run",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "e2e": "playwright test --config e2e/playwright.config.js"
   },
   "keywords": [],
   "author": "Djalil Chikhi, Rayan Hanader, Sami Taider, Youssef Chaouki, Youssef Laatar",
@@ -35,6 +36,7 @@
   "devDependencies": {
     "@babel/core": "^8.1.2",
     "@babel/preset-react": "^8.0.1",
+    "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
