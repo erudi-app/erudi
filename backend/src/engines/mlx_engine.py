@@ -364,6 +364,25 @@ class MLX_Engine(BaseChatServerEngine):
             return None
 
     @classmethod
+    def image_token_rule(cls, llm_local_path: Union[str, Path]):
+        """How the MLX snapshot counts an image, from its processor
+        configuration (``src.engines.image_tokens.image_token_rule_for_mlx``:
+        ``config.json``, ``preprocessor_config.json``,
+        ``processor_config.json``). Unreadable -> the unknown rule, with a
+        WARNING: its images are then counted 2,048 tokens each."""
+        from src.engines.image_tokens import UNKNOWN_RULE, image_token_rule_for_mlx
+
+        try:
+            return image_token_rule_for_mlx(cls._resolve_model_artifact(llm_local_path))
+        except Exception as exc:
+            # Counting high is the safe side: compaction comes a little early.
+            logger.warning(
+                f"[MLX_Engine] image token rule unreadable for {llm_local_path}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            return UNKNOWN_RULE
+
+    @classmethod
     def _spawn_child(
         cls,
         *,
