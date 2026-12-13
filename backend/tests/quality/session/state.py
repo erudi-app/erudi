@@ -9,8 +9,8 @@
       run-<n>.json          what the supervisor of start n reports
       backend-<n>.log       the backend's stdout (events and log lines)
       supervisor-<n>.log    the supervisor's own output
-      results/<profile>/<model>.started   a run began
-      results/<profile>/<model>.json      its result (engine/report.py)
+      results/<profile>/<model>/<run>.started   a run began
+      results/<profile>/<model>/<run>.json      its result (engine/report.py)
 
 Each command of the session CLI reads it, does its step, and writes it back.
 """
@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -133,17 +134,22 @@ class SessionState:
 
     # ---- results -----------------------------------------------------------
 
-    def _result_path(self, profile: str, model: str, suffix: str) -> Path:
-        return self.folder / "results" / profile / f"{model}{suffix}"
+    def _result_path(self, profile: str, model: str, run_id: str, suffix: str) -> Path:
+        return self.folder / "results" / profile / model / f"{run_id}{suffix}"
 
-    def record_started(self, profile: str, model: str) -> None:
-        path = self._result_path(profile, model, ".started")
+    def record_started(self, profile: str, model: str) -> str:
+        """Mark a run as begun and return its id: every run of a (model,
+        profile) pair keeps its own files, none overwrites another."""
+        run_id = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:8]}"
+        path = self._result_path(profile, model, run_id, ".started")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n", "utf-8")
-        self._result_path(profile, model, ".json").unlink(missing_ok=True)
+        path.write_text(run_id + "\n", encoding="utf-8")
+        return run_id
 
-    def record_result(self, profile: str, model: str, result: Mapping[str, Any]) -> None:
-        write_result(dict(result), self._result_path(profile, model, ".json"))
+    def record_result(
+        self, profile: str, model: str, run_id: str, result: Mapping[str, Any]
+    ) -> None:
+        write_result(dict(result), self._result_path(profile, model, run_id, ".json"))
 
     def collect_runs(self) -> list[dict[str, Any]]:
         """Every run recorded: started, its result (None when it never came),
@@ -151,12 +157,16 @@ class SessionState:
         runs = []
         base = self.folder / "results"
         names = sorted(
-            {(p.parent.name, p.stem) for p in base.glob("*/*") if p.suffix in (".started", ".json")}
+            {
+                (p.parent.parent.name, p.parent.name, p.stem)
+                for p in base.glob("*/*/*")
+                if p.suffix in (".started", ".json")
+            }
         )
-        for profile, model in names:
-            started = self._result_path(profile, model, ".started").is_file()
+        for profile, model, run_id in names:
+            started = self._result_path(profile, model, run_id, ".started").is_file()
             result, error = None, None
-            path = self._result_path(profile, model, ".json")
+            path = self._result_path(profile, model, run_id, ".json")
             if path.is_file():
                 try:
                     result = json.loads(path.read_text(encoding="utf-8"))
@@ -168,6 +178,7 @@ class SessionState:
                 {
                     "profile": profile,
                     "model": model,
+                    "run_id": run_id,
                     "started": started,
                     "result": result,
                     "error": error,
@@ -226,7 +237,7 @@ def run_model(
         app_capabilities=app_capabilities,
         duration_medians=dict(duration_medians or {}),
     )
-    state.record_started(run["profile"], key)
+    run_id = state.record_started(run["profile"], key)
     result = run_scenarios(scenarios, session, context)
-    state.record_result(run["profile"], key, result)
+    state.record_result(run["profile"], key, run_id, result)
     return result

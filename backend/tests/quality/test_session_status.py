@@ -1,16 +1,21 @@
 """The leg's status (`n1-status-<leg>.json`): PASS, GATE_RED or INFRA, decided
 by the code from what the session recorded, never by a person.
 
-- a failing verdict of an armed gate is GATE_RED; one not armed is reported
-  (probation) and does not block;
+- a failing verdict of an armed gate is GATE_RED, and so is an armed gate
+  that did not run or measured nothing; a failing verdict not armed is
+  reported (probation) and does not block;
 - INFRA only for the classified causes (the network or Hugging Face during the
-  pinned download), and an INFRA leg that also has a gate red is GATE_RED;
-- a session where nothing ran is never a pass: no run, a run started without
-  its result, a result whose `summary.nothing_ran` is true, a provisioned
-  model or a started profile that no run covered, are all GATE_RED;
+  pinned download), and it excuses only the absences of the models it names;
+  anything else red beside it makes the leg GATE_RED;
+- a session where nothing was judged is never a pass: no run, a run started
+  without its result, a result whose `summary.nothing_ran` is true, a run
+  whose every scenario ended in a session error, a run whose every verdict is
+  `not_measured`, a (model, profile) pair of the matrix no run covered;
 - a backend that did not start, pinned weights that do not match their
-  sha256, a model lost across a restart, a stop that was forced or left a
-  process behind, or no stop at all, are GATE_RED;
+  sha256, a model lost across a restart, a stop that was forced, exited with
+  a code other than 0, without its `shutdown` event, cut short by the
+  launcher's hard limit, or that left a process behind, or no stop at all,
+  are GATE_RED;
 - a missing status file is GATE_RED, unless the runner was explicitly lost.
 """
 
@@ -29,14 +34,25 @@ from tests.quality.session.status import (
 )
 
 LEG = "ubuntu-cpu"
-CLEAN_STOP = {"how": "graceful", "returncode": 0, "orphans": [], "unrequested_exit": False}
+CLEAN_STOP = {
+    "how": "graceful",
+    "returncode": 0,
+    "shutdown_event": True,
+    "cut_short": False,
+    "orphans": [],
+    "unrequested_exit": False,
+}
+
+
+def _start(index=0, profile="default", stop=CLEAN_STOP, state="stopped"):
+    return {"index": index, "profile": profile, "state": state, "stop": stop}
 
 
 def _state(**changes):
     state = {
         "schema": 1,
         "leg": LEG,
-        "runs": [{"index": 0, "profile": "default", "state": "stopped", "stop": CLEAN_STOP}],
+        "runs": [_start()],
         "models": {"qwen3-0.6b": {"row_id": 2}},
         "infra": [],
         "defects": [],
@@ -49,13 +65,15 @@ def _verdict(step, check, status, cls="sigma"):
     return {"step": step, "check": check, "class": cls, "status": status, "detail": "..."}
 
 
-def _result(verdicts=(), nothing_ran=False, model="qwen3-0.6b"):
-    entries = [{"id": "n1.format.hello", "source": "format.json", "verdicts": list(verdicts)}]
+def _result(verdicts=(), nothing_ran=False, model="qwen3-0.6b", entries=None):
+    if entries is None:
+        entries = [{"id": "n1.format.hello", "source": "format.json", "verdicts": list(verdicts)}]
     if nothing_ran:
         entries = [{"id": "n1.format.hello", "source": "format.json", "skipped": "leg"}]
-    counts = {PASS_: 0 for PASS_ in ("pass", "fail", "not_measured")}
-    for verdict in verdicts:
-        counts[verdict["status"]] += 1
+    counts = {"pass": 0, "fail": 0, "not_measured": 0}
+    for entry in entries:
+        for verdict in entry.get("verdicts", []):
+            counts[verdict["status"]] += 1
     return {
         "schema": 1,
         "leg": LEG,
@@ -66,66 +84,135 @@ def _result(verdicts=(), nothing_ran=False, model="qwen3-0.6b"):
     }
 
 
-def _run(result, profile="default", model="qwen3-0.6b", started=True, error=None):
+def _run(result, profile="default", model="qwen3-0.6b", started=True, error=None, run_id="r1"):
     return {
         "profile": profile,
         "model": model,
+        "run_id": run_id,
         "started": started,
         "result": result,
         "error": error,
     }
 
 
+PASSING = _result([_verdict("s0", "R2", "pass")])
 GATE = (LEG, "qwen3-0.6b", "n1.format.hello", "s0", "R2")
+
+
+def _status(state=None, runs=None, armed=frozenset(), applied=True):
+    return compute_status(
+        _state() if state is None else state,
+        [_run(PASSING)] if runs is None else runs,
+        set(armed),
+        ledger_applied=applied,
+    )
 
 
 @pytest.mark.unit
 def test_a_clean_run_passes():
-    status = compute_status(_state(), [_run(_result([_verdict("s0", "R2", "pass")]))], set())
+    status = _status()
     assert status["status"] == PASS
     assert status["leg"] == LEG
 
 
 @pytest.mark.unit
+def test_the_status_says_which_ledger_it_applied():
+    status = _status(armed={GATE, ("windows-cpu", "m", "s", "s0", "R2")})
+    assert status["ledger"] == {"applied": True, "armed": 1}  # this leg's triplets only
+    assert _status(applied=False)["ledger"] == {"applied": False, "armed": 0}
+
+
+@pytest.mark.unit
 def test_a_failing_armed_gate_is_gate_red():
     runs = [_run(_result([_verdict("s0", "R2", "fail")]))]
-    status = compute_status(_state(), runs, {GATE})
+    status = _status(runs=runs, armed={GATE})
     assert status["status"] == GATE_RED
     assert status["gates_red"] == [
-        {"model": "qwen3-0.6b", "scenario": "n1.format.hello", "step": "s0", "check": "R2"}
+        {
+            "model": "qwen3-0.6b",
+            "scenario": "n1.format.hello",
+            "step": "s0",
+            "check": "R2",
+            "why": "fail",
+        }
     ]
 
 
 @pytest.mark.unit
+def test_an_armed_gate_that_did_not_run_is_gate_red():
+    runs = [_run(_result([_verdict("s0", "R1", "pass")]))]
+    status = _status(runs=runs, armed={GATE})
+    assert status["status"] == GATE_RED
+    assert status["gates_red"][0]["why"] == "did not run"
+
+
+@pytest.mark.unit
+def test_an_armed_gate_that_measured_nothing_is_gate_red():
+    runs = [_run(_result([_verdict("s0", "R2", "not_measured"), _verdict("s0", "R1", "pass")]))]
+    status = _status(runs=runs, armed={GATE})
+    assert status["status"] == GATE_RED
+    assert status["gates_red"][0]["why"] == "not_measured"
+
+
+@pytest.mark.unit
+def test_an_armed_gate_of_a_model_infra_kept_out_is_infra():
+    state = _state(
+        models={"qwen3-0.6b": {"row_id": 2}},
+        infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "connection reset"}],
+    )
+    gemma_gate = (LEG, "gemma3-1b", "n1.format.hello", "s0", "R2")
+    assert _status(state=state, armed={gemma_gate})["status"] == INFRA
+
+
+@pytest.mark.unit
 def test_a_failing_verdict_not_armed_is_reported_without_blocking():
-    runs = [_run(_result([_verdict("s0", "R2", "fail")]))]
-    status = compute_status(_state(), runs, set())
+    runs = [_run(_result([_verdict("s0", "R2", "fail"), _verdict("s0", "R1", "pass")]))]
+    status = _status(runs=runs)
     assert status["status"] == PASS
     assert status["probation_red"][0]["check"] == "R2"
 
 
 @pytest.mark.unit
 def test_infra_alone_is_infra():
-    state = _state(infra=[{"stage": "provision", "detail": "HTTP 503 from the hub"}])
-    status = compute_status(state, [], set())
-    assert status["status"] == INFRA
+    state = _state(
+        models={}, infra=[{"stage": "provision", "model": "qwen3-0.6b", "detail": "HTTP 503"}]
+    )
+    assert _status(state=state, runs=[])["status"] == INFRA
+
+
+@pytest.mark.unit
+def test_infra_excuses_only_the_models_it_names():
+    """Infra on c; a and b were provisioned and never ran: their absence is not
+    the infra's doing, so the leg is GATE_RED, which no waiver covers."""
+    state = _state(
+        models={"a": {"row_id": 1}, "b": {"row_id": 2}},
+        infra=[{"stage": "provision", "model": "c", "detail": "connection reset"}],
+    )
+    status = _status(state=state, runs=[])
+    assert status["status"] == GATE_RED
+    assert any("a" in reason and "default" in reason for reason in status["reasons"])
+
+
+@pytest.mark.unit
+def test_infra_on_one_model_while_the_others_ran_is_infra():
+    state = _state(infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "reset"}])
+    assert _status(state=state)["status"] == INFRA
 
 
 @pytest.mark.unit
 def test_infra_and_a_gate_red_together_are_gate_red():
-    state = _state(infra=[{"stage": "provision", "detail": "HTTP 503 from the hub"}])
+    state = _state(infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "HTTP 503"}])
     runs = [_run(_result([_verdict("s0", "R2", "fail")]))]
-    status = compute_status(state, runs, {GATE})
-    assert status["status"] == GATE_RED
+    assert _status(state=state, runs=runs, armed={GATE})["status"] == GATE_RED
 
 
 @pytest.mark.unit
 def test_infra_and_a_defect_together_are_gate_red():
     state = _state(
-        infra=[{"stage": "provision", "detail": "HTTP 503 from the hub"}],
+        infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "HTTP 503"}],
         defects=[{"stage": "provision", "kind": "pinned_weights_invalid", "detail": "sha256"}],
     )
-    assert compute_status(state, [], set())["status"] == GATE_RED
+    assert _status(state=state)["status"] == GATE_RED
 
 
 @pytest.mark.unit
@@ -134,89 +221,153 @@ def test_infra_and_a_defect_together_are_gate_red():
 )
 def test_a_recorded_defect_is_gate_red(kind):
     state = _state(defects=[{"stage": "start", "kind": kind, "detail": "..."}])
-    runs = [_run(_result([_verdict("s0", "R2", "pass")]))]
-    status = compute_status(state, runs, set())
+    status = _status(state=state)
     assert status["status"] == GATE_RED
     assert any(kind in reason for reason in status["reasons"])
 
 
 @pytest.mark.unit
 def test_nothing_ran_is_never_a_pass():
-    status = compute_status(_state(), [_run(_result(nothing_ran=True))], set())
+    status = _status(runs=[_run(_result(nothing_ran=True))])
     assert status["status"] == GATE_RED
-    assert any("nothing" in reason for reason in status["reasons"])
+    assert any("nothing ran" in reason for reason in status["reasons"])
+
+
+@pytest.mark.unit
+def test_a_run_whose_every_verdict_is_not_measured_is_gate_red():
+    runs = [_run(_result([_verdict("s0", "R7", "not_measured", "kappa")]))]
+    status = _status(runs=runs)
+    assert status["status"] == GATE_RED
+    assert any("nothing was measured" in reason for reason in status["reasons"])
+
+
+@pytest.mark.unit
+def test_a_run_whose_every_scenario_ended_in_a_session_error_is_gate_red():
+    entries = [
+        {
+            "id": "n1.a",
+            "source": "a.json",
+            "session_error": "backend gone",
+            "samples": [],
+            "verdicts": [_verdict("s0", "S1", "fail")],
+        },
+        {
+            "id": "n1.b",
+            "source": "b.json",
+            "samples": [{"index": 0, "steps": [{"label": "s0", "session_error": "reset"}]}],
+            "verdicts": [_verdict("s0", "S1", "fail")],
+        },
+        {"id": "n1.c", "source": "c.json", "skipped": "leg"},
+    ]
+    status = _status(runs=[_run(_result(entries=entries))])
+    assert status["status"] == GATE_RED
+    assert any("session error" in reason for reason in status["reasons"])
+
+
+@pytest.mark.unit
+def test_one_scenario_with_a_session_error_among_others_is_not_the_run_s_fault():
+    entries = [
+        {
+            "id": "n1.a",
+            "source": "a.json",
+            "session_error": "gone",
+            "samples": [],
+            "verdicts": [_verdict("s0", "S1", "fail")],
+        },
+        {
+            "id": "n1.b",
+            "source": "b.json",
+            "samples": [{"index": 0, "steps": [{"label": "s0"}]}],
+            "verdicts": [_verdict("s0", "S1", "pass")],
+        },
+    ]
+    assert _status(runs=[_run(_result(entries=entries))])["status"] == PASS
 
 
 @pytest.mark.unit
 def test_no_run_at_all_is_gate_red():
-    assert compute_status(_state(), [], set())["status"] == GATE_RED
+    assert _status(runs=[])["status"] == GATE_RED
 
 
 @pytest.mark.unit
 def test_a_run_started_without_its_result_is_gate_red():
-    status = compute_status(_state(), [_run(None)], set())
+    assert _status(runs=[_run(None)])["status"] == GATE_RED
+
+
+@pytest.mark.unit
+def test_every_run_of_a_pair_counts_and_a_lost_one_stays_red():
+    runs = [_run(PASSING, run_id="r1"), _run(None, run_id="r2")]
+    status = _status(runs=runs)
     assert status["status"] == GATE_RED
+    assert any("r2" in reason for reason in status["reasons"])
+
+
+@pytest.mark.unit
+def test_a_failing_gate_in_any_run_of_a_pair_is_gate_red():
+    runs = [_run(PASSING, run_id="r1"), _run(_result([_verdict("s0", "R2", "fail")]), run_id="r2")]
+    assert _status(runs=runs, armed={GATE})["status"] == GATE_RED
 
 
 @pytest.mark.unit
 def test_an_unreadable_result_is_gate_red():
-    status = compute_status(_state(), [_run(None, error="not JSON")], set())
-    assert status["status"] == GATE_RED
+    assert _status(runs=[_run(None, error="not JSON")])["status"] == GATE_RED
 
 
 @pytest.mark.unit
-def test_a_provisioned_model_no_run_covered_is_gate_red():
-    state = _state(models={"qwen3-0.6b": {"row_id": 2}, "gemma3-1b": {"row_id": 3}})
-    runs = [_run(_result([_verdict("s0", "R2", "pass")]))]
-    status = compute_status(state, runs, set())
-    assert status["status"] == GATE_RED
-    assert any("gemma3-1b" in reason for reason in status["reasons"])
-
-
-@pytest.mark.unit
-def test_a_started_profile_no_run_covered_is_gate_red():
+def test_coverage_is_the_model_by_profile_matrix():
     state = _state(
-        runs=[
-            {"index": 0, "profile": "default", "state": "stopped", "stop": CLEAN_STOP},
-            {"index": 1, "profile": "ctx4096", "state": "stopped", "stop": CLEAN_STOP},
-        ]
+        models={"a": {"row_id": 1}, "b": {"row_id": 2}},
+        runs=[_start(0, "default"), _start(1, "ctx4096")],
     )
-    runs = [_run(_result([_verdict("s0", "R2", "pass")]))]
-    status = compute_status(state, runs, set())
+    runs = [
+        _run(_result([_verdict("s0", "R2", "pass")], model="a"), model="a"),
+        _run(_result([_verdict("s0", "R2", "pass")], model="b"), model="b"),
+        _run(_result([_verdict("s0", "R2", "pass")], model="a"), model="a", profile="ctx4096"),
+    ]
+    status = _status(state=state, runs=runs)
     assert status["status"] == GATE_RED
-    assert any("ctx4096" in reason for reason in status["reasons"])
-
-
-@pytest.mark.unit
-def test_the_absence_infra_explains_is_not_counted_twice():
-    """The pinned download of the second model failed on the network: its
-    missing run is the infra's doing, and the leg is INFRA, not GATE_RED."""
-    state = _state(
-        models={"qwen3-0.6b": {"row_id": 2}},
-        infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "connection reset"}],
-    )
-    runs = [_run(_result([_verdict("s0", "R2", "pass")]))]
-    assert compute_status(state, runs, set())["status"] == INFRA
+    assert status["reasons"] == ["no run of the model b under the profile ctx4096"]
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "stop",
+    "changes",
     [
-        {"how": "forced", "returncode": -9, "orphans": [], "unrequested_exit": False},
-        {"how": "graceful", "returncode": 0, "orphans": [{"pid": 7, "command": "postgres"}]},
-        {"how": "graceful", "returncode": 4, "orphans": [], "unrequested_exit": True},
-        None,
+        {"how": "forced", "returncode": -9},
+        {"orphans": [{"pid": 7, "command": "postgres -D /root"}]},
+        {"unrequested_exit": True, "returncode": 4},
+        {"returncode": 1},
+        {"shutdown_event": False},
+        {"cut_short": True},
+        {"how": "already_exited", "shutdown_event": False},
+        {"how": "already_exited", "returncode": 3},
     ],
-    ids=["forced", "orphan", "died-on-its-own", "never-stopped"],
+    ids=[
+        "forced",
+        "orphan",
+        "died-on-its-own",
+        "exit-code",
+        "no-shutdown-event",
+        "cut-short",
+        "exited-silently",
+        "exited-with-a-code",
+    ],
 )
-def test_a_backend_not_stopped_cleanly_is_gate_red(stop):
-    run = {"index": 0, "profile": "default", "state": "stopped", "stop": stop}
-    if stop is None:
-        run = {"index": 0, "profile": "default", "state": "ready"}
-    runs = [_run(_result([_verdict("s0", "R2", "pass")]))]
-    status = compute_status(_state(runs=[run]), runs, set())
-    assert status["status"] == GATE_RED
+def test_a_backend_not_stopped_cleanly_is_gate_red(changes):
+    state = _state(runs=[_start(stop={**CLEAN_STOP, **changes})])
+    assert _status(state=state)["status"] == GATE_RED
+
+
+@pytest.mark.unit
+def test_a_backend_that_had_ended_cleanly_when_asked_to_stop_is_clean():
+    state = _state(runs=[_start(stop={**CLEAN_STOP, "how": "already_exited"})])
+    assert _status(state=state)["status"] == PASS
+
+
+@pytest.mark.unit
+def test_a_backend_never_stopped_is_gate_red():
+    state = _state(runs=[{"index": 0, "profile": "default", "state": "ready"}])
+    assert _status(state=state)["status"] == GATE_RED
 
 
 @pytest.mark.unit
@@ -243,13 +394,15 @@ def test_armed_gates_reads_only_the_triplets_marked_gate():
         ],
     }
     assert armed_gates(ledger) == {GATE}
-    assert armed_gates(None) == set()
 
 
 @pytest.mark.unit
-def test_armed_gates_refuses_a_malformed_ledger():
+@pytest.mark.parametrize(
+    "ledger", [None, [], {"schema": 1}, {"schema": 1, "triplets": [{"leg": LEG, "gate": True}]}]
+)
+def test_armed_gates_refuses_a_malformed_ledger(ledger):
     with pytest.raises(ValueError):
-        armed_gates({"schema": 1, "triplets": [{"leg": LEG, "gate": True}]})
+        armed_gates(ledger)
 
 
 @pytest.mark.unit
@@ -279,13 +432,13 @@ def test_an_unreadable_status_is_gate_red(tmp_path, content):
 @pytest.mark.unit
 def test_a_status_for_another_leg_is_gate_red(tmp_path):
     path = tmp_path / "n1-status-ubuntu-cpu.json"
-    write_status(compute_status(_state(leg="windows-cpu"), [], set()), path)
+    write_status(_status(state=_state(leg="windows-cpu")), path)
     assert read_status(path, leg=LEG)["status"] == GATE_RED
 
 
 @pytest.mark.unit
 def test_a_written_status_reads_back(tmp_path):
     path = tmp_path / "n1-status-ubuntu-cpu.json"
-    status = compute_status(_state(), [_run(_result([_verdict("s0", "R2", "pass")]))], set())
+    status = _status()
     write_status(status, path)
     assert read_status(path, leg=LEG) == status

@@ -2,21 +2,26 @@
 
 The code decides, from what the session recorded:
 
-- GATE_RED when an armed gate failed: a triplet (leg, model, scenario step,
-  check) marked `gate` in the calibration ledger whose verdict is `fail`. A
-  failing verdict that is not armed is listed under `probation_red` and does
-  not block;
+- GATE_RED when an armed gate did not pass: a triplet (leg, model, scenario
+  step, check) marked `gate` in the calibration ledger whose verdict is
+  `fail` in any run, or `not_measured`, or that no run produced (an armed gate
+  that did not run never reads green). A failing verdict that is not armed is
+  listed under `probation_red` and does not block;
 - GATE_RED when the session itself went wrong: a backend that did not start
   (`startup_error` and the like), pinned weights that do not match their pin,
-  a catalog row missing, a model lost across a restart, a backend stopped by
-  force, one that exited on its own, one never stopped, a process left behind;
+  a catalog row missing, a model lost across a restart, a provisioning that
+  failed otherwise; a stop that is not clean (forced, an exit code other than
+  0, no `shutdown` event, the launcher's own shutdown cut short, a process
+  left behind, a backend that exited on its own or was never stopped);
 - GATE_RED when nothing was judged, since a session where nothing ran is
-  never a pass: no run recorded, a run started without its result, a result
-  unreadable or whose `summary.nothing_ran` is true, a provisioned model or a
-  started profile that no run covered;
+  never a pass: a run started without its result, a result unreadable, whose
+  `summary.nothing_ran` is true, whose every verdict is `not_measured`, or
+  whose every scenario ended in a session error; and coverage, checked as a
+  matrix: every provisioned model must have a result under every profile the
+  session started;
 - INFRA only for the classified causes (the network or the hub during the
-  pinned download) and nothing red: an absence they explain (a model they
-  kept from being provisioned, so from running) is theirs, not a defect;
+  pinned download) when nothing above is red: an infra cause excuses the
+  absences of the models it names, and nothing else;
 - PASS otherwise.
 
 `read_status` is how a reader (the release annotation, the promotion) takes
@@ -41,12 +46,10 @@ _TRIPLET_KEYS = ("leg", "model", "scenario", "step", "check")
 GateKey = tuple[str, str, str, str, str]
 
 
-def armed_gates(ledger: dict[str, Any] | None) -> set[GateKey]:
+def armed_gates(ledger: Any) -> set[GateKey]:
     """The armed triplets of a calibration ledger:
     `{"schema": 1, "triplets": [{"leg", "model", "scenario", "step", "check",
     "gate": true|false, ...}]}`; other keys are the calibration's own."""
-    if ledger is None:
-        return set()
     if not isinstance(ledger, dict) or not isinstance(ledger.get("triplets"), list):
         raise ValueError("a ledger is an object with a list of triplets")
     armed = set()
@@ -60,21 +63,44 @@ def armed_gates(ledger: dict[str, Any] | None) -> set[GateKey]:
     return armed
 
 
-def _stop_reasons(run: dict[str, Any]) -> list[str]:
+def stop_reasons(run: dict[str, Any]) -> list[str]:
+    """Why a backend start did not end cleanly (empty when it did)."""
     name = f"start {run.get('index')} ({run.get('profile')})"
     stop = run.get("stop")
+    failed = run.get("state") == "failed"  # the failed start is its own defect
     if stop is None:
-        if run.get("state") == "failed":
-            return []  # the failed start is its own defect
-        return [f"{name}: the backend was never stopped"]
+        return [] if failed else [f"{name}: the backend was never stopped"]
     reasons = []
-    if stop.get("how") == "forced":
-        reasons.append(f"{name}: the backend did not stop within the grace and was killed")
-    if stop.get("unrequested_exit"):
-        reasons.append(f"{name}: the backend exited on its own (code {stop.get('returncode')})")
+    if not failed:
+        if stop.get("how") == "forced":
+            reasons.append(f"{name}: the backend did not stop within the grace and was killed")
+        elif stop.get("unrequested_exit"):
+            reasons.append(f"{name}: the backend exited on its own (code {stop.get('returncode')})")
+        else:
+            if stop.get("returncode") != 0:
+                reasons.append(f"{name}: the backend exited with code {stop.get('returncode')}")
+            if not stop.get("shutdown_event"):
+                reasons.append(f"{name}: the backend ended without its `shutdown` event")
+        if stop.get("cut_short"):
+            reasons.append(f"{name}: the launcher cut its own shutdown short (hard limit)")
     for orphan in stop.get("orphans") or []:
         reasons.append(f"{name}: left behind pid {orphan.get('pid')}: {orphan.get('command')}")
     return reasons
+
+
+def _errored(entry: dict[str, Any]) -> bool:
+    """A scenario that ended in a session error: at its cold start, or in
+    every sample it played."""
+    if entry.get("session_error"):
+        return True
+    samples = entry.get("samples") or []
+    return bool(samples) and all(
+        any("session_error" in step for step in sample.get("steps") or []) for sample in samples
+    )
+
+
+def _run_name(run: dict[str, Any]) -> str:
+    return f"{run['model']} under {run['profile']} (run {run.get('run_id')})"
 
 
 def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -82,80 +108,106 @@ def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
     return {
         "profile": run["profile"],
         "model": run["model"],
+        "run_id": run.get("run_id"),
         **{k: summary.get(k) for k in ("pass", "fail", "not_measured", "nothing_ran")},
     }
 
 
 def compute_status(
-    state: dict[str, Any] | None, runs: Iterable[dict[str, Any]], armed: set[GateKey]
+    state: dict[str, Any] | None,
+    runs: Iterable[dict[str, Any]],
+    armed: set[GateKey],
+    *,
+    ledger_applied: bool,
 ) -> dict[str, Any]:
     runs = list(runs)
+    leg = state["leg"] if state else None
+    leg_armed = sorted(key for key in armed if key[0] == leg)
+    ledger = {"applied": ledger_applied, "armed": len(leg_armed)}
     if state is None:
-        return {
-            "schema": SCHEMA,
-            "leg": None,
-            "status": GATE_RED,
-            "reasons": ["no quality session was started"],
-            "gates_red": [],
-            "probation_red": [],
-            "infra": [],
-            "runs": [],
-        }
-    leg = state["leg"]
+        return _red(None, "no quality session was started", ledger)
     infra = list(state.get("infra") or [])
+    infra_models = {cause["model"] for cause in infra if cause.get("model")}
     reasons: list[str] = []
-    absences: list[str] = []  # red unless an infra cause explains them
     for defect in state.get("defects") or []:
         reasons.append(
             f"{defect.get('stage')}: {defect.get('kind')}"
             + (f" {defect['code']}" if defect.get("code") else "")
             + f": {defect.get('detail')}"
         )
-    for run in state.get("runs") or []:
-        reasons.extend(_stop_reasons(run))
+    for start in state.get("runs") or []:
+        reasons.extend(stop_reasons(start))
 
-    gates_red, probation_red = [], []
-    covered_models, covered_profiles = set(), set()
+    observed: dict[GateKey, list[str]] = {}
+    probation_red = []
+    covered: set[tuple[str, str]] = set()
     for run in runs:
-        name = f"{run['model']} under {run['profile']}"
         if run.get("error"):
-            reasons.append(f"{name}: {run['error']}")
+            reasons.append(f"{_run_name(run)}: {run['error']}")
             continue
         result = run.get("result")
         if result is None:
-            reasons.append(f"{name}: started, but no result was recorded")
+            reasons.append(f"{_run_name(run)}: started, but no result was recorded")
             continue
-        covered_models.add(run["model"])
-        covered_profiles.add(run["profile"])
+        covered.add((run["model"], run["profile"]))
         if (result.get("summary") or {}).get("nothing_ran", True):
-            reasons.append(f"{name}: nothing ran (every scenario skipped, or none given)")
-        for entry in result.get("scenarios") or []:
+            reasons.append(f"{_run_name(run)}: nothing ran (every scenario skipped, or none given)")
+            continue
+        played = [entry for entry in result.get("scenarios") or [] if "verdicts" in entry]
+        verdicts = [v for entry in played for v in entry.get("verdicts") or []]
+        if played and all(_errored(entry) for entry in played):
+            reasons.append(f"{_run_name(run)}: every scenario ended in a session error")
+        elif all(v.get("status") == "not_measured" for v in verdicts):
+            reasons.append(f"{_run_name(run)}: nothing was measured (no verdict but not_measured)")
+        for entry in played:
             for verdict in entry.get("verdicts") or []:
-                if verdict.get("status") != "fail":
-                    continue
-                triplet = {
-                    "model": run["model"],
-                    "scenario": entry.get("id"),
-                    "step": verdict.get("step"),
-                    "check": verdict.get("check"),
-                }
-                key = (leg, *(triplet[k] for k in _TRIPLET_KEYS[1:]))
-                listed = {**triplet, "detail": verdict.get("detail")}
-                (gates_red if key in armed else probation_red).append(
-                    triplet if key in armed else listed
+                key = (
+                    leg,
+                    run["model"],
+                    entry.get("id"),
+                    verdict.get("step"),
+                    verdict.get("check"),
                 )
+                observed.setdefault(key, []).append(verdict.get("status"))
+                if verdict.get("status") == "fail" and key not in armed:
+                    probation_red.append(
+                        {
+                            "model": key[1],
+                            "scenario": key[2],
+                            "step": key[3],
+                            "check": key[4],
+                            "detail": verdict.get("detail"),
+                        }
+                    )
 
-    if not runs:
-        absences.append("no run was recorded")
-    for model in sorted(set(state.get("models") or {}) - covered_models):
-        absences.append(f"the provisioned model {model} was not run")
-    profiles = {
-        run.get("profile") for run in state.get("runs") or [] if run.get("state") != "failed"
-    }
-    for profile in sorted(p for p in profiles - covered_profiles if p):
-        absences.append(f"the profile {profile} was started but no run covered it")
-    if not infra:
-        reasons.extend(absences)
+    gates_red = []
+    for key in leg_armed:
+        seen = observed.get(key)
+        if not seen:
+            if key[1] in infra_models:
+                continue  # the infra kept that model out: the absence is the infra's
+            why = "did not run"
+        elif "fail" in seen:
+            why = "fail"
+        elif "not_measured" in seen:
+            why = "not_measured"
+        else:
+            continue
+        gates_red.append(
+            {"model": key[1], "scenario": key[2], "step": key[3], "check": key[4], "why": why}
+        )
+
+    models = sorted(state.get("models") or {})
+    profiles: list[str] = []
+    for start in state.get("runs") or []:
+        if start.get("state") != "failed" and start.get("profile") not in profiles:
+            profiles.append(start["profile"])
+    for model in models:
+        for profile in profiles:
+            if (model, profile) not in covered:
+                reasons.append(f"no run of the model {model} under the profile {profile}")
+    if not runs and not models and not infra:
+        reasons.append("no run was recorded")
 
     if gates_red or reasons:
         status = GATE_RED
@@ -171,7 +223,7 @@ def compute_status(
         "gates_red": gates_red,
         "probation_red": probation_red,
         "infra": infra,
-        "unexplained_absences": absences if infra else [],
+        "ledger": ledger,
         "runs": [_run_summary(run) for run in runs],
     }
 
@@ -183,7 +235,7 @@ def write_status(status: dict[str, Any], path: Path | str) -> Path:
     return path
 
 
-def _red(leg: str | None, reason: str) -> dict[str, Any]:
+def _red(leg: str | None, reason: str, ledger: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "schema": SCHEMA,
         "leg": leg,
@@ -192,6 +244,7 @@ def _red(leg: str | None, reason: str) -> dict[str, Any]:
         "gates_red": [],
         "probation_red": [],
         "infra": [],
+        "ledger": ledger or {"applied": False, "armed": 0},
         "runs": [],
     }
 
