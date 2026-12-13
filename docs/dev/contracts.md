@@ -283,7 +283,7 @@ run of the leg is red until the submodule can be fetched again. It opens no
 issue (a pull request's token has no `issues: write`); the red job is the
 signal. A server given without its submodule (the vocabulary missing) or
 built from another commit fails the suite by name. The Windows and macOS legs
-skip the suite (the variable is unset). The job is bounded at 40 minutes, and
+skip the suite (the variable is unset). The job is bounded at 90 minutes, and
 each of the contract's steps has its own bound.
 
 To run it locally, point the variable at a compiled server; from a worktree
