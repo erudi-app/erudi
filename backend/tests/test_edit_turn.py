@@ -38,16 +38,16 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 import src.agents.runner as agent_runner
+import src.domains.conversations.services as conversation_services
 import src.domains.conversations.turns as turns_module
 from src.agents.runner import (
-    PENDING_CLEAR_TIMEOUT_S,
     PENDING_TRUNCATION_KEY,
-    RETRACT_WRITE_TIMEOUT_S,
     AgentRunner,
     ThreadQuestion,
 )
 from src.core import config
 from src.core.exceptions import StateConflictException
+from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import (
@@ -55,10 +55,11 @@ from src.domains.conversations.truncation import (
     NOTHING_TO_EDIT,
     SUMMARIZED_ZONE,
     edit_conflict,
+    in_summarized_zone,
     last_compaction_marker_row_id,
     locate_at,
 )
-from src.domains.conversations.turns import conversation_turns
+from src.domains.conversations.turns import ConversationTurns, conversation_turns
 from src.engines.base_engine import BaseEngine
 from tests.test_ephemeral_conversations import checkpointer_tables  # noqa: F401
 from tests.test_regenerate_turn import _recording
@@ -77,6 +78,7 @@ pytestmark = pytest.mark.integration
 
 TURN_4 = "0c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f"
 TURN_5 = "1d0f9e8a-7b6c-4d5e-9f3a-2b1c0d9e8f70"
+QUEUE_1 = "2e1a0f9b-8c7d-4e6f-a04b-3c2d1e0f9a81"
 
 # A compaction separator as an answer's trace stores it (the ``done`` event).
 COMPACTION_MARKER = {"t": "compaction", "phase": "done", "summarized": 2, "reason": "window"}
@@ -203,6 +205,17 @@ class TestSummarizedZone:
     def test_a_marker_in_a_user_row_content_is_never_one(self):
         # Markers live in answer traces only; a user row never carries one.
         assert last_compaction_marker_row_id([_Row(1, "user", [COMPACTION_MARKER])]) is None
+
+    def test_the_marker_turn_is_frozen_but_its_answer_row_is_not(self):
+        """Pins the positional rule at the marker itself. The question of the
+        turn whose answer carries the last marker is frozen -- a deliberate
+        consequence of 'frozen above the last compaction separator', taken to
+        the product for review; a change later must flip this on purpose. The
+        marker row itself is not below the marker: regenerating that answer
+        (PR-2) stays allowed."""
+        rows = [_Row(1, "user"), _Row(2, "llm", [COMPACTION_MARKER])]
+        assert in_summarized_zone(rows, 1) is True
+        assert in_summarized_zone(rows, 2) is False
 
 
 # =====================================================================
@@ -528,6 +541,34 @@ class TestEditRefusals:
         ]
         assert len(await _thread(checkpointer, conversation.id)) == 2
 
+    async def test_the_question_of_the_marker_turn_is_refused(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Pins I-4 (product question open with Rayan): after an automatic
+        compaction, the question whose own answer carries the marker sits
+        above the separator and is refused, although the thread preserves
+        it. A later change must be deliberate."""
+        _answers(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [("user", "q1", TURN_1, None), ("llm", "A1", None, [COMPACTION_MARKER])],
+        )
+        target_id = _user_row_id(service, conversation.id, "q1")
+
+        events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
+
+        assert events[0]["refused"] == SUMMARIZED_ZONE
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+
     async def test_a_stopped_question_after_the_marker_stays_editable(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
@@ -736,7 +777,10 @@ class TestPendingTruncation:
         ]
         assert len(_rows(service, conversation.id)) == 6
         pending = await _pending(checkpointer, conversation.id)
-        assert pending == {"message_id": target_id, "client_turn_id": TURN_2}
+        assert pending["message_id"] == target_id
+        assert pending["client_turn_id"] == TURN_2
+        # The repair's ceiling: the conversation's last row id at the edit.
+        assert pending["ceiling"] >= target_id
 
     async def test_a_normal_turn_finishes_the_truncation_first(
         self, test_db_session, mock_llm, monkeypatch, engine, caplog
@@ -747,11 +791,12 @@ class TestPendingTruncation:
         conversation = service.create_conversation(llm_id=mock_llm.id)
         await self._broken_edit(service, conversation, monkeypatch)
 
-        with caplog.at_level(logging.ERROR):
+        with caplog.at_level(logging.WARNING):
             await _send(service, conversation.id, "q4", TURN_5)
 
-        # The stale rows went with the repair (one ERROR line: the earlier
-        # operation had not happened), the new turn ran on the repaired state.
+        # The stale rows went with the repair -- one WARNING line (the app
+        # degrading on its own after the edit's already-logged failure, per
+        # docs/logging.md) -- and the new turn ran on the repaired state.
         assert _rows(service, conversation.id) == [
             ("user", "q1"),
             ("llm", "A1"),
@@ -765,10 +810,12 @@ class TestPendingTruncation:
             ("ai", "A4"),
         ]
         assert await _pending(checkpointer, conversation.id) is None
-        assert any(
-            record.levelno == logging.ERROR and "truncation" in record.getMessage()
+        repairs = [
+            record
             for record in caplog.records
-        )
+            if "truncation" in record.getMessage() and "finishing" in record.getMessage()
+        ]
+        assert [record.levelno for record in repairs] == [logging.WARNING]
 
     async def test_the_same_edit_replayed_succeeds(
         self, test_db_session, mock_llm, monkeypatch, engine
@@ -814,11 +861,11 @@ class TestPendingTruncation:
         calls = {"n": 0}
         original = AgentRunner.aclear_pending_truncation
 
-        async def broken_clear(self, thread_id):
+        async def broken_clear(self, thread_id, *args, **kwargs):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise RuntimeError("the clear broke")
-            return await original(self, thread_id)
+            return await original(self, thread_id, *args, **kwargs)
 
         monkeypatch.setattr(AgentRunner, "aclear_pending_truncation", broken_clear)
 
@@ -863,14 +910,53 @@ class TestPendingTruncation:
         assert _rows(service, conversation.id) == rows_before
         assert await _pending(checkpointer, conversation.id) is not None
 
-    def test_the_section_budget_holds_with_the_repair_clear(self):
-        """The repair at a gesture's entry adds one bounded state write (the
-        key's clear) inside the exclusive section: the section's bounded
-        waits must stay under what the work after it waits for the section."""
-        assert (
-            turns_module.OPEN_WORK_WAIT_S + PENDING_CLEAR_TIMEOUT_S + RETRACT_WRITE_TIMEOUT_S
-            < turns_module.SECTION_WAIT_S
+    async def test_the_section_ends_within_its_budget_on_a_stalled_saver(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The section's awaited writes are bounded even when the saver
+        hangs: with a pending key to clear (its own bound) and the
+        truncation's thread write (its own bound) both stalled, the edit
+        still ends red within the section budget -- measured on the real
+        awaited paths, with the bounds scaled down."""
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.2)
+        monkeypatch.setattr(agent_runner, "PENDING_CLEAR_TIMEOUT_S", 0.1)
+        monkeypatch.setattr(agent_runner, "RETRACT_WRITE_TIMEOUT_S", 0.25)
+        _answers(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
         )
+        _seed_rows(
+            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "A1", None, None)]
+        )
+        # A stale pending key whose target is long gone: the entry repair
+        # tries to clear it on the stalled saver.
+        agent = await _seed_thread(checkpointer, conversation.id, [])
+        await agent.aupdate_state(
+            {"configurable": {"thread_id": str(conversation.id)}},
+            {PENDING_TRUNCATION_KEY: {"message_id": 987654321, "client_turn_id": TURN_3}},
+            as_node="model",
+        )
+        agent_runner._NO_PENDING_TRUNCATION.discard(str(conversation.id))
+        target_id = _user_row_id(service, conversation.id, "q1")
+
+        async def hang(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(checkpointer, "aput", hang)
+        started = time.perf_counter()
+        events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
+        elapsed = time.perf_counter() - started
+
+        assert any(e["t"] == "error" for e in events)
+        # The clear's bound, the thread write's bound and some slack: far
+        # under the (unscaled) section wait the later work would pay.
+        assert elapsed < 1.5
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
 
     async def test_a_clean_thread_is_not_read_again(
         self, test_db_session, mock_llm, monkeypatch, engine
@@ -929,6 +1015,197 @@ class TestPendingTruncation:
             if r.levelno == logging.WARNING and "truncation" in r.getMessage()
         ]
 
+    async def test_a_title_still_open_does_not_defer_the_repair(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A title writes the conversation's name only: the turn's repair
+        runs despite it, so the next question lands on a repaired table and
+        the stores never diverge."""
+
+        async def quick_wait(*args, **kwargs):
+            return None
+
+        # The turn's bounded wait for the open title is not what this test
+        # measures: skipped, the title stays open when the repair decides.
+        monkeypatch.setattr(ConversationTurns, "wait_for_open", quick_wait)
+        _recording(monkeypatch, "A1", "A2", "A3", "A4")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await self._broken_edit(service, conversation, monkeypatch)
+        title = conversation_turns.begin(conversation.id, kind="title")
+        try:
+            await _send(service, conversation.id, "q4", TURN_5)
+        finally:
+            conversation_turns.end(conversation.id, title)
+
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q4"),
+            ("llm", "A4"),
+        ]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+            ("human", "q4"),
+            ("ai", "A4"),
+        ]
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_rows_written_after_the_crash_survive_the_repair(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The key records a ceiling (the conversation's greatest row id when
+        the thread was truncated): a question written in between by a writer
+        that could not repair first (here: a turn that skipped the repair
+        because earlier work was still open) is above the ceiling, and the
+        later repair deletes only the stale rows -- the two stores converge
+        instead of diverging forever."""
+
+        async def quick_wait(*args, **kwargs):
+            return None
+
+        # The turn's bounded wait for the stuck turn is not what this test
+        # measures: skipped, the work stays open when the repair decides.
+        monkeypatch.setattr(ConversationTurns, "wait_for_open", quick_wait)
+        _recording(monkeypatch, "A1", "A2", "A3", "A4", "A5")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await self._broken_edit(service, conversation, monkeypatch)
+        stuck = conversation_turns.begin(conversation.id, kind="turn")
+        try:
+            # q4 writes without repairing: a turn is (apparently) still open.
+            await _send(service, conversation.id, "q4", TURN_5)
+        finally:
+            conversation_turns.end(conversation.id, stuck)
+        assert await _pending(checkpointer, conversation.id) is not None
+
+        await _send(service, conversation.id, "q5", "3f2b1c0d-9e8f-4a5b-8c7d-4e3f2a1b0c92")
+
+        expected = [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q4"),
+            ("llm", "A4"),
+            ("user", "q5"),
+            ("llm", "A5"),
+        ]
+        assert _rows(service, conversation.id) == expected
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            (kind.replace("user", "human").replace("llm", "ai"), text) for kind, text in expected
+        ]
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_the_queue_settle_finishes_the_truncation_first(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The settle writes user rows and thread questions at every reload
+        -- right after a crash included: it finishes the truncation first, so
+        the put-back messages land on a repaired conversation."""
+        _recording(monkeypatch, "A1", "A2", "A3")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await self._broken_edit(service, conversation, monkeypatch)
+        queue_service = ConversationQueueService(test_db_session, checkpointer)
+        await asyncio.get_running_loop().run_in_executor(
+            None, queue_service.add, conversation.id, QUEUE_1, "qq"
+        )
+
+        outcome = await queue_service.settle()
+
+        assert outcome.dumped == {conversation.id: 1}
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "qq"),
+        ]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+            ("human", "qq"),
+        ]
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_a_replayed_edit_on_a_stale_key_refuses(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A key whose work is done (the edit committed, only its clear
+        failed) must not make a repeated send of the same edit append the
+        message a second time: the replay path only follows a repair that
+        actually deleted the target's rows; a stale key is cleared and the
+        repeat is refused."""
+        _recording(monkeypatch, "A1", "A2", "A3", "B2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        await _send(service, conversation.id, "q3", TURN_3)
+        target_id = _user_row_id(service, conversation.id, "q2")
+        calls = {"n": 0}
+        original = AgentRunner.aclear_pending_truncation
+
+        async def broken_clear(self, thread_id, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("the clear broke")
+            return await original(self, thread_id, *args, **kwargs)
+
+        monkeypatch.setattr(AgentRunner, "aclear_pending_truncation", broken_clear)
+        await _edit(service, conversation.id, target_id, TURN_4, "q2 edited")
+        rows_after_edit = _rows(service, conversation.id)
+        assert rows_after_edit == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q2 edited"),
+            ("llm", "B2"),
+        ]
+        assert await _pending(checkpointer, conversation.id) is not None
+
+        events = await _edit(service, conversation.id, target_id, TURN_5, "q2 edited")
+
+        assert events[0]["refused"] == NOTHING_TO_EDIT
+        assert _rows(service, conversation.id) == rows_after_edit
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_a_cancellation_after_the_section_still_clears_the_key(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Starlette re-delivers a client's cancellation at every await: the
+        key's clear after the section runs to its end all the same, so a
+        Stop right after an edit never leaves a stale key."""
+        _recording(monkeypatch, "A1", "B1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        target_id = _user_row_id(service, conversation.id, "q1")
+        started = asyncio.Event()
+        release = asyncio.Event()
+        original = AgentRunner.aclear_pending_truncation
+
+        async def slow_clear(self, thread_id, *args, **kwargs):
+            started.set()
+            await release.wait()
+            return await original(self, thread_id, *args, **kwargs)
+
+        monkeypatch.setattr(AgentRunner, "aclear_pending_truncation", slow_clear)
+        events: list = []
+        task, holder = _consume(
+            service, conversation.id, _edit_query(target_id, TURN_4, "q1 edited"), events
+        )
+        await asyncio.wait_for(started.wait(), 10)
+        holder["scope"].cancel()
+        release.set()
+        await asyncio.wait_for(task, 10)
+
+        assert await _pending(checkpointer, conversation.id) is None
+        rows = _rows(service, conversation.id)
+        assert rows[0] == ("user", "q1 edited")
+
     async def test_a_retract_entry_finishes_the_truncation_first(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
@@ -948,33 +1225,137 @@ class TestPendingTruncation:
 
 
 # =====================================================================
+# The backend stopping after the section's wait (#817)
+# =====================================================================
+
+
+class TestStopAfterTheSectionWait:
+    def _fresh_turns(self, monkeypatch) -> ConversationTurns:
+        """A registry of this test's own: ``interrupt_turns`` must not mark
+        the shared one as stopping for the tests after."""
+        fresh = ConversationTurns()
+        monkeypatch.setattr(conversation_services, "conversation_turns", fresh)
+        return fresh
+
+    async def _stopped_during_the_wait(self, service, conversation_id, payload, fresh) -> list:
+        """Run ``payload`` while earlier work keeps its section waiting, stop
+        the backend during that wait, then let the section proceed."""
+        stuck = fresh.begin(conversation_id, kind="turn")
+        events: list = []
+        task, _ = _consume(service, conversation_id, payload, events)
+        await asyncio.sleep(0.1)
+        fresh.interrupt_turns()
+        fresh.end(conversation_id, stuck)
+        await asyncio.wait_for(task, 10)
+        return events
+
+    async def test_an_edit_stopped_during_its_wait_writes_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        from src.agents.runner import ERROR_MESSAGE
+
+        _answers(monkeypatch)
+        fresh = self._fresh_turns(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "A1", None, None)]
+        )
+        target_id = _user_row_id(service, conversation.id, "q1")
+
+        events = await self._stopped_during_the_wait(
+            service, conversation.id, _edit_query(target_id, TURN_4, "q1 edited"), fresh
+        )
+
+        assert events[0] == {
+            "t": "error",
+            "text": ERROR_MESSAGE,
+            "request_id": events[0].get("request_id"),
+        }
+        assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+        assert len(await _thread(checkpointer, conversation.id)) == 2
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_a_regenerate_stopped_during_its_wait_writes_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        from src.agents.runner import ERROR_MESSAGE
+
+        _answers(monkeypatch)
+        fresh = self._fresh_turns(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "A1", None, None)]
+        )
+        target_id = _user_row_id(service, conversation.id, "q1")
+
+        events = await self._stopped_during_the_wait(
+            service,
+            conversation.id,
+            ConversationQuery(
+                regenerate=True, client_turn_id=TURN_4, regenerate_user_message_id=target_id
+            ),
+            fresh,
+        )
+
+        assert events[0] == {
+            "t": "error",
+            "text": ERROR_MESSAGE,
+            "request_id": events[0].get("request_id"),
+        }
+        assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
+        assert len(await _thread(checkpointer, conversation.id)) == 2
+
+
+# =====================================================================
 # The prune of older checkpoints (#815) and the truncation
 # =====================================================================
 
 
 @pytest.mark.usefixtures("checkpointer_tables")
 class TestPruneInteraction:
-    async def test_a_scheduled_prune_never_eats_the_truncation_or_its_key(
+    async def test_a_prune_batch_overlapping_the_truncation_never_eats_the_key(
         self, test_db_session, mock_llm, monkeypatch, engine, pg_test_cluster
     ):
-        """The edit's thread write makes a new latest checkpoint; a prune
-        pass keeps whatever checkpoint is the latest inside its own
-        transaction, so the truncated state and the pending key survive a
-        prune scheduled around the edit."""
+        """A prune pass really overlapping the edit (its DELETE statements
+        slowed on this thread, so the edit's writes queue behind its batches
+        on the saver's lock): each batch keeps whatever checkpoint is the
+        latest inside its own transaction, so the truncated state and the
+        pending key survive, and the edit ends coherent, key cleared."""
         from src.agents.checkpoint import open_checkpointer
         from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
+        from tests.test_checkpoint_prune import _slow_deletes
 
-        _recording(monkeypatch, "A1", "A2", "B1")
+        _recording(monkeypatch, "A1", "B1")
         async with open_checkpointer(pg_test_cluster.psycopg_url) as checkpointer:
             service = ConversationService(test_db_session, checkpointer)
             conversation = service.create_conversation(llm_id=mock_llm.id)
             await _send(service, conversation.id, "q1", TURN_1)
-            await _send(service, conversation.id, "q2", TURN_2)
+            # Older checkpoints for the prune to chew on while the edit
+            # writes (each empty update is one more checkpoint).
+            for _ in range(4):
+                await _seed_thread(checkpointer, conversation.id, [])
             target_id = _user_row_id(service, conversation.id, "q1")
 
-            checkpoint_prunes.schedule(checkpointer, conversation.id)
-            events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
-            await settle_checkpoint_prunes()
+            async with _slow_deletes(pg_test_cluster.psycopg_url, [str(conversation.id)], 0.3):
+                checkpoint_prunes.schedule(checkpointer, conversation.id)
+                events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
+                await settle_checkpoint_prunes()
 
             assert events[-1]["assistant_message_id"] is not None
             assert _rows(service, conversation.id) == [("user", "q1 edited"), ("llm", "B1")]

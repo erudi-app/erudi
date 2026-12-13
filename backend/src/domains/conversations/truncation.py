@@ -59,10 +59,20 @@ EDIT_REFUSAL_MESSAGES = {
 }
 
 
-def edit_conflict(reason: str) -> StateConflictException:
-    """The refusal of an edit: a 409 carrying ``reason``."""
+# The ``nothing_to_edit`` line of an edit refused right after a repair
+# deleted the stale rows a half-done truncation left: "nothing was changed"
+# would be false there.
+NOTHING_TO_EDIT_AFTER_REPAIR_MESSAGE = (
+    "This message is no longer there: an interrupted edit was finished first; "
+    "nothing else was changed."
+)
+
+
+def edit_conflict(reason: str, message: Optional[str] = None) -> StateConflictException:
+    """The refusal of an edit: a 409 carrying ``reason``, with ``message`` in
+    place of the reason's usual line when given."""
     return StateConflictException(
-        EDIT_REFUSAL_MESSAGES[reason], status_code=409, detail={"reason": reason}
+        message or EDIT_REFUSAL_MESSAGES[reason], status_code=409, detail={"reason": reason}
     )
 
 

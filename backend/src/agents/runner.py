@@ -375,13 +375,19 @@ COMPACTION_PAUSE_KEY = "erudi_compaction_paused_at"
 # writes: the next gesture or turn finishes the table truncation from it
 # (``ConversationService._settle_pending_truncation``).
 PENDING_TRUNCATION_KEY = "erudi_pending_truncation"
-# How long clearing the pending key may take: short, because the repair of a
-# half-done truncation runs it inside a gesture's exclusive section, whose
-# budget stays under what the work after the section waits
-# (``turns.SECTION_WAIT_S``: 15 + 2 + 10 < 30), and because a clear that
-# fails is tolerated everywhere -- the key's target is gone, so the next
-# gesture or turn clears it and deletes nothing.
+# How long clearing the pending key may take inside a gesture's exclusive
+# section (the repair of a half-done truncation runs it there): short, so the
+# section's budget stays under what the work after it waits
+# (``turns.SECTION_WAIT_S``: 15 + 2 + 10 < 30). The saver's lock is FIFO, so
+# the clear waits for at most one #815 prune batch (1 s statement timeout)
+# before its own write; and a clear that fails is tolerated everywhere -- the
+# key's target is gone, so the next gesture or turn clears it and deletes
+# nothing.
 PENDING_CLEAR_TIMEOUT_S = 2.0
+# How long the clear after an edit's commit may take, out of the section:
+# nothing waits on it, so it affords queuing behind two #815 prune batches
+# (1 s statement timeout each) plus its own write.
+PENDING_CLEAR_SETTLED_TIMEOUT_S = 5.0
 # The threads known to carry no pending truncation, so the turns and the
 # message fetches do not read a checkpoint to learn it again (the state read
 # deserializes the whole message list). Fed only where no write can race it:
@@ -3806,7 +3812,11 @@ class AgentRunner:
         the next claim resets it, under the lock.
         """
         return await self._truncate_committed(
-            thread_id, turn_id, refuse_later_questions=True, pending=None
+            thread_id,
+            turn_id,
+            refuse_later_questions=True,
+            pending=None,
+            failure="the message was not taken back",
         )
 
     async def atruncate_thread(
@@ -3827,7 +3837,11 @@ class AgentRunner:
         cleared when its anchor leaves, the write bounded, the prefix cache
         marked stale."""
         return await self._truncate_committed(
-            thread_id, anchor_id, refuse_later_questions=False, pending=pending
+            thread_id,
+            anchor_id,
+            refuse_later_questions=False,
+            pending=pending,
+            failure="the message was not edited",
         )
 
     async def _truncate_committed(
@@ -3837,6 +3851,7 @@ class AgentRunner:
         *,
         refuse_later_questions: bool,
         pending: Optional[dict],
+        failure: str,
     ) -> int:
         if self.checkpointer is None:
             return 0
@@ -3886,8 +3901,7 @@ class AgentRunner:
             )
         except asyncio.TimeoutError as exc:
             raise DatabaseException(
-                "The conversation's history could not be updated in time; "
-                "the message was not taken back.",
+                f"The conversation's history could not be updated in time; {failure}.",
                 trace=f"thread write past {RETRACT_WRITE_TIMEOUT_S:g} s",
             ) from exc
         engine = config.LLM_Engine
@@ -3919,14 +3933,17 @@ class AgentRunner:
             _NO_PENDING_TRUNCATION.add(thread_id)
         return pending
 
-    async def aclear_pending_truncation(self, thread_id: str) -> None:
+    async def aclear_pending_truncation(
+        self, thread_id: str, *, timeout: Optional[float] = None
+    ) -> None:
         """Clear the thread's pending truncation, once the table side of the
         edit is committed (or found already done). One state write, bounded
-        short (``PENDING_CLEAR_TIMEOUT_S``: the repair runs it inside a
-        gesture's exclusive section, whose budget stays under
-        ``turns.SECTION_WAIT_S``); a failure raises -- the caller tolerates
-        it, the key is cleared at the next gesture or turn
-        (``_settle_pending_truncation``)."""
+        (``timeout``; default ``PENDING_CLEAR_TIMEOUT_S``, the short bound of
+        the repair inside a gesture's exclusive section, whose budget stays
+        under ``turns.SECTION_WAIT_S``; the clear after an edit's commit, out
+        of the section, passes ``PENDING_CLEAR_SETTLED_TIMEOUT_S``); a
+        failure raises -- the caller tolerates it, the key is cleared at the
+        next gesture or turn (``_settle_pending_truncation``)."""
         if self.checkpointer is None:
             return
         from langchain.agents import create_agent
@@ -3945,7 +3962,7 @@ class AgentRunner:
                 {PENDING_TRUNCATION_KEY: None},
                 as_node="model",
             ),
-            timeout=PENDING_CLEAR_TIMEOUT_S,
+            timeout=timeout if timeout is not None else PENDING_CLEAR_TIMEOUT_S,
         )
         _NO_PENDING_TRUNCATION.add(thread_id)
 

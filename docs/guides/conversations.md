@@ -1911,6 +1911,10 @@ lock; a refusal is a 409 (`STATE_CONFLICT`, `detail.reason` below) from the endp
 - `turn_in_progress`: earlier work (a turn, a `/compact`, another rewrite) is still open past the
   bounded wait and could write the conversation alongside the edit.
 
+A backend that began stopping while the edit (or a regenerate) waited in its section writes
+nothing: the standard stopping refusal, then `done` without ids, like any turn asked for while the
+backend stops.
+
 The edit registers its turn and its exclusive section together, with the same waits, the same
 bounds and the same delete semantics as a [regenerate](#regenerate-the-answer). In the section, by
 identity (`truncation.locate_at`): the thread anchor is the edited row's own question when it
@@ -1926,16 +1930,30 @@ rows referenced are deleted after the commit; the ones the edited message reuses
 its own markers. Once the section is over, the thread's older checkpoints go as after a take-back.
 
 **A failure between the two stores never leaves them quietly apart.** The thread write carries, in
-the same checkpoint, the key `erudi_pending_truncation` — the edited row's identity — and the key
-is cleared once the table commits. When the backend dies or the table write fails between the two,
-the key stays, and the next entry into the conversation finishes the work
-(`ConversationService._settle_pending_truncation`): the entry of every gesture (an edit, a
-regenerate, a take-back) and the start of every turn, where the caller holds the conversation
-alone, read the key; the target row still there means the table was never written — the row and
-everything after it are deleted (one `ERROR` line: the edit's operation had not happened) — and the
-target gone means only the clear had failed — the key is cleared, nothing is deleted. The same
-edit replayed on the pending key's target finishes the truncation and then runs, never a
-"row gone" refusal. `GET /{id}/fetch_messages` only detects (see [Read messages](#read-messages)).
+the same checkpoint, the key `erudi_pending_truncation` — the edited row's identity and a
+**ceiling**, the conversation's greatest row id at that moment — and the key is cleared once the
+table commits (out of the section, bounded on its own: nothing waits on it, and it may queue
+behind the prune batches of the thread's older checkpoints). When the backend dies or the table
+write fails between the two, the key stays, and the next entry into the conversation finishes the
+work (`ConversationService._settle_pending_truncation`). Exactly these settle the key: the entry
+of every gesture (an edit, a regenerate, a take-back), the start of a turn — unless work other
+than a title is still open past the turn's bounded wait, in which case that work's own entry
+repairs instead — and the [settle of the queued messages](#queued-messages), which writes rows at
+every reload, right after a crash included. The target row still there means the table was never
+written: the target's rows **up to the ceiling** are deleted (one `WARNING` line — the app
+finishing on its own what the edit's already-logged failure left; rows written above the ceiling
+by a writer that could not repair first are in the thread, and stay). The target gone means only
+the clear had failed: the key is cleared, nothing is deleted. The same edit replayed on the
+pending key's target finishes the truncation and then runs; replayed on a key whose work was
+already done, it is refused (`nothing_to_edit`) instead of writing the message twice, and a
+refusal right after a repair says so instead of "nothing was changed".
+`GET /{id}/fetch_messages` only detects (see [Read messages](#read-messages)).
+
+**Limit: a compaction separator that could not be saved.** The frozen zone is read from the
+compaction markers in the `messages` table. When a compaction could not save its separator
+(`separatorNotSaved`: the history is summarized, the marker row is not there), the zone cannot be
+told from the table, and editing a summarized message behaves like editing any message absent from
+the thread: the table is truncated from it, while the thread's summary keeps what it had absorbed.
 
 `backend.log` shows `Editing message N of conversation M: ...`, then `Message edited in
 conversation M: rows_removed=..., thread_messages_removed=...` or `Edit refused in conversation M:
