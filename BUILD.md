@@ -120,7 +120,7 @@ Every spec freezes one of two builds, and compiles which one into the backend.
 | Built by | `release.yml` (variable pinned to `0`), and the local build scripts | `app-build-smoke.yml` |
 | `ERUDI_SMOKE_BUILD` at build time | unset, empty or `0` | `1` |
 | `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
-| `src.seams` | excluded from the analysis | hidden-imported, with what its modules import |
+| `src.seams` | excluded from the analysis | hidden-imported, with what its modules and the inference mock import |
 | `backend --build-flags` | `SMOKE_BUILD=False`, `SEAM_LOCK=closed`, `SEAM_MODULES=absent` | `SMOKE_BUILD=True`, `SEAM_LOCK=open`, `SEAM_MODULES=present:src.seams` |
 | A seam variable set at boot | ignored; one INFO line `seam variable set but seam inactive: <variables>` | the seam arms (with `ERUDI_DATA_ROOT` set); one WARNING line `inference mock active: <variables>` |
 
@@ -141,7 +141,11 @@ source tree) and hands Analysis that directory, first in `pathex`, the module as
 import, and, for a release, `src.seams` as an exclude. For a smoke build it also
 hidden-imports every module of `src.seams` and the modules each one imports, read with
 `modulefinder`'s bytecode scanner (`seam_hiddenimports`): the call sites import the seams
-lazily, and PyInstaller follows each hidden import with its own analysis. After Analysis the spec fails the
+lazily, and PyInstaller follows each hidden import with its own analysis. It also
+hidden-imports what the doubles the MLX child runs with `runpy` import
+(`mock_sources`: `tools/inference-mock/mock_server.py` and the embedding double its
+mlx-embeddings mode loads); the doubles themselves stay files of the checkout, never
+modules of the PYZ. After Analysis the spec fails the
 build unless the module it collected is that generated file (a stray
 `_erudi_build_flags.py` elsewhere cannot win). Any value other than `1`, `0` or empty
 fails the build. Only the spec reads the variable; the frozen backend reads the constant,
