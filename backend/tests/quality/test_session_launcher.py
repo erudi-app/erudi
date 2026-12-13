@@ -206,7 +206,9 @@ def machine(monkeypatch, tmp_path):
     m.killed = []
     monkeypatch.setattr(launcher, "list_processes", lambda: list(m.procs))
     monkeypatch.setattr(launcher, "_kill_pid", lambda pid: m.killed.append(pid))
-    monkeypatch.setattr(launcher.os, "killpg", lambda *a: pytest.fail("a group was killed"))
+    monkeypatch.setattr(
+        launcher.os, "killpg", lambda *a: pytest.fail("a group was killed"), raising=False
+    )
     # The MLX child as the supervisor saw it, under the backend (pid 600).
     m.watched = [Proc(706, 600, m.mlx.started, m.mlx.command)]
     return m
