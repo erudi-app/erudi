@@ -83,6 +83,7 @@ class Sampler(threading.Thread):
         self._lock = threading.Lock()
         self._prev_start: float | None = None
         self._top_other_at = -1e9
+        self._top_other_due: str | None = None
         self.workload = workload
         self.workload_every_s = workload_every_s  # 0 = every sample
         self._workload_at = -1e9
@@ -94,8 +95,10 @@ class Sampler(threading.Thread):
         self._wake.set()
 
     def refresh_top_other(self) -> None:
-        """Take the top-other-processes list at the next sample instead of waiting for the 5 s cadence."""
-        self._top_other_at = -1e9
+        """Take the top-other-processes list at the next sample of the current phase instead of
+        waiting for the 5 s cadence. Bound to the phase: a sample that started before the phase
+        began (still labelled with the previous one) does not consume the request."""
+        self._top_other_due = self.phase
 
     def set_interval(self, seconds: float) -> None:
         """Change the sampling period and cut the current wait short, so the new rate applies at once."""
@@ -200,7 +203,10 @@ class Sampler(threading.Thread):
                 "gpu": {k: v for k, v in gpu.items() if k != "per_pid_mb"},
             },
         }
-        if time.monotonic() - self._top_other_at >= TOP_OTHER_EVERY_S:
+        due = self._top_other_due is not None and self._top_other_due == phase
+        if due or time.monotonic() - self._top_other_at >= TOP_OTHER_EVERY_S:
+            if due:
+                self._top_other_due = None
             self._top_other_at = time.monotonic()
             sample["top_other"] = machine.top_other_processes(
                 set(classified) | {self._self_proc.pid}

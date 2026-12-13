@@ -234,3 +234,22 @@ def test_real_sample_records_cost_interval_harness_and_top_other(tmp_path):
     assert first["harness"]["pid"] == os.getpid() and first["processes"] == []
     assert os.getpid() not in {r["pid"] for r in first["top_other"]["top"]}
     assert "available_bytes" in second["system"] and "rates_per_s" in second["system"]
+
+
+def test_a_top_other_refresh_belongs_to_the_phase_that_asked(tmp_path):
+    """A sample that started under the previous phase does not consume the refresh."""
+    from erudi_eval.layout import resolve_layout
+    from erudi_eval.sampler import DiscoveryState, Sampler
+    from erudi_eval.util import JsonlWriter
+
+    layout = resolve_layout(app_path=str(tmp_path / "NoApp.app"))
+    layout.data_root = tmp_path
+    s = Sampler(JsonlWriter(tmp_path / "s.jsonl"), DiscoveryState(layout, 1), interval=0.5)
+    s.sample_once()  # the first list, cadence restarts
+    s.phase = "baseline"
+    s.refresh_top_other()
+    s.phase = "preflight"  # a sample still labelled with the phase before
+    assert "top_other" not in s.sample_once()
+    s.phase = "baseline"
+    assert "top_other" in s.sample_once()
+    assert "top_other" not in s.sample_once()
