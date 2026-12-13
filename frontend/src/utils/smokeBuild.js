@@ -59,3 +59,24 @@ export function readAppMetadata(appPath, readFile) {
     return {};
   }
 }
+
+/**
+ * Whether main must leave the updater unloaded, decided once at startup. An
+ * unpackaged app (`npm start`) loads no updater anyway and reads nothing.
+ * @param {{isPackaged: boolean, appPath: string,
+ *   readFile: (file: string, encoding: string) => string, env: object}} args
+ * @returns {boolean}
+ */
+export function isUpdaterSwitchedOff({ isPackaged, appPath, readFile, env }) {
+  return isPackaged && autoUpdateDisabled({ metadata: readAppMetadata(appPath, readFile), env });
+}
+
+/**
+ * The `loadUpdater` main hands to `setUpElectronPaths`: `load()` in a packaged
+ * app whose updater is not switched off, `null` otherwise.
+ * @param {{isPackaged: boolean, switchedOff: boolean, load: () => object | null}} args
+ * @returns {() => object | null}
+ */
+export function createUpdaterLoader({ isPackaged, switchedOff, load }) {
+  return () => (isPackaged && !switchedOff ? load() : null);
+}
