@@ -7,31 +7,48 @@ children (`llama-server`, `mlx_vlm.server`, the embedding child) are replaced by
 the mocks of `tools/inference-mock/`, through seams that only a smoke build
 carries (BUILD.md, "Smoke builds and release builds").
 
-The suite never starts the app. `scripts/ci/launch_packaged_app.py` launches
-it, waits for the DevTools endpoint and the backend's health, runs the suite
-while the app is up, then quits the app and checks its shutdown. `npm start`
-and a headless browser are no substitute: the specs test what ships.
+The suite never starts the app. `scripts/ci/run_e2e_suite.py` starts one app
+per group of specs, each on a fresh data root, through
+`scripts/ci/launch_packaged_app.py`, which waits for the DevTools endpoint and
+the backend's health, runs the group's specs while the app is up, then quits
+the app and checks its shutdown. `npm start` and a headless browser are no
+substitute: the specs test what ships.
 
 ## Layout
 
 | Path                     | What it is                                                                       |
 | ------------------------ | -------------------------------------------------------------------------------- |
-| `playwright.config.js`   | one worker, one app, specs only (`*.spec.js`), reports to `test-results/`        |
+| `groups.json`            | the spec groups: each runs on an app of its own, on a fresh data root            |
+| `playwright.config.js`   | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`       |
 | `fixtures.js`            | the `test` and `expect` every spec imports (below)                               |
+| `globalTeardown.js`      | the end of a run: the whole backend log against what the tests allowed           |
 | `boot.spec.js`           | the app boots on a fresh data root and shows the Models page offline             |
 | `helpers/environment.js` | the app under test, from the launcher's environment                              |
+| `helpers/groups.js`      | the group's specs as Playwright's `testMatch`                                    |
 | `helpers/cdp.js`         | the DevTools endpoint, the CDP connection, the app window                        |
 | `helpers/backendApi.js`  | a small client for the backend the app spawned                                   |
-| `helpers/backendLog.js`  | the backend log's records, the per-test ERROR check and its allowlist            |
+| `helpers/backendLog.js`  | the backend log's records, the ERROR checks and their allowlist                  |
 | `helpers/mockControl.js` | the mock's control directory: holds, releases, journal                           |
-| `reporters/summary.js`   | the run as Markdown, for the CI job summary                                      |
+| `reporters/summary.js`   | the run as Markdown, appended to the CI job summary test by test                 |
 | `**/*.test.js`           | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright |
+
+## Groups
+
+`groups.json` maps each group to its spec files (paths under `e2e/`). Every
+`*.spec.js` belongs to exactly one group: `run_e2e_suite.py` refuses to launch
+anything otherwise, and `backend/tests/test_run_e2e_suite.py` fails on a spec in
+no group or in two. A group's specs share one app, one at a time, in file
+order; the next group starts a new app on a new data root. `fresh-install`
+holds `boot.spec.js` alone: it asserts a first launch (the welcome dialog, no
+model installed, a clean boot log), which any spec that installs a model or
+writes a conversation would spoil. A new spec joins the group whose starting
+state it needs, or a new group.
 
 ## What the launcher hands the suite
 
 `launch_packaged_app.py <app> --e2e --data-root <dir> [--xvfb] --command-cwd frontend -- <command>`
-starts the app with `--remote-debugging-port=0` on a fresh data root and, with
-`--e2e`, in the end-to-end environment:
+starts the app with `--remote-debugging-port=0` and, with `--e2e`, in the
+end-to-end environment. `--e2e` refuses a data root that is not empty.
 
 | Variable                    | Value                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -41,27 +58,36 @@ starts the app with `--remote-debugging-port=0` on a fresh data root and, with
 | `HF_ENDPOINT`               | `http://127.0.0.1:9`, a closed port: nothing reaches the Hugging Face hub, no model downloads    |
 | `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                            |
 
-`<python>` is the interpreter that runs the launcher; the embedding double
-needs `tokenizers`, which the backend's venv has. A variable the caller already
-set keeps its value. The seams arm only in a smoke build, and the updater switch
-only in an app packaged with the smoke marker (`erudiSmokeBuild`,
-`frontend/src/utils/smokeBuild.js`): a release ignores both. The launcher also
-sets `ERUDI_FORCE_CPU=1` unless it is set, so every OS runs the CPU engine and
-its chat child is the llama-mode mock; the MLX seams (`ERUDI_MOCK_MLX_SERVER`,
-`ERUDI_MOCK_MLX_EMBEDDER`) are not set.
+These values replace the caller's: the log names each variable it replaced,
+never the value. `<python>` is the interpreter that runs the launcher; the
+embedding double needs `tokenizers`, which the backend's venv has. The seams arm
+only in a smoke build, and the updater switch only in an app packaged with the
+smoke marker (`erudiSmokeBuild`, `frontend/src/utils/smokeBuild.js`): a release
+ignores both. The launcher also sets `ERUDI_FORCE_CPU=1` unless it is set, so
+every OS runs the CPU engine and its chat child is the llama-mode mock; the MLX
+seams (`ERUDI_MOCK_MLX_SERVER`, `ERUDI_MOCK_MLX_EMBEDDER`) are not set.
+
+`boot.spec.js` proves the seams are armed in the packaged backend (its startup
+line `inference mock active: ...`); it starts no model, so the frozen backend
+spawning the mock for real (the interpreter and library path the child gets
+from a frozen parent) is first exercised by the chat specs, which load a model.
 
 The command after `--` runs once the app is up, with the app's environment
 plus:
 
-| Variable                 | Value                                                                               |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `ERUDI_E2E_CDP_PORT`     | the DevTools port the app bound                                                     |
-| `ERUDI_E2E_BACKEND_PORT` | the backend's port, from the app log                                                |
-| `ERUDI_E2E_DATA_ROOT`    | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app) |
-| `ERUDI_E2E_SUMMARY_FILE` | where `reporters/summary.js` writes; the launcher adds it to the job summary        |
+| Variable                 | Value                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `ERUDI_E2E_CDP_PORT`     | the DevTools port the app bound                                                      |
+| `ERUDI_E2E_BACKEND_PORT` | the backend's port, from the app log                                                 |
+| `ERUDI_E2E_DATA_ROOT`    | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)  |
+| `ERUDI_E2E_SUMMARY_FILE` | the job summary (when the launcher has one), which `reporters/summary.js` appends to |
+| `ERUDI_E2E_GROUP`        | the group, set by `run_e2e_suite.py`                                                 |
 
 The command is not run when the app did not come up, and is stopped after
-`--command-timeout` (600 s). Its exit code decides the launcher's.
+`--command-timeout` (480 s; Playwright's own `globalTimeout` is 450 s). Its exit
+code decides the launcher's. The job summary is written as the run goes: the
+launch facts before the command, a row per test as it ends, the close facts
+last.
 
 ## Writing a spec
 
@@ -69,37 +95,56 @@ Import `test` and `expect` from `./fixtures`, not from `@playwright/test`:
 
 | Fixture                | Scope           | What it gives                                                                                                         |
 | ---------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`                                              |
-| `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and a screenshot under `test-results/`   |
+| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `summaryFile`                               |
+| `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and `failure.png` under `test-results/`  |
 | `api`                  | test            | `get`, `post`, `put`, `patch`, `delete` on `/erudi/...`; a non-2xx answer throws `BackendApiError` (`status`, `body`) |
 | `controlDir`           | test            | the mock's control directory                                                                                          |
-| `backendLog`           | test, automatic | fails the test on an ERROR or CRITICAL record the backend wrote while it ran                                          |
-| `allowedBackendErrors` | option          | `RegExp`s over a record's message that the test expects                                                               |
+| `backendLog`           | test, automatic | fails the test on an ERROR or CRITICAL record it answers for (below)                                                  |
+| `allowedBackendErrors` | option          | the records the test expects: a `RegExp` over the message, or a function of the record                                |
+
+The backend's ERROR records are checked twice:
+
+- **per test**: each test answers for every ERROR or CRITICAL record written
+  since the previous test settled (the first test: since the run started), so a
+  record written between two tests falls to the next one. It fails unless one
+  of its `allowedBackendErrors` matches; what it allowed is recorded;
+- **per run**: at the end, `globalTeardown.js` reads the whole log and fails the
+  run on any ERROR or CRITICAL record no test allowed (the boot and what came
+  after the last test included), and lists them in the job summary.
+
+The log rotates at 10 MB (`backend.log.1` ... `.10`); both checks read the
+backups with it, oldest first.
 
 Rules the specs follow:
 
 - **Read state back after every action**: through a `data-testid`
   attribute, the backend API or the mock's journal. A click that "worked" is
-  not an assertion. A missing `data-testid` is added to the component in the
-  same pull request.
+  not an assertion, and neither is a state a component shows before it has read
+  anything (the connection pill sets `data-checked` once a health poll has
+  answered). A missing `data-testid` is added to the component in the same pull
+  request.
 - **Every user message a spec sends carries at least one `[MOCK:...]`
   directive, except a message slipped in while the model answers, which never
   carries one** (the mock's reading rule, `tools/inference-mock/README.md`).
   Echoes write directives back inert: assert on `[mock:`, not `[MOCK:`.
-- **Holds**: `waitForHold(controlDir, token, { seen })` answers once the mock
-  wrote `held-<token>` with a request id not in `seen` (a regenerate replays
-  the token with a new id). Send what the turn must receive while it is held,
-  wait until the app has mirrored each message (its queue entry, or its
+- **Holds**: `waitForHold(controlDir, token)` answers once the mock wrote
+  `held-<token>` with a request id no earlier call answered for that token (the
+  ids are kept for the whole run, so a regenerate that replays the token waits
+  for its new hold). Send what the turn must receive while it is held, wait
+  until the app has mirrored each message (its queue entry, or its
   `data-testid`), and only then `releaseHold(controlDir, token)`.
 - A hold never released ends after 90 s: the mock cuts the connection and the
-  backend logs one ERROR, which a spec that lets a hold expire allowlists:
-  `test.use({ allowedBackendErrors: [HOLD_TIMEOUT_ERROR] })`
-  (`helpers/backendLog.js`).
+  backend logs one ERROR. A spec that lets a hold expire allows exactly that
+  record, for its conversation:
+  `test.use({ allowedBackendErrors: [holdTimeoutError({ threadId: conversationId })] })`
+  (`helpers/backendLog.js`): the message, that conversation and the
+  `httpx.ReadError` traceback must all match, so another stream failure stays an
+  error.
 - `readJournal(controlDir)` reads what each mock recorded (spawn argv,
   requests with their plan, hold transitions); it is how a spec asserts on the
   requests the model received.
-- The specs share one app and run one at a time, in file order. A spec whose
-  steps build on each other declares `test.describe.configure({ mode: "serial" })`.
+- A spec whose steps build on each other declares
+  `test.describe.configure({ mode: "serial" })`.
 
 ## Running it locally
 
@@ -116,36 +161,39 @@ cd frontend && npm ci && npm run build && npx electron-builder --mac dir \
   -c.mac.identity=- -c.extraMetadata.erudiSmokeBuild=true && cd ..
 ```
 
-Then run the suite against it, with the backend's venv active (the mocks run
+Then run every group against it, with the backend's venv active (the mocks run
 with its Python):
 
 ```bash
-python scripts/ci/launch_packaged_app.py frontend/dist/mac-arm64/Erudi.app/Contents/MacOS/Erudi \
-  --e2e --data-root /tmp/erudi-e2e --command-cwd frontend \
-  -- node node_modules/@playwright/test/cli.js test --config e2e/playwright.config.js
+python scripts/ci/run_e2e_suite.py run frontend/dist/mac-arm64/Erudi.app/Contents/MacOS/Erudi \
+  --root /tmp/erudi-e2e
 ```
 
-On a Mac where Erudi is installed, add `--arg=--use-mock-keychain`: the window's
-network layer reads its cookie key from the `Erudi Safe Storage` Keychain item,
-and when an Erudi signed otherwise created that item, macOS asks whether the
-local build may use it. Until that prompt is answered no request from the window leaves (the
-window stays on the loading screen) and the app does not quit on SIGTERM.
-Chromium's mock keychain keeps the local build away from the item; deny the
-prompt if one is already on screen.
+`--root` must not hold an earlier run: each group's data root is
+`<root>/<group>` and must be empty. On Windows the app is
+`frontend/dist/win-unpacked/Erudi.exe`; on Linux, `squashfs-root/AppRun` from
+`Erudi-*.AppImage --appimage-extract`, with `--xvfb` on a machine without a
+display. `npx playwright show-trace frontend/e2e/test-results/<group>/<test>/trace.zip`
+opens the trace of a failure.
 
-The data root must not exist or be empty: the specs assume a first launch. On
-Windows the app is `frontend/dist/win-unpacked/Erudi.exe`; on Linux,
-`squashfs-root/AppRun` from `Erudi-*.AppImage --appimage-extract`, with `--xvfb`
-on a machine without a display. `npx playwright show-trace
-frontend/e2e/test-results/<test>/trace.zip` opens the trace of a failure.
+On a Mac where Erudi is installed, add `--arg=--use-mock-keychain` (passed on
+to every launch): the window's network layer reads its cookie key from the
+`Erudi Safe Storage` Keychain item, and when an Erudi signed otherwise created
+that item, macOS asks whether the local build may use it. Until that prompt is
+answered no request from the window leaves (the window stays on the loading
+screen) and the app does not quit on SIGTERM. Chromium's mock keychain keeps the
+local build away from the item; deny the prompt if one is already on screen.
 
 ## In CI
 
 `app-build-smoke.yml` runs the suite on its Windows and Linux legs, on every
 pull request ready for review and in the merge queue, right after the bare
 launch step and before "Update over v1.1.2". No macOS step runs it there. The
-step is advisory (`continue-on-error`, 20 minutes): its outcome never blocks a
-merge, and no check of its own is added. When it fails, the job summary lists
-each test, a warning annotation says so, and the `e2e-failure-<OS>` artifact
-keeps the app and backend logs, the mock journal and the Playwright traces for
-7 days.
+step is advisory (`continue-on-error`): its outcome never blocks a merge, and no
+check of its own is added. Its timeout, 25 minutes, covers the worst case of
+every group with the launcher's bounds (`test_run_e2e_suite.py` adds them up).
+When it fails, the job summary shows each group and test, one warning
+annotation per failed group says what happened (did not run, timed out, failed,
+closed badly), and the `e2e-failure-<OS>` artifact keeps each group's app and
+backend logs, the mock journal, the results and the Playwright traces for 7
+days.

@@ -169,8 +169,10 @@ before they package anything.
 
 The packaged app carries the same distinction. The smoke gate runs electron-builder with
 `-c.extraMetadata.erudiSmokeBuild=true`, which writes the key into the `package.json` packed
-in the asar; `release.yml`, `electron-builder.yml` and the local build scripts never set it
-(`backend/tests/test_spec_files.py`). Electron reads it (`frontend/src/utils/smokeBuild.js`)
+in the asar. `backend/tests/test_spec_files.py` scans every workflow, every script,
+`electron-builder.yml` and `package.json`: only `app-build-smoke.yml` may name the key, and
+only it and the end-to-end launcher (`scripts/ci/launch_packaged_app.py`, which sets the
+variable for the app it starts) may name `ERUDI_DISABLE_AUTOUPDATE`. Electron reads it (`frontend/src/utils/smokeBuild.js`)
 for one switch: started with `ERUDI_DISABLE_AUTOUPDATE=1`, a smoke app never loads its
 updater and logs `Automatic updates are off: smoke build started with
 ERUDI_DISABLE_AUTOUPDATE=1`. The end-to-end suite needs it: a smoke app carries the version

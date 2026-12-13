@@ -22,6 +22,12 @@ on:
   merge_group:
   workflow_dispatch:
 
+# Read-only token: the steps check the repository out, read the pinned v1.1.2
+# release (gh, Windows leg) and use the Actions cache and artifact services,
+# which go through the runner's own token, not this one.
+permissions:
+  contents: read
+
 concurrency:
   group: app-smoke-${{ github.ref }}
   cancel-in-progress: true
@@ -254,18 +260,21 @@ jobs:
       # Advisory while it is broken in (continue-on-error): the Playwright
       # end-to-end suite (frontend/e2e) against the packaged app, on Windows and
       # Linux only: no macOS step runs it, on a pull request or in the merge
-      # queue. The launcher starts the app in the end-to-end
-      # environment (--e2e: the inference-mock seams armed with the checkout's
-      # doubles, offline, no updater) on a fresh data root, runs the suite while
-      # the app is up (Playwright attaches over CDP), then closes the app and
-      # checks its shutdown as above. The job summary gets the launch facts and
-      # one row per test. Before "Update over v1.1.2" for the same reason as
-      # the launch step.
+      # queue. run_e2e_suite.py starts one app per group of frontend/e2e/groups.json,
+      # each on a fresh data root under E2E_ROOT and in the end-to-end
+      # environment (launch_packaged_app.py --e2e: the inference-mock seams
+      # armed with the checkout's doubles, offline, no updater), runs the
+      # group's specs while the app is up (Playwright attaches over CDP), then
+      # closes the app and checks its shutdown as above. The job summary gets,
+      # per group and as the run goes, the launch facts, one row per test and
+      # the close facts. The timeout covers the worst case of every group
+      # (test_run_e2e_suite.py). Before "Update over v1.1.2" for the same reason
+      # as the launch step.
       - name: End-to-end suite (advisory)
         id: e2e
         if: runner.os != 'macOS'
         continue-on-error: true
-        timeout-minutes: 20
+        timeout-minutes: 25
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |
@@ -282,12 +291,7 @@ jobs:
           fi
           echo "Packaged app: '$APP'"
           test -x "$APP"
-          python scripts/ci/launch_packaged_app.py "$APP" $XVFB --e2e \
-            --data-root "$E2E_ROOT" \
-            --result-file "$E2E_ROOT.result.json" \
-            --summary-title "End-to-end suite" \
-            --command-cwd frontend \
-            -- node node_modules/@playwright/test/cli.js test --config e2e/playwright.config.js
+          python scripts/ci/run_e2e_suite.py run "$APP" $XVFB --root "$E2E_ROOT"
 
       - name: Upload the end-to-end failure artifacts
         if: always() && steps.e2e.outcome == 'failure'
@@ -296,18 +300,23 @@ jobs:
         with:
           name: e2e-failure-${{ runner.os }}
           path: |
-            ${{ runner.temp }}/erudi-e2e-root/launch-output.log
-            ${{ runner.temp }}/erudi-e2e-root/logs/
-            ${{ runner.temp }}/erudi-e2e-root/mock-control/
-            ${{ runner.temp }}/erudi-e2e-root/electron/**/*.log
-            ${{ runner.temp }}/erudi-e2e-root.result.json
+            ${{ runner.temp }}/erudi-e2e-root/*/launch-output.log
+            ${{ runner.temp }}/erudi-e2e-root/*/logs/
+            ${{ runner.temp }}/erudi-e2e-root/*/mock-control/
+            ${{ runner.temp }}/erudi-e2e-root/*/electron/**/*.log
+            ${{ runner.temp }}/erudi-e2e-root/*.json
             frontend/e2e/test-results/
           if-no-files-found: warn
           retention-days: 7
 
+      # One warning per failed group, saying what happened (did not run, timed
+      # out, failed, closed badly), or that the step ended before its result.
       - name: Report an end-to-end failure (advisory)
         if: always() && steps.e2e.outcome == 'failure'
-        run: echo "::warning title=End-to-end suite (advisory)::The end-to-end suite failed on ${{ runner.os }}. The job summary lists the tests; the e2e-failure-${{ runner.os }} artifact holds the logs, the mock journal and the traces."
+        continue-on-error: true
+        env:
+          E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
+        run: python scripts/ci/run_e2e_suite.py annotate --root "$E2E_ROOT" --os "${{ runner.os }}"
 
       # Windows only: install v1.1.2, then run the installer built above over
       # it, by hand (/S) and the way electron-updater does (--updated /S), and

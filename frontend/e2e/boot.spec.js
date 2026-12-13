@@ -22,10 +22,12 @@ test("the window talks to the backend the launcher found ready", async ({ appPag
   const info = await appPage.evaluate(() => window.backendAPI.getInfo());
   expect(info.ready).toBe(true);
   expect(`http://127.0.0.1:${info.port}`).toBe(e2e.backendUrl);
-  await expect(appPage.getByTestId("connection-status")).toHaveAttribute(
-    "data-state",
-    /^(connected|offline)$/
-  );
+  // The pill's state is a reading only once one of its own health polls has
+  // answered (data-checked); the window then reaches the backend from the
+  // renderer, the path every request of the app takes.
+  const pill = appPage.getByTestId("connection-status");
+  await expect(pill).toHaveAttribute("data-checked", "true");
+  await expect(pill).toHaveAttribute("data-state", "connected");
 });
 
 test("a first launch greets with the welcome dialog, which closes", async ({ appPage }) => {
@@ -55,7 +57,7 @@ test("the Models page shows no model installed and the shipped catalog", async (
 test("the smoke build runs with its seams armed and no updater", async ({ appPage, e2e }) => {
   // The lifespan's startup check (backend/src/core/build_flags.py): the lock
   // of a smoke build is open and the launcher set the two seams of this OS.
-  expect(fs.readFileSync(e2e.backendLog, "utf8")).toMatch(
+  expect(new BackendLog(e2e.backendLog).textSince(0)).toMatch(
     /^\[WARNING\] .* - inference mock active: ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV$/m
   );
   // ERUDI_DISABLE_AUTOUPDATE in a smoke build: main never loads the updater.
@@ -67,7 +69,8 @@ test("the smoke build runs with its seams armed and no updater", async ({ appPag
 });
 
 test("the boot left no ERROR in the backend log", ({ e2e }) => {
-  // The per-test check covers what each test caused; this one covers the boot.
+  // A fresh install boots clean. The end of the run scans the whole log again
+  // (globalTeardown.js); this test names the boot in the job summary.
   const errors = new BackendLog(e2e.backendLog).errorsSince(0);
   expect(errors.map((r) => r.text)).toEqual([]);
 });

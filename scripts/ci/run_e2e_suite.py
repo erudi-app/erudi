@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Run the end-to-end suite against the packaged app, one app per group of specs.
+
+`frontend/e2e/groups.json` sorts the spec files into groups; every spec file
+under `frontend/e2e/` belongs to exactly one. Each group gets an app of its own,
+started on a fresh data root (`<root>/<group>`) by `launch_packaged_app.py
+--e2e`, which runs Playwright on that group's specs (named in
+`ERUDI_E2E_GROUP`, read by `e2e/playwright.config.js`) and closes the app. A
+group whose specs need a first launch (`boot.spec.js`) never shares its app
+with specs that leave models or conversations behind.
+
+`run` checks the manifest against the files first and launches nothing when
+they disagree. Every group runs, whatever the outcome of the previous ones;
+each writes its own section of the job summary as it goes, and the run ends
+with one line for all of them and `<root>/e2e-result.json` (each group's
+launcher result). Exit 0 when every group passed, 1 otherwise.
+
+`annotate` reads that file and prints one GitHub `::warning` per failed group,
+saying what happened (did not run, timed out, failed, closed badly), or that
+the step ended before it wrote its result.
+
+Usage:
+    python scripts/ci/run_e2e_suite.py run <app-executable> --root <dir> [--xvfb]
+        [--groups F] [--e2e-dir D] [--summary-file F] [launcher options]
+        [-- <command> ...]
+    python scripts/ci/run_e2e_suite.py annotate --root <dir> --os <name>
+
+Launcher options it does not know (`--arg`, the timeouts) go to every launch;
+the command after `--` replaces the Playwright run (the tests use it).
+
+Stdlib only.
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import launch_packaged_app as launch  # noqa: E402  (the launcher beside this script)
+
+FRONTEND = launch.REPO_ROOT / "frontend"
+E2E_DIR = FRONTEND / "e2e"
+GROUPS_FILE = E2E_DIR / "groups.json"
+RESULT_FILE = "e2e-result.json"
+GROUP_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+GROUP_KEYS = {"description", "specs"}
+ANNOTATION_TITLE = "End-to-end suite (advisory)"
+
+
+def default_command() -> list:
+    """Playwright on the suite's config, run from `frontend/`. `node` and the
+    CLI's path rather than `npx`: no `.cmd` shim to resolve on Windows."""
+    return [
+        "node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "--config",
+        "e2e/playwright.config.js",
+    ]
+
+
+def load_groups(path) -> dict:
+    """`{name: {"description", "specs"}}`, in the manifest's order; ValueError
+    on a malformed manifest."""
+    data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    groups = data.get("groups") if isinstance(data, dict) else None
+    if not isinstance(groups, dict) or not groups:
+        raise ValueError(f"{path}: no group (a 'groups' object is required)")
+    for name, entry in groups.items():
+        where = f"{path}: group {name!r}"
+        if not GROUP_NAME.match(name):
+            raise ValueError(f"{where}: the name must be lowercase words joined by '-'")
+        if not isinstance(entry, dict):
+            raise ValueError(f"{where}: an object is required")
+        unknown = set(entry) - GROUP_KEYS
+        if unknown:
+            raise ValueError(f"{where}: unknown key {sorted(unknown)[0]!r}")
+        if not isinstance(entry.get("description"), str) or not entry["description"].strip():
+            raise ValueError(f"{where}: a description is required")
+        specs = entry.get("specs")
+        if not isinstance(specs, list) or not specs:
+            raise ValueError(f"{where}: no spec")
+    return groups
+
+
+def group_problems(groups: dict, e2e_dir) -> list:
+    """What disagrees between the manifest and the spec files under `e2e_dir`
+    (paths relative to it, with `/`)."""
+    e2e_dir = pathlib.Path(e2e_dir)
+    on_disk = {
+        p.relative_to(e2e_dir).as_posix()
+        for p in e2e_dir.rglob("*.spec.js")
+        if "node_modules" not in p.parts and "test-results" not in p.parts
+    }
+    owners: dict = {}
+    for name, entry in groups.items():
+        for spec in entry["specs"]:
+            owners.setdefault(spec, []).append(name)
+    problems = []
+    for spec in sorted(on_disk - set(owners)):
+        problems.append(f"{spec} is in no group of groups.json")
+    for spec, names in sorted(owners.items()):
+        if len(names) > 1:
+            problems.append(f"{spec} is in two groups or more: {', '.join(names)}")
+        if spec not in on_disk:
+            problems.append(f"{spec} is listed in group {names[0]} but no such spec exists")
+    return problems
+
+
+def worst_case_seconds(group_count: int) -> float:
+    """The longest a run of `group_count` groups can take with the launcher's
+    default bounds: per group, Xvfb, the DevTools wait, the backend's port and
+    health, the suite and its kill, then every graceful close stage (two on
+    Windows and Linux, each waiting Electron's grace), the kill and the port
+    release."""
+    per_group = (
+        launch.XVFB_START_SECONDS
+        + launch.DEFAULT_CDP_TIMEOUT_SECONDS
+        + launch.DEFAULT_HEALTH_TIMEOUT_SECONDS
+        + launch.DEFAULT_HEALTH_POLL_TIMEOUT_SECONDS
+        + launch.DEFAULT_COMMAND_TIMEOUT_SECONDS
+        + launch.KILL_WAIT_SECONDS
+        + 2 * launch.default_grace()
+        + launch.KILL_WAIT_SECONDS
+        + launch.BACKEND_GONE_WAIT_SECONDS
+    )
+    return group_count * per_group
+
+
+def describe(result: dict) -> str:
+    """What happened to one group, in a few words."""
+    errors = result.get("errors") or []
+    why = f" ({errors[0]})" if errors else ""
+    came_up = (
+        result.get("launched")
+        and result.get("cdp_seconds") is not None
+        and result.get("health_seconds") is not None
+    )
+    if not came_up:
+        return f"did not run: the app did not come up{why}"
+    if result.get("command_timed_out"):
+        return f"timed out after {result.get('command_seconds')} s"
+    code = result.get("command_exit")
+    if code is None:
+        return f"did not run{why}"
+    if code != 0:
+        return f"failed (exit {code})"
+    if not result.get("shutdown_clean"):
+        return f"passed, but the app did not close cleanly{why}"
+    return "passed"
+
+
+def _append(path, text) -> None:
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def run(args, launcher_options, command) -> int:
+    groups = load_groups(args.groups)
+    problems = group_problems(groups, args.e2e_dir)
+    if problems:
+        text = "### End-to-end suite: groups.json does not match the specs\n\n" + "".join(
+            f"- {p}\n" for p in problems
+        )
+        print(text, flush=True)
+        _append(args.summary_file, text)
+        return 1
+    root = pathlib.Path(args.root)
+    outcomes = []
+    for name in groups:
+        launch.log(f"group {name}: {', '.join(groups[name]['specs'])}")
+        result_file = root / f"{name}.result.json"
+        os.environ["ERUDI_E2E_GROUP"] = name
+        try:
+            code = launch.main(
+                [
+                    args.exe,
+                    *(["--xvfb"] if args.xvfb else []),
+                    "--e2e",
+                    "--data-root",
+                    str(root / name),
+                    "--result-file",
+                    str(result_file),
+                    "--summary-title",
+                    f"End-to-end: {name}",
+                    "--command-cwd",
+                    str(args.command_cwd),
+                    *(["--summary-file", args.summary_file] if args.summary_file else []),
+                    *launcher_options,
+                    "--",
+                    *command,
+                ]
+            )
+        finally:
+            os.environ.pop("ERUDI_E2E_GROUP", None)
+        try:
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = {"errors": ["the launcher wrote no result"]}
+        outcomes.append({"name": name, "exit": code, "result": result})
+    (root / RESULT_FILE).write_text(json.dumps({"groups": outcomes}, indent=2), encoding="utf-8")
+    failed = [o["name"] for o in outcomes if o["exit"] != 0]
+    line = f"\n### End-to-end suite: {len(outcomes)} groups, " + (
+        f"failed: {', '.join(failed)}\n" if failed else "all passed\n"
+    )
+    print(line, flush=True)
+    _append(args.summary_file, line)
+    return 1 if failed else 0
+
+
+def annotate(args) -> int:
+    try:
+        outcomes = json.loads((pathlib.Path(args.root) / RESULT_FILE).read_text(encoding="utf-8"))[
+            "groups"
+        ]
+    except (OSError, ValueError, KeyError):
+        print(
+            f"::warning title={ANNOTATION_TITLE}::{args.os}: the end-to-end step ended before it"
+            " wrote its result (a timeout, or a failure before the first launch). See the step"
+            " log.",
+            flush=True,
+        )
+        return 0
+    for outcome in outcomes:
+        if outcome["exit"] == 0:
+            continue
+        print(
+            f"::warning title={ANNOTATION_TITLE}::{args.os}, group {outcome['name']}:"
+            f" {describe(outcome['result'])}. The job summary lists the tests; the"
+            f" e2e-failure-{args.os} artifact holds the logs, the mock journal and the traces.",
+            flush=True,
+        )
+    return 0
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    command = None
+    if "--" in argv:
+        at = argv.index("--")
+        argv, command = argv[:at], argv[at + 1 :]
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="action", required=True)
+    run_parser = sub.add_parser("run")
+    run_parser.add_argument("exe", help="the packaged app's executable")
+    run_parser.add_argument("--root", required=True, help="parent of the groups' data roots")
+    run_parser.add_argument("--xvfb", action="store_true")
+    run_parser.add_argument("--groups", default=str(GROUPS_FILE))
+    run_parser.add_argument("--e2e-dir", default=str(E2E_DIR))
+    run_parser.add_argument("--command-cwd", default=str(FRONTEND))
+    run_parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
+    annotate_parser = sub.add_parser("annotate")
+    annotate_parser.add_argument("--root", required=True)
+    annotate_parser.add_argument("--os", default=os.environ.get("RUNNER_OS", "?"))
+    args, unknown = parser.parse_known_args(argv)
+    if args.action == "annotate":
+        if unknown:
+            parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+        return annotate(args)
+    return run(args, unknown, command or default_command())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

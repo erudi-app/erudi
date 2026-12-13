@@ -652,6 +652,8 @@ app_log = (root / "logs" / "erudi-backend.log").read_text()
 seen = {k: v for k, v in os.environ.items() if k.startswith(("ERUDI_", "HF_ENDPOINT"))}
 seen["cwd"] = os.getcwd()
 seen["app_was_stopping"] = "Stopping backend process" in app_log
+summary = os.environ.get("ERUDI_E2E_SUMMARY_FILE")
+seen["summary_so_far"] = pathlib.Path(summary).read_text() if summary else None
 pathlib.Path(sys.argv[1]).write_text(json.dumps(seen))
 sys.exit(int(sys.argv[2]))
 """
@@ -683,6 +685,25 @@ def test_run_runs_the_command_while_the_app_is_up_and_hands_it_the_ports(tmp_pat
     assert "Suite: passed" in summary.read_text(encoding="utf-8")
 
 
+def test_the_summary_is_written_as_the_run_goes(tmp_path, monkeypatch):
+    # The launch facts are in the job summary before the suite starts, the
+    # suite appends to the same file, the close facts come last: a step cut by
+    # its timeout still shows how far it got.
+    command, seen_file = _command(tmp_path)
+    code, result, summary = _run_main(tmp_path, monkeypatch, "close", command=command)
+    assert code == 0, result
+    seen = json.loads(seen_file.read_text())
+    assert seen["ERUDI_E2E_SUMMARY_FILE"] == str(summary)
+    so_far = seen["summary_so_far"]
+    assert "Launched: yes" in so_far and "Backend health:" in so_far
+    assert "Suite:" not in so_far and "Clean shutdown" not in so_far
+    text = summary.read_text(encoding="utf-8")
+    assert text.startswith(so_far)
+    assert text.count("### ") == 1
+    assert text.index("Suite: passed") > len(so_far)
+    assert "Clean shutdown: yes" in text[len(so_far) :]
+
+
 def test_run_fails_when_the_command_fails_and_still_closes_the_app(tmp_path, monkeypatch):
     command, _ = _command(tmp_path, exit_code=3)
     code, result, summary = _run_main(tmp_path, monkeypatch, "close", command=command)
@@ -700,7 +721,9 @@ def test_command_is_not_run_when_the_app_never_came_up(tmp_path, monkeypatch):
     assert code == 1
     assert result["command_exit"] is None
     assert not seen_file.exists()
-    assert "Suite: not run" in summary.read_text(encoding="utf-8")
+    text = summary.read_text(encoding="utf-8")
+    assert "Suite: not run" in text
+    assert text.count("### ") == 1
 
 
 def test_a_command_that_outlives_its_timeout_is_stopped(tmp_path, monkeypatch):
@@ -719,6 +742,12 @@ def test_a_command_that_outlives_its_timeout_is_stopped(tmp_path, monkeypatch):
     assert result["shutdown_clean"]
     assert time.monotonic() - started < 90
     assert "Suite: timed out" in summary.read_text(encoding="utf-8")
+
+
+def test_the_command_timeout_default_leaves_room_for_the_launch_and_the_close():
+    # scripts/ci/run_e2e_suite.py holds the whole worst case to the step's
+    # timeout (test_run_e2e_suite.py); the suite's own bound sits under it.
+    assert launch.DEFAULT_COMMAND_TIMEOUT_SECONDS == 480
 
 
 def test_without_a_command_the_launch_alone_decides(tmp_path, monkeypatch):
@@ -766,12 +795,41 @@ def test_the_e2e_flag_puts_the_environment_on_the_app_and_the_suite(tmp_path, mo
         assert env["ERUDI_DISABLE_AUTOUPDATE"] == "1"
 
 
-def test_the_callers_own_value_wins_over_the_e2e_default(tmp_path, monkeypatch):
+def test_the_e2e_values_override_the_callers_and_say_so(tmp_path, monkeypatch, capsys):
+    # The run must be what the suite assumes (offline, mocked, no updater): a
+    # value from the caller's environment is replaced, and the log names the
+    # variable, never its value (it may carry a token).
     command, seen_file = _command(tmp_path)
-    monkeypatch.setenv("HF_ENDPOINT", "http://127.0.0.1:5555")
+    monkeypatch.setenv("HF_ENDPOINT", "http://127.0.0.1:5555/secret-ish")
+    monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", '["/elsewhere/python", "x.py"]')
+    monkeypatch.setenv("ERUDI_DISABLE_AUTOUPDATE", "1")  # same value: nothing to say
     code, result, _ = _run_main(tmp_path, monkeypatch, "close", extra=["--e2e"], command=command)
     assert code == 0, result
-    assert json.loads(seen_file.read_text())["HF_ENDPOINT"] == "http://127.0.0.1:5555"
+    seen = json.loads(seen_file.read_text())
+    assert seen["HF_ENDPOINT"] == launch.UNREACHABLE_HF_ENDPOINT
+    assert json.loads(seen["ERUDI_MOCK_INFERENCE_ARGV"])[0] == sys.executable
+    out = capsys.readouterr().out
+    assert "HF_ENDPOINT overridden" in out
+    assert "ERUDI_MOCK_INFERENCE_ARGV overridden" in out
+    assert "ERUDI_DISABLE_AUTOUPDATE overridden" not in out
+    assert "secret-ish" not in out and "/elsewhere/python" not in out
+
+
+def test_the_e2e_flag_refuses_a_data_root_that_is_not_empty(tmp_path, monkeypatch):
+    # Every spec group assumes a first launch on its own data root.
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "left-over.txt").write_text("from an earlier run")
+    command, seen_file = _command(tmp_path)
+    code, result, summary = _run_main(
+        tmp_path, monkeypatch, "close", extra=["--e2e"], command=command
+    )
+    assert code == 1
+    assert result["launched"] is False
+    assert any("not empty" in e for e in result["errors"]), result["errors"]
+    assert not (root / "app-env.json").exists()  # the app never started
+    assert not seen_file.exists()
+    assert "not empty" in summary.read_text(encoding="utf-8")
 
 
 def test_without_the_e2e_flag_no_seam_is_armed(tmp_path, monkeypatch):
@@ -791,63 +849,9 @@ def test_summary_title_and_suite_line():
         "command_exit": 0,
         "command_seconds": 21.4,
     }
-    text = launch.render_summary(result, title="End-to-end suite", report="#### tests\n")
-    assert text.startswith("### End-to-end suite (Windows, advisory)")
+    text = launch.render_summary(result, title="End-to-end: fresh-install")
+    assert text.startswith("### End-to-end: fresh-install (Windows, advisory)")
     assert "Suite: passed in 21.4 s" in text
-    assert text.endswith("#### tests\n")  # the suite's own report comes last
-
-
-def _e2e_step(steps):
-    return _step(steps, "e2e")
-
-
-def test_workflow_runs_the_e2e_suite_advisory_on_windows_and_linux_only():
-    steps = _smoke_steps()
-    names = [s.get("name") for s in steps]
-    step = _e2e_step(steps)
-    assert step["continue-on-error"] is True
-    assert step["timeout-minutes"] == 20
-    assert step["if"] == "runner.os != 'macOS'"
-    run = step["run"]
-    assert "launch_packaged_app.py" in run and "--e2e" in run
-    assert "@playwright/test/cli.js" in run and "e2e/playwright.config.js" in run
-    assert 'test -x "$APP"' in run
-    here = names.index(step["name"])
-    assert names.index(_launch_step(steps)["name"]) < here < names.index("Update over v1.1.2")
-
-
-def test_no_step_runs_the_e2e_suite_on_macos():
-    # The macOS end-to-end run belongs to the release (plan #739 §3.6): none on
-    # a pull request nor in the merge queue.
-    for step in _smoke_steps():
-        text = f"{step.get('run', '')} {step.get('with', '')}"
-        if "playwright" in text or "--e2e" in text:
-            assert "runner.os != 'macOS'" in str(step.get("if", "")), step.get("name")
-
-
-def test_e2e_failure_uploads_its_logs_journal_and_traces_for_seven_days():
-    steps = _smoke_steps()
-    (upload,) = _uploads_after(steps, "e2e")
-    assert upload["continue-on-error"] is True
-    assert upload["with"]["retention-days"] == 7
-    assert "failure" in upload["if"]
-    path = upload["with"]["path"]
-    for part in ("logs/", "mock-control/", "frontend/e2e/test-results/"):
-        assert part in path
-
-
-def test_e2e_failure_is_annotated_without_failing_the_job():
-    steps = _smoke_steps()
-    (note,) = [
-        s
-        for s in steps
-        if "steps.e2e.outcome" in str(s.get("if", "")) and "::warning" in str(s.get("run", ""))
-    ]
-    assert "failure" in note["if"]
-
-
-def test_the_smoke_gate_packages_the_app_with_the_smoke_marker():
-    (build,) = [
-        s for s in _smoke_steps() if s.get("name") == "Build packaged app (unsigned, no publish)"
-    ]
-    assert "-c.extraMetadata.erudiSmokeBuild=true" in build["run"]
+    assert launch.render_launch_summary(result, "T") + launch.render_close_summary(result) == (
+        launch.render_summary(result, "T")
+    )
