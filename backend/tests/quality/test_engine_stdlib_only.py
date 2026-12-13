@@ -1,13 +1,14 @@
-"""The engine imports nothing outside the standard library.
+"""The engine and the session import nothing outside the standard library.
 
-It runs beside a backend it must not share code with (a frozen build has no
-`src` to import) and in the session job before any test dependency is
+They run beside a backend they must not share code with (a frozen build has
+no `src` to import) and in the session job before any test dependency is
 installed. Two guards:
-- every import of every module under engine/ is inspected: a standard-library
-  module, or a relative import of a sibling module; the ways around an import
-  statement (`__import__`, `importlib.import_module`, `builtins`, `runpy`,
-  `exec`, `eval`) are refused outright;
-- the package is imported in a fresh interpreter without site-packages.
+- every import of every module under engine/ and session/ is inspected: a
+  standard-library module, or a relative import of a sibling module (and, for
+  session/, of the engine); the ways around an import statement
+  (`__import__`, `importlib.import_module`, `builtins`, `runpy`, `exec`,
+  `eval`) are refused outright;
+- both packages are imported in a fresh interpreter without site-packages.
 """
 
 import ast
@@ -19,17 +20,19 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[2]
 ENGINE = Path(__file__).resolve().parent / "engine"
+SESSION = Path(__file__).resolve().parent / "session"
 FORBIDDEN_MODULES = {"builtins", "runpy", "importlib"}
 FORBIDDEN_CALLS = {"__import__", "exec", "eval", "import_module"}
 
 
-def _modules():
-    files = sorted(ENGINE.glob("*.py"))
-    assert files, f"no engine module under {ENGINE}"
+def _modules(package=ENGINE):
+    files = sorted(package.glob("*.py"))
+    assert files, f"no module under {package}"
     return files
 
 
-def _offenders(path, siblings):
+def _offenders(path, siblings, parent=None):
+    """`parent`: the one package a module may reach with `from ..<parent>`."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     found = []
     for node in ast.walk(tree):
@@ -51,6 +54,8 @@ def _offenders(path, siblings):
             if level == 1:
                 if name and top not in siblings:
                     found.append(f"{where} .{name} (not a sibling module)")
+            elif level == 2 and parent and top == parent:
+                continue
             elif level > 1:
                 found.append(f"{where} {name or '.'} (reaches outside engine/)")
             elif top in FORBIDDEN_MODULES:
@@ -65,6 +70,21 @@ def test_engine_imports_only_the_standard_library():
     siblings = {path.stem for path in _modules()}
     offenders = [o for path in _modules() for o in _offenders(path, siblings)]
     assert offenders == []
+
+
+@pytest.mark.unit
+def test_the_session_imports_only_the_standard_library_and_the_engine():
+    siblings = {path.stem for path in _modules(SESSION)}
+    offenders = [o for path in _modules(SESSION) for o in _offenders(path, siblings, "engine")]
+    assert offenders == []
+
+
+@pytest.mark.unit
+def test_the_guard_lets_the_session_reach_the_engine_only(tmp_path):
+    module = tmp_path / "mod.py"
+    module.write_text("from ..engine import Turn\nfrom ..elsewhere import x\n", encoding="utf-8")
+    found = _offenders(module, {"mod"}, "engine")
+    assert len(found) == 1 and "elsewhere" in found[0], found
 
 
 @pytest.mark.unit
@@ -102,9 +122,11 @@ def test_the_guard_sees_every_way_around_it(tmp_path):
 @pytest.mark.unit
 def test_the_engine_imports_without_site_packages():
     """A fresh interpreter, isolated (-I) and without site-packages (-S): the
-    engine imports, and nothing outside the standard library is loaded."""
+    engine and the session import, and nothing outside the standard library
+    is loaded."""
     code = (
         "import sys; sys.path.insert(0, '.'); import tests.quality.engine; "
+        "import tests.quality.session.cli; "
         "print(sorted(m for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names "
         "and m != '__main__' and not m.startswith('tests')))"
     )

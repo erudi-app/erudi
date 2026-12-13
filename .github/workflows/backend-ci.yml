@@ -28,10 +28,11 @@ jobs:
   backend-ci:
     name: backend-ci (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The legs take 7 (ubuntu) to 13 (windows, macos) minutes; the ubuntu leg
-    # adds about 6 when it compiles the contract's llama-server. A run past
-    # 40 minutes is hung, not slow.
-    timeout-minutes: 40
+    # The legs usually take 7 (ubuntu) to 13 (windows, macos) minutes, and the
+    # ubuntu leg adds about 6 when it compiles the contract's llama-server; a
+    # loaded hosted macOS runner has taken 31 minutes for the backend suite
+    # alone, plus the eval harness. A run past 90 minutes is hung, not slow.
+    timeout-minutes: 90
     # `actions: read`: when the real-server contract is skipped for
     # infrastructure, its bound asks the Actions API for its last green run.
     permissions:
