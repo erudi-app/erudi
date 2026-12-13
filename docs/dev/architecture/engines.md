@@ -1222,6 +1222,17 @@ sees. In the child the seam reports through `child_warning` only, into the child
 captured log. A llama prefix that is not a non-empty JSON array of non-empty strings fails
 the spawn with an `EngineException` naming the variable.
 
+The doubles are test tooling outside the backend. `tools/inference-mock/mock_server.py`
+serves the first three variables: its mode follows the argv (`-m`: llama, `--model`: mlx,
+`--embedding-model`: mlx-embeddings, `--list-devices` alone: the device list the CUDA
+engine reads), and any flag the real spawn does not pass exits 2, so a change to a spawn
+argv fails the mock's tests in the same pull request. What a turn answers is scripted by
+`[MOCK:...]` directives in the user's message, read from the last `user` message that
+carries one; holds stop a turn until the test releases it through
+`ERUDI_MOCK_CONTROL_DIR`. `tools/inference-mock/README.md` documents the directives, the
+reading rule, the holds and the GGUF/MLX fixture builders. The Windows/Linux embedding
+double (`ERUDI_MOCK_EMBEDDER_ARGV`) is `backend/tests/fixtures/fake_llama_embedding_server.py`.
+
 An armed seam (lock open, its variable set) needs `ERUDI_DATA_ROOT`: without it the seam
 refuses, logs `inference mock refused: ERUDI_DATA_ROOT is not set, ignoring <variable>`,
 and the real path runs. At boot the lifespan logs `inference mock active: <variables>`

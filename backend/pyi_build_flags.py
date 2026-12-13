@@ -16,9 +16,10 @@ reads it. The frozen backend reads the constant the spec compiled
 True`` or ``False``) into a directory of the build's work path, never into the
 source tree, and returns what the spec hands to Analysis: that directory, first
 in ``pathex``, the module for ``hiddenimports`` (with, for a smoke build, the
-seam modules and what they import, ``seam_hiddenimports``), and, for a
-release, the seam packages for ``excludes``. ``check_collected_flags_module``
-then fails the build unless Analysis collected that very file.
+seam modules, what they import and what the inference mock imports,
+``seam_hiddenimports``), and, for a release, the seam packages for
+``excludes``. ``check_collected_flags_module`` then fails the build unless
+Analysis collected that very file.
 ``scripts/ci/check_build_flags.py`` compares the module in a frozen PYZ with
 ``_module_source``'s output.
 """
@@ -36,6 +37,7 @@ from typing import Iterable, List, Mapping, Optional
 SMOKE_ENV = "ERUDI_SMOKE_BUILD"
 
 _BACKEND = Path(__file__).resolve().parent
+_REPO = _BACKEND.parent
 
 
 def _runtime_flags():
@@ -92,6 +94,21 @@ def seam_sources() -> List[Path]:
         root = _BACKEND.joinpath(*package.split("."))
         sources += sorted(root.rglob("*.py"))
     return sources
+
+
+def mock_sources() -> List[Path]:
+    """The test doubles the MLX child of a smoke build runs with ``runpy``.
+
+    ``ERUDI_MOCK_MLX_SERVER`` and ``ERUDI_MOCK_MLX_EMBEDDER`` name
+    ``tools/inference-mock/mock_server.py``, which the frozen child runs from
+    the checkout against the modules its PYZ carries; its mlx-embeddings mode
+    loads the embeddings double by path. Neither file is a module of the PYZ:
+    only what they import is (``seam_hiddenimports``).
+    """
+    return [
+        _REPO / "tools" / "inference-mock" / "mock_server.py",
+        _BACKEND / "tests" / "fixtures" / "fake_llama_embedding_server.py",
+    ]
 
 
 def seam_modules() -> List[str]:
@@ -154,24 +171,30 @@ def _is_module(name: str) -> bool:
         return False
 
 
-def seam_hiddenimports(sources: Optional[Iterable[Path]] = None) -> List[str]:
+def seam_hiddenimports(
+    sources: Optional[Iterable[Path]] = None, scripts: Optional[Iterable[Path]] = None
+) -> List[str]:
     """What a smoke build hidden-imports so its seams can run: sorted names.
 
-    The specs call it without ``sources``: it scans ``seam_sources()``, the
-    files of ``src/seams/``, with ``modulefinder``'s bytecode scanner. Each
-    file under ``backend/`` gives its own module name, and every scanned file
-    gives the modules it imports, the standard library's included. The call
-    sites import the seams lazily, behind the lock; this list puts every seam
-    module, and what it imports, into the PYZ of a smoke build. The backend's
-    own package (``src``) is left to PyInstaller, which analyses it from
-    ``run.py``, and builtin modules, compiled into the interpreter, are left
-    out.
+    The specs call it without arguments: it scans ``seam_sources()``, the
+    files of ``src/seams/``, and ``mock_sources()``, the doubles the MLX child
+    runs, with ``modulefinder``'s bytecode scanner. Each source under
+    ``backend/`` gives its own module name; a script gives none (it runs from
+    its file); every scanned file gives the modules it imports, the standard
+    library's included. The call sites import the seams lazily, behind the
+    lock; this list puts every seam module, and what it and the doubles
+    import, into the PYZ of a smoke build. The backend's own package (``src``)
+    is left to PyInstaller, which analyses it from ``run.py``, and builtin
+    modules, compiled into the interpreter, are left out.
     """
     names = set()
-    for path in seam_sources() if sources is None else sources:
+    sources = list(seam_sources() if sources is None else sources)
+    scripts = list(mock_sources() if scripts is None else scripts)
+    for path in sources:
         own = _module_name(Path(path))
         if own is not None:
             names.add(own)
+    for path in [*sources, *scripts]:
         for name in _imports_of(Path(path)):
             if name == "src" or name.startswith("src."):
                 continue

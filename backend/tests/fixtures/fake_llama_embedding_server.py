@@ -26,6 +26,12 @@ What it mimics, measured on the real binary (spike S4 + the golden capture):
 Run: ``python fake_llama_embedding_server.py <llama-server argv...>`` — the
 argv is the real adapter's (``-m``, ``--port``, ...); only ``--port`` is
 read, the rest is accepted the way the real argument parser would.
+
+The inference mock's mlx-embeddings mode (``tools/inference-mock/
+mock_server.py``) loads this file by path and reuses its tokenizer, its window
+and its fallback vectors (``_load_tokenizer``, ``WINDOW``,
+``_fallback_vector``), and a smoke build hidden-imports what it imports
+(``pyi_build_flags.mock_sources``).
 """
 
 from __future__ import annotations
