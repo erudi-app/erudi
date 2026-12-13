@@ -26,19 +26,32 @@ function hold(token, request, pid = 4242) {
 
 describe("waitForHold", () => {
   it("answers the hold once the mock writes it", async () => {
-    setTimeout(() => hold("t1", "aaa"), 150);
-    const seen = new Set();
-    const held = await waitForHold(dir, "t1", { seen, timeoutMs: 5000, intervalMs: 20 });
-    expect(held).toEqual({ pid: 4242, token: "t1", request: "aaa" });
-    expect(seen.has("aaa")).toBe(true);
+    setTimeout(() => hold("first", "aaa"), 150);
+    const held = await waitForHold(dir, "first", { timeoutMs: 5000, intervalMs: 20 });
+    expect(held).toEqual({ pid: 4242, token: "first", request: "aaa" });
   });
 
-  it("never mistakes an earlier hold of the same token for the new one", async () => {
-    hold("t1", "old");
-    const seen = new Set(["old"]);
-    setTimeout(() => hold("t1", "new"), 150);
-    const held = await waitForHold(dir, "t1", { seen, timeoutMs: 5000, intervalMs: 20 });
+  it("never answers the same hold twice: a replayed token waits for its new hold", async () => {
+    // The ids already answered are kept per token for the whole run, so a
+    // spec cannot forget to pass them (a regenerate replays the token).
+    hold("replayed", "old");
+    expect((await waitForHold(dir, "replayed", { timeoutMs: 5000, intervalMs: 20 })).request).toBe(
+      "old"
+    );
+    await expect(waitForHold(dir, "replayed", { timeoutMs: 200, intervalMs: 20 })).rejects.toThrow(
+      /held-replayed/
+    );
+    setTimeout(() => hold("replayed", "new"), 150);
+    const held = await waitForHold(dir, "replayed", { timeoutMs: 5000, intervalMs: 20 });
     expect(held.request).toBe("new");
+  });
+
+  it("has no option to bring an answered hold back", async () => {
+    hold("strict", "one");
+    await waitForHold(dir, "strict", { timeoutMs: 5000, intervalMs: 20 });
+    await expect(
+      waitForHold(dir, "strict", { seen: new Set(), timeoutMs: 200, intervalMs: 20 })
+    ).rejects.toThrow(/held-strict/);
   });
 
   it("times out naming the token", async () => {

@@ -122,6 +122,46 @@ describe("connectToApp", () => {
     expect(found.url()).toBe(RENDERER);
   });
 
+  it("holds its whole wait to one budget, the connection included", async () => {
+    // The DevTools endpoint answers late and no window ever appears: the
+    // three phases share the budget, so the failure (with the pages seen)
+    // comes before the fixture's own timeout would hide it.
+    let up = false;
+    setTimeout(() => (up = true), 300);
+    const url = await serve((req, res) =>
+      up ? json(res, 200, { "User-Agent": ELECTRON_UA }) : json(res, 503, {})
+    );
+    const fake = fakeChromium({ urls: ["about:blank"] });
+    const seenTimeouts = [];
+    const chromium = {
+      connectOverCDP: async (endpoint, options) => {
+        seenTimeouts.push(options?.timeout);
+        return fake.chromium.connectOverCDP(endpoint);
+      },
+    };
+    const started = Date.now();
+    const error = await connectToApp(chromium, url, { timeoutMs: 900, intervalMs: 20 }).catch(
+      (e) => e
+    );
+    const elapsed = Date.now() - started;
+    expect(error.message).toMatch(/pages seen: \["about:blank"\]/);
+    expect(elapsed).toBeLessThan(900 + 400);
+    expect(seenTimeouts).toHaveLength(1);
+    expect(seenTimeouts[0]).toBeGreaterThan(0);
+    expect(seenTimeouts[0]).toBeLessThanOrEqual(900 - 250);
+  });
+
+  it("fails within its budget when the DevTools endpoint never answers", async () => {
+    const started = Date.now();
+    await expect(
+      connectToApp(fakeChromium().chromium, "http://127.0.0.1:1", {
+        timeoutMs: 400,
+        intervalMs: 20,
+      })
+    ).rejects.toThrow(/DevTools endpoint/);
+    expect(Date.now() - started).toBeLessThan(400 + 2500); // a refused connect: ~2 s on Windows
+  });
+
   it("disconnects and names what it saw when no app window appears", async () => {
     const url = await serve((req, res) => json(res, 200, { "User-Agent": ELECTRON_UA }));
     const fake = fakeChromium({ urls: ["devtools://devtools/inspector.html"] });

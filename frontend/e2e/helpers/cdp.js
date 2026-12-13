@@ -45,15 +45,20 @@ export function pickAppPage(pages) {
 }
 
 /**
- * Connect to the app and find its window.
+ * Connect to the app and find its window, all within `timeoutMs`: the
+ * DevTools endpoint, the CDP connection and the window share one budget, so a
+ * caller's own timeout set above it always sees this function's error (with
+ * the pages it saw) rather than its own.
  * @param {{connectOverCDP: Function}} chromium - Playwright's `chromium`.
  * @param {string} cdpUrl
  * @param {{timeoutMs?: number, intervalMs?: number}} [options]
  * @returns {Promise<{browser: object, page: object}>}
  */
 export async function connectToApp(chromium, cdpUrl, { timeoutMs = 30000, intervalMs = 250 } = {}) {
-  await waitForDevTools(cdpUrl, { timeoutMs, intervalMs });
-  const browser = await chromium.connectOverCDP(cdpUrl);
+  const deadline = Date.now() + timeoutMs;
+  const left = () => Math.max(1, deadline - Date.now());
+  await waitForDevTools(cdpUrl, { timeoutMs: left(), intervalMs });
+  const browser = await chromium.connectOverCDP(cdpUrl, { timeout: left() });
   let seen = [];
   try {
     const page = await pollUntil(
@@ -62,7 +67,7 @@ export async function connectToApp(chromium, cdpUrl, { timeoutMs = 30000, interv
         seen = pages.map((p) => p.url());
         return pickAppPage(pages);
       },
-      { timeoutMs, intervalMs, what: "the app window" }
+      { timeoutMs: left(), intervalMs, what: "the app window" }
     );
     return { browser, page };
   } catch (error) {

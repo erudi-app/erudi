@@ -3,8 +3,10 @@
  * (`ERUDI_MOCK_CONTROL_DIR`, tools/inference-mock/README.md):
  *
  * 1. the mock writes `held-<token>` ({pid, token, request}) when a turn reaches
- *    a hold; `waitForHold` answers it once its `request` is one the test has
- *    not seen (a regenerate replays the token with a new id);
+ *    a hold; `waitForHold` answers it once its `request` is one no earlier
+ *    call answered for that token (a regenerate replays the token with a new
+ *    id). The answered ids are kept here for the whole run, per token, so a
+ *    spec cannot mistake an old hold for the new one;
  * 2. the test sends what it needs while the turn is held, and waits for the app
  *    to mirror each message (the spec's own check);
  * 3. `releaseHold` writes `release-<token>`, which the mock consumes.
@@ -33,21 +35,22 @@ function checkDir(controlDir) {
   }
 }
 
+// The request ids each token's holds were answered with, for the whole run (a
+// worker runs one group's specs against one app).
+const answered = new Map();
+
 /**
- * Wait for a hold on `token` the test has not seen yet.
+ * Wait for a hold on `token` that no earlier call answered.
  * @param {string} controlDir
  * @param {string} token
- * @param {{seen?: Set<string>, timeoutMs?: number, intervalMs?: number}} [options]
- *   `seen` collects the request ids already answered; the new one is added.
+ * @param {{timeoutMs?: number, intervalMs?: number}} [options]
  * @returns {Promise<{pid: number, token: string, request: string}>}
  */
-export async function waitForHold(
-  controlDir,
-  token,
-  { seen = new Set(), timeoutMs = 60000, intervalMs = 100 } = {}
-) {
+export async function waitForHold(controlDir, token, { timeoutMs = 60000, intervalMs = 100 } = {}) {
   checkToken(token);
   checkDir(controlDir);
+  if (!answered.has(token)) answered.set(token, new Set());
+  const seen = answered.get(token);
   const file = path.join(controlDir, `held-${token}`);
   const held = await pollUntil(
     () => {
@@ -60,7 +63,7 @@ export async function waitForHold(
       }
       return hold && !seen.has(hold.request) ? hold : null;
     },
-    { timeoutMs, intervalMs, what: `${file} with a request not seen yet` }
+    { timeoutMs, intervalMs, what: `${file} with a request no earlier wait answered` }
   );
   seen.add(held.request);
   return held;
