@@ -4,6 +4,7 @@
     python scripts/dev/contract_snapshots.py api-surface
     python scripts/dev/contract_snapshots.py capabilities-doc
     python scripts/dev/contract_snapshots.py db-schema
+    python scripts/dev/contract_snapshots.py wire-contract
 
 Run from the repository root with the backend's venv active (the commands
 import the backend). Each one rewrites one file:
@@ -20,6 +21,11 @@ import the backend). Each one rewrites one file:
 - ``db-schema``: ``backend/tests/fixtures/db_schema.json``, the schema the
   backend builds on a fresh throwaway cluster (migrations, checkpointer setup,
   KB store), read from the PostgreSQL catalog.
+- ``wire-contract``: ``backend/tests/fixtures/wire_contract.json``, what the
+  backend sends to its inference children and reads back
+  (``scripts/dev/wire_contract.py``). It prints the hash the inference mock
+  declares in ``tools/inference-mock/CONTRACT``, which it never writes: the
+  mock is brought in line with the contract first, by hand.
 
 The tests load this module for the same functions, so a snapshot is always
 compared to what this script would write. What each snapshot holds and when to
@@ -420,7 +426,9 @@ def write_db_schema() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("snapshot", choices=("api-surface", "capabilities-doc", "db-schema"))
+    parser.add_argument(
+        "snapshot", choices=("api-surface", "capabilities-doc", "db-schema", "wire-contract")
+    )
     args = parser.parse_args(argv)
 
     if args.snapshot == "api-surface":
@@ -448,9 +456,19 @@ def main(argv: list[str] | None = None) -> int:
             render_capabilities_doc(coverage), encoding="utf-8", newline="\n"
         )
         print(f"Wrote {CAPABILITIES_DOC.relative_to(REPO_ROOT)}")
-    else:
+    elif args.snapshot == "db-schema":
         write_db_schema()
         print(f"Wrote {DB_SCHEMA_FILE.relative_to(REPO_ROOT)}")
+    else:
+        import wire_contract
+
+        contract = wire_contract.generate()
+        _write_json(wire_contract.WIRE_CONTRACT_FILE, contract)
+        print(f"Wrote {wire_contract.WIRE_CONTRACT_FILE.relative_to(REPO_ROOT)}")
+        print(
+            f"Its hash, for {wire_contract.MOCK_CONTRACT_FILE.relative_to(REPO_ROOT)} once the "
+            f"mock implements it: {wire_contract.contract_hash(contract)}"
+        )
     return 0
 
 

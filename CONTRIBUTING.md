@@ -143,8 +143,8 @@ reviewers look for it. The page describes the software as it stands today.
 
 A change adapts, in the same pull request, the tests, mocks and interface
 contracts that describe the behaviour it touches. CI holds the API surface, the
-stream event types, the database schema and the capability plan against
-committed snapshots and registries: [docs/dev/contracts.md](docs/dev/contracts.md)
+stream event types, the database schema, the capability plan and the wire
+format of the inference children against committed snapshots and registries: [docs/dev/contracts.md](docs/dev/contracts.md)
 lists each one, what turns it red, and the command that updates it.
 
 ---

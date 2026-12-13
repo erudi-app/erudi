@@ -17,12 +17,14 @@ through its seams, which a release build does not carry
 | `mock_server.py` | the mock: llama, mlx and mlx-embeddings modes, `--list-devices` |
 | `make_fixture_gguf.py` | four GGUF model folders (`template`, `no-template`, `mistral`, `vision`) |
 | `make_fixture_mlx.py` | an MLX model snapshot |
+| `CONTRACT` | the hash of the engine wire contract the mock implements |
 
 All three files use the standard library only. A smoke build's MLX child runs
 `mock_server.py` from the checkout with `runpy`, so the frozen backend
 hidden-imports what this file imports (`backend/pyi_build_flags.py`,
-`mock_sources`). Tests: `backend/tests/test_inference_mock.py` and
-`backend/tests/test_inference_fixtures.py`.
+`mock_sources`). Tests: `backend/tests/test_inference_mock.py`,
+`backend/tests/test_inference_fixtures.py` and the contract suites of
+`backend/tests/contract/`.
 
 ## Starting it
 
@@ -76,7 +78,7 @@ llama mode.
 |---|---|---|---|
 | llama | `-m` | `-m --host --port --alias -c -ngl -fitt --jinja --mmproj --api-key --no-slots --no-webui -np --cache-ram --no-cache-idle-slots` | `BaseLlamaCppEngine._full_spawn_argv` |
 | mlx | `--model` | `--model --host --port --log-level --enable-thinking --prefill-step-size --max-kv-size --api-key` and the runner's `--erudi-apc-num-blocks --erudi-token-queue-timeout-s --erudi-watch-parent` | `MLX_Engine._spawn_child`, `src/seams/mlx.py` |
-| mlx-embeddings | `--embedding-model` | `--embedding-model --host --port --log-level --api-key` and the runner's `--erudi-*` | `mlx_embedder.spawn` |
+| mlx-embeddings | `--embedding-model` | `--embedding-model --host --port --log-level --api-key` and the runner's `--erudi-watch-parent` | `mlx_embedder.spawn` |
 | list-devices | `--list-devices`, alone | none | `CUDA_Engine._correct_fit_margin` (Windows) |
 
 `--list-devices` prints llama-server's device list with one CUDA device
@@ -345,10 +347,19 @@ the image support.
 ## Keeping it true
 
 The mock is held to the code it stands in for, in the same pull request as any
-change to that code:
+change to that code. The engine wire contract
+(`backend/tests/fixtures/wire_contract.json`) is generated from the backend's
+spawn code, chat client and response parsers; `CONTRACT` in this folder
+declares the contract the mock implements (its hash), and
+`backend/tests/contract/test_mock_contract.py` holds the mock and the
+embedding double to it: the argv of every spawn, the routes, the request
+bodies and every field the backend reads. When the contract changes, update
+the mock until that suite passes, then the hash
+([Contracts and registries](../../docs/dev/contracts.md#engine-wire-contract)).
+Besides:
 
 * a new or renamed flag in a spawn argv: the mode's flag table in
-  `mock_server.py`;
+  `mock_server.py` (it holds exactly the contract's flags);
 * a change to the title or summary templates, or to the summary message:
   `TITLE_MARKERS`, `SUMMARY_SIGNAL`, `SUMMARY_POOL_MARKER`,
   `SUMMARY_MESSAGE_PREFIX` (the tests build the prompts with the backend's

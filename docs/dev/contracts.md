@@ -1,8 +1,8 @@
 # Contracts and registries
 
 The backend tests hold the code against a few committed files that describe its
-interfaces: the HTTP API, the event types of its streams, the database schema
-and the capability plan. A change to one of these interfaces turns a test red
+interfaces: the HTTP API, the event types of its streams, the database schema,
+the capability plan and the wire format of the inference children. A change to one of these interfaces turns a test red
 until the matching file changes in the same pull request. This page lists each
 file, what turns it red, and how to update it when the change is intended.
 
@@ -15,6 +15,8 @@ All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg
 | `docs/dev/chat-capabilities.md` | the capability plan, as a page | `test_capabilities_coverage.py` | `capabilities-doc` |
 | `backend/tests/quality/api_surface.json` | every route, parameter and schema property, and the untyped responses, classified | `test_api_surface.py` | `api-surface`, then hand |
 | `backend/tests/fixtures/db_schema.json` | the whole database schema | `test_db_schema_snapshot.py` | `db-schema` |
+| `backend/tests/fixtures/wire_contract.json` | what the backend sends its inference children and reads back | `contract/test_wire_contract.py`, `contract/test_wire_field_reads.py` | `wire-contract` |
+| `tools/inference-mock/CONTRACT` | the hash of the wire contract the inference mock implements | `contract/test_wire_contract.py` | hand |
 
 The generated files come from one script, run from the repository root with the
 backend's venv active (it imports the backend):
@@ -24,6 +26,7 @@ source backend/venv/bin/activate          # Windows: backend\venv\Scripts\activa
 python scripts/dev/contract_snapshots.py capabilities-doc
 python scripts/dev/contract_snapshots.py api-surface
 python scripts/dev/contract_snapshots.py db-schema
+python scripts/dev/contract_snapshots.py wire-contract
 ```
 
 Each test's failure message names the command that fixes it.
@@ -128,3 +131,91 @@ cluster in a temporary folder) and commit the new snapshot with the change.
 What the chunks store in their JSON metadata is a contract too: retrieval reads
 `token_count` from `langchain_metadata`, held by
 `test_kb_vector_store.py::TestTokenCounts::test_stored_metadata_carries_the_token_count`.
+
+## Engine wire contract
+
+The end-to-end suites replace each inference child with a double: the
+inference mock (`tools/inference-mock/mock_server.py`) for `llama-server`,
+`mlx_vlm.server` and the MLX embedding child, the embedding double
+(`backend/tests/fixtures/fake_llama_embedding_server.py`) for the embedding
+`llama-server`. `wire_contract.json` is what the doubles must implement, and
+it is generated from the backend's own code by `scripts/dev/wire_contract.py`:
+
+| Section | Holds | Built by |
+|---|---|---|
+| `spawn` | the argv and the environment changes of each child, per variant (`cpu`, `cpu-unsized`, `cpu-vision`, `cuda`, `cuda-unsized`, `mlx`); the MLX children also list the `--erudi-*` flags the seam appends | the spawn code with the process start replaced by a recorder: `BaseLlamaCppEngine._full_spawn_argv` and `_build_spawn_env` of the CPU and CUDA engines, `CUDA_Engine._correct_fit_margin` (`--list-devices`), `llama_embedder.spawn`, `MLX_Engine._spawn_child`, `mlx_embedder.spawn`, `src.seams.mlx.erudi_flags` |
+| `endpoints` | each route the backend calls on each server | the `requests.<verb>(f"{base}/route")` calls of `base_chat_server_engine.py`, `base_llama_cpp_engine.py`, `mlx_engine.py` and `embedder_child.py`, plus `POST /v1/chat/completions` of the chat client |
+| `kwargs` | the sampling names each engine family renames (`repetition_penalty` to `repeat_penalty` on llama.cpp), nests or adds (`seed` on MLX) | `_translate_payload_kwargs` of `CPU_Engine` and `MLX_Engine` |
+| `requests` | the fields and JSON types of the chat-completions bodies: a chat turn (every sampling field, a reasoning effort, a tool) and a title, per engine family | the client `build_chat_model` builds, streaming to a local socket that records the body |
+| `reads` | the fields the backend reads in the answers: the stream chunks, `/props`, `/v1/settings`, `/v1/embeddings`, the context-overflow error | an AST walk of the parsing functions listed in `FIELD_READERS` |
+
+Machine values are placeholders (`<model>`, `<port>`, `<api-key>`, `<ctx>`,
+`<llama-server>`, ...), so the file is the same on every OS. The values the
+MLX runner computes from the model (`--erudi-*`) are `<value>`: their names are
+the contract.
+
+The AST walk follows the decoded JSON through each designated function and
+records every `x.get("k")` and `x["k"]` on it as a path
+(`choices[].delta.reasoning`); a key it cannot resolve to a literal or a
+module constant is an error. A function of `backend/src/engines`,
+`backend/src/ingestion` or `backend/src/agents` that decodes an answer with
+`.json()` and is not listed in `FIELD_READERS` turns
+`test_wire_field_reads.py` red. What `langchain_openai` reads itself
+(`content`, `tool_calls`, `finish_reason`, `usage`) is outside `backend/src`
+and outside the walk: the real-server suites cover it.
+
+Three suites hold the doubles and the real server to the contract:
+
+- `contract/test_mock_contract.py` (every leg): every argv of the contract
+  starts the double in its mode, and the mock's flag tables are exactly the
+  contract's flags (it accepts no flag a real spawn never passes); every route
+  answers with the key and refuses without it (`/health` of llama-server
+  excepted); every body is answered; every field the backend reads is in what
+  the mock answers.
+- `contract/test_real_llama_contract.py` (backend-ci's ubuntu leg, in its own
+  step): the real `llama-server`, compiled from the pinned submodule, on a
+  GGUF the suite generates from the submodule's `ggml-vocab-gpt-2.gguf`
+  (random `gpt2` weights, Qwen2.5's template, an output layer that always
+  answers `"`). The engine's argv is the contract's; `/health` is public and
+  every other route needs the key; `/props` carries every field read, and
+  `CPU_Engine._read_props` takes its window and template from it; every field
+  the mock streams, the real server streams; the backend's client streams a
+  chat turn and a title; a prompt over the window is the overflow
+  `parse_context_overflow` reads. A reasoning stream and a tool call need a
+  trained model: the quality layer's full real-server suites assert them.
+- `test_inference_mock.py` (every leg): the mock's own behaviour, and the
+  argv each engine builds starting it.
+
+**When the contract turns red.** A change to a spawn, a route, a sampling
+name, a request body or a field read turns `test_wire_contract.py` red. Run
+`python scripts/dev/contract_snapshots.py wire-contract`, bring the doubles in
+line (`tools/inference-mock/mock_server.py`, its README, the embedding
+double) until `test_mock_contract.py` passes, then write the hash the command
+printed into `tools/inference-mock/CONTRACT`: the mock declares the contract it
+implements, and `test_wire_contract.py` stays red while the declaration and
+the contract differ. The hash is the sha256 of the contract's canonical JSON
+(sorted keys, no whitespace), so line endings do not change it.
+
+**The real server in CI.** backend-ci's ubuntu leg fetches the llama.cpp
+submodule on every run (`--depth 1`, three tries), restores the CPU
+`llama-server` from the Actions cache (key: the submodule's commit from
+`git ls-tree` and the hash of `build-llamacpp-cpu-linux.sh`) or compiles it
+with that script on a miss (about 6 minutes on a hosted runner), and runs the
+suite with `ERUDI_LLAMA_CONTRACT_SERVER` pointing at it. A miss is never a
+skip. A submodule fetch that fails three times is the one infrastructure
+skip: the contract step is skipped and `scripts/ci/llama_contract_infra.py`
+annotates it (`INFRA`), then asks the Actions API for the last run whose
+ubuntu job passed the step `Real llama-server contract`, and fails the job
+when that run is more than seven days old or missing. A server given without
+its submodule (the vocabulary missing) fails the suite by name. The Windows
+and macOS legs skip the suite (the variable is unset).
+
+To run it locally, point the variable at a compiled server; from a worktree
+whose submodule is not initialised, `ERUDI_LLAMA_CONTRACT_SOURCE` names a
+checkout of the pinned llama.cpp:
+
+```bash
+cd backend
+ERUDI_LLAMA_CONTRACT_SERVER=artifacts/llama-cpp/cpu/bin/llama-server \
+  pytest tests/contract/test_real_llama_contract.py -rs
+```
