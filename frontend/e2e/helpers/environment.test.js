@@ -18,6 +18,13 @@ describe("readE2eEnvironment", () => {
     expect(env.backendLog).toBe(path.join(BASE.ERUDI_E2E_DATA_ROOT, "logs", "backend.log"));
     expect(env.appLog).toBe(path.join(BASE.ERUDI_E2E_DATA_ROOT, "logs", "erudi-backend.log"));
     expect(env.controlDir).toBe(control);
+    expect(env.allowedErrorsFile).toBe(
+      path.join(BASE.ERUDI_E2E_DATA_ROOT, "e2e-allowed-backend-errors.ndjson")
+    );
+    expect(env.summaryFile).toBeNull();
+    expect(readE2eEnvironment({ ...BASE, ERUDI_E2E_SUMMARY_FILE: "/s.md" }).summaryFile).toBe(
+      "/s.md"
+    );
   });
 
   it("has no control directory when the mock does not run", () => {

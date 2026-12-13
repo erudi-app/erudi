@@ -19,8 +19,9 @@ function port(env, name) {
 
 /**
  * @param {object} env - `process.env`.
- * @returns {{cdpUrl: string, backendUrl: string, dataRoot: string,
- *   backendLog: string, appLog: string, controlDir: string | null}}
+ * @returns {{cdpUrl: string, backendUrl: string, dataRoot: string, backendLog: string,
+ *   appLog: string, controlDir: string | null, allowedErrorsFile: string,
+ *   summaryFile: string | null}}
  */
 export function readE2eEnvironment(env) {
   const missing = REQUIRED.filter((name) => !env[name]);
@@ -40,5 +41,10 @@ export function readE2eEnvironment(env) {
     backendLog: path.join(dataRoot, "logs", "backend.log"),
     appLog: path.join(dataRoot, "logs", "erudi-backend.log"),
     controlDir: env.ERUDI_MOCK_CONTROL_DIR || null,
+    // The records the tests allowed (helpers/backendLog.js), for the scan of
+    // the whole run at its end (globalTeardown.js).
+    allowedErrorsFile: path.join(dataRoot, "e2e-allowed-backend-errors.ndjson"),
+    // The job summary the launcher writes to; null on a local run.
+    summaryFile: env.ERUDI_E2E_SUMMARY_FILE || null,
   };
 }

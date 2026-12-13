@@ -2,22 +2,32 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BackendLog, HOLD_TIMEOUT_ERROR, parseLogRecords, unexpectedErrors } from "./backendLog";
+import {
+  BackendLog,
+  LogCursor,
+  holdTimeoutError,
+  parseLogRecords,
+  readAllowedErrors,
+  recordAllowedErrors,
+  unattributedErrors,
+  unexpectedErrors,
+} from "./backendLog";
 
 // The file format of backend/src/core/logging.py (FILE_LOG_FORMAT).
-const line = (level, message) =>
-  `[${level}] 2026-12-13T10:00:00.000Z [-] - src.x - x.py:1 - ${message}`;
+const line = (level, message, at = "10:00:00.000") =>
+  `[${level}] 2026-12-13T${at}Z [-] - src.x - x.py:1 - ${message}`;
 
-const HOLD_EXPIRED = [
-  line("ERROR", "Agent streaming failed: llm=3 (Erudi Fixture), thread_id=12"),
-  "Traceback (most recent call last):",
-  '  File "chat_model.py", line 1, in astream',
-  "httpx.ReadError",
-].join("\n");
+const holdExpired = (threadId, exception = "httpx.ReadError") =>
+  [
+    line("ERROR", `Agent streaming failed: llm=3 (Erudi Fixture), thread_id=${threadId}`),
+    "Traceback (most recent call last):",
+    '  File "chat_model.py", line 1, in astream',
+    exception,
+  ].join("\n");
 
 describe("parseLogRecords", () => {
   it("keeps a traceback with the record it belongs to", () => {
-    const text = [line("INFO", "boot"), HOLD_EXPIRED, line("WARNING", "slow")].join("\n") + "\n";
+    const text = [line("INFO", "boot"), holdExpired(12), line("WARNING", "slow")].join("\n") + "\n";
     const records = parseLogRecords(text);
     expect(records.map((r) => r.level)).toEqual(["INFO", "ERROR", "WARNING"]);
     expect(records[1].message).toBe("Agent streaming failed: llm=3 (Erudi Fixture), thread_id=12");
@@ -33,43 +43,55 @@ describe("parseLogRecords", () => {
 describe("unexpectedErrors", () => {
   it("returns the ERROR and CRITICAL records no allowlist entry matches", () => {
     const records = parseLogRecords(
-      [
-        line("ERROR", "boom"),
-        line("CRITICAL", "worse"),
-        line("WARNING", "fine"),
-        HOLD_EXPIRED,
-      ].join("\n")
+      [line("ERROR", "boom"), line("CRITICAL", "worse"), line("WARNING", "fine")].join("\n")
     );
-    expect(unexpectedErrors(records).map((r) => r.message)).toEqual([
-      "boom",
-      "worse",
-      "Agent streaming failed: llm=3 (Erudi Fixture), thread_id=12",
-    ]);
-    expect(unexpectedErrors(records, [HOLD_TIMEOUT_ERROR, /^boom$/]).map((r) => r.level)).toEqual([
-      "CRITICAL",
-    ]);
+    expect(unexpectedErrors(records).map((r) => r.message)).toEqual(["boom", "worse"]);
+    // A RegExp is matched against the message, a function gets the record.
+    expect(unexpectedErrors(records, [/^boom$/]).map((r) => r.level)).toEqual(["CRITICAL"]);
+    expect(
+      unexpectedErrors(records, [(r) => r.level === "CRITICAL"]).map((r) => r.message)
+    ).toEqual(["boom"]);
+  });
+});
+
+describe("holdTimeoutError", () => {
+  const records = (text) => parseLogRecords(text);
+
+  it("allows the line an expired hold leaves, for its own conversation only", () => {
+    const allow = holdTimeoutError({ threadId: 12 });
+    expect(unexpectedErrors(records(holdExpired(12)), [allow])).toEqual([]);
+    expect(unexpectedErrors(records(holdExpired(13)), [allow])).toHaveLength(1);
   });
 
-  it("allowlists exactly the line a hold that expires leaves (inference mock README)", () => {
-    expect(HOLD_TIMEOUT_ERROR.test("Agent streaming failed: llm=7 (Qwen 0.5B), thread_id=42")).toBe(
-      true
-    );
-    expect(HOLD_TIMEOUT_ERROR.test("Agent streaming failed: something else")).toBe(false);
-    expect(HOLD_TIMEOUT_ERROR.test("Title generation failed: llm=7 (x), thread_id=42")).toBe(false);
+  it("needs the cut connection's traceback: another stream failure stays an error", () => {
+    const allow = holdTimeoutError({ threadId: 12 });
+    expect(
+      unexpectedErrors(records(holdExpired(12, "ValueError: bad chunk")), [allow])
+    ).toHaveLength(1);
+  });
+
+  it("does not cover a child that died (the record then carries its crash)", () => {
+    const died = holdExpired(12).replace("thread_id=12", "thread_id=12; inference child exited 9");
+    expect(unexpectedErrors(records(died), [holdTimeoutError({ threadId: 12 })])).toHaveLength(1);
+  });
+
+  it("needs the conversation", () => {
+    expect(() => holdTimeoutError({})).toThrow(/threadId/);
   });
 });
 
 describe("BackendLog", () => {
   let dir;
+  let file;
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "erudi-log-"));
+    file = path.join(dir, "backend.log");
   });
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("reads only what was written after a mark", () => {
-    const file = path.join(dir, "backend.log");
     fs.writeFileSync(file, line("ERROR", "before the test") + "\n");
     const log = new BackendLog(file);
     const mark = log.mark();
@@ -82,7 +104,6 @@ describe("BackendLog", () => {
       "before the test",
       "during the test",
     ]);
-    expect(log.textSince(mark)).toContain("during");
   });
 
   it("reads an absent log as empty", () => {
@@ -91,12 +112,108 @@ describe("BackendLog", () => {
     expect(log.errorsSince(0)).toEqual([]);
   });
 
-  it("starts over when the file rotated under the mark", () => {
-    const file = path.join(dir, "backend.log");
-    fs.writeFileSync(file, line("INFO", "x".repeat(500)) + "\n");
+  it("follows the rotation: what moved to backend.log.N after the mark is still read", () => {
+    // RotatingFileHandler: backend.log.1 -> .2, backend.log -> .1, a new backend.log.
+    fs.writeFileSync(file, line("ERROR", "old") + "\n");
     const log = new BackendLog(file);
     const mark = log.mark();
-    fs.writeFileSync(file, line("ERROR", "after rotation") + "\n");
-    expect(log.errorsSince(mark).map((r) => r.message)).toEqual(["after rotation"]);
+    fs.appendFileSync(file, line("ERROR", "before the rotation") + "\n");
+    fs.renameSync(file, `${file}.1`);
+    fs.writeFileSync(file, line("ERROR", "after the first rotation") + "\n");
+    fs.renameSync(`${file}.1`, `${file}.2`);
+    fs.renameSync(file, `${file}.1`);
+    fs.writeFileSync(file, line("ERROR", "after the second rotation") + "\n");
+    expect(log.errorsSince(mark).map((r) => r.message)).toEqual([
+      "before the rotation",
+      "after the first rotation",
+      "after the second rotation",
+    ]);
+  });
+
+  it("orders the backups numerically, oldest first", () => {
+    for (const n of [10, 9, 2, 1]) fs.writeFileSync(`${file}.${n}`, line("ERROR", `b${n}`) + "\n");
+    fs.writeFileSync(file, line("ERROR", "current") + "\n");
+    expect(new BackendLog(file).errorsSince(0).map((r) => r.message)).toEqual([
+      "b10",
+      "b9",
+      "b2",
+      "b1",
+      "current",
+    ]);
+  });
+});
+
+describe("LogCursor", () => {
+  let dir;
+  let file;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "erudi-cursor-"));
+    file = path.join(dir, "backend.log");
+    fs.writeFileSync(file, "");
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("gives each test the window since the previous test settled", () => {
+    const cursor = new LogCursor(new BackendLog(file));
+    fs.appendFileSync(file, line("ERROR", "first test") + "\n");
+    expect(cursor.settle().unexpected.map((r) => r.message)).toEqual(["first test"]);
+    // Written between two tests: the next test answers for it.
+    fs.appendFileSync(file, line("ERROR", "between the tests") + "\n");
+    fs.appendFileSync(file, line("ERROR", "second test") + "\n");
+    expect(cursor.settle().unexpected.map((r) => r.message)).toEqual([
+      "between the tests",
+      "second test",
+    ]);
+    expect(cursor.settle().unexpected).toEqual([]);
+  });
+
+  it("starts where the run started, not where the test started", () => {
+    fs.appendFileSync(file, line("ERROR", "before the run") + "\n");
+    const cursor = new LogCursor(new BackendLog(file));
+    fs.appendFileSync(file, line("ERROR", "before the first test") + "\n");
+    expect(cursor.settle().unexpected.map((r) => r.message)).toEqual(["before the first test"]);
+  });
+
+  it("splits what the test allowed from what it did not", () => {
+    const cursor = new LogCursor(new BackendLog(file));
+    fs.appendFileSync(file, holdExpired(7) + "\n" + line("ERROR", "boom") + "\n");
+    const { unexpected, allowed } = cursor.settle([holdTimeoutError({ threadId: 7 })]);
+    expect(unexpected.map((r) => r.message)).toEqual(["boom"]);
+    expect(allowed.map((r) => r.message)).toEqual([
+      "Agent streaming failed: llm=3 (Erudi Fixture), thread_id=7",
+    ]);
+  });
+});
+
+describe("the whole-run scan", () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "erudi-scan-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reports every ERROR no test allowed, wherever it was written", () => {
+    const file = path.join(dir, "backend.log");
+    const registry = path.join(dir, "allowed.ndjson");
+    fs.writeFileSync(file, line("ERROR", "at boot", "09:00:00.000") + "\n");
+    const log = new BackendLog(file);
+    const cursor = new LogCursor(log); // the run starts after the boot
+    fs.appendFileSync(file, holdExpired(7) + "\n");
+    const allowed = cursor.settle([holdTimeoutError({ threadId: 7 })]).allowed;
+    fs.appendFileSync(file, line("ERROR", "at the end") + "\n");
+    recordAllowedErrors(registry, allowed);
+    expect(readAllowedErrors(registry).size).toBe(1);
+    expect(unattributedErrors(log, readAllowedErrors(registry)).map((r) => r.message)).toEqual([
+      "at boot",
+      "at the end",
+    ]);
+  });
+
+  it("reads an absent registry as nothing allowed", () => {
+    expect(readAllowedErrors(path.join(dir, "missing.ndjson")).size).toBe(0);
   });
 });
