@@ -18,6 +18,7 @@ import functools
 from typing import TYPE_CHECKING, Optional
 
 from src.agents.chat_model import erudi_chat_openai_class
+from src.agents.image_costs import ImagePricer
 from src.agents.reasoning_effort import EffortPlan
 from src.engines.memory_budget import budget_digit_tokens
 from src.engines.working_window import working_context_tokens
@@ -137,6 +138,11 @@ def build_chat_model(
     # What a digit costs on this child's tokenizer, for the output budget (a
     # static fact read once per child from its tokenizer.json, MLX only).
     digit_tokens = budget_digit_tokens(engine)
+    # What an image costs on this model, read from its own files (its
+    # processor configuration, or its llama.cpp projector): the output budget,
+    # the first-chunk budget and the request stamp count each image at it.
+    rule_of = getattr(engine, "image_token_rule", None)
+    image_pricer = ImagePricer(rule_of(llm.link) if callable(rule_of) and llm.link else None)
 
     # Extra sampling params absent from the OpenAI wire schema. mlx_vlm.server reads
     # the HF names natively; llama.cpp engines translate them to their wire names
@@ -236,6 +242,7 @@ def build_chat_model(
         auto_output_budget=auto_output_budget,
         kb_additions=kb_additions or "",
         digit_tokens=digit_tokens,
+        image_pricer=image_pricer,
         preflight_retry=preflight_retry,
         abandon_hook=abandon_hook,
         complete_hook=complete_hook,

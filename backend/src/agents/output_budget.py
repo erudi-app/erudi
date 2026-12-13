@@ -20,7 +20,9 @@ own answers. What replaces it is arithmetic:
   KB block, a tool result -- at the script weight of its own text, with the
   budget's settings (CJK at 0.65 token per character, no floor: here an
   over-estimate silently truncates the answer). The tool schemas the call
-  carries are counted too. ``exact`` is the part costed from
+  carries are counted too, and each image at what it costs the loaded model
+  (``src.agents.image_costs``: its stored, measured cost, else the model's
+  formula). ``exact`` is the part costed from
   ``output_tokens``.
 - The margin covers what the estimate still cannot see: the chat template's
   own tokens and the error left in the estimated part (never in the exact
@@ -68,6 +70,7 @@ from __future__ import annotations
 import os
 from typing import Any, Iterable, Optional
 
+from src.agents.image_costs import ImagePricer
 from src.agents.token_accounting import (
     BUDGET_DENSE_TOKENS,
     GROUPED_DIGIT_TOKENS,
@@ -116,6 +119,7 @@ def estimate_prompt(
     *,
     tools: Optional[Iterable[Any]] = None,
     digit_tokens: float = GROUPED_DIGIT_TOKENS,
+    pricer: Optional[ImagePricer] = None,
 ) -> RealTokens:
     """The request's size in real tokens, with the budget's settings (what
     ``compute_output_budget`` sizes against). Raises on a message shape the
@@ -125,6 +129,7 @@ def estimate_prompt(
         dense=BUDGET_DENSE_TOKENS,
         tools=tools,
         digit_tokens=digit_tokens,
+        pricer=pricer,
     )
 
 
@@ -135,6 +140,7 @@ def compute_output_budget(
     *,
     tools: Optional[Iterable[Any]] = None,
     digit_tokens: float = GROUPED_DIGIT_TOKENS,
+    pricer: Optional[ImagePricer] = None,
 ) -> Optional[int]:
     """Tokens this call may generate, or ``None`` to leave the caller's value.
 
@@ -142,15 +148,17 @@ def compute_output_budget(
     usage through the strippers and the fold) and ``tools`` the schemas it
     carries. ``digit_tokens`` is what a digit costs on the loaded tokenizer
     (``memory_budget.budget_digit_tokens``: 1.0 when it splits digits one by
-    one, the grouped 0.34 otherwise or when unknown). Pure: the environment is read by :func:`output_budget_override`,
-    which the caller passes in, so the arithmetic stays testable on its own.
+    one, the grouped 0.34 otherwise or when unknown), and ``pricer`` what an
+    image costs on the loaded model (``src.agents.image_costs``). Pure: the
+    environment is read by :func:`output_budget_override`, which the caller
+    passes in, so the arithmetic stays testable on its own.
     """
     if override is not None:
         return override
     if not effective_window_tokens or effective_window_tokens <= 0:
         return None
     try:
-        prompt = estimate_prompt(messages, tools=tools, digit_tokens=digit_tokens)
+        prompt = estimate_prompt(messages, tools=tools, digit_tokens=digit_tokens, pricer=pricer)
     except Exception:
         # The budget is an optimisation over a working default; it must never
         # be the reason a turn fails. A message shape the counter cannot read

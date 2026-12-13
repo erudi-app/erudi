@@ -1,0 +1,58 @@
+{
+  "_comment": "The image-sizing fields of public model configurations (config.json, preprocessor_config.json, processor_config.json), trimmed to what src.engines.image_tokens reads. Sources: Qwen/Qwen2.5-VL-7B-Instruct, Qwen/Qwen3-VL-4B-Instruct, Qwen/Qwen3.5-4B, mlx-community/gemma-3-4b-it-4bit, mistral-community/pixtral-12b, mistralai/Mistral-Small-3.1-24B-Instruct-2503, microsoft/Phi-3.5-vision-instruct.",
+  "qwen2_5_vl": {
+    "config": {"model_type": "qwen2_5_vl", "vision_config": {"patch_size": 14, "spatial_merge_size": 2}},
+    "preprocessor_config": {
+      "min_pixels": 3136,
+      "max_pixels": 12845056,
+      "patch_size": 14,
+      "temporal_patch_size": 2,
+      "merge_size": 2,
+      "image_processor_type": "Qwen2VLImageProcessor"
+    },
+    "processor_config": null
+  },
+  "qwen3_vl": {
+    "config": {"model_type": "qwen3_vl", "vision_config": {"patch_size": 16, "spatial_merge_size": 2}},
+    "preprocessor_config": {
+      "size": {"longest_edge": 16777216, "shortest_edge": 65536},
+      "patch_size": 16,
+      "temporal_patch_size": 2,
+      "merge_size": 2,
+      "image_processor_type": "Qwen2VLImageProcessorFast"
+    },
+    "processor_config": null
+  },
+  "qwen3_5": {
+    "config": {"model_type": "qwen3_5", "vision_config": {"patch_size": 16, "spatial_merge_size": 2}},
+    "preprocessor_config": null,
+    "processor_config": {
+      "image_processor": {
+        "size": {"longest_edge": 16777216, "shortest_edge": 65536},
+        "patch_size": 16,
+        "temporal_patch_size": 2,
+        "merge_size": 2
+      }
+    }
+  },
+  "gemma3": {
+    "config": {"model_type": "gemma3", "mm_tokens_per_image": 256, "vision_config": {"image_size": 896, "patch_size": 14}},
+    "preprocessor_config": {"size": {"height": 896, "width": 896}, "do_pan_and_scan": null, "image_processor_type": "Gemma3ImageProcessor"},
+    "processor_config": {"image_seq_length": 256, "processor_class": "Gemma3Processor"}
+  },
+  "pixtral": {
+    "config": {"model_type": "llava", "vision_config": {"model_type": "pixtral", "patch_size": 16, "image_size": 1024}},
+    "preprocessor_config": {"patch_size": {"height": 16, "width": 16}, "size": {"longest_edge": 1024}, "image_processor_type": "PixtralImageProcessor"},
+    "processor_config": null
+  },
+  "mistral3": {
+    "config": {"model_type": "mistral3", "spatial_merge_size": 2, "vision_config": {"patch_size": 14, "image_size": 1540}},
+    "preprocessor_config": {"patch_size": 14, "size": {"longest_edge": 1540}, "image_processor_type": "PixtralImageProcessor"},
+    "processor_config": null
+  },
+  "phi3_v": {
+    "config": {"model_type": "phi3_v", "img_processor": {"num_img_tokens": 144}},
+    "preprocessor_config": {"num_crops": 4, "image_processor_type": "Phi3VImageProcessor"},
+    "processor_config": null
+  }
+}
