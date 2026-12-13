@@ -70,7 +70,7 @@ def quit_command(layout: AppLayout, main_pid: int, main_exe: str) -> list[str] |
     `pkill -TERM -f Erudi` without matching unrelated command lines).
     """
     if layout.os_name == "darwin" and layout.app_path and layout.app_path.suffix == ".app":
-        bundle_exe = str(layout.app_path / "Contents" / "MacOS") + "/"
+        bundle_exe = (layout.app_path / "Contents" / "MacOS").as_posix() + "/"
         if main_exe.startswith(bundle_exe):
             return ["osascript", "-e", f'quit app "{layout.app_path.stem}"']
     if layout.os_name == "windows":
