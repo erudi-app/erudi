@@ -370,7 +370,7 @@ class MLX_Engine(BaseChatServerEngine):
         ``config.json``, ``preprocessor_config.json``,
         ``processor_config.json``). Unreadable -> the unknown rule, with a
         WARNING: its images are then counted 2,048 tokens each."""
-        from src.engines.image_tokens import UNKNOWN_RULE, image_token_rule_for_mlx
+        from src.engines.image_tokens import image_token_rule_for_mlx, unknown_rule
 
         try:
             return image_token_rule_for_mlx(cls._resolve_model_artifact(llm_local_path))
@@ -380,7 +380,7 @@ class MLX_Engine(BaseChatServerEngine):
                 f"[MLX_Engine] image token rule unreadable for {llm_local_path}: "
                 f"{type(exc).__name__}: {exc}"
             )
-            return UNKNOWN_RULE
+            return unknown_rule("mlx:?")
 
     @classmethod
     def _spawn_child(

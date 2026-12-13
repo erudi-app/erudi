@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 from src.engines.image_tokens import (
+    UNKNOWN,
+    UNKNOWN_FAMILY_PATCHES,
     UNKNOWN_FAMILY_TOKENS,
     UNKNOWN_RULE,
     image_token_rule_for_mlx,
@@ -71,9 +73,135 @@ def test_pixtral_and_mistral_small_count_a_break_per_row():
 
 
 def test_an_unknown_family_or_size_falls_back_to_2048():
-    assert _mlx_rule("phi3_v") is UNKNOWN_RULE
-    assert UNKNOWN_RULE.tokens(2000, 1500) == UNKNOWN_FAMILY_TOKENS == 2048
+    assert _mlx_rule("phi3_v").kind == UNKNOWN
+    assert _mlx_rule("phi3_v").tokens(2000, 1500) == UNKNOWN_FAMILY_TOKENS == 2048
+    assert UNKNOWN_RULE.tokens(2000, 1500) == 2048
     assert QWEN3.tokens(None, None) == 2048
+
+
+def test_an_unknown_family_is_specific_to_its_model():
+    """A cost measured under one unknown model is never read as measured by
+    another unknown model."""
+    phi = _mlx_rule("phi3_v")
+    llava = rule_from_hf_configs({"model_type": "llava_next"}, None, None)
+    mlp = rule_from_mmproj(_mmproj("mlp", 14))
+    assert phi.family == "unknown:mlx:phi3_v"
+    assert llava.family == "unknown:mlx:llava_next"
+    assert mlp.family == "unknown:gguf:mlp"
+    assert len({phi.family, llava.family, mlp.family, UNKNOWN_RULE.family}) == 4
+
+
+# ===================== the classification follows the model, not the key shapes =====================
+
+
+def test_a_qwen_config_without_merge_size_takes_qwens_default_merge():
+    preprocessor = dict(CONFIGS["qwen3_vl"]["preprocessor_config"])
+    del preprocessor["merge_size"]
+    rule = rule_from_hf_configs(CONFIGS["qwen3_vl"]["config"], preprocessor, None)
+    assert rule.tokens(2000, 1500) == QWEN3.tokens(2000, 1500) == 2914
+
+
+def test_a_qwen_config_without_min_pixels_takes_mlx_vlm_default():
+    preprocessor = dict(CONFIGS["qwen2_5_vl"]["preprocessor_config"])
+    del preprocessor["min_pixels"]
+    rule = rule_from_hf_configs(CONFIGS["qwen2_5_vl"]["config"], preprocessor, None)
+    assert rule.min_pixels == 3136
+
+
+def test_an_unknown_model_with_pixtral_shaped_keys_is_not_read_as_pixtral():
+    """``size.longest_edge`` is an area for Qwen and an edge for Pixtral: the
+    model type decides, never the key shape."""
+    rule = rule_from_hf_configs(
+        {"model_type": "foo_vl"},
+        {"patch_size": 14, "size": {"longest_edge": 1024}},
+        None,
+    )
+    assert rule.kind == UNKNOWN
+
+
+def test_glm4v_falls_back_to_the_unknown_rule():
+    rule = rule_from_hf_configs(
+        {"model_type": "glm4v"},
+        {"patch_size": 14, "merge_size": 2, "size": {"longest_edge": 9633792}},
+        None,
+    )
+    assert rule.kind == UNKNOWN
+
+
+# ===================== the encoder's work: patches, before any merge =====================
+
+
+def test_the_encoder_patches_of_each_family():
+    assert QWEN3.patches(2000, 1500) == 2914 * 4
+    assert GEMMA3.patches(2000, 1500) == (896 // 14) ** 2 == 4096
+    assert _mlx_rule("pixtral").patches(4000, 3000) == 48 * 64
+    assert _mlx_rule("mistral3").patches(4000, 3000) == 42 * 55 * 4
+    gemma3_gguf = rule_from_mmproj(_mmproj("gemma3", 14, **{"clip.vision.image_size": 896}))
+    assert gemma3_gguf.patches(2000, 1500) == 4096
+    gemma4 = rule_from_mmproj(_mmproj("gemma4v", 16))
+    assert gemma4.patches(4000, 3000) == 1064 * 9
+    assert _mlx_rule("phi3_v").patches(2000, 1500) == UNKNOWN_FAMILY_PATCHES
+    assert QWEN3.patches(None, None) == UNKNOWN_FAMILY_PATCHES
+
+
+# ===================== cross-checked against the vendored mlx_vlm =====================
+
+
+def _mlx_vlm_models():
+    import sys
+
+    if sys.platform != "darwin":
+        pytest.skip("mlx_vlm ships on macOS only")
+    return pytest.importorskip("mlx_vlm.models")
+
+
+_SIZES = [(2000, 1500), (4000, 3000), (1920, 1080), (1080, 1920), (10, 10), (31, 4000), (1023, 17)]
+
+
+@pytest.mark.parametrize(
+    "name,default_patch", [("qwen3_vl", 16), ("qwen3_5", 16), ("qwen2_5_vl", 14)]
+)
+def test_the_qwen_formula_matches_mlx_vlm(tmp_path, name, default_patch):
+    _mlx_vlm_models()
+    from mlx_vlm.models.qwen3_vl.processing_qwen3_vl import (
+        Qwen3VLImageProcessor,
+        _qwen_vl_image_kwargs,
+    )
+
+    entry = CONFIGS[name]
+    for file in ("preprocessor_config", "processor_config"):
+        if entry[file] is not None:
+            (tmp_path / f"{file}.json").write_text(json.dumps(entry[file]))
+    processor = Qwen3VLImageProcessor(**_qwen_vl_image_kwargs(str(tmp_path), default_patch))
+    rule = _mlx_rule(name)
+    for width, height in _SIZES:
+        assert rule.tokens(width, height) == processor.num_image_tokens(height, width), (
+            width,
+            height,
+        )
+
+
+@pytest.mark.parametrize("name,edge,cell", [("pixtral", 1024, 16), ("mistral3", 1540, 28)])
+def test_the_pixtral_formula_matches_mlx_vlm(name, edge, cell):
+    _mlx_vlm_models()
+    from mlx_vlm.models.pixtral.image_processing_pixtral import get_resize_output_image_size
+
+    rule = _mlx_rule(name)
+    for width, height in _SIZES:
+        resized_h, resized_w = get_resize_output_image_size((height, width), edge, cell)
+        rows, cols = resized_h // cell, resized_w // cell
+        # [IMG] per cell, [IMG_BREAK] after every row but the last, [IMG_END].
+        assert rule.tokens(width, height) == rows * cols + (rows - 1) + 1, (width, height)
+
+
+def test_the_gemma3_count_matches_mlx_vlm():
+    _mlx_vlm_models()
+    import inspect
+
+    from mlx_vlm.models.gemma3.processing_gemma3 import Gemma3Processor
+
+    default = inspect.signature(Gemma3Processor.__init__).parameters["image_seq_length"].default
+    assert GEMMA3.tokens(2000, 1500) == default == 256
 
 
 def _mmproj(projector, patch, **extra):
@@ -110,8 +238,8 @@ def test_a_mixed_modality_projector_names_its_vision_type_apart():
 
 
 def test_an_unknown_projector_is_the_unknown_rule():
-    assert rule_from_mmproj(_mmproj("mlp", 14)) is UNKNOWN_RULE
-    assert rule_from_mmproj({}) is UNKNOWN_RULE
+    assert rule_from_mmproj(_mmproj("mlp", 14)).kind == UNKNOWN
+    assert rule_from_mmproj({}).kind == UNKNOWN
 
 
 def test_mlx_and_gguf_of_one_model_are_two_families():
@@ -146,7 +274,7 @@ def test_an_unreadable_mlx_config_is_the_unknown_rule_and_a_warning(tmp_path, ca
 
     (tmp_path / "config.json").write_text("{not json")
     with caplog.at_level(logging.WARNING):
-        assert MLX_Engine.image_token_rule(tmp_path) is UNKNOWN_RULE
+        assert MLX_Engine.image_token_rule(tmp_path).kind == UNKNOWN
     assert any("image token rule unreadable" in r.getMessage() for r in caplog.records)
 
 
@@ -186,7 +314,7 @@ def test_a_llama_cpp_model_without_a_projector_is_the_unknown_rule(tmp_path):
     from src.engines.cpu_engine import CPU_Engine
 
     (tmp_path / "model-q4_k_m.gguf").write_bytes(b"GGUF")
-    assert CPU_Engine.image_token_rule(tmp_path) is UNKNOWN_RULE
+    assert CPU_Engine.image_token_rule(tmp_path).kind == UNKNOWN
 
 
 def test_the_base_engine_knows_no_rule():
