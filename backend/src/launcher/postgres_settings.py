@@ -47,7 +47,9 @@ KB_STORE_POOL_MAX_OVERFLOW = 2
 POOL_TIMEOUT_SECONDS = 30
 
 # The LangGraph `AsyncPostgresSaver` (`src/agents/checkpoint.py`): one
-# connection held for the app's lifetime.
+# connection held for the app's lifetime. The deletion of a thread's older
+# checkpoints (`prune_thread`) runs on it, under the saver's lock, and opens
+# none of its own.
 CHECKPOINTER_CONNECTIONS = 1
 
 # `run_migrations` (`src/database/migrations.py`) opens an engine of its own

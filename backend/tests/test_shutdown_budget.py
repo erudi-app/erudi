@@ -20,6 +20,7 @@ import run
 from src.agents.runner import INTERRUPTED_WRITE_TIMEOUT_S
 from src.core import api
 from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
+from src.domains.conversations.checkpoint_prunes import CHECKPOINT_PRUNE_CANCEL_SECONDS
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
 from src.ingestion.chunking import REAPER_JOIN_TIMEOUT_S
 
@@ -42,6 +43,7 @@ def test_the_backend_values_are_the_table_s():
     assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS == _BACKEND["graceful_shutdown_timeout_seconds"]
     assert api.CONVERSATION_WORK_STOP_SECONDS == _BACKEND["conversation_work_stop_seconds"]
     assert api.LOAD_STOP_TIMEOUT_SECONDS == _BACKEND["load_stop_seconds"]
+    assert CHECKPOINT_PRUNE_CANCEL_SECONDS == _BACKEND["checkpoint_prune_cancel_seconds"]
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
@@ -56,11 +58,16 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
         # (``run.request_shutdown``), and the lifespan waits for it at most
         # ``LOAD_STOP_TIMEOUT_SECONDS`` from that moment (#818): it runs
         # beside uvicorn's wait, the conversation drain and the downloads.
+        # The checkpoint prune is cancelled as the lifespan shutdown begins,
+        # after uvicorn's wait, and waited for at most
+        # ``CHECKPOINT_PRUNE_CANCEL_SECONDS`` from then (#815): beside the
+        # conversation drain and the downloads.
         + max(
             run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS
             + api.CONVERSATION_WORK_STOP_SECONDS
             + api.DOWNLOAD_STOP_TIMEOUT_SECONDS,
             api.LOAD_STOP_TIMEOUT_SECONDS,
+            run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + CHECKPOINT_PRUNE_CANCEL_SECONDS,
         )
         + SHUTDOWN_PURGE_SECONDS
         + _CHILD_JOINS_S
@@ -73,6 +80,16 @@ def test_the_load_stop_never_lengthens_a_clean_shutdown():
     """Its bound runs from the stop request, which comes before uvicorn's
     wait and the conversation drain: shorter than those, it adds nothing."""
     assert api.LOAD_STOP_TIMEOUT_SECONDS <= (
+        run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + api.CONVERSATION_WORK_STOP_SECONDS
+    )
+
+
+def test_the_prune_cancel_never_lengthens_a_clean_shutdown():
+    """Its bound runs from the cancel request, the start of the lifespan
+    shutdown, which the conversation drain follows: shorter than the drain,
+    it adds nothing."""
+    assert CHECKPOINT_PRUNE_CANCEL_SECONDS <= api.CONVERSATION_WORK_STOP_SECONDS
+    assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + CHECKPOINT_PRUNE_CANCEL_SECONDS <= (
         run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + api.CONVERSATION_WORK_STOP_SECONDS
     )
 
