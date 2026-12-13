@@ -54,6 +54,7 @@ from src.agents.runner import (
     not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
+from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
     ConversationRepository,
@@ -1618,6 +1619,11 @@ class ConversationService:
                         trace.append(event)
                         yield _ndjson(event)
             await _persist_assistant_once()
+            # The thread's older checkpoints, which nothing reads again, go
+            # on the prune worker (#815): neither ``done`` nor the next turn
+            # waits for it. Only here: a turn stopped by the client or by the
+            # backend leaves them to the next turn that ends normally.
+            checkpoint_prunes.schedule(self.checkpointer, conversation_id)
             yield _ndjson(_done_event(user_message_id, assistant_message_id))
         except TurnStopped:
             # The backend is stopping (#817): the runner closed the turn in
