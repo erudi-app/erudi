@@ -28,6 +28,11 @@ jobs:
   backend-ci:
     name: backend-ci (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # `actions: read`: when the real-server contract is skipped for
+    # infrastructure, its bound asks the Actions API for its last green run.
+    permissions:
+      contents: read
+      actions: read
     # All three legs are merge gates: a platform-specific failure blocks the
     # merge like any other.
     strategy:
@@ -138,3 +143,72 @@ jobs:
         run: |
           cd backend
           venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --ignore=tests/e2e -m "not mlx_only and not quality"
+
+      # ── The minimal real-server contract (ubuntu leg only): the real
+      #    llama-server, compiled from the pinned submodule, answers the wire
+      #    contract the inference mock is held to (tests/contract,
+      #    docs/dev/contracts.md). It runs even when the suite above failed:
+      #    the two signals are independent.
+      #
+      #    The submodule is fetched on every run (the suite generates its model
+      #    from the submodule's vocabulary). Failing to fetch it is the one
+      #    infrastructure skip: the contract step is skipped, and the bound
+      #    step annotates it and fails once no run has passed the contract for
+      #    seven days. The compiled server is cached by the submodule's commit
+      #    and the build script; a miss compiles it (about 6 minutes), never a
+      #    skip.
+      - name: Fetch the llama.cpp submodule (real-server contract)
+        id: llama-source
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          for attempt in 1 2 3; do
+            if git submodule update --init --depth 1 backend/forks/llama-cpp; then
+              echo "infra=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::warning::fetching the llama.cpp submodule failed (attempt $attempt)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          echo "infra=the llama.cpp submodule could not be fetched" >> "$GITHUB_OUTPUT"
+
+      - name: Cache key of the contract's llama-server
+        id: llama-key
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: echo "commit=$(git ls-tree HEAD backend/forks/llama-cpp | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the contract's llama-server (cache)
+        id: llama-cache
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-source.outputs.infra == '' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: backend/artifacts/llama-cpp/cpu/bin/llama-server
+          key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
+
+      - name: Compile the contract's llama-server (cache miss)
+        id: llama-compile
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-source.outputs.infra == '' && steps.llama-cache.outputs.cache-hit != 'true' }}
+        run: bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
+
+      - name: Save the contract's llama-server (cache)
+        if: ${{ !cancelled() && steps.llama-compile.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: backend/artifacts/llama-cpp/cpu/bin/llama-server
+          key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
+
+      # The step name is what the bound below looks for in past runs
+      # (scripts/ci/llama_contract_infra.py, STEP_NAME): rename both or neither.
+      - name: Real llama-server contract
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-source.outputs.infra == '' }}
+        env:
+          ERUDI_LLAMA_CONTRACT_SERVER: ${{ github.workspace }}/backend/artifacts/llama-cpp/cpu/bin/llama-server
+        run: |
+          cd backend
+          venv/bin/python -m pytest tests/contract/test_real_llama_contract.py -q -rs -m "not mlx_only and not quality"
+
+      - name: Real llama-server contract skipped (INFRA bound)
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-source.outputs.infra != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INFRA_REASON: ${{ steps.llama-source.outputs.infra }}
+        run: python scripts/ci/llama_contract_infra.py --reason "$INFRA_REASON"
