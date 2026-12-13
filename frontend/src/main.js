@@ -42,6 +42,11 @@ const {
 const { describeProcessGone, formatMainRecord, stripAnsi } = require("./utils/mainLog");
 const { createBackendStartTracker, requestStop } = require("./utils/backendStartTracker");
 const { configureUpdater, createUpdaterWiring } = require("./utils/updaterWiring");
+const {
+  DISABLE_AUTOUPDATE_ENV,
+  autoUpdateDisabled,
+  readAppMetadata,
+} = require("./utils/smokeBuild");
 const { createElectronConversationSave, isAppWindowEvent } = require("./utils/conversationSave");
 const { createAttentionNotifier } = require("./utils/attentionNotifier");
 const { createOverlayDot } = require("./utils/overlayDot");
@@ -98,6 +103,15 @@ if (dataLocations.instanceRoot) {
 // electron-updater ships with every packaged build, so a require that fails
 // is a packaging defect.
 let updaterLoadError = null;
+// A packaged smoke build (the end-to-end tests' build, utils/smokeBuild.js)
+// started with ERUDI_DISABLE_AUTOUPDATE=1 never loads the updater; a release
+// carries no marker, so the variable means nothing there. Logged below.
+const updaterSwitchedOff =
+  app.isPackaged &&
+  autoUpdateDisabled({
+    metadata: readAppMetadata(app.getAppPath(), fs.readFileSync),
+    env: process.env,
+  });
 // A claim that fails is logged once the log file exists (claimElectronFolders).
 let electronClaimError = null;
 const autoUpdater = setUpElectronPaths({
@@ -112,7 +126,7 @@ const autoUpdater = setUpElectronPaths({
     }
   },
   loadUpdater: () => {
-    if (!app.isPackaged) return null;
+    if (!app.isPackaged || updaterSwitchedOff) return null;
     try {
       const updater = require("electron-updater").autoUpdater;
       updater.logger = require("electron-log");
@@ -337,6 +351,9 @@ for (const line of appLogVersionLines(appLogVersionSwitch, app.getVersion())) lo
 log(`Starting app, log file: ${logFile}`);
 if (updaterLoadError) {
   logWarn("electron-updater could not be loaded; automatic updates are off", updaterLoadError);
+}
+if (updaterSwitchedOff) {
+  log(`Automatic updates are off: smoke build started with ${DISABLE_AUTOUPDATE_ENV}=1`);
 }
 
 // ── What no catch sees ────────────────────────────────────────────────────────
