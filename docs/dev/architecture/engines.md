@@ -8,8 +8,8 @@ OpenAI-compatible HTTP server in a child process and stream from it over SSE.
 ```text
 BaseEngine
 └── BaseChatServerEngine        ← shared: port pick, /health + chat-ping probe,
-    │                             SSE byte-buffer parser, atexit storage,
-    │                             last-used stamp, kwarg translation
+    │                             atexit storage, last-used stamp, kwarg
+    │                             translation (ChatOpenAI reads the SSE stream)
     ├── MLX_Engine               (mp.Process + mlx_vlm.server, ports 27300-27399)
     └── BaseLlamaCppEngine      ← shared CPU/CUDA: Popen, llama-server resolution,
         │                         GGUF picker, `repetition_penalty → repeat_penalty`

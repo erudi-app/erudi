@@ -201,9 +201,10 @@ How the child is launched differs:
   `mp.spawn` (configured in `backend/run.py` via `mp.freeze_support()` and
   `set_start_method("spawn", force=True)`), which re-executes the launcher in child mode.
 
-Shared lifecycle (port pick, two-stage `/health` + chat-ping probe, SSE byte-buffer
-parser, atexit storage, last-used stamp for the idle cleanup, kwarg translation) lives in
-`BaseChatServerEngine`; `BaseLlamaCppEngine` factors what is specific to `llama-server`.
+Shared lifecycle (port pick, two-stage `/health` + chat-ping probe, atexit storage,
+last-used stamp for the idle cleanup, kwarg translation) lives in `BaseChatServerEngine`;
+`BaseLlamaCppEngine` factors what is specific to `llama-server`. The SSE stream itself is
+read by `ChatOpenAI` (`Erudi_Chat_OpenAI`, built by `src/agents/model_factory.py`).
 See [Engines Architecture](dev/architecture/engines.md).
 
 ### Available engines
