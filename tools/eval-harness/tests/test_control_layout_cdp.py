@@ -1,3 +1,4 @@
+import os
 import json
 import time
 from pathlib import Path
@@ -193,7 +194,7 @@ def test_clean_env_drops_the_harness_virtualenv():
     env = clean_env(
         {
             "VIRTUAL_ENV": "/h/.venv",
-            "PATH": "/h/.venv/bin:/usr/bin",
+            "PATH": os.pathsep.join(["/h/.venv/bin", "/usr/bin"]),
             "PYTHONPATH": "/x",
             "UV_CACHE_DIR": "/c",
             "HOME": "/Users/u",

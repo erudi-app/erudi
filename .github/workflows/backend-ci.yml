@@ -147,9 +147,10 @@ jobs:
       # need no model, no network and no GPU; the ones that depend on the platform
       # skip themselves. The step runs even when the backend tests failed, so both
       # suites report; the timeout (pytest-timeout, from meta/dev.txt) is the harness's
-      # own, since it does not read backend/pytest.ini.
+      # own, since it does not read backend/pytest.ini. It runs without -x: the suite
+      # is short, and one run then reports every failure of a leg at once.
       - name: Eval harness tests
         if: ${{ !cancelled() }}
         run: |
           cd tools/eval-harness
-          ../../backend/venv/${{ matrix.venv_bin }}/python -m pytest tests ${{ matrix.fail_fast }} -q --timeout=300
+          ../../backend/venv/${{ matrix.venv_bin }}/python -m pytest tests -q --timeout=300
