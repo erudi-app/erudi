@@ -692,6 +692,45 @@ def test_the_smoke_gate_checks_it_froze_a_smoke_build():
     assert freeze < names.index(check["name"])
 
 
+_SMOKE_MARKER = "erudiSmokeBuild"
+
+
+@pytest.mark.unit
+def test_only_the_smoke_gate_marks_the_packaged_app_as_a_smoke_build():
+    # The marker electron-builder writes into the packaged package.json
+    # (-c.extraMetadata), the only thing that lets Electron honour
+    # ERUDI_DISABLE_AUTOUPDATE (frontend/src/utils/smokeBuild.js). A release,
+    # a local build and the shared builder config never carry it.
+    root = _BACKEND.parent
+    source = (root / "frontend/src/utils/smokeBuild.js").read_text(encoding="utf-8")
+    assert f'SMOKE_BUILD_KEY = "{_SMOKE_MARKER}"' in source
+    smoke = (root / ".github/workflows/app-build-smoke.yml").read_text(encoding="utf-8")
+    assert smoke.count(f"-c.extraMetadata.{_SMOKE_MARKER}=true") == 1
+    # An allowlist: every workflow, every script, the builder config and the
+    # package manifest are scanned, and only these may name the marker or the
+    # variable. The end-to-end launcher sets the variable for the app it
+    # starts; only the smoke gate packages an app that honours it.
+    allowed = {
+        ".github/workflows/app-build-smoke.yml": {_SMOKE_MARKER, "ERUDI_DISABLE_AUTOUPDATE"},
+        "scripts/ci/launch_packaged_app.py": {"ERUDI_DISABLE_AUTOUPDATE"},
+    }
+    scanned = [
+        *sorted((root / ".github/workflows").iterdir()),
+        *sorted(
+            p for p in (root / "scripts").rglob("*") if p.is_file() and "__pycache__" not in p.parts
+        ),
+        root / "frontend/electron-builder.yml",
+        root / "frontend/package.json",
+    ]
+    assert root / ".github/workflows/release.yml" in scanned
+    for path in scanned:
+        relative = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name in (_SMOKE_MARKER, "ERUDI_DISABLE_AUTOUPDATE"):
+            if name in text:
+                assert name in allowed.get(relative, set()), (relative, name)
+
+
 def _mentions(step, needle):
     env = step.get("env") or {}
     return any(needle in key for key in env) or needle in str(step.get("run", ""))

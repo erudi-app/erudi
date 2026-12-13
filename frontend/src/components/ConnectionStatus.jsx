@@ -96,6 +96,10 @@ export default function ConnectionStatus({
     backendReachable: true,
     dbState: "ok",
   });
+  // Whether a health poll has answered yet (success or failure): until then
+  // the pill shows its optimistic default, not a reading. Exposed as
+  // `data-checked` for the end-to-end suite.
+  const [checked, setChecked] = useState(false);
   // Connectivity needs no such guess: the operating system already knows the
   // answer. No request of our own, ever: the OS reports link changes as they
   // happen and the API client reports requests that died on the wire.
@@ -132,10 +136,14 @@ export default function ConnectionStatus({
         if (cancelled) return;
         const db = data && typeof data.db === "string" ? data.db : "ok";
         setHealth((s) => ({ ...s, backendReachable: true, dbState: db }));
+        setChecked(true);
       } catch {
         // Any failure/timeout means the local backend is not answering. A failed
         // poll is a state change, never a crash.
-        if (!cancelled) setHealth((s) => ({ ...s, backendReachable: false }));
+        if (!cancelled) {
+          setHealth((s) => ({ ...s, backendReachable: false }));
+          setChecked(true);
+        }
       } finally {
         clearTimeout(timer);
         controllers.delete(controller);
@@ -172,6 +180,9 @@ export default function ConnectionStatus({
 
   return (
     <div
+      data-testid="connection-status"
+      data-state={d.state}
+      data-checked={checked ? "true" : undefined}
       className="flex items-center gap-2.5 px-4 py-3 border-t border-white/10"
       title={t(`errors:connection.${d.state}.title`)}
     >

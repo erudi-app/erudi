@@ -16,7 +16,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.{js,jsx}"],
+    // e2e/: the unit tests of the end-to-end helpers (frontend/e2e/README.md).
+    // The Playwright specs themselves (*.spec.js) run against the packaged app,
+    // never here.
+    include: ["src/**/*.test.{js,jsx}", "e2e/**/*.test.js"],
     // Initializes i18next (English, inline resources) before every test file so
     // components render the exact English copy the assertions expect (#385).
     setupFiles: ["./src/test/setup.js"],

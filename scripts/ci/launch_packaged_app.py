@@ -20,6 +20,28 @@ spawns that backend) and checks, in order:
      for the backend (shutdown_budget.json), so an escalation never cuts the
      backend's own shutdown short.
 
+Given a command after `--` (the end-to-end suite, frontend/e2e), the script runs
+it between steps 2 and 3, while the app is up, and hands it the app through the
+environment: `ERUDI_E2E_CDP_PORT`, `ERUDI_E2E_BACKEND_PORT`,
+`ERUDI_E2E_DATA_ROOT`. The command does not run when the app did not come up;
+it is stopped after --command-timeout seconds; the app is closed and checked
+after it whatever its outcome.
+
+`--e2e` starts the app (and the command) in the end-to-end environment: the
+inference-mock seams armed with the checkout's doubles (the chat mock,
+tools/inference-mock/mock_server.py, and the embedding double), the mock's
+control directory under the data root, the Hugging Face endpoint pointed at a
+closed loopback port so nothing reaches the hub, and the updater off
+(`ERUDI_DISABLE_AUTOUPDATE=1`, honoured by a packaged smoke build only). These
+values replace the caller's, and the log names each variable it replaced
+(never the replaced value). `--e2e` refuses a data root that is not empty: the
+specs assume a first launch. The seams arm only in a smoke build (BUILD.md,
+"Smoke builds and release builds").
+
+The job summary is written as the run goes: the launch facts before the
+command, the command's own lines while it runs (it gets the summary file in
+`ERUDI_E2E_SUMMARY_FILE`), the close facts last.
+
 The app runs against a throwaway data root (ERUDI_DATA_ROOT: data, logs and
 Electron's folders all live under it), never the runner's real home. All
 durations count from the moment the app is started.
@@ -30,9 +52,11 @@ passes $GITHUB_STEP_SUMMARY) and a JSON result to --result-file.
 
 Usage:
     python scripts/ci/launch_packaged_app.py <app-executable> --data-root <dir>
-        [--xvfb] [--summary-file F] [--result-file F]
+        [--xvfb] [--e2e] [--summary-file F] [--result-file F] [--summary-title T]
+        [--command-cwd DIR] [--command-timeout S] [-- <command> ...]
 
-Exit codes: 0 = launched, answered, closed cleanly; 1 = any of those failed.
+Exit codes: 0 = launched, answered, closed cleanly (and the command, when
+given, exited 0); 1 = any of those failed.
 """
 
 import argparse
@@ -61,6 +85,31 @@ SHUTDOWN_BUDGET = (
 )
 GRACE_MARGIN_SECONDS = 10
 PLATFORM = sys.platform
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+# The seam variables the backend reads (backend/src/core/build_flags.py; the
+# tests hold these names to it) and the doubles they start, in the checkout.
+MOCK_INFERENCE_ARGV = "ERUDI_MOCK_INFERENCE_ARGV"
+MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
+MOCK_SERVER = pathlib.Path("tools/inference-mock/mock_server.py")
+EMBEDDING_DOUBLE = pathlib.Path("backend/tests/fixtures/fake_llama_embedding_server.py")
+# A closed loopback port: a request to the Hugging Face hub fails, as offline,
+# and no model can download. It fails at once on Linux and macOS; Windows
+# retries a refused connection and gives up after about 2 s. That costs boot.spec
+# nothing (the app makes no hub request at boot) and adds about 2 s to any spec
+# that makes one.
+UNREACHABLE_HF_ENDPOINT = "http://127.0.0.1:9"
+# The launch's own bounds (each one a ceiling, the run returns as soon as the
+# app answers), the suite's, and the close's (every graceful stage waits
+# Electron's grace, then the kill): run_e2e_suite.py adds them up against the
+# workflow step's timeout.
+DEFAULT_CDP_TIMEOUT_SECONDS = 120
+DEFAULT_HEALTH_TIMEOUT_SECONDS = 300
+DEFAULT_HEALTH_POLL_TIMEOUT_SECONDS = 60
+DEFAULT_COMMAND_TIMEOUT_SECONDS = 480
+XVFB_START_SECONDS = 20
+KILL_WAIT_SECONDS = 30
+BACKEND_GONE_WAIT_SECONDS = 15
 _T0 = time.monotonic()
 
 
@@ -284,7 +333,7 @@ def stop_app(proc, stages, grace: float) -> StopResult:
     log("app ignored every graceful stage: killing its process tree")
     kill_tree(proc)
     try:
-        proc.wait(timeout=30)
+        proc.wait(timeout=KILL_WAIT_SECONDS)
     except subprocess.TimeoutExpired:
         errors.append("kill: process still alive after 30s")
     return StopResult("kill", False, time.monotonic() - start, errors)
@@ -296,17 +345,44 @@ def leftover_postmasters(data_root) -> list:
     return sorted(pathlib.Path(data_root).rglob("postmaster.pid"))
 
 
-def render_summary(result: dict) -> str:
-    def seconds(key):
-        return f"{result[key]:.1f} s" if result.get(key) is not None else "not reached"
+def suite_line(result: dict) -> str | None:
+    """The command's outcome, or None when no command was given."""
+    if not result.get("command"):
+        return None
+    elapsed = result.get("command_seconds")
+    took = f" in {elapsed:.1f} s" if elapsed is not None else ""
+    if result.get("command_timed_out"):
+        return f"- Suite: timed out{took}"
+    code = result.get("command_exit")
+    if code is None:
+        return "- Suite: not run"  # the errors below say why
+    return f"- Suite: passed{took}" if code == 0 else f"- Suite: failed (exit {code}){took}"
 
+
+def _seconds(result, key):
+    return f"{result[key]:.1f} s" if result.get(key) is not None else "not reached"
+
+
+def render_launch_summary(result: dict, title: str = "Packaged app launch") -> str:
+    """The first part of the job summary, written before the command runs."""
     lines = [
-        f"### Packaged app launch ({result.get('os', '?')}, advisory)",
+        f"### {title} ({result.get('os', '?')}, advisory)",
         "",
         f"- Launched: {'yes' if result.get('launched') else 'no'}",
-        f"- Time to /json/version: {seconds('cdp_seconds')}",
-        f"- Backend health: {seconds('health_seconds')}"
+        f"- Time to /json/version: {_seconds(result, 'cdp_seconds')}",
+        f"- Backend health: {_seconds(result, 'health_seconds')}"
         + (f" (port {result['health_port']})" if result.get("health_port") else ""),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def render_close_summary(result: dict) -> str:
+    """The last part: the command's outcome, the close, the errors."""
+    lines = [""]
+    suite = suite_line(result)
+    if suite:
+        lines.append(suite)
+    lines += [
         f"- Clean shutdown: {'yes' if result.get('shutdown_clean') else 'no'}"
         + (
             f" (stage {result['shutdown_stage']}, {result['shutdown_seconds']:.1f} s)"
@@ -320,6 +396,11 @@ def render_summary(result: dict) -> str:
     for error in result.get("errors", []):
         lines.append(f"- Error: {error}")
     return "\n".join(lines) + "\n"
+
+
+def render_summary(result: dict, title: str = "Packaged app launch") -> str:
+    """The whole job summary: launch facts, the command's outcome, the close."""
+    return render_launch_summary(result, title) + render_close_summary(result)
 
 
 def _start_xvfb():
@@ -336,13 +417,15 @@ def _start_xvfb():
     )
     os.close(write_fd)
     try:
-        ready, _, _ = select.select([read_fd], [], [], 20)
+        ready, _, _ = select.select([read_fd], [], [], XVFB_START_SECONDS)
         number = os.read(read_fd, 32).decode().strip() if ready else ""
     finally:
         os.close(read_fd)
     if not number.isdigit():
         proc.kill()
-        raise RuntimeError(f"Xvfb gave no display number within 20s (exit {proc.poll()})")
+        raise RuntimeError(
+            f"Xvfb gave no display number within {XVFB_START_SECONDS}s (exit {proc.poll()})"
+        )
     return proc, f":{number}"
 
 
@@ -414,7 +497,9 @@ def _check_shutdown(proc, data_root, args, result) -> None:
     backend_gone = True
     if result["health_port"]:
         url = f"http://127.0.0.1:{result['health_port']}{HEALTH_PATH}"
-        deadline = time.monotonic() + 15  # the backend's own moment to release the port
+        deadline = (
+            time.monotonic() + BACKEND_GONE_WAIT_SECONDS
+        )  # the backend's own moment to release the port
         while poll_http(url, timeout=0, request_timeout=2.0).ok and time.monotonic() < deadline:
             time.sleep(1)
         backend_gone = not poll_http(url, timeout=0, request_timeout=2.0).ok
@@ -429,6 +514,90 @@ def _check_shutdown(proc, data_root, args, result) -> None:
     result["shutdown_clean"] = (
         stop.graceful and backend_gone and not leftovers and result["backend_stop_logged"]
     )
+
+
+def e2e_environment(data_root, repo_root=REPO_ROOT, python=sys.executable) -> dict:
+    """The end-to-end environment (`--e2e`) for an app under `data_root`.
+
+    The chat seam starts the inference mock in llama mode and the embedding
+    seam the embedding double, both with `python` (it must import `tokenizers`
+    for the double: the build venv does). The control directory is created
+    here so the suite can watch it before the mock first runs.
+    """
+    control = pathlib.Path(data_root) / "mock-control"
+    control.mkdir(parents=True, exist_ok=True)
+    return {
+        MOCK_INFERENCE_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / MOCK_SERVER)]),
+        MOCK_EMBEDDER_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / EMBEDDING_DOUBLE)]),
+        "ERUDI_MOCK_CONTROL_DIR": str(control),
+        "HF_ENDPOINT": UNREACHABLE_HF_ENDPOINT,
+        "ERUDI_DISABLE_AUTOUPDATE": "1",
+    }
+
+
+def run_command(command, env, cwd, timeout) -> tuple:
+    """Run `command` to its end or `timeout`; (exit code or None, timed out, seconds).
+
+    Its output goes to this script's own, so the CI log shows it in place.
+    `command[0]` is resolved on PATH first: on Windows a bare `node` or `npx`
+    is not found by CreateProcess otherwise.
+    """
+    executable = shutil.which(command[0], path=env.get("PATH")) or command[0]
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        [executable, *command[1:]],
+        env=env,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        **process_group_kwargs(),
+    )
+    try:
+        code = proc.wait(timeout=timeout)
+        return code, False, time.monotonic() - started
+    except subprocess.TimeoutExpired:
+        log(f"command still running after {timeout:g}s: stopping it")
+        kill_tree(proc)
+        try:
+            proc.wait(timeout=KILL_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            log(f"command still alive {KILL_WAIT_SECONDS}s after the kill")
+        return None, True, time.monotonic() - started
+
+
+def _run_suite(data_root, env, args, result) -> None:
+    """Between the launch and the close: the command, with the app's ports."""
+    if result["cdp_seconds"] is None or result["health_seconds"] is None:
+        log("the app did not come up: the command is not run")
+        return
+    suite_env = {
+        **env,
+        "ERUDI_E2E_CDP_PORT": str(result["cdp_port"]),
+        "ERUDI_E2E_BACKEND_PORT": str(result["health_port"]),
+        "ERUDI_E2E_DATA_ROOT": str(data_root),
+    }
+    if args.summary_file:
+        # The suite appends its tests to the job summary as they end, between
+        # the launch facts written above and the close facts written after.
+        suite_env["ERUDI_E2E_SUMMARY_FILE"] = str(args.summary_file)
+    log(f"running: {' '.join(args.command)}")
+    try:
+        code, timed_out, elapsed = run_command(
+            args.command, suite_env, args.command_cwd, args.command_timeout
+        )
+    except OSError as error:
+        result["errors"].append(f"command: {error}")
+        log(f"command could not start: {error}")
+        return
+    result["command_exit"] = code
+    result["command_timed_out"] = timed_out
+    result["command_seconds"] = round(elapsed, 1)
+    if timed_out:
+        result["errors"].append(f"command timed out after {args.command_timeout:g}s")
+    log(f"command ended: exit {code} in {elapsed:.1f}s (timed out: {timed_out})")
+
+
+def suite_ok(result: dict) -> bool:
+    return not result.get("command") or result.get("command_exit") == 0
 
 
 def run(args) -> dict:
@@ -446,9 +615,20 @@ def run(args) -> dict:
         "shutdown_seconds": None,
         "backend_stop_logged": False,
         "leftover_postmasters": [],
+        "command": args.command or None,
+        "command_exit": None,
+        "command_seconds": None,
+        "command_timed_out": False,
         "errors": [],
     }
     data_root = pathlib.Path(args.data_root).resolve()
+    if args.e2e and data_root.is_dir() and any(data_root.iterdir()):
+        # The specs assume a first launch: an earlier run's data would change
+        # what they see (the welcome dialog, the installed models, the log).
+        message = f"data root {data_root} is not empty: --e2e needs a fresh one (a first launch)"
+        result["errors"].append(message)
+        log(message)
+        return result
     data_root.mkdir(parents=True, exist_ok=True)
     output_log = data_root / "launch-output.log"
 
@@ -456,6 +636,14 @@ def run(args) -> dict:
     env["ERUDI_DATA_ROOT"] = str(data_root)
     env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner
     env.setdefault("ERUDI_LOG_LEVEL", "DEBUG")
+    if args.e2e:
+        # The run is what the specs assume (mocked, offline, no updater): these
+        # values replace the caller's. The log names the variable, never the
+        # value it replaced (an endpoint or an argv may carry a token).
+        for name, value in e2e_environment(data_root).items():
+            if env.get(name) not in (None, value):
+                log(f"{name} overridden for the end-to-end run")
+            env[name] = value
 
     xvfb = None
     if args.xvfb:
@@ -489,6 +677,12 @@ def run(args) -> dict:
         result["launched"] = True
         log(f"app started, pid {proc.pid}")
         _check_launch(proc, started, data_root, args, result)
+        # The launch facts reach the job summary now: a step cut by its timeout
+        # during the suite or the close still shows them.
+        _write(args.summary_file, render_launch_summary(result, args.summary_title), "a")
+        result["launch_summary_written"] = True
+        if args.command:
+            _run_suite(data_root, env, args, result)
     finally:
         if proc is not None:
             _check_shutdown(proc, data_root, args, result)
@@ -498,7 +692,7 @@ def run(args) -> dict:
                 xvfb.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 xvfb.kill()
-    if result["errors"]:
+    if result["errors"] or not suite_ok(result):
         log("--- app output (tail) ---")
         print(_tail(output_log), flush=True)
         for log_file in sorted(data_root.glob("logs/*.log")):
@@ -512,17 +706,17 @@ def main(argv=None) -> int:
     parser.add_argument("exe", help="the packaged app's executable")
     parser.add_argument("--arg", action="append", default=[], help="extra argument for the app")
     parser.add_argument("--data-root", required=True, help="throwaway ERUDI_DATA_ROOT")
-    parser.add_argument("--cdp-timeout", type=float, default=120)
+    parser.add_argument("--cdp-timeout", type=float, default=DEFAULT_CDP_TIMEOUT_SECONDS)
     parser.add_argument(
         "--health-timeout",
         type=float,
-        default=300,
+        default=DEFAULT_HEALTH_TIMEOUT_SECONDS,
         help="seconds, from the launch, for the app log to name the backend port",
     )
     parser.add_argument(
         "--health-poll-timeout",
         type=float,
-        default=60,
+        default=DEFAULT_HEALTH_POLL_TIMEOUT_SECONDS,
         help="seconds, once the port is named, for /erudi/health/ to answer status and db ok",
     )
     parser.add_argument(
@@ -532,9 +726,29 @@ def main(argv=None) -> int:
         help="seconds to wait after each quit request (default: Electron's own wait + margin)",
     )
     parser.add_argument("--xvfb", action="store_true", help="start Xvfb and set DISPLAY (Linux)")
+    parser.add_argument(
+        "--e2e",
+        action="store_true",
+        help="start the app in the end-to-end environment (seams armed, offline, no updater)",
+    )
     parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
+    parser.add_argument("--summary-title", default="Packaged app launch")
     parser.add_argument("--result-file")
+    parser.add_argument("--command-cwd", help="working directory of the command after --")
+    parser.add_argument(
+        "--command-timeout",
+        type=float,
+        default=DEFAULT_COMMAND_TIMEOUT_SECONDS,
+        help="seconds before the command after -- is stopped",
+    )
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Everything after the first `--` is the command run while the app is up.
+    command = []
+    if "--" in argv:
+        at = argv.index("--")
+        argv, command = argv[:at], argv[at + 1 :]
     args = parser.parse_args(argv)
+    args.command = command
 
     result = run(args)
     ok = (
@@ -542,10 +756,13 @@ def main(argv=None) -> int:
         and result["cdp_seconds"] is not None
         and result["health_seconds"] is not None
         and result["shutdown_clean"]
+        and suite_ok(result)
     )
-    summary = render_summary(result)
-    print(summary, flush=True)
-    _write(args.summary_file, summary, "a")
+    print(render_summary(result, args.summary_title), flush=True)
+    if result.get("launch_summary_written"):
+        _write(args.summary_file, render_close_summary(result), "a")
+    else:
+        _write(args.summary_file, render_summary(result, args.summary_title), "a")
     _write(args.result_file, json.dumps(result, indent=2), "w")
     log("PASS" if ok else "FAIL")
     return 0 if ok else 1

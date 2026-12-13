@@ -1,7 +1,7 @@
 # Inference mock
 
-Test tooling for the end-to-end suites that drive the packaged app without a
-model. `mock_server.py` stands in for the inference children (`llama-server`,
+Test tooling for the end-to-end suite that drives the packaged app without a
+model (`frontend/e2e/`; its README says how the app is started with the mocks). `mock_server.py` stands in for the inference children (`llama-server`,
 `mlx_vlm.server`, the MLX embedding child); the two `make_fixture_*.py`
 builders generate the tiny models the suites install. Nothing here ships in a
 release.

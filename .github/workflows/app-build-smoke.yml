@@ -4,8 +4,10 @@ name: App Build Smoke
 # + webpack renderer + electron-builder package (UNSIGNED, no publish) — then boot
 # the BUNDLED backend (Contents/Resources/backend) and assert it reaches "ready".
 # This validates that what we ship BUILDS and BOOTS (backend freeze + electron
-# packaging + backend bundling) on the real shippable artifact, without inference
-# (inference/scenarios stay in the manual draft QA). The backend is frozen as a
+# packaging + backend bundling) on the real shippable artifact, without a real
+# model: on Windows and Linux an advisory step drives the packaged app through
+# the Playwright end-to-end suite with the inference children mocked, and real
+# inference stays in the manual draft QA. The backend is frozen as a
 # smoke (test) build (ERUDI_SMOKE_BUILD=1): it differs from a release only by the
 # compiled SMOKE_BUILD flag, which opens the seam lock, and by keeping src.seams,
 # the package reserved for seam code, in its analysis (BUILD.md, "Smoke builds
@@ -19,6 +21,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   workflow_dispatch:
+
+# Read-only token: the steps check the repository out, read the pinned v1.1.2
+# release (gh, Windows leg) and use the Actions cache and artifact services,
+# which go through the runner's own token, not this one.
+permissions:
+  contents: read
 
 concurrency:
   group: app-smoke-${{ github.ref }}
@@ -150,6 +158,10 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/ci/check_macos_floor.sh backend/dist "$MACOS_FLOOR"
 
+      # The erudiSmokeBuild key electron-builder writes into the packaged
+      # package.json (extraMetadata) marks the app as a smoke build
+      # (frontend/src/utils/smokeBuild.js), the only build in which Electron
+      # honours ERUDI_DISABLE_AUTOUPDATE; release.yml never sets it.
       - name: Build packaged app (unsigned, no publish)
         working-directory: frontend
         env:
@@ -158,7 +170,7 @@ jobs:
           CSC_FOR_PULL_REQUEST: "true"
         run: |
           npm ci
-          npm run ${{ matrix.dist_script }} -- --publish never ${{ matrix.eb_sign_args }}
+          npm run ${{ matrix.dist_script }} -- --publish never -c.extraMetadata.erudiSmokeBuild=true ${{ matrix.eb_sign_args }}
 
       # The app must verify as a whole and carry the hardened runtime: an ad hoc
       # signature on the main executable only fails the check and macOS 26
@@ -244,6 +256,67 @@ jobs:
             ${{ runner.temp }}/erudi-launch-root.result.json
           if-no-files-found: warn
           retention-days: 7
+
+      # Advisory while it is broken in (continue-on-error): the Playwright
+      # end-to-end suite (frontend/e2e) against the packaged app, on Windows and
+      # Linux only: no macOS step runs it, on a pull request or in the merge
+      # queue. run_e2e_suite.py starts one app per group of frontend/e2e/groups.json,
+      # each on a fresh data root under E2E_ROOT and in the end-to-end
+      # environment (launch_packaged_app.py --e2e: the inference-mock seams
+      # armed with the checkout's doubles, offline, no updater), runs the
+      # group's specs while the app is up (Playwright attaches over CDP), then
+      # closes the app and checks its shutdown as above. The job summary gets,
+      # per group and as the run goes, the launch facts, one row per test and
+      # the close facts. The timeout covers the worst case of every group
+      # (test_run_e2e_suite.py). Before "Update over v1.1.2" for the same reason
+      # as the launch step.
+      - name: End-to-end suite (advisory)
+        id: e2e
+        if: runner.os != 'macOS'
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            APP=squashfs-root/AppRun
+            command -v Xvfb >/dev/null || {
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends xvfb
+            }
+            XVFB="--xvfb"
+          else
+            APP=$(find frontend/dist/win-unpacked -maxdepth 1 -name "Erudi.exe" | head -1)
+            XVFB=""
+          fi
+          echo "Packaged app: '$APP'"
+          test -x "$APP"
+          python scripts/ci/run_e2e_suite.py run "$APP" $XVFB --root "$E2E_ROOT"
+
+      - name: Upload the end-to-end failure artifacts
+        if: always() && steps.e2e.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failure-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/erudi-e2e-root/*/launch-output.log
+            ${{ runner.temp }}/erudi-e2e-root/*/logs/
+            ${{ runner.temp }}/erudi-e2e-root/*/mock-control/
+            ${{ runner.temp }}/erudi-e2e-root/*/electron/**/*.log
+            ${{ runner.temp }}/erudi-e2e-root/*.json
+            frontend/e2e/test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      # One warning per failed group, saying what happened (did not run, timed
+      # out, failed, closed badly), or that the step ended before its result.
+      - name: Report an end-to-end failure (advisory)
+        if: always() && steps.e2e.outcome == 'failure'
+        continue-on-error: true
+        env:
+          E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
+        run: python scripts/ci/run_e2e_suite.py annotate --root "$E2E_ROOT" --os "${{ runner.os }}"
 
       # Windows only: install v1.1.2, then run the installer built above over
       # it, by hand (/S) and the way electron-updater does (--updated /S), and

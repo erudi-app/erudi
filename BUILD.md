@@ -123,6 +123,8 @@ Every spec freezes one of two builds, and compiles which one into the backend.
 | `src.seams` | excluded from the analysis | hidden-imported, with what its modules and the inference mock import |
 | `backend --build-flags` | `SMOKE_BUILD=False`, `SEAM_LOCK=closed`, `SEAM_MODULES=absent` | `SMOKE_BUILD=True`, `SEAM_LOCK=open`, `SEAM_MODULES=present:src.seams` |
 | A seam variable set at boot | ignored; one INFO line `seam variable set but seam inactive: <variables>` | the seam arms (with `ERUDI_DATA_ROOT` set); one WARNING line `inference mock active: <variables>` |
+| The packaged app's `package.json` | no `erudiSmokeBuild` key | `"erudiSmokeBuild": true` (`-c.extraMetadata.erudiSmokeBuild=true`) |
+| `ERUDI_DISABLE_AUTOUPDATE=1` at launch | ignored | Electron never loads its updater |
 
 `src/core/build_flags.py:smoke_build_enabled()` is the lock every inference-mock seam
 checks before it reads an `ERUDI_MOCK_*` variable: open in a source tree (dev, the test
@@ -164,6 +166,19 @@ print the lines above and no launcher event. The smoke gate runs it with `true` 
 three legs, `release.yml` with `false` on its five, and the local build scripts
 (`scripts/build/build-mac-silicon.sh`, `scripts/build/build-win-cuda.ps1`) with `false`
 before they package anything.
+
+The packaged app carries the same distinction. The smoke gate runs electron-builder with
+`-c.extraMetadata.erudiSmokeBuild=true`, which writes the key into the `package.json` packed
+in the asar. `backend/tests/test_spec_files.py` scans every workflow, every script,
+`electron-builder.yml` and `package.json`: only `app-build-smoke.yml` may name the key, and
+only it and the end-to-end launcher (`scripts/ci/launch_packaged_app.py`, which sets the
+variable for the app it starts) may name `ERUDI_DISABLE_AUTOUPDATE`. Electron reads it (`frontend/src/utils/smokeBuild.js`)
+for one switch: started with `ERUDI_DISABLE_AUTOUPDATE=1`, a smoke app never loads its
+updater and logs `Automatic updates are off: smoke build started with
+ERUDI_DISABLE_AUTOUPDATE=1`. The end-to-end suite needs it: a smoke app carries the version
+of `frontend/package.json`, older than every published release, and would offer the latest
+one as an update mid-run. Without the key the variable means nothing, so no environment can
+switch a release's updates off.
 
 ---
 

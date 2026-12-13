@@ -528,13 +528,16 @@ export default function LandingPage() {
       </aside>
 
       {/* Main explore panel */}
-      <main className="flex-1 bg-[var(--canvas)] relative custom-scroll overflow-auto">
+      <main
+        data-testid="models-page"
+        className="flex-1 bg-[var(--canvas)] relative custom-scroll overflow-auto"
+      >
         <div className="mx-auto max-w-6xl px-8 py-8 space-y-9">
           {/* Hero: machine readout — the spine of the panel */}
           <MachineReadout machine={machine} loading={loading} />
 
           {/* Local models */}
-          <section>
+          <section data-testid="installed-models">
             <div className="flex items-center justify-between mb-4">
               <span className="eyebrow">{t("landing:installed.eyebrow")}</span>
               <button
@@ -546,12 +549,18 @@ export default function LandingPage() {
               </button>
             </div>
             {modelsLoading ? (
-              <div className="flex items-center gap-2 text-[var(--ink-faint)] mono text-xs py-6">
+              <div
+                data-testid="installed-models-loading"
+                className="flex items-center gap-2 text-[var(--ink-faint)] mono text-xs py-6"
+              >
                 <span className="w-2 h-2 rounded-full bg-[var(--fit-good)] animate-pulse" />
                 {t("landing:installed.loading")}
               </div>
             ) : localModels.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+              <div
+                data-testid="installed-models-list"
+                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+              >
                 {localModels.map((model) => (
                   <ModelCard
                     key={model.id}
@@ -570,7 +579,7 @@ export default function LandingPage() {
                 ))}
               </div>
             ) : (
-              <p className="text-[var(--ink-dim)] text-sm">
+              <p data-testid="installed-models-empty" className="text-[var(--ink-dim)] text-sm">
                 <Trans
                   i18nKey="landing:installed.empty"
                   values={{
@@ -623,7 +632,7 @@ export default function LandingPage() {
           </div>
 
           {/* Browse by capability — with the offline catalog search (#380) */}
-          <section id="explore-browse" className="scroll-mt-6">
+          <section id="explore-browse" data-testid="catalog-browse" className="scroll-mt-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <span className="eyebrow">{t("landing:browse.eyebrow")}</span>
               <CatalogFilters value={filters} onChange={setFilters} hasRange={!!range} />

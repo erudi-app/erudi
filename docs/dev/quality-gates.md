@@ -2,6 +2,8 @@
 
 The quality gates run **deterministic evaluations on small real models**: each scenario sends real questions to a real Erudi backend, and structural checks judge the answers. The checks are built to be robust to wording: they look at the shape of the stream and of the answer (no leaked internal tag, no empty answer, the question's language, no loop, a well-formed tool call), never at an exact text.
 
+They are the second of two layers. The first is the end-to-end suite (`frontend/e2e/`, its README): Playwright drives the packaged app with the inference children mocked, so it checks the app's own behaviour, never a model's. The quality gates check what a real model makes of the app's requests.
+
 ## Where the code lives
 
 ```

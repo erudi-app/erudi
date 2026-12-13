@@ -8,3 +8,4 @@ build/
 coverage/
 .nyc_output/
 out/
+e2e/test-results/

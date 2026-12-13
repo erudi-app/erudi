@@ -1,4 +1,5 @@
 {
+  "ignorePatterns": ["e2e/test-results/"],
   "env": {
     "browser": true,
     "es2021": true,
@@ -45,6 +46,12 @@
     "eqeqeq": ["error", "always"]
   },
   "overrides": [
+    {
+      "files": ["e2e/**/*.js"],
+      "rules": {
+        "react-hooks/rules-of-hooks": "off"
+      }
+    },
     {
       "files": ["src/**/*.jsx"],
       "excludedFiles": ["src/**/*.test.jsx"],

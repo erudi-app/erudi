@@ -1,0 +1,8 @@
+{
+  "groups": {
+    "fresh-install": {
+      "description": "A first launch on an empty data root: the welcome dialog, no model installed, the shipped catalog.",
+      "specs": ["boot.spec.js"]
+    }
+  }
+}

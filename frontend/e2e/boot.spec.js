@@ -1,0 +1,76 @@
+/**
+ * boot: the packaged app starts on a fresh data root, reaches `ready` and
+ * shows the Models page from what it ships, offline (the Hugging Face hub is
+ * out of reach under the launcher's --e2e). Its steps follow one another on
+ * the same window, so they run in order and stop at the first failure.
+ */
+import fs from "node:fs";
+import { BackendLog } from "./helpers/backendLog";
+import { expect, test } from "./fixtures";
+
+test.describe.configure({ mode: "serial" });
+
+test("the window leaves the loading screen for the Models page", async ({ appPage }) => {
+  // The loading screen holds until the backend is ready (App.jsx).
+  await expect(appPage.getByTestId("loading-screen")).toHaveCount(0, { timeout: 60_000 });
+  await expect(appPage).toHaveURL(/#\/erudi\/models$/);
+  await expect(appPage.getByTestId("models-page")).toBeVisible();
+});
+
+test("the window talks to the backend the launcher found ready", async ({ appPage, api, e2e }) => {
+  expect(await api.get("/health/")).toMatchObject({ status: "ok", db: "ok" });
+  const info = await appPage.evaluate(() => window.backendAPI.getInfo());
+  expect(info.ready).toBe(true);
+  expect(`http://127.0.0.1:${info.port}`).toBe(e2e.backendUrl);
+  // The pill's state is a reading only once one of its own health polls has
+  // answered (data-checked); the window then reaches the backend from the
+  // renderer, the path every request of the app takes.
+  const pill = appPage.getByTestId("connection-status");
+  await expect(pill).toHaveAttribute("data-checked", "true");
+  await expect(pill).toHaveAttribute("data-state", "connected");
+});
+
+test("a first launch greets with the welcome dialog, which closes", async ({ appPage }) => {
+  // Closing it while the hardware is still read opens another popup instead.
+  await expect(appPage.getByTestId("machine-readout")).toHaveAttribute("data-loading", "false", {
+    timeout: 30_000,
+  });
+  const welcome = appPage.getByTestId("welcome-modal");
+  await expect(welcome).toBeVisible();
+  await appPage.keyboard.press("Escape");
+  await expect(welcome).toHaveCount(0);
+});
+
+test("the Models page shows no model installed and the shipped catalog", async ({
+  appPage,
+  api,
+}) => {
+  expect(await api.get("/llms/local")).toEqual([]);
+  expect((await api.get("/llms/remote")).length).toBeGreaterThan(0);
+  const installed = appPage.getByTestId("installed-models");
+  await expect(installed.getByTestId("installed-models-empty")).toBeVisible();
+  await expect(installed.getByTestId("installed-models-list")).toHaveCount(0);
+  const cards = appPage.getByTestId("catalog-browse").getByTestId("catalog-model-card");
+  await expect(cards.first()).toBeVisible();
+});
+
+test("the smoke build runs with its seams armed and no updater", async ({ appPage, e2e }) => {
+  // The lifespan's startup check (backend/src/core/build_flags.py): the lock
+  // of a smoke build is open and the launcher set the two seams of this OS.
+  expect(new BackendLog(e2e.backendLog).textSince(0)).toMatch(
+    /^\[WARNING\] .* - inference mock active: ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV$/m
+  );
+  // ERUDI_DISABLE_AUTOUPDATE in a smoke build: main never loads the updater.
+  expect(fs.readFileSync(e2e.appLog, "utf8")).toContain(
+    "Automatic updates are off: smoke build started with ERUDI_DISABLE_AUTOUPDATE=1"
+  );
+  const updater = await appPage.evaluate(() => window.updaterAPI.getState());
+  expect(updater.available).toBe(false);
+});
+
+test("the boot left no ERROR in the backend log", ({ e2e }) => {
+  // A fresh install boots clean. The end of the run scans the whole log again
+  // (globalTeardown.js); this test names the boot in the job summary.
+  const errors = new BackendLog(e2e.backendLog).errorsSince(0);
+  expect(errors.map((r) => r.text)).toEqual([]);
+});
