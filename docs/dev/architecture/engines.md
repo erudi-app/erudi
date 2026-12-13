@@ -8,8 +8,8 @@ OpenAI-compatible HTTP server in a child process and stream from it over SSE.
 ```text
 BaseEngine
 └── BaseChatServerEngine        ← shared: port pick, /health + chat-ping probe,
-    │                             SSE byte-buffer parser, atexit storage,
-    │                             last-used stamp, kwarg translation
+    │                             atexit storage, last-used stamp, kwarg
+    │                             translation (ChatOpenAI reads the SSE stream)
     ├── MLX_Engine               (mp.Process + mlx_vlm.server, ports 27300-27399)
     └── BaseLlamaCppEngine      ← shared CPU/CUDA: Popen, llama-server resolution,
         │                         GGUF picker, `repetition_penalty → repeat_penalty`
@@ -1232,6 +1232,10 @@ carries one; holds stop a turn until the test releases it through
 `ERUDI_MOCK_CONTROL_DIR`. `tools/inference-mock/README.md` documents the directives, the
 reading rule, the holds and the GGUF/MLX fixture builders. The Windows/Linux embedding
 double (`ERUDI_MOCK_EMBEDDER_ARGV`) is `backend/tests/fixtures/fake_llama_embedding_server.py`.
+Both are held to the engine wire contract (`backend/tests/fixtures/wire_contract.json`,
+generated from the spawn code, the chat client and the response parsers), and so is the
+real `llama-server` on backend-ci's ubuntu leg: see
+[Contracts and registries](../contracts.md#engine-wire-contract).
 
 An armed seam (lock open, its variable set) needs `ERUDI_DATA_ROOT`: without it the seam
 refuses, logs `inference mock refused: ERUDI_DATA_ROOT is not set, ignoring <variable>`,
