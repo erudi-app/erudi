@@ -277,6 +277,9 @@ non-functional behavior.
 - [ ] When an attached image's original file was **moved/deleted**, then that image quietly shows nothing on reload (no broken-image artifact).
 - [ ] When I send, on a vision model, a **phone photo taken in portrait**, a **pasted PNG screenshot with transparency** and an **animated GIF**, then the model describes the photo upright, the screenshot's content and the GIF's first frame; the thread (and a reload) shows each image as I attached it, at full size; the pasted file in `pasted-images/` and the picked files on my disk keep their size and modification date; taking the message back and sending it again, or regenerating the answer, gives an answer about the same images; on Windows and Linux a **WebP** image is described too; and `backend.log` has no `Image sent as it came` line.
 
+- [ ] *(Apple Silicon)* When I send a **12-megapixel phone photo** on a Qwen3-VL or Qwen3.5 model and open **/context**, then **Messages** has grown by about 2,900 tokens for the photo (never about 85); after its answer, `backend.log` (with `ERUDI_LOG_LEVEL=DEBUG`) has one `Image cost measured:` line whose `measured` is within half and twice its `formula`; and on a small window (a 9B model on a 16 GB Mac), a photo sent into a long conversation makes it **compact** first, never an overflow error turn.
+- [ ] When I switch a conversation that holds a photo from a Qwen vision model to a **Gemma 3** model (or the other way) and open **/context**, then the photo counts the new model's cost (256 tokens on Gemma 3), not the old one's.
+
 **Attached documents**
 - [ ] When I drag a `.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt` or `.md` file onto the composer (or pick it with the attach button), then a chip with its name appears, and asking "what does it say?" produces an answer grounded in that file's content.
 - [ ] When the model has **no vision support**, then documents still attach and are still read (only images are refused).

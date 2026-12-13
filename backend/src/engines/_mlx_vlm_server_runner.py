@@ -615,9 +615,10 @@ def _apply_child_runtime_env(
       memory-pressure guard bound it. The pool counts toward the child's
       footprint, which ``memory_budget``'s prior accounts per token and the
       engine measures every turn (``MLX_Engine.end_memory_window``).
-    - ``MLX_VLM_TOKEN_QUEUE_TIMEOUT`` lifts the child's per-token wait above the
-      parent's first-chunk watchdog ceiling so a long cold prefill trips the
-      parent's curated timeout, not the child's raw error; ``None`` leaves
+    - ``MLX_VLM_TOKEN_QUEUE_TIMEOUT`` lifts the child's per-token wait above
+      every first-chunk budget the parent's watchdog can grant (its one-hour
+      maximum) so a long cold prefill trips the parent's curated timeout, not
+      the child's raw error; ``None`` leaves
       mlx-vlm's own default (600 s).
     - ``MLX_VLM_MAX_NUM_SEQS=1``: one sequence in the running batch at a time.
       The prefix-cache barrier (``MLX_Engine._send_barrier``) relies on it.
