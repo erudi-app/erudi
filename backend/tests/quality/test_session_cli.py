@@ -54,6 +54,35 @@ def _alive_with(text):
     return [p for p in list_processes() if text in p.command]
 
 
+DESCENDANT = "a descendant of the backend"
+
+
+def _assert_orphans_ended(folder, marker, why):
+    """The leaked process, named by `marker`, is among the recorded orphans;
+    every recorded orphan is of the expected kind (a descendant: one the
+    supervisor's snapshots saw, nothing outside them) and is gone.
+
+    On POSIX one leak is one process. On Windows it shows as several: a
+    venv's `python.exe` is a redirector that starts the base interpreter (both
+    carry the marker), and a console program gets its `conhost.exe`."""
+    state = SessionState.load(folder)
+    run = state.current_run()
+    orphans = run["stop"]["orphans"]
+    assert any(marker in o["command"] for o in orphans), orphans
+    assert all(o["why"] == why for o in orphans), orphans
+    if why == DESCENDANT:
+        report = read_json(folder / f"run-{run['index']}.json")
+        assert {o["pid"] for o in orphans} <= {p["pid"] for p in report["watched"]}
+    if sys.platform == "win32":
+        for orphan in orphans:
+            command = orphan["command"].lower()
+            assert marker.lower() in command or "conhost.exe" in command, orphan
+    else:
+        assert len(orphans) == 1, orphans
+    alive = {(p.pid, p.command[:500]) for p in list_processes()}
+    assert [o for o in orphans if (o["pid"], o["command"]) in alive] == []
+
+
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     monkeypatch.delenv("FAKE_BACKEND_MODE", raising=False)
@@ -165,7 +194,7 @@ def test_a_process_left_behind_is_found_ended_and_recorded(folder, monkeypatch):
     assert main(["stop", "--dir", str(folder)]) == 1
     stop = SessionState.load(folder).current_run()["stop"]
     assert stop["how"] == "graceful"
-    assert [marker in orphan["command"] for orphan in stop["orphans"]] == [True]
+    _assert_orphans_ended(folder, marker, DESCENDANT)
     assert _alive_with(marker) == []
 
 
@@ -480,23 +509,23 @@ def test_a_session_at_the_top_of_the_disk_is_refused(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in detaches with a new session")
 def test_a_descendant_without_the_root_that_survives_the_stop_is_ended(folder, monkeypatch):
     """The MLX inference child's command line does not name the root: the
     supervisor's snapshots of the backend's descendants catch it."""
     monkeypatch.setenv("FAKE_BACKEND_MODE", "leak_child")
     assert _start(folder) == 0
     assert main(["stop", "--dir", str(folder)]) == 1
-    stop = SessionState.load(folder).current_run()["stop"]
-    (orphan,) = stop["orphans"]
-    assert "leaked-child" in orphan["command"]
-    assert orphan["why"] == "a descendant of the backend"
     marker = f"leaked-child-{zlib.crc32(str(SessionState.load(folder).root).encode())}"
+    _assert_orphans_ended(folder, marker, DESCENDANT)
     assert _alive_with(marker) == []
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.platform == "win32", reason="reparenting through a new session")
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the stand-in's orphan is a venv redirector there: its base interpreter keeps a "
+    "living parent until the sweep, so rule 2 sees only the redirector",
+)
 def test_a_process_started_at_exit_and_naming_the_root_is_ended(folder, monkeypatch):
     """Started after the last snapshot, reparented, naming the root at a path
     boundary: what a postmaster pg_ctl detached looks like."""
@@ -504,8 +533,5 @@ def test_a_process_started_at_exit_and_naming_the_root_is_ended(folder, monkeypa
     assert _start(folder) == 0
     marker = str(SessionState.load(folder).root / "orphan-at-exit")
     assert main(["stop", "--dir", str(folder)]) == 1
-    stop = SessionState.load(folder).current_run()["stop"]
-    (orphan,) = stop["orphans"]
-    assert marker in orphan["command"]
-    assert orphan["why"] == "reparented, names the data root"
+    _assert_orphans_ended(folder, marker, "reparented, names the data root")
     assert _alive_with(marker) == []

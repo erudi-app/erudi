@@ -365,6 +365,14 @@ def _sleeper(*argv, seconds=120):
     return subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})", *argv])
 
 
+def _tree_of(child):
+    """The child as the listing shows it, with its own descendants: on Windows
+    a venv's `python.exe` is a redirector that starts the base interpreter."""
+    procs = launcher.list_processes()
+    (seen,) = [p for p in procs if p.pid == child.pid]
+    return [seen, *launcher.descendants(child.pid, procs)]
+
+
 def _detached(*argv):
     """Start a process its parent leaves at once (reparented, like a
     postmaster pg_ctl started); return its listing entry."""
@@ -424,10 +432,12 @@ def test_a_child_of_ours_naming_the_root_is_not_reparented_and_is_left_alone(tmp
 def test_a_surviving_descendant_is_ended_whatever_its_command_line(tmp_path):
     child = _sleeper()
     try:
-        (seen,) = [p for p in launcher.list_processes() if p.pid == child.pid]
-        found = sweep(tmp_path / "root", watched=[seen], since=None, protect=[], settle=0)
-        assert [o["pid"] for o in found if o["pid"]] == [child.pid]
+        tree = _tree_of(child)
+        found = sweep(tmp_path / "root", watched=tree, since=None, protect=[], settle=0)
+        assert sorted(o["pid"] for o in found if o["pid"]) == sorted(p.pid for p in tree)
         child.wait(timeout=30)
+        alive = {p.pid for p in launcher.list_processes()}
+        assert [p for p in tree if p.pid in alive] == []
     finally:
         child.kill()
         child.wait()
@@ -437,11 +447,9 @@ def test_a_surviving_descendant_is_ended_whatever_its_command_line(tmp_path):
 def test_a_descendant_that_exits_within_the_settle_time_is_not_an_orphan(tmp_path):
     child = _sleeper(seconds=1.5)
     try:
-        (seen,) = [p for p in launcher.list_processes() if p.pid == child.pid]
+        tree = _tree_of(child)
         started = time.monotonic()
-        found = sweep(
-            tmp_path / "root", watched=[seen], since=_at("10:00:00"), protect=[], settle=10
-        )
+        found = sweep(tmp_path / "root", watched=tree, since=_at("10:00:00"), protect=[], settle=10)
         assert [o for o in found if o["pid"]] == []
         assert time.monotonic() - started >= 1.0
     finally:
@@ -458,7 +466,8 @@ def test_a_pid_is_killed_only_when_its_start_time_matches():
         assert kill_identified({**identity, "started": "Mon Jan  1 00:00:00 2001"}) is False
         time.sleep(0.5)
         assert child.poll() is None, "a pid whose start time differs was killed"
-        assert kill_identified(identity) is True
+        # Its identified tree: on Windows the venv redirector's base interpreter too.
+        assert kill_identified(identity, tree=True) is True
         child.wait(timeout=30)
     finally:
         child.kill()
