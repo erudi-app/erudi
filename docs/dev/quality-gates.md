@@ -17,11 +17,21 @@ backend/tests/quality/
     special_tokens.py     special tokens from a GGUF header or a tokenizer.json
     runner.py             samples, paraphrases, aggregation into verdicts
     report.py             the machine-readable result
+  session/                the real backend the quality tests run against, standard library only
+    cli.py                the command line (python -m tests.quality.session) and the supervisor
+    launcher.py           start and stop through the launcher contract; orphans
+    api.py                the backend's HTTP API, and the live Session the engine drives
+    provision.py          pinned weights (revision + sha256), a catalog row switched to ready
+    state.py              session.json, the runs' results, run_model
+    status.py             n1-status-<leg>.json: PASS, GATE_RED or INFRA, and how to read one
+  conftest.py             the quality tests' fixture; a quality test without a session is skipped
+  fixtures/fake_backend.py  a stand-in for run.py, for the session's unit tests
   test_engine_*.py        the engine's unit tests, over a fake session
+  test_session_*.py       the session's tests (a stand-in backend, a stand-in hub, and run.py itself)
   test_quality_marker.py  the marker is declared and backend-ci deselects it
 ```
 
-The engine imports nothing outside the Python standard library (`test_engine_stdlib_only.py` inspects every import). It runs beside a backend it shares no code with, a frozen build included, so it never imports `src`.
+The engine and the session import nothing outside the Python standard library (`test_engine_stdlib_only.py` inspects every import). They run beside a backend they share no code with, a frozen build included, so they never import `src`.
 
 The engine never talks HTTP itself. A `Session` (`engine/session_api.py`) owns the backend, its model and its data root, and the engine asks it for five things: a cold start (no model child running), a new conversation from a scenario's `setup`, a turn (the raw NDJSON lines as they arrive), the conversation's stored rows, and whether the generation lock is still held. A session error fails the step that raised it; the steps after it in the same sample are `not_measured`, and the next sample starts afresh. A session error during a scenario's cold start fails every verdict of that scenario (the entry carries `session_error` and no sample), and the run goes on with the next scenario.
 
@@ -38,6 +48,62 @@ The engine's own unit tests are not marked: they run in that pass, on the three 
 ```bash
 cd backend && pytest tests/quality -q -m "not quality"   # the engine's tests alone
 ```
+
+## The session
+
+The quality tests run against a real backend that the session starts, provisions, restarts and stops, one command per workflow step, with pytest in between. Run every command from `backend/`, with the interpreter of the backend's venv (a source backend is started with that interpreter):
+
+```bash
+python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu           # run.py from sources
+python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu --backend-exe <frozen backend>
+python -m tests.quality.session provision --dir <folder> --models <models.json> --model qwen3-0.6b
+ERUDI_QUALITY_SESSION=<folder> python -m pytest <quality test files> --confcutdir=tests/quality -m quality
+python -m tests.quality.session profile --dir <folder> ctx4096                  # restart, same root
+ERUDI_QUALITY_SESSION=<folder> python -m pytest <quality test files> --confcutdir=tests/quality -m quality
+python -m tests.quality.session stop --dir <folder>                             # always
+python -m tests.quality.session status --dir <folder> --out n1-status-ubuntu-cpu.json [--ledger <calibration.json>]  # always, after stop
+```
+
+`--dir` defaults to `ERUDI_QUALITY_SESSION`. `--confcutdir=tests/quality` keeps `tests/conftest.py` (its throwaway database, `run`, `src`) out of the run; without a session, a test marked `quality` is skipped. pytest collects every module it is given, so the run names the quality test files rather than the whole folder: some engine unit tests import `src`.
+
+**Start.** The session creates `<folder>/root` and starts the backend with `ERUDI_DATA_ROOT=<folder>/root`, `ERUDI_WATCH_STDIN=1`, `ERUDI_NO_PARENT_WATCHDOG=1` and the profile's variables, and without `HF_TOKEN` (the gate's models are public, the run is anonymous) nor any test seam variable (`ERUDI_MOCK_*`: the gate runs real inference). It reads the launcher's events on stdout: the port comes from `ready`, never from a guess, and a `startup_error` (its code), an exit before `ready` or no `ready` within 360 s fails the start. The backend outlives the command: a detached supervisor holds its stdin and drains its stdout (`backend-<n>.log`) until a `stop`.
+
+**Stop.** The way Electron stops the backend: its stdin closed, then the wait Electron gives it (`backend_shutdown_grace_ms` of `backend/tests/fixtures/shutdown_budget.json`, longer than the backend's own bound), then the hard kill of its tree. Then nothing may still run: a process seen among the backend's descendants before the stop, or any process whose command line names the data root (the embedded postgres, which `pg_ctl` detaches, carries `-D <root>/data/...`), is an orphan, recorded and ended. A process still leaving the process table is given 5 s; a system that gives no process listing (`ps`, or PowerShell's `Win32_Process` on Windows) rules no orphan out, and counts as one. A forced stop, an orphan, or a backend that exited on its own is red at the status.
+
+**Provision.** Each file of a model is downloaded from `<hub>/<repo>/resolve/<revision>/<file>` at a pinned commit and kept only when its sha256 (and its size, when given) matches the pin, into `<folder>/root/pinned/<model>/`. Never under `root/data/models`: the backend deletes, at each start, every folder there that is not the id of a ready row. A catalog row is then switched to ready on that folder (`PUT /erudi/llms/<id>` `{name, local: 1, link}`): the row of `catalog_link` when the entry names one (its sampling facts and size are that model's), else the catalog row with the lowest id. Files already in place with the right sha256 are not downloaded again. The models file:
+
+```json
+{"schema": 1, "models": [
+  {"key": "qwen3-0.6b", "repo": "Qwen/Qwen3-0.6B-GGUF", "revision": "23749fefcc72",
+   "files": [{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": "<64 hex>", "size": 639447744}],
+   "params_b": 0.6, "capabilities": ["thinking"], "catalog_link": "Qwen/Qwen3-0.6B-GGUF"}
+]}
+```
+
+`revision` is a commit hash, never a branch; `capabilities` are among the scenario file's model capabilities. The PUT computes no capability: the row keeps the catalog's `supports_tools`, and its `supports_tools_wire` stays unset until a later start verifies it, in the background after `ready` (`backfill_wire_tools_startup`); until then the backend routes a knowledge-base turn of that row systematically.
+
+**Profiles.** `profile <name>` stops the backend and starts it again on the same root with the profile's environment (`PROFILE_ENV` in `engine/scenario.py`, the one declaration of the profiles), clearing first every variable another profile sets. After the restart it checks every provisioned model: its files still in place, its row still ready on them; a model lost is red.
+
+| Profile | Environment |
+|---|---|
+| `default` | — |
+| `ctx4096` | `ERUDI_CTX=4096` |
+| `kb_systematic` | `ERUDI_KB_AGENTIC=0` |
+| `web_offline` | `HTTPS_PROXY` and `HTTP_PROXY` to `http://127.0.0.1:9`, `NO_PROXY=127.0.0.1,localhost,huggingface.co,hf.co,.hf.co,.huggingface.co` |
+
+**Running the scenarios.** A quality test takes the `quality_session` fixture and calls `run_model(session, <model>, scenarios)` (`session/state.py`): it records the run as started under `results/<profile>/<model>.started`, plays the scenarios through the live session (a cold start by `POST /erudi/llms/loaded/unload`, retried every 2 s for a minute while the engine is busy), and writes the result beside it. A run that dies in between leaves its start without a result.
+
+**Status.** `status` writes `n1-status-<leg>.json`, decided by the code:
+
+| Status | When |
+|---|---|
+| `GATE_RED` | an armed gate failed: a triplet (leg, model, scenario step, check) marked `"gate": true` in the ledger (`{"schema": 1, "triplets": [{"leg", "model", "scenario", "step", "check", "gate"}]}`) whose verdict is `fail`; or the session went wrong: a start that failed (`startup_error` and its code, an exit before `ready`), pinned weights that do not match their pin, a catalog row missing, an invalid models file, a model lost across a restart, a stop forced, an orphan, a backend that exited on its own or was never stopped, an unreadable ledger; or nothing was judged: no run recorded, a run started without its result, a result whose `summary.nothing_ran` is true, a provisioned model or a started profile no run covered |
+| `INFRA` | only the classified causes, and nothing red: the network, the hub answering 429 or 5xx, or a transfer cut short during the pinned download, after two retries. An absence they explain (a model they kept from being provisioned) is theirs; a gate red beside them makes the leg `GATE_RED` |
+| `PASS` | otherwise; a failing verdict that is not armed is listed under `probation_red` and does not block |
+
+A reader of the statuses takes them through `read_status`: a missing or unreadable status is `GATE_RED` (a timeout, a crashed runner), never dispensable, unless the reader knows the runner was explicitly lost (`INFRA`). The commands exit 0 when done, 1 on a defect (`GATE_RED`), 2 on an infra failure (`INFRA`); `status` exits with its status the same way.
+
+The session's own tests run in backend-ci: against a stand-in of `run.py` (`fixtures/fake_backend.py`, which speaks the launcher contract and empties `data/models` as the backend does) for every start, stop and failure path, and against `run.py` itself (`test_session_real_backend.py`, no model): a pinned file survives a restart of the real backend while a folder put under `data/models` is removed, and the stop leaves no process behind.
 
 ## Scenarios
 

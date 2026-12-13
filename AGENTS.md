@@ -52,7 +52,7 @@ ruff format backend scripts              # apply
 ruff format --check backend scripts      # what CI checks
 ```
 
-`pytest.ini` sets `asyncio_mode = auto`, `pythonpath = .`, and `addopts = --strict-markers` — any `@pytest.mark.<name>` not declared in `pytest.ini:markers` is a hard error. Declared markers: `unit`, `integration`, `mlx_only`, `e2e`, `network`, `quality` (a test that drives a real backend and model through the quality engine, `tests/quality/`; backend-ci deselects it, see `docs/dev/quality-gates.md`). Imports use `from src.*` and `from tests._helpers import is_mlx_platform` (etc.) for the platform-skip helpers.
+`pytest.ini` sets `asyncio_mode = auto`, `pythonpath = .`, and `addopts = --strict-markers` — any `@pytest.mark.<name>` not declared in `pytest.ini:markers` is a hard error. Declared markers: `unit`, `integration`, `mlx_only`, `e2e`, `network`, `quality` (a test that drives a real backend and model through the quality engine, `tests/quality/`, against the backend the quality session starts, provisions and stops: `python -m tests.quality.session`, `ERUDI_QUALITY_SESSION`, run with `--confcutdir=tests/quality`; backend-ci deselects it, see `docs/dev/quality-gates.md`). Imports use `from src.*` and `from tests._helpers import is_mlx_platform` (etc.) for the platform-skip helpers.
 
 MLX integration tests rely on a session-scoped fixture (`mlx_test_model_path` in `tests/conftest.py`) that downloads `mlx-community/Qwen2.5-0.5B-Instruct-4bit` (~280 MB, Apache 2.0, no HF license accept) on first run. The fixture `pytest.skip`s cleanly on non-MLX hosts.
 

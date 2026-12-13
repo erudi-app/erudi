@@ -1,0 +1,328 @@
+"""The session command line against a stand-in backend (fixtures/fake_backend.py):
+it starts the backend through the launcher's JSON events, provisions a model
+outside the backend's models folder, restarts on the same root under a
+profile, stops the backend the way Electron does (its stdin closed, then a
+bounded wait, then the hard kill) and leaves no process behind.
+
+The stand-in speaks the launcher contract and empties `<root>/data/models` of
+every folder that is not a ready row's id at each start, as the real backend
+does: a restart that lost the weights would show here.
+"""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.quality._fake_hub import FakeHub, sha256
+from tests.quality.engine.scenario import PROFILE_ENV, PROFILES
+from tests.quality.session.cli import main
+from tests.quality.session.launcher import list_processes, stop_grace_seconds
+from tests.quality.session.state import SessionState
+from tests.quality.session.status import GATE_RED, PASS, read_status
+
+FAKE = Path(__file__).resolve().parent / "fixtures" / "fake_backend.py"
+REPO = "Qwen/Qwen3-0.6B-GGUF"
+REVISION = "23749fefcc72"
+WEIGHTS = b"GGUF" + bytes(range(256)) * 16
+BUDGET = Path(__file__).resolve().parents[1] / "fixtures" / "shutdown_budget.json"
+
+
+def _start(folder, *extra):
+    return main(
+        ["start", "--dir", str(folder), "--leg", "ubuntu-cpu", "--ready-timeout", "60"]
+        + ["--backend-argv", json.dumps([sys.executable, str(FAKE)])]
+        + list(extra)
+    )
+
+
+def _alive_with(text):
+    return [p for p in list_processes() if text in p.command]
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("FAKE_BACKEND_MODE", raising=False)
+    folder = tmp_path / "session"
+    yield folder
+    # Whatever a test left running ends here.
+    if (folder / "session.json").exists():
+        main(["stop", "--dir", str(folder), "--grace", "2"])
+
+
+def _models_file(tmp_path, **changes):
+    entry = {
+        "key": "qwen3-0.6b",
+        "repo": REPO,
+        "revision": REVISION,
+        "files": [{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": sha256(WEIGHTS)}],
+        "params_b": 0.6,
+        "capabilities": ["thinking"],
+        "catalog_link": REPO,
+    }
+    entry.update(changes)
+    path = tmp_path / "models.json"
+    path.write_text(json.dumps({"schema": 1, "models": [entry]}), encoding="utf-8")
+    return path
+
+
+def _hub():
+    return FakeHub({f"{REPO}/resolve/{REVISION}/Qwen3-0.6B-Q8_0.gguf": WEIGHTS})
+
+
+@pytest.mark.integration
+def test_start_reads_ready_and_stop_ends_the_backend_cleanly(folder):
+    assert _start(folder) == 0
+    state = SessionState.load(folder)
+    run = state.current_run()
+    assert run["state"] == "ready"
+    assert run["url"] == f"http://127.0.0.1:{run['port']}"
+    root = state.root
+    assert root == folder.resolve() / "root"
+    boot = json.loads((root / "fake-boots.json").read_text(encoding="utf-8"))[-1]
+    assert boot["ERUDI_WATCH_STDIN"] == "1"
+    assert boot["ERUDI_NO_PARENT_WATCHDOG"] == "1"
+
+    assert main(["stop", "--dir", str(folder)]) == 0
+    stop = SessionState.load(folder).current_run()["stop"]
+    assert stop["how"] == "graceful"
+    assert stop["shutdown_event"] is True
+    assert stop["orphans"] == []
+    assert _alive_with(str(root)) == []
+
+
+@pytest.mark.integration
+def test_the_backend_never_receives_the_hub_token(folder, monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "hf_not_a_real_token")
+    assert _start(folder) == 0
+    boot = json.loads((folder / "root" / "fake-boots.json").read_text(encoding="utf-8"))[-1]
+    assert boot["HF_TOKEN"] is None
+
+
+@pytest.mark.integration
+def test_a_startup_error_fails_the_start_and_is_recorded(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "startup_error")
+    assert _start(folder) != 0
+    state = SessionState.load(folder)
+    assert state.data["defects"][0]["kind"] == "startup_error"
+    assert state.data["defects"][0]["code"] == "DATA_PREP_ERROR"
+    assert state.current_run()["state"] == "failed"
+    assert _alive_with(str(state.root)) == []
+    out = folder / "n1-status-ubuntu-cpu.json"
+    assert main(["status", "--dir", str(folder), "--out", str(out)]) == 1
+    assert read_status(out, leg="ubuntu-cpu")["status"] == GATE_RED
+
+
+@pytest.mark.integration
+def test_a_backend_that_exits_before_ready_fails_the_start(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "exit_early")
+    assert _start(folder) != 0
+    defect = SessionState.load(folder).data["defects"][0]
+    assert defect["kind"] == "exited_before_ready"
+    assert "3" in defect["detail"]
+
+
+@pytest.mark.integration
+def test_a_backend_that_ignores_its_stdin_is_killed_after_the_grace(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "ignore_stdin")
+    assert _start(folder) == 0
+    started = time.monotonic()
+    assert main(["stop", "--dir", str(folder), "--grace", "1"]) == 1
+    assert time.monotonic() - started < 30
+    state = SessionState.load(folder)
+    assert state.current_run()["stop"]["how"] == "forced"
+    assert _alive_with(str(state.root)) == []
+
+
+@pytest.mark.integration
+def test_a_process_left_behind_is_found_ended_and_recorded(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "orphan")
+    assert _start(folder) == 0
+    marker = str(SessionState.load(folder).root / "orphan-marker")
+    deadline = time.monotonic() + 10
+    while not _alive_with(marker) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert _alive_with(marker), "the stand-in did not start its orphan"
+    assert main(["stop", "--dir", str(folder)]) == 1
+    stop = SessionState.load(folder).current_run()["stop"]
+    assert stop["how"] == "graceful"
+    assert [marker in orphan["command"] for orphan in stop["orphans"]] == [True]
+    assert _alive_with(marker) == []
+
+
+@pytest.mark.integration
+def test_a_backend_that_dies_on_its_own_is_recorded(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "die")
+    assert _start(folder) == 0
+    time.sleep(2)
+    assert main(["stop", "--dir", str(folder)]) == 1
+    stop = SessionState.load(folder).current_run()["stop"]
+    assert stop["unrequested_exit"] is True
+    assert stop["returncode"] == 4
+
+
+@pytest.mark.integration
+def test_a_second_start_on_a_live_session_is_refused(folder):
+    assert _start(folder) == 0
+    assert _start(folder) != 0
+    assert len(SessionState.load(folder).data["runs"]) == 1
+
+
+@pytest.mark.integration
+def test_a_restart_on_the_same_root_keeps_the_pinned_weights(folder, tmp_path):
+    """B1: weights provisioned outside `<root>/data/models` survive the start
+    that empties it; a folder put inside it (the positive control) does not."""
+    models = _models_file(tmp_path)
+    with _hub() as hub:
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
+        downloads = len(hub.requests)
+        state = SessionState.load(folder)
+        model = state.data["models"]["qwen3-0.6b"]
+        weights = Path(model["link"]) / "Qwen3-0.6B-Q8_0.gguf"
+        assert model["row_id"] == 2  # the catalog row of the named repository
+        control = state.root / "data" / "models" / "pinned-control"
+        control.mkdir(parents=True)
+        (control / "weights.gguf").write_bytes(WEIGHTS)
+
+        assert main(["profile", "--dir", str(folder), "ctx4096"]) == 0
+        assert len(hub.requests) == downloads  # no download on a restart
+
+    state = SessionState.load(folder)
+    assert [run["profile"] for run in state.data["runs"]] == ["default", "ctx4096"]
+    assert state.data["runs"][0]["stop"]["how"] == "graceful"
+    assert state.current_run()["state"] == "ready"
+    assert state.root == folder.resolve() / "root"
+    boots = json.loads((state.root / "fake-boots.json").read_text(encoding="utf-8"))
+    assert [boot["ERUDI_CTX"] for boot in boots] == [None, "4096"]
+    assert weights.read_bytes() == WEIGHTS
+    assert not control.exists(), "the stand-in no longer empties the models folder"
+    assert state.data["defects"] == []
+    rows = json.loads((state.root / "data" / "fake-db.json").read_text(encoding="utf-8"))
+    (row,) = [row for row in rows if row["id"] == 2]
+    assert (row["local"], row["link"]) == (1, model["link"])
+
+
+@pytest.mark.integration
+def test_a_model_lost_across_a_restart_is_a_defect(folder, tmp_path):
+    models = _models_file(tmp_path)
+    with _hub() as hub:
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
+    link = Path(SessionState.load(folder).data["models"]["qwen3-0.6b"]["link"])
+    (link / "Qwen3-0.6B-Q8_0.gguf").unlink()
+    assert main(["profile", "--dir", str(folder), "default"]) == 1
+    defect = SessionState.load(folder).data["defects"][0]
+    assert defect["kind"] == "model_lost_on_restart"
+    assert "qwen3-0.6b" in defect["detail"]
+
+
+@pytest.mark.integration
+def test_a_wrong_sha256_fails_the_provisioning_as_a_defect(folder, tmp_path):
+    models = _models_file(tmp_path, files=[{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": "0" * 64}])
+    with _hub() as hub:
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 1
+    state = SessionState.load(folder)
+    assert state.data["defects"][0]["kind"] == "pinned_weights_invalid"
+    assert state.data["infra"] == []
+    assert "qwen3-0.6b" not in state.data["models"]
+
+
+@pytest.mark.integration
+def test_a_hub_down_fails_the_provisioning_as_infra(folder, tmp_path):
+    models = _models_file(tmp_path)
+    with _hub() as hub:
+        hub.failures = 100
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--retries", "0"]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 2
+    state = SessionState.load(folder)
+    assert state.data["infra"][0]["model"] == "qwen3-0.6b"
+    assert state.data["defects"] == []
+
+
+@pytest.mark.integration
+def test_the_status_of_a_full_session(folder, tmp_path):
+    """Provisioned, one run recorded, stopped cleanly: PASS; then a profile
+    started that no run covered: GATE_RED."""
+    models = _models_file(tmp_path)
+    with _hub() as hub:
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
+    state = SessionState.load(folder)
+    state.record_started("default", "qwen3-0.6b")
+    result = {
+        "schema": 1,
+        "leg": "ubuntu-cpu",
+        "profile": "default",
+        "model": {"id": "qwen3-0.6b"},
+        "scenarios": [{"id": "n1.x", "source": "x.json", "verdicts": []}],
+        "summary": {"pass": 0, "fail": 0, "not_measured": 0, "nothing_ran": False},
+    }
+    state.record_result("default", "qwen3-0.6b", result)
+    assert main(["stop", "--dir", str(folder)]) == 0
+    out = folder / "n1-status-ubuntu-cpu.json"
+    assert main(["status", "--dir", str(folder), "--out", str(out)]) == 0
+    assert read_status(out, leg="ubuntu-cpu")["status"] == PASS
+
+
+@pytest.mark.unit
+def test_profiles_are_the_scenario_declaration():
+    assert PROFILES == frozenset(PROFILE_ENV)
+    assert PROFILE_ENV["default"] == {}
+    assert PROFILE_ENV["ctx4096"] == {"ERUDI_CTX": "4096"}
+    assert PROFILE_ENV["kb_systematic"] == {"ERUDI_KB_AGENTIC": "0"}
+
+
+@pytest.mark.unit
+def test_an_unknown_profile_or_leg_is_refused(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["profile", "--dir", str(tmp_path), "turbo"])
+    with pytest.raises(SystemExit):
+        main(["start", "--dir", str(tmp_path), "--leg", "solaris"])
+
+
+@pytest.mark.unit
+def test_the_stop_waits_as_long_as_electron_does():
+    budget = json.loads(BUDGET.read_text(encoding="utf-8"))
+    assert stop_grace_seconds() == budget["electron"]["backend_shutdown_grace_ms"] / 1000
+
+
+@pytest.mark.unit
+def test_the_session_folder_defaults_to_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("ERUDI_QUALITY_SESSION", str(tmp_path / "from-env"))
+    out = tmp_path / "status.json"
+    assert main(["status", "--out", str(out)]) == 1  # no session there: nothing ran
+    assert read_status(out, leg=None)["status"] == GATE_RED
+
+
+@pytest.mark.unit
+def test_stop_without_a_session_is_harmless(tmp_path):
+    assert main(["stop", "--dir", str(tmp_path / "never-started")]) == 0
+    assert not (tmp_path / "never-started").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("ledger", ["{not json", json.dumps({"triplets": [{"gate": True}]})])
+def test_an_unreadable_ledger_is_gate_red(tmp_path, ledger):
+    path = tmp_path / "calibration.json"
+    path.write_text(ledger, encoding="utf-8")
+    out = tmp_path / "status.json"
+    assert main(["status", "--dir", str(tmp_path), "--out", str(out), "--ledger", str(path)]) == 1
+    assert any("ledger" in reason for reason in read_status(out, leg=None)["reasons"])
+
+
+@pytest.mark.integration
+def test_an_invalid_models_file_fails_the_provisioning_as_a_defect(folder, tmp_path):
+    models = _models_file(tmp_path, revision="main")
+    assert _start(folder) == 0
+    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    assert main(provision + ["--model", "qwen3-0.6b"]) == 1
+    assert SessionState.load(folder).data["defects"][0]["kind"] == "models_file_invalid"
