@@ -40,7 +40,9 @@ ALIGNMENT = 32
 
 # GGUF value types (gguf.constants.GGUFValueType).
 _UINT32, _INT32, _FLOAT32, _BOOL, _STRING, _ARRAY = 4, 5, 6, 7, 8, 9
-_GGML_F32 = 0
+# GGML tensor type and llama.cpp file type (LLAMA_FTYPE_MOSTLY_F16).
+_GGML_F16 = 1
+_FILE_TYPE_F16 = 1
 
 #: Qwen2.5-Instruct's template: tools declared in a system block, calls in
 #: ``<tool_call>`` tags (mlx-vlm maps it to its ``json_tools`` parser).
@@ -235,7 +237,7 @@ def _pad(data: bytes) -> bytes:
 
 
 def gguf_bytes(kvs: Sequence[KV], tensors: Sequence[Tuple[str, Sequence[int]]]) -> bytes:
-    """A GGUF v3 file: ``kvs`` as (key, type, value), and float32 zero
+    """A GGUF v3 file: ``kvs`` as (key, type, value), and float16 zero
     tensors as (name, dims), each aligned to 32 bytes."""
     out = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kvs)))
     for key, kind, value in kvs:
@@ -248,8 +250,8 @@ def gguf_bytes(kvs: Sequence[KV], tensors: Sequence[Tuple[str, Sequence[int]]]) 
             count *= dim
         out += _string(name) + struct.pack("<I", len(dims))
         out += b"".join(struct.pack("<Q", dim) for dim in dims)
-        out += struct.pack("<IQ", _GGML_F32, offset)
-        blob = _pad(b"\x00" * (4 * count))
+        out += struct.pack("<IQ", _GGML_F16, offset)
+        blob = _pad(b"\x00" * (2 * count))
         blobs.append(blob)
         offset += len(blob)
     return _pad(bytes(out)) + b"".join(blobs)
@@ -263,7 +265,7 @@ def model_kvs(variant: str) -> List[KV]:
     kvs: List[KV] = [
         ("general.architecture", _STRING, arch),
         ("general.name", _STRING, f"Erudi fixture ({variant})"),
-        ("general.file_type", _UINT32, 0),
+        ("general.file_type", _UINT32, _FILE_TYPE_F16),
         (f"{arch}.block_count", _UINT32, BLOCK_COUNT),
         (f"{arch}.context_length", _UINT32, CONTEXT_LENGTH),
         (f"{arch}.embedding_length", _UINT32, EMBEDDING_LENGTH),
@@ -300,6 +302,7 @@ def projector_bytes() -> bytes:
     kvs: List[KV] = [
         ("general.architecture", _STRING, "clip"),
         ("general.name", _STRING, "Erudi fixture (projector)"),
+        ("general.file_type", _UINT32, _FILE_TYPE_F16),
     ]
     return gguf_bytes(kvs, [("v.patch_embd.weight", (16, 16))])
 
@@ -311,7 +314,7 @@ def build(variant: str, out_dir) -> Path:
     folder = Path(out_dir) / variant
     folder.mkdir(parents=True, exist_ok=True)
     stem = "erudi-fixture-" + variant
-    (folder / f"{stem}-q4_k_m.gguf").write_bytes(
+    (folder / f"{stem}-f16.gguf").write_bytes(
         gguf_bytes(model_kvs(variant), model_tensors(variant))
     )
     if variant == "vision":

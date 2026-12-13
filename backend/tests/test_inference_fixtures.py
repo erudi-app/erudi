@@ -168,6 +168,27 @@ class TestGgufFixtures:
         assert len(projectors) == 1
         assert gguf_header.parse_header(projectors[0]).fields["general.architecture"] == "clip"
 
+    def test_the_names_say_what_the_files_hold(self, ggufs, caplog):
+        """F16 weights, ``general.file_type`` 1 (MOSTLY_F16), ``-f16`` in the
+        name: the download's file pick finds a quant it knows (an unknown one
+        is a WARNING) and nothing claims a quantization the file lacks."""
+        import logging
+
+        from src.domains.llms.services import pick_best_gguf
+        from src.engines import gguf_header
+
+        for variant, directory in ggufs.items():
+            names = sorted(p.name for p in directory.glob("*.gguf"))
+            for name in names:
+                assert name.endswith("-f16.gguf"), name
+                header = gguf_header.parse_header(directory / name)
+                assert header.fields["general.file_type"] == 1, name
+                assert {t.ggml_type for t in header.tensors} == {1}, name
+            caplog.clear()
+            with caplog.at_level(logging.INFO, logger="erudi"):
+                assert pick_best_gguf(names) == _model(directory).name, variant
+            assert not [r for r in caplog.records if r.levelno >= logging.WARNING], variant
+
     def test_the_command_line_builds_every_variant(self, gguf_builder, tmp_path):
         result = subprocess.run(
             [sys.executable, str(MAKE_FIXTURE_GGUF), str(tmp_path)],
