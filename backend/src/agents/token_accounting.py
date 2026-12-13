@@ -11,10 +11,12 @@ next output budget to its floor).
 Every model call sends ``stream_options.include_usage`` (``build_chat_model``)
 and ``Erudi_Chat_OpenAI`` stamps the usage chunk with the estimate of the
 request it answers (``erudi_request_est``), so a stamped AI message carries
-``r = input_tokens / erudi_request_est`` (clamped to [0.8, 6.0]; a request that
-carried images has none: the estimator charges 85 tokens per image, the server
-the real ones). The cost of a list of messages is then decided once, from the
-whole list:
+``r = input_tokens / erudi_request_est`` (clamped to [0.8, 6.0]). That ratio is
+the TEXT's: the estimator charges every image 85 tokens and the server its real
+cost, so a request that carried images is measured with them taken out of both
+sides (their stored costs, ``src.agents.image_costs``), and one that carried a
+new image -- whose cost is what its usage measures -- has none. The cost of a
+list of messages is then decided once, from the whole list:
 
 1. k = the last stamped hop AFTER the last user message (the current turn's
    latest request is an exact prefix of the next one), else the last stamped
@@ -64,6 +66,11 @@ counter (one token per character) and can trigger one compaction that was not
 needed. Once a request has been answered, its share is measured and these
 constants no longer apply to it.
 
+An image is never weighed by the ratio: a message costs ``weight x`` the
+estimate of its text plus what its images cost the request
+(``ImagePricer``: the cost stored in the message for the loaded model's
+family, else that model's formula), whatever rule weighs its text.
+
 A KB turn's request carries a block the history does not keep
 (``_KbContextMiddleware`` adds it to the request only), so the client stamps
 the block's size (``erudi_request_kb_est`` and its real estimate) and a hop's
@@ -83,6 +90,16 @@ from dataclasses import dataclass
 from typing import Any, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from langchain_core.messages.utils import count_tokens_approximately
+
+from src.agents.image_costs import (
+    ESTIMATOR_IMAGE_TOKENS,
+    REQUEST_IMAGE_EST_KEY,
+    REQUEST_IMAGE_REAL_KEY,
+    REQUEST_NEW_IMAGES_KEY,
+    ImagePricer,
+    image_parts,
+    text_ratio,
+)
 
 # Bounds of a measured ratio. Below 0.8 the estimate over-counts more than any
 # tokenizer this app runs; above 6.0 a request is all CJK and dense symbols.
@@ -128,7 +145,9 @@ _INLINE_REASONING_END = "</think>"
 # chars/4: ``count_tokens_approximately``'s default.
 APPROX_CHARS_PER_TOKEN = 4
 
-_IMAGE_PART_TYPES = frozenset({"image", "image_url"})
+# What the images of a message cost when the caller names no loaded model:
+# the stored cost, else the unknown fallback (an over-estimate).
+DEFAULT_PRICER = ImagePricer()
 
 # --------------------------------------------------------------------------- shared helpers
 
@@ -164,19 +183,23 @@ def request_tokens_est(messages: Iterable[Any], tools: Optional[Iterable[Any]] =
 
 
 def estimate(message: Any) -> int:
-    """chars/4 of one message, its per-message overhead included."""
+    """chars/4 of one message, its per-message overhead included (85 per
+    image part: ``count_tokens_approximately``'s flat charge)."""
     return count_tokens_approximately([message])
+
+
+def text_estimate(message: Any) -> int:
+    """``estimate`` without the estimator's flat charge for the images: what
+    a ratio or a script weight scales. The images are costed apart
+    (``ImagePricer``)."""
+    return estimate(message) - ESTIMATOR_IMAGE_TOKENS * len(
+        image_parts(getattr(message, "content", None))
+    )
 
 
 def messages_have_images(messages: Iterable[Any]) -> bool:
     """Whether any message carries an image content part."""
-    for message in messages or ():
-        content = getattr(message, "content", None)
-        if isinstance(content, list) and any(
-            isinstance(part, dict) and part.get("type") in _IMAGE_PART_TYPES for part in content
-        ):
-            return True
-    return False
+    return any(image_parts(getattr(m, "content", None)) for m in messages or ())
 
 
 def _positive_int(value: Any) -> Optional[int]:
@@ -189,28 +212,47 @@ def _positive_int(value: Any) -> Optional[int]:
 
 
 def hop_ratio(message: Any) -> Optional[float]:
-    """r of one stamped AI message, clamped; ``None`` when it carries no usage
-    or no stamp, or when its request carried images."""
+    """r of one stamped AI message, clamped -- the ratio of its request's
+    TEXT: its images (their stored costs) and its KB block are taken out of
+    both sides (``image_costs.text_ratio``). ``None`` when it carries no
+    usage or no stamp, when its request carried a new image (one whose cost
+    that usage measures instead), or a stamp from before images were
+    measured."""
     if getattr(message, "type", None) != "ai":
         return None
     metadata = getattr(message, "response_metadata", None) or {}
-    if metadata.get(REQUEST_HAS_IMAGES_KEY) is True:
-        return None
     estimated = _positive_int(metadata.get(REQUEST_EST_KEY))
     usage = getattr(message, "usage_metadata", None) or {}
     input_tokens = _positive_int(usage.get("input_tokens"))
     if estimated is None or input_tokens is None:
         return None
-    ratio = input_tokens / estimated
+    image_est = _positive_int(metadata.get(REQUEST_IMAGE_EST_KEY)) or 0
+    if metadata.get(REQUEST_HAS_IMAGES_KEY) is True and (
+        not image_est or metadata.get(REQUEST_NEW_IMAGES_KEY)
+    ):
+        return None
     kb_est = _positive_int(metadata.get(REQUEST_KB_EST_KEY))
     kb_real = _positive_int(metadata.get(REQUEST_KB_REAL_KEY))
-    if kb_est is not None and kb_real is not None:
-        rest_est, rest_real = estimated - kb_est, input_tokens - kb_real
-        if rest_est < 1 or rest_real <= 0:
-            # The hop measured its KB block, not the history: unmeasurable.
-            return None
-        ratio = rest_real / rest_est
+    if kb_est is None or kb_real is None:
+        kb_est = kb_real = 0
+    ratio = text_ratio(
+        input_tokens,
+        estimated,
+        image_est=image_est,
+        image_real=_non_negative_int(metadata.get(REQUEST_IMAGE_REAL_KEY)),
+        kb_est=kb_est,
+        kb_real=kb_real,
+    )
+    if ratio is None:
+        # The hop measured its images or its KB block, not the history.
+        return None
     return min(RATIO_CEILING, max(RATIO_FLOOR, ratio))
+
+
+def _non_negative_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
 
 
 def _is_first_hop(message: Any) -> bool:
@@ -497,11 +539,15 @@ def message_weights(
     return weights, ratio
 
 
-def weighted_cost(message: Any, weight: float) -> int:
-    """``ceil(weight * est(message))`` over the message as the history
-    replays it: a partial copy costs its own share at the weight of the
-    message it came from."""
-    return math.ceil(weight * estimate(history_view(message)))
+def weighted_cost(message: Any, weight: float, pricer: Optional[ImagePricer] = None) -> int:
+    """``ceil(weight * est(text of message)) + its images`` over the message
+    as the history replays it: a partial copy costs its own share at the
+    weight of the message it came from, and each image what it costs the
+    request (``pricer``, the loaded model's; ``DEFAULT_PRICER``: the stored
+    cost, else the unknown fallback)."""
+    viewed = history_view(message)
+    images = (pricer or DEFAULT_PRICER).tokens(viewed)
+    return math.ceil(weight * text_estimate(viewed)) + images
 
 
 def kb_stamp(added_text: str, digit_tokens: float = GROUPED_DIGIT_TOKENS) -> dict:
@@ -599,9 +645,11 @@ def real_tokens_est(
     overhead: Optional[RequestOverhead] = None,
     tools: Optional[Iterable[Any]] = None,
     digit_tokens: float = DIGIT_TOKENS,
+    pricer: Optional[ImagePricer] = None,
 ) -> RealTokens:
     """THE real-token estimate of a list of messages (the module rules),
-    plus the request overhead and the tool schemas it carries."""
+    plus the request overhead and the tool schemas it carries; the images at
+    what ``pricer`` (the loaded model's) costs them."""
     messages = list(messages)
     weights, ratio = message_weights(
         messages, dense=dense, weight_floor=weight_floor, digit_tokens=digit_tokens
@@ -610,7 +658,7 @@ def real_tokens_est(
     total = 0
     exact = 0
     for i, (message, weight) in enumerate(zip(messages, weights)):
-        cost = weighted_cost(message, weight)
+        cost = weighted_cost(message, weight, pricer)
         total += cost
         if not _measured_before_anchor(i, message, k) and exact_tokens(message) is not None:
             exact += cost
@@ -654,6 +702,7 @@ def alone_share(
     *,
     tools: Optional[Iterable[Any]] = None,
     digit_tokens: float = DIGIT_TOKENS,
+    pricer: Optional[ImagePricer] = None,
 ) -> Optional[float]:
     """The share of a request that is not its history: the system messages,
     the tool schemas, the last user message and everything after it (the
@@ -662,7 +711,8 @@ def alone_share(
     estimator -- chars/4 times its own script weight, with the output
     budget's settings and no measured ratio nor exact ``output_tokens`` --
     so the estimator's error on this kind of text is about the same on both
-    sides and cancels in the ratio. ``None`` without a user message or a
+    sides and cancels in the ratio; each image at what ``pricer`` costs it,
+    with the message it rides. ``None`` without a user message or a
     size. Read on an engine's overflow to tell a message too long on its own
     from a conversation that outgrew the window
     (``ContextOverflow.alone_share``)."""
@@ -676,7 +726,7 @@ def alone_share(
         weight = script_weight(
             message_text(viewed), dense=BUDGET_DENSE_TOKENS, digit_tokens=digit_tokens
         )
-        return weight * estimate(viewed)
+        return weight * text_estimate(viewed) + (pricer or DEFAULT_PRICER).tokens(viewed)
 
     costs = [cost(m) for m in messages]
     tools_cost = _tools_tokens(

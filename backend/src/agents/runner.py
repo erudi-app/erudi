@@ -82,6 +82,8 @@ from src.agents.chat_model import (
     first_chunk_ceiling_s,
     is_child_prefill_timeout,
 )
+from src.agents.image_costs import IMAGE_COSTS_KWARG, ImagePricer, cost_entries
+from src.engines.image_tokens import UNKNOWN_RULE, ImageTokenRule
 from src.agents.isolated_stream import isolated_stream
 from src.agents.model_factory import build_chat_model
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
@@ -622,10 +624,23 @@ def frozen_weights(
 
 
 def real_token_count(
-    messages: Any, weights_by_id: Optional[dict] = None, past_ids: frozenset = frozenset()
+    messages: Any,
+    weights_by_id: Optional[dict] = None,
+    past_ids: frozenset = frozenset(),
+    *,
+    pricer: Optional[ImagePricer] = None,
+    stripped_ids: frozenset = frozenset(),
 ) -> int:
     """THE token counter of compaction, in real tokens, over the messages AS
-    SENT: each message costs ``ceil(weight * chars/4 of that copy)``.
+    SENT: each message costs ``ceil(weight * chars/4 of that copy's text)``
+    plus what its images cost the request (``pricer``, the loaded model's:
+    the cost stored in the message, recomputed by that model's formula when
+    it was stored for another family; ``None``: the stored cost, else the
+    unknown fallback). A message whose id is in ``stripped_ids``
+    (``middleware.image_stripped_ids``) is sent with its images as
+    ``[image]`` markers -- the stale-image strip, or a model that sees no
+    image -- and costs that copy: an image the request does not carry never
+    counts.
 
     ``weights_by_id`` is frozen once per call from the full state
     (``frozen_weights``), so the count works on any list it is handed --
@@ -644,6 +659,8 @@ def real_token_count(
     """
     if past_ids:
         from src.agents.middleware import past_result_copy
+    if stripped_ids:
+        from src.agents.middleware import images_flattened
 
     weights_by_id = weights_by_id or {}
     total = 0
@@ -651,10 +668,12 @@ def real_token_count(
         message_id = getattr(message, "id", None)
         if past_ids and message_id in past_ids:
             message = past_result_copy(message)
+        if stripped_ids and message_id in stripped_ids:
+            message = images_flattened(message)
         weight = weights_by_id.get(message_id) if message_id is not None else None
         if weight is None:
             weight = counter_weight(message)
-        total += weighted_cost(message, weight)
+        total += weighted_cost(message, weight, pricer)
     return total
 
 
@@ -880,12 +899,16 @@ def manual_compaction_cutoff(messages: list, pct: int) -> int:
     compact): ``compaction_cutoff`` with the one-token keep, no futility
     guard and, the window being irrelevant to that budget, none at all --
     so it is decided before any model is loaded. Messages are counted in
-    real tokens as the compaction counts them."""
-    weights, _ratio = frozen_weights(messages)
+    real tokens as the compaction counts them (each image at its stored
+    cost, an image the stale-image strip leaves out as its marker)."""
+    from src.agents.middleware import image_stripped_ids, strip_images
+
+    stripped = image_stripped_ids(messages, vision=True)
+    weights, _ratio = frozen_weights(strip_images(messages, vision=True))
     return compaction_cutoff(
         messages,
         None,
-        lambda part: real_token_count(part, weights),
+        lambda part: real_token_count(part, weights, stripped_ids=stripped),
         pct=pct,
         keep_budget=MANUAL_KEEP_BUDGET_TOKENS,
         futility=False,
@@ -919,6 +942,8 @@ def project_next_request(
     overhead: Optional[RequestOverhead] = None,
     allocated_window: Optional[int] = None,
     compaction_threshold: int,
+    pricer: Optional[ImagePricer] = None,
+    vision: bool = True,
 ) -> NextRequestProjection:
     """THE projection of a conversation's NEXT request, pure, in real tokens.
 
@@ -932,7 +957,10 @@ def project_next_request(
     on that whole set before anything is split. ``overhead`` is what the
     request carries beyond the state: the system prompt and the tool schemas
     only (the KB block of the turn just answered is not in the next
-    request).
+    request). Each image the next request carries costs what ``pricer`` (the
+    loaded model's) gives it; one it does not carry -- the stale-image strip,
+    or every image when the model is not positively vision-capable
+    (``vision`` False) -- counts as its ``[image]`` marker.
 
     The previous summary is counted apart from the messages. When a
     compaction would happen (``compaction_cutoff`` > 0, futility guard
@@ -945,15 +973,23 @@ def project_next_request(
     """
     from langchain_core.messages import HumanMessage
 
-    from src.agents.middleware import past_tool_result_ids, strip_stale_tool_results
+    from src.agents.middleware import (
+        image_stripped_ids,
+        past_tool_result_ids,
+        strip_images,
+        strip_stale_tool_results,
+    )
 
     projected = strip_stale_tool_results(messages, all_past=True) + [
         HumanMessage(content="", id="erudi-next-request")
     ]
-    weights, ratio = frozen_weights(projected, past_tool_result_ids(projected))
+    stripped = image_stripped_ids(projected, vision=vision)
+    weights, ratio = frozen_weights(
+        strip_images(projected, vision=vision), past_tool_result_ids(projected)
+    )
 
     def counter(part):
-        return real_token_count(part, weights)
+        return real_token_count(part, weights, pricer=pricer, stripped_ids=stripped)
 
     fixed = overhead_tokens(
         overhead,
@@ -1527,15 +1563,20 @@ def _summarization_middleware_class():
             allocated_window: Optional[int] = None,
             overhead: Optional[RequestOverhead] = None,
             manual: bool = False,
+            pricer: Optional[ImagePricer] = None,
+            vision: bool = True,
             **kwargs: Any,
         ):
             # The frozen per-call context, initialised before ``super()``
             # binds the counter; ``_freeze`` replaces it at every call.
             self.overhead = overhead
+            self.pricer = pricer
+            self.vision = vision
             self._weights: dict = {}
             self._budget_weights: dict = {}
             self._budget_overhead = 0
             self._past_ids: frozenset = frozenset()
+            self._stripped_ids: frozenset = frozenset()
             self._overhead = 0
             super().__init__(token_counter=self._real_count, **kwargs)
             self.working_window = working_window
@@ -1546,13 +1587,28 @@ def _summarization_middleware_class():
             self._attempt_failures: list = []
 
         def _real_count(self, messages) -> int:
-            return real_token_count(messages, self._weights, self._past_ids)
+            return real_token_count(
+                messages,
+                self._weights,
+                self._past_ids,
+                pricer=self.pricer,
+                stripped_ids=self._stripped_ids,
+            )
 
         def _pool_count(self, messages) -> int:
             """The count of the summarizer's pool, whose past search results
             are light copies already: counted as they are, never cut again
-            (a document's own closing lines would go with a second cut)."""
-            return real_token_count(messages, self._weights)
+            (a document's own closing lines would go with a second cut). The
+            summarizer reads the pool as text (``get_buffer_string``): its
+            images count as their markers."""
+            from src.agents.middleware import image_stripped_ids
+
+            return real_token_count(
+                messages,
+                self._weights,
+                pricer=self.pricer,
+                stripped_ids=image_stripped_ids(messages, vision=False),
+            )
 
         def _weight_of(self, message) -> float:
             weight = self._weights.get(getattr(message, "id", None))
@@ -1560,16 +1616,23 @@ def _summarization_middleware_class():
 
         def _freeze(self, messages) -> None:
             """The per-call context, from the FULL raw state as sent (past
-            search results as their light copies): one weight per message
-            id, the ids of those past results, and O -- with
+            search results as their light copies, the images the request
+            leaves out as their markers): one weight per message id, the ids
+            of those past results and of those messages, and O -- with
             the counter's settings (the trigger, the keep, the summarizer's
             trim) and with the output budget's, the loaded tokenizer's digit
             weight included (the refusals, ``_budget_count``)."""
-            from src.agents.middleware import past_tool_result_ids, strip_stale_tool_results
+            from src.agents.middleware import (
+                image_stripped_ids,
+                past_tool_result_ids,
+                strip_images,
+                strip_stale_tool_results,
+            )
 
             self._ensure_message_ids(messages)
             self._past_ids = past_tool_result_ids(messages)
-            sent = strip_stale_tool_results(messages)
+            self._stripped_ids = image_stripped_ids(messages, vision=self.vision)
+            sent = strip_images(strip_stale_tool_results(messages), vision=self.vision)
             self._weights, ratio = frozen_weights(sent, self._past_ids)
             self._overhead = overhead_tokens(
                 self.overhead,
@@ -1600,7 +1663,11 @@ def _summarization_middleware_class():
             The counter counts high to compact a little early; a refusal
             counted that way would turn away requests the engine serves."""
             return self._budget_overhead + real_token_count(
-                messages, self._budget_weights, self._past_ids
+                messages,
+                self._budget_weights,
+                self._past_ids,
+                pricer=self.pricer,
+                stripped_ids=self._stripped_ids,
             )
 
         def _determine_cutoff_index(self, messages):
@@ -2360,6 +2427,40 @@ def _child_crash_suffix(death: Any) -> str:
 
 
 @dataclass(frozen=True)
+class _TurnImages:
+    """What a model call's images cost (``rule``, the loaded model's, read
+    from its own files) and whether the model sees them (``vision``: it is
+    positively vision-capable; otherwise every image is sent as its
+    ``[image]`` marker)."""
+
+    rule: ImageTokenRule
+    vision: bool
+
+    @property
+    def pricer(self) -> ImagePricer:
+        return ImagePricer(self.rule)
+
+
+# ``_turn_images``: read the vision capability from the model's files.
+_PROBE_VISION = object()
+
+
+def _turn_images(engine: Any, llm: Any, supports_vision: Any = _PROBE_VISION) -> _TurnImages:
+    """The ``_TurnImages`` of ``llm`` on ``engine``: its rule
+    (``engine.image_token_rule``, the unknown rule without a link or an
+    engine that reads none) and ``supports_vision`` (read from the model's
+    files, ``engine.model_supports_vision``, when the caller has none).
+    Reads local files: threadpool."""
+    link = getattr(llm, "link", None)
+    reader = getattr(engine, "image_token_rule", None)
+    rule = reader(link) if callable(reader) and link else UNKNOWN_RULE
+    if supports_vision is _PROBE_VISION:
+        probe = getattr(engine, "model_supports_vision", None)
+        supports_vision = probe(link) if callable(probe) and link else None
+    return _TurnImages(rule=rule, vision=supports_vision is True)
+
+
+@dataclass(frozen=True)
 class _CompactionSetup:
     """What ``AgentRunner._compaction_setup`` built for one compaction."""
 
@@ -2553,6 +2654,7 @@ class AgentRunner:
         from src.agents.middleware import (
             _AlternationSeparatorMiddleware,
             _FoldSystemIntoUserMiddleware,
+            _ImageCostMiddleware,
             _KbBeforeWebMiddleware,
             _KbContextMiddleware,
             _StripImagesForTextModel,
@@ -2691,6 +2793,18 @@ class AgentRunner:
                 # The model is resolved: the unload record read above is
                 # taken now (a stale one, the model being up, is dropped).
                 _unload_reason_taken(engine, llm)
+                # What this model's images cost, read from its own files, and
+                # the costs the new message stores for its images (the
+                # formula, until a request's usage corrects them).
+                images = await run_in_threadpool(_turn_images, engine, llm, supports_vision)
+                question = HumanMessage(user_message, id=question_id)
+                entries = await run_in_threadpool(cost_entries, user_message, images.rule)
+                if entries:
+                    question = HumanMessage(
+                        user_message,
+                        id=question_id,
+                        additional_kwargs={IMAGE_COSTS_KWARG: entries},
+                    )
                 # The compaction (memory accounting, windows, summary client
                 # and middleware), built AFTER build_chat_model so the child
                 # is up; also what ``acompact`` builds.
@@ -2701,6 +2815,7 @@ class AgentRunner:
                         sampling=sampling,
                         overhead=overhead,
                         compaction_threshold=compaction_threshold,
+                        images=images,
                     )
                     budget = compaction.budget
                     allocated_window = compaction.allocated_window
@@ -2729,6 +2844,10 @@ class AgentRunner:
                     # services prepend a user-facing notice). Outermost, so images
                     # are gone before the KB merge re-reads the last user message.
                     middleware = [_StripImagesForTextModel(), *middleware]
+                else:
+                    # A vision model's call that carried a new image corrects
+                    # that image's stored cost from its usage (after the call).
+                    middleware = [*middleware, _ImageCostMiddleware(images.rule)]
                 if not await run_in_threadpool(
                     model_supports_system_role, getattr(llm, "link", None)
                 ):
@@ -2893,7 +3012,7 @@ class AgentRunner:
                 async with contextlib.aclosing(
                     isolated_stream(
                         lambda: agent.astream(
-                            {"messages": [HumanMessage(user_message, id=question_id)]},
+                            {"messages": [question]},
                             config=run_config,
                             context=context,
                             # ``custom`` carries the compaction middleware's
@@ -3121,6 +3240,7 @@ class AgentRunner:
                                     allocated_window=allocated_window,
                                     engine=engine,
                                     compaction_threshold=compaction_threshold,
+                                    images=images,
                                 )
                             if budget is not None and budget.used_fraction(0) is not None:
                                 _track_memory_warning(engine, thread_id, warning is not None)
@@ -3578,6 +3698,7 @@ class AgentRunner:
                     sampling=sampling,
                     overhead=None,
                     compaction_threshold=compaction_threshold,
+                    images=await run_in_threadpool(_turn_images, engine, llm),
                     manual=True,
                 )
                 try:
@@ -3987,12 +4108,18 @@ class AgentRunner:
             )
         window = working if _known_window(working) else trained
         overhead = request_overhead(system_prompt, None, "", tools)
+        # The images at what this conversation's model costs them, read from
+        # its files (no model load): a cost stored under another model is
+        # recomputed by this one's formula.
+        images = await run_in_threadpool(_turn_images, engine, llm)
         projection = project_next_request(
             messages,
             window,
             overhead=overhead,
             allocated_window=allocated,
             compaction_threshold=compaction_threshold,
+            pricer=images.pricer,
+            vision=images.vision,
         )
         system_tokens = overhead_tokens(
             RequestOverhead(
@@ -4038,11 +4165,13 @@ class AgentRunner:
         sampling: Any,
         overhead: Optional[RequestOverhead],
         compaction_threshold: int,
+        images: "_TurnImages",
         manual: bool = False,
     ) -> _CompactionSetup:
         """What a compacting turn -- or ``/compact`` (``manual``) -- runs its
         compaction with, built once the child is up (the turn's chat model
-        was built first).
+        was built first). ``images`` says what the model's images cost and
+        whether it sees them (``_turn_images``).
 
         Memory accounting for the compaction ceiling and the amber warning:
         the handle carries the loaded artifact and its measured base; file
@@ -4082,6 +4211,8 @@ class AgentRunner:
             overhead=overhead,
             compaction_threshold=compaction_threshold,
             manual=manual,
+            pricer=images.pricer,
+            vision=images.vision,
         )
         return _CompactionSetup(
             budget=budget,
@@ -4099,6 +4230,8 @@ class AgentRunner:
         overhead: Optional[RequestOverhead] = None,
         compaction_threshold: int,
         manual: bool = False,
+        pricer: Optional[ImagePricer] = None,
+        vision: bool = True,
     ):
         """Auto-summarization using the SAME local model, on token pressure.
 
@@ -4124,7 +4257,10 @@ class AgentRunner:
         Every count -- trigger, cutoff, the summarizer's bound -- goes through ONE
         counter in real tokens (``real_token_count``), and ``overhead`` (the
         request's system prompt, tool schemas and KB additions) enters the
-        trigger and the keep. ``manual`` builds the ``/compact`` variant
+        trigger and the keep. Each image costs what ``pricer`` (the loaded
+        model's) gives it, and one the request does not carry -- the
+        stale-image strip, every image when ``vision`` is False -- counts as
+        its marker. ``manual`` builds the ``/compact`` variant
         (``acompact``): the caller picks the cutoff, and a summary that
         cannot be written fails instead of degrading.
         """
@@ -4156,6 +4292,8 @@ class AgentRunner:
                 overhead=overhead,
                 engine=config.LLM_Engine,
                 manual=manual,
+                pricer=pricer,
+                vision=vision,
             ),
         ]
 
@@ -4205,10 +4343,12 @@ class AgentRunner:
         overhead: Optional[RequestOverhead] = None,
         allocated_window: Optional[int] = None,
         compaction_threshold: int,
+        images: Optional[_TurnImages] = None,
     ) -> Optional[tuple[int, int]]:
         """``(projected_tokens, conversation_tokens)`` of the NEXT request
-        (``project_next_request`` over the post-turn thread state), or
-        ``None`` on an empty thread.
+        (``project_next_request`` over the post-turn thread state, its images
+        at what the turn's model costs them, ``images``), or ``None`` on an
+        empty thread.
 
         The summarization middleware runs in ``before_model``, so the growth
         of THIS turn is compacted on the NEXT turn -- judging the warning on
@@ -4237,6 +4377,8 @@ class AgentRunner:
             overhead=overhead,
             allocated_window=allocated_window,
             compaction_threshold=compaction_threshold,
+            pricer=images.pricer if images is not None else None,
+            vision=images.vision if images is not None else True,
         )
         return projection.projected_tokens, projection.conversation_tokens
 
@@ -4251,6 +4393,7 @@ class AgentRunner:
         allocated_window: Optional[int] = None,
         engine: Any = None,
         compaction_threshold: int,
+        images: Optional[_TurnImages] = None,
     ) -> Optional[dict]:
         """The ``memory_warning`` event for this turn, or ``None``.
 
@@ -4285,6 +4428,7 @@ class AgentRunner:
                 overhead=overhead,
                 allocated_window=allocated_window,
                 compaction_threshold=compaction_threshold,
+                images=images,
             )
             if projection is None:
                 return None

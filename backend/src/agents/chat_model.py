@@ -109,8 +109,10 @@ import asyncio
 import contextlib
 import time
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Iterable, Optional
 
+from src.agents.image_costs import ImagePricer, image_parts, request_image_stamp
 from src.agents.output_budget import (
     compute_output_budget,
     estimate_prompt,
@@ -119,6 +121,7 @@ from src.agents.output_budget import (
 from src.agents.overflow import ALONE_SHARE_ATTR, parse_context_overflow
 from src.agents.reasoning_stream import REASONING_KWARG, extract_reasoning_delta
 from src.agents.token_accounting import (
+    DEFAULT_PRICER,
     REQUEST_EST_KEY,
     REQUEST_FIRST_HOP_KEY,
     REQUEST_HAS_IMAGES_KEY,
@@ -210,15 +213,37 @@ INTER_CHUNK_BUDGET_S = 120.0
 # true first-chunk hang, a too-small one ends a healthy turn.
 #
 # Same reasoning for the flat allowances below: per-message chat template
-# overhead, and image parts whose true cost the backend cannot know. What the
+# overhead, and any content part that is neither text nor an image. What the
 # estimate cannot see at all (bound tool schemas, a system prompt injected
 # downstream) is one more reason to keep every fudge factor pessimistic.
+#
+# An image is bounded by its cost (``src.agents.image_costs``): the cost a
+# server's usage measured, else twice the loaded model's formula -- the most a
+# measurement may make of it. Its encoder runs before its prefill: a vision
+# tower re-encodes every image the request carries once the prefix cache no
+# longer holds it (after a compaction, on another conversation's slot; on MLX
+# on every request, dive §4), and a CPU took 82 s for an image of about 4,000
+# tokens (llama.cpp #22582, a 16-core desktop). ENCODER_SECONDS_PER_IMAGE_TOKEN
+# is half that measured speed, like the prefill rate, and the first-chunk budget
+# adds that time on top of the prefill's -- above the window's ceiling too
+# (``first_chunk_budget_s``), so a healthy image turn is never killed at its
+# first token (#573).
 PER_MESSAGE_OVERHEAD_TOKENS = 8
 NON_TEXT_PART_TOKENS = 1024
+ENCODER_SECONDS_PER_IMAGE_TOKEN = 0.04
+
+
+def _image_view(message: Any, content: Any) -> Any:
+    """``message`` as the image pricer reads it (a raw dict message too)."""
+    if hasattr(message, "content"):
+        return message
+    kwargs = message.get("additional_kwargs") if isinstance(message, dict) else None
+    return SimpleNamespace(content=content, additional_kwargs=kwargs or {})
 
 
 def _content_cost(content: Any) -> tuple[int, int]:
-    """``(UTF-8 bytes of text, extra tokens)`` carried by one message's content.
+    """``(UTF-8 bytes of text, extra tokens)`` carried by one message's content,
+    its images apart (``estimate_prompt_tokens`` bounds them by their cost).
 
     Handles the three shapes LangChain hands a chat model: a plain string, a
     list of content parts (``{"type": "text", ...}`` /
@@ -239,35 +264,61 @@ def _content_cost(content: Any) -> tuple[int, int]:
             if isinstance(text, str):
                 text_bytes += len(text.encode("utf-8"))
                 continue
-            # An image (or any part the backend cannot read): charge the flat
-            # allowance rather than the base64 length, which says nothing about
-            # how many tokens the vision encoder will produce.
+            if image_parts([part]):
+                continue
+            # A part the backend cannot read: charge the flat allowance rather
+            # than its length, which says nothing about its tokens.
             extra += NON_TEXT_PART_TOKENS
         return text_bytes, extra
     return len(str(content).encode("utf-8")), 0
 
 
-def estimate_prompt_tokens(messages: Optional[Iterable[Any]]) -> int:
+def _message_content(message: Any) -> Any:
+    content = getattr(message, "content", None)
+    if content is None and isinstance(message, dict):
+        content = message.get("content")
+    return content
+
+
+def estimate_prompt_tokens(
+    messages: Optional[Iterable[Any]], images: Optional[ImagePricer] = None
+) -> int:
     """Upper bound on the tokens the messages about to be sent can produce.
 
     One token per UTF-8 byte of text (see above: a byte-level tokenizer cannot
     do better than one token per byte), plus the flat per-message and
-    non-text-part allowances.
+    non-text-part allowances, plus each image's bound
+    (``ImagePricer.bound_tokens``: its measured cost, else twice the loaded
+    model's formula -- ``images``; ``None``: the stored cost, else the unknown
+    fallback).
 
     Accepts ``BaseMessage`` objects (``.content``) and raw dicts
     (``{"role": ..., "content": ...}``) so it never fails on the shape it is
     handed. An unreadable message contributes its overhead and nothing else.
     """
+    pricer = images or DEFAULT_PRICER
     text_bytes = 0
     tokens = 0
     for message in messages or ():
-        content = getattr(message, "content", None)
-        if content is None and isinstance(message, dict):
-            content = message.get("content")
+        content = _message_content(message)
         part_bytes, part_tokens = _content_cost(content)
         text_bytes += part_bytes
         tokens += part_tokens + PER_MESSAGE_OVERHEAD_TOKENS
+        tokens += pricer.bound_tokens(_image_view(message, content))
     return tokens + text_bytes
+
+
+def image_encoder_seconds(
+    messages: Optional[Iterable[Any]], images: Optional[ImagePricer] = None
+) -> float:
+    """The time the vision encoder may take on the images of the messages
+    about to be sent: ``ENCODER_SECONDS_PER_IMAGE_TOKEN`` per token of each
+    image's bound (``estimate_prompt_tokens``)."""
+    pricer = images or DEFAULT_PRICER
+    image_tokens = sum(
+        pricer.bound_tokens(_image_view(m, _message_content(m))) for m in messages or ()
+    )
+    return image_tokens * ENCODER_SECONDS_PER_IMAGE_TOKEN
 
 
 def first_chunk_ceiling_s(effective_window_tokens: Optional[int] = None) -> float:
@@ -291,8 +342,21 @@ def first_chunk_ceiling_s(effective_window_tokens: Optional[int] = None) -> floa
     return min(ceiling, FIRST_CHUNK_ABSOLUTE_MAX_S)
 
 
+def encoder_ceiling_s(effective_window_tokens: Optional[int] = None) -> float:
+    """The most image encoding a request on this window may need: its whole
+    window of image tokens at ``ENCODER_SECONDS_PER_IMAGE_TOKEN`` (a request
+    holds no more image tokens than its window). Unknown window: the absolute
+    maximum."""
+    if effective_window_tokens is not None and effective_window_tokens > 0:
+        return effective_window_tokens * ENCODER_SECONDS_PER_IMAGE_TOKEN
+    return FIRST_CHUNK_ABSOLUTE_MAX_S
+
+
 def first_chunk_budget_s(
-    estimated_prompt_tokens: int, effective_window_tokens: Optional[int] = None
+    estimated_prompt_tokens: int,
+    effective_window_tokens: Optional[int] = None,
+    *,
+    encoder_s: float = 0.0,
 ) -> float:
     """Seconds of silence allowed before the first chunk, for that prompt size.
 
@@ -302,11 +366,18 @@ def first_chunk_budget_s(
     window-filling prompt is never killed mid-prefill, while ``None`` (window
     unknown) keeps the field-proven 900 s. The ceiling only ever rises with
     the window -- a small window never cuts below 900 s (see
-    ``first_chunk_ceiling_s``).
+    ``first_chunk_ceiling_s``). ``encoder_s`` is the time the request's
+    images may spend in the vision encoder before the prefill starts
+    (``image_encoder_seconds``, at most ``encoder_ceiling_s``): added to the
+    prefill and to the ceiling alike, never past
+    ``FIRST_CHUNK_ABSOLUTE_MAX_S``.
     """
     ceiling = first_chunk_ceiling_s(effective_window_tokens)
-    raw = FIRST_CHUNK_BASE_S + estimated_prompt_tokens / CONSERVATIVE_PREFILL_TOKENS_PER_SEC
-    return min(max(FIRST_CHUNK_FLOOR_S, raw), ceiling)
+    encoder = min(max(0.0, encoder_s), encoder_ceiling_s(effective_window_tokens))
+    raw = (
+        FIRST_CHUNK_BASE_S + estimated_prompt_tokens / CONSERVATIVE_PREFILL_TOKENS_PER_SEC + encoder
+    )
+    return min(max(FIRST_CHUNK_FLOOR_S, raw), ceiling + encoder, FIRST_CHUNK_ABSOLUTE_MAX_S)
 
 
 # --- The MLX child's raw token-queue timeout (defense in depth) -------------
@@ -512,6 +583,14 @@ def erudi_chat_openai_class():
         # truncates the answer.
         digit_tokens: float = GROUPED_DIGIT_TOKENS
 
+        # What an image costs on the loaded model (``ImagePricer`` over its
+        # ``image_tokens`` rule, set by the factory from the model's files):
+        # the output budget, the overflow wording and the first-chunk budget
+        # count each image the request carries at that cost, and the stamp
+        # names the images it has not measured yet. ``None``: the stored
+        # cost, else the unknown fallback.
+        image_pricer: Optional[Any] = Field(default=None, exclude=True)
+
         # Whether a call the engine's context check rejected is retried once
         # with a smaller ``max_tokens`` (see ``preflight_retry_budget``). The
         # compaction summary client turns it off: its cap is deliberate, and a
@@ -568,7 +647,14 @@ def erudi_chat_openai_class():
             if hook is None:
                 return
             try:
-                hook(estimate_prompt(messages, tools=tools, digit_tokens=self.digit_tokens).total)
+                hook(
+                    estimate_prompt(
+                        messages,
+                        tools=tools,
+                        digit_tokens=self.digit_tokens,
+                        pricer=self._images(),
+                    ).total
+                )
             except Exception:
                 # A measurement aid: losing it costs the estimate of one
                 # abandoned turn, never the call.
@@ -621,14 +707,22 @@ def erudi_chat_openai_class():
                 # the next prefix-cache reset, never the call.
                 logger.warning("Noting a completed model stream failed", exc_info=True)
 
+        def _images(self) -> ImagePricer:
+            """What an image costs on this client's model."""
+            return self.image_pricer if self.image_pricer is not None else DEFAULT_PRICER
+
         def _budgeted_stream(self, messages, estimated, *args, **kwargs):
-            """One attempt at the model call, under both watchdog budgets."""
+            """One attempt at the model call, under both watchdog budgets:
+            the first chunk's covers the prefill of ``estimated`` tokens and
+            the vision encoder's time on the request's images."""
             return stream_with_two_phase_budget(
                 super()._astream(messages, *args, **kwargs),
                 # Read from the module (not captured) so the budgets stay one
                 # source of truth -- and patchable in tests.
                 first_budget_s=first_chunk_budget_s(
-                    estimated, effective_window_tokens=self.effective_context_tokens
+                    estimated,
+                    effective_window_tokens=self.effective_context_tokens,
+                    encoder_s=image_encoder_seconds(messages, self._images()),
                 ),
                 inter_budget_s=INTER_CHUNK_BUDGET_S,
                 estimated_prompt_tokens=estimated,
@@ -638,9 +732,12 @@ def erudi_chat_openai_class():
         def _request_stamp(self, messages, tools) -> Optional[dict]:
             """What the usage chunk of this call is stamped with: the estimate
             of THIS request (the one estimator, tool schemas included),
-            whether it carried images, and whether it is a FIRST hop (it ends
-            with a user message). ``None`` when the messages cannot be
-            estimated: the call then simply carries no measurement."""
+            whether it carried images and what it knew of them
+            (``image_costs.request_image_stamp``: the estimator's charge for
+            them, the costs already measured, the new ones), and whether it
+            is a FIRST hop (it ends with a user message). ``None`` when the
+            messages cannot be estimated: the call then simply carries no
+            measurement."""
             try:
                 estimate = request_tokens_est(messages, tools)
             except Exception:
@@ -654,6 +751,12 @@ def erudi_chat_openai_class():
                 REQUEST_HAS_IMAGES_KEY: messages_have_images(messages),
                 REQUEST_FIRST_HOP_KEY: getattr(last, "type", None) == "human",
             }
+            try:
+                stamp.update(request_image_stamp(messages, self._images()))
+            except Exception:
+                # A measurement aid: without its image keys this hop measures
+                # no ratio and corrects no image (``hop_ratio``).
+                logger.debug("Request image stamp unavailable", exc_info=True)
             if self.kb_additions and getattr(last, "type", None) == "human":
                 block = self.kb_additions.split("\n\n\n\n", 1)[0]
                 if block and block in message_text(last):
@@ -665,7 +768,9 @@ def erudi_chat_openai_class():
             tokenizer's digit weight included), or ``None`` when it cannot be
             estimated: what the ``failed`` line carries next to chars/4."""
             try:
-                return estimate_prompt(messages, tools=tools, digit_tokens=self.digit_tokens).total
+                return estimate_prompt(
+                    messages, tools=tools, digit_tokens=self.digit_tokens, pricer=self._images()
+                ).total
             except Exception:
                 # A log field: an unreadable shape costs the field, never the call.
                 logger.debug("Budget estimate unavailable for the failed line", exc_info=True)
@@ -679,7 +784,9 @@ def erudi_chat_openai_class():
             if parse_context_overflow(exc) is None:
                 return
             try:
-                share = alone_share(messages, tools=tools, digit_tokens=self.digit_tokens)
+                share = alone_share(
+                    messages, tools=tools, digit_tokens=self.digit_tokens, pricer=self._images()
+                )
                 if share is not None:
                     setattr(exc, ALONE_SHARE_ATTR, share)
             except Exception:
@@ -702,7 +809,7 @@ def erudi_chat_openai_class():
             return True
 
         async def _astream(self, messages, *args, **kwargs):
-            estimated = estimate_prompt_tokens(messages)
+            estimated = estimate_prompt_tokens(messages, self._images())
             tools = kwargs.get("tools")
             stamp = self._request_stamp(messages, tools)
             # What this call may generate: the window minus what the request
@@ -727,6 +834,7 @@ def erudi_chat_openai_class():
                     override=output_budget_override(),
                     tools=tools,
                     digit_tokens=self.digit_tokens,
+                    pricer=self._images(),
                 )
                 if self.auto_output_budget
                 else None

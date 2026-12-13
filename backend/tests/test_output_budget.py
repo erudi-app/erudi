@@ -344,8 +344,8 @@ async def test_the_retry_gets_its_own_first_chunk_budget(monkeypatch):
     budgets = []
     real = chat_model_module.first_chunk_budget_s
 
-    def _spy(estimated, effective_window_tokens=None):
-        budgets.append(real(estimated, effective_window_tokens))
+    def _spy(estimated, effective_window_tokens=None, encoder_s=0.0):
+        budgets.append(real(estimated, effective_window_tokens, encoder_s=encoder_s))
         return budgets[-1]
 
     monkeypatch.setattr(chat_model_module, "first_chunk_budget_s", _spy)
@@ -591,7 +591,7 @@ async def test_the_watchdog_reads_the_allocated_window_not_the_working_one(monke
 
     seen: dict = {}
 
-    def _spy(estimated, effective_window_tokens=None):
+    def _spy(estimated, effective_window_tokens=None, encoder_s=0.0):
         seen["window"] = effective_window_tokens
         return 0.3
 

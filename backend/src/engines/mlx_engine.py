@@ -435,7 +435,11 @@ class MLX_Engine(BaseChatServerEngine):
         # this file's other function-scoped imports; `chat_model` is
         # langchain-free at import (it defers `langchain_openai`), so there is
         # no import cycle.
-        from src.agents.chat_model import FIRST_CHUNK_ABSOLUTE_MAX_S, first_chunk_ceiling_s
+        from src.agents.chat_model import (
+            FIRST_CHUNK_ABSOLUTE_MAX_S,
+            encoder_ceiling_s,
+            first_chunk_ceiling_s,
+        )
         from src.engines._mlx_vlm_server_runner import APC_BLOCK_SIZE_TOKENS
 
         # Size the APC pool to exactly cover the TRAINED window (the spawn's
@@ -465,8 +469,15 @@ class MLX_Engine(BaseChatServerEngine):
         # first window and can raise its ceiling up to the absolute max: the
         # child then waits the absolute max + 60s (the timeout only fires on a
         # wedged worker; an abandoned request is cancelled at HTTP close).
+        # The parent's budget also adds the vision encoder's time on the
+        # request's images, at most a window of image tokens
+        # (``encoder_ceiling_s``), within the absolute max: so does this wait.
         token_queue_timeout_s: float = (
-            first_chunk_ceiling_s(context_tokens) + 60.0
+            min(
+                first_chunk_ceiling_s(context_tokens) + encoder_ceiling_s(context_tokens),
+                FIRST_CHUNK_ABSOLUTE_MAX_S,
+            )
+            + 60.0
             if context_tokens is not None
             else FIRST_CHUNK_ABSOLUTE_MAX_S + 60.0
         )
