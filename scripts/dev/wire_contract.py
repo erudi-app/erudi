@@ -50,9 +50,9 @@ import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -108,8 +108,33 @@ def _rel(path: Path) -> str:
 # ----------------------------------------------------------------- spawn
 
 
+#: How the request capture builds the machine paths it hands the backend
+#: (the MLX embedder's model folder). ``Path`` on every OS; the tests swap in
+#: ``PureWindowsPath`` and ``PurePosixPath`` to prove the contract is the same
+#: whatever the separator.
+PATH_FACTORY: Callable[..., PurePath] = Path
+
+
+def path_forms(value: Any) -> Set[str]:
+    """Every spelling of a machine path the backend may write: ``str`` (the
+    OS's separator), ``as_posix``, both without the drive, and the JSON
+    escape of the backslashed one. A value that is not a path is itself."""
+    if not isinstance(value, PurePath):
+        return {str(value)}
+    forms: Set[str] = set()
+    for flavour in (PureWindowsPath, PurePosixPath):
+        spelled = flavour(value)
+        for text in (str(spelled), spelled.as_posix()):
+            forms.add(text)
+            if spelled.drive and text.startswith(spelled.drive):
+                forms.add(text[len(spelled.drive) :])
+    forms |= {json.dumps(form)[1:-1] for form in list(forms)}
+    return {form for form in forms if form not in ("", ".", "/", "\\")}
+
+
 class _Normalizer:
-    """Machine values -> placeholders, token by token (exact matches)."""
+    """Machine values -> placeholders, token by token (exact matches); a
+    path is matched in every form it can be written in (``path_forms``)."""
 
     def __init__(self) -> None:
         self.values: Dict[str, str] = {
@@ -121,7 +146,8 @@ class _Normalizer:
         }
 
     def add(self, value: Any, placeholder: str) -> None:
-        self.values[str(value)] = placeholder
+        for form in path_forms(value):
+            self.values[form] = placeholder
 
     def argv(self, argv: List[Any]) -> List[str]:
         out = [self.values.get(str(item), str(item)) for item in argv]
@@ -763,31 +789,34 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
     return client if title else client.bind_tools([CALCULATOR_TOOL])
 
 
-def _normalized_body(value: Any, key: str = "") -> Any:
-    """A recorded body with its machine and random values as placeholders."""
+def _normalized_body(value: Any, norm: "_Normalizer", key: str = "") -> Any:
+    """A recorded body with its machine and random values as placeholders:
+    a string that is a known machine value, in any of its forms, and the
+    random ``seed``."""
     if isinstance(value, dict):
-        return {k: _normalized_body(v, k) for k, v in value.items()}
+        return {k: _normalized_body(v, norm, k) for k, v in value.items()}
     if isinstance(value, list):
-        return [_normalized_body(v, key) for v in value]
+        return [_normalized_body(v, norm, key) for v in value]
     if key == "seed":
         return "<seed>"
-    if value == ALIAS:
-        return "<alias>"
+    if isinstance(value, str) and value in norm.values:
+        return norm.values[value]
     return value
 
 
-def _captured(action) -> Dict[str, Dict[str, Any]]:
+def _captured(action, norm: "_Normalizer") -> List[Dict[str, Any]]:
     """Run ``action(base_url)`` against the capture server; the requests it
     sent (``/health`` aside), normalized, in order."""
     with _capture_server() as base:
         action(base)
     return [
-        {"route": r["route"], "body": _normalized_body(r["body"])} for r in _CaptureHandler.recorded
+        {"route": r["route"], "body": _normalized_body(r["body"], norm)}
+        for r in _CaptureHandler.recorded
     ]
 
 
-def _one(action) -> Dict[str, Any]:
-    (request,) = _captured(action)
+def _one(action, norm: Optional["_Normalizer"] = None) -> Dict[str, Any]:
+    (request,) = _captured(action, norm or _Normalizer())
     return request
 
 
@@ -843,10 +872,12 @@ def _mlx_control_requests() -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _embedding_requests(adapter_module, model_path: str) -> Dict[str, Dict[str, Any]]:
+def _embedding_requests(adapter_module, model_path: PurePath) -> Dict[str, Dict[str, Any]]:
     from src.ingestion import embedder_child
 
-    model_value = adapter_module.model_value(Path(model_path))
+    model_value = adapter_module.model_value(model_path)
+    norm = _Normalizer()
+    norm.add(model_path, MODEL_PATH)
 
     def handle(base: str) -> Dict[str, Any]:
         return {
@@ -870,11 +901,7 @@ def _embedding_requests(adapter_module, model_path: str) -> Dict[str, Dict[str, 
         ):
             embedder_child.embed_texts(["passage: one", "passage: two"])
 
-    out = {"probe": _one(probe), "batch": _one(batch)}
-    for request in out.values():
-        if request["body"].get("model") == model_path:
-            request["body"]["model"] = MODEL_PATH
-    return out
+    return {"probe": _one(probe, norm), "batch": _one(batch, norm)}
 
 
 def requests_section() -> Dict[str, Dict[str, Dict[str, Any]]]:
@@ -885,9 +912,9 @@ def requests_section() -> Dict[str, Dict[str, Dict[str, Any]]]:
 
     return {
         "llama-chat": _chat_requests(CPU_Engine, ALIAS),
-        "llama-embedding": _embedding_requests(llama_embedder, "/models/e5.gguf"),
+        "llama-embedding": _embedding_requests(llama_embedder, PATH_FACTORY("/models/e5-f16.gguf")),
         "mlx-chat": {**_chat_requests(MLX_Engine, MODEL_PATH), **_mlx_control_requests()},
-        "mlx-embedding": _embedding_requests(mlx_embedder, "/models/e5"),
+        "mlx-embedding": _embedding_requests(mlx_embedder, PATH_FACTORY("/models/e5")),
     }
 
 

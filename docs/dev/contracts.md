@@ -151,7 +151,12 @@ it is generated from the backend's own code by `scripts/dev/wire_contract.py`:
 
 Machine and random values are placeholders (`<model>`, `<alias>`, `<port>`,
 `<api-key>`, `<ctx>`, `<seed>`, `<llama-server>`, ...), so the file is the
-same on every OS. The values the MLX runner computes from the model
+same on every OS. A machine path is replaced in every form the backend can
+write it (`str` with either separator, `as_posix`, without the drive,
+JSON-escaped: `path_forms`), in argv tokens, environment values and body
+strings alike; `test_wire_contract.py` generates the request bodies with
+Windows and with POSIX paths and compares both with the committed file. The
+values the MLX runner computes from the model
 (`--erudi-*`) are `<value>`: their names are the contract. The chat spawn
 variants (`cpu`, `cpu-unsized`, `cpu-vision`, `cuda`, `cuda-unsized`,
 `cuda-vision`) come from `SPAWN_VARIANTS`; `test_wire_contract.py` lists, by

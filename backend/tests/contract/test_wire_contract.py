@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -200,3 +201,44 @@ def test_the_environment_normalizes_paths_before_numbers():
     norm = generator()._Normalizer()
     norm.add("/opt/cuda-3072/bin", "<cuda-bin>")
     assert norm.env({"PATH": "/opt/cuda-3072/bin"}, {}) == {"PATH": "<cuda-bin>"}
+
+
+# --------------------------------------------- the same file on every OS
+
+
+@pytest.mark.parametrize("flavour", [PureWindowsPath, PurePosixPath], ids=["windows", "posix"])
+def test_the_bodies_are_the_same_whatever_the_path_form(monkeypatch, flavour):
+    """The machine paths the request capture hands the backend (the MLX
+    embedder's model folder) built as Windows or POSIX paths: the bodies
+    normalize to the committed contract either way."""
+    wire = generator()
+    monkeypatch.setattr(wire, "PATH_FACTORY", flavour)
+    assert wire.requests_section() == stored()["requests"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        PureWindowsPath("C:/Users/runner/AppData/Local/Temp/erudi-wire-x/text/model.gguf"),
+        PurePosixPath("/tmp/erudi-wire-x/text/model.gguf"),
+    ],
+    ids=["windows", "posix"],
+)
+def test_a_machine_path_is_replaced_in_every_form(raw):
+    """``str``, ``as_posix``, without the drive, JSON-escaped: an argv token,
+    an environment value and a body string all become the placeholder."""
+    wire = generator()
+    norm = wire._Normalizer()
+    norm.add(raw, "<model>")
+    forms = {
+        str(raw),
+        raw.as_posix(),
+        str(raw)[len(raw.drive) :],
+        raw.as_posix()[len(raw.drive) :],
+    }
+    for form in forms:
+        assert norm.argv(["-m", form]) == ["-m", "<model>"], form
+        assert norm.env({"X": form}, {}) == {"X": "<model>"}, form
+        assert wire._normalized_body({"model": form}, norm) == {"model": "<model>"}, form
+    escaped = json.dumps(str(raw))[1:-1]
+    assert norm.env({"X": escaped}, {}) == {"X": "<model>"}
