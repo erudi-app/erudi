@@ -60,9 +60,16 @@ TOP_OTHER_EVERY_S = 5.0
 
 
 class Sampler(threading.Thread):
-    def __init__(self, writer: JsonlWriter, state: DiscoveryState, interval: float = 1.0, gpu: GpuReader | None = None,
-                 machine_reader: machine.MachineReader | None = None, workload: workload_mod.Workload | None = None,
-                 workload_every_s: float = 0.0):
+    def __init__(
+        self,
+        writer: JsonlWriter,
+        state: DiscoveryState,
+        interval: float = 1.0,
+        gpu: GpuReader | None = None,
+        machine_reader: machine.MachineReader | None = None,
+        workload: workload_mod.Workload | None = None,
+        workload_every_s: float = 0.0,
+    ):
         super().__init__(name="erudi-eval-sampler", daemon=True)
         self.writer, self.state, self.interval = writer, state, interval
         self.gpu = gpu or GpuReader()
@@ -76,6 +83,7 @@ class Sampler(threading.Thread):
         self._lock = threading.Lock()
         self._prev_start: float | None = None
         self._top_other_at = -1e9
+        self._top_other_due: str | None = None
         self.workload = workload
         self.workload_every_s = workload_every_s  # 0 = every sample
         self._workload_at = -1e9
@@ -87,8 +95,10 @@ class Sampler(threading.Thread):
         self._wake.set()
 
     def refresh_top_other(self) -> None:
-        """Take the top-other-processes list at the next sample instead of waiting for the 5 s cadence."""
-        self._top_other_at = -1e9
+        """Take the top-other-processes list at the next sample of the current phase instead of
+        waiting for the 5 s cadence. Bound to the phase: a sample that started before the phase
+        began (still labelled with the previous one) does not consume the request."""
+        self._top_other_due = self.phase
 
     def set_interval(self, seconds: float) -> None:
         """Change the sampling period and cut the current wait short, so the new rate applies at once."""
@@ -103,7 +113,13 @@ class Sampler(threading.Thread):
             try:
                 self.sample_once()
             except Exception as e:  # noqa: BLE001 - a sampler crash must not end the run; it is recorded
-                self.writer.write({"ts": utc_iso(), "phase": self.phase, "sampler_error": f"{type(e).__name__}: {e}"})
+                self.writer.write(
+                    {
+                        "ts": utc_iso(),
+                        "phase": self.phase,
+                        "sampler_error": f"{type(e).__name__}: {e}",
+                    }
+                )
             self._wake.wait(max(0.0, self.interval - (time.monotonic() - started)))
 
     def discover(self, with_procs: bool = False):
@@ -118,7 +134,9 @@ class Sampler(threading.Thread):
     def measure_workload(self, procs, erudi_pids) -> tuple[dict, dict]:
         """Assign workload groups on this snapshot and read each member. Returns (measured, assignment)."""
         by_pid = {p.pid: p for p in procs}
-        assignment = workload_mod.assign_groups(procs, self.workload, erudi_pids=set(erudi_pids), harness_pid=self._self_proc.pid)
+        assignment = workload_mod.assign_groups(
+            procs, self.workload, erudi_pids=set(erudi_pids), harness_pid=self._self_proc.pid
+        )
         alive = set()
 
         def read(pid: int) -> dict:
@@ -180,12 +198,23 @@ class Sampler(threading.Thread):
             "processes": records,
             "totals_mb": category_totals(records, memory.PRIMARY_METRIC),
             "totals_incomplete": incomplete_categories(records, memory.PRIMARY_METRIC),
-            "system": {**self.machine.read(), "gpu": {k: v for k, v in gpu.items() if k != "per_pid_mb"}},
+            "system": {
+                **self.machine.read(),
+                "gpu": {k: v for k, v in gpu.items() if k != "per_pid_mb"},
+            },
         }
-        if time.monotonic() - self._top_other_at >= TOP_OTHER_EVERY_S:
+        due = self._top_other_due is not None and self._top_other_due == phase
+        if due or time.monotonic() - self._top_other_at >= TOP_OTHER_EVERY_S:
+            if due:
+                self._top_other_due = None
             self._top_other_at = time.monotonic()
-            sample["top_other"] = machine.top_other_processes(set(classified) | {self._self_proc.pid})
-        if self.workload is not None and time.monotonic() - self._workload_at >= self.workload_every_s:
+            sample["top_other"] = machine.top_other_processes(
+                set(classified) | {self._self_proc.pid}
+            )
+        if (
+            self.workload is not None
+            and time.monotonic() - self._workload_at >= self.workload_every_s
+        ):
             self._workload_at = time.monotonic()
             wl_started = time.monotonic()
             sample["workload"], _ = self.measure_workload(procs, classified)
@@ -249,9 +278,21 @@ class RendererSampler(threading.Thread):
             return None
         try:
             metrics = self.cdp.renderer_metrics()
-            row = {"ts": utc_iso(), "phase": self.sampler.phase, "trigger": trigger, "page": page or metrics.get("location_hash"), "metrics": metrics}
+            row = {
+                "ts": utc_iso(),
+                "phase": self.sampler.phase,
+                "trigger": trigger,
+                "page": page or metrics.get("location_hash"),
+                "metrics": metrics,
+            }
         except Exception as e:  # noqa: BLE001 - renderer busy or reloading; recorded, not fatal
-            row = {"ts": utc_iso(), "phase": self.sampler.phase, "trigger": trigger, "page": page, "error": f"{type(e).__name__}: {e}"}
+            row = {
+                "ts": utc_iso(),
+                "phase": self.sampler.phase,
+                "trigger": trigger,
+                "page": page,
+                "error": f"{type(e).__name__}: {e}",
+            }
         self.writer.write(row)
         return row
 

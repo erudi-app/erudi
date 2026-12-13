@@ -36,7 +36,12 @@ def _run(events):
 
 
 def test_counts_the_answer_text_only():
-    run, recorded = _run([{"t": "answer", "text": "Photosynthesis "}, {"t": "answer", "text": "turns light into sugar."}])
+    run, recorded = _run(
+        [
+            {"t": "answer", "text": "Photosynthesis "},
+            {"t": "answer", "text": "turns light into sugar."},
+        ]
+    )
 
     data = phase_arena(run)
 
@@ -46,7 +51,12 @@ def test_counts_the_answer_text_only():
 
 
 def test_a_failed_turn_fails_the_phase():
-    run, _ = _run([{"t": "answer", "text": "Half"}, {"t": "error", "text": "[ERROR_MESSAGE_SYSTEM] I apologize.", "detail": "boom"}])
+    run, _ = _run(
+        [
+            {"t": "answer", "text": "Half"},
+            {"t": "error", "text": "[ERROR_MESSAGE_SYSTEM] I apologize.", "detail": "boom"},
+        ]
+    )
 
     with pytest.raises(PhaseFailed, match="arena turn failed"):
         phase_arena(run)

@@ -16,7 +16,9 @@ from .util import parse_iso
 CAPTURE_LINE = re.compile(r"^\[(?P<logged>[^\]]+)\] (?P<msg>.*)$")
 STDOUT_PREFIX = "Backend stdout: "
 # backend.log: "[INFO] 2026-09-15 10:00:00.123Z [req] - name ..." or "2026-09-15 10:00:00.123Z [req] ..."
-BACKEND_LOG_TS = re.compile(r"^(?:\[[A-Z]+\]\s+)?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?)")
+BACKEND_LOG_TS = re.compile(
+    r"^(?:\[[A-Z]+\]\s+)?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?)"
+)
 
 
 def parse_capture_log(text: str, t0: float) -> list[dict[str, Any]]:
@@ -30,7 +32,7 @@ def parse_capture_log(text: str, t0: float) -> list[dict[str, Any]]:
         if logged is None or logged < t0:
             continue
         try:
-            payload = json.loads(m.group("msg")[len(STDOUT_PREFIX):])
+            payload = json.loads(m.group("msg")[len(STDOUT_PREFIX) :])
         except json.JSONDecodeError:
             continue  # ordinary non-JSON backend output
         if not isinstance(payload, dict) or "event" not in payload:
@@ -52,7 +54,9 @@ def read_capture_events(paths: list[Path], t0: float) -> list[dict[str, Any]]:
     return events
 
 
-def boot_timeline(t0: float, events: list[dict[str, Any]], marks: dict[str, float | None]) -> list[dict[str, Any]]:
+def boot_timeline(
+    t0: float, events: list[dict[str, Any]], marks: dict[str, float | None]
+) -> list[dict[str, Any]]:
     """Rows (label, epoch, seconds since t0) for the boot sequence.
 
     marks: harness-observed instants, e.g. {"cdp_answering": t, "health_200": t, "renderer_load": t}.
@@ -66,7 +70,9 @@ def boot_timeline(t0: float, events: list[dict[str, Any]], marks: dict[str, floa
             label = name + (f":{e.get('code')}" if e.get("code") else "")
         else:
             continue
-        rows.append({"label": label, "t": e["ts_epoch"], "since_t0_s": round(e["ts_epoch"] - t0, 3)})
+        rows.append(
+            {"label": label, "t": e["ts_epoch"], "since_t0_s": round(e["ts_epoch"] - t0, 3)}
+        )
     for label, t in marks.items():
         if t is not None:
             rows.append({"label": label, "t": t, "since_t0_s": round(t - t0, 3)})
@@ -100,7 +106,9 @@ def filter_backend_log_lines(text: str, t0: float) -> list[str]:
     return out
 
 
-def copy_logs(dest: Path, t0: float, capture_logs: list[Path], log_dir: Path | None) -> dict[str, int]:
+def copy_logs(
+    dest: Path, t0: float, capture_logs: list[Path], log_dir: Path | None
+) -> dict[str, int]:
     """Write time-filtered copies into dest/. Returns {file name: lines}. Never copies whole historic files."""
     dest.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
@@ -131,4 +139,8 @@ def find_log_lines(log_dir: Path | None, needle: str, t0: float) -> list[str]:
     p = Path(log_dir) / "backend.log"
     if not p.exists():
         return []
-    return [line for line in filter_backend_log_lines(p.read_text(encoding="utf-8", errors="replace"), t0) if needle in line]
+    return [
+        line
+        for line in filter_backend_log_lines(p.read_text(encoding="utf-8", errors="replace"), t0)
+        if needle in line
+    ]

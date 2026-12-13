@@ -73,7 +73,9 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
 def write_json(path: Path, data: Any) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
+    p.write_text(
+        json.dumps(data, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
 def wait_until(

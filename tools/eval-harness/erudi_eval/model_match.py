@@ -33,7 +33,9 @@ def _is_base_model(row: dict[str, Any]) -> bool:
     return not row.get("is_attached_to_kb")  # KB assistants copy their base model's link and name
 
 
-def pick_installed(local_rows: list[dict[str, Any]], catalog_rows: list[dict[str, Any]], link: str, data_root: str) -> Match | None:
+def pick_installed(
+    local_rows: list[dict[str, Any]], catalog_rows: list[dict[str, Any]], link: str, data_root: str
+) -> Match | None:
     """The installed base model for `link`, or None when it is not installed.
 
     Raises ModelMatchError when a matching row is mid-download or has lost its weights.
