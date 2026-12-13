@@ -197,7 +197,7 @@ def test_set_interval_wakes_the_sampler_immediately_and_holds_the_fast_rate():
     s = _CheapSampler.make(interval=30.0)
     s.start()
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not s.starts and time.monotonic() < deadline:
             time.sleep(0.01)
         assert len(s.starts) == 1  # first sample, now sleeping for 30 s

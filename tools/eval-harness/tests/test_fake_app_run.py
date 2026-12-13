@@ -111,7 +111,9 @@ def fake_app(tmp_path):
     main_created = main_proc.create_time()
     api = ErudiApi(port=port)
     try:
-        deadline = time.monotonic() + 30
+        deadline = (
+            time.monotonic() + 180
+        )  # a cold interpreter on a loaded hosted macOS runner has taken 35 s
         while not api.health_ok():
             assert time.monotonic() < deadline, "fake app did not come up"
             time.sleep(0.2)
@@ -122,7 +124,7 @@ def fake_app(tmp_path):
     # Teardown only kills PIDs this fixture's fake app registered (normally all gone after the harness quit).
     kill_registered(root)
     kill_tree(main_proc, main_created)  # the main and all it started, by PID and creation time
-    main.wait(timeout=10)
+    main.wait(timeout=60)
 
 
 def test_run_attach_against_fake_app(fake_app, tmp_path):
@@ -280,7 +282,7 @@ def test_run_attach_against_fake_app(fake_app, tmp_path):
         "when available memory was lowest",
     ):
         assert needle in report, needle
-    assert fake_app["main"].wait(timeout=10) == 0  # the graceful quit reached the main process
+    assert fake_app["main"].wait(timeout=60) == 0  # the graceful quit reached the main process
     assert not (root / "prod" / "data" / "models" / "Qwen3_4B_(fake)").exists() or not any(
         (root / "prod" / "data" / "models" / "Qwen3_4B_(fake)").iterdir()
     )
