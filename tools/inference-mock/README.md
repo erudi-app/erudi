@@ -56,8 +56,8 @@ The mock on its own, against a generated fixture:
 
 ```bash
 python tools/inference-mock/make_fixture_gguf.py /tmp/fixtures template
-python tools/inference-mock/mock_server.py -m /tmp/fixtures/template/erudi-fixture-template-q4_k_m.gguf \
-  --port 8080 --api-key secret
+python tools/inference-mock/mock_server.py -m /tmp/fixtures/template/erudi-fixture-template-f16.gguf \
+  --port 8080 --api-key secret --no-slots --no-webui
 curl -N http://127.0.0.1:8080/v1/chat/completions -H 'Authorization: Bearer secret' \
   -d '{"stream": true, "messages": [{"role": "user", "content": "hi [MOCK:tokens=3]"}]}'
 ```
@@ -68,7 +68,9 @@ The mode comes from the argv the seam passes on, which is the argv the real
 server would get. Any flag the mode does not list exits 2, so a change to the
 real spawn argv fails the mock's tests and the end-to-end run in the same pull
 request. A flag given twice, a missing `--port`, a non-integer value or a host
-other than `127.0.0.1` also exit 2.
+other than `127.0.0.1` also exit 2, and so does an argv without what every
+real spawn passes: `--api-key` in every mode, `--no-slots` and `--no-webui` in
+llama mode.
 
 | Mode | Chosen by | Flags it accepts | Built by |
 |---|---|---|---|
@@ -87,8 +89,8 @@ llama prefix can carry them:
 
 | Option | Default | Effect |
 |---|---|---|
-| `--mock-loading-ms N` | 0 | llama `/health` answers 503 `Loading model` for N ms after the start, then 200 |
-| `--mock-hold-timeout-s S` | 120 | how long an unreleased hold waits before it cuts the connection |
+| `--mock-loading-ms N` | 0 | llama mode answers 503 `Loading model` on every route for N ms after the start, as llama-server does while it loads |
+| `--mock-hold-timeout-s S` | 90 | how long an unreleased hold waits before it cuts the connection |
 
 Exit codes: 0 after SIGINT (the llama engines' polite stop; SIGTERM ends it
 by the signal), 1 when the model the argv names cannot load (`-m` not a GGUF,
@@ -99,7 +101,7 @@ not accept.
 
 | | llama | mlx | mlx-embeddings |
 |---|---|---|---|
-| `GET /health` | public; 503 while loading, then 200 | key required | key required |
+| `GET /health` | public | key required | key required |
 | `POST /v1/chat/completions` | SSE or JSON | SSE or JSON; `model` required | |
 | `GET /props` | window, template, template caps | | |
 | `GET`/`PATCH /v1/settings` | | `max_kv_size` (`current`, `applied`) | |
@@ -108,8 +110,14 @@ not accept.
 | anything else | 404 | 404 | 404 |
 
 The key is the `--api-key` of the argv, sent as `Authorization: Bearer <key>`;
-without it the answer is 401. Without `--api-key` nothing is checked, as with
-the real servers.
+without it the answer is 401. The argv requires a key, and a server without
+one accepts no request at all.
+
+`/v1/chat/completions` serves one request at a time, like llama-server with
+`-np 1` and like mlx_vlm: a second request waits until the first has ended,
+however it ended (answered, held then released, cut, or abandoned by its
+client). A request whose client leaves while it waits is dropped. `/health`,
+`/props` and the mlx control routes answer meanwhile.
 
 `/props` reports `n_ctx` as llama-server allocates it: `-c` rounded up to a
 multiple of 256, or the GGUF's trained window when no `-c` was passed. Its
@@ -118,7 +126,8 @@ multiple of 256, or the GGUF's trained window when no `-c` was passed. Its
 
 The streams use HTTP/1.1 chunked transfer, as both real servers do, so a
 connection cut before the last chunk is an error for the client, never a
-normal end. A stream opens with an assistant `role` delta and ends with a
+normal end. A stream opens with an assistant `role` delta whose `content` is
+`null`, as llama-server's does, and ends with a
 `finish_reason` chunk (`stop` or `tool_calls`), the `usage` chunk when the
 request asked for it (`stream_options.include_usage`), and `data: [DONE]`.
 Reasoning streams in `delta.reasoning_content` (llama) or in both
@@ -151,9 +160,9 @@ the text the user sees: the mock reads them, nothing strips them.
 | `[MOCK:error=oom]` | HTTP 500 `out of memory` before any stream; the real servers have no equivalent |
 | `[MOCK:tool=<name>]` | the first hop calls tool `<name>`, which must be among the request's `tools` |
 | `[MOCK:tool-hold=<token>]` | holds the tool hop on `<token>`, then calls `calculator` (or the `tool=` tool) |
-| `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>` |
+| `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>`, and every later text hop whose carrier is the same message |
 | `[MOCK:echo-history]` | the answer is the request itself, serialized (below) |
-| `[MOCK:echo-summary]` | a compaction whose pool holds this directive answers with the pool itself; no effect on a chat request |
+| `[MOCK:echo-summary]` | a compaction whose pool holds this directive (written by the user, not echoed in an earlier summary) answers with the pool itself; no effect on a chat request |
 
 An unknown name, a missing or malformed value, a repeated name, a tool the
 request does not offer, or the same token for `tool-hold` and `answer-hold`
@@ -190,20 +199,29 @@ Three requests are recognised by their shape and never read for directives:
 
 | Request | Recognised by | Answer |
 |---|---|---|
-| readiness ping, MLX barrier | `max_tokens: 1` | `ok` |
+| readiness ping, MLX barrier | `max_tokens: 1` and the one message `{"role": "user", "content": "ping"}`, exactly what `_probe_ready` and `_send_barrier` send | `ok` |
 | title | one user message holding a title template's first line | `Mock Title` |
 | compaction | one user message holding the summary template's first sentence | the pool with `[echo-summary]`, else a summary listing each line of the pool |
 
-`backend/tests/test_inference_mock.py` builds the title and compaction prompts
-with the backend's own code and checks the shared constants against
-`src/agents/runner.py`.
+A chat turn whose output budget happens to be one token is still a turn.
+`backend/tests/test_inference_mock.py` builds the ping, the barrier, the title
+and the compaction prompts with the backend's own code.
+
+An answer that reproduces the request (`echo-history`, `echo-summary`, the
+default summary) writes every directive inert, as `[mock:...]`. An echo then
+never scripts a later request: a directive a previous summary echoed is not a
+directive in the next compaction's pool, and an echoed `[MOCK:echo-summary]`
+does not outlive its compaction.
 
 ### Arity, without state
 
 * A tool hop (`tool=` or `tool-hold`) is answered while no `tool` message
   follows the carrier in the request. Once one does, the hop answers in text.
   One tool call per turn.
-* `answer-hold` holds the text hop only, never a tool hop.
+* `answer-hold` holds the text hop only, never a tool hop, and it re-arms on
+  every later text hop with the same carrier. A message slipped in after the
+  answer (no directive) leaves the carrier unchanged, so the hop that answers
+  it holds on the same token again: a spec releases each one.
 * `error=oom` fails every request whose carrier carries it. Once a later
   message carries a directive, the old one is inert.
 * The same request always gets the same answer: a regenerate replays its tool
@@ -220,9 +238,13 @@ A hold stops a turn at a known point until the test lets it go.
 `ERUDI_MOCK_CONTROL_DIR` names the directory both sides share. A hold without
 it answers HTTP 500.
 
-1. The mock sends the SSE headers and writes `held-<token>`.
-2. The test waits for `held-<token>`, sends what it needs to send while the
-   turn is held, and waits for each message to be mirrored by the app.
+1. The mock sends the SSE headers and writes `held-<token>`: JSON with
+   `pid`, `token` and `request`, an id that is new for every hold.
+2. The test waits for `held-<token>` with a `request` it has not seen yet (a
+   replayed token, after a regenerate, writes a new id: the test compares it,
+   so an old hold is never mistaken for the new one), sends what it needs to
+   send while the turn is held, and waits for each message to be mirrored by
+   the app.
 3. The test writes `release-<token>`. The mock consumes it (deletes it),
    removes `held-<token>` and streams the hop.
 
@@ -232,26 +254,39 @@ A hold ends in one of three ways:
 * the client closed the connection (a Stop): `held-<token>` is removed and
   nothing is streamed. The mock polls the socket for an EOF while it holds and
   between chunks;
-* timeout (120 s, `--mock-hold-timeout-s`): `held-<token>` is removed and the
+* timeout (90 s, `--mock-hold-timeout-s`): `held-<token>` is removed and the
   connection is reset. The headers are already sent, so the client reads a
-  truncated stream and the turn ends in error.
+  truncated stream (`httpx.ReadError`) and the turn ends in error: the user
+  sees the generic error turn, and the backend log has one ERROR
+  `Agent streaming failed: llm=<id> (<name>), thread_id=<id>` with that
+  traceback, which a spec letting a hold expire allowlists. The 90 s stay well
+  below Erudi's first-chunk watchdog floor (120 s, `FIRST_CHUNK_FLOOR_S`,
+  counted from before the request), so a forgotten hold never ends as the
+  watchdog's timeout turn instead; a test pins the margin.
 
 On entry a hold deletes a `release-<token>` left from an earlier hold, so only
 a release written after `held-<token>` frees it. A chat mock that starts
 deletes every `held-*` and `release-*` file: a restarted mock holds nothing.
+`held-<token>` is written whole (a temporary file renamed onto it). On Windows
+a rename or a delete refused with `PermissionError` while the other side has
+the file open is retried, 40 times 25 ms.
 
 ### The journal
 
 With `ERUDI_MOCK_CONTROL_DIR` set, each mock process appends NDJSON records to
-`journal-<mode>-<pid>.ndjson` in it. Each record has `t` and `event`:
+`journal-<mode>-<pid>.ndjson` in it, each in one write. A reader may find a
+last line the mock is still writing, and skips it. Each record has `t` and
+`event`:
 
 | `event` | Fields |
 |---|---|
 | `spawn` | `mode`, `pid`, `port`, `argv` (the `--api-key` value replaced by `<redacted>`) |
 | `request` | `path`, `body`, `plan` (`ping`, `title`, `summary`, `text`, `tool_call`, `error`, `oom`), `hold` |
 | `response` | `plan`, `status`, and `text` or `message` |
-| `hold` | `token`, `state` (`held`, `released`, `closed`, `timeout`) |
-| `client_closed` | `plan`: the client closed the connection mid-stream |
+| `hold` | `token`, `request`, `state` (`held`, `released`, `closed`, `timeout`) |
+| `client_closed` | `plan`: the client closed the connection mid-stream (`queued`: while it waited for its turn) |
+| `client_disconnected` | `cause`: a write found the connection gone |
+| `handler_error` | `cause`: any other failure of the mock (its traceback goes to stderr) |
 | `settings`, `cache_reset`, `embeddings` | the mlx routes |
 
 Request bodies carry no key: the key travels in a header, which is never
@@ -269,7 +304,7 @@ tools: calculator
 #1 user: "q1"
 #2 assistant: "" tool_call=calculator {"expression": "6*7"} id=AbCdEf123
 #3 tool id=AbCdEf123: "42"
-#4 user: "q2 [MOCK:echo-history]"
+#4 user: "q2 [mock:echo-history]"
 ```
 
 Content is JSON-quoted, so a newline stays on its line. A multimodal message
@@ -290,11 +325,13 @@ python tools/inference-mock/make_fixture_mlx.py <out-dir>
 ```
 
 Both write the same bytes on every run and every OS. Each model is under 1 MB
-and its weights are zeros.
+and its weights are zeros. The GGUF tensors are float16 (`general.file_type`
+1) and the files say so (`-f16.gguf`): the download's file pick
+(`pick_best_gguf`) knows `f16` and selects it without a warning.
 
 | Fixture | Folder | Erudi reads it as |
 |---|---|---|
-| GGUF `template` | `erudi-fixture-template-q4_k_m.gguf`, Qwen2.5 (ChatML) template | tools and wire tools on, not strict, no vision |
+| GGUF `template` | `erudi-fixture-template-f16.gguf`, Qwen2.5 (ChatML) template | tools and wire tools on, not strict, no vision |
 | GGUF `no-template` | no `tokenizer.chat_template` | tools off |
 | GGUF `mistral` | the Mistral v0.3 template | tools on; strict alternation (the runner inserts an empty assistant message between two user messages); tool-call ids of 9 characters |
 | GGUF `vision` | the `template` model and `mmproj-erudi-fixture-vision-f16.gguf` (a `clip` GGUF) | tools on, vision on |
@@ -319,7 +356,19 @@ change to that code:
 * a new import in `mock_server.py` or in the embedding double: nothing to do,
   the smoke build collects it.
 
-What it does not mimic: mlx_vlm's `max_kv_size` preflight (an oversized
-request answers 400 on the real server, never here), several tool calls in one
-hop, image parts beyond their position in `echo-history`, and `/slots`,
-`/tokenize` or any route Erudi does not call.
+What it does not mimic:
+
+* mlx_vlm's `max_kv_size` preflight: an oversized request answers 400 on the
+  real server, never here;
+* `chat_template_caps`: read from the template's text by substring (`tools`,
+  `tool_calls`, `reasoning_effort`), where llama.cpp runs the template
+  symbolically;
+* `/props` without `-c`: the GGUF's trained window, where llama-server's fit
+  would size it against free memory;
+* llama-server's log lines (the CUDA device lines of a load, the Flash
+  Attention probe, fit's placement): the CUDA engine reads them from the
+  child's output, so under the mock a CUDA spawn finds no offload line (it
+  falls back to the process's device memory reading) and no Flash Attention
+  line;
+* several tool calls in one hop, image parts beyond their position in
+  `echo-history`, and `/slots`, `/tokenize` or any route Erudi does not call.

@@ -14,7 +14,7 @@ import sys
 import threading
 from pathlib import Path
 from types import ModuleType
-from typing import Iterator, List, Tuple
+from typing import Iterator, Tuple
 
 MOCK_DIR = Path(__file__).resolve().parents[2] / "tools" / "inference-mock"
 MOCK_SERVER = MOCK_DIR / "mock_server.py"
@@ -47,10 +47,11 @@ def free_port() -> int:
 
 
 @contextlib.contextmanager
-def running(args: List[str]) -> Iterator[Tuple[object, str]]:
-    """The mock for ``args``, served in this process on a free port."""
+def running(args) -> Iterator[Tuple[object, str]]:
+    """The mock for ``args`` (an argv, or a parsed ``Config``), served in this
+    process on a free port."""
     mock = load(MOCK_SERVER)
-    config = mock.parse_argv(args)
+    config = mock.parse_argv(args) if isinstance(args, list) else args
     server = mock.make_server(config)
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True

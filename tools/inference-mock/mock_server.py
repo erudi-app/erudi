@@ -39,6 +39,7 @@ restarted mock has no phantom hold.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -51,6 +52,7 @@ import struct
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,12 +65,43 @@ from typing import Any, Dict, List, Optional, Tuple
 #: The variable naming the control directory of the token holds.
 CONTROL_DIR_ENV = "ERUDI_MOCK_CONTROL_DIR"
 
-#: How long an unreleased hold waits before it cuts the connection.
-HOLD_TIMEOUT_S = 120.0
+#: How long an unreleased hold waits before it cuts the connection. Well
+#: below Erudi's first-chunk watchdog floor (``chat_model.FIRST_CHUNK_FLOOR_S``,
+#: 120 s, counted from before the request is sent), so a forgotten hold always
+#: ends as a cut connection, never as the watchdog's timeout turn.
+HOLD_TIMEOUT_S = 90.0
 
-#: A one-token request is the readiness probe's chat-ping or the MLX barrier
-#: (``max_tokens: 1``): answered at once, directives never read.
+#: The readiness probe's chat-ping and the MLX barrier send exactly this
+#: (``BaseChatServerEngine._probe_ready``, ``MLX_Engine._send_barrier``):
+#: answered at once, directives never read.
+PING_MESSAGES = [{"role": "user", "content": "ping"}]
 PING_MAX_TOKENS = 1
+
+#: How a directive is written in an answer that reproduces the request
+#: (``echo-history``, the summaries): inert, so an echo never scripts a turn.
+INERT_DIRECTIVE = "[mock:"
+
+#: Bounded retries of a file operation Windows refuses for a moment
+#: (``PermissionError`` while another process has the file open).
+FILE_RETRY_ATTEMPTS = 40
+FILE_RETRY_DELAY_S = 0.025
+
+#: What a client that went away looks like on a socket, on every OS.
+_DISCONNECT_ERRNOS = {
+    code
+    for code in (
+        errno.EPIPE,
+        errno.ECONNRESET,
+        errno.ECONNABORTED,
+        errno.ENOTCONN,
+        getattr(errno, "ESHUTDOWN", None),
+        getattr(errno, "WSAECONNRESET", None),
+        getattr(errno, "WSAECONNABORTED", None),
+        getattr(errno, "WSAESHUTDOWN", None),
+    )
+    if code is not None
+}
+_DISCONNECT_WINERRORS = {10053, 10054, 10058}
 
 #: The two title templates (``ConversationService._build_title_prompt_text``).
 TITLE_MARKERS = ("You are a very-short-title generator", "You are a TITLE generator")
@@ -219,6 +252,11 @@ def parse_directives(text: str) -> Dict[str, Any]:
     return found
 
 
+def inert(text: str) -> str:
+    """``text`` with every directive written inert (``[mock:``)."""
+    return text.replace("[MOCK:", INERT_DIRECTIVE)
+
+
 def strip_directives(text: str) -> str:
     return " ".join(_DIRECTIVE_RE.sub(" ", text).split())
 
@@ -297,7 +335,7 @@ def echo_history(body: Dict[str, Any]) -> str:
                 f" tool_call={function.get('name')} {function.get('arguments')} id={call.get('id')}"
             )
         lines.append(line)
-    return "\n".join(lines)
+    return inert("\n".join(lines))
 
 
 def summary_pool(prompt: str) -> str:
@@ -309,7 +347,9 @@ def summary_pool(prompt: str) -> str:
 def default_summary(pool: str) -> str:
     """A summary that stands for the pool it read: one line per message."""
     lines = [line.strip() for line in pool.splitlines() if line.strip()]
-    return "Mock summary of the conversation:\n" + "\n".join(f"- {line[:120]}" for line in lines)
+    return inert(
+        "Mock summary of the conversation:\n" + "\n".join(f"- {line[:120]}" for line in lines)
+    )
 
 
 def usage_for(body: Dict[str, Any], completion_tokens: int) -> Dict[str, int]:
@@ -363,16 +403,18 @@ def plan_request(body: Dict[str, Any]) -> Plan:
     """The answer to a ``/v1/chat/completions`` body. Pure: the same body
     always gets the same plan."""
     messages = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
-    if body.get("max_tokens") == PING_MAX_TOKENS:
+    if body.get("max_tokens") == PING_MAX_TOKENS and messages == PING_MESSAGES:
         return Plan("ping", content=["ok"])
     if _is_single_user(messages):
         text = content_text(messages[0].get("content"))
         if any(marker in text for marker in TITLE_MARKERS):
             return Plan("title", content=[TITLE_TEXT])
         if SUMMARY_SIGNAL in text:
+            # A previous summary in the pool has its directives written
+            # inert: echo-summary counts only where the user wrote it.
             pool = summary_pool(text)
             if "[MOCK:echo-summary]" in pool:
-                return Plan("summary", content=_lines("[echo-summary]\n" + pool))
+                return Plan("summary", content=_lines(inert("[echo-summary]\n" + pool)))
             return Plan("summary", content=_lines(default_summary(pool)))
     carrier = select_carrier(messages)
     carrier_text = content_text(messages[carrier].get("content")) if carrier is not None else ""
@@ -524,6 +566,14 @@ def parse_argv(args: List[str]) -> Config:
         _int(flags, name)
     if flags.get("--port") is None:
         raise UsageError("--port is required")
+    # Every real spawn closes the port with a per-spawn key, and llama-server
+    # with its slots and web UI off: an argv without them is not Erudi's.
+    required = ["--api-key"] + (["--no-slots", "--no-webui"] if mode == "llama" else [])
+    for name in required:
+        if name not in flags:
+            raise UsageError(f"{name} is required (every real spawn passes it)")
+    if not flags["--api-key"]:
+        raise UsageError("--api-key is empty")
     host = flags.get("--host", "127.0.0.1")
     if host != "127.0.0.1":
         raise UsageError(f"--host {host}: the mock listens on 127.0.0.1 only")
@@ -657,7 +707,9 @@ def control_dir() -> Optional[Path]:
 
 class Journal:
     """One NDJSON file per spawn in the control directory (none without it):
-    the argv (key hidden), each request and its plan, each hold transition."""
+    the argv (key hidden), each request and its plan, each hold transition.
+    Each record is one write of one encoded line, under a lock; a reader may
+    still see a last line the writer has not finished."""
 
     def __init__(self, mode: str):
         directory = control_dir()
@@ -668,15 +720,31 @@ class Journal:
         if self.path is None:
             return
         record = {"t": round(time.time(), 3), "event": event, **fields}
-        line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
+        line = (json.dumps(record, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         with self._lock:
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.path, "a", encoding="utf-8") as handle:
+                with open(self.path, "ab", buffering=0) as handle:
                     handle.write(line)
             except OSError as exc:
                 # The journal is a diagnostic: losing it must not fail a turn.
                 print(f"inference mock: journal not written ({exc})", file=sys.stderr, flush=True)
+
+
+def _retrying(action):
+    """``action()``, retried while Windows refuses it with ``PermissionError``
+    (another process has the file open), ``FILE_RETRY_ATTEMPTS`` times."""
+    for attempt in range(FILE_RETRY_ATTEMPTS):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == FILE_RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(FILE_RETRY_DELAY_S)
+
+
+def _replace(source: Path, target: Path) -> None:
+    _retrying(lambda: os.replace(source, target))
 
 
 def clear_stale_holds(directory: Optional[Path]) -> None:
@@ -686,18 +754,31 @@ def clear_stale_holds(directory: Optional[Path]) -> None:
         return
     for path in directory.iterdir():
         if path.name.startswith(("held-", "release-")):
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
+            _unlink(path)
 
 
 def _unlink(path: Path) -> bool:
-    try:
-        path.unlink()
+    """Delete ``path``; False when it was not there."""
+
+    def action() -> bool:
+        try:
+            path.unlink()
+            return True
+        except FileNotFoundError:
+            return False
+
+    return _retrying(action)
+
+
+def is_disconnect(exc: BaseException) -> bool:
+    """Whether ``exc`` is the client going away, not a fault of the mock."""
+    if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
         return True
-    except FileNotFoundError:
+    if not isinstance(exc, OSError):
         return False
+    return exc.errno in _DISCONNECT_ERRNOS or getattr(exc, "winerror", None) in (
+        _DISCONNECT_WINERRORS
+    )
 
 
 # --------------------------------------------------------------------------
@@ -720,14 +801,26 @@ class MockServer(ThreadingHTTPServer):
         self.embedder: Optional[_Embedder] = (
             _Embedder() if config.mode == "mlx-embeddings" else None
         )
+        #: One chat completion at a time, like ``-np 1`` and mlx_vlm.
+        self.chat_lock = threading.Lock()
         super().__init__(("127.0.0.1", config.port), Handler)
+
+    def loading(self) -> bool:
+        """llama-server answers 503 on every route while it loads."""
+        return (
+            self.config.mode == "llama" and time.monotonic() - self.started < self.config.loading_s
+        )
 
     def handle_error(self, request, client_address):  # noqa: D401 - socketserver contract
         exc = sys.exc_info()[1]
-        if isinstance(exc, (ConnectionError, OSError)):
+        cause = f"{type(exc).__name__}: {exc}"
+        if exc is not None and is_disconnect(exc):
             # The client went away mid-answer (a Stop): journaled, not an error.
-            self.journal.write("connection_error", error=type(exc).__name__)
+            self.journal.write("client_disconnected", cause=cause)
             return
+        # Anything else is the mock's own fault: journaled with its cause, and
+        # its traceback goes to stderr.
+        self.journal.write("handler_error", cause=cause)
         super().handle_error(request, client_address)
 
 
@@ -786,7 +879,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
         key = self.server.config.api_key
-        return key is None or self.headers.get("Authorization") == f"Bearer {key}"
+        # No key never means "no check": the argv requires one.
+        return bool(key) and self.headers.get("Authorization") == f"Bearer {key}"
 
     def _gate(self, public: bool = False) -> bool:
         """True when the request may go on; else a 401 was sent."""
@@ -821,14 +915,20 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routes ---------------------------------------------------------
 
+    def _refuse_while_loading(self) -> bool:
+        """True when a 503 ``Loading model`` was sent (every route, first)."""
+        if not self.server.loading():
+            return False
+        self._error(503, "Loading model", "unavailable_error")
+        return True
+
     def do_GET(self):  # noqa: N802 - http.server contract
         config = self.server.config
         mode = config.mode
+        if self._refuse_while_loading():
+            return
         if self.path == "/health":
             if not self._gate(public=mode == "llama"):
-                return
-            if mode == "llama" and time.monotonic() - self.server.started < config.loading_s:
-                self._error(503, "Loading model", "unavailable_error")
                 return
             self._json(200, {"status": "ok" if mode == "llama" else "healthy"})
             return
@@ -844,7 +944,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):  # noqa: N802 - http.server contract
         body = self._body()
-        if not self._gate():
+        if self._refuse_while_loading() or not self._gate():
             return
         if self.server.config.mode == "mlx" and self.path == "/v1/settings":
             value = body.get("max_kv_size")
@@ -859,7 +959,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802 - http.server contract
         body = self._body()
-        if not self._gate():
+        if self._refuse_while_loading() or not self._gate():
             return
         mode = self.server.config.mode
         if mode == "mlx" and self.path == "/v1/cache/reset":
@@ -899,6 +999,20 @@ class Handler(BaseHTTPRequestHandler):
     # ---- chat -----------------------------------------------------------
 
     def _chat(self, body: Dict[str, Any]) -> None:
+        """One chat completion, after the one before it has ended (the lock
+        is released however this one ends: answered, cut, or abandoned)."""
+        lock = self.server.chat_lock
+        while not lock.acquire(timeout=0.05):
+            if self.client_closed():
+                self.server.journal.write("client_closed", plan="queued")
+                self.close_connection = True
+                return
+        try:
+            self._chat_locked(body)
+        finally:
+            lock.release()
+
+    def _chat_locked(self, body: Dict[str, Any]) -> None:
         journal = self.server.journal
         mode = self.server.config.mode
         if body.get("_unparsed"):
@@ -949,17 +1063,23 @@ class Handler(BaseHTTPRequestHandler):
         """Hold the turn on ``token``: ``held-<token>`` is written on entry and
         removed at the end; a ``release-<token>`` file releases it and is
         consumed. ``released``, ``closed`` (the client went away) or
-        ``timeout`` (``--mock-hold-timeout-s``, 120 s by default)."""
+        ``timeout`` (``--mock-hold-timeout-s``, 90 s by default)."""
         directory = control_dir()
         directory.mkdir(parents=True, exist_ok=True)
         held, release = directory / f"held-{token}", directory / f"release-{token}"
         # A release written for an earlier hold of this token never frees this one.
         _unlink(release)
+        # A fresh id per hold: a harness that saw an earlier ``held-`` file of
+        # the same token (a regenerate) tells this one from it.
+        request = uuid.uuid4().hex
         partial = directory / f".held-{token}.{os.getpid()}.{threading.get_ident()}"
-        partial.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
-        os.replace(partial, held)
+        partial.write_text(
+            json.dumps({"pid": os.getpid(), "token": token, "request": request}),
+            encoding="utf-8",
+        )
+        _replace(partial, held)
         journal = self.server.journal
-        journal.write("hold", token=token, state="held")
+        journal.write("hold", token=token, state="held", request=request)
         deadline = time.monotonic() + self.server.config.hold_timeout_s
         outcome = "timeout"
         while time.monotonic() < deadline:
@@ -971,7 +1091,7 @@ class Handler(BaseHTTPRequestHandler):
                 break
             time.sleep(0.05)
         _unlink(held)
-        journal.write("hold", token=token, state=outcome)
+        journal.write("hold", token=token, state=outcome, request=request)
         return outcome
 
     def _chunk(self, data: bytes) -> None:
@@ -999,7 +1119,7 @@ class Handler(BaseHTTPRequestHandler):
     def _stream(self, body: Dict[str, Any], plan: Plan, model: str) -> bool:
         """Stream ``plan`` as SSE; False when the client closed its end."""
         try:
-            self._event(self._delta(model, {"role": "assistant", "content": ""}))
+            self._event(self._delta(model, {"role": "assistant", "content": None}))
             pieces: List[Dict[str, Any]] = [self._reasoning_delta(t) for t in plan.reasoning]
             if plan.kind == "tool_call":
                 pieces.append(
