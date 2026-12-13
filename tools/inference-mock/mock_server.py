@@ -485,14 +485,14 @@ LLAMA_FLAGS = {
 _LLAMA_INTS = ("--port", "-c", "-ngl", "-fitt", "-np", "--cache-ram")
 
 # mlx: ``MLX_Engine._spawn_child`` and ``mlx_embedder.spawn``, then the
-# runner's parameters (``src.seams.mlx.erudi_flags``).
+# runner's parameters each spawn sets (``src.seams.mlx.erudi_flags``). The
+# embedding child leaves the prefix cache and the token wait at mlx-vlm's
+# defaults, so it never passes their two flags.
 _MLX_COMMON = {
     "--host": True,
     "--port": True,
     "--log-level": True,
     "--api-key": True,
-    "--erudi-apc-num-blocks": True,
-    "--erudi-token-queue-timeout-s": True,
     "--erudi-watch-parent": True,
 }
 MLX_CHAT_FLAGS = {
@@ -501,6 +501,8 @@ MLX_CHAT_FLAGS = {
     "--enable-thinking": False,
     "--prefill-step-size": True,
     "--max-kv-size": True,
+    "--erudi-apc-num-blocks": True,
+    "--erudi-token-queue-timeout-s": True,
 }
 MLX_EMBEDDING_FLAGS = {**_MLX_COMMON, "--embedding-model": True}
 _MLX_INTS = ("--port", "--prefill-step-size", "--max-kv-size", "--erudi-apc-num-blocks")
