@@ -448,7 +448,7 @@ async def test_the_subclass_stream_budgets_with_its_effective_window(monkeypatch
 
     captured: dict = {}
 
-    def _spy(estimated, effective_window_tokens=None):
+    def _spy(estimated, effective_window_tokens=None, encoder_s=0.0):
         captured["window"] = effective_window_tokens
         return 0.3
 

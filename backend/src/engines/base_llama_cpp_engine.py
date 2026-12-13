@@ -455,6 +455,27 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
             return None
 
     @classmethod
+    def image_token_rule(cls, llm_local_path: Union[str, Path]):
+        """How the model counts an image on llama.cpp, from its ``mmproj``
+        projector's header (``src.engines.image_tokens.rule_from_mmproj``:
+        the projector type and the bounds ``clip.cpp`` sets for it). No
+        projector, or an unreadable one (a WARNING) -> the unknown rule."""
+        from src.engines.image_tokens import image_token_rule_for_mmproj, unknown_rule
+
+        try:
+            mmproj = cls._find_mmproj(cls._select_gguf(llm_local_path))
+            return (
+                unknown_rule("gguf:none") if mmproj is None else image_token_rule_for_mmproj(mmproj)
+            )
+        except Exception:
+            # Counting high is the safe side: compaction comes a little early.
+            logger.warning(
+                f"[{cls.__name__}] image token rule unreadable for {llm_local_path}",
+                exc_info=True,
+            )
+            return unknown_rule("gguf:?")
+
+    @classmethod
     def _terminate_process(cls, proc: Any) -> None:
         """Idempotent terminate for `subprocess.Popen`.
 

@@ -317,22 +317,36 @@ the client switches off):
 
 | Silence | Budget | Why |
 |---|---|---|
-| Before the first chunk | `clamp(120 s, 30 s + estimated prompt tokens / 25, ceiling)` | The model is reading the prompt. That grows with the conversation: 6878 tokens prefill in 132.9 s on an Apple M4 base running a 9B model, and a CPU-only machine is slower still. |
+| Before the first chunk | `clamp(120 s, 30 s + estimated prompt tokens / 25 + encoder, ceiling + encoder)` | The model is reading the prompt. That grows with the conversation: 6878 tokens prefill in 132.9 s on an Apple M4 base running a 9B model, and a CPU-only machine is slower still. Before that, the vision encoder reads the request's images. |
 | Between chunks | 120 s | Decode emits a token every few milliseconds on every engine, so two minutes of silence is a hang. |
 
 The ceiling derives from the loaded child's allocated context window
 (`effective_context_tokens`, stamped on the client per turn by the model factory):
 `max(900 s, 30 s + window / 25)`, so a legitimately full window is never killed
 mid-prefill — with the dynamic context window, a flat 900 s would recreate the very
-kill the two budgets fixed. An unknown window keeps 900 s.
+kill the two budgets fixed. An unknown window keeps 900 s. No budget exceeds one hour.
 
 The prompt size is bounded, not averaged: one token per UTF-8 byte of text, plus a flat
-allowance per message and per image part. A byte-level tokenizer cannot emit more tokens
+allowance per message, plus each image's bound — the cost a server measured for it, else
+twice the loaded model's formula (see [What an image
+costs](guides/conversations.md#what-an-image-costs)). A byte-level tokenizer cannot emit more tokens
 than the text has bytes, so the bound holds for every language — where a character-based
 heuristic would under-count Chinese or Japanese threefold and end a healthy turn on
 exactly the machines this budget exists for. The bound is loose on English, so long
 histories reach the ceiling; that only delays the detection of a true hang. Both
 budgets apply per model call, so each hop of a tool-calling turn gets its own.
+
+The encoder term is the time the vision encoder may spend on the request's images before
+the prefill starts. The encoder reads patches, not output tokens (a Qwen token is 2 × 2
+patches, a Gemma 3 image 4,096 patches pooled into 256 tokens): 0.01 s per patch of each
+image at its bound (a CPU encoded a Qwen image of about 4,000 tokens, 16,000 patches, in
+82 s; the rate is half that speed, like the prefill rate), and never less per image than
+the flat 1,024 tokens of prefill (41 s) every image was granted before its cost was known.
+It raises the ceiling too: an image is re-encoded whenever the prefix cache no longer holds
+it, so a turn after a compaction pays its images again. The MLX child's own per-token wait
+(`MLX_VLM_TOKEN_QUEUE_TIMEOUT`) is the one-hour maximum plus 60 s, above any budget the
+parent can grant whatever its window and its images, so the parent's curated turn always
+ends a long prefill first.
 
 Either budget expiring raises `GenerationTimeoutException`, which the runner turns into
 one `WARNING` (phase, budget, estimated prompt size) and an error turn that names the

@@ -194,9 +194,12 @@ a request of one composition is wrong on a request of another (short English tur
 0.85, a long paste after them needs 1.0–1.2). Every call asks the server for its usage; the last
 streamed chunk then carries the exact prompt size, and the client stamps that chunk with its own
 `chars / 4` estimate of the same request, so `ratio = real prompt tokens / estimate` (clamped to
-0.8–6; requests that carried images are skipped; the knowledge-base block a request carried is
-taken out of both sides, since the next request no longer carries it). Then, for the request
-about to be sent:
+0.8–6; the knowledge-base block a request carried is taken out of both sides, since the next
+request no longer carries it, and so are its images — their stored costs from the prompt size,
+the estimator's 85 tokens each from the estimate, see [What an image
+costs](#what-an-image-costs) — so the ratio is the text's; a request that carried a new image
+measures no ratio, its usage measures the image instead). Then, for the request about to be
+sent:
 
 - the messages that were inside the last measured request — the latest request of the current
   turn, else the last turn's first request — cost `chars / 4 × ratio`;
@@ -210,7 +213,9 @@ about to be sent:
   Korean characters 0.65 token each, other non-Latin letters 0.4 token each, everything else
   `chars / 4`;
 - the system prompt and the tool schemas cost the measured ratio, or their own script weight
-  when nothing is measured yet (the first turn, the Arena).
+  when nothing is measured yet (the first turn, the Arena);
+- each image the request carries costs what it costs the loaded model (see [What an image
+  costs](#what-an-image-costs)), whatever rule weighs the text of its message.
 
 The script weights are constants that depend on the tokenizer: on a model whose tokenizer splits
 more finely (Japanese kana, a small vocabulary, Devanagari or Thai) the new text can be
@@ -371,6 +376,62 @@ megapixels) — goes to the model as it came, with one `WARNING` (`Image sent as
 Pillow's reason) in `backend.log`. Gemma 3 reads every image at 896 × 896 whatever its size, so the copy saves it no token
 and costs it detail; a 48-megapixel photo is still about 12 megapixels after the copy, and a 5K
 screenshot (5120 × 2880, 14.7 megapixels) about 3.7.
+
+#### What an image costs
+
+An image weighs in the context window what the model's own processor makes of it, and that
+depends on the model far more than on the image (`src/engines/image_tokens.py`):
+
+| Model | A 12-megapixel phone photo (read at 2000 × 1500) | Rule |
+|---|---:|---|
+| Qwen2-VL, Qwen2.5-VL, Qwen3-VL, Qwen3.5 and later on Apple Silicon | 2,914 (Qwen3-VL, Qwen3.5), 3,834 (Qwen2.5-VL) | one token per 32 × 32 (28 × 28 for Qwen2.5-VL) cell of the image resized between the processor's pixel bounds |
+| The Qwen family on Windows and Linux (llama.cpp) | 2,961 (Qwen3-VL), 3,834 (Qwen2.5-VL) | the same cells, bounded to 8–4,096 tokens by llama.cpp |
+| Gemma 4 on Windows and Linux | 1,064 | 48 × 48 cells, 70–1,120 tokens |
+| Pixtral, Mistral Small 3.x | 3,120 (Pixtral 12B), 2,352 (Mistral Small 3.1) | cells under the longest edge, one break token per row |
+| Gemma 3 | 256 | fixed, whatever the image |
+| Any other model (GLM-4V included) | 2,048 | a deliberate over-estimate: compaction comes a little early, never late |
+
+The rule is read from the loaded model's own files, never from its name: an Apple Silicon model's
+`config.json`, `preprocessor_config.json` and `processor_config.json`, a Windows or Linux model's
+vision projector (`mmproj-*.gguf`, its header). The model type (or the projector type) picks the
+formula and the configuration fills it in, with mlx-vlm's defaults for a missing setting; the
+Apple Silicon formulas are held to mlx-vlm's own functions by the test suite. GLM-4V counts as
+any other model: its processors (transformers and mlx-vlm) size an image their own way, which
+nothing checks here. A file that cannot be read gives the 2,048 fallback with one `WARNING`
+(`image token rule unreadable for ...`) in `backend.log`. The fallback is the model's own: a cost
+measured under one model without a formula is never read as measured by another.
+
+Each user message stores what its images cost, one entry per image, in the conversation's thread
+(`additional_kwargs["erudi_image_costs"]`: the sha256 of the copy the model reads, its size, the
+rule it was computed for, the count, and whether a server measured it); it never reaches the
+request body. The count starts as the formula, computed when the message is sent, and the
+server corrects it: the call's usage, less the text at the conversation's last measured ratio and
+the images already measured, goes to the new images in proportion to their formula, each kept
+within half and twice its formula (`src/agents/image_costs.py`), and the message is written back
+with the measured counts. The first measurement of a conversation has no measured text ratio yet:
+its text counts at its own script weight, which misses the chat template's tokens and the system
+prompt and tool schemas around it, so that first measurement leans high, within the twice-the-formula
+bound, until a request without a new image measures the text ratio. A request whose images were all measured measures the text's ratio with
+their costs taken out of both sides (see [Output budget](#output-budget)). When the conversation
+changes model, every image is recomputed by the new model's formula (a Gemma's 256 is never read
+under a Qwen) and measured again by its next request. `backend.log` records each measurement at
+`DEBUG` (`Image cost measured: family=... formula=... measured=...`).
+
+What is not sent costs nothing: an image the model does not receive counts as its `[image]`
+marker — every image of a model that is not positively vision-capable, and, on a vision model,
+every image older than the last message that carries some (only that message's images are sent
+again) — and the compaction summary is written from the text of the messages, so its input counts
+no image. Every consumer of a request's size reads these costs: the compaction trigger, keep and
+summary bound, the refusal of a message too long on its own, the output budget, the
+[context panel](#context-usage) and the amber memory warning, the wording of an overflow, and the
+first-token watchdog — which also gives the vision encoder its time before the prefill starts.
+The encoder reads patches, not tokens (a Qwen token is 2 × 2 patches, a Gemma 3 image 4,096
+patches pooled into 256 tokens, a Gemma 4 token 3 × 3): 0.01 s per patch (half the speed a CPU
+measured on a Qwen image, like the prefill rate), never less per image than the flat 1,024
+tokens of prefill the watchdog granted every image before costs were known, and on top of the
+window's ceiling too, so a turn that re-encodes its images is never ended at its first token.
+Messages sent before costs were stored have their images' headers read in a worker thread,
+never on the event loop.
 
 ### Event types
 
@@ -2144,8 +2205,10 @@ the prompt names it
    characters one token each, and no script weight below 1.2 — because counting high only
    compacts a little earlier (a paste of tens of thousands of Chinese characters can trigger one
    compaction that was not needed). The usage total a model call reports is never used to
-   trigger a compaction directly (a kept answer's report counts messages that are gone). Images
-   are still counted at the estimator's 85 tokens each.
+   trigger a compaction directly (a kept answer's report counts messages that are gone). Each
+   image counts what it costs the loaded model, and an image the request does not carry counts
+   as its `[image]` marker (see [What an image costs](#what-an-image-costs)), so a photo makes the
+   conversation compact when it fills the window, not ten photos later.
 
    **The summary itself is bounded**: the summary client is capped at
    `summary_cap(W) = clamp(W / 8, 128, 1024)` tokens, with no automatic output budget and no
