@@ -95,9 +95,9 @@ def test_cdp_ui_input_sequence():
 
 def test_layouts_per_os(tmp_path):
     mac = resolve_layout(os_name="darwin", env={"TMPDIR": "/var/folders/x/T"})
-    assert str(mac.main_exe) == "/Applications/Erudi.app/Contents/MacOS/Erudi"
+    assert mac.main_exe == Path("/Applications/Erudi.app/Contents/MacOS/Erudi")
     assert mac.capture_logs[0] == Path("/var/folders/x/T/erudi-backend.log")
-    assert str(mac.backend_lib).endswith("Contents/Resources/backend/_internal")
+    assert mac.backend_lib.as_posix().endswith("Contents/Resources/backend/_internal")
     win = resolve_layout(
         os_name="windows",
         env={
