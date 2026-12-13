@@ -134,6 +134,35 @@
           "--cache-ram",
           "0",
           "--no-cache-idle-slots"
+        ],
+        "cuda-vision": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-c",
+          "<ctx>",
+          "-ngl",
+          "-1",
+          "-fitt",
+          "1024",
+          "--jinja",
+          "--mmproj",
+          "<mmproj>",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
         ]
       },
       "env": {
@@ -304,96 +333,260 @@
     }
   },
   "requests": {
-    "llama-chat-turn": {
-      "<path>": "/v1/chat/completions",
-      "max_tokens": "number",
-      "messages": "array",
-      "messages[]": "object",
-      "messages[].content": "string",
-      "messages[].role": "string",
-      "min_p": "number",
-      "model": "string",
-      "presence_penalty": "number",
-      "reasoning_effort": "string",
-      "repeat_last_n": "number",
-      "repeat_penalty": "number",
-      "stream": "bool:true",
-      "stream_options": "object",
-      "stream_options.include_usage": "bool:true",
-      "temperature": "number",
-      "tools": "array",
-      "tools[]": "object",
-      "tools[].function": "object",
-      "tools[].function.description": "string",
-      "tools[].function.name": "string",
-      "tools[].function.parameters": "object",
-      "tools[].type": "string",
-      "top_k": "number",
-      "top_p": "number"
+    "llama-chat": {
+      "chat-turn": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 16,
+          "reasoning_effort": "low",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "calculator",
+                "description": "Evaluate an arithmetic expression.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              }
+            }
+          ],
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64,
+          "top_k": 40,
+          "min_p": 0.05,
+          "presence_penalty": 0.5
+        }
+      },
+      "title": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 12,
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "ping": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "model": "<alias>",
+          "messages": [
+            {
+              "role": "user",
+              "content": "ping"
+            }
+          ],
+          "max_tokens": 1,
+          "temperature": 0.0,
+          "stream": false
+        }
+      }
     },
-    "llama-title": {
-      "<path>": "/v1/chat/completions",
-      "chat_template_kwargs": "object",
-      "chat_template_kwargs.enable_thinking": "bool:false",
-      "max_tokens": "number",
-      "messages": "array",
-      "messages[]": "object",
-      "messages[].content": "string",
-      "messages[].role": "string",
-      "model": "string",
-      "repeat_last_n": "number",
-      "repeat_penalty": "number",
-      "stream": "bool:true",
-      "stream_options": "object",
-      "stream_options.include_usage": "bool:true",
-      "temperature": "number",
-      "top_p": "number"
+    "llama-embedding": {
+      "probe": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "multilingual-e5-small",
+          "input": [
+            "ping"
+          ]
+        }
+      },
+      "batch": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "multilingual-e5-small",
+          "input": [
+            "passage: one",
+            "passage: two"
+          ]
+        }
+      }
     },
-    "mlx-chat-turn": {
-      "<path>": "/v1/chat/completions",
-      "max_tokens": "number",
-      "messages": "array",
-      "messages[]": "object",
-      "messages[].content": "string",
-      "messages[].role": "string",
-      "min_p": "number",
-      "model": "string",
-      "presence_penalty": "number",
-      "reasoning_effort": "string",
-      "repetition_context_size": "number",
-      "repetition_penalty": "number",
-      "seed": "number",
-      "stream": "bool:true",
-      "stream_options": "object",
-      "stream_options.include_usage": "bool:true",
-      "temperature": "number",
-      "tools": "array",
-      "tools[]": "object",
-      "tools[].function": "object",
-      "tools[].function.description": "string",
-      "tools[].function.name": "string",
-      "tools[].function.parameters": "object",
-      "tools[].type": "string",
-      "top_k": "number",
-      "top_p": "number"
+    "mlx-chat": {
+      "chat-turn": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 16,
+          "reasoning_effort": "low",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "calculator",
+                "description": "Evaluate an arithmetic expression.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              }
+            }
+          ],
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
+          "top_k": 40,
+          "min_p": 0.05,
+          "presence_penalty": 0.5,
+          "seed": "<seed>"
+        }
+      },
+      "title": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 12,
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
+          "enable_thinking": false,
+          "seed": "<seed>"
+        }
+      },
+      "ping": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "model": "<model>",
+          "messages": [
+            {
+              "role": "user",
+              "content": "ping"
+            }
+          ],
+          "max_tokens": 1,
+          "temperature": 0.0,
+          "stream": false
+        }
+      },
+      "barrier": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "model": "<model>",
+          "messages": [
+            {
+              "role": "user",
+              "content": "ping"
+            }
+          ],
+          "max_tokens": 1,
+          "temperature": 0.0,
+          "stream": false
+        }
+      },
+      "cache-reset": {
+        "route": "POST /v1/cache/reset",
+        "body": null
+      },
+      "settings": {
+        "route": "PATCH /v1/settings",
+        "body": {
+          "max_kv_size": "<ctx>"
+        }
+      }
     },
-    "mlx-title": {
-      "<path>": "/v1/chat/completions",
-      "enable_thinking": "bool:false",
-      "max_tokens": "number",
-      "messages": "array",
-      "messages[]": "object",
-      "messages[].content": "string",
-      "messages[].role": "string",
-      "model": "string",
-      "repetition_context_size": "number",
-      "repetition_penalty": "number",
-      "seed": "number",
-      "stream": "bool:true",
-      "stream_options": "object",
-      "stream_options.include_usage": "bool:true",
-      "temperature": "number",
-      "top_p": "number"
+    "mlx-embedding": {
+      "probe": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "<model>",
+          "input": [
+            "ping"
+          ]
+        }
+      },
+      "batch": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "<model>",
+          "input": [
+            "passage: one",
+            "passage: two"
+          ]
+        }
+      }
     }
   },
   "reads": {
@@ -420,6 +613,7 @@
     "llama-props": [
       "chat_template",
       "chat_template_caps",
+      "chat_template_caps.supports_reasoning_effort",
       "default_generation_settings",
       "default_generation_settings.n_ctx"
     ],

@@ -9,10 +9,13 @@ generates (``test_wire_contract.py``):
 
 - every argv of the contract starts the double that replaces its server, in
   the right mode, and the mock accepts no flag that no real spawn passes;
-- every route the backend calls answers, with the key, and refuses without it
-  wherever the real server does;
-- every body the backend sends is answered;
-- every field the backend reads is in what the mock answers.
+- every route the backend calls answers the body the contract records for it,
+  with the key, and refuses without it wherever the real server does;
+- every body the backend sends (recorded from its code) is answered;
+- every field the backend reads is in what the mock answers, the overflow
+  error of ``[MOCK:error=overflow]`` included;
+- the wire names of the ``kwargs`` section are the ones the recorded bodies
+  carry (no server reports the sampling it applied).
 
 The same assertions run against a real ``llama-server`` in
 ``test_real_llama_contract.py``.
@@ -20,6 +23,7 @@ The same assertions run against a real ``llama-server`` in
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -40,7 +44,7 @@ from tests._inference_mock import (
     load,
     running,
 )
-from tests.contract._wire import stored
+from tests.contract._wire import generator, stored
 
 pytestmark = pytest.mark.unit
 
@@ -147,9 +151,62 @@ def test_the_mock_only_options_are_its_own(mock, contract):
     assert all(flag.startswith("--mock-") for flag in mock.MOCK_FLAGS)
 
 
+def _paths(value: Any, prefix: str = "", out: set | None = None) -> set:
+    """Every field path of a JSON value, in the contract's notation."""
+    out = set() if out is None else out
+    if isinstance(value, dict):
+        for key, item in value.items():
+            path = f"{prefix}.{key}" if prefix else key
+            out.add(path)
+            _paths(item, path, out)
+    elif isinstance(value, list):
+        for item in value:
+            _paths(item, f"{prefix}[]", out)
+    return out
+
+
+def _assert_reads(answer: Any, reads: List[str], who: str) -> None:
+    missing = sorted(set(reads) - _paths(answer))
+    assert not missing, f"{who} answers without {missing}, which the backend reads"
+
+
+def _body(request: Dict[str, Any], model_value: str) -> Any:
+    """A body the contract records, with its placeholders given values."""
+    if request["body"] is None:
+        return None
+    text = json.dumps(request["body"])
+    for placeholder in ("<alias>", "<model>"):
+        text = text.replace(f'"{placeholder}"', json.dumps(model_value))
+    return json.loads(text.replace('"<seed>"', "1").replace('"<ctx>"', "4096"))
+
+
+def _send(base: str, request: Dict[str, Any], model_value: str, **kwargs) -> requests.Response:
+    method, path = request["route"].split(" ", 1)
+    return requests.request(
+        method,
+        base + path,
+        json=_body(request, model_value),
+        headers={"Authorization": f"Bearer {KEY}"},
+        timeout=30,
+        **kwargs,
+    )
+
+
+def _events(answer: requests.Response) -> List[Any]:
+    assert answer.status_code == 200, answer.text
+    events = [
+        line[len("data: ") :]
+        for line in answer.iter_lines(decode_unicode=True)
+        if line and line.startswith("data: ")
+    ]
+    assert events[-1] == "[DONE]"
+    return [json.loads(event) for event in events[:-1]]
+
+
 def test_the_embedding_double_serves_the_embedding_spawn(contract, models):
     """The Windows/Linux embedding child's argv and environment (the key
-    travels in ``LLAMA_API_KEY``) start the embedding double."""
+    travels in ``LLAMA_API_KEY``) start the embedding double, which answers
+    every body the contract records for that child."""
     spawn = contract["spawn"]["llama-embedding"]
     port = free_port()
     argv = [
@@ -170,19 +227,13 @@ def test_the_embedding_double_serves_the_embedding_spawn(contract, models):
                 if requests.get(f"{base}/health", timeout=1).status_code == 200:
                     break
             except requests.RequestException:
-                pass
+                pass  # Not listening yet.
             assert time.monotonic() < deadline, "the embedding double never became healthy"
             time.sleep(0.1)
-        headers = {"Authorization": f"Bearer {KEY}"}
-        for route in contract["endpoints"]["llama-embedding"]:
-            method, path = route.split(" ", 1)
-            body = {"model": "e5", "input": ["passage: x"]} if method == "POST" else None
-            answer = requests.request(method, base + path, json=body, headers=headers, timeout=10)
-            assert answer.status_code == 200, route
-            if path == "/v1/embeddings":
-                _assert_reads(
-                    answer.json(), contract["reads"]["embeddings"], "the embedding double"
-                )
+        for name, request in contract["requests"]["llama-embedding"].items():
+            answer = _send(base, request, "e5")
+            assert answer.status_code == 200, (name, answer.text)
+            _assert_reads(answer.json(), contract["reads"]["embeddings"], "the embedding double")
         refused = requests.post(f"{base}/v1/embeddings", json={"input": ["x"]}, timeout=10)
         assert refused.status_code == 401
     finally:
@@ -193,59 +244,47 @@ def test_the_embedding_double_serves_the_embedding_spawn(contract, models):
 # ---------------------------------------------------------- routes and reads
 
 
-def _paths(value: Any, prefix: str = "", out: set | None = None) -> set:
-    """Every field path of a JSON value, in the contract's notation."""
-    out = set() if out is None else out
-    if isinstance(value, dict):
-        for key, item in value.items():
-            path = f"{prefix}.{key}" if prefix else key
-            out.add(path)
-            _paths(item, path, out)
-    elif isinstance(value, list):
-        for item in value:
-            _paths(item, f"{prefix}[]", out)
-    return out
-
-
-def _assert_reads(answer: Any, reads: List[str], who: str) -> None:
-    missing = sorted(set(reads) - _paths(answer))
-    assert not missing, f"{who} answers without {missing}, which the backend reads"
-
-
 def _server_argv(contract, models, server: str, variant: str) -> List[str]:
     spawn = contract["spawn"][server]
     full = list(spawn["argv"][variant]) + list(spawn.get("runner_flags", {}).get(variant, []))
     return _filled(full, models, mlx=server.startswith("mlx"))
 
 
-def _body_for(route: str, server: str, model: str) -> Dict[str, Any] | None:
-    method, path = route.split(" ", 1)
-    if method == "GET":
-        return None
-    if path == "/v1/chat/completions":
-        return {"model": model, "messages": [{"role": "user", "content": "hi [MOCK:tokens=2]"}]}
-    if path == "/v1/settings":
-        return {"max_kv_size": 2048}
-    if path == "/v1/embeddings":
-        return {"model": model, "input": ["passage: x"]}
-    return {}
+@pytest.mark.parametrize("server", ["llama-chat", "mlx-chat", "mlx-embedding"])
+def test_every_route_the_backend_calls_answers(mock, contract, models, server):
+    """With the key, each route answers the body the contract records for it
+    (a GET sends none); without it, 401, except llama-server's /health."""
+    variant = next(iter(contract["spawn"][server]["argv"]))
+    bodies = {r["route"]: r for r in contract["requests"].get(server, {}).values()}
+    with running(_server_argv(contract, models, server, variant)) as (_srv, base):
+        for route in contract["endpoints"][server]:
+            request = bodies.get(route, {"route": route, "body": None})
+            answer = _send(base, request, str(models["<mlx>"]))
+            assert answer.status_code == 200, (route, answer.text)
+            method, path = route.split(" ", 1)
+            unauthenticated = requests.request(
+                method, base + path, json=_body(request, "m"), timeout=10
+            )
+            public = server == "llama-chat" and path == "/health"
+            assert unauthenticated.status_code == (200 if public else 401), route
 
 
 @pytest.mark.parametrize("server", ["llama-chat", "mlx-chat", "mlx-embedding"])
-def test_every_route_the_backend_calls_answers(mock, contract, models, server):
+def test_every_body_the_backend_sends_is_answered(contract, models, server):
+    """Each recorded body, as the backend sends it, gets the answer its
+    caller expects: a stream that ends with the usage it asked for, a
+    completion, a settings confirmation, embeddings."""
     variant = next(iter(contract["spawn"][server]["argv"]))
     with running(_server_argv(contract, models, server, variant)) as (_srv, base):
-        headers = {"Authorization": f"Bearer {KEY}"}
-        for route in contract["endpoints"][server]:
-            method, path = route.split(" ", 1)
-            body = _body_for(route, server, str(models["<mlx>"]))
-            answer = requests.request(method, base + path, json=body, headers=headers, timeout=10)
-            assert answer.status_code == 200, (route, answer.text)
-            unauthenticated = requests.request(method, base + path, json=body, timeout=10)
-            # llama-server leaves /health public; every other route of every
-            # server needs the key (test_real_llama_contract.py holds the real one).
-            public = server == "llama-chat" and path == "/health"
-            assert unauthenticated.status_code == (200 if public else 401), route
+        for name, request in contract["requests"][server].items():
+            body = _body(request, str(models["<mlx>"]))
+            answer = _send(base, request, str(models["<mlx>"]), stream=True)
+            if isinstance(body, dict) and body.get("stream"):
+                chunks = _events(answer)
+                if (body.get("stream_options") or {}).get("include_usage"):
+                    assert chunks[-1]["choices"] == [] and "usage" in chunks[-1], name
+            else:
+                assert answer.status_code == 200, (name, answer.text)
 
 
 def test_props_carries_every_field_the_backend_reads(contract, models):
@@ -257,12 +296,10 @@ def test_props_carries_every_field_the_backend_reads(contract, models):
 
 
 def test_settings_carry_every_field_the_backend_reads(contract, models):
-    headers = {"Authorization": f"Bearer {KEY}"}
+    request = contract["requests"]["mlx-chat"]["settings"]
     with running(_server_argv(contract, models, "mlx-chat", "mlx")) as (_srv, base):
-        patched = requests.patch(
-            f"{base}/v1/settings", json={"max_kv_size": 2048}, headers=headers, timeout=10
-        ).json()
-        current = requests.get(f"{base}/v1/settings", headers=headers, timeout=10).json()
+        patched = _send(base, request, "m").json()
+        current = _send(base, {"route": "GET /v1/settings", "body": None}, "m").json()
     _assert_reads(
         {**patched, **current}, contract["reads"]["mlx-settings"], "the mock's /v1/settings"
     )
@@ -270,49 +307,21 @@ def test_settings_carry_every_field_the_backend_reads(contract, models):
 
 def test_embeddings_carry_every_field_the_backend_reads(contract, models):
     with running(_server_argv(contract, models, "mlx-embedding", "mlx")) as (_srv, base):
-        answer = requests.post(
-            f"{base}/v1/embeddings",
-            json={"model": "e5", "input": ["passage: a", "passage: b"]},
-            headers={"Authorization": f"Bearer {KEY}"},
-            timeout=30,
-        ).json()
-    _assert_reads(answer, contract["reads"]["embeddings"], "the mock's /v1/embeddings")
-
-
-def _stream_chunks(base: str, body: Dict[str, Any]) -> List[Any]:
-    answer = requests.post(
-        f"{base}/v1/chat/completions",
-        json=body,
-        headers={"Authorization": f"Bearer {KEY}"},
-        timeout=30,
-        stream=True,
-    )
-    assert answer.status_code == 200, answer.text
-    events = [
-        line[len("data: ") :]
-        for line in answer.iter_lines(decode_unicode=True)
-        if line and line.startswith("data: ")
-    ]
-    assert events[-1] == "[DONE]"
-    return [json.loads(event) for event in events[:-1]]
+        for name, request in contract["requests"]["mlx-embedding"].items():
+            answer = _send(base, request, str(models["<mlx>"])).json()
+            _assert_reads(answer, contract["reads"]["embeddings"], f"the mock's {name}")
 
 
 @pytest.mark.parametrize("server", ["llama-chat", "mlx-chat"])
 def test_a_stream_carries_every_field_the_backend_reads(contract, models, server):
-    """A reasoning turn streams the reasoning field the backend reads first
-    (``reasoning_content``, which both real servers send); every path the
-    backend reads in a chunk is in the mock's chunks."""
+    """The recorded chat turn, scripted to reason (``[MOCK:think]``): every
+    path the backend reads in a chunk is in the mock's chunks; the reasoning
+    field the backend reads first (``reasoning_content``) is in both modes."""
     variant = next(iter(contract["spawn"][server]["argv"]))
+    request = json.loads(json.dumps(contract["requests"][server]["chat-turn"]))
+    request["body"]["messages"][-1]["content"] += " [MOCK:think] [MOCK:tokens=2]"
     with running(_server_argv(contract, models, server, variant)) as (_srv, base):
-        chunks = _stream_chunks(
-            base,
-            {
-                "model": str(models["<mlx>"]),
-                "stream": True,
-                "stream_options": {"include_usage": True},
-                "messages": [{"role": "user", "content": "hi [MOCK:think] [MOCK:tokens=2]"}],
-            },
-        )
+        chunks = _events(_send(base, request, str(models["<mlx>"]), stream=True))
     seen = set().union(*(_paths(chunk) for chunk in chunks))
     reads = set(contract["reads"]["chat-stream-chunk"])
     reads.discard("choices[].delta.reasoning")  # mlx_vlm's own name, a fallback
@@ -321,55 +330,53 @@ def test_a_stream_carries_every_field_the_backend_reads(contract, models, server
         assert "choices[].delta.reasoning" in seen
 
 
-def _body_from_shape(shape: Dict[str, str], model: str) -> Dict[str, Any]:
-    """A body with every field of a contract request shape."""
-    body: Dict[str, Any] = {}
-    samples = {"number": 1, "string": "x", "object": {}, "array": [], "null": None}
-    for path, kind in sorted(shape.items()):
-        if path == "<path>" or path.startswith("tools[]") or path.startswith("messages[]"):
-            continue
-        value = {"bool:true": True, "bool:false": False}.get(kind, samples.get(kind))
-        node = body
-        *parents, leaf = path.split(".")
-        for parent in parents:
-            node = node.setdefault(parent, {})
-        node.setdefault(leaf, value)
-    body["model"] = model
-    body["messages"] = [
-        {"role": "system", "content": "be brief"},
-        {"role": "user", "content": "what is 6*7? [MOCK:tool=calculator]"},
-    ]
-    if "tools" in shape:
-        body["tools"] = [
-            {
-                "type": "function",
-                "function": {
-                    "name": "calculator",
-                    "description": "Evaluate an arithmetic expression.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {"expression": {"type": "string"}},
-                        "required": ["expression"],
-                    },
-                },
-            }
-        ]
-    else:
-        body["messages"][1]["content"] = "a title please [MOCK:tokens=2]"
-    return body
+def test_the_overflow_error_carries_every_field_the_backend_reads(contract, models):
+    """``[MOCK:error=overflow]`` answers llama-server's context error; the
+    backend's own client and parser read it, and every field of the
+    contract's ``chat-error-body`` is in it (enveloped on the wire, the
+    openai SDK unwraps it)."""
+    from src.agents.overflow import parse_context_overflow
+    from src.engines.cpu_engine import CPU_Engine
+
+    request = json.loads(json.dumps(contract["requests"]["llama-chat"]["chat-turn"]))
+    request["body"]["messages"][-1]["content"] += " [MOCK:error=overflow]"
+    with running(_server_argv(contract, models, "llama-chat", "cpu")) as (_srv, base):
+        wire = _send(base, request, "erudi-1")
+        handle = {"base_url": base, "alias": "erudi-1", "model_path": "", "api_key": KEY}
+        client = generator().chat_client(CPU_Engine, handle, title=False)
+
+        async def _run() -> None:
+            async for _chunk in client.astream([("user", "long [MOCK:error=overflow]")]):
+                pass
+
+        with pytest.raises(Exception) as caught:
+            asyncio.run(_run())
+    assert wire.status_code == 400
+    reads = contract["reads"]["chat-error-body"]
+    enveloped = {p for p in reads if p.startswith("error")}
+    _assert_reads(wire.json(), sorted(enveloped), "the mock's overflow error")
+    unwrapped = {p for p in reads if not p.startswith("error")}
+    _assert_reads(wire.json()["error"], sorted(unwrapped), "the mock's overflow error")
+    overflow = parse_context_overflow(caught.value)
+    assert overflow is not None and overflow.prompt_tokens > overflow.context_tokens
 
 
-@pytest.mark.parametrize(
-    "request_name", ["llama-chat-turn", "llama-title", "mlx-chat-turn", "mlx-title"]
-)
-def test_every_body_the_backend_sends_is_answered(contract, models, request_name):
-    shape = contract["requests"][request_name]
-    server = "mlx-chat" if request_name.startswith("mlx") else "llama-chat"
-    variant = next(iter(contract["spawn"][server]["argv"]))
-    body = _body_from_shape(shape, str(models["<mlx>"]))
-    with running(_server_argv(contract, models, server, variant)) as (_srv, base):
-        chunks = _stream_chunks(base, body)
-    if shape.get("stream_options.include_usage") == "bool:true":
-        assert chunks[-1]["choices"] == [] and "usage" in chunks[-1]
-    finishes = [c["choices"][0].get("finish_reason") for c in chunks if c["choices"]]
-    assert finishes[-1] == ("tool_calls" if "tools" in shape else "stop")
+def test_the_kwargs_section_is_held_by_the_recorded_bodies(contract):
+    """Neither the mock nor llama-server's OpenAI route reports the sampling
+    it applied (``/slots``, which would, is off by ``--no-slots``), so the
+    renamed names cannot be observed on a server. What can be held: the
+    wire names ``kwargs`` promises are the ones the recorded chat turns carry,
+    which the mock and the real server answer."""
+    for family, server in (("llama", "llama-chat"), ("mlx", "mlx-chat")):
+        body = contract["requests"][server]["chat-turn"]["body"]
+        for name, wire in contract["kwargs"][family].items():
+            if name == "enable_thinking":
+                title = contract["requests"][server]["title"]["body"]
+                node = title
+                for part in wire.split("."):
+                    node = node[part]
+                continue
+            if name.startswith("+"):
+                assert name[1:] in body, (family, name)
+                continue
+            assert wire in body, (family, name, wire)

@@ -12,18 +12,22 @@ fresh generation by ``backend/tests/contract/test_wire_contract.py``. It holds:
   ``llama-server``, the ``--list-devices`` run of the CUDA engine). Machine
   values are written as placeholders (``<model>``, ``<port>``, ...), so the
   file is the same on every OS;
-- ``endpoints``: each route the backend calls on each server, read from the
-  ``requests`` calls of the modules that talk to it;
+- ``endpoints``: each route the backend calls on each server, read from
+  every HTTP call of ``backend/src/engines``, ``ingestion`` and ``agents``
+  (a call whose route cannot be resolved, or a module that maps to no
+  server, fails);
 - ``kwargs``: the engine-agnostic sampling names each engine renames or adds
   (``_translate_payload_kwargs``);
-- ``requests``: the fields of the chat-completions bodies
-  ``Erudi_Chat_OpenAI`` sends, captured on a local socket from the real
-  client built by ``build_chat_model``;
+- ``requests``: every body the backend sends a child, as it sends it, by
+  server: the real code (the chat client ``build_chat_model`` builds, the
+  readiness ping, the MLX barrier, prefix-cache reset and settings PATCH, the
+  embedding probe and batch) run against a local socket that records it;
 - ``reads``: the fields the backend reads in what the servers answer (the
   stream chunks, ``/props``, ``/v1/settings``, ``/v1/embeddings``, the
-  context-overflow error), found by an AST walk of the designated parsing
-  functions (``FIELD_READERS``). A function that decodes a child's JSON
-  answer and is not designated fails the guard.
+  context-overflow error), found by an AST walk of the designated functions
+  (``FIELD_READERS``) that fails closed on any use it cannot resolve. A
+  function that decodes JSON or receives raw chunks and is neither designated
+  nor listed in ``NOT_WIRE_DECODERS`` fails the guard.
 
 What the AST walk cannot see: the fields ``langchain_openai`` reads itself
 (``content``, ``tool_calls``, ``finish_reason``, ``usage``). The real-server
@@ -82,6 +86,21 @@ _ENV_CLEARED = (
 )
 
 
+#: The llama.cpp chat spawns the contract records: engine, model folder
+#: (``vision``: a model beside a projector) and spawn context. Each name the
+#: spawn argv branches on is taken both ways by an engine's variants
+#: (``uncovered_spawn_branches``): the window the spawn context sized
+#: (``ctx_size``) or left to llama-server's fit, a projector or none.
+SPAWN_VARIANTS: Dict[str, Tuple[str, str, Dict[str, Any]]] = {
+    "cpu": ("CPU_Engine", "text", {"ctx_size": CTX}),
+    "cpu-unsized": ("CPU_Engine", "text", {}),
+    "cpu-vision": ("CPU_Engine", "vision", {"ctx_size": CTX}),
+    "cuda": ("CUDA_Engine", "text", {"ctx_size": CTX}),
+    "cuda-unsized": ("CUDA_Engine", "text", {}),
+    "cuda-vision": ("CUDA_Engine", "vision", {"ctx_size": CTX}),
+}
+
+
 def _rel(path: Path) -> str:
     return path.resolve().relative_to(REPO_ROOT).as_posix()
 
@@ -120,8 +139,13 @@ class _Normalizer:
             if env.get(key) == parent.get(key):
                 continue
             value = env.get(key, "<removed>")
-            for raw, placeholder in self.values.items():
-                value = value.replace(raw, placeholder)
+            if value in self.values:
+                changed[key] = self.values[value]
+                continue
+            # Longest first: a path that holds a number is replaced whole
+            # before the number could be.
+            for raw in sorted(self.values, key=len, reverse=True):
+                value = value.replace(raw, self.values[raw])
             changed[key] = value.replace(os.pathsep, "<pathsep>")
         return changed
 
@@ -196,15 +220,11 @@ def _llama_chat_spawns(work: Path, norm: _Normalizer) -> Dict[str, Any]:
                     CUDA_Engine._build_spawn_env(ctx_size=CTX, gpu_uuid=GPU_UUID), parent
                 ),
             }
+        engines = {"CPU_Engine": CPU_Engine, "CUDA_Engine": CUDA_Engine}
+        folders = {"text": text_dir, "vision": vision_dir}
         variants = {
-            # The window the spawn context sized (`ctx_size`), the window
-            # left to llama-server's fit (no `ctx_size`), a model beside a
-            # vision projector.
-            "cpu": argv(CPU_Engine, text_dir, ctx_size=CTX),
-            "cpu-unsized": argv(CPU_Engine, text_dir),
-            "cpu-vision": argv(CPU_Engine, vision_dir, ctx_size=CTX),
-            "cuda": argv(CUDA_Engine, text_dir, ctx_size=CTX),
-            "cuda-unsized": argv(CUDA_Engine, text_dir),
+            name: argv(engines[engine], folders[model], **ctx)
+            for name, (engine, model, ctx) in SPAWN_VARIANTS.items()
         }
         listed: List[List[str]] = []
         device = cuda_memory.DeviceMemory(
@@ -351,90 +371,196 @@ def spawn_section() -> Dict[str, Any]:
     return dict(sorted(spawns.items()))
 
 
+# ------------------------------------------------------- spawn variants
+
+
+def spawn_branches(source: str, qualname: str) -> Set[str]:
+    """The names the tests of ``qualname``'s ``if``s and conditional
+    expressions read: what its argv branches on."""
+    function = find_function(ast.parse(source), qualname)
+    names: Set[str] = set()
+    for node in ast.walk(function):
+        if isinstance(node, (ast.If, ast.IfExp, ast.While)):
+            names |= {n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)}
+    return names - {"None", "True", "False", "isinstance"}
+
+
+#: The functions whose branches shape a llama.cpp chat argv, per engine.
+_SPAWN_FUNCTIONS = {
+    "CPU_Engine": (
+        ("backend/src/engines/base_llama_cpp_engine.py", "BaseLlamaCppEngine._full_spawn_argv"),
+        ("backend/src/engines/cpu_engine.py", "CPU_Engine._build_spawn_argv"),
+    ),
+    "CUDA_Engine": (
+        ("backend/src/engines/base_llama_cpp_engine.py", "BaseLlamaCppEngine._full_spawn_argv"),
+        ("backend/src/engines/cuda_engine.py", "CUDA_Engine._build_spawn_argv"),
+    ),
+}
+
+
+def uncovered_spawn_branches() -> List[str]:
+    """``<engine>: <name>`` for each name a spawn branches on that no
+    variant of ``SPAWN_VARIANTS`` takes both ways (given and not given)."""
+    out: List[str] = []
+    for engine, functions in _SPAWN_FUNCTIONS.items():
+        names: Set[str] = set()
+        for relative, qualname in functions:
+            names |= spawn_branches((REPO_ROOT / relative).read_text(encoding="utf-8"), qualname)
+        covers = [
+            set(ctx) | ({"mmproj"} if model == "vision" else set())
+            for name, (variant_engine, model, ctx) in SPAWN_VARIANTS.items()
+            if variant_engine == engine
+        ]
+        for name in sorted(names):
+            taken = sum(name in cover for cover in covers)
+            if not 0 < taken < len(covers):
+                out.append(f"{engine}: {name}")
+    return out
+
+
 # ------------------------------------------------------------- endpoints
 
-#: Which servers each module talks to: every ``requests`` call of the module
-#: counts for each of them.
+#: Which servers each module talks to: every HTTP call of the module counts
+#: for each of them. A module of ``HTTP_SCOPE`` that makes an HTTP call and
+#: is not here fails the guard.
 ENDPOINT_MODULES: Dict[str, Tuple[str, ...]] = {
     "backend/src/engines/base_chat_server_engine.py": ("llama-chat", "mlx-chat"),
     "backend/src/engines/base_llama_cpp_engine.py": ("llama-chat",),
     "backend/src/engines/mlx_engine.py": ("mlx-chat",),
     "backend/src/ingestion/embedder_child.py": ("llama-embedding", "mlx-embedding"),
 }
+HTTP_SCOPE = ("backend/src/engines", "backend/src/ingestion", "backend/src/agents")
 #: The chat turns go through ``langchain_openai`` (``model_factory`` points it
 #: at ``<base_url>/v1``), whose route the AST walk cannot see.
 CHAT_CLIENT_ENDPOINT = ("POST", "/v1/chat/completions")
 _HTTP_VERBS = {"get": "GET", "post": "POST", "patch": "PATCH", "put": "PUT", "delete": "DELETE"}
+_HTTP_MODULES = ("requests", "httpx")
+_HTTP_CLIENTS = {"Session", "Client", "AsyncClient"}
 
 
-def _url_path(
-    node: ast.AST, assigned: Dict[str, ast.AST], module: Dict[str, Set[str]]
-) -> Optional[str]:
-    """The literal route an URL expression ends with (``f"{base}/v1/x"``). A
-    name is looked up in the function, then (a parameter the caller built)
-    in the module's assignments of that name, when they agree on one route."""
-    if isinstance(node, ast.Name):
-        if node.id in assigned:
-            node = assigned[node.id]
-        elif len(module.get(node.id, set())) == 1:
-            return next(iter(module[node.id]))
-    return _literal_route(node)
-
-
-def _literal_route(node: ast.AST) -> Optional[str]:
+def _literal_route(node: Optional[ast.AST]) -> Optional[str]:
     if isinstance(node, ast.JoinedStr) and node.values:
         last = node.values[-1]
         if isinstance(last, ast.Constant) and isinstance(last.value, str):
             if last.value.startswith("/"):
                 return last.value
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and "/" in node.value:
+        route = "/" + node.value.split("/", 3)[-1] if "://" in node.value else node.value
+        return route if route.startswith("/") else None
     return None
 
 
-def module_endpoints(path: Path) -> Set[Tuple[str, str]]:
-    """``(METHOD, route)`` of every ``requests.<verb>(url, ...)`` in ``path``;
-    a call whose route is not literal raises."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    module: Dict[str, Set[str]] = {}
+def _is_client_factory(node: ast.AST) -> bool:
+    """``requests.Session()``, ``httpx.Client()``, ``httpx.AsyncClient()``."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _HTTP_CLIENTS
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in _HTTP_MODULES
+    )
+
+
+def http_calls(source: str, where: str) -> Set[Tuple[str, str]]:
+    """``(METHOD, route)`` of every HTTP call in ``source``:
+    ``requests``/``httpx`` verbs and ``.request(method, url)``, and the same on
+    a session or client they built. A call whose route is not literal (an
+    f-string ending in ``/route``, or a name the module assigns one route to)
+    raises."""
+    tree = ast.parse(source)
+    module_routes: Dict[str, Set[str]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             route = _literal_route(node.value)
             for target in node.targets:
                 if isinstance(target, ast.Name) and route is not None:
-                    module.setdefault(target.id, set()).add(route)
+                    module_routes.setdefault(target.id, set()).add(route)
     found: Set[Tuple[str, str]] = set()
     for function in ast.walk(tree):
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        assigned = {
-            target.id: node.value
-            for node in ast.walk(function)
-            if isinstance(node, ast.Assign)
-            for target in node.targets
-            if isinstance(target, ast.Name)
-        }
+        assigned: Dict[str, ast.AST] = {}
+        clients: Set[str] = set()
         for node in ast.walk(function):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        assigned[target.id] = node.value
+                        if _is_client_factory(node.value):
+                            clients.add(target.id)
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if _is_client_factory(item.context_expr) and isinstance(
+                        item.optional_vars, ast.Name
+                    ):
+                        clients.add(item.optional_vars.id)
+        for node in ast.walk(function):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            owner = node.func.value
             if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr in _HTTP_VERBS
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "requests"
+                isinstance(owner, ast.Name) and (owner.id in _HTTP_MODULES or owner.id in clients)
             ):
                 continue
-            url = node.args[0] if node.args else None
-            route = _url_path(url, assigned, module) if url is not None else None
-            if route is None:
-                raise ValueError(
-                    f"{_rel(path)}:{node.lineno}: requests.{node.func.attr} with no literal route"
+            verb = node.func.attr
+            if verb == "request":
+                method_node = node.args[0] if node.args else None
+                url = node.args[1] if len(node.args) > 1 else None
+                method = (
+                    method_node.value.upper()
+                    if isinstance(method_node, ast.Constant) and isinstance(method_node.value, str)
+                    else None
                 )
-            found.add((_HTTP_VERBS[node.func.attr], route))
+            elif verb in _HTTP_VERBS:
+                method = _HTTP_VERBS[verb]
+                url = node.args[0] if node.args else None
+            else:
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "url":
+                    url = keyword.value
+            if isinstance(url, ast.Name):
+                if url.id in assigned:
+                    route = _literal_route(assigned[url.id])
+                elif len(module_routes.get(url.id, set())) == 1:
+                    route = next(iter(module_routes[url.id]))
+                else:
+                    route = None
+            else:
+                route = _literal_route(url)
+            if route is None or method is None:
+                raise ValueError(
+                    f"{where}:{node.lineno}: {ast.unparse(node.func)} with no literal route "
+                    f"or method"
+                )
+            found.add((method, route))
     return found
 
 
+def _scope_files(scope: Tuple[str, ...]) -> Iterator[Path]:
+    for directory in scope:
+        yield from sorted((REPO_ROOT / directory).rglob("*.py"))
+
+
+def unmapped_http_modules() -> List[str]:
+    """Modules of ``HTTP_SCOPE`` that make an HTTP call and map to no server."""
+    out: List[str] = []
+    for path in _scope_files(HTTP_SCOPE):
+        relative = _rel(path)
+        if relative not in ENDPOINT_MODULES and http_calls(
+            path.read_text(encoding="utf-8"), relative
+        ):
+            out.append(relative)
+    return out
+
+
 def endpoints_section() -> Dict[str, List[str]]:
+    unmapped = unmapped_http_modules()
+    if unmapped:
+        raise ValueError(f"HTTP calls in modules mapped to no server: {unmapped}")
     servers: Dict[str, Set[Tuple[str, str]]] = {}
     for relative, names in ENDPOINT_MODULES.items():
-        calls = module_endpoints(REPO_ROOT / relative)
+        calls = http_calls((REPO_ROOT / relative).read_text(encoding="utf-8"), relative)
         for name in names:
             servers.setdefault(name, set()).update(calls)
     for name in ("llama-chat", "mlx-chat"):
@@ -448,12 +574,11 @@ def endpoints_section() -> Dict[str, List[str]]:
 # ---------------------------------------------------------------- kwargs
 
 
-#: Every name the sampling profile can put on the wire
-#: (``SamplingDefaults.wire_kwargs``) and the title's thinking switch.
-def _probe_kwargs() -> Dict[str, Any]:
+def _sampling():
+    """A sampling profile with every optional key set."""
     from src.database.generation_hints import SamplingDefaults
 
-    profile = SamplingDefaults(
+    return SamplingDefaults(
         temperature=0.7,
         top_p=0.9,
         max_tokens=512,
@@ -465,7 +590,12 @@ def _probe_kwargs() -> Dict[str, Any]:
         min_p=0.05,
         presence_penalty=0.5,
     )
-    return {**profile.wire_kwargs(), "enable_thinking": False}
+
+
+def _probe_kwargs() -> Dict[str, Any]:
+    """Every name the sampling profile can put on the wire
+    (``SamplingDefaults.wire_kwargs``) and the title's thinking switch."""
+    return {**_sampling().wire_kwargs(), "enable_thinking": False}
 
 
 def kwargs_section() -> Dict[str, Dict[str, str]]:
@@ -508,61 +638,80 @@ def _flatten(value: Any, prefix: str = "") -> Dict[str, Any]:
 
 
 class _CaptureHandler(BaseHTTPRequestHandler):
-    """Records each request body; answers a minimal stream (one role delta,
-    the finish, the usage chunk, ``[DONE]``)."""
+    """Records each request (method, route, body) and answers it the way the
+    calling code needs to go on: ``/health`` 200, a stream or a completion,
+    the settings it was sent, one vector per input."""
 
     protocol_version = "HTTP/1.1"
-    bodies: List[Dict[str, Any]] = []
+    recorded: List[Dict[str, Any]] = []
 
     def log_message(self, fmt, *args):  # noqa: D401 - http.server contract
         pass  # The capture is silent: the generator prints its own summary.
 
-    def do_POST(self):  # noqa: N802 - http.server contract
-        length = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(length) or b"{}")
-        type(self).bodies.append({"path": self.path, "body": body})
-        chunk = {
-            "id": "c",
-            "object": "chat.completion.chunk",
-            "created": 0,
-            "model": "m",
-            "choices": [{"index": 0, "delta": {"role": "assistant", "content": "ok"}}],
-        }
-        finish = dict(chunk, choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}])
-        usage = dict(
-            chunk,
-            choices=[],
-            usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-        )
-        events = [chunk, finish, usage]
-        data = b"".join(f"data: {json.dumps(e)}\n\n".encode() for e in events)
-        data += b"data: [DONE]\n\n"
+    def _answer(self, payload: Any, content_type: str = "application/json") -> None:
+        data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
+    def _handle(self, method: str) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        body = json.loads(raw) if raw else None
+        if self.path != "/health":
+            type(self).recorded.append({"route": f"{method} {self.path}", "body": body})
+        if self.path == "/v1/embeddings":
+            inputs = body["input"] if isinstance(body["input"], list) else [body["input"]]
+            self._answer({"data": [{"index": i, "embedding": [0.0]} for i in range(len(inputs))]})
+        elif self.path == "/v1/settings":
+            bound = (body or {}).get("max_kv_size")
+            self._answer({"applied": {"max_kv_size": bound}, "current": {"max_kv_size": bound}})
+        elif self.path == "/v1/chat/completions" and body.get("stream"):
+            chunk = {
+                "id": "c",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "m",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": "ok"}}],
+            }
+            finish = dict(chunk, choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}])
+            usage = dict(
+                chunk,
+                choices=[],
+                usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            )
+            data = b"".join(f"data: {json.dumps(e)}\n\n".encode() for e in (chunk, finish, usage))
+            self._answer(data + b"data: [DONE]\n\n", "text/event-stream")
+        elif self.path == "/v1/chat/completions":
+            message = {"role": "assistant", "content": "ok"}
+            self._answer({"choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
+        else:
+            self._answer({"status": "ok"})
 
-def _shape(value: Any, prefix: str, out: Dict[str, str]) -> None:
-    """``path -> JSON type`` for every field of ``value``; lists merge their items."""
-    if isinstance(value, dict):
-        if prefix:
-            out[prefix] = "object"
-        for key, item in value.items():
-            _shape(item, f"{prefix}.{key}" if prefix else key, out)
-    elif isinstance(value, list):
-        out[prefix] = "array"
-        for item in value:
-            _shape(item, f"{prefix}[]", out)
-    elif isinstance(value, bool):
-        out[prefix] = f"bool:{str(value).lower()}"
-    elif isinstance(value, (int, float)):
-        out[prefix] = "number"
-    elif value is None:
-        out[prefix] = "null"
-    else:
-        out[prefix] = "string"
+    def do_GET(self):  # noqa: N802 - http.server contract
+        self._handle("GET")
+
+    def do_POST(self):  # noqa: N802 - http.server contract
+        self._handle("POST")
+
+    def do_PATCH(self):  # noqa: N802 - http.server contract
+        self._handle("PATCH")
+
+
+@contextlib.contextmanager
+def _capture_server() -> Iterator[str]:
+    _CaptureHandler.recorded = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _CaptureHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=10)
 
 
 CALCULATOR_TOOL = {
@@ -577,6 +726,8 @@ CALCULATOR_TOOL = {
         },
     },
 }
+#: The model field of the MLX requests (the child's model path).
+MODEL_PATH = "<model>"
 
 
 def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
@@ -585,7 +736,6 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
     profile with every optional key, a reasoning effort, the calculator
     tool) or a title (``disable_thinking``, no tool)."""
     from src.agents import model_factory
-    from src.database.generation_hints import SamplingDefaults
 
     class _Engine:
         _translate_payload_kwargs = engine_cls._translate_payload_kwargs
@@ -595,18 +745,6 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
         def get_model_and_tokenizer(_llm_id, _link):
             return handle, None
 
-    sampling = SamplingDefaults(
-        temperature=0.7,
-        top_p=0.9,
-        max_tokens=512,
-        repetition_penalty=1.1,
-        repetition_context_size=64,
-        max_tokens_cap=4096,
-        source="contract",
-        top_k=40,
-        min_p=0.05,
-        presence_penalty=0.5,
-    )
     with (
         mock.patch.object(model_factory.config, "LLM_Engine", _Engine),
         mock.patch.object(model_factory, "working_context_tokens", return_value=None),
@@ -619,108 +757,250 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
             max_tokens=12 if title else 16,
             disable_thinking=title,
             auto_output_budget=False,
-            sampling=None if title else sampling,
+            sampling=None if title else _sampling(),
             effort_plan=None if title else SimpleNamespace(wire_effort="low"),
         )
     return client if title else client.bind_tools([CALCULATOR_TOOL])
 
 
-def _capture(engine_cls, *, title: bool) -> Dict[str, str]:
-    """The fields of the body ``chat_client`` sends, captured on a socket."""
-    _CaptureHandler.bodies = []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _CaptureHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        handle = {
-            "base_url": f"http://127.0.0.1:{server.server_address[1]}",
-            "alias": ALIAS,
-            "model_path": "<model>",
-            "api_key": API_KEY,
-        }
-        runnable = chat_client(engine_cls, handle, title=title)
-        messages = [("system", "be brief"), ("user", "what is 6*7?")]
-
-        async def _run() -> None:
-            async for _chunk in runnable.astream(messages):
-                pass
-
-        asyncio.run(_run())
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=10)
-    (request,) = _CaptureHandler.bodies
-    shape: Dict[str, str] = {"<path>": request["path"]}
-    _shape(request["body"], "", shape)
-    # The tool's own JSON schema is this generator's input, not the client's.
-    schema = "tools[].function.parameters."
-    return dict(sorted((k, v) for k, v in shape.items() if not k.startswith(schema)))
+def _normalized_body(value: Any, key: str = "") -> Any:
+    """A recorded body with its machine and random values as placeholders."""
+    if isinstance(value, dict):
+        return {k: _normalized_body(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalized_body(v, key) for v in value]
+    if key == "seed":
+        return "<seed>"
+    if value == ALIAS:
+        return "<alias>"
+    return value
 
 
-def requests_section() -> Dict[str, Dict[str, str]]:
-    from src.engines.cpu_engine import CPU_Engine
-    from src.engines.mlx_engine import MLX_Engine
+def _captured(action) -> Dict[str, Dict[str, Any]]:
+    """Run ``action(base_url)`` against the capture server; the requests it
+    sent (``/health`` aside), normalized, in order."""
+    with _capture_server() as base:
+        action(base)
+    return [
+        {"route": r["route"], "body": _normalized_body(r["body"])} for r in _CaptureHandler.recorded
+    ]
+
+
+def _one(action) -> Dict[str, Any]:
+    (request,) = _captured(action)
+    return request
+
+
+def _chat_requests(engine_cls, model_field: str) -> Dict[str, Dict[str, Any]]:
+    def turn(title: bool):
+        def action(base: str) -> None:
+            handle = {
+                "base_url": base,
+                "alias": ALIAS,
+                "model_path": MODEL_PATH,
+                "api_key": API_KEY,
+            }
+            runnable = chat_client(engine_cls, handle, title=title)
+
+            async def _run() -> None:
+                async for _chunk in runnable.astream(
+                    [("system", "be brief"), ("user", "what is 6*7?")]
+                ):
+                    pass
+
+            asyncio.run(_run())
+
+        return action
+
+    def ping(base: str) -> None:
+        engine_cls._probe_ready(base, model_field=model_field, api_key=API_KEY, probe_timeout_s=10)
 
     return {
-        "llama-chat-turn": _capture(CPU_Engine, title=False),
-        "llama-title": _capture(CPU_Engine, title=True),
-        "mlx-chat-turn": _capture(MLX_Engine, title=False),
-        "mlx-title": _capture(MLX_Engine, title=True),
+        "chat-turn": _one(turn(False)),
+        "title": _one(turn(True)),
+        "ping": _one(ping),
+    }
+
+
+def _mlx_control_requests() -> Dict[str, Dict[str, Any]]:
+    from src.engines.mlx_engine import MLX_Engine
+
+    def handle(base: str) -> Dict[str, Any]:
+        return {"base_url": base, "model_path": MODEL_PATH, "api_key": API_KEY}
+
+    def barrier(base: str) -> None:
+        headers = {"Authorization": f"Bearer {API_KEY}"}
+        MLX_Engine._send_barrier(handle(base), headers, reason="contract", timeout_s=10)
+
+    def reset(base: str) -> None:
+        MLX_Engine._reset_prefix_cache(handle(base), reason="contract")
+
+    def settings(base: str) -> None:
+        MLX_Engine._apply_max_kv_size(handle(base), CTX)
+
+    out = {"barrier": _one(barrier), "cache-reset": _one(reset), "settings": _one(settings)}
+    out["settings"]["body"] = {"max_kv_size": "<ctx>"}
+    return out
+
+
+def _embedding_requests(adapter_module, model_path: str) -> Dict[str, Dict[str, Any]]:
+    from src.ingestion import embedder_child
+
+    model_value = adapter_module.model_value(Path(model_path))
+
+    def handle(base: str) -> Dict[str, Any]:
+        return {
+            "base_url": base,
+            "api_key": API_KEY,
+            "model_value": model_value,
+            "port": PORT,
+            "proc": None,
+        }
+
+    adapter = SimpleNamespace(is_alive=lambda _proc: True, server_name="embedding child")
+
+    def probe(base: str) -> None:
+        embedder_child._probe_ready(adapter, handle(base))
+
+    def batch(base: str) -> None:
+        with (
+            mock.patch.object(embedder_child, "_require_adapter", return_value=adapter),
+            mock.patch.object(embedder_child, "ensure_embedder_running", return_value=handle(base)),
+            mock.patch.object(embedder_child, "_touch"),
+        ):
+            embedder_child.embed_texts(["passage: one", "passage: two"])
+
+    out = {"probe": _one(probe), "batch": _one(batch)}
+    for request in out.values():
+        if request["body"].get("model") == model_path:
+            request["body"]["model"] = MODEL_PATH
+    return out
+
+
+def requests_section() -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """Each body the backend sends a child, as it sends it, by server."""
+    from src.engines.cpu_engine import CPU_Engine
+    from src.engines.mlx_engine import MLX_Engine
+    from src.ingestion import llama_embedder, mlx_embedder
+
+    return {
+        "llama-chat": _chat_requests(CPU_Engine, ALIAS),
+        "llama-embedding": _embedding_requests(llama_embedder, "/models/e5.gguf"),
+        "mlx-chat": {**_chat_requests(MLX_Engine, MODEL_PATH), **_mlx_control_requests()},
+        "mlx-embedding": _embedding_requests(mlx_embedder, "/models/e5"),
     }
 
 
 # ----------------------------------------------------------------- reads
 
-#: The functions that parse what a child answers. ``root``: the parameter
-#: holding the decoded JSON, or ``None`` when the function decodes it itself
-#: (a variable assigned from ``<response>.json()``).
+#: The functions that parse what a child answers, or receive it. ``roots``:
+#: the names bound to the decoded JSON and their path (``""``: the whole
+#: answer); ``decodes``: the function decodes it itself (``.json()``,
+#: ``json.loads``); ``escapes``: where a value read from it may leave the
+#: function, each with where it goes (``leaf``: a scalar the caller uses as
+#: is; a ``file::function``: a designated reader that reads on). A
+#: function without roots is only followed, from a designated caller.
 FIELD_READERS: Tuple[Dict[str, Any], ...] = (
     {
         "what": "chat-stream-chunk",
         "file": "backend/src/agents/reasoning_stream.py",
         "function": "extract_reasoning_delta",
-        "root": "raw_chunk",
+        "roots": {"raw_chunk": ""},
+        "escapes": {"return": "leaf: the reasoning text"},
+    },
+    {
+        "what": "chat-stream-chunk",
+        "file": "backend/src/agents/chat_model.py",
+        "function": "erudi_chat_openai_class.Erudi_Chat_OpenAI._convert_chunk_to_generation_chunk",
+        "roots": {"chunk": ""},
+        "escapes": {
+            "super()._convert_chunk_to_generation_chunk(...)": (
+                "langchain_openai, outside backend/src: the real-server suites"
+            ),
+        },
     },
     {
         "what": "llama-props",
         "file": "backend/src/engines/base_llama_cpp_engine.py",
         "function": "BaseLlamaCppEngine._read_props",
-        "root": None,
+        "decodes": True,
+        "escapes": {
+            "handle['context_tokens'] =": "leaf: the allocated window",
+            "handle['chat_template'] =": "leaf: the template text",
+            "handle['chat_template_caps'] =": (
+                "backend/src/engines/reasoning_lever.py::model_reasoning_lever "
+                "(through BaseEngine.chat_template_caps)"
+            ),
+        },
+    },
+    {
+        "what": "llama-props",
+        "file": "backend/src/engines/reasoning_lever.py",
+        "function": "model_reasoning_lever",
+        "roots": {"caps": "chat_template_caps"},
     },
     {
         "what": "mlx-settings",
         "file": "backend/src/engines/mlx_engine.py",
         "function": "MLX_Engine._unconfirmed",
-        "root": None,
+        "decodes": True,
     },
     {
         "what": "mlx-settings",
         "file": "backend/src/engines/mlx_engine.py",
         "function": "MLX_Engine._live_max_kv_size",
-        "root": None,
+        "decodes": True,
+        "escapes": {"return": "leaf: the live max_kv_size"},
     },
     {
         "what": "embeddings",
         "file": "backend/src/ingestion/embedder_child.py",
         "function": "embed_texts",
-        "root": None,
+        "decodes": True,
+        "escapes": {"vectors.extend(...)": "leaf: the vectors, returned to the KB"},
     },
     {
         "what": "chat-error-body",
         "file": "backend/src/agents/overflow.py",
         "function": "_parse_llama_body",
-        "root": "body",
+        "roots": {"body": ""},
+    },
+    {
+        "what": "chat-error-body",
+        "file": "backend/src/agents/overflow.py",
+        "function": "_as_int",
     },
 )
-#: Where a function that decodes a child's JSON answer must be designated.
+#: Functions of ``FIELD_READER_SCOPE`` that decode JSON which is not a
+#: child's answer, each with what it decodes.
+NOT_WIRE_DECODERS: Dict[str, str] = {
+    "backend/src/agents/runner.py::_parse_tool_args": (
+        "the arguments the model wrote for a tool call, not a server field"
+    ),
+    "backend/src/engines/image_tokens.py::_read_json": "a config file of the model on disk",
+    "backend/src/engines/memory_budget.py::_static_facts": "the model's config.json on disk",
+    "backend/src/engines/memory_budget.py::_digit_tokens_at": (
+        "the model's tokenizer.json on disk"
+    ),
+    "backend/src/engines/memory_observations.py::_read": "Erudi's own observations file",
+    "backend/src/engines/mlx_engine.py::MLX_Engine.model_supports_vision": (
+        "the model's config.json on disk"
+    ),
+    "backend/src/engines/mlx_engine.py::MLX_Engine._detect_apple_silicon_chip": (
+        "system_profiler's output"
+    ),
+}
+#: Where a function that decodes JSON or receives raw chunks must be
+#: designated (or listed in ``NOT_WIRE_DECODERS``).
 FIELD_READER_SCOPE = ("backend/src/engines", "backend/src/ingestion", "backend/src/agents")
-#: Calls that hand their first argument through unchanged.
-_PASS_THROUGH = {"sorted", "list", "tuple", "reversed"}
+#: Methods that receive langchain_openai's raw stream chunks.
+RAW_CHUNK_METHODS = ("_convert_chunk_to_generation_chunk",)
+#: Builtins that read no field of their argument.
+_PURE_BUILTINS = {"isinstance", "int", "float", "str", "bool", "len", "repr", "type"}
 
 
 class UnresolvedRead(Exception):
-    """A field read whose key is not a literal the walk can resolve."""
+    """A use of the decoded JSON the walk cannot resolve (fails closed)."""
 
 
 def _module_strings(tree: ast.Module) -> Dict[str, Tuple[str, ...]]:
@@ -745,65 +1025,82 @@ def _module_strings(tree: ast.Module) -> Dict[str, Tuple[str, ...]]:
     return out
 
 
-def find_function(tree: ast.Module, qualname: str) -> ast.AST:
+def find_function(tree: ast.AST, qualname: str) -> ast.AST:
+    """The function at ``qualname`` (classes and enclosing functions dotted)."""
     node: ast.AST = tree
     for part in qualname.split("."):
-        node = next(
-            child
-            for child in ast.iter_child_nodes(node)
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and child.name == part
-        )
+        found = None
+        for child in ast.walk(node):
+            if (
+                isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and child.name == part
+                and child is not node
+            ):
+                found = child
+                break
+        if found is None:
+            raise LookupError(f"{qualname}: no {part}")
+        node = found
     return node
 
 
-class _FieldWalk:
-    """Follows the decoded JSON through one function and records every field
-    read on it: ``x.get("k")`` and ``x["k"]``, as dotted paths from the root
-    (``choices[].delta.reasoning``)."""
+def _join(prefix: str, key: str) -> str:
+    return f"{prefix}.{key}" if prefix else key
 
-    def __init__(self, function: ast.AST, root: Optional[str], strings) -> None:
+
+class _FieldWalk:
+    """Follows the decoded JSON through one function, statement by
+    statement, and records every field read on it as a dotted path
+    (``choices[].delta.reasoning``). Every use it does not resolve raises
+    ``UnresolvedRead`` naming the form; a value leaving the function must
+    match a declared escape."""
+
+    def __init__(
+        self,
+        function: ast.AST,
+        roots: Dict[str, str],
+        strings: Dict[str, Tuple[str, ...]],
+        *,
+        decodes: bool,
+        escapes: Dict[str, str],
+        helpers: Dict[str, Dict[str, Any]],
+        tree: ast.AST,
+        reads: Set[str],
+        depth: int = 0,
+    ) -> None:
         self.function = function
+        self.roots = dict(roots)
         self.strings = strings
-        self.env: Dict[str, Set[str]] = {}
+        self.decodes = decodes
+        self.escapes = escapes
+        self.helpers = helpers
+        self.tree = tree
+        self.reads = reads
+        self.depth = depth
+        self.env: Dict[str, Set[str]] = {name: {path} for name, path in roots.items()}
         self.loop_keys: Dict[str, Tuple[str, ...]] = {}
-        self.reads: Set[str] = set()
-        if root is not None:
-            self.env[root] = {""}
+        self.used_escapes: Set[str] = set()
+
+    # -- errors --------------------------------------------------------
+
+    def _refuse(self, node: ast.AST, form: str) -> None:
+        line = getattr(node, "lineno", "?")
+        raise UnresolvedRead(f"line {line}: the decoded JSON is used in a {form}")
+
+    def _escape(self, node: ast.AST, form: str) -> None:
+        if form in self.escapes:
+            self.used_escapes.add(form)
+            return
+        line = getattr(node, "lineno", "?")
+        raise UnresolvedRead(
+            f"line {line}: a value of the decoded JSON leaves the function ({form}) with no "
+            f"declared escape"
+        )
 
     # -- expressions ---------------------------------------------------
 
-    def paths(self, node: ast.AST) -> Set[str]:
-        """The paths ``node`` evaluates to (empty: not the decoded JSON)."""
-        if isinstance(node, ast.Name):
-            return set(self.env.get(node.id, set()))
-        if isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Attribute) and func.attr == "json" and not node.args:
-                return {""}
-            if isinstance(func, ast.Attribute) and func.attr == "get":
-                base = self.paths(func.value)
-                if base and node.args:
-                    return {_join(p, k) for p in base for k in self.keys(node.args[0])}
-                return set()
-            if isinstance(func, ast.Name) and func.id in _PASS_THROUGH and node.args:
-                return self.paths(node.args[0])
-            return set()
-        if isinstance(node, ast.Subscript):
-            base = self.paths(node.value)
-            if not base:
-                return set()
-            index = node.slice
-            if isinstance(index, ast.Constant) and isinstance(index.value, int):
-                return {f"{p}[]" for p in base}
-            if isinstance(index, ast.Slice):
-                return base
-            return {_join(p, k) for p in base for k in self.keys(index)}
-        if isinstance(node, ast.IfExp):
-            return self.paths(node.body) | self.paths(node.orelse)
-        if isinstance(node, ast.BoolOp):
-            return set().union(*(self.paths(v) for v in node.values))
-        return set()
+    def tracked(self, node: ast.AST) -> bool:
+        return any(isinstance(n, ast.Name) and n.id in self.env for n in ast.walk(node))
 
     def keys(self, node: ast.AST) -> Tuple[str, ...]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -813,148 +1110,455 @@ class _FieldWalk:
                 return self.loop_keys[node.id]
             if node.id in self.strings and node.id not in self.env:
                 return self.strings[node.id]
-        line = getattr(node, "lineno", "?")
-        raise UnresolvedRead(f"line {line}: a field read whose key is {ast.unparse(node)!r}")
+        self._refuse(node, f"dynamic key {ast.unparse(node)!r}")
+        return ()
+
+    def ev(self, node: Optional[ast.AST]) -> Set[str]:
+        """The paths ``node`` evaluates to (empty: not the decoded JSON),
+        recording the reads on the way and refusing what it cannot resolve."""
+        if node is None:
+            return set()
+        if isinstance(node, ast.Name):
+            return set(self.env.get(node.id, set()))
+        if isinstance(node, ast.Constant):
+            return set()
+        if isinstance(node, ast.Call):
+            return self.call(node)
+        if isinstance(node, ast.Subscript):
+            base = self.ev(node.value)
+            index = node.slice
+            if not base:
+                self.ev(index)
+                return set()
+            if isinstance(index, ast.Constant) and isinstance(index.value, int):
+                return {f"{p}[]" for p in base}
+            if isinstance(index, ast.Slice):
+                return base
+            paths = {_join(p, k) for p in base for k in self.keys(index)}
+            self.reads |= paths
+            return paths
+        if isinstance(node, ast.Attribute):
+            if self.ev(node.value):
+                self._refuse(node, f"attribute access .{node.attr}")
+            return set()
+        if isinstance(node, ast.IfExp):
+            self.ev(node.test)
+            return self.ev(node.body) | self.ev(node.orelse)
+        if isinstance(node, ast.BoolOp):
+            return set().union(*(self.ev(v) for v in node.values))
+        if isinstance(node, ast.Compare):
+            for op, right in zip(node.ops, node.comparators):
+                if isinstance(op, (ast.In, ast.NotIn)) and self.ev(right):
+                    self._refuse(node, "'in' test")
+            self.ev(node.left)
+            for right in node.comparators:
+                self.ev(right)
+            return set()
+        if isinstance(node, (ast.UnaryOp,)):
+            self.ev(node.operand)
+            return set()
+        if isinstance(node, ast.BinOp):
+            self.ev(node.left)
+            self.ev(node.right)
+            return set()
+        if isinstance(node, ast.JoinedStr):
+            for value in node.values:
+                if isinstance(value, ast.FormattedValue):
+                    self.ev(value.value)
+            return set()
+        if isinstance(node, ast.FormattedValue):
+            self.ev(node.value)
+            return set()
+        if isinstance(node, ast.NamedExpr):
+            if self.ev(node.value):
+                self._refuse(node, "walrus")
+            return set()
+        if isinstance(node, ast.Lambda):
+            if self.tracked(node):
+                self._refuse(node, "lambda")
+            return set()
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            for generator in node.generators:
+                iterated = self.ev(generator.iter)
+                if iterated:
+                    if not isinstance(generator.target, ast.Name):
+                        self._refuse(generator, "tuple unpacking")
+                    self.env[generator.target.id] = {f"{p}[]" for p in iterated}
+                for test in generator.ifs:
+                    self.ev(test)
+            return self.ev(node.elt)
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            return set().union(*(self.ev(e) for e in node.elts)) if node.elts else set()
+        if isinstance(node, ast.Dict):
+            out: Set[str] = set()
+            for key, value in zip(node.keys, node.values):
+                if key is None and self.ev(value):
+                    self._refuse(node, "dict unpacking")
+                self.ev(key)
+                out |= self.ev(value)
+            return out
+        if isinstance(node, ast.Await):
+            return self.ev(node.value)
+        if self.tracked(node):
+            self._refuse(node, f"{type(node).__name__} expression")
+        return set()
+
+    def call(self, node: ast.Call) -> Set[str]:
+        func = node.func
+        if isinstance(func, ast.Attribute):
+            base = self.ev(func.value)
+            if base:
+                if func.attr == "get" and node.args:
+                    paths = {_join(p, k) for p in base for k in self.keys(node.args[0])}
+                    for extra in node.args[1:]:
+                        self.ev(extra)
+                    self.reads |= paths
+                    return paths
+                self._refuse(node, f".{func.attr}() call")
+            if func.attr == "json" and not node.args and self.decodes:
+                return {""}
+            if (
+                func.attr in ("loads", "load")
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "json"
+                and self.decodes
+            ):
+                for arg in node.args:
+                    self.ev(arg)
+                return {""}
+        if isinstance(func, ast.Name):
+            if func.id in _PURE_BUILTINS:
+                for arg in [*node.args, *(k.value for k in node.keywords)]:
+                    self.ev(arg)
+                return set()
+            if func.id == "sorted" and node.args and self.ev(node.args[0]):
+                items = {f"{p}[]" for p in self.ev(node.args[0])}
+                for keyword in node.keywords:
+                    if keyword.arg == "key" and isinstance(keyword.value, ast.Lambda):
+                        params = [a.arg for a in keyword.value.args.args]
+                        saved = {p: self.env.get(p) for p in params}
+                        for param in params:
+                            self.env[param] = items
+                        self.ev(keyword.value.body)
+                        for param, value in saved.items():
+                            if value is None:
+                                self.env.pop(param, None)
+                            else:
+                                self.env[param] = value
+                    else:
+                        self.ev(keyword.value)
+                return self.ev(node.args[0])
+            if func.id in self.helpers:
+                arguments = [self.ev(arg) for arg in node.args]
+                if any(arguments):
+                    self.follow(func.id, arguments)
+                return set()
+        arguments = [*node.args, *(k.value for k in node.keywords)]
+        passed = [self.ev(arg) for arg in arguments]
+        if any(passed):
+            self._escape(node, f"{ast.unparse(func)}(...)")
+        return set()
+
+    def follow(self, name: str, arguments: List[Set[str]]) -> None:
+        """Walk a designated helper with its parameters bound to the paths
+        its arguments carry."""
+        if self.depth > 5:
+            raise UnresolvedRead(f"{name}: helpers nested too deep")
+        spec = self.helpers[name]
+        function = find_function(self.tree, name)
+        params = [a.arg for a in function.args.args]
+        walk = _FieldWalk(
+            function,
+            {},
+            self.strings,
+            decodes=False,
+            escapes=spec.get("escapes", {}),
+            helpers=self.helpers,
+            tree=self.tree,
+            reads=self.reads,
+            depth=self.depth + 1,
+        )
+        for param, paths in zip(params, arguments):
+            if paths:
+                walk.env[param] = set(paths)
+        walk.run(check_escapes=False)
 
     # -- statements ----------------------------------------------------
 
-    def bind(self, target: ast.AST, paths: Set[str]) -> None:
+    def bind(self, target: ast.AST, paths: Set[str], node: ast.AST) -> None:
         if isinstance(target, ast.Name):
-            if paths:
+            if target.id in self.roots:
+                self.env[target.id] = {self.roots[target.id]}
+            elif paths:
                 self.env[target.id] = set(paths)
             else:
                 self.env.pop(target.id, None)
-        elif isinstance(target, (ast.Tuple, ast.List)):
-            for element in target.elts:
-                self.bind(element, {f"{p}[]" for p in paths})
-
-    def scopes(self, node: ast.AST) -> None:
-        """Comprehension and lambda variables bound to the decoded JSON."""
-        for child in ast.walk(node):
-            if isinstance(child, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-                for generator in child.generators:
-                    self.bind(generator.target, {f"{p}[]" for p in self.paths(generator.iter)})
-            if (
-                isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Name)
-                and child.func.id == "sorted"
-                and child.args
-            ):
-                items = {f"{p}[]" for p in self.paths(child.args[0])}
-                for keyword in child.keywords:
-                    if keyword.arg == "key" and isinstance(keyword.value, ast.Lambda):
-                        for arg in keyword.value.args.args:
-                            self.bind(ast.Name(id=arg.arg), items)
-
-    def record(self, node: ast.AST) -> None:
-        for child in ast.walk(node):
-            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
-                if child.func.attr == "get" and self.paths(child.func.value) and child.args:
-                    self.reads |= self.paths(child)
-            elif isinstance(child, ast.Subscript) and self.paths(child.value):
-                if not (
-                    isinstance(child.slice, ast.Constant) and isinstance(child.slice.value, int)
-                ) and not isinstance(child.slice, ast.Slice):
-                    self.reads |= self.paths(child)
+        elif isinstance(target, (ast.Tuple, ast.List, ast.Starred)):
+            if paths:
+                self._refuse(node, "tuple unpacking")
+            for element in getattr(target, "elts", [getattr(target, "value", None)]):
+                if element is not None:
+                    self.bind(element, set(), node)
+        elif isinstance(target, (ast.Subscript, ast.Attribute)):
+            self.ev(target.value)
+            if isinstance(target, ast.Subscript):
+                self.ev(target.slice)
+            if paths:
+                self._escape(node, f"{ast.unparse(target)} =")
 
     def statements(self, body: List[ast.stmt]) -> None:
         for statement in body:
-            self.scopes(statement)
-            if isinstance(statement, ast.Assign):
-                self.record(statement.value)
-                for target in statement.targets:
-                    self.bind(target, self.paths(statement.value))
-            elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-                self.record(statement.value)
-                self.bind(statement.target, self.paths(statement.value))
-            elif isinstance(statement, (ast.For, ast.AsyncFor)):
-                self.record(statement.iter)
-                iterated = self.paths(statement.iter)
-                if iterated:
-                    self.bind(statement.target, {f"{p}[]" for p in iterated})
-                elif isinstance(statement.target, ast.Name) and isinstance(
-                    statement.iter, ast.Name
-                ):
-                    if statement.iter.id in self.strings:
-                        self.loop_keys[statement.target.id] = self.strings[statement.iter.id]
-                self.statements(statement.body)
-                self.statements(statement.orelse)
-            elif isinstance(statement, (ast.If, ast.While)):
-                self.record(statement.test)
-                self.statements(statement.body)
-                self.statements(statement.orelse)
-            elif isinstance(statement, (ast.With, ast.AsyncWith)):
-                for item in statement.items:
-                    self.record(item.context_expr)
-                self.statements(statement.body)
-            elif isinstance(statement, ast.Try):
-                self.statements(statement.body)
-                for handler in statement.handlers:
-                    self.statements(handler.body)
-                self.statements(statement.orelse)
-                self.statements(statement.finalbody)
-            elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            else:
-                self.record(statement)
+            self.statement(statement)
 
-    def run(self) -> Set[str]:
+    def statement(self, statement: ast.stmt) -> None:
+        if isinstance(statement, ast.Assign):
+            paths = self.ev(statement.value)
+            for target in statement.targets:
+                self.bind(target, paths, statement)
+        elif isinstance(statement, ast.AnnAssign):
+            paths = self.ev(statement.value) if statement.value is not None else set()
+            self.bind(statement.target, paths, statement)
+        elif isinstance(statement, ast.AugAssign):
+            if self.ev(statement.value):
+                self._escape(statement, f"{ast.unparse(statement.target)} +=")
+        elif isinstance(statement, ast.Return):
+            if self.ev(statement.value):
+                self._escape(statement, "return")
+        elif isinstance(statement, (ast.For, ast.AsyncFor)):
+            iterated = self.ev(statement.iter)
+            if iterated:
+                if not isinstance(statement.target, ast.Name):
+                    self._refuse(statement, "tuple unpacking")
+                self.env[statement.target.id] = {f"{p}[]" for p in iterated}
+            elif (
+                isinstance(statement.target, ast.Name)
+                and isinstance(statement.iter, ast.Name)
+                and statement.iter.id in self.strings
+            ):
+                self.loop_keys[statement.target.id] = self.strings[statement.iter.id]
+            self.statements(statement.body)
+            self.statements(statement.orelse)
+        elif isinstance(statement, (ast.If, ast.While)):
+            self.ev(statement.test)
+            self.statements(statement.body)
+            self.statements(statement.orelse)
+        elif isinstance(statement, (ast.With, ast.AsyncWith)):
+            for item in statement.items:
+                paths = self.ev(item.context_expr)
+                if item.optional_vars is not None:
+                    self.bind(item.optional_vars, paths, statement)
+            self.statements(statement.body)
+        elif isinstance(statement, ast.Try):
+            self.statements(statement.body)
+            for handler in statement.handlers:
+                self.statements(handler.body)
+            self.statements(statement.orelse)
+            self.statements(statement.finalbody)
+        elif isinstance(statement, ast.Match):
+            if self.ev(statement.subject):
+                self._refuse(statement, "match")
+            for case in statement.cases:
+                self.statements(case.body)
+        elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if self.tracked(statement):
+                self._refuse(statement, "nested function")
+        elif isinstance(statement, ast.Expr):
+            self.ev(statement.value)
+        elif isinstance(statement, ast.Raise):
+            self.ev(statement.exc)
+        elif isinstance(statement, ast.Assert):
+            self.ev(statement.test)
+            self.ev(statement.msg)
+        elif isinstance(statement, (ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal)):
+            pass
+        elif isinstance(statement, (ast.Import, ast.ImportFrom)):
+            pass
+        elif self.tracked(statement):
+            self._refuse(statement, f"{type(statement).__name__} statement")
+
+    def run(self, check_escapes: bool = True) -> Set[str]:
         # Twice: a name bound late in a loop body reaches the reads before it.
         self.statements(self.function.body)
         self.statements(self.function.body)
+        stale = sorted(set(self.escapes) - self.used_escapes)
+        if check_escapes and stale:
+            raise UnresolvedRead(f"stale escape(s) {stale}: the function no longer does this")
         return self.reads
 
 
-def _join(prefix: str, key: str) -> str:
-    return f"{prefix}.{key}" if prefix else key
-
-
-def field_reads(source: str, qualname: str, root: Optional[str]) -> Set[str]:
+def field_reads(
+    source: str,
+    qualname: str,
+    roots: Optional[Dict[str, str]] = None,
+    *,
+    decodes: bool = False,
+    escapes: Optional[Dict[str, str]] = None,
+    helpers: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Set[str]:
     """The fields ``qualname`` in ``source`` reads on its decoded JSON."""
     tree = ast.parse(source)
-    return _FieldWalk(find_function(tree, qualname), root, _module_strings(tree)).run()
+    reads: Set[str] = set()
+    _FieldWalk(
+        find_function(tree, qualname),
+        roots or {},
+        _module_strings(tree),
+        decodes=decodes,
+        escapes=escapes or {},
+        helpers=helpers or {},
+        tree=tree,
+        reads=reads,
+    ).run()
+    return reads
+
+
+def _helpers_of(relative: str) -> Dict[str, Dict[str, Any]]:
+    """The designated functions of ``relative`` a reader may hand values to."""
+    return {
+        reader["function"].split(".")[-1]: reader
+        for reader in FIELD_READERS
+        if reader["file"] == relative and "." not in reader["function"]
+    }
+
+
+def _reader_helpers(reader: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    helpers = _helpers_of(reader["file"])
+    # A designated function of another module, imported by name.
+    for other in FIELD_READERS:
+        if other["file"] != reader["file"] and "." not in other["function"]:
+            helpers.setdefault(other["function"], {**other, "_file": other["file"]})
+    helpers.pop(reader["function"].split(".")[-1], None)
+    return helpers
+
+
+def _reads_of(reader: Dict[str, Any]) -> Set[str]:
+    source = (REPO_ROOT / reader["file"]).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    helpers = _reader_helpers(reader)
+    # A helper of another module is walked in its own module's tree.
+    local = {name: spec for name, spec in helpers.items() if "_file" not in spec}
+    reads: Set[str] = set()
+    walk = _FieldWalk(
+        find_function(tree, reader["function"]),
+        reader.get("roots", {}),
+        _module_strings(tree),
+        decodes=reader.get("decodes", False),
+        escapes=reader.get("escapes", {}),
+        helpers={**local, **{n: s for n, s in helpers.items() if "_file" in s}},
+        tree=tree,
+        reads=reads,
+    )
+    walk.follow = _cross_module_follow(walk, helpers)  # type: ignore[method-assign]
+    walk.run()
+    return reads
+
+
+def _cross_module_follow(walk: _FieldWalk, helpers: Dict[str, Dict[str, Any]]):
+    original = walk.follow
+
+    def follow(name: str, arguments: List[Set[str]]) -> None:
+        spec = helpers[name]
+        if "_file" not in spec:
+            original(name, arguments)
+            return
+        other_source = (REPO_ROOT / spec["_file"]).read_text(encoding="utf-8")
+        other_tree = ast.parse(other_source)
+        function = find_function(other_tree, name)
+        params = [a.arg for a in function.args.args]
+        other = _FieldWalk(
+            function,
+            {},
+            _module_strings(other_tree),
+            decodes=False,
+            escapes=spec.get("escapes", {}),
+            helpers=_helpers_of(spec["_file"]),
+            tree=other_tree,
+            reads=walk.reads,
+            depth=walk.depth + 1,
+        )
+        for param, paths in zip(params, arguments):
+            if paths:
+                other.env[param] = set(paths)
+        other.run(check_escapes=False)
+
+    return follow
 
 
 def reads_section() -> Dict[str, List[str]]:
     out: Dict[str, Set[str]] = {}
     for reader in FIELD_READERS:
-        source = (REPO_ROOT / reader["file"]).read_text(encoding="utf-8")
-        found = field_reads(source, reader["function"], reader["root"])
+        if not reader.get("roots") and not reader.get("decodes"):
+            continue  # followed only, from a designated caller
+        found = _reads_of(reader)
         if not found:
             raise ValueError(f"{reader['file']}::{reader['function']} reads no field")
         out.setdefault(reader["what"], set()).update(found)
     return {what: sorted(paths) for what, paths in sorted(out.items())}
 
 
-def undesignated_json_decoders() -> List[str]:
-    """``file::function`` of each function in ``FIELD_READER_SCOPE`` that
-    calls ``<x>.json()`` and is not in ``FIELD_READERS``."""
-    designated = {(r["file"], r["function"]) for r in FIELD_READERS}
+def _own_nodes(function: ast.AST) -> Iterator[ast.AST]:
+    """The nodes of ``function``'s body, its nested functions and classes left out."""
+    stack = list(ast.iter_child_nodes(function))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        yield node
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _decodes(function: ast.AST) -> bool:
+    """Whether ``function`` itself decodes JSON: ``<x>.json()``,
+    ``json.loads``, ``json.load``."""
+    for node in _own_nodes(function):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr == "json" and not node.args:
+            return True
+        if (
+            node.func.attr in ("loads", "load")
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "json"
+        ):
+            return True
+    return False
+
+
+def _decoders() -> List[str]:
+    """``file::qualname`` of every function of the scope that decodes JSON
+    or receives langchain_openai's raw chunks."""
     found: List[str] = []
-    for scope in FIELD_READER_SCOPE:
-        for path in sorted((REPO_ROOT / scope).rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for qualname, function in _functions(tree):
-                if (
-                    any(
-                        isinstance(node, ast.Call)
-                        and isinstance(node.func, ast.Attribute)
-                        and node.func.attr == "json"
-                        and not node.args
-                        for node in ast.walk(function)
-                    )
-                    and (_rel(path), qualname) not in designated
-                ):
-                    found.append(f"{_rel(path)}::{qualname}")
+    for path in _scope_files(FIELD_READER_SCOPE):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for qualname, function in _functions(tree):
+            if _decodes(function) or function.name in RAW_CHUNK_METHODS:
+                found.append(f"{_rel(path)}::{qualname}")
     return found
 
 
-def _functions(tree: ast.AST, prefix: str = "") -> Iterator[Tuple[str, ast.AST]]:
-    for child in ast.iter_child_nodes(tree):
+def undesignated_json_decoders() -> List[str]:
+    designated = {f"{r['file']}::{r['function']}" for r in FIELD_READERS}
+    return [
+        name for name in _decoders() if name not in designated and name not in NOT_WIRE_DECODERS
+    ]
+
+
+def stale_non_wire_decoders() -> List[str]:
+    """Entries of ``NOT_WIRE_DECODERS`` that no longer decode anything."""
+    found = set(_decoders())
+    return sorted(name for name in NOT_WIRE_DECODERS if name not in found)
+
+
+def _functions(node: ast.AST, prefix: str = "") -> Iterator[Tuple[str, ast.AST]]:
+    """Every function under ``node``, nested ones included, by dotted
+    qualname (``outer.Class.method``)."""
+    for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             yield f"{prefix}{child.name}", child
+            yield from _functions(child, f"{prefix}{child.name}.")
         elif isinstance(child, ast.ClassDef):
             yield from _functions(child, f"{prefix}{child.name}.")
+        else:
+            yield from _functions(child, prefix)
 
 
 # --------------------------------------------------------------- the file

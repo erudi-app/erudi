@@ -116,3 +116,87 @@ def test_machine_values_never_reach_the_contract():
     wire = generator()
     for value in (str(wire.PORT), wire.API_KEY, str(wire.REPO_ROOT), "\\\\", "/tmp/", "/var/"):
         assert value not in text, value
+
+
+# ------------------------------------------------------------ the sections
+
+
+def test_every_body_the_backend_sends_is_recorded():
+    """Each route that carries a body has a request of the contract: the chat
+    turns and titles, the readiness ping, the MLX barrier, the settings
+    PATCH, the embedding probe and batches."""
+    contract = stored()
+    recorded = {
+        (server, request["route"])
+        for server, requests in contract["requests"].items()
+        for request in requests.values()
+    }
+    for server, routes in contract["endpoints"].items():
+        for route in routes:
+            if not route.startswith("GET "):
+                assert (server, route) in recorded, (server, route)
+    for server, route in recorded:
+        assert route in contract["endpoints"][server], (server, route)
+
+
+def test_the_readiness_ping_is_recorded_as_sent():
+    ping = stored()["requests"]["llama-chat"]["ping"]
+    assert ping["route"] == "POST /v1/chat/completions"
+    assert ping["body"]["stream"] is False and ping["body"]["max_tokens"] == 1
+
+
+def test_every_spawn_branch_is_covered_by_a_variant():
+    uncovered = generator().uncovered_spawn_branches()
+    assert uncovered == [], (
+        "The spawn argv branches on these, and no variant of SPAWN_VARIANTS "
+        "(scripts/dev/wire_contract.py) takes both sides: " + ", ".join(uncovered)
+    )
+
+
+def test_the_branches_of_a_spawn_are_found():
+    source = (
+        "class E:\n"
+        "    def _build_spawn_argv(cls, *, llama_server, model_gguf, alias, port,"
+        " ctx_size=None, flash=None, **_):\n"
+        "        argv = []\n"
+        "        if ctx_size is not None:\n"
+        "            argv += ['-c']\n"
+        "        if flash:\n"
+        "            argv += ['-fa']\n"
+        "        return argv\n"
+    )
+    assert generator().spawn_branches(source, "E._build_spawn_argv") == {"ctx_size", "flash"}
+
+
+def test_endpoints_are_found_in_every_http_call_form():
+    source = (
+        "import requests, httpx\n"
+        "def a(base):\n"
+        "    requests.request('GET', f'{base}/props')\n"
+        "    s = requests.Session()\n"
+        "    s.post(f'{base}/v1/x')\n"
+        "    httpx.patch(f'{base}/v1/settings')\n"
+        "    with httpx.Client() as client:\n"
+        "        client.get(f'{base}/health')\n"
+    )
+    assert generator().http_calls(source, "m.py") == {
+        ("GET", "/props"),
+        ("POST", "/v1/x"),
+        ("PATCH", "/v1/settings"),
+        ("GET", "/health"),
+    }
+
+
+def test_an_http_call_whose_route_cannot_be_resolved_is_refused():
+    with pytest.raises(ValueError, match="no literal route"):
+        generator().http_calls("import requests\ndef a(url):\n    requests.get(url)\n", "m.py")
+
+
+def test_every_module_making_http_calls_is_mapped_to_a_server():
+    assert generator().unmapped_http_modules() == []
+
+
+def test_the_environment_normalizes_paths_before_numbers():
+    norm = generator()._Normalizer()
+    norm.add("/opt/cuda-3072/bin", "<cuda-bin>")
+    assert norm.env({"PATH": "/opt/cuda-3072/bin"}, {}) == {"PATH": "<cuda-bin>"}
