@@ -3,15 +3,17 @@
     cd backend
     python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu
     python -m tests.quality.session provision --dir <folder> --models <models.json> --model <key>
-    ERUDI_QUALITY_SESSION=<folder> python -m pytest tests/quality --confcutdir=tests/quality -m quality
+    ERUDI_QUALITY_SESSION=<folder> python -m pytest <files> --confcutdir=tests/quality -m quality
     python -m tests.quality.session profile --dir <folder> ctx4096
     ERUDI_QUALITY_SESSION=<folder> python -m pytest ...
     python -m tests.quality.session stop --dir <folder>
-    python -m tests.quality.session status --dir <folder> --out n1-status-<leg>.json
+    python -m tests.quality.session status --dir <folder> --out n1-status-<leg>.json --ledger <l>
 
 `--dir` defaults to `ERUDI_QUALITY_SESSION`. `stop` and `status` belong in
 steps that always run (`if: always()`), `stop` first: the status counts a
-backend never stopped as red.
+backend never stopped as red. `status` takes the calibration ledger
+(`--ledger`), or says it applies none (`--no-ledger`, a run that gates
+nothing).
 
 The backend outlives the command that started it: `start` hands it to a
 detached supervisor (`_supervise`), which holds the backend's stdin and
@@ -27,11 +29,13 @@ status); 2 an infra failure (INFRA at the status). `status` exits 0 PASS,
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
 import sys
 import time
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -41,11 +45,13 @@ from .api import BackendApi
 from .launcher import (
     READY_TIMEOUT_S,
     BackendProcess,
-    ProcessListingError,
     StartupFailure,
     end_orphans,
-    kill_pids,
-    list_processes,
+    identify,
+    is_running,
+    kill_identified,
+    requester_lineage,
+    stop_budget,
     stop_grace_seconds,
 )
 from .provision import (
@@ -59,16 +65,50 @@ from .provision import (
     load_model_specs,
 )
 from .state import LIVE_STATES, SessionState, read_json, write_json
-from .status import GATE_RED, INFRA, PASS, armed_gates, compute_status, write_status
+from .status import (
+    GATE_RED,
+    INFRA,
+    PASS,
+    armed_gates,
+    compute_status,
+    stop_reasons,
+    write_status,
+)
 
 BACKEND = Path(__file__).resolve().parents[3]
 SESSION_VARIABLE = "ERUDI_QUALITY_SESSION"
 CANONICAL_PORT = 27182
 DONE, DEFECT, INFRA_FAILURE = 0, 1, 2
-TERMINAL = frozenset({"ready", "failed", "stopped"})
-# Every variable a profile sets is cleared first, so a value in the runner's
-# environment never leaks into a profile that does not set it.
-_PROFILE_VARIABLES = frozenset(name for env in PROFILE_ENV.values() for name in env)
+TERMINAL = frozenset({"ready", "failed", "stopping", "stopped"})
+# A start that failed is stopped with this grace before its tree is killed.
+FAILED_START_GRACE_S = 10.0
+# A restart whose backend finds the data folder still held by the previous
+# one (DATA_DIR_IN_USE) is tried again, for as long as Electron does.
+DATA_DIR_RETRY_S = 30.0
+DATA_DIR_RETRY_PAUSE_S = 1.0
+# What the supervisor needs to come up, and to report, beyond those budgets.
+SUPERVISOR_MARGIN_S = 30.0
+HEALTH_TIMEOUT_S = 10.0
+# Cleared from the backend's environment unless the profile sets them: what
+# would change its behaviour or reach the network on the runner's say-so (a
+# proxy, a hub token, a QA seam, another profile's variable), and the test
+# seams (`ERUDI_MOCK_*`), since the gate runs real inference.
+_CLEARED = frozenset(
+    {
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "ERUDI_FORCE_MEMORY_PRESSURE",
+        "ERUDI_MEMORY_PRIOR_SCALE",
+        "ERUDI_VRAM_OVERRIDE_GB",
+        "ERUDI_FORCE_CPU",
+        "ERUDI_MAX_TOKENS",
+    }
+    | {name.upper() for env in PROFILE_ENV.values() for name in env}
+)
 
 
 def _say(message: str) -> None:
@@ -76,14 +116,13 @@ def _say(message: str) -> None:
 
 
 def backend_env(root: Path, profile: str) -> dict[str, str]:
-    """The backend's environment: the runner's, without the hub token, the
-    test seams or another profile's variables, plus the session's own."""
+    """The backend's environment: the runner's, without the variables in
+    `_CLEARED` (in any case: `http_proxy` as `HTTP_PROXY`) nor the test seams,
+    plus the session's own and the profile's."""
     env = {
         name: value
         for name, value in os.environ.items()
-        if name != "HF_TOKEN"
-        and not name.startswith("ERUDI_MOCK_")
-        and name not in _PROFILE_VARIABLES
+        if name.upper() not in _CLEARED and not name.upper().startswith("ERUDI_MOCK_")
     }
     env.update(
         {
@@ -97,6 +136,19 @@ def backend_env(root: Path, profile: str) -> dict[str, str]:
     return env
 
 
+def launch_budget(ready_timeout: float, data_dir_retry: float) -> float:
+    """How long `start` waits for the supervisor's report: the readiness
+    timeout, the DATA_DIR_IN_USE retries, the cleanup of a failed start (a
+    stop and its sweep) and the supervisor's own start."""
+    return (
+        ready_timeout
+        + data_dir_retry
+        + HEALTH_TIMEOUT_S
+        + stop_budget(FAILED_START_GRACE_S)
+        + SUPERVISOR_MARGIN_S
+    )
+
+
 # ---- the supervisor ---------------------------------------------------------
 
 
@@ -108,35 +160,86 @@ def _stop_file(folder: Path, index: int) -> Path:
     return folder / f"stop-{index}.json"
 
 
-def _finish(backend: BackendProcess, root: Path, grace: float) -> dict[str, Any]:
-    watched = backend.snapshot()
+def _finish(
+    backend: BackendProcess, root: Path, grace: float, protect: list[int]
+) -> dict[str, Any]:
     outcome = backend.stop(grace)
-    outcome["orphans"] = end_orphans(root, watched)
+    since = (backend.identity or {}).get("started")
+    outcome["orphans"] = end_orphans(root, since=since, protect=protect)
     return outcome
+
+
+def _start_backend(state: SessionState, run: dict[str, Any], index: int, report, path):
+    """Start the backend until it serves; a DATA_DIR_IN_USE is waited out for
+    `data_dir_retry_s`. Returns the backend and its port."""
+    deadline = time.monotonic() + run.get("data_dir_retry_s", 0.0)
+    while True:
+        backend = BackendProcess(
+            run["argv"],
+            backend_env(state.root, run["profile"]),
+            state.folder / f"backend-{index}.log",
+            cwd=BACKEND,
+        )
+        try:
+            backend.start()
+            report["backend"] = backend.identity
+            write_json(path, report)
+            port = backend.wait_ready(run["ready_timeout"])
+        except StartupFailure as failure:
+            retry = failure.code == "DATA_DIR_IN_USE" and time.monotonic() < deadline
+            if not retry:
+                raise _Failed(backend, failure) from failure
+            if backend.proc is not None:
+                backend.proc.wait(timeout=60)
+            time.sleep(DATA_DIR_RETRY_PAUSE_S)
+            continue
+        _check_serving(backend, port)
+        return backend, port
+
+
+class _Failed(Exception):
+    def __init__(self, backend: BackendProcess, failure: StartupFailure):
+        super().__init__(str(failure))
+        self.backend = backend
+        self.failure = failure
+
+
+def _check_serving(backend: BackendProcess, port: int) -> None:
+    """`ready` must mean a backend that answers: one that exited right after,
+    or that does not serve its health route, failed its start."""
+    try:
+        BackendApi(f"http://127.0.0.1:{port}", timeout=HEALTH_TIMEOUT_S).get_json("/erudi/health/")
+        if backend.poll() is None:
+            return
+    except SessionError as exc:
+        detail = f"its health route does not answer: {exc}"
+    else:
+        detail = "it exited right after `ready`"
+    try:
+        backend.proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        raise _Failed(backend, StartupFailure("not_serving", detail)) from None
+    failure = StartupFailure(
+        "exited_after_ready", f"{detail} (exit code {backend.proc.returncode})"
+    )
+    raise _Failed(backend, failure)
 
 
 def supervise(folder: Path, index: int) -> int:
     """Run one backend start to its end; report through `run-<index>.json`."""
     state = SessionState.load(folder)
     run = state.data["runs"][index]
-    report: dict[str, Any] = {"state": "starting", "supervisor_pid": os.getpid()}
+    report: dict[str, Any] = {"state": "starting", "supervisor": identify(os.getpid())}
     path = _run_file(state.folder, index)
     write_json(path, report)
-    backend = BackendProcess(
-        run["argv"],
-        backend_env(state.root, run["profile"]),
-        state.folder / f"backend-{index}.log",
-        cwd=BACKEND,
-    )
     try:
-        backend.start()
-        report["backend_pid"] = backend.pid
-        write_json(path, report)
-        port = backend.wait_ready(run["ready_timeout"])
-    except StartupFailure as failure:
+        backend, port = _start_backend(state, run, index, report, path)
+    except _Failed as failed:
+        failure, backend = failed.failure, failed.backend
         report.update(state="failed", kind=failure.kind, code=failure.code, detail=failure.detail)
         if backend.proc is not None:
-            report["stop"] = _finish(backend, state.root, grace=10.0)
+            protect = run.get("protect", [])
+            report["stop"] = _finish(backend, state.root, FAILED_START_GRACE_S, protect)
         report["events"] = backend.events[-20:]
         write_json(path, report)
         return DEFECT
@@ -148,14 +251,15 @@ def supervise(folder: Path, index: int) -> int:
         asked = read_json(request)
         if asked is not None:
             grace = float(asked.get("grace", stop_grace_seconds()))
+            protect = list(asked.get("protect", []))
             break
         if backend.poll() is not None:
-            unrequested, grace = True, 0.0
+            unrequested, grace, protect = True, 0.0, []
             break
         time.sleep(0.2)
     report["state"] = "stopping"
     write_json(path, report)
-    outcome = _finish(backend, state.root, grace)
+    outcome = _finish(backend, state.root, grace, protect)
     outcome["unrequested_exit"] = unrequested
     report.update(state="stopped", stop=outcome)
     write_json(path, report)
@@ -199,11 +303,10 @@ def _wait_report(folder: Path, index: int, supervisor, until: frozenset, timeout
         report = read_json(path)
         if report is not None and report.get("state") in until:
             return report
-        ended = (
-            supervisor.poll() is not None
-            if supervisor is not None
-            else not _pid_alive((report or {}).get("supervisor_pid"))
-        )
+        if supervisor is not None:
+            ended = supervisor.poll() is not None
+        else:  # a supervisor another command started: by its identity
+            ended = is_running((report or {}).get("supervisor")) is False
         if ended:
             report = read_json(path)
             return report if report is not None and report.get("state") in until else None
@@ -212,52 +315,59 @@ def _wait_report(folder: Path, index: int, supervisor, until: frozenset, timeout
         time.sleep(0.1)
 
 
-def _pid_alive(pid: int | None) -> bool:
-    if not pid:
-        return False
-    if os.name == "nt":
-        try:
-            return any(proc.pid == pid for proc in list_processes())
-        except ProcessListingError:
-            return True  # unknown: keep waiting, the deadline still bounds it
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def _abandon(state: SessionState, report: dict[str, Any], why: str) -> dict[str, Any]:
+    """The supervisor did not report: end it and its backend, by identity
+    only (a pid alone is never killed), then sweep."""
+    killed = [name for name in ("backend", "supervisor") if kill_identified(report.get(name))]
+    since = (report.get("backend") or {}).get("started")
+    return {
+        "how": "forced",
+        "detail": f"{why}; killed by identity: {killed or 'nothing'}",
+        "orphans": end_orphans(state.root, since=since),
+    }
 
 
-def _launch(state: SessionState, profile: str, ready_timeout: float, port: int) -> int:
+def _launch(
+    state: SessionState, profile: str, ready_timeout: float, port: int, data_dir_retry: float
+) -> int:
     index = len(state.data["runs"])
     run = {
         "index": index,
         "profile": profile,
         "argv": state.data["backend_argv"] + ["--port", str(port)],
         "ready_timeout": ready_timeout,
+        "data_dir_retry_s": data_dir_retry,
+        "protect": requester_lineage(),  # the sweep of a failed start spares them
         "state": "starting",
     }
     state.data["runs"].append(run)
     state.save()
     supervisor = _spawn_supervisor(state.folder, index)
-    report = _wait_report(state.folder, index, supervisor, TERMINAL, ready_timeout + 60)
+    budget = launch_budget(ready_timeout, data_dir_retry)
+    report = _wait_report(state.folder, index, supervisor, TERMINAL, budget)
     if report is None:
         report = read_json(_run_file(state.folder, index)) or {}
-        kill_pids([pid for pid in (report.get("backend_pid"), supervisor.pid) if pid])
+        why = f"no report from the supervisor within {budget:g} s; see supervisor-{index}.log"
         report = {
             **report,
             "state": "failed",
             "kind": "supervisor_failed",
-            "detail": f"no report from the supervisor; see supervisor-{index}.log",
-            "stop": {"how": "forced", "orphans": end_orphans(state.root, [])},
+            "detail": why,
+            "stop": _abandon(state, report, why),
+        }
+    elif report["state"] in ("stopping", "stopped"):
+        # Ready, then gone before the start returned: not a backend to test.
+        report = _wait_report(
+            state.folder, index, supervisor, frozenset({"stopped"}), stop_budget(0) + 30
+        ) or {**report, "stop": {"how": "forced", "detail": "no stop report"}}
+        report = {
+            **report,
+            "state": "failed",
+            "kind": "exited_after_ready",
+            "detail": "the backend ended before the start returned",
         }
     run.update(
-        {
-            k: report[k]
-            for k in ("state", "port", "supervisor_pid", "backend_pid", "stop")
-            if k in report
-        }
+        {k: report[k] for k in ("state", "port", "supervisor", "backend", "stop") if k in report}
     )
     if "port" in report:
         run["url"] = f"http://127.0.0.1:{report['port']}"
@@ -273,15 +383,6 @@ def _launch(state: SessionState, profile: str, ready_timeout: float, port: int) 
     return DONE
 
 
-def _clean(stop: dict[str, Any] | None) -> bool:
-    return (
-        bool(stop)
-        and stop.get("how") != "forced"
-        and not stop.get("orphans")
-        and not stop.get("unrequested_exit")
-    )
-
-
 def _stop_current(state: SessionState, grace: float) -> int:
     run = state.current_run()
     if run is None:
@@ -290,35 +391,21 @@ def _stop_current(state: SessionState, grace: float) -> int:
         index = run["index"]
         report = read_json(_run_file(state.folder, index)) or {}
         if report.get("state") in LIVE_STATES:
-            write_json(_stop_file(state.folder, index), {"grace": grace})
-            report = _wait_report(
-                state.folder, index, None, frozenset({"stopped", "failed"}), grace + 60
-            )
-            if report is None:
-                report = read_json(_run_file(state.folder, index)) or {}
-                kill_pids(
-                    [
-                        pid
-                        for pid in (report.get("backend_pid"), report.get("supervisor_pid"))
-                        if pid
-                    ]
-                )
-                report = {
-                    **report,
-                    "state": "stopped",
-                    "stop": {
-                        "how": "forced",
-                        "detail": "the supervisor did not report the stop",
-                        "orphans": end_orphans(state.root, []),
-                    },
-                }
+            request = {"grace": grace, "protect": requester_lineage()}
+            write_json(_stop_file(state.folder, index), request)
+            budget = stop_budget(grace) + SUPERVISOR_MARGIN_S
+            done = _wait_report(state.folder, index, None, frozenset({"stopped", "failed"}), budget)
+            if done is None:
+                why = f"the supervisor did not report the stop within {budget:g} s"
+                done = {**report, "state": "stopped", "stop": _abandon(state, report, why)}
+            report = done
         run.update({k: report[k] for k in ("state", "stop") if k in report})
         state.save()
-    stop = run.get("stop")
-    if run.get("state") == "failed":
-        return DONE if not (stop or {}).get("orphans") else DEFECT
-    _say(f"stop {run['index']} ({run['profile']}): {json.dumps(stop)}")
-    return DONE if _clean(stop) else DEFECT
+    reasons = stop_reasons(run)
+    _say(f"stop {run['index']} ({run['profile']}): {json.dumps(run.get('stop'))}")
+    for reason in reasons:
+        _say(f"  unclean: {reason}")
+    return DEFECT if reasons else DONE
 
 
 def _check_models(state: SessionState, api: BackendApi) -> list[str]:
@@ -355,13 +442,53 @@ def cmd_start(args) -> int:
         argv = [sys.executable, str(BACKEND / "run.py")]
     state = SessionState.create(folder, leg=args.leg, backend_argv=argv)
     state.data["port"] = args.port
-    return _launch(state, args.profile, args.ready_timeout, args.port)
+    return _launch(state, args.profile, args.ready_timeout, args.port, 0.0)
+
+
+# The network classes a provisioning step can meet outside `fetch_pinned`'s own
+# classification: INFRA, like the ones it classifies.
+_NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException)
+
+
+def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
+    key = spec.key
+    try:
+        folder = fetch_pinned(spec, state.root, args.hub_url, retries=args.retries)
+        row = flip_catalog_row(api, spec, folder)
+    except InfraError as exc:
+        state.add_infra("provision", str(exc), model=key)
+    except PinnedWeightsInvalid as exc:
+        state.add_defect("provision", "pinned_weights_invalid", str(exc), model=key)
+    except CatalogRowMissing as exc:
+        state.add_defect("provision", "catalog_row_missing", str(exc), model=key)
+    except SessionError as exc:
+        state.add_defect("provision", "backend_refused", str(exc), model=key)
+    except _NETWORK_ERRORS as exc:
+        state.add_infra("provision", f"{type(exc).__name__}: {exc}", model=key)
+    except Exception as exc:  # anything else (a ProvisionError, a bug): recorded, never lost
+        state.add_defect("provision", "provision_failed", f"{type(exc).__name__}: {exc}", model=key)
+    else:
+        state.data["models"][key] = {
+            "row_id": row["id"],
+            "link": str(folder),
+            "repo": spec.repo,
+            "revision": spec.revision,
+            "params_b": spec.params_b,
+            "capabilities": sorted(spec.capabilities),
+            "files": {
+                f.name: {"sha256": f.sha256, "size": (folder / f.name).stat().st_size}
+                for f in spec.files
+            },
+        }
+        _say(f"provisioned {key} on row {row['id']} from {folder}")
 
 
 def cmd_provision(args) -> int:
     state = SessionState.load(Path(args.dir))
     run = state.current_run()
     if run is None or run.get("state") != "ready":
+        state.add_defect("provision", "no_backend", "no backend ready: `start` first")
+        state.save()
         _say("no backend ready: run `start` first")
         return DEFECT
     try:
@@ -376,32 +503,7 @@ def cmd_provision(args) -> int:
         return DEFECT
     api = BackendApi(run["url"])
     for key in args.model:
-        spec = specs[key]
-        try:
-            folder = fetch_pinned(spec, state.root, args.hub_url, retries=args.retries)
-            row = flip_catalog_row(api, spec, folder)
-        except InfraError as exc:
-            state.add_infra("provision", str(exc), model=key)
-        except PinnedWeightsInvalid as exc:
-            state.add_defect("provision", "pinned_weights_invalid", str(exc), model=key)
-        except CatalogRowMissing as exc:
-            state.add_defect("provision", "catalog_row_missing", str(exc), model=key)
-        except SessionError as exc:
-            state.add_defect("provision", "backend_refused", str(exc), model=key)
-        else:
-            state.data["models"][key] = {
-                "row_id": row["id"],
-                "link": str(folder),
-                "repo": spec.repo,
-                "revision": spec.revision,
-                "params_b": spec.params_b,
-                "capabilities": sorted(spec.capabilities),
-                "files": {
-                    f.name: {"sha256": f.sha256, "size": (folder / f.name).stat().st_size}
-                    for f in spec.files
-                },
-            }
-            _say(f"provisioned {key} on row {row['id']} from {folder}")
+        _provision_one(state, api, specs[key], args)
         state.save()
     if any(d.get("model") in args.model for d in state.data["defects"]):
         return DEFECT
@@ -415,7 +517,8 @@ def cmd_profile(args) -> int:
     previous = state.current_run()
     stopped = _stop_current(state, args.grace)
     timeout = previous["ready_timeout"] if previous else READY_TIMEOUT_S
-    started = _launch(state, args.name, timeout, state.data.get("port", CANONICAL_PORT))
+    port = state.data.get("port", CANONICAL_PORT)
+    started = _launch(state, args.name, timeout, port, DATA_DIR_RETRY_S)
     if started != DONE:
         return started
     lost = _check_models(state, BackendApi(state.current_run()["url"]))
@@ -445,13 +548,20 @@ def cmd_status(args) -> int:
         except (OSError, ValueError) as exc:
             ledger_error = f"the ledger {args.ledger} is unreadable: {exc}"
     status = compute_status(
-        state.data if state else None, state.collect_runs() if state else [], armed
+        state.data if state else None,
+        state.collect_runs() if state else [],
+        armed,
+        ledger_applied=bool(args.ledger) and ledger_error is None,
     )
     if ledger_error:  # without its gates, a PASS would mean nothing
         status["status"] = GATE_RED
         status["reasons"].append(ledger_error)
     write_status(status, args.out)
-    _say(f"{status['status']} ({args.out})")
+    ledger = status["ledger"]
+    _say(
+        f"{status['status']} ({args.out}); ledger "
+        + (f"applied, {ledger['armed']} armed triplets" if ledger["applied"] else "not applied")
+    )
     for reason in status["reasons"]:
         _say(f"  red: {reason}")
     return {PASS: DONE, GATE_RED: DEFECT, INFRA: INFRA_FAILURE}[status["status"]]
@@ -501,7 +611,11 @@ def _parser() -> argparse.ArgumentParser:
 
     status = command("status", cmd_status, "write n1-status-<leg>.json")
     status.add_argument("--out", required=True)
-    status.add_argument("--ledger", help="the calibration ledger (armed gates)")
+    ledger = status.add_mutually_exclusive_group(required=True)
+    ledger.add_argument("--ledger", help="the calibration ledger: its armed gates apply")
+    ledger.add_argument(
+        "--no-ledger", action="store_true", help="apply no gate (the status says so)"
+    )
 
     supervise_ = commands.add_parser("_supervise")
     supervise_.add_argument("--dir", required=True)

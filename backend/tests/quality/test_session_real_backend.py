@@ -27,7 +27,7 @@ from tests.quality.session.launcher import list_processes
 from tests.quality.session.state import SessionState
 
 REPO = "org/Fixture-GGUF"
-REVISION = "0123456789ab"
+REVISION = "0123456789abcdef0123456789abcdef01234567"
 WEIGHTS = b"GGUF" + bytes(4096)
 
 
@@ -36,19 +36,28 @@ WEIGHTS = b"GGUF" + bytes(4096)
 def test_the_pinned_model_survives_a_restart_of_the_real_backend(tmp_path):
     folder = tmp_path / "session"
     models = tmp_path / "models.json"
-    entry = {
-        "key": "fixture",
-        "repo": REPO,
-        "revision": REVISION,
-        "files": [{"name": "fixture-Q4_K_M.gguf", "sha256": sha256(WEIGHTS)}],
-        "params_b": 0.1,
-        "capabilities": [],
-    }
-    models.write_text(json.dumps({"schema": 1, "models": [entry]}), encoding="utf-8")
     hub = FakeHub({f"{REPO}/resolve/{REVISION}/fixture-Q4_K_M.gguf": WEIGHTS})
     try:
         with hub:
             assert main(["start", "--dir", str(folder), "--leg", "ubuntu-cpu"]) == 0
+            # The seeded catalog depends on the engine (gguf or mlx): name a row of it.
+            url = SessionState.load(folder).current_run()["url"]
+            rows = BackendApi(url).get_json("/erudi/llms/")
+            catalog = sorted(
+                (r for r in rows if r["local"] == 0 and not r.get("is_attached_to_kb")),
+                key=lambda r: r["id"],
+            )
+            assert catalog, "the seeded catalog is empty"
+            entry = {
+                "key": "fixture",
+                "repo": REPO,
+                "revision": REVISION,
+                "files": [{"name": "fixture-Q4_K_M.gguf", "sha256": sha256(WEIGHTS)}],
+                "params_b": 0.1,
+                "capabilities": [],
+                "catalog_link": catalog[-1]["link"],
+            }
+            models.write_text(json.dumps({"schema": 1, "models": [entry]}), encoding="utf-8")
             provision = ["provision", "--dir", str(folder), "--models", str(models)]
             assert main(provision + ["--model", "fixture", "--hub-url", hub.url]) == 0
         state = SessionState.load(folder)
@@ -68,6 +77,7 @@ def test_the_pinned_model_survives_a_restart_of_the_real_backend(tmp_path):
         assert not control.exists(), "the real start no longer empties the models folder"
         row = BackendApi(state.current_run()["url"]).get_json(f"/erudi/llms/{model['row_id']}")
         assert (row["local"], row["link"], row["name"]) == (1, model["link"], "fixture")
+        assert row["id"] == catalog[-1]["id"]
     finally:
         assert main(["stop", "--dir", str(folder)]) == 0
     stop = SessionState.load(folder).current_run()["stop"]

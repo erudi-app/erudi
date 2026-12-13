@@ -16,7 +16,10 @@ does (`_cleanup_orphaned_models`): weights provisioned there would vanish.
   orphan         boot, start a detached process that names the data root in
                  its argv (as a postgres or an inference child would), then
                  stop on stdin EOF without stopping it
-  die            boot, then exit 4 on its own after one second
+  die            boot, then exit 4 on its own after three seconds (after the start returned)
+  exit_after_ready  boot, then exit 0 at once
+  dir_in_use_once   the first start emits `startup_error` DATA_DIR_IN_USE, as a
+                 backend whose predecessor still holds the folder; then serve
 """
 
 import json
@@ -83,7 +86,10 @@ class Api(BaseHTTPRequestHandler):
         pass
 
     def _send(self, status, body=None):
-        data = b"" if body is None else json.dumps(body).encode()
+        if body == "null":
+            data = b"null"
+        else:
+            data = b"" if body is None else json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -98,6 +104,10 @@ class Api(BaseHTTPRequestHandler):
         rows = load_rows()
         if self.path == "/erudi/llms/":
             return self._send(200, rows)
+        if self.path == "/erudi/health/":
+            return self._send(200, {"status": "ok", "db": "ok"})
+        if self.path == "/erudi/llms/loaded":
+            return self._send(200, "null")
         if self.path.startswith("/erudi/llms/generation/status"):
             return self._send(200, {"busy": False, "holder": None, "waiting": 0})
         if self.path.startswith("/erudi/llms/"):
@@ -154,17 +164,27 @@ def main():
         sys.exit(1)
     if MODE == "exit_early":
         sys.exit(3)
+    held = ROOT / "fake-dir-in-use-seen"
+    if MODE == "dir_in_use_once" and not held.exists():
+        held.write_text("", encoding="utf-8")
+        emit({"event": "startup_error", "code": "DATA_DIR_IN_USE", "message": "held"})
+        sys.exit(1)
     boot()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     emit({"event": "starting", "port": port, "data_path": str(DATA), "first_run": False})
     print("{not json either", flush=True)
+    if MODE == "exit_after_ready":  # `ready`, for a port no longer served
+        server.shutdown()
+        server.server_close()
     emit({"event": "ready", "port": port})
     if MODE == "orphan":
         start_orphan()
+    if MODE == "exit_after_ready":
+        sys.exit(0)
     if MODE == "die":
-        time.sleep(1)
+        time.sleep(3)
         sys.exit(4)
     if MODE == "ignore_stdin":
         while True:

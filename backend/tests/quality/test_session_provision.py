@@ -30,7 +30,7 @@ from tests.quality.session.provision import (
 )
 
 REPO = "Qwen/Qwen3-0.6B-GGUF"
-REVISION = "23749fefcc72"
+REVISION = "23749fefcc72300e3a2ad315e1317431b06b590a"
 WEIGHTS = b"GGUF" + bytes(range(256)) * 8
 MMPROJ = b"GGUF-mmproj" + bytes(64)
 
@@ -47,6 +47,7 @@ def _spec(files=None, **changes):
         ],
         "params_b": 0.6,
         "capabilities": ["thinking"],
+        "catalog_link": REPO,
     }
     entry.update(changes)
     return load_model_specs({"schema": 1, "models": [entry]})["qwen3-0.6b"]
@@ -175,6 +176,8 @@ def test_a_corrupted_local_copy_is_downloaded_again(tmp_path):
     "changes, fault",
     [
         ({"revision": "main"}, "revision"),
+        ({"revision": "23749fefcc72"}, "revision"),  # a short hash is not a pin
+        ({"catalog_link": None}, "catalog_link"),
         ({"files": [{"name": "../escape.gguf", "sha256": "0" * 64}]}, "name"),
         ({"files": [{"name": "w.gguf", "sha256": "abc"}]}, "sha256"),
         ({"capabilities": ["telepathy"]}, "capabilities"),
@@ -191,8 +194,10 @@ def test_a_malformed_model_entry_is_refused(changes, fault):
         "files": [{"name": "w.gguf", "sha256": "0" * 64}],
         "params_b": 0.6,
         "capabilities": [],
+        "catalog_link": REPO,
     }
     entry.update(changes)
+    entry = {k: v for k, v in entry.items() if v is not None}
     with pytest.raises(ModelSpecError) as caught:
         load_model_specs({"schema": 1, "models": [entry]})
     assert fault in str(caught.value)
@@ -264,7 +269,7 @@ def _rows():
 def test_the_catalog_row_of_the_named_repository_is_switched_to_ready(tmp_path):
     api = _FakeApi(_rows())
     try:
-        row = flip_catalog_row(BackendApi(api.url), _spec(catalog_link=REPO), tmp_path / "w")
+        row = flip_catalog_row(BackendApi(api.url), _spec(), tmp_path / "w")
     finally:
         api.close()
     assert row["id"] == 12
@@ -272,13 +277,15 @@ def test_the_catalog_row_of_the_named_repository_is_switched_to_ready(tmp_path):
 
 
 @pytest.mark.unit
-def test_without_a_named_repository_the_lowest_catalog_row_is_taken(tmp_path):
-    api = _FakeApi(_rows())
+def test_the_lowest_catalog_row_is_never_taken_in_place_of_the_named_one(tmp_path):
+    rows = [row for row in _rows() if row["link"] != REPO]
+    api = _FakeApi(rows)
     try:
-        row = flip_catalog_row(BackendApi(api.url), _spec(), tmp_path / "w")
+        with pytest.raises(CatalogRowMissing):
+            flip_catalog_row(BackendApi(api.url), _spec(), tmp_path / "w")
     finally:
         api.close()
-    assert row["id"] == 9  # 4 is ready already, 7 is a knowledge-base assistant
+    assert api.puts == []
 
 
 @pytest.mark.unit
@@ -287,7 +294,7 @@ def test_a_row_already_on_the_folder_is_reused(tmp_path):
     rows[2].update(local=1, link=str(tmp_path / "w"))
     api = _FakeApi(rows)
     try:
-        row = flip_catalog_row(BackendApi(api.url), _spec(catalog_link=REPO), tmp_path / "w")
+        row = flip_catalog_row(BackendApi(api.url), _spec(), tmp_path / "w")
     finally:
         api.close()
     assert row["id"] == 12

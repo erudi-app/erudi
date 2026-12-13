@@ -6,7 +6,8 @@ pinned commit and checked against its sha256 before it is kept, into
 (`<root>/data/models`), which the backend empties at each start of every
 folder that is not the id of a ready row (`_cleanup_orphaned_models`). A
 catalog row is then switched to ready on that folder (`PUT /erudi/llms/<id>`
-`{name, local: 1, link}`; the row must exist, the PUT never creates one), so
+`{name, local: 1, link}`; the row of the entry's `catalog_link`, which must
+exist: the PUT never creates one), so
 the backend loads the pinned file as it loads any downloaded model.
 
 Failures are classified by the code, for the leg's status:
@@ -40,7 +41,7 @@ HUB_URL = "https://huggingface.co"
 CHUNK = 1 << 20
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_REVISION = re.compile(r"^[0-9a-f]{7,40}$")
+_REVISION = re.compile(r"^[0-9a-f]{40}$")
 _REPO = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
 _ENTRY_KEYS = {"key", "repo", "revision", "files", "params_b", "capabilities", "catalog_link"}
 _FILE_KEYS = {"name", "sha256", "size"}
@@ -81,7 +82,7 @@ class ModelSpec:
     files: tuple[FileSpec, ...]
     params_b: float
     capabilities: frozenset[str]
-    catalog_link: str | None = None
+    catalog_link: str
 
 
 def _file_spec(raw: Any, key: str) -> FileSpec:
@@ -114,7 +115,9 @@ def _model_spec(raw: Any) -> ModelSpec:
         raise ModelSpecError(f"{key}: repo {repo!r} must be <owner>/<name>")
     revision = raw.get("revision")
     if not isinstance(revision, str) or not _REVISION.match(revision):
-        raise ModelSpecError(f"{key}: revision {revision!r} must be a commit hash, never a branch")
+        raise ModelSpecError(
+            f"{key}: revision {revision!r} must be a full commit hash (40 hex), never a branch"
+        )
     files = raw.get("files")
     if not isinstance(files, list) or not files:
         raise ModelSpecError(f"{key}: files must be a non-empty list")
@@ -130,8 +133,10 @@ def _model_spec(raw: Any) -> ModelSpec:
             f"{key}: capabilities must be a list among {sorted(MODEL_CAPABILITIES)}"
         )
     link = raw.get("catalog_link")
-    if link is not None and not isinstance(link, str):
-        raise ModelSpecError(f"{key}: catalog_link must be a repository id")
+    if not isinstance(link, str) or not _REPO.match(link):
+        raise ModelSpecError(
+            f"{key}: catalog_link must name the catalog row's repository (<owner>/<name>)"
+        )
     return ModelSpec(key, repo, revision, specs, float(params), frozenset(capabilities), link)
 
 
@@ -266,22 +271,23 @@ def fetch_pinned(
 def flip_catalog_row(api: BackendApi, spec: ModelSpec, folder: Path) -> dict[str, Any]:
     """Switch a catalog row to ready on `folder` and return it.
 
-    The row is the catalog row of `spec.catalog_link` when the entry names
-    one (its sampling facts and size are that model's), else the catalog row
-    with the lowest id. A row already ready on the folder (a provisioning run
-    again) is returned as it is.
+    The row is the catalog row of `spec.catalog_link`, whose sampling facts
+    and size are that model's; never another row in its place. A row already
+    ready on the folder (a provisioning run again) is returned as it is.
     """
     link = str(folder)
     rows = api.get_json("/erudi/llms/")
     for row in rows:
         if row.get("local") == 1 and row.get("link") == link:
             return row
-    candidates = [r for r in rows if r.get("local") == 0 and not r.get("is_attached_to_kb")]
-    if spec.catalog_link is not None:
-        candidates = [r for r in candidates if r.get("link") == spec.catalog_link]
-        if not candidates:
-            raise CatalogRowMissing(f"{spec.key}: no catalog row links {spec.catalog_link}")
+    candidates = [
+        r
+        for r in rows
+        if r.get("local") == 0
+        and not r.get("is_attached_to_kb")
+        and r.get("link") == spec.catalog_link
+    ]
     if not candidates:
-        raise CatalogRowMissing(f"{spec.key}: the catalog has no row to switch to ready")
+        raise CatalogRowMissing(f"{spec.key}: no catalog row links {spec.catalog_link}")
     row = min(candidates, key=lambda r: r["id"])
     return api.put_json(f"/erudi/llms/{row['id']}", {"name": spec.key, "local": 1, "link": link})

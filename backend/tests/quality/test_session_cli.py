@@ -18,14 +18,20 @@ import pytest
 
 from tests.quality._fake_hub import FakeHub, sha256
 from tests.quality.engine.scenario import PROFILE_ENV, PROFILES
-from tests.quality.session.cli import main
-from tests.quality.session.launcher import list_processes, stop_grace_seconds
-from tests.quality.session.state import SessionState
+from tests.quality.session.cli import (
+    FAILED_START_GRACE_S,
+    HEALTH_TIMEOUT_S,
+    backend_env,
+    launch_budget,
+    main,
+)
+from tests.quality.session.launcher import list_processes, stop_budget, stop_grace_seconds
+from tests.quality.session.state import SessionState, read_json
 from tests.quality.session.status import GATE_RED, PASS, read_status
 
 FAKE = Path(__file__).resolve().parent / "fixtures" / "fake_backend.py"
 REPO = "Qwen/Qwen3-0.6B-GGUF"
-REVISION = "23749fefcc72"
+REVISION = "23749fefcc72300e3a2ad315e1317431b06b590a"
 WEIGHTS = b"GGUF" + bytes(range(256)) * 16
 BUDGET = Path(__file__).resolve().parents[1] / "fixtures" / "shutdown_budget.json"
 
@@ -111,7 +117,7 @@ def test_a_startup_error_fails_the_start_and_is_recorded(folder, monkeypatch):
     assert state.current_run()["state"] == "failed"
     assert _alive_with(str(state.root)) == []
     out = folder / "n1-status-ubuntu-cpu.json"
-    assert main(["status", "--dir", str(folder), "--out", str(out)]) == 1
+    assert main(["status", "--dir", str(folder), "--out", str(out), "--no-ledger"]) == 1
     assert read_status(out, leg="ubuntu-cpu")["status"] == GATE_RED
 
 
@@ -156,7 +162,11 @@ def test_a_process_left_behind_is_found_ended_and_recorded(folder, monkeypatch):
 def test_a_backend_that_dies_on_its_own_is_recorded(folder, monkeypatch):
     monkeypatch.setenv("FAKE_BACKEND_MODE", "die")
     assert _start(folder) == 0
-    time.sleep(2)
+    # The supervisor records the exit itself; wait for that, not for a delay.
+    deadline = time.monotonic() + 60
+    while (read_json(folder / "run-0.json") or {}).get("state") != "stopped":
+        assert time.monotonic() < deadline, "the supervisor never recorded the exit"
+        time.sleep(0.1)
     assert main(["stop", "--dir", str(folder)]) == 1
     stop = SessionState.load(folder).current_run()["stop"]
     assert stop["unrequested_exit"] is True
@@ -257,20 +267,37 @@ def test_the_status_of_a_full_session(folder, tmp_path):
         provision = ["provision", "--dir", str(folder), "--models", str(models)]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
     state = SessionState.load(folder)
-    state.record_started("default", "qwen3-0.6b")
+    verdict = {"step": "s0", "check": "R2", "class": "sigma", "status": "pass", "detail": ""}
     result = {
         "schema": 1,
         "leg": "ubuntu-cpu",
         "profile": "default",
         "model": {"id": "qwen3-0.6b"},
-        "scenarios": [{"id": "n1.x", "source": "x.json", "verdicts": []}],
-        "summary": {"pass": 0, "fail": 0, "not_measured": 0, "nothing_ran": False},
+        "scenarios": [{"id": "n1.x", "source": "x.json", "verdicts": [verdict]}],
+        "summary": {"pass": 1, "fail": 0, "not_measured": 0, "nothing_ran": False},
     }
-    state.record_result("default", "qwen3-0.6b", result)
+    first = state.record_started("default", "qwen3-0.6b")
+    state.record_result("default", "qwen3-0.6b", first, result)
+    second = state.record_started("default", "qwen3-0.6b")
+    assert second != first
+    state.record_result("default", "qwen3-0.6b", second, result)
+    assert [run["run_id"] for run in state.collect_runs()] == sorted([first, second])
     assert main(["stop", "--dir", str(folder)]) == 0
     out = folder / "n1-status-ubuntu-cpu.json"
-    assert main(["status", "--dir", str(folder), "--out", str(out)]) == 0
+    ledger = tmp_path / "calibration.json"
+    ledger.write_text(json.dumps({"schema": 1, "triplets": []}), encoding="utf-8")
+    status = ["status", "--dir", str(folder), "--out", str(out)]
+    assert main(status + ["--ledger", str(ledger)]) == 0
     assert read_status(out, leg="ubuntu-cpu")["status"] == PASS
+    assert read_status(out, leg="ubuntu-cpu")["ledger"] == {"applied": True, "armed": 0}
+    assert main(status + ["--no-ledger"]) == 0
+    assert read_status(out, leg="ubuntu-cpu")["ledger"] == {"applied": False, "armed": 0}
+
+
+@pytest.mark.unit
+def test_the_status_needs_a_ledger_or_says_it_has_none(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["status", "--dir", str(tmp_path), "--out", str(tmp_path / "s.json")])
 
 
 @pytest.mark.unit
@@ -299,7 +326,7 @@ def test_the_stop_waits_as_long_as_electron_does():
 def test_the_session_folder_defaults_to_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("ERUDI_QUALITY_SESSION", str(tmp_path / "from-env"))
     out = tmp_path / "status.json"
-    assert main(["status", "--out", str(out)]) == 1  # no session there: nothing ran
+    assert main(["status", "--out", str(out), "--no-ledger"]) == 1  # no session: nothing ran
     assert read_status(out, leg=None)["status"] == GATE_RED
 
 
@@ -326,3 +353,100 @@ def test_an_invalid_models_file_fails_the_provisioning_as_a_defect(folder, tmp_p
     provision = ["provision", "--dir", str(folder), "--models", str(models)]
     assert main(provision + ["--model", "qwen3-0.6b"]) == 1
     assert SessionState.load(folder).data["defects"][0]["kind"] == "models_file_invalid"
+
+
+@pytest.mark.integration
+def test_a_backend_that_exits_right_after_ready_fails_the_start(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "exit_after_ready")
+    assert _start(folder) != 0
+    state = SessionState.load(folder)
+    assert state.data["defects"][0]["kind"] == "exited_after_ready"
+
+
+@pytest.mark.integration
+def test_a_restart_waits_out_a_data_folder_still_held(folder, monkeypatch):
+    """Like Electron, a restart whose backend finds the data folder still
+    locked by the previous one (DATA_DIR_IN_USE) starts it again, for 30 s."""
+    assert _start(folder) == 0
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "dir_in_use_once")
+    assert main(["profile", "--dir", str(folder), "default"]) == 0
+    state = SessionState.load(folder)
+    assert state.data["defects"] == []
+    assert state.current_run()["state"] == "ready"
+    log = (folder / "backend-1.log").read_text(encoding="utf-8")
+    assert log.count("DATA_DIR_IN_USE") == 1 and '"ready"' in log
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "error, record",
+    [(RuntimeError("unexpected"), "defects"), (ConnectionResetError("reset"), "infra")],
+)
+def test_every_provisioning_failure_is_recorded(folder, tmp_path, monkeypatch, error, record):
+    from tests.quality.session import cli
+
+    def broken(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(cli, "fetch_pinned", broken)
+    models = _models_file(tmp_path)
+    assert _start(folder) == 0
+    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    assert main(provision + ["--model", "qwen3-0.6b"]) == (1 if record == "defects" else 2)
+    (entry,) = SessionState.load(folder).data[record]
+    assert entry["model"] == "qwen3-0.6b" and str(error) in entry["detail"]
+
+
+@pytest.mark.unit
+def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path):
+    for name, value in {
+        "ERUDI_MOCK_INFERENCE_ARGV": "[]",
+        "ERUDI_MOCK_MLX_SERVER": "x",
+        "HF_TOKEN": "hf_x",
+        "HUGGING_FACE_HUB_TOKEN": "hf_x",
+        "http_proxy": "http://p",
+        "https_proxy": "http://p",
+        "no_proxy": "*",
+        "ALL_PROXY": "socks://p",
+        "all_proxy": "socks://p",
+        "ERUDI_FORCE_MEMORY_PRESSURE": "critical",
+        "ERUDI_MEMORY_PRIOR_SCALE": "0.01",
+        "ERUDI_VRAM_OVERRIDE_GB": "1",
+        "ERUDI_FORCE_CPU": "1",
+        "ERUDI_MAX_TOKENS": "5",
+        "ERUDI_CTX": "512",
+        "PATH_KEPT_FOR_THE_TEST": "yes",
+    }.items():
+        monkeypatch.setenv(name, value)
+    env = backend_env(tmp_path, "default")
+    upper = {name.upper() for name in env}
+    for gone in (
+        "ERUDI_MOCK_INFERENCE_ARGV",
+        "ERUDI_MOCK_MLX_SERVER",
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "ERUDI_FORCE_MEMORY_PRESSURE",
+        "ERUDI_MEMORY_PRIOR_SCALE",
+        "ERUDI_VRAM_OVERRIDE_GB",
+        "ERUDI_FORCE_CPU",
+        "ERUDI_MAX_TOKENS",
+        "ERUDI_CTX",
+    ):
+        assert gone not in upper, gone
+    assert env["PATH_KEPT_FOR_THE_TEST"] == "yes"
+    assert env["ERUDI_DATA_ROOT"] == str(tmp_path)
+    assert backend_env(tmp_path, "ctx4096")["ERUDI_CTX"] == "4096"
+    offline = backend_env(tmp_path, "web_offline")
+    assert offline["HTTPS_PROXY"] == "http://127.0.0.1:9"
+    assert "https_proxy" not in offline
+
+
+@pytest.mark.unit
+def test_the_start_waits_long_enough_for_a_failed_start_to_be_cleaned_up():
+    assert launch_budget(360, 30) >= (
+        360 + 30 + HEALTH_TIMEOUT_S + stop_budget(FAILED_START_GRACE_S)
+    )
