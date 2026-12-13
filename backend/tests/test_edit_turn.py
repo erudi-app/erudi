@@ -93,6 +93,21 @@ def engine(monkeypatch):
     return _PrefixEngine
 
 
+@pytest.fixture
+def pasted_dir(tmp_path, monkeypatch):
+    """The app's pasted-images folder, under a throwaway data folder."""
+    import src.domains.conversations.services as conversation_services
+
+    folder = tmp_path / "data" / "pasted-images"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(conversation_services, "pasted_images_dir", lambda: folder)
+    return folder
+
+
+def _marker(path) -> str:
+    return f"[image_path:{ConversationService._encode_marker_path(str(path))}]"
+
+
 def _user_row_id(service, conversation_id, content) -> int:
     rows = service.message_repo.get_messages_by_conversation(conversation_id)
     return next(m.id for m in rows if m.sender == "user" and m.content == content)
@@ -365,6 +380,56 @@ class TestEditTruncation:
         ]
         humans = [m.content for m in seen[-1] if m.type == "human"]
         assert humans == ["q1", "slipped edited"]
+
+    async def test_the_pasted_images_of_the_removed_rows_go_unless_the_edit_reuses_them(
+        self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
+    ):
+        """The removed rows' pasted images are deleted after the commit; the
+        ones the edited message reuses are protected by its own markers."""
+        kept = pasted_dir / "paste-keep.png"
+        kept.write_bytes(b"png")
+        dropped = pasted_dir / "paste-drop.png"
+        dropped.write_bytes(b"png")
+        _recording(monkeypatch, "B2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "A1", None, None),
+                ("user", f"Look {_marker(kept)} {_marker(dropped)}", TURN_2, None),
+                ("llm", "A2", None, None),
+            ],
+        )
+        target_id = _user_row_id(
+            service, conversation.id, f"Look {_marker(kept)} {_marker(dropped)}"
+        )
+
+        # The edit keeps one image and drops the other; an unreadable data
+        # URL is sent as it came (``model_images``), the model is scripted.
+        await _edit(
+            service,
+            conversation.id,
+            target_id,
+            TURN_4,
+            "Look again",
+            images=["data:image/png;base64,cG5n"],
+            image_paths=[str(kept)],
+        )
+
+        assert kept.exists()
+        assert not dropped.exists()
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert rows[2].content == f"Look again {_marker(kept)}"
+        assert rows[2].attachments["image_paths"] == [str(kept)]
 
     async def test_a_question_stopped_during_the_model_load_truncates_the_table_alone(
         self, test_db_session, mock_llm, monkeypatch, engine
