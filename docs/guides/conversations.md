@@ -383,17 +383,22 @@ depends on the model far more than on the image (`src/engines/image_tokens.py`):
 
 | Model | A 12-megapixel phone photo (read at 2000 × 1500) | Rule |
 |---|---:|---|
-| Qwen2-VL, Qwen2.5-VL, Qwen3-VL, Qwen3.5 and later, GLM-4V on Apple Silicon | 2,914 (Qwen3-VL, Qwen3.5), 3,834 (Qwen2.5-VL) | one token per 32 × 32 (28 × 28 for Qwen2.5-VL) cell of the image resized between the processor's pixel bounds |
+| Qwen2-VL, Qwen2.5-VL, Qwen3-VL, Qwen3.5 and later on Apple Silicon | 2,914 (Qwen3-VL, Qwen3.5), 3,834 (Qwen2.5-VL) | one token per 32 × 32 (28 × 28 for Qwen2.5-VL) cell of the image resized between the processor's pixel bounds |
 | The Qwen family on Windows and Linux (llama.cpp) | 2,961 (Qwen3-VL), 3,834 (Qwen2.5-VL) | the same cells, bounded to 8–4,096 tokens by llama.cpp |
 | Gemma 4 on Windows and Linux | 1,064 | 48 × 48 cells, 70–1,120 tokens |
 | Pixtral, Mistral Small 3.x | 3,120 (Pixtral 12B), 2,352 (Mistral Small 3.1) | cells under the longest edge, one break token per row |
 | Gemma 3 | 256 | fixed, whatever the image |
-| Any other model | 2,048 | a deliberate over-estimate: compaction comes a little early, never late |
+| Any other model (GLM-4V included) | 2,048 | a deliberate over-estimate: compaction comes a little early, never late |
 
 The rule is read from the loaded model's own files, never from its name: an Apple Silicon model's
 `config.json`, `preprocessor_config.json` and `processor_config.json`, a Windows or Linux model's
-vision projector (`mmproj-*.gguf`, its header). A file that cannot be read gives the 2,048 fallback
-with one `WARNING` (`image token rule unreadable for ...`) in `backend.log`.
+vision projector (`mmproj-*.gguf`, its header). The model type (or the projector type) picks the
+formula and the configuration fills it in, with mlx-vlm's defaults for a missing setting; the
+Apple Silicon formulas are held to mlx-vlm's own functions by the test suite. GLM-4V counts as
+any other model: its processors (transformers and mlx-vlm) size an image their own way, which
+nothing checks here. A file that cannot be read gives the 2,048 fallback with one `WARNING`
+(`image token rule unreadable for ...`) in `backend.log`. The fallback is the model's own: a cost
+measured under one model without a formula is never read as measured by another.
 
 Each user message stores what its images cost, one entry per image, in the conversation's thread
 (`additional_kwargs["erudi_image_costs"]`: the sha256 of the copy the model reads, its size, the
@@ -402,7 +407,10 @@ request body. The count starts as the formula, computed when the message is sent
 server corrects it: the call's usage, less the text at the conversation's last measured ratio and
 the images already measured, goes to the new images in proportion to their formula, each kept
 within half and twice its formula (`src/agents/image_costs.py`), and the message is written back
-with the measured counts. A request whose images were all measured measures the text's ratio with
+with the measured counts. The first measurement of a conversation has no measured text ratio yet:
+its text counts at its own script weight, which misses the chat template's tokens and the system
+prompt and tool schemas around it, so that first measurement leans high, within the twice-the-formula
+bound, until a request without a new image measures the text ratio. A request whose images were all measured measures the text's ratio with
 their costs taken out of both sides (see [Output budget](#output-budget)). When the conversation
 changes model, every image is recomputed by the new model's formula (a Gemma's 256 is never read
 under a Qwen) and measured again by its next request. `backend.log` records each measurement at
@@ -415,9 +423,14 @@ again) — and the compaction summary is written from the text of the messages, 
 no image. Every consumer of a request's size reads these costs: the compaction trigger, keep and
 summary bound, the refusal of a message too long on its own, the output budget, the
 [context panel](#context-usage) and the amber memory warning, the wording of an overflow, and the
-first-token watchdog — which also gives the vision encoder its time, 0.04 s per image token
-before the prefill starts (half the speed a CPU measured, like the prefill rate), on top of the
+first-token watchdog — which also gives the vision encoder its time before the prefill starts.
+The encoder reads patches, not tokens (a Qwen token is 2 × 2 patches, a Gemma 3 image 4,096
+patches pooled into 256 tokens, a Gemma 4 token 3 × 3): 0.01 s per patch (half the speed a CPU
+measured on a Qwen image, like the prefill rate), never less per image than the flat 1,024
+tokens of prefill the watchdog granted every image before costs were known, and on top of the
 window's ceiling too, so a turn that re-encodes its images is never ended at its first token.
+Messages sent before costs were stored have their images' headers read in a worker thread,
+never on the event loop.
 
 ### Event types
 

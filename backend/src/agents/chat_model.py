@@ -222,15 +222,20 @@ INTER_CHUNK_BUDGET_S = 120.0
 # measurement may make of it. Its encoder runs before its prefill: a vision
 # tower re-encodes every image the request carries once the prefix cache no
 # longer holds it (after a compaction, on another conversation's slot; on MLX
-# on every request, dive §4), and a CPU took 82 s for an image of about 4,000
-# tokens (llama.cpp #22582, a 16-core desktop). ENCODER_SECONDS_PER_IMAGE_TOKEN
-# is half that measured speed, like the prefill rate, and the first-chunk budget
-# adds that time on top of the prefill's -- above the window's ceiling too
-# (``first_chunk_budget_s``), so a healthy image turn is never killed at its
-# first token (#573).
+# on every request, dive §4). The encoder's work follows the image's PATCHES,
+# not its tokens (a Gemma 3 image is 4,096 patches pooled into 256 tokens,
+# ``ImageTokenRule.patches``): a CPU took 82 s for a Qwen image of about 4,000
+# tokens, 16,000 patches (llama.cpp #22582, a 16-core desktop), and
+# ENCODER_SECONDS_PER_PATCH is half that measured speed, like the prefill rate.
+# No image is ever granted less than the flat 1,024 tokens of prefill the
+# watchdog gave every image before costs were known
+# (IMAGE_ENCODER_FLOOR_S). The first-chunk budget adds that time on top of the
+# prefill's -- above the window's ceiling too (``first_chunk_budget_s``), so a
+# healthy image turn is never killed at its first token (#573).
 PER_MESSAGE_OVERHEAD_TOKENS = 8
 NON_TEXT_PART_TOKENS = 1024
-ENCODER_SECONDS_PER_IMAGE_TOKEN = 0.04
+ENCODER_SECONDS_PER_PATCH = 0.01
+IMAGE_ENCODER_FLOOR_S = NON_TEXT_PART_TOKENS / CONSERVATIVE_PREFILL_TOKENS_PER_SEC
 
 
 def _image_view(message: Any, content: Any) -> Any:
@@ -312,13 +317,15 @@ def image_encoder_seconds(
     messages: Optional[Iterable[Any]], images: Optional[ImagePricer] = None
 ) -> float:
     """The time the vision encoder may take on the images of the messages
-    about to be sent: ``ENCODER_SECONDS_PER_IMAGE_TOKEN`` per token of each
-    image's bound (``estimate_prompt_tokens``)."""
+    about to be sent: ``ENCODER_SECONDS_PER_PATCH`` per patch of each image
+    at its bound (``ImagePricer.encoder_patches``), never less than
+    ``IMAGE_ENCODER_FLOOR_S`` per image."""
     pricer = images or DEFAULT_PRICER
-    image_tokens = sum(
-        pricer.bound_tokens(_image_view(m, _message_content(m))) for m in messages or ()
+    return sum(
+        max(patches * ENCODER_SECONDS_PER_PATCH, IMAGE_ENCODER_FLOOR_S)
+        for m in messages or ()
+        for patches in pricer.encoder_patches(_image_view(m, _message_content(m)))
     )
-    return image_tokens * ENCODER_SECONDS_PER_IMAGE_TOKEN
 
 
 def first_chunk_ceiling_s(effective_window_tokens: Optional[int] = None) -> float:
@@ -329,9 +336,10 @@ def first_chunk_ceiling_s(effective_window_tokens: Optional[int] = None) -> floa
     ``FIRST_CHUNK_ABSOLUTE_MAX_S``; ``None`` or a non-positive window (window
     unknown) keeps the field-proven 900 s, and a small window never cuts below
     it. The one source of truth for the ceiling: ``first_chunk_budget_s``
-    clamps to it, and the MLX spawn sizes the child's ``token_queue_timeout``
-    ABOVE it (``src.engines.mlx_engine``) so a long cold prefill is owned by
-    the parent's curated watchdog turn, not the child's raw timeout error.
+    clamps to it (plus the request's encoder time); the MLX child's
+    ``token_queue_timeout`` is sized above the absolute maximum
+    (``src.engines.mlx_engine``) so a long cold prefill is owned by the
+    parent's curated watchdog turn, not the child's raw timeout error.
     """
     ceiling = FIRST_CHUNK_CEILING_S
     if effective_window_tokens is not None and effective_window_tokens > 0:
@@ -340,16 +348,6 @@ def first_chunk_ceiling_s(effective_window_tokens: Optional[int] = None) -> floa
             FIRST_CHUNK_BASE_S + effective_window_tokens / CONSERVATIVE_PREFILL_TOKENS_PER_SEC,
         )
     return min(ceiling, FIRST_CHUNK_ABSOLUTE_MAX_S)
-
-
-def encoder_ceiling_s(effective_window_tokens: Optional[int] = None) -> float:
-    """The most image encoding a request on this window may need: its whole
-    window of image tokens at ``ENCODER_SECONDS_PER_IMAGE_TOKEN`` (a request
-    holds no more image tokens than its window). Unknown window: the absolute
-    maximum."""
-    if effective_window_tokens is not None and effective_window_tokens > 0:
-        return effective_window_tokens * ENCODER_SECONDS_PER_IMAGE_TOKEN
-    return FIRST_CHUNK_ABSOLUTE_MAX_S
 
 
 def first_chunk_budget_s(
@@ -368,12 +366,13 @@ def first_chunk_budget_s(
     the window -- a small window never cuts below 900 s (see
     ``first_chunk_ceiling_s``). ``encoder_s`` is the time the request's
     images may spend in the vision encoder before the prefill starts
-    (``image_encoder_seconds``, at most ``encoder_ceiling_s``): added to the
-    prefill and to the ceiling alike, never past
-    ``FIRST_CHUNK_ABSOLUTE_MAX_S``.
+    (``image_encoder_seconds``): added to the prefill and to the ceiling
+    alike. No budget ever exceeds ``FIRST_CHUNK_ABSOLUTE_MAX_S``, whatever
+    the window and the images: the bound the MLX child's own wait is sized
+    above (``src.engines.mlx_engine``).
     """
     ceiling = first_chunk_ceiling_s(effective_window_tokens)
-    encoder = min(max(0.0, encoder_s), encoder_ceiling_s(effective_window_tokens))
+    encoder = max(0.0, encoder_s)
     raw = (
         FIRST_CHUNK_BASE_S + estimated_prompt_tokens / CONSERVATIVE_PREFILL_TOKENS_PER_SEC + encoder
     )
@@ -384,9 +383,9 @@ def first_chunk_budget_s(
 #
 # mlx_vlm.server bounds its per-token wait with MLX_VLM_TOKEN_QUEUE_TIMEOUT and,
 # on expiry, raises a RuntimeError whose text tells the operator to raise that
-# env var. The MLX spawn sizes that timeout ABOVE the parent's first-chunk
-# ceiling (``src.engines.mlx_engine``), so a long prefill is normally ended by
-# the parent's curated watchdog turn first. This marker lets the runner catch
+# env var. The MLX spawn sizes that timeout ABOVE every first-chunk budget the
+# parent can grant (``FIRST_CHUNK_ABSOLUTE_MAX_S``, ``src.engines.mlx_engine``),
+# so a long prefill is ended by the parent's curated watchdog turn first. This marker lets the runner catch
 # the raw error if it ever surfaces anyway and map it to that same curated turn,
 # so the internal env var name never reaches the user.
 _CHILD_TOKEN_QUEUE_TIMEOUT_MARKER = "MLX_VLM_TOKEN_QUEUE_TIMEOUT"

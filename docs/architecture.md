@@ -337,13 +337,16 @@ histories reach the ceiling; that only delays the detection of a true hang. Both
 budgets apply per model call, so each hop of a tool-calling turn gets its own.
 
 The encoder term is the time the vision encoder may spend on the request's images before
-the prefill starts: 0.04 s per image token of their bound (a CPU encoded an image of about
-4,000 tokens in 82 s; the rate is half that speed, like the prefill rate), at most a whole
-window of image tokens. It raises the ceiling too: an image is re-encoded whenever the
-prefix cache no longer holds it, so a turn after a compaction pays its images again. The
-MLX child's own per-token wait (`MLX_VLM_TOKEN_QUEUE_TIMEOUT`) is sized above the largest
-budget the parent can reach on its window, images included, so the parent's curated turn
-always ends a long prefill first.
+the prefill starts. The encoder reads patches, not output tokens (a Qwen token is 2 × 2
+patches, a Gemma 3 image 4,096 patches pooled into 256 tokens): 0.01 s per patch of each
+image at its bound (a CPU encoded a Qwen image of about 4,000 tokens, 16,000 patches, in
+82 s; the rate is half that speed, like the prefill rate), and never less per image than
+the flat 1,024 tokens of prefill (41 s) every image was granted before its cost was known.
+It raises the ceiling too: an image is re-encoded whenever the prefix cache no longer holds
+it, so a turn after a compaction pays its images again. The MLX child's own per-token wait
+(`MLX_VLM_TOKEN_QUEUE_TIMEOUT`) is the one-hour maximum plus 60 s, above any budget the
+parent can grant whatever its window and its images, so the parent's curated turn always
+ends a long prefill first.
 
 Either budget expiring raises `GenerationTimeoutException`, which the runner turns into
 one `WARNING` (phase, budget, estimated prompt size) and an error turn that names the

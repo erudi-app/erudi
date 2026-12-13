@@ -226,11 +226,38 @@ class _ImageCostMiddleware(AgentMiddleware):
     ``erudi_image_costs`` (``add_messages`` replaces it in place, content
     untouched), so the next call of the turn, and every later turn, reads
     the measured cost. A call with no new image changes nothing.
+
+    The first measurement of a conversation has no measured text ratio: the
+    text then counts at the script weight of the history's own text, which
+    does not see the chat template's tokens nor the system prompt and tool
+    schemas the request also carried. What it misses is attributed to the
+    new images, so a first measurement leans high (compaction a little
+    early), within the 2x bound; the next request with no new image measures
+    the text ratio and later corrections use it.
+
+    Before every model call (``abefore_model``), the images whose message
+    stores no cost -- sent before costs were stored -- have their header read
+    in a worker thread (``image_costs.warm_image_facts``), so the compaction
+    counter and the chat client, which price them on the event loop, never
+    read one there. The caller puts this middleware first, so that runs
+    before the compaction's own count.
     """
 
     def __init__(self, rule):
         super().__init__()
         self.rule = rule
+
+    def before_model(self, state, runtime):
+        # The runner is async-only: no half-implemented sync path.
+        raise NotImplementedError("image facts are read through abefore_model only")
+
+    async def abefore_model(self, state, runtime):
+        from src.agents.image_costs import needs_facts, warm_image_facts
+
+        messages = list(state.get("messages") or [])
+        if needs_facts(messages):
+            await asyncio.to_thread(warm_image_facts, messages)
+        return None
 
     def after_model(self, state, runtime):
         # The runner is async-only: no half-implemented sync path.

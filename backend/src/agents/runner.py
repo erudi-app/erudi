@@ -68,7 +68,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, AsyncIterator, Optional, Protocol
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Optional, Protocol
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -894,21 +894,30 @@ def compaction_cutoff(
 MANUAL_KEEP_BUDGET_TOKENS = 1
 
 
-def manual_compaction_cutoff(messages: list, pct: int) -> int:
+def manual_compaction_cutoff(
+    messages: list,
+    pct: int,
+    *,
+    pricer: Optional[ImagePricer] = None,
+    vision: bool = True,
+) -> int:
     """The cutoff of a manual compaction of a closed thread (0: nothing to
     compact): ``compaction_cutoff`` with the one-token keep, no futility
     guard and, the window being irrelevant to that budget, none at all --
     so it is decided before any model is loaded. Messages are counted in
-    real tokens as the compaction counts them (each image at its stored
-    cost, an image the stale-image strip leaves out as its marker)."""
+    real tokens as the compaction counts them: each image at what ``pricer``
+    (the model's) costs it, and an image the request would not carry -- the
+    stale-image strip, every image when the model is not positively
+    vision-capable (``vision`` False) -- as its marker. May read an image's
+    header (``ImagePricer``): threadpool."""
     from src.agents.middleware import image_stripped_ids, strip_images
 
-    stripped = image_stripped_ids(messages, vision=True)
-    weights, _ratio = frozen_weights(strip_images(messages, vision=True))
+    stripped = image_stripped_ids(messages, vision=vision)
+    weights, _ratio = frozen_weights(strip_images(messages, vision=vision))
     return compaction_cutoff(
         messages,
         None,
-        lambda part: real_token_count(part, weights, stripped_ids=stripped),
+        lambda part: real_token_count(part, weights, pricer=pricer, stripped_ids=stripped),
         pct=pct,
         keep_budget=MANUAL_KEEP_BUDGET_TOKENS,
         futility=False,
@@ -2848,7 +2857,10 @@ class AgentRunner:
                 else:
                     # A vision model's call that carried a new image corrects
                     # that image's stored cost from its usage (after the call).
-                    middleware = [*middleware, _ImageCostMiddleware(images.rule)]
+                    # First, so it reads the header of an image without a
+                    # stored cost off the event loop before the compaction
+                    # counts it.
+                    middleware = [_ImageCostMiddleware(images.rule), *middleware]
                 if not await run_in_threadpool(
                     model_supports_system_role, getattr(llm, "link", None)
                 ):
@@ -3641,7 +3653,23 @@ class AgentRunner:
         run_config = {"configurable": {"thread_id": thread_id}}
         nothing = {"summarized": 0}
         messages = await self._committed_messages(run_config)
-        if manual_compaction_cutoff(_closed_thread(messages), compaction_threshold) <= 0:
+        # What the model's images cost and whether it sees them, read from its
+        # files: the cutoff counts the images as the request would carry them.
+        images = await run_in_threadpool(_turn_images, engine, llm)
+
+        def cutoff_of(thread: list) -> Awaitable[int]:
+            # May read an image's header: off the event loop.
+            return run_in_threadpool(
+                functools.partial(
+                    manual_compaction_cutoff,
+                    thread,
+                    compaction_threshold,
+                    pricer=images.pricer,
+                    vision=images.vision,
+                )
+            )
+
+        if await cutoff_of(_closed_thread(messages)) <= 0:
             return nothing
         holder = GenerationHolder(HOLDER_COMPACT, _conversation_id_of(thread_id))
         compact_model = ModelRef.of(llm)
@@ -3653,7 +3681,7 @@ class AgentRunner:
             # A turn may have run while the guard was awaited.
             messages = _closed_thread(await self._committed_messages(run_config))
             await store.refuse_if_open()
-            cutoff = manual_compaction_cutoff(messages, compaction_threshold)
+            cutoff = await cutoff_of(messages)
             if cutoff <= 0:
                 return nothing
             if _engine_overrides(engine, "brake_point"):
@@ -3699,7 +3727,7 @@ class AgentRunner:
                     sampling=sampling,
                     overhead=None,
                     compaction_threshold=compaction_threshold,
-                    images=await run_in_threadpool(_turn_images, engine, llm),
+                    images=images,
                     manual=True,
                 )
                 try:
@@ -4114,14 +4142,19 @@ class AgentRunner:
         # its files (no model load): a cost stored under another model is
         # recomputed by this one's formula.
         images = await run_in_threadpool(_turn_images, engine, llm)
-        projection = project_next_request(
-            messages,
-            window,
-            overhead=overhead,
-            allocated_window=allocated,
-            compaction_threshold=compaction_threshold,
-            pricer=images.pricer,
-            vision=images.vision,
+        # May read an image's header (a message sent before costs were
+        # stored): off the event loop.
+        projection = await run_in_threadpool(
+            functools.partial(
+                project_next_request,
+                messages,
+                window,
+                overhead=overhead,
+                allocated_window=allocated,
+                compaction_threshold=compaction_threshold,
+                pricer=images.pricer,
+                vision=images.vision,
+            )
         )
         system_tokens = overhead_tokens(
             RequestOverhead(
@@ -4373,14 +4406,19 @@ class AgentRunner:
         messages = (state.values or {}).get("messages", []) if state else []
         if not messages:
             return None
-        projection = project_next_request(
-            messages,
-            working_window,
-            overhead=overhead,
-            allocated_window=allocated_window,
-            compaction_threshold=compaction_threshold,
-            pricer=images.pricer if images is not None else None,
-            vision=images.vision if images is not None else True,
+        # May read an image's header (a message sent before costs were
+        # stored): off the event loop.
+        projection = await run_in_threadpool(
+            functools.partial(
+                project_next_request,
+                messages,
+                working_window,
+                overhead=overhead,
+                allocated_window=allocated_window,
+                compaction_threshold=compaction_threshold,
+                pricer=images.pricer if images is not None else None,
+                vision=images.vision if images is not None else True,
+            )
         )
         return projection.projected_tokens, projection.conversation_tokens
 

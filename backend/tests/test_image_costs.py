@@ -237,6 +237,36 @@ def test_a_correction_under_another_family_rewrites_every_entry_for_the_loaded_o
     assert [(e["n"], e["measured"]) for e in entries] == [(2914, False), (3_000, True)]
 
 
+def test_two_unknown_models_never_share_a_measured_cost():
+    """A conversation that moves from one unknown model to another: the cost
+    the first one measured is recomputed (and measured again) under the
+    second."""
+    phi = rule_from_hf_configs({"model_type": "phi3_v"}, None, None)
+    llava = rule_from_hf_configs({"model_type": "llava_next"}, None, None)
+    message = _Msg(
+        _content("data:image/png;base64,AAAA"),
+        [_entry(4_000, phi.family)],
+        msg_id="h1",
+    )
+    assert ImagePricer(phi).tokens(message) == 4_000
+    (cost,) = ImagePricer(llava).costs(message)
+    assert (cost.n, cost.measured) == (UNKNOWN_FAMILY_TOKENS, False)
+    stamp = request_image_stamp([message], ImagePricer(llava))
+    assert stamp[image_costs.REQUEST_NEW_IMAGES_KEY] == [["h1", 0, UNKNOWN_FAMILY_TOKENS]]
+
+
+def test_the_encoder_patches_follow_the_bound_of_each_image():
+    """Patches, not output tokens: a Gemma 3 image is 4,096 patches pooled
+    into 256 tokens. A measured image scales its formula's patches by its
+    measured count; an unmeasured one is bounded at twice its formula."""
+    measured = _Msg(_content("data:image/png;base64,AAAA"), [_entry(256, GEMMA3.family)])
+    unmeasured = _Msg(
+        _content("data:image/png;base64,AAAA"), [_entry(2914, QWEN3.family, measured=False)]
+    )
+    assert ImagePricer(GEMMA3).encoder_patches(measured) == [4096]
+    assert ImagePricer(QWEN3).encoder_patches(unmeasured) == [2 * 2914 * 4]
+
+
 def test_the_pure_module_loads_no_langchain():
     import subprocess
     import sys

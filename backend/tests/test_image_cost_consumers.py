@@ -351,6 +351,64 @@ def test_the_encoder_time_raises_the_ceiling_too():
     assert first_chunk_budget_s(10_000_000, 8_192, encoder_s=300.0) == no_images + 300.0
 
 
+def _main_first_chunk_budget(messages, window):
+    """What main granted: the text bound plus a flat 1,024 tokens per image,
+    no encoder term (main's ``estimate_prompt_tokens``)."""
+    images = sum(
+        1
+        for m in messages
+        for p in (m.content if isinstance(m.content, list) else [])
+        if p.get("type") == "image_url"
+    )
+    text = estimate_prompt_tokens(
+        [_text_twin(m) if isinstance(m.content, list) else m for m in messages]
+    )
+    return first_chunk_budget_s(text + images * chat_model_module.NON_TEXT_PART_TOKENS, window)
+
+
+def _client_first_chunk_budget(messages, window, rule):
+    pricer = _pricer(rule)
+    return first_chunk_budget_s(
+        estimate_prompt_tokens(messages, images=pricer),
+        window,
+        encoder_s=chat_model_module.image_encoder_seconds(messages, pricer),
+    )
+
+
+def test_gemma3_images_get_no_less_than_main_granted():
+    """Four Gemma 3 images measured at 256 tokens each: 4,096 encoder
+    patches each (pooled 4 x 4), re-encoded after a compaction or on every
+    MLX request. The budget never falls below main's (the #573 class)."""
+    gemma3 = _rule("gemma3")
+    photo = HumanMessage(
+        content=[{"type": "text", "text": "compare these four photos " * 300}]
+        + [{"type": "image_url", "image_url": {"url": _URL}}] * 4,
+        id="h1",
+        additional_kwargs={
+            IMAGE_COSTS_KWARG: [_entry(n=256, family=gemma3.family)] * 4,
+        },
+    )
+    main = _main_first_chunk_budget([photo], 32_768)
+    assert _client_first_chunk_budget([photo], 32_768, gemma3) >= main
+
+
+def test_a_tiny_qwen_image_keeps_mains_allowance():
+    small = _photo_message(n=64)
+    assert _client_first_chunk_budget([small], 32_768, _qwen3()) >= _main_first_chunk_budget(
+        [small], 32_768
+    )
+
+
+def test_a_qwen_photo_keeps_its_encoder_time():
+    """Qwen merges 2 x 2 patches per token: 4,096 tokens are 16,384 patches,
+    the calibration point (about 4,000 tokens encoded in 82 s on a CPU, at
+    half that speed)."""
+    photo = _photo_message(n=4_096)
+    assert chat_model_module.image_encoder_seconds([photo], _pricer(_qwen3())) == pytest.approx(
+        4_096 * 0.04
+    )
+
+
 async def test_the_client_gives_the_watchdog_the_encoder_time(monkeypatch):
     seen = []
     real = chat_model_module.first_chunk_budget_s
@@ -372,12 +430,12 @@ async def test_the_client_gives_the_watchdog_the_encoder_time(monkeypatch):
 def _client(**kwargs):
     from src.agents.chat_model import erudi_chat_openai_class
 
+    kwargs.setdefault("image_pricer", _pricer(_qwen3()))
     return erudi_chat_openai_class()(
         base_url="http://127.0.0.1:1/v1",
         api_key="not-needed",
         model="fake-model",
         streaming=True,
-        image_pricer=_pricer(_qwen3()),
         **kwargs,
     )
 
@@ -547,6 +605,222 @@ async def test_a_new_image_correction_is_bounded_by_the_formula(monkeypatch, vis
 
     human, _answer = await _thread_messages(cp, "bound")
     assert human.additional_kwargs[IMAGE_COSTS_KWARG][0]["n"] == 2 * PHOTO_TOKENS
+
+
+def _tool_call_raws(prompt_tokens):
+    return [
+        {
+            "id": "chatcmpl-x",
+            "object": "chat.completion.chunk",
+            "model": "m",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "tool_calls",
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call1",
+                                "type": "function",
+                                "function": {
+                                    "name": "calculator",
+                                    "arguments": '{"expression": "2 + 2"}',
+                                },
+                            }
+                        ]
+                    },
+                }
+            ],
+        },
+        {
+            "id": "chatcmpl-x",
+            "object": "chat.completion.chunk",
+            "model": "m",
+            "choices": [],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": 9,
+                "total_tokens": prompt_tokens + 9,
+            },
+        },
+    ]
+
+
+async def test_a_tool_turn_corrects_the_image_after_its_first_hop(monkeypatch, vision_engine):
+    """Hop 1 carries the new photo and calls a tool: its usage corrects the
+    photo's cost before hop 2, which carries it as known and measures the
+    text ratio (N6) within the same turn."""
+    from src.agents.tools import calculator
+
+    client = _client()
+    monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: client)
+    seen: list = []
+    _patch_server(monkeypatch, [_tool_call_raws(3_300), _usage_raws(3_420, "It is 4.")], seen)
+    cp = InMemorySaver()
+
+    async for _ in AgentRunner(checkpointer=cp).astream_text(
+        llm=SimpleNamespace(id=7, link="/fake/qwen3", name="Qwen3-VL"),
+        user_message=[
+            {"type": "text", "text": "what is 2 + 2, and what is in this photo?"},
+            {"type": "image_url", "image_url": {"url": _png_url(2000, 1500)}},
+        ],
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="tool-turn",
+        tools=[calculator],
+        summarize=False,
+        supports_vision=True,
+    ):
+        pass
+
+    messages = await _thread_messages(cp, "tool-turn")
+    assert [m.type for m in messages] == ["human", "ai", "tool", "ai"]
+    (entry,) = messages[0].additional_kwargs[IMAGE_COSTS_KWARG]
+    assert entry["measured"] is True
+    # Hop 2 sent the photo with its measured cost.
+    second_request_photo = next(m for m in seen[1] if m.type == "human")
+    assert second_request_photo.additional_kwargs[IMAGE_COSTS_KWARG][0]["measured"] is True
+    assert hop_ratio(messages[1]) is None
+    assert hop_ratio(messages[3]) is not None
+
+
+async def test_a_photo_measured_under_one_unknown_model_is_measured_again_under_another(
+    monkeypatch,
+):
+    """Two different unknown models in one conversation: the second never
+    reads the first one's measured cost as its own."""
+    from src.engines.image_tokens import rule_from_hf_configs
+
+    rules = {
+        "/fake/phi": rule_from_hf_configs({"model_type": "phi3_v"}, None, None),
+        "/fake/llava": rule_from_hf_configs({"model_type": "llava_next"}, None, None),
+    }
+
+    class _Engine(BaseEngine):
+        @classmethod
+        def image_token_rule(cls, local_path):
+            return rules[local_path]
+
+        @classmethod
+        def model_supports_vision(cls, local_path):
+            return True
+
+    monkeypatch.setattr(config, "LLM_Engine", _Engine)
+    clients = {link: _client(image_pricer=_pricer(rule)) for link, rule in rules.items()}
+    monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: clients[llm.link])
+    _patch_server(monkeypatch, [_usage_raws(2_600), _usage_raws(3_900)])
+    cp = InMemorySaver()
+    runner = AgentRunner(checkpointer=cp)
+
+    async def turn(link, message):
+        async for _ in runner.astream_text(
+            llm=SimpleNamespace(id=7, link=link, name="x"),
+            user_message=message,
+            system_prompt="s",
+            params=_PARAMS,
+            thread_id="two-unknown",
+            summarize=False,
+            supports_vision=True,
+        ):
+            pass
+
+    photo = [
+        {"type": "text", "text": "what is it?"},
+        {"type": "image_url", "image_url": {"url": _png_url(64, 48)}},
+    ]
+    await turn("/fake/phi", photo)
+    first = (await _thread_messages(cp, "two-unknown"))[0]
+    (entry,) = first.additional_kwargs[IMAGE_COSTS_KWARG]
+    assert entry["family"] == "unknown:mlx:phi3_v" and entry["measured"] is True
+
+    await turn("/fake/llava", "and now?")
+    messages = await _thread_messages(cp, "two-unknown")
+    (entry,) = messages[0].additional_kwargs[IMAGE_COSTS_KWARG]
+    assert entry["family"] == "unknown:mlx:llava_next" and entry["measured"] is True
+    assert hop_ratio(messages[-1]) is None
+
+
+async def test_a_message_without_stored_costs_is_read_off_the_event_loop(
+    monkeypatch, vision_engine
+):
+    """A photo sent before costs were stored (no ``erudi_image_costs``) has
+    its header read in a worker thread, never on the event loop: on a turn
+    and on the ``/context`` gauge."""
+    import threading
+
+    from src.utils import model_images
+    from tests.test_compaction_keep import _ScriptedSummaryModel, _models, _seed
+
+    on_loop: list = []
+    real = model_images._read_facts
+
+    def _spy(url):
+        on_loop.append(threading.current_thread() is threading.main_thread())
+        return real(url)
+
+    monkeypatch.setattr(model_images, "_read_facts", _spy)
+    model_images._FACTS_CACHE.clear()
+    legacy = HumanMessage(
+        content=[
+            {"type": "text", "text": "an old photo"},
+            {"type": "image_url", "image_url": {"url": _png_url(640, 480)}},
+        ],
+        id="old",
+    )
+    cp = InMemorySaver()
+    await _seed(cp, "legacy", [legacy, AIMessage("a dog", id="a0")])
+    llm = SimpleNamespace(
+        id=7, link="/fake/qwen3", name="Qwen3-VL", generation_hints={"context_length": 32_768}
+    )
+
+    await AgentRunner(checkpointer=cp).acontext_usage(
+        llm=llm, thread_id="legacy", system_prompt="s", tools=[], compaction_threshold=80
+    )
+    assert on_loop and not any(on_loop)
+
+    model_images._FACTS_CACHE.clear()
+    on_loop.clear()
+    _models(monkeypatch, ["it is a dog"], _ScriptedSummaryModel(messages=iter([])))
+    async for _ in AgentRunner(checkpointer=cp).astream_text(
+        llm=llm,
+        user_message="what breed?",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="legacy",
+        summarize=True,
+        compaction_threshold=80,
+        supports_vision=True,
+    ):
+        pass
+    assert on_loop and not any(on_loop)
+
+
+async def test_a_manual_compaction_counts_images_as_the_model_sees_them(monkeypatch):
+    """``/compact`` decides its cutoff with the model's own vision
+    capability: on a text-only model every image counts as its marker."""
+    seen: dict = {}
+
+    def _spy(messages, pct, **kwargs):
+        seen.update(kwargs)
+        return 0
+
+    class _TextEngine(BaseEngine):
+        @classmethod
+        def model_supports_vision(cls, local_path):
+            return False
+
+    monkeypatch.setattr(config, "LLM_Engine", _TextEngine)
+    monkeypatch.setattr(runner_module, "manual_compaction_cutoff", _spy)
+    result = await AgentRunner(checkpointer=InMemorySaver()).acompact(
+        llm=SimpleNamespace(id=7, link="/fake/text", name="text"),
+        thread_id="manual",
+        params=_PARAMS,
+        compaction_threshold=80,
+        store=None,
+    )
+    assert result == {"summarized": 0}
+    assert seen["vision"] is False
 
 
 async def test_the_stored_costs_survive_a_postgres_checkpoint_round_trip(pg_test_cluster):

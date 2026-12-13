@@ -58,7 +58,15 @@ import math
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-from src.engines.image_tokens import UNKNOWN_FAMILY_TOKENS, ImageTokenRule
+from src.engines.image_tokens import (
+    UNKNOWN_FAMILY_PATCHES,
+    UNKNOWN_FAMILY_TOKENS,
+    ImageTokenRule,
+)
+
+# The encoder's patches per token of a cost a pricer that knows no model
+# reads (Qwen's 2 x 2).
+UNKNOWN_PATCHES_PER_TOKEN = UNKNOWN_FAMILY_PATCHES // UNKNOWN_FAMILY_TOKENS
 
 # The user message's stored costs.
 IMAGE_COSTS_KWARG = "erudi_image_costs"
@@ -153,11 +161,14 @@ def _size(value: Any) -> Optional[int]:
 @dataclass(frozen=True)
 class PartCost:
     """One image part's cost in a request: ``n`` tokens, ``measured`` for the
-    loaded family, ``formula`` the loaded model's own count for it."""
+    loaded family, ``formula`` the loaded model's own count for it, and
+    ``patches`` the encoder's work behind that formula
+    (``ImageTokenRule.patches``)."""
 
     n: int
     measured: bool
     formula: int
+    patches: int
 
 
 @dataclass(frozen=True)
@@ -168,7 +179,9 @@ class ImagePricer:
     rule: Optional[ImageTokenRule] = None
 
     def costs(self, message: Any) -> List[PartCost]:
-        """One ``PartCost`` per image part of ``message``, in order."""
+        """One ``PartCost`` per image part of ``message``, in order. An image
+        without a stored entry has its header read (``needs_facts``):
+        threadpool, or ``warm_image_facts`` first."""
         parts = image_parts(getattr(message, "content", None))
         if not parts:
             return []
@@ -182,18 +195,21 @@ class ImagePricer:
     def _cost(self, part: dict, entry: Optional[dict]) -> PartCost:
         if self.rule is None:
             if entry is not None:
-                return PartCost(entry["n"], entry.get("measured") is True, entry["n"])
-            return PartCost(UNKNOWN_FAMILY_TOKENS, False, UNKNOWN_FAMILY_TOKENS)
-        if entry is not None and entry["family"] == self.rule.family:
-            formula = self.rule.tokens(_size(entry.get("width")), _size(entry.get("height")))
-            return PartCost(entry["n"], entry.get("measured") is True, formula)
+                n = entry["n"]
+                return PartCost(n, entry.get("measured") is True, n, n * UNKNOWN_PATCHES_PER_TOKEN)
+            return PartCost(
+                UNKNOWN_FAMILY_TOKENS, False, UNKNOWN_FAMILY_TOKENS, UNKNOWN_FAMILY_PATCHES
+            )
         if entry is not None:
             width, height = _size(entry.get("width")), _size(entry.get("height"))
         else:
             facts = _facts(part)
             width, height = facts.width, facts.height
         formula = self.rule.tokens(width, height)
-        return PartCost(formula, False, formula)
+        patches = self.rule.patches(width, height)
+        if entry is not None and entry["family"] == self.rule.family:
+            return PartCost(entry["n"], entry.get("measured") is True, formula, patches)
+        return PartCost(formula, False, formula, patches)
 
     def tokens(self, message: Any) -> int:
         """The tokens the images of ``message`` cost a request."""
@@ -203,9 +219,43 @@ class ImagePricer:
         """An upper bound of the same: a measured cost as it is, any other
         at ``CORRECTION_CEILING`` times its formula (the most a correction
         would make of it)."""
-        return sum(
-            c.n if c.measured else math.ceil(CORRECTION_CEILING * c.n) for c in self.costs(message)
-        )
+        return sum(_bound(c) for c in self.costs(message))
+
+    def encoder_patches(self, message: Any) -> List[int]:
+        """The encoder's work on each image of ``message``, in patches, at
+        the same bound: its formula's patches scaled by its bound over its
+        formula (a measured Gemma 3 image stays 4,096 patches, an unmeasured
+        Qwen image is twice its formula's)."""
+        out = []
+        for cost in self.costs(message):
+            bound = _bound(cost)
+            out.append(
+                math.ceil(cost.patches * bound / cost.formula) if cost.formula > 0 else cost.patches
+            )
+        return out
+
+
+def _bound(cost: PartCost) -> int:
+    return cost.n if cost.measured else math.ceil(CORRECTION_CEILING * cost.n)
+
+
+def needs_facts(messages: Iterable[Any]) -> bool:
+    """Whether pricing ``messages`` would read an image's header: an image
+    whose message stores no cost (one sent before costs were stored)."""
+    return any(
+        image_parts(getattr(m, "content", None)) and stored_entries(m) is None
+        for m in messages or ()
+    )
+
+
+def warm_image_facts(messages: Iterable[Any]) -> None:
+    """Read the header of every image ``needs_facts`` finds, into
+    ``image_facts``'s cache, so pricing them later never reads one. Blocking:
+    a worker thread."""
+    for message in messages or ():
+        if stored_entries(message) is None:
+            for part in image_parts(getattr(message, "content", None)):
+                _facts(part)
 
 
 # --------------------------------------------------------------------------- measurement
