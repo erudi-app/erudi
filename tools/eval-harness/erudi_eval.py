@@ -8,9 +8,9 @@
 # ///
 """erudi-eval: measure memory and storage of the installed Erudi app, phase by phase.
 
-    uv run erudi_eval.py selftest
-    uv run erudi_eval.py run [options]
-    uv run erudi_eval.py compare results/<run-a> results/<run-b>
+uv run erudi_eval.py selftest
+uv run erudi_eval.py run [options]
+uv run erudi_eval.py compare results/<run-a> results/<run-b>
 """
 
 import sys

@@ -58,16 +58,22 @@ def available(harness_dir: Path) -> list[str]:
 def load(harness_dir: Path, name: str) -> Flavour:
     path = flavours_dir(harness_dir) / f"{name}.json"
     if not path.exists():
-        raise ValueError(f"unknown flavour {name!r}; available: {', '.join(available(harness_dir))}")
+        raise ValueError(
+            f"unknown flavour {name!r}; available: {', '.join(available(harness_dir))}"
+        )
     return Flavour(**json.loads(path.read_text(encoding="utf-8")), path=str(path))
 
 
 def default_name(os_name: str, artifact_flavour: str | None) -> str:
     """Flavour guessed before the app runs, from the installed artifact (bundled llama-cpp dir or DMG/AppImage name)."""
-    return BACKEND_TO_FLAVOUR.get((os_name, (artifact_flavour or "").lower()), DEFAULT_BY_OS.get(os_name, "linux-cpu"))
+    return BACKEND_TO_FLAVOUR.get(
+        (os_name, (artifact_flavour or "").lower()), DEFAULT_BY_OS.get(os_name, "linux-cpu")
+    )
 
 
-def detect(os_name: str, startup: dict[str, Any] | None, environment: dict[str, Any] | None) -> dict[str, Any]:
+def detect(
+    os_name: str, startup: dict[str, Any] | None, environment: dict[str, Any] | None
+) -> dict[str, Any]:
     """What the running app says: `/hardware/app_startup` backend_type and `/diagnostics/` engine."""
     startup, environment = startup or {}, environment or {}
     backend_type = startup.get("backend_type")
@@ -77,25 +83,41 @@ def detect(os_name: str, startup: dict[str, Any] | None, environment: dict[str, 
         "backend_type": backend_type,
         "engine": engine,
         "gpu_name": environment.get("gpu_name") or startup.get("gpu_name"),
-        "flavour": BACKEND_TO_FLAVOUR.get((os_name, (effective or "").lower())) if effective else None,
+        "flavour": BACKEND_TO_FLAVOUR.get((os_name, (effective or "").lower()))
+        if effective
+        else None,
     }
 
 
 def check(requested: Flavour, detected: dict[str, Any]) -> tuple[bool, str]:
     """(ok, message). An app that says nothing about its backend cannot contradict the request."""
-    seen_engine, seen_backend, seen_flavour = detected.get("engine"), detected.get("backend_type"), detected.get("flavour")
+    seen_engine, seen_backend, seen_flavour = (
+        detected.get("engine"),
+        detected.get("backend_type"),
+        detected.get("flavour"),
+    )
     if not seen_flavour and not seen_engine:
-        return True, "the running app could not be detected (no backend_type, no engine): flavour taken as requested"
+        return (
+            True,
+            "the running app could not be detected (no backend_type, no engine): flavour taken as requested",
+        )
     engine_ok = seen_engine is None or seen_engine == requested.engine
     backend_ok = seen_backend is None or seen_backend == requested.backend_type
     if engine_ok and backend_ok and (seen_flavour in (None, requested.name)):
-        return True, f"running app confirms {requested.name} (backend_type={seen_backend}, engine={seen_engine})"
-    return False, (f"requested flavour {requested.name} (backend_type={requested.backend_type}, engine={requested.engine}) "
-                   f"but the running app reports backend_type={seen_backend}, engine={seen_engine}"
-                   + (f" ({seen_flavour})" if seen_flavour else ""))
+        return (
+            True,
+            f"running app confirms {requested.name} (backend_type={seen_backend}, engine={seen_engine})",
+        )
+    return False, (
+        f"requested flavour {requested.name} (backend_type={requested.backend_type}, engine={requested.engine}) "
+        f"but the running app reports backend_type={seen_backend}, engine={seen_engine}"
+        + (f" ({seen_flavour})" if seen_flavour else "")
+    )
 
 
-def inference_matches(f: Flavour, processes: list[dict[str, Any]]) -> tuple[bool | None, str | None]:
+def inference_matches(
+    f: Flavour, processes: list[dict[str, Any]]
+) -> tuple[bool | None, str | None]:
     """(ok, role seen) for the resident inference process; (None, None) when none is resident."""
     inference = [p for p in processes if p.get("category") == "inference"]
     if not inference:
@@ -113,7 +135,10 @@ def extra_check_values(f: Flavour, cmdline: str) -> dict[str, str]:
     out: dict[str, str] = {}
     if not f.extra_checks:  # MLX spawns a multiprocessing child: no llama-server flags to read
         return out
-    for key, pattern in (("threads", r"--threads[= ]+(\d+)"), ("ngl", r"(?:-ngl|--n-gpu-layers)[= ]+(-?\d+)")):
+    for key, pattern in (
+        ("threads", r"--threads[= ]+(\d+)"),
+        ("ngl", r"(?:-ngl|--n-gpu-layers)[= ]+(-?\d+)"),
+    ):
         m = re.search(pattern, cmdline)
         if m:
             out[key] = m.group(1)

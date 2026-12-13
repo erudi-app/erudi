@@ -20,14 +20,29 @@ from typing import Any
 from .discovery import ProcInfo, children_map, descendants, identity_paths, norm_path, path_stem
 
 GROUP_KEYS = {
-    "name", "exe_prefixes", "exe_contains", "exe_basenames", "argv0_basenames", "argv0_prefixes", "cmdline_contains",
-    "orphaned", "sessions", "include_descendants", "descendants_of", "expected_count", "expect_absent",
-    "optional", "declared", "notes",
+    "name",
+    "exe_prefixes",
+    "exe_contains",
+    "exe_basenames",
+    "argv0_basenames",
+    "argv0_prefixes",
+    "cmdline_contains",
+    "orphaned",
+    "sessions",
+    "include_descendants",
+    "descendants_of",
+    "expected_count",
+    "expect_absent",
+    "optional",
+    "declared",
+    "notes",
 }
 OS_SUFFIX = {"darwin": "mac", "windows": "windows", "linux": "linux"}
 
 
-PLACEHOLDER = re.compile(r"<[^>]+>")  # "<path fragment of your agent CLI install>" in a shipped example
+PLACEHOLDER = re.compile(
+    r"<[^>]+>"
+)  # "<path fragment of your agent CLI install>" in a shipped example
 
 
 def is_placeholder(value: str) -> bool:
@@ -42,10 +57,16 @@ class Group:
     exe_contains: tuple[str, ...] = ()
     exe_basenames: tuple[str, ...] = ()
     argv0_basenames: tuple[str, ...] = ()
-    argv0_prefixes: tuple[str, ...] = ()  # argv[0] as a path, for a binary that is not where its name suggests
+    argv0_prefixes: tuple[
+        str, ...
+    ] = ()  # argv[0] as a path, for a binary that is not where its name suggests
     cmdline_contains: tuple[str, ...] = ()
-    orphaned: bool = False  # only processes re-parented to init/launchd (ppid 1) or whose parent is gone
-    sessions: bool = False  # sessions = matches whose parent does not match; expected_count counts sessions
+    orphaned: bool = (
+        False  # only processes re-parented to init/launchd (ppid 1) or whose parent is gone
+    )
+    sessions: bool = (
+        False  # sessions = matches whose parent does not match; expected_count counts sessions
+    )
     include_descendants: bool = False
     descendants_of: str | None = None
     expected_count: int | None = None
@@ -58,7 +79,16 @@ class Group:
 
     @property
     def has_rules(self) -> bool:
-        return any((self.exe_prefixes, self.exe_contains, self.exe_basenames, self.argv0_basenames, self.argv0_prefixes, self.cmdline_contains))
+        return any(
+            (
+                self.exe_prefixes,
+                self.exe_contains,
+                self.exe_basenames,
+                self.argv0_basenames,
+                self.argv0_prefixes,
+                self.cmdline_contains,
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -77,7 +107,9 @@ class Members:
 
 def _expand(value: str) -> str:
     """%VAR% (Windows style, on any OS), $VAR / ${VAR} and ~. An unset variable is left as written."""
-    value = re.sub(r"%([A-Za-z_][A-Za-z0-9_]*)%", lambda m: os.environ.get(m.group(1), m.group(0)), value)
+    value = re.sub(
+        r"%([A-Za-z_][A-Za-z0-9_]*)%", lambda m: os.environ.get(m.group(1), m.group(0)), value
+    )
     return os.path.expanduser(os.path.expandvars(value))
 
 
@@ -92,7 +124,14 @@ def parse_workload(data: dict[str, Any], path: str | None = None) -> Workload:
             raise ValueError("workload group without a name")
         kwargs = dict(raw)
         raw_rules, dropped = {}, 0
-        for key in ("exe_prefixes", "exe_contains", "exe_basenames", "argv0_basenames", "argv0_prefixes", "cmdline_contains"):
+        for key in (
+            "exe_prefixes",
+            "exe_contains",
+            "exe_basenames",
+            "argv0_basenames",
+            "argv0_prefixes",
+            "cmdline_contains",
+        ):
             values = tuple(raw.get(key, []))
             raw_rules[key] = values
             # A placeholder is dropped rather than matched: an unfilled example must never capture everything.
@@ -103,14 +142,23 @@ def parse_workload(data: dict[str, Any], path: str | None = None) -> Workload:
         group = Group(**kwargs)
         if not group.has_rules and not group.descendants_of:
             if not dropped:
-                raise ValueError(f"workload group {group.name!r} has no match rule and no descendants_of")
+                raise ValueError(
+                    f"workload group {group.name!r} has no match rule and no descendants_of"
+                )
             group = replace(group, unconfigured=True)
         groups.append(group)
         names.add(group.name)
     for g in groups:
         if g.descendants_of and g.descendants_of not in names:
-            raise ValueError(f"workload group {g.name!r}: descendants_of {g.descendants_of!r} is not a group")
-    return Workload(profile=data.get("profile", "unnamed"), groups=tuple(groups), notes=data.get("notes"), path=path)
+            raise ValueError(
+                f"workload group {g.name!r}: descendants_of {g.descendants_of!r} is not a group"
+            )
+    return Workload(
+        profile=data.get("profile", "unnamed"),
+        groups=tuple(groups),
+        notes=data.get("notes"),
+        path=path,
+    )
 
 
 def load_workload(path: Path) -> Workload:
@@ -141,7 +189,10 @@ def _matches(p: ProcInfo, g: Group, by_pid: dict[int, ProcInfo]) -> bool:
         or any(norm_path(sub) in x for x in paths for sub in g.exe_contains)
         or bool(stems & {path_stem(b) for b in g.exe_basenames})
         or argv0 in {path_stem(b) for b in g.argv0_basenames}
-        or (bool(argv0_path) and any(argv0_path.startswith(norm_path(pre)) for pre in g.argv0_prefixes))
+        or (
+            bool(argv0_path)
+            and any(argv0_path.startswith(norm_path(pre)) for pre in g.argv0_prefixes)
+        )
         or any(norm_path(sub) in cmd for sub in g.cmdline_contains)
     )
     if hit and g.orphaned:
@@ -149,7 +200,9 @@ def _matches(p: ProcInfo, g: Group, by_pid: dict[int, ProcInfo]) -> bool:
     return hit
 
 
-def assign_groups(procs: list[ProcInfo], wl: Workload, erudi_pids: set[int], harness_pid: int) -> dict[str, Members]:
+def assign_groups(
+    procs: list[ProcInfo], wl: Workload, erudi_pids: set[int], harness_pid: int
+) -> dict[str, Members]:
     """Each process goes to at most one group, first matching group in file order wins.
     Erudi processes, the harness and everything the harness started are never captured."""
     by_pid = {p.pid: p for p in procs}
@@ -164,7 +217,13 @@ def assign_groups(procs: list[ProcInfo], wl: Workload, erudi_pids: set[int], har
             assigned[p.pid] = g.name
             out[g.name].pids.add(p.pid)
         if g.sessions:
-            out[g.name].session_pids = {pid for pid in out[g.name].pids if not (by_pid[pid].ppid in by_pid and _matches(by_pid[by_pid[pid].ppid], g, by_pid))}
+            out[g.name].session_pids = {
+                pid
+                for pid in out[g.name].pids
+                if not (
+                    by_pid[pid].ppid in by_pid and _matches(by_pid[by_pid[pid].ppid], g, by_pid)
+                )
+            }
     for g in wl.groups:
         roots = None
         if g.descendants_of:
@@ -199,8 +258,18 @@ def verify_presence(assignment: dict[str, Members], wl: Workload) -> list[dict[s
                 status, message = "warning", f"expected {g.expected_count} {unit}, found {count}"
         elif not m.pids and not g.optional and not g.descendants_of:
             status, message = "warning", "declared in the workload but not running"
-        checks.append({"group": g.name, "status": status, "message": message, "count": count, "processes": len(m.pids),
-                       "expected_count": g.expected_count, "expect_absent": g.expect_absent, "declared": g.declared})
+        checks.append(
+            {
+                "group": g.name,
+                "status": status,
+                "message": message,
+                "count": count,
+                "processes": len(m.pids),
+                "expected_count": g.expected_count,
+                "expect_absent": g.expect_absent,
+                "declared": g.declared,
+            }
+        )
     return checks
 
 
@@ -240,7 +309,16 @@ def workload_by_phase(samples: list[dict[str, Any]]) -> dict[str, dict[str, dict
     acc: dict[str, dict[str, dict[str, list]]] = {}
     for s in samples:
         for group, g in (s.get("workload") or {}).items():
-            row = acc.setdefault(s["phase"], {}).setdefault(group, {"count": [], "primary_mb": [], "rss_mb": [], "cpu_percent": [], "unreadable_primary": []})
+            row = acc.setdefault(s["phase"], {}).setdefault(
+                group,
+                {
+                    "count": [],
+                    "primary_mb": [],
+                    "rss_mb": [],
+                    "cpu_percent": [],
+                    "unreadable_primary": [],
+                },
+            )
             for key in row:
                 if g.get(key) is not None:
                     row[key].append(g[key])
@@ -254,13 +332,17 @@ def workload_by_phase(samples: list[dict[str, Any]]) -> dict[str, dict[str, dict
                 stat[f"{key}_peak"] = round(max(vals), 1) if vals else None
             stat["count_min"] = min(v["count"]) if v["count"] else None
             stat["count_max"] = max(v["count"]) if v["count"] else None
-            stat["unreadable_primary_max"] = max(v["unreadable_primary"]) if v["unreadable_primary"] else 0
+            stat["unreadable_primary_max"] = (
+                max(v["unreadable_primary"]) if v["unreadable_primary"] else 0
+            )
             stat["samples"] = len(v["count"])
             out.setdefault(phase, {})[group] = stat
     return out
 
 
-def workload_drift(samples: list[dict[str, Any]], drift_pct: float, busy_cpu: float) -> dict[str, Any]:
+def workload_drift(
+    samples: list[dict[str, Any]], drift_pct: float, busy_cpu: float
+) -> dict[str, Any]:
     """Warnings for count changes, memory drift from the reference phase, and busy groups."""
     per_phase = workload_by_phase(samples)
     if not per_phase:
@@ -274,28 +356,63 @@ def workload_drift(samples: list[dict[str, Any]], drift_pct: float, busy_cpu: fl
             before = last_count.get(group)
             if before is not None and g["count"] != before and (group, s["phase"]) not in reported:
                 reported.add((group, s["phase"]))
-                warnings.append({"kind": "count_changed", "group": group, "phase": s["phase"],
-                                 "message": f"workload drift: {group} went from {before} to {g['count']} processes during {s['phase']}"})
+                warnings.append(
+                    {
+                        "kind": "count_changed",
+                        "group": group,
+                        "phase": s["phase"],
+                        "message": f"workload drift: {group} went from {before} to {g['count']} processes during {s['phase']}",
+                    }
+                )
             last_count[group] = g["count"]
     ref = per_phase[reference]
     for phase, groups in per_phase.items():
         for group, st in groups.items():
             base = ref.get(group) or {}
-            metric = "primary_mb" if st.get("primary_mb_mean") is not None and base.get("primary_mb_mean") is not None else "rss_mb"
+            metric = (
+                "primary_mb"
+                if st.get("primary_mb_mean") is not None and base.get("primary_mb_mean") is not None
+                else "rss_mb"
+            )
             cur, ref_mean = st.get(f"{metric}_mean"), base.get(f"{metric}_mean")
             if phase != reference and cur is not None and ref_mean:
                 pct = 100 * (cur - ref_mean) / ref_mean
                 if abs(pct) > drift_pct:
-                    warnings.append({"kind": "memory_drift", "group": group, "phase": phase, "metric": metric, "pct": round(pct, 1),
-                                     "message": f"workload drift: {group} {metric} mean {cur} MB in {phase} vs {ref_mean} MB in {reference} ({pct:+.0f} %)"})
+                    warnings.append(
+                        {
+                            "kind": "memory_drift",
+                            "group": group,
+                            "phase": phase,
+                            "metric": metric,
+                            "pct": round(pct, 1),
+                            "message": f"workload drift: {group} {metric} mean {cur} MB in {phase} vs {ref_mean} MB in {reference} ({pct:+.0f} %)",
+                        }
+                    )
             if (st.get("cpu_percent_mean") or 0) > busy_cpu:
-                warnings.append({"kind": "busy", "group": group, "phase": phase, "cpu": st["cpu_percent_mean"],
-                                 "message": f"workload drift: {group} used {st['cpu_percent_mean']} % CPU on average during {phase} (threshold {busy_cpu} %)"})
+                warnings.append(
+                    {
+                        "kind": "busy",
+                        "group": group,
+                        "phase": phase,
+                        "cpu": st["cpu_percent_mean"],
+                        "message": f"workload drift: {group} used {st['cpu_percent_mean']} % CPU on average during {phase} (threshold {busy_cpu} %)",
+                    }
+                )
     return {"reference_phase": reference, "warnings": warnings}
 
 
-def summarize_at(assignment: dict[str, Members], measured: dict[str, dict[str, Any]], checks: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_at(
+    assignment: dict[str, Members],
+    measured: dict[str, dict[str, Any]],
+    checks: list[dict[str, Any]],
+) -> dict[str, Any]:
     """Compact workload summary for system.json."""
     status = {c["group"]: c for c in checks}
-    return {name: {**measured.get(name, {}), "check": status.get(name, {}).get("status"), "check_message": status.get(name, {}).get("message")}
-            for name in assignment}
+    return {
+        name: {
+            **measured.get(name, {}),
+            "check": status.get(name, {}).get("status"),
+            "check_message": status.get(name, {}).get("message"),
+        }
+        for name in assignment
+    }

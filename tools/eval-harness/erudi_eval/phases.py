@@ -19,7 +19,9 @@ __all__ = ["Config", "Run", "OPT_IN", "PHASES", "PHASE_NAMES", "default_model_li
 
 DEFAULT_MODEL_LINK = {"darwin": "lmstudio-community/Qwen3-4B-MLX-4bit"}
 DEFAULT_MODEL_LINK_OTHER = "Qwen/Qwen3-4B-GGUF"
-EMBEDDING_MODEL_ESTIMATE_BYTES = int(1.2 * 1024**3)  # intfloat/multilingual-e5-small in HF cache layout; an estimate
+EMBEDDING_MODEL_ESTIMATE_BYTES = int(
+    1.2 * 1024**3
+)  # intfloat/multilingual-e5-small in HF cache layout; an estimate
 
 COLD_PROMPT = "In one short sentence: what is the capital of France?"
 WARM_PROMPTS = [
@@ -48,6 +50,7 @@ UI_PAGES = [
     ("chat_again", "#/erudi/chat"),
 ]
 
+
 def default_model_link(os_name: str) -> str:
     return DEFAULT_MODEL_LINK.get(os_name, DEFAULT_MODEL_LINK_OTHER)
 
@@ -59,9 +62,16 @@ def phase_preflight(run: Run) -> dict:
     info = system_info(run.layout)
     info["run_id"] = run.run_id
     info["profile"] = run.cfg.profile
-    info["flavour"] = {"requested": run.flavour.name, "file": run.flavour.path, "backend_type": run.flavour.backend_type,
-                       "engine": run.flavour.engine, "model_link": run.model_link(), "gpu": run.flavour.per_process_gpu_memory,
-                       "notes": run.flavour.notes, "artifact_guess": info["app"].get("flavour")}
+    info["flavour"] = {
+        "requested": run.flavour.name,
+        "file": run.flavour.path,
+        "backend_type": run.flavour.backend_type,
+        "engine": run.flavour.engine,
+        "model_link": run.model_link(),
+        "gpu": run.flavour.per_process_gpu_memory,
+        "notes": run.flavour.notes,
+        "artifact_guess": info["app"].get("flavour"),
+    }
     info["machine"] = machine.static_info()
     info["conditions"] = conditions(run.sampler.machine.read(), info["gpus"])
     procs, _ = take_snapshot()
@@ -79,7 +89,9 @@ def phase_preflight(run: Run) -> dict:
         if not ok:
             raise Abort(message)
     elif running or health:
-        raise Abort(f"Erudi is already running ({len(running)} processes, API up={health}); quit it or use --attach")
+        raise Abort(
+            f"Erudi is already running ({len(running)} processes, API up={health}); quit it or use --attach"
+        )
     elif not info["app"]["installed"]:
         raise Abort(f"app not found at {run.layout.app_path} (use --app-path)")
     run.snapshot_storage("start")
@@ -89,17 +101,29 @@ def phase_preflight(run: Run) -> dict:
 def _check_workload(run: Run, procs, erudi_pids: set[int]) -> dict:
     """Verify the declared workload before anything else runs, and record what it weighs at the start."""
     if run.workload is None:
-        return {"profile": run.cfg.profile, "workload_file": None, "note": "no workload file for this profile"}
+        return {
+            "profile": run.cfg.profile,
+            "workload_file": None,
+            "note": "no workload file for this profile",
+        }
     measured, assignment = run.sampler.measure_workload(procs, erudi_pids)
     checks = workload_mod.verify_presence(assignment, run.workload)
     for c in checks:
         run.event("workload_check", **c)
     warnings = [c for c in checks if c["status"] == "warning"]
     if warnings and run.cfg.strict_workload:
-        raise Abort("workload mismatch (--strict-workload): " + "; ".join(f"{c['group']}: {c['message']}" for c in warnings))
+        raise Abort(
+            "workload mismatch (--strict-workload): "
+            + "; ".join(f"{c['group']}: {c['message']}" for c in warnings)
+        )
     shutil.copyfile(run.workload.path, run.dir / "workload.json")
-    return {"profile": run.cfg.profile, "workload_file": run.workload.path, "notes": run.workload.notes,
-            "checks": checks, "groups_at_start": workload_mod.summarize_at(assignment, measured, checks)}
+    return {
+        "profile": run.cfg.profile,
+        "workload_file": run.workload.path,
+        "notes": run.workload.notes,
+        "checks": checks,
+        "groups_at_start": workload_mod.summarize_at(assignment, measured, checks),
+    }
 
 
 def phase_baseline(run: Run) -> dict:
@@ -111,7 +135,9 @@ def phase_baseline(run: Run) -> dict:
     time.sleep(run.cfg.baseline_seconds)
     samples = run.sampler.samples_written - started
     erudi_seen = sorted(run.sampler.member_pids().values())
-    run.event("baseline", seconds=run.cfg.baseline_seconds, samples=samples, erudi_processes=erudi_seen)
+    run.event(
+        "baseline", seconds=run.cfg.baseline_seconds, samples=samples, erudi_processes=erudi_seen
+    )
     if erudi_seen:
         raise PhaseFailed(f"Erudi processes appeared during the baseline: {erudi_seen}")
     return {"seconds": run.cfg.baseline_seconds, "samples": samples}
@@ -131,10 +157,16 @@ def _cold_boot(run: Run) -> dict:
     # and the harness waits for one fast-rate sample so the next one lands within a boot interval.
     before = run.sampler.samples_written
     run.sampler.set_interval(run.cfg.boot_sample_interval)
-    wait_until(lambda: run.sampler.samples_written > before, timeout=max(5.0, 4 * run.cfg.boot_sample_interval), interval=0.01)
+    wait_until(
+        lambda: run.sampler.samples_written > before,
+        timeout=max(5.0, 4 * run.cfg.boot_sample_interval),
+        interval=0.01,
+    )
     t0 = time.time()
     run.t0 = min(run.t0, t0)
-    proc = app_control.launch(run.layout, run.cfg.cdp_port, run.dir / "logs" / "electron-console.log")
+    proc = app_control.launch(
+        run.layout, run.cfg.cdp_port, run.dir / "logs" / "electron-console.log"
+    )
     run.launched_proc = proc
     run.state.main_pid = proc.pid
     run.event("launched", pid=proc.pid, exe=str(run.layout.main_exe))
@@ -145,7 +177,11 @@ def _cold_boot(run: Run) -> dict:
         # Each probe records the first instant it succeeds, so a mark is never delayed by another wait.
         now = time.time()
         if proc.poll() is not None and state["terminal"] is None:
-            state["terminal"] = {"event": "startup_error", "code": "APP_EXITED", "message": f"app process exited with {proc.returncode}"}
+            state["terminal"] = {
+                "event": "startup_error",
+                "code": "APP_EXITED",
+                "message": f"app process exited with {proc.returncode}",
+            }
         if marks["cdp_answering"] is None and run.cdp.version():
             marks["cdp_answering"] = now
         if state["terminal"] is None:
@@ -160,14 +196,18 @@ def _cold_boot(run: Run) -> dict:
             return False
         if terminal["event"] == "startup_error" or marks["health_200"] is not None:
             return True
-        return now - state["terminal_at"] > 60  # ready but health never answered: give up after 60 s
+        return (
+            now - state["terminal_at"] > 60
+        )  # ready but health never answered: give up after 60 s
 
     # CDP, the backend events and health come up independently: poll all of them together, bounded by
     # Electron's 330 s cap, then leave CDP a short grace period if it is still missing.
     wait_until(boot_done, timeout=330 + 60, interval=0.1)
     terminal = state["terminal"]
     if marks["cdp_answering"] is None:
-        marks["cdp_answering"] = wait_until(lambda: run.cdp.version() and time.time(), timeout=10, interval=0.25)
+        marks["cdp_answering"] = wait_until(
+            lambda: run.cdp.version() and time.time(), timeout=10, interval=0.25
+        )
     if marks["cdp_answering"]:
         try:
             run.require_cdp()
@@ -189,8 +229,11 @@ def _cold_boot(run: Run) -> dict:
     ok, message = run.check_flavour()
     if not ok:
         raise PhaseFailed(message)
-    return {"timeline": timeline, "first_run": next((e.get("first_run") for e in events if e["event"] == "starting"), None),
-            "boot_sample_interval_s": run.cfg.boot_sample_interval}
+    return {
+        "timeline": timeline,
+        "first_run": next((e.get("first_run") for e in events if e["event"] == "starting"), None),
+        "boot_sample_interval_s": run.cfg.boot_sample_interval,
+    }
 
 
 def phase_idle_after_boot(run: Run) -> dict:
@@ -205,12 +248,23 @@ def phase_ui_tour(run: Run) -> dict:
     visited = []
     for page, route in UI_PAGES:
         run.cdp.navigate_hash(route)
-        landed = wait_until(lambda: run.cdp.evaluate("location.hash") == route, timeout=10, interval=0.25)
+        landed = wait_until(
+            lambda: run.cdp.evaluate("location.hash") == route, timeout=10, interval=0.25
+        )
         run.settle(5)
         row = run.renderer.record("page", page)
-        visited.append({"page": page, "route": route, "landed": bool(landed), "nodes": (row or {}).get("metrics", {}).get("Nodes")})
+        visited.append(
+            {
+                "page": page,
+                "route": route,
+                "landed": bool(landed),
+                "nodes": (row or {}).get("metrics", {}).get("Nodes"),
+            }
+        )
     if not all(v["landed"] for v in visited):
-        raise PhaseFailed(f"navigation did not land: {[v['route'] for v in visited if not v['landed']]}")
+        raise PhaseFailed(
+            f"navigation did not land: {[v['route'] for v in visited if not v['landed']]}"
+        )
     return {"pages": visited}
 
 
@@ -226,23 +280,42 @@ def phase_model_ready(run: Run) -> dict:
         raise PhaseFailed(str(e)) from e
     if match:
         run.model = match.model
-        run.event("model_bound", llm_id=match.model["id"], link=link, installed_link=match.model.get("link"), name=match.model.get("name"),
-                  matched_by=match.rule, candidates=match.candidates, note=match.note, downloaded_by_harness=False)
-        return {"llm_id": match.model["id"], "link": link, "downloaded_by_harness": False, "matched_by": match.rule, "note": match.note}
+        run.event(
+            "model_bound",
+            llm_id=match.model["id"],
+            link=link,
+            installed_link=match.model.get("link"),
+            name=match.model.get("name"),
+            matched_by=match.rule,
+            candidates=match.candidates,
+            note=match.note,
+            downloaded_by_harness=False,
+        )
+        return {
+            "llm_id": match.model["id"],
+            "link": link,
+            "downloaded_by_harness": False,
+            "matched_by": match.rule,
+            "note": match.note,
+        }
     if run.cfg.no_download:
         raise Skip(f"model {link} not installed and --no-download given")
     remote = [m for m in catalog if m.get("link") == link]
     if not remote:
         raise PhaseFailed(f"model {link} not found in /llms/remote")
     size = remote[0].get("artifact_size_bytes")
-    allowed, why = disk_allows_download(free_disk_bytes(run.layout.data_root), size, run.cfg.disk_headroom_gb)
+    allowed, why = disk_allows_download(
+        free_disk_bytes(run.layout.data_root), size, run.cfg.disk_headroom_gb
+    )
     if not allowed:
         raise Skip(f"download refused: {why}")
     started = time.monotonic()
     job = run.api.post(f"/llms/{remote[0]['id']}/download")
     if not job.ok:
         raise PhaseFailed(f"download start -> {job.status}: {job.body}")
-    job_id = job.body.get("id", job.body.get("job_id"))  # DownloadJobResponse.job_id is serialised under its alias "id"
+    job_id = job.body.get(
+        "id", job.body.get("job_id")
+    )  # DownloadJobResponse.job_id is serialised under its alias "id"
     run.event("download_start", job_id=job_id, link=link, size_bytes=size)
     last_report = [0.0]
 
@@ -250,19 +323,28 @@ def phase_model_ready(run: Run) -> dict:
         st = run.api.get(f"/llms/downloads/{job_id}/status").body or {}
         if time.monotonic() - last_report[0] > 30:
             last_report[0] = time.monotonic()
-            run.event("download_progress", job_id=job_id, progress=st.get("progress"), status=st.get("status"))
+            run.event(
+                "download_progress",
+                job_id=job_id,
+                progress=st.get("progress"),
+                status=st.get("status"),
+            )
         return st if st.get("status") in ("completed", "failed", "cancelled") else None
 
     final = wait_until(poll, timeout=run.cfg.download_timeout, interval=2)
     duration = time.monotonic() - started
     if final is None:
         run.api.post(f"/llms/downloads/{job_id}/cancel")
-        raise PhaseFailed(f"download did not finish within {run.cfg.download_timeout} s (cancelled)")
+        raise PhaseFailed(
+            f"download did not finish within {run.cfg.download_timeout} s (cancelled)"
+        )
     if final["status"] != "completed":
         raise PhaseFailed(f"download {final['status']}: {final.get('error_message')}")
     llm_id = final.get("local_model_id")
     if llm_id is None:
-        found = pick_installed(run.api.get("/llms/local").body or [], catalog, link, str(run.layout.data_root))
+        found = pick_installed(
+            run.api.get("/llms/local").body or [], catalog, link, str(run.layout.data_root)
+        )
         llm_id = found.model["id"] if found else None
     if llm_id is None:
         raise PhaseFailed(f"download completed but no local model with link {link} was found")
@@ -286,11 +368,18 @@ def phase_chat_cold(run: Run) -> dict:
     model = run.require_model()
     run.conversation_id = run.create_conversation(model["id"])
     turn = run.run_turn(run.conversation_id, COLD_PROMPT, "cold", {model["id"]})
-    facts = run.record_flavour_facts()  # the inference process exists now: check its shape and read its flags
+    facts = (
+        run.record_flavour_facts()
+    )  # the inference process exists now: check its shape and read its flags
     run.copy_logs()
     run.settle(30)
-    return {"conversation_id": run.conversation_id, "flavour_facts": facts,
-            "turn": {k: turn[k] for k in ("ttft_s", "wall_s", "generation_s", "answer_chars_per_s", "cold")}}
+    return {
+        "conversation_id": run.conversation_id,
+        "flavour_facts": facts,
+        "turn": {
+            k: turn[k] for k in ("ttft_s", "wall_s", "generation_s", "answer_chars_per_s", "cold")
+        },
+    }
 
 
 def phase_chat_warm(run: Run) -> dict:
@@ -299,7 +388,9 @@ def phase_chat_warm(run: Run) -> dict:
     if not run.conversation_id:
         raise Skip("no conversation (chat_cold did not succeed)")
     for i in range(run.cfg.warm_turns):
-        run.run_turn(run.conversation_id, WARM_PROMPTS[i % len(WARM_PROMPTS)], "warm", {model["id"]})
+        run.run_turn(
+            run.conversation_id, WARM_PROMPTS[i % len(WARM_PROMPTS)], "warm", {model["id"]}
+        )
     run.copy_logs()
     run.settle(30)
     return {"turns": run.cfg.warm_turns}
@@ -313,7 +404,11 @@ def phase_ui_stream(run: Run) -> dict:
     cid = run.conversation_id
     route = f"#/erudi/conversations/{cid}"
     run.cdp.navigate_hash(route)
-    ready = wait_until(lambda: (lambda s: s and not s["disabled"])(run.cdp.composer_state()), timeout=30, interval=0.5)
+    ready = wait_until(
+        lambda: (lambda s: s and not s["disabled"])(run.cdp.composer_state()),
+        timeout=30,
+        interval=0.5,
+    )
     if not ready:
         raise PhaseFailed("composer textarea not found or disabled on the conversation page")
     before, _ = run.message_count(cid)
@@ -338,7 +433,13 @@ def phase_ui_stream(run: Run) -> dict:
     finished = wait_until(done, timeout=run.cfg.turn_timeout, interval=2)
     run.last_use_t = time.time()
     duration = time.monotonic() - submitted
-    run.event("ui_turn", conversation_id=cid, submit_method=method, completed=bool(finished), duration_s=round(duration, 2))
+    run.event(
+        "ui_turn",
+        conversation_id=cid,
+        submit_method=method,
+        completed=bool(finished),
+        duration_s=round(duration, 2),
+    )
     if not finished:
         raise PhaseFailed("UI turn not persisted within the turn timeout")
     run.renderer.record("after_stream", route)
@@ -389,20 +490,32 @@ def phase_embedding_model(run: Run) -> dict:
     if not st.get("downloading"):
         if run.cfg.no_download:
             raise Skip("embedding model not available and --no-download given")
-        allowed, why = disk_allows_download(free_disk_bytes(run.layout.data_root), EMBEDDING_MODEL_ESTIMATE_BYTES, run.cfg.disk_headroom_gb)
+        allowed, why = disk_allows_download(
+            free_disk_bytes(run.layout.data_root),
+            EMBEDDING_MODEL_ESTIMATE_BYTES,
+            run.cfg.disk_headroom_gb,
+        )
         if not allowed:
             raise Skip(f"download refused: {why} (size is an estimate)")
         run.api.post("/knowledge_base/embedding-model/download")
     started = time.monotonic()
     final = wait_until(
-        lambda: (lambda s: s if s.get("available") or s.get("error") else None)(run.api.get("/knowledge_base/embedding-model/status").body or {}),
+        lambda: (lambda s: s if s.get("available") or s.get("error") else None)(
+            run.api.get("/knowledge_base/embedding-model/status").body or {}
+        ),
         timeout=1800,
         interval=2,
     )
     if not final or not final.get("available"):
-        raise PhaseFailed(f"embedding model download failed: {(final or {}).get('error') or 'timeout'}")
+        raise PhaseFailed(
+            f"embedding model download failed: {(final or {}).get('error') or 'timeout'}"
+        )
     run.embedding_ready = True
-    data = {"available": True, "downloaded_by_harness": True, "duration_s": round(time.monotonic() - started, 1)}
+    data = {
+        "available": True,
+        "downloaded_by_harness": True,
+        "duration_s": round(time.monotonic() - started, 1),
+    }
     run.event("embedding_download", **data)
     return data
 
@@ -426,19 +539,35 @@ def _ingest(run: Run, corpus: Path, suffix: str) -> dict:
     name = f"erudi-eval {run.run_id[:16]} {suffix}"
     backend_before = (run.sampler.latest or {}).get("totals_mb", {}).get("backend")
     started = time.monotonic()
-    r = run.api.post("/knowledge_base/create", {"paths": paths, "selectedModel": model["id"], "modelName": name, "description": f"erudi-eval run {run.run_id}"})
+    r = run.api.post(
+        "/knowledge_base/create",
+        {
+            "paths": paths,
+            "selectedModel": model["id"],
+            "modelName": name,
+            "description": f"erudi-eval run {run.run_id}",
+        },
+    )
     if not r.ok:
         raise PhaseFailed(f"knowledge_base/create -> {r.status}: {r.body}")
     assistant_id = int(r.body["model_id"])
     run.created["assistants"].append(assistant_id)
     final = wait_until(
-        lambda: (lambda s: s if s.get("status") in ("completed", "failed") else None)(run.api.get(f"/knowledge_base/{assistant_id}/status").body or {}),
+        lambda: (lambda s: s if s.get("status") in ("completed", "failed") else None)(
+            run.api.get(f"/knowledge_base/{assistant_id}/status").body or {}
+        ),
         timeout=3600,
         interval=2,
     )
     duration = time.monotonic() - started
     backend_after = (run.sampler.latest or {}).get("totals_mb", {}).get("backend")
-    data = {"assistant_id": assistant_id, "files": len(paths), "duration_s": round(duration, 1), "backend_mb_before": backend_before, "backend_mb_after": backend_after}
+    data = {
+        "assistant_id": assistant_id,
+        "files": len(paths),
+        "duration_s": round(duration, 1),
+        "backend_mb_before": backend_before,
+        "backend_mb_after": backend_after,
+    }
     run.event("kb_ingest", **data, status=(final or {}).get("status"))
     if not final:
         raise PhaseFailed("KB ingestion did not finish within 3600 s")
@@ -464,15 +593,27 @@ def phase_kb_query(run: Run) -> dict:
     for q in KB_QUESTIONS:
         start = time.time()
         turn = run.run_turn(cid, q, "kb", {run.kb_assistant_id, model["id"]})
-        modes = [ln for ln in lifecycle.find_log_lines(run.layout.backend_log_dir, "Turn mode:", start - 1) if turn["request_id"] in ln] or \
-            lifecycle.find_log_lines(run.layout.backend_log_dir, "Turn mode:", start - 1)
+        modes = [
+            ln
+            for ln in lifecycle.find_log_lines(run.layout.backend_log_dir, "Turn mode:", start - 1)
+            if turn["request_id"] in ln
+        ] or lifecycle.find_log_lines(run.layout.backend_log_dir, "Turn mode:", start - 1)
         kb_mode = any("KB" in ln for ln in modes)
         searched = "search_knowledge_base" in turn["tool_calls"]
-        evidence.append({"request_id": turn["request_id"], "tool_calls": turn["tool_calls"], "turn_mode_lines": [ln[-200:] for ln in modes[:2]], "kb_searched": searched or kb_mode})
+        evidence.append(
+            {
+                "request_id": turn["request_id"],
+                "tool_calls": turn["tool_calls"],
+                "turn_mode_lines": [ln[-200:] for ln in modes[:2]],
+                "kb_searched": searched or kb_mode,
+            }
+        )
     run.event("kb_evidence", rows=evidence)
     run.copy_logs()
     if not all(e["kb_searched"] for e in evidence):
-        raise PhaseFailed("no search_knowledge_base tool call and no KB turn mode in backend.log: KB numbers not trustworthy")
+        raise PhaseFailed(
+            "no search_knowledge_base tool call and no KB turn mode in backend.log: KB numbers not trustworthy"
+        )
     run.settle(30)
     return {"conversation_id": cid, "evidence": evidence}
 
@@ -502,7 +643,11 @@ def phase_arena(run: Run) -> dict:
     total_chars = 0
     # NDJSON: `answer` events, and one `error` event for a failed turn. The
     # first item of stream_lines is the request id, not a line of the body.
-    lines = run.api.stream_lines(f"/arena/{model['id']}/query", {"question": ARENA_QUESTION}, read_timeout=run.cfg.turn_timeout)
+    lines = run.api.stream_lines(
+        f"/arena/{model['id']}/query",
+        {"question": ARENA_QUESTION},
+        read_timeout=run.cfg.turn_timeout,
+    )
     next(lines, None)
     for t, event in parse_ndjson(lines):
         if event.get("t") == "error":
@@ -517,7 +662,11 @@ def phase_arena(run: Run) -> dict:
     run.last_use_t = time.time()
     if first is None:
         raise PhaseFailed("arena stream returned no text")
-    data = {"ttft_s": round(first - sent, 3), "duration_s": round(chars - sent, 3), "chars": total_chars}
+    data = {
+        "ttft_s": round(first - sent, 3),
+        "duration_s": round(chars - sent, 3),
+        "chars": total_chars,
+    }
     run.event("arena_turn", **data)
     run.settle(30)
     return data
@@ -529,7 +678,11 @@ def phase_idle_unload(run: Run) -> dict:
         raise Skip("no inference process resident")
     run.copy_logs()  # mlx-child logs are deleted on an orderly stop
     started = time.monotonic()
-    gone = wait_until(lambda: "inference" not in run.sampler.categories_present(), timeout=run.cfg.unload_timeout, interval=5)
+    gone = wait_until(
+        lambda: "inference" not in run.sampler.categories_present(),
+        timeout=run.cfg.unload_timeout,
+        interval=5,
+    )
     if not gone:
         raise PhaseFailed(f"inference process still resident after {run.cfg.unload_timeout} s")
     t_gone = time.time()
@@ -547,9 +700,16 @@ def phase_cleanup(run: Run) -> dict:
     run.require_app()
     actions = []
     for cid in run.created["conversations"]:
-        actions.append({"delete": f"conversation {cid}", "status": run.api.delete(f"/conversations/{cid}").status})
+        actions.append(
+            {
+                "delete": f"conversation {cid}",
+                "status": run.api.delete(f"/conversations/{cid}").status,
+            }
+        )
     for aid in run.created["assistants"]:
-        actions.append({"delete": f"assistant {aid}", "status": run.api.delete(f"/llms/{aid}").status})
+        actions.append(
+            {"delete": f"assistant {aid}", "status": run.api.delete(f"/llms/{aid}").status}
+        )
     for mid in run.created["models"]:
         # Never orphan_dependents=true: a 409 means something the harness did not create depends on it.
         actions.append({"delete": f"model {mid}", "status": run.api.delete(f"/llms/{mid}").status})
@@ -621,7 +781,9 @@ def phase_quit(run: Run) -> dict:
     run.event("quit_result", **data)
     run.snapshot_storage("end")
     if checkpoints.get("plus_30s"):
-        raise PhaseFailed(f"{len(checkpoints['plus_30s'])} process(es) still alive 30 s after quit: {checkpoints['plus_30s']}")
+        raise PhaseFailed(
+            f"{len(checkpoints['plus_30s'])} process(es) still alive 30 s after quit: {checkpoints['plus_30s']}"
+        )
     return data
 
 
@@ -648,4 +810,3 @@ PHASES: list[tuple[str, Callable[[Run], dict | None]]] = [
     ("quit", phase_quit),
 ]
 PHASE_NAMES = [n for n, _ in PHASES]
-

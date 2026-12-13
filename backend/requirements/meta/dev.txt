@@ -8,6 +8,8 @@ pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 pytest-timeout==2.4.0  # a hung test must fail, not eat the whole job (#335)
 httpx==0.28.1  # For FastAPI testing
+# tools/eval-harness drives the app's DevTools endpoint with it; its tests run in backend-ci.
+websocket-client==1.9.2
 # transformers: the app needs it on macOS only (meta/mac-silicon-specs.txt), but
 # tests on every OS import it: test_e5_tokenizer holds the frozen e5 tokenizer to
 # transformers' ids and chunks, test_tool_capability, test_system_role_capability

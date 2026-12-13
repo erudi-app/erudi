@@ -21,7 +21,9 @@ def test_mac_rusage_current_process():
 
 @mac_only
 def test_mac_rusage_child_process_and_dead_pid():
-    child = subprocess.Popen([sys.executable, "-c", "import time; b = bytearray(64*1024*1024); time.sleep(20)"])
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; b = bytearray(64*1024*1024); time.sleep(20)"]
+    )
     try:
         time.sleep(1.0)
         r = memory.mac_rusage(child.pid)
@@ -53,7 +55,16 @@ def test_read_process_exited_records_error_not_raise():
 
 def test_parse_nvidia_smi():
     gpus = parse_smi_gpus("0, NVIDIA GeForce RTX 4070, 12282, 3100, 17, 560.94\n")
-    assert gpus == [{"index": 0, "name": "NVIDIA GeForce RTX 4070", "total_mb": 12282.0, "used_mb": 3100.0, "util_pct": 17.0, "driver": "560.94"}]
+    assert gpus == [
+        {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 4070",
+            "total_mb": 12282.0,
+            "used_mb": 3100.0,
+            "util_pct": 17.0,
+            "driver": "560.94",
+        }
+    ]
     apps = parse_smi_apps("4242, 2900\n5151, [N/A]\n")
     assert apps == {4242: 2900.0, 5151: None}
 
