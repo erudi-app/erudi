@@ -3950,14 +3950,34 @@ class AgentRunner:
         self, thread_id: str, *, timeout: Optional[float] = None
     ) -> None:
         """Clear the thread's pending truncation, once the table side of the
-        edit is committed (or found already done). One state write, bounded
-        (``timeout``; default ``PENDING_CLEAR_TIMEOUT_S``, the short bound of
-        the repair inside a gesture's exclusive section, whose budget stays
-        under ``turns.SECTION_WAIT_S``; the clear after an edit's commit, out
-        of the section, passes ``PENDING_CLEAR_SETTLED_TIMEOUT_S``); a
-        failure raises -- the caller tolerates it, the key is cleared at the
-        next gesture or turn (``_settle_pending_truncation``)."""
+        edit is committed (or found already done). Bounded (``timeout``;
+        default ``PENDING_CLEAR_TIMEOUT_S``, the short bound of the repair
+        inside a gesture's exclusive section, whose budget stays under
+        ``turns.SECTION_WAIT_S``; the clear after an edit's commit, out of
+        the section, passes ``PENDING_CLEAR_SETTLED_TIMEOUT_S``); a failure
+        raises -- the caller tolerates it, the key is cleared at the next
+        gesture or turn (``_settle_pending_truncation``).
+
+        On the PostgreSQL saver the key's stored versions are overwritten in
+        place (``checkpoint.overwrite_channel_value``): the clear runs
+        outside the conversation's exclusive section, where a compaction can
+        write the thread alongside it, and a clear through ``aupdate_state``
+        -- read then write, two lock acquisitions -- would make its own
+        checkpoint the latest and lose the compaction's. The in-memory saver
+        of the tests keeps the ``aupdate_state`` write (its callers hold the
+        conversation; the race needs the real app's writers)."""
         if self.checkpointer is None:
+            return
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+        if isinstance(self.checkpointer, AsyncPostgresSaver):
+            from src.agents.checkpoint import overwrite_channel_value
+
+            await asyncio.wait_for(
+                overwrite_channel_value(self.checkpointer, thread_id, PENDING_TRUNCATION_KEY, None),
+                timeout=timeout if timeout is not None else PENDING_CLEAR_TIMEOUT_S,
+            )
+            _NO_PENDING_TRUNCATION.add(thread_id)
             return
         from langchain.agents import create_agent
 

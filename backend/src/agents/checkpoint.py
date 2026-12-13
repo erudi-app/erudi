@@ -101,6 +101,54 @@ _CHANNEL_SQL = """
 """
 
 
+# Every stored version of one channel of the thread, overwritten in place.
+_OVERWRITE_CHANNEL_SQL = """
+    UPDATE checkpoint_blobs SET type = %(type)s, blob = %(blob)s
+    WHERE thread_id = %(thread)s AND channel = %(channel)s
+"""
+
+
+async def overwrite_channel_value(
+    checkpointer: BaseCheckpointSaver, thread_id: str, channel: str, value
+) -> None:
+    """Overwrite every stored version of ``channel`` on the thread with
+    ``value``, in place: no checkpoint is created.
+
+    This is how the pending-truncation key is cleared on the PostgreSQL
+    saver. A clear through ``aupdate_state`` writes a NEW latest checkpoint
+    built on the state it read -- under two separate lock acquisitions -- so
+    a compaction (or any other thread writer) writing in between would lose
+    its own checkpoint to the clear's. Rewriting the channel's blob rows is
+    one statement under one lock acquisition: whatever checkpoint is or
+    becomes the latest reads the overwritten value through its version
+    reference, and no other channel (no message, no summary) is touched. Only
+    valid for a channel this application alone writes, whose non-None values
+    are never stored inline (a dict always gets a blob row); a value a
+    checkpoint stores inline (an earlier clear's None) is already what a
+    clear writes. Only for the single-connection ``AsyncPostgresSaver``
+    (``TypeError`` otherwise, like ``prune_thread``).
+    """
+    if not isinstance(checkpointer, AsyncPostgresSaver):
+        raise TypeError(f"no in-place channel write on a {type(checkpointer).__name__}")
+    if not isinstance(checkpointer.conn, AsyncConnection):
+        raise TypeError(
+            f"the checkpointer holds a {type(checkpointer.conn).__name__}, not the single "
+            f"AsyncConnection a channel is written on"
+        )
+    blob_type, blob = checkpointer.serde.dumps_typed(value)
+    async with checkpointer.lock, checkpointer.conn.transaction():
+        async with checkpointer.conn.cursor(row_factory=tuple_row) as cursor:
+            await cursor.execute(
+                _OVERWRITE_CHANNEL_SQL,
+                {
+                    "thread": str(thread_id),
+                    "channel": channel,
+                    "type": blob_type,
+                    "blob": blob,
+                },
+            )
+
+
 async def read_channel_value(
     checkpointer: BaseCheckpointSaver, thread_id: str, channel: str
 ) -> Optional[object]:

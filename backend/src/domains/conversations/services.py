@@ -66,7 +66,7 @@ from src.domains.llms.repository import detect_supports_vision
 from src.domains.conversations.regenerate import (
     HISTORY_UNCLEAR,
     NOTHING_TO_REGENERATE,
-    REFUSAL_MESSAGES,
+    NOTHING_TO_REGENERATE_AFTER_REPAIR_MESSAGE,
     TURN_IN_PROGRESS,
     StoredQuestion,
     UserRow,
@@ -721,7 +721,9 @@ class ConversationService:
         # A truncation an edit left half-done is finished first (B-1). Never
         # ``cache_clean``: a take-back goes on past its bounded waits with
         # earlier work possibly still open.
-        await self._settle_pending_truncation(conversation_id, cache_clean=False)
+        _pending, repaired = await self._settle_pending_truncation(
+            conversation_id, cache_clean=False
+        )
         # The user row stays locked from here to the table's commit.
         tail, empties = await run_in_threadpool(
             self._lock_turn_tail, conversation_id, client_turn_id
@@ -744,7 +746,10 @@ class ConversationService:
             f"Turn taken back in conversation {conversation_id}: rows_removed={len(tail)}, "
             f"thread_messages_removed={thread_removed}, title_reset={title_reset}"
         )
-        return {"removed": bool(tail or thread_removed), "title_reset": title_reset}
+        # ``repaired``: the entry's repair deleted the stale rows a half-done
+        # truncation left (the named turn may have been among them) -- the
+        # conversation DID change, and ``removed: false`` would say it did not.
+        return {"removed": bool(tail or thread_removed or repaired), "title_reset": title_reset}
 
     def _lock_turn_tail(self, conversation_id: int, client_turn_id: str) -> tuple[list, bool]:
         """The turn's rows (``get_turn_tail``, its user row locked) and
@@ -926,10 +931,19 @@ class ConversationService:
         thread_id = str(conversation_id)
         # A truncation an edit left half-done is finished first (B-1): this
         # gesture holds the conversation alone.
-        await self._settle_pending_truncation(conversation_id)
-        tail, rows, has_earlier = await run_in_threadpool(
-            self._lock_question, conversation_id, message_id
-        )
+        _pending, repaired = await self._settle_pending_truncation(conversation_id)
+        try:
+            tail, rows, has_earlier = await run_in_threadpool(
+                self._lock_question, conversation_id, message_id
+            )
+        except StateConflictException as exc:
+            if repaired and (exc.detail or {}).get("reason") == NOTHING_TO_REGENERATE:
+                # The repair just deleted rows (the named question may have
+                # been among them): "nothing was changed" would be false.
+                raise regenerate_conflict(
+                    NOTHING_TO_REGENERATE, message=NOTHING_TO_REGENERATE_AFTER_REPAIR_MESSAGE
+                )
+            raise
         try:
             reached = locate(await self.runner.athread_questions(thread_id), rows)
             stored = rebuild(rows[-1], reached)
@@ -1703,6 +1717,51 @@ class ConversationService:
             yield _ndjson(_done_event(None, None))
             return
 
+        if not payload.regenerate and payload.edit_of_message_id is None:
+            # A truncation an edit left half-done is finished before this
+            # turn writes anything (B-1), and before the conversation and its
+            # model are loaded: the repair's commit (or its released read)
+            # would expire them, and their next attribute read would then hit
+            # the database on the event loop. The turn holds the conversation
+            # alone here (``wait_for_open`` above; later work waits for it)
+            # -- a title still open only writes the name, so it never defers
+            # the repair; any other work still open past the wait does: the
+            # repair then waits for the next gesture or turn (safe, the
+            # ceiling bounds what it deletes -- a manual compaction has no
+            # repair of its own). The writes run to their end whatever
+            # cancellation is in flight; a repair failure the cancellation
+            # would hide is recorded here.
+            still_open = conversation_turns.open_before(conversation_id, turn)
+            if not any(kind != "title" for kind in still_open):
+                settle = asyncio.get_running_loop().create_task(
+                    self._settle_pending_truncation(conversation_id)
+                )
+                absorbed = await wait_shielded(settle)
+                failure = None if settle.cancelled() else settle.exception()
+                if failure is not None:
+                    # The response has started (an NDJSON stream), so no
+                    # exception handler will see this: the record is written
+                    # here, retrieved from the task whether or not a
+                    # cancellation would hide it.
+                    logger.error(
+                        f"The repair of a half-done truncation of conversation "
+                        f"{conversation_id} failed; the turn is refused",
+                        exc_info=failure,
+                    )
+                if absorbed:
+                    raise asyncio.CancelledError()
+                if failure is not None:
+                    yield _ndjson(
+                        {
+                            "t": "error",
+                            "text": ERROR_MESSAGE,
+                            "detail": error_detail(failure),
+                            "request_id": get_request_id(),
+                        }
+                    )
+                    yield _ndjson(_done_event(None, None))
+                    return
+
         try:
             conversation, llm = await run_in_threadpool(
                 self._load_conversation_and_llm, conversation_id
@@ -1810,7 +1869,9 @@ class ConversationService:
                     yield _ndjson(
                         {
                             "t": "error",
-                            "text": f"{ERROR_SENTINEL} {REFUSAL_MESSAGES[reason]}",
+                            # The exception's own line: a refusal right after
+                            # a repair carries its special wording.
+                            "text": f"{ERROR_SENTINEL} {exc.message}",
                             "refused": reason,
                             "request_id": get_request_id(),
                         }
@@ -1887,21 +1948,6 @@ class ConversationService:
                 # delimited blocks ahead of the user's words. Blocking
                 # parsing -> threadpool.
                 attachments = await run_in_threadpool(resolve_attachments, payload.attachments)
-                # A truncation an edit left half-done is finished before this
-                # turn writes anything (B-1): the turn holds the conversation
-                # alone here (``wait_for_open`` above; later work waits for
-                # it) -- a title still open only writes the name, so it never
-                # defers the repair; any other work still open past the wait
-                # does (its own entry repairs instead). The writes run to
-                # their end whatever cancellation is in flight.
-                still_open = conversation_turns.open_before(conversation_id, turn)
-                if not any(kind != "title" for kind in still_open):
-                    settle = asyncio.get_running_loop().create_task(
-                        self._settle_pending_truncation(conversation_id)
-                    )
-                    if await wait_shielded(settle):
-                        raise asyncio.CancelledError()
-                    settle.result()
                 # Read BEFORE the user message is persisted: a new conversation
                 # shows its first-reply hint, not the idle-reload notice.
                 has_turns = await run_in_threadpool(self.message_repo.has_messages, conversation_id)

@@ -1761,7 +1761,9 @@ the table's commit. A failure between the two leaves the turn's rows, and the ta
 error; nothing retries it, and a new take-back request for the same turn removes the rows then
 (the thread no longer holds the question, so it is not written again). `removed` is false when
 neither store held the turn (the abort landed before the question was written, or the turn was
-already taken back): nothing is removed. The message sent again after a take-back is a new turn
+already taken back) **and** the take-back's entry did not finish a half-done
+[edit truncation](#edit-a-message) either: when that repair deleted rows (the named turn possibly
+among them), `removed` is true — the conversation did change. The message sent again after a take-back is a new turn
 with a **new** `client_turn_id`: the old one names the taken-back turn, and a query reusing it is a
 409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
 interface offers the action only while the turn runs. An ephemeral conversation is taken back the
@@ -1937,8 +1939,9 @@ behind the prune batches of the thread's older checkpoints). When the backend di
 write fails between the two, the key stays, and the next entry into the conversation finishes the
 work (`ConversationService._settle_pending_truncation`). Exactly these settle the key: the entry
 of every gesture (an edit, a regenerate, a take-back), the start of a turn — unless work other
-than a title is still open past the turn's bounded wait, in which case that work's own entry
-repairs instead — and the [settle of the queued messages](#queued-messages), which writes rows at
+than a title is still open past the turn's bounded wait, in which case the repair waits for the
+next gesture or turn (a manual compaction never repairs; safe, the ceiling bounds what a later
+repair deletes) — and the [settle of the queued messages](#queued-messages), which writes rows at
 every reload, right after a crash included. The target row still there means the table was never
 written: the target's rows **up to the ceiling** are deleted (one `WARNING` line — the app
 finishing on its own what the edit's already-logged failure left; rows written above the ceiling
