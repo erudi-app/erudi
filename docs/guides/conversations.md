@@ -1399,8 +1399,9 @@ else).
 
 The fetch is read only. When the thread carries a truncation an [edit](#edit-a-message) left
 half-done (its key still set, its target row still there), the fetch says so — one `WARNING` per
-key — and repairs nothing: a GET deletes no rows and never races a gesture in flight; the next
-gesture or turn finishes the truncation.
+key, and only while no work is open on the conversation (an edit in flight shows its key between
+its two writes, which is not a defect) — and repairs nothing: a GET deletes no rows and never races
+a gesture in flight; the next gesture or turn finishes the truncation.
 
 `GET /erudi/conversations/` lists conversations without their messages (and
 `GET /erudi/conversations/search?q=` finds some, see [Search the history](#search-the-history));

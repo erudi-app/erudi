@@ -37,8 +37,15 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+import src.agents.runner as agent_runner
 import src.domains.conversations.turns as turns_module
-from src.agents.runner import PENDING_TRUNCATION_KEY, AgentRunner, ThreadQuestion
+from src.agents.runner import (
+    PENDING_CLEAR_TIMEOUT_S,
+    PENDING_TRUNCATION_KEY,
+    RETRACT_WRITE_TIMEOUT_S,
+    AgentRunner,
+    ThreadQuestion,
+)
 from src.core import config
 from src.core.exceptions import StateConflictException
 from src.domains.conversations.schemas import ConversationQuery
@@ -855,6 +862,72 @@ class TestPendingTruncation:
         assert len(warnings) == 1
         assert _rows(service, conversation.id) == rows_before
         assert await _pending(checkpointer, conversation.id) is not None
+
+    def test_the_section_budget_holds_with_the_repair_clear(self):
+        """The repair at a gesture's entry adds one bounded state write (the
+        key's clear) inside the exclusive section: the section's bounded
+        waits must stay under what the work after it waits for the section."""
+        assert (
+            turns_module.OPEN_WORK_WAIT_S + PENDING_CLEAR_TIMEOUT_S + RETRACT_WRITE_TIMEOUT_S
+            < turns_module.SECTION_WAIT_S
+        )
+
+    async def test_a_clean_thread_is_not_read_again(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A turn's start caches 'no pending key' for its thread: the next
+        fetch detection answers from the cache, without deserializing a
+        checkpoint; an edit that writes the key drops the entry first."""
+        _recording(monkeypatch, "A1", "A2", "A3")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        assert str(conversation.id) in agent_runner._NO_PENDING_TRUNCATION
+
+        reads = {"n": 0}
+        original = checkpointer.aget_tuple
+
+        async def counting(config):
+            reads["n"] += 1
+            return await original(config)
+
+        monkeypatch.setattr(checkpointer, "aget_tuple", counting)
+        await service.warn_pending_truncation(conversation.id)
+        assert reads["n"] == 0
+
+        # A broken edit writes the key: the thread leaves the clean cache,
+        # and the detection reads again.
+        await _send(service, conversation.id, "q2", TURN_2)
+        target_id = _user_row_id(service, conversation.id, "q2")
+        _break_table_write_once(monkeypatch)
+        await _edit(service, conversation.id, target_id, TURN_4, "q2 edited")
+        assert str(conversation.id) not in agent_runner._NO_PENDING_TRUNCATION
+        await service.warn_pending_truncation(conversation.id)
+        assert reads["n"] > 0
+
+    async def test_a_fetch_during_open_work_says_nothing(
+        self, test_db_session, mock_llm, monkeypatch, engine, caplog
+    ):
+        """A key seen while a gesture or a turn is in flight is not a defect
+        (the edit sits between its two writes): the detection stays silent
+        while work is open on the conversation."""
+        _recording(monkeypatch, "A1", "A2", "A3")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await self._broken_edit(service, conversation, monkeypatch)
+        stuck = conversation_turns.begin(conversation.id, kind="turn")
+        try:
+            with caplog.at_level(logging.WARNING):
+                await service.warn_pending_truncation(conversation.id)
+        finally:
+            conversation_turns.end(conversation.id, stuck)
+        assert not [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING and "truncation" in r.getMessage()
+        ]
 
     async def test_a_retract_entry_finishes_the_truncation_first(
         self, test_db_session, mock_llm, monkeypatch, engine

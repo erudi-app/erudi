@@ -1262,7 +1262,9 @@ class ConversationService:
         edit may reuse them, and a conversation delete cleans its folder."""
         if self.checkpointer is None:
             return None
-        pending = await self.runner.apending_truncation(str(conversation_id))
+        # The caller holds the conversation alone: a clean read is cached, so
+        # the turns stop reading a checkpoint to learn there is no key.
+        pending = await self.runner.apending_truncation(str(conversation_id), cache_clean=True)
         if not pending:
             return None
         tail = await run_in_threadpool(
@@ -1314,8 +1316,14 @@ class ConversationService:
         """Say -- once per pending key, never writing anything -- that the
         conversation holds rows a half-done truncation already removed from
         the thread (``GET /{id}/fetch_messages`` detects, the next gesture or
-        turn repairs). A read can run alongside a gesture: detection only."""
+        turn repairs). A read can run alongside a gesture: detection only,
+        and only while no work is open on the conversation -- an edit in
+        flight shows its key with its target still present between its two
+        writes, which is not a defect (and its own flow clears or repairs
+        it)."""
         if self.checkpointer is None:
+            return
+        if conversation_turns.open_work(conversation_id):
             return
         try:
             pending = await self.runner.apending_truncation(str(conversation_id))
@@ -1343,6 +1351,10 @@ class ConversationService:
         )
         if not target_exists:
             return
+        if len(_PENDING_TRUNCATION_WARNED) > 256:
+            # Bounded: the keys are one per crashed edit, so this never fills
+            # in practice; a cleared set warns a key once more at worst.
+            _PENDING_TRUNCATION_WARNED.clear()
         _PENDING_TRUNCATION_WARNED.add(key)
         logger.warning(
             f"Conversation {conversation_id}: rows below message {pending.get('message_id')} "

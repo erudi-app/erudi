@@ -375,6 +375,21 @@ COMPACTION_PAUSE_KEY = "erudi_compaction_paused_at"
 # writes: the next gesture or turn finishes the table truncation from it
 # (``ConversationService._settle_pending_truncation``).
 PENDING_TRUNCATION_KEY = "erudi_pending_truncation"
+# How long clearing the pending key may take: short, because the repair of a
+# half-done truncation runs it inside a gesture's exclusive section, whose
+# budget stays under what the work after the section waits
+# (``turns.SECTION_WAIT_S``: 15 + 2 + 10 < 30), and because a clear that
+# fails is tolerated everywhere -- the key's target is gone, so the next
+# gesture or turn clears it and deletes nothing.
+PENDING_CLEAR_TIMEOUT_S = 2.0
+# The threads known to carry no pending truncation, so the turns and the
+# message fetches do not read a checkpoint to learn it again (the state read
+# deserializes the whole message list). Fed only where no write can race it:
+# a clear that committed, and a read that found nothing while its caller held
+# the conversation alone (``cache_clean``); a truncation that writes the key
+# removes its thread first. A stale entry after a thread is deleted is
+# harmless: a fresh thread has no key.
+_NO_PENDING_TRUNCATION: set = set()
 
 
 def summarization_triggers(working_window: Optional[int], pct: int) -> list:
@@ -3854,6 +3869,9 @@ class AgentRunner:
         if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:
             update[COMPACTION_PAUSE_KEY] = None
         if pending is not None:
+            # Before the write: a reader never finds the cache clean while
+            # the key is committed.
+            _NO_PENDING_TRUNCATION.discard(thread_id)
             update[PENDING_TRUNCATION_KEY] = pending
         agent = create_agent(
             _thread_editor_model_class()(),
@@ -3877,22 +3895,38 @@ class AgentRunner:
             engine.forget_prefix(f"conv:{thread_id}")
         return len(removed)
 
-    async def apending_truncation(self, thread_id: str) -> Optional[dict]:
+    async def apending_truncation(
+        self, thread_id: str, *, cache_clean: bool = False
+    ) -> Optional[dict]:
         """The thread's pending truncation (``PENDING_TRUNCATION_KEY``), read
-        on the committed checkpoint, or None: no key, or no checkpointer."""
+        on the committed checkpoint, or None: no key, or no checkpointer.
+
+        A thread known clean (``_NO_PENDING_TRUNCATION``) is answered without
+        reading the checkpoint, whose state read deserializes the whole
+        message list. ``cache_clean`` records a clean read there -- only for
+        a caller that holds the conversation alone (a gesture's entry, a
+        turn's start), where no truncation can be writing the key alongside
+        the read; the message fetch, which can run alongside a gesture,
+        never records."""
         if self.checkpointer is None:
             return None
-        checkpoint = await self.checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
-        if checkpoint is None:
+        if thread_id in _NO_PENDING_TRUNCATION:
             return None
-        values = (checkpoint.checkpoint or {}).get("channel_values") or {}
-        return values.get(PENDING_TRUNCATION_KEY)
+        checkpoint = await self.checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
+        values = ((checkpoint.checkpoint or {}).get("channel_values") or {}) if checkpoint else {}
+        pending = values.get(PENDING_TRUNCATION_KEY)
+        if pending is None and cache_clean:
+            _NO_PENDING_TRUNCATION.add(thread_id)
+        return pending
 
     async def aclear_pending_truncation(self, thread_id: str) -> None:
         """Clear the thread's pending truncation, once the table side of the
-        edit is committed (or found already done). One bounded state write;
-        a failure raises -- the caller tolerates it, the key is cleared at
-        the next gesture or turn (``_settle_pending_truncation``)."""
+        edit is committed (or found already done). One state write, bounded
+        short (``PENDING_CLEAR_TIMEOUT_S``: the repair runs it inside a
+        gesture's exclusive section, whose budget stays under
+        ``turns.SECTION_WAIT_S``); a failure raises -- the caller tolerates
+        it, the key is cleared at the next gesture or turn
+        (``_settle_pending_truncation``)."""
         if self.checkpointer is None:
             return
         from langchain.agents import create_agent
@@ -3911,8 +3945,9 @@ class AgentRunner:
                 {PENDING_TRUNCATION_KEY: None},
                 as_node="model",
             ),
-            timeout=RETRACT_WRITE_TIMEOUT_S,
+            timeout=PENDING_CLEAR_TIMEOUT_S,
         )
+        _NO_PENDING_TRUNCATION.add(thread_id)
 
     async def aforget_older_checkpoints(self, thread_id: str) -> None:
         """Delete every checkpoint of the thread but its latest
