@@ -1,0 +1,627 @@
+{
+  "version": 1,
+  "spawn": {
+    "llama-chat": {
+      "source": [
+        "backend/src/engines/base_llama_cpp_engine.py::BaseLlamaCppEngine._full_spawn_argv",
+        "backend/src/engines/cpu_engine.py::CPU_Engine._build_spawn_argv",
+        "backend/src/engines/cuda_engine.py::CUDA_Engine._build_spawn_argv"
+      ],
+      "argv": {
+        "cpu": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-c",
+          "<ctx>",
+          "-ngl",
+          "0",
+          "--jinja",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
+        ],
+        "cpu-unsized": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-ngl",
+          "0",
+          "--jinja",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
+        ],
+        "cpu-vision": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-c",
+          "<ctx>",
+          "-ngl",
+          "0",
+          "--jinja",
+          "--mmproj",
+          "<mmproj>",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
+        ],
+        "cuda": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-c",
+          "<ctx>",
+          "-ngl",
+          "-1",
+          "-fitt",
+          "1024",
+          "--jinja",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
+        ],
+        "cuda-unsized": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-ngl",
+          "-1",
+          "-fitt",
+          "1024",
+          "--jinja",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
+        ],
+        "cuda-vision": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "<alias>",
+          "-c",
+          "<ctx>",
+          "-ngl",
+          "-1",
+          "-fitt",
+          "1024",
+          "--jinja",
+          "--mmproj",
+          "<mmproj>",
+          "--api-key",
+          "<api-key>",
+          "--no-slots",
+          "--no-webui",
+          "-np",
+          "1",
+          "--cache-ram",
+          "0",
+          "--no-cache-idle-slots"
+        ]
+      },
+      "env": {
+        "cpu": {
+          "CUDA_VISIBLE_DEVICES": "-1"
+        },
+        "cuda": {
+          "CUDA_VISIBLE_DEVICES": "<gpu-uuid>",
+          "PATH": "<cuda-bin><pathsep><inherited-path>"
+        }
+      }
+    },
+    "llama-embedding": {
+      "source": [
+        "backend/src/ingestion/llama_embedder.py::spawn"
+      ],
+      "argv": {
+        "cpu": [
+          "<llama-server>",
+          "-m",
+          "<model>",
+          "--embedding",
+          "--pooling",
+          "mean",
+          "-c",
+          "512",
+          "-b",
+          "512",
+          "-ub",
+          "512",
+          "-np",
+          "1",
+          "--poll",
+          "0",
+          "-ngl",
+          "0",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--alias",
+          "multilingual-e5-small",
+          "--no-slots",
+          "--no-webui"
+        ]
+      },
+      "env": {
+        "cpu": {
+          "CUDA_VISIBLE_DEVICES": "-1",
+          "LLAMA_API_KEY": "<api-key>"
+        }
+      }
+    },
+    "llama-list-devices": {
+      "source": [
+        "backend/src/engines/cuda_engine.py::CUDA_Engine._correct_fit_margin"
+      ],
+      "argv": {
+        "cuda": [
+          "<llama-server>",
+          "--list-devices"
+        ]
+      }
+    },
+    "mlx-chat": {
+      "source": [
+        "backend/src/engines/mlx_engine.py::MLX_Engine._spawn_child",
+        "backend/src/seams/mlx.py::erudi_flags"
+      ],
+      "argv": {
+        "mlx": [
+          "mlx_vlm.server",
+          "--model",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--log-level",
+          "INFO",
+          "--enable-thinking",
+          "--prefill-step-size",
+          "2048",
+          "--max-kv-size",
+          "<ctx>",
+          "--api-key",
+          "<api-key>"
+        ]
+      },
+      "runner_flags": {
+        "mlx": [
+          "--erudi-apc-num-blocks",
+          "<value>",
+          "--erudi-token-queue-timeout-s",
+          "<value>",
+          "--erudi-watch-parent",
+          "<value>"
+        ]
+      }
+    },
+    "mlx-embedding": {
+      "source": [
+        "backend/src/ingestion/mlx_embedder.py::spawn",
+        "backend/src/seams/mlx.py::erudi_flags"
+      ],
+      "argv": {
+        "mlx": [
+          "mlx_vlm.server",
+          "--embedding-model",
+          "<model>",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "<port>",
+          "--log-level",
+          "INFO",
+          "--api-key",
+          "<api-key>"
+        ]
+      },
+      "runner_flags": {
+        "mlx": [
+          "--erudi-watch-parent",
+          "<value>"
+        ]
+      }
+    }
+  },
+  "endpoints": {
+    "llama-chat": [
+      "GET /health",
+      "GET /props",
+      "POST /v1/chat/completions"
+    ],
+    "llama-embedding": [
+      "GET /health",
+      "POST /v1/embeddings"
+    ],
+    "mlx-chat": [
+      "GET /health",
+      "POST /v1/cache/reset",
+      "POST /v1/chat/completions",
+      "GET /v1/settings",
+      "PATCH /v1/settings"
+    ],
+    "mlx-embedding": [
+      "GET /health",
+      "POST /v1/embeddings"
+    ]
+  },
+  "kwargs": {
+    "llama": {
+      "enable_thinking": "chat_template_kwargs.enable_thinking",
+      "min_p": "min_p",
+      "presence_penalty": "presence_penalty",
+      "repetition_context_size": "repeat_last_n",
+      "repetition_penalty": "repeat_penalty",
+      "top_k": "top_k"
+    },
+    "mlx": {
+      "+seed": "<added>",
+      "enable_thinking": "enable_thinking",
+      "min_p": "min_p",
+      "presence_penalty": "presence_penalty",
+      "repetition_context_size": "repetition_context_size",
+      "repetition_penalty": "repetition_penalty",
+      "top_k": "top_k"
+    }
+  },
+  "requests": {
+    "llama-chat": {
+      "chat-turn": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 16,
+          "reasoning_effort": "low",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "calculator",
+                "description": "Evaluate an arithmetic expression.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              }
+            }
+          ],
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64,
+          "top_k": 40,
+          "min_p": 0.05,
+          "presence_penalty": 0.5
+        }
+      },
+      "title": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 12,
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "ping": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "model": "<alias>",
+          "messages": [
+            {
+              "role": "user",
+              "content": "ping"
+            }
+          ],
+          "max_tokens": 1,
+          "temperature": 0.0,
+          "stream": false
+        }
+      }
+    },
+    "llama-embedding": {
+      "probe": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "multilingual-e5-small",
+          "input": [
+            "ping"
+          ]
+        }
+      },
+      "batch": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "multilingual-e5-small",
+          "input": [
+            "passage: one",
+            "passage: two"
+          ]
+        }
+      }
+    },
+    "mlx-chat": {
+      "chat-turn": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 16,
+          "reasoning_effort": "low",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "calculator",
+                "description": "Evaluate an arithmetic expression.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              }
+            }
+          ],
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
+          "top_k": 40,
+          "min_p": 0.05,
+          "presence_penalty": 0.5,
+          "seed": "<seed>"
+        }
+      },
+      "title": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "be brief",
+              "role": "system"
+            },
+            {
+              "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 12,
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
+          "enable_thinking": false,
+          "seed": "<seed>"
+        }
+      },
+      "ping": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "model": "<model>",
+          "messages": [
+            {
+              "role": "user",
+              "content": "ping"
+            }
+          ],
+          "max_tokens": 1,
+          "temperature": 0.0,
+          "stream": false
+        }
+      },
+      "barrier": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "model": "<model>",
+          "messages": [
+            {
+              "role": "user",
+              "content": "ping"
+            }
+          ],
+          "max_tokens": 1,
+          "temperature": 0.0,
+          "stream": false
+        }
+      },
+      "cache-reset": {
+        "route": "POST /v1/cache/reset",
+        "body": null
+      },
+      "settings": {
+        "route": "PATCH /v1/settings",
+        "body": {
+          "max_kv_size": "<ctx>"
+        }
+      }
+    },
+    "mlx-embedding": {
+      "probe": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "<model>",
+          "input": [
+            "ping"
+          ]
+        }
+      },
+      "batch": {
+        "route": "POST /v1/embeddings",
+        "body": {
+          "model": "<model>",
+          "input": [
+            "passage: one",
+            "passage: two"
+          ]
+        }
+      }
+    }
+  },
+  "reads": {
+    "chat-error-body": [
+      "error",
+      "error.n_ctx",
+      "error.n_prompt_tokens",
+      "error.type",
+      "n_ctx",
+      "n_prompt_tokens",
+      "type"
+    ],
+    "chat-stream-chunk": [
+      "choices",
+      "choices[].delta",
+      "choices[].delta.reasoning",
+      "choices[].delta.reasoning_content"
+    ],
+    "embeddings": [
+      "data",
+      "data[].embedding",
+      "data[].index"
+    ],
+    "llama-props": [
+      "chat_template",
+      "chat_template_caps",
+      "chat_template_caps.supports_reasoning_effort",
+      "default_generation_settings",
+      "default_generation_settings.n_ctx"
+    ],
+    "mlx-settings": [
+      "applied",
+      "applied.max_kv_size",
+      "current",
+      "current.max_kv_size"
+    ]
+  }
+}

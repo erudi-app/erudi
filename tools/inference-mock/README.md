@@ -17,12 +17,14 @@ through its seams, which a release build does not carry
 | `mock_server.py` | the mock: llama, mlx and mlx-embeddings modes, `--list-devices` |
 | `make_fixture_gguf.py` | four GGUF model folders (`template`, `no-template`, `mistral`, `vision`) |
 | `make_fixture_mlx.py` | an MLX model snapshot |
+| `CONTRACT` | the hash of the engine wire contract the mock implements |
 
 All three files use the standard library only. A smoke build's MLX child runs
 `mock_server.py` from the checkout with `runpy`, so the frozen backend
 hidden-imports what this file imports (`backend/pyi_build_flags.py`,
-`mock_sources`). Tests: `backend/tests/test_inference_mock.py` and
-`backend/tests/test_inference_fixtures.py`.
+`mock_sources`). Tests: `backend/tests/test_inference_mock.py`,
+`backend/tests/test_inference_fixtures.py` and the contract suites of
+`backend/tests/contract/`.
 
 ## Starting it
 
@@ -76,7 +78,7 @@ llama mode.
 |---|---|---|---|
 | llama | `-m` | `-m --host --port --alias -c -ngl -fitt --jinja --mmproj --api-key --no-slots --no-webui -np --cache-ram --no-cache-idle-slots` | `BaseLlamaCppEngine._full_spawn_argv` |
 | mlx | `--model` | `--model --host --port --log-level --enable-thinking --prefill-step-size --max-kv-size --api-key` and the runner's `--erudi-apc-num-blocks --erudi-token-queue-timeout-s --erudi-watch-parent` | `MLX_Engine._spawn_child`, `src/seams/mlx.py` |
-| mlx-embeddings | `--embedding-model` | `--embedding-model --host --port --log-level --api-key` and the runner's `--erudi-*` | `mlx_embedder.spawn` |
+| mlx-embeddings | `--embedding-model` | `--embedding-model --host --port --log-level --api-key` and the runner's `--erudi-watch-parent` | `mlx_embedder.spawn` |
 | list-devices | `--list-devices`, alone | none | `CUDA_Engine._correct_fit_margin` (Windows) |
 
 `--list-devices` prints llama-server's device list with one CUDA device
@@ -158,6 +160,7 @@ the text the user sees: the mock reads them, nothing strips them.
 | `[MOCK:delay=Nms]` | N milliseconds before each chunk |
 | `[MOCK:think]` | streams a reasoning (`Mock reasoning before the answer.`, 5 chunks) before the answer |
 | `[MOCK:error=oom]` | HTTP 500 `out of memory` before any stream; the real servers have no equivalent |
+| `[MOCK:error=overflow]` | llama mode: HTTP 400 with llama-server's `exceed_context_size_error` (`{"error": {"code", "message", "type", "n_prompt_tokens", "n_ctx"}}`), `n_ctx` the window of `/props`, `n_prompt_tokens` the request's `usage` prompt or one past the window; mlx mode answers 400 (mlx_vlm reports an overflow as a text detail, which the mock does not reproduce) |
 | `[MOCK:tool=<name>]` | the first hop calls tool `<name>`, which must be among the request's `tools` |
 | `[MOCK:tool-hold=<token>]` | holds the tool hop on `<token>`, then calls `calculator` (or the `tool=` tool) |
 | `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>`, and every later text hop whose carrier is the same message |
@@ -222,7 +225,7 @@ does not outlive its compaction.
   every later text hop with the same carrier. A message slipped in after the
   answer (no directive) leaves the carrier unchanged, so the hop that answers
   it holds on the same token again: a spec releases each one.
-* `error=oom` fails every request whose carrier carries it. Once a later
+* `error=oom` and `error=overflow` fail every request whose carrier carries them. Once a later
   message carries a directive, the old one is inert.
 * The same request always gets the same answer: a regenerate replays its tool
   call (same id) and its holds.
@@ -281,7 +284,7 @@ last line the mock is still writing, and skips it. Each record has `t` and
 | `event` | Fields |
 |---|---|
 | `spawn` | `mode`, `pid`, `port`, `argv` (the `--api-key` value replaced by `<redacted>`) |
-| `request` | `path`, `body`, `plan` (`ping`, `title`, `summary`, `text`, `tool_call`, `error`, `oom`), `hold` |
+| `request` | `path`, `body`, `plan` (`ping`, `title`, `summary`, `text`, `tool_call`, `error`, `oom`, `overflow`), `hold` |
 | `response` | `plan`, `status`, and `text` or `message` |
 | `hold` | `token`, `request`, `state` (`held`, `released`, `closed`, `timeout`) |
 | `client_closed` | `plan`: the client closed the connection mid-stream (`queued`: while it waited for its turn) |
@@ -345,10 +348,19 @@ the image support.
 ## Keeping it true
 
 The mock is held to the code it stands in for, in the same pull request as any
-change to that code:
+change to that code. The engine wire contract
+(`backend/tests/fixtures/wire_contract.json`) is generated from the backend's
+spawn code, chat client and response parsers; `CONTRACT` in this folder
+declares the contract the mock implements (its hash), and
+`backend/tests/contract/test_mock_contract.py` holds the mock and the
+embedding double to it: the argv of every spawn, the routes, the request
+bodies and every field the backend reads. When the contract changes, update
+the mock until that suite passes, then the hash
+([Contracts and registries](../../docs/dev/contracts.md#engine-wire-contract)).
+Besides:
 
 * a new or renamed flag in a spawn argv: the mode's flag table in
-  `mock_server.py`;
+  `mock_server.py` (it holds exactly the contract's flags);
 * a change to the title or summary templates, or to the summary message:
   `TITLE_MARKERS`, `SUMMARY_SIGNAL`, `SUMMARY_POOL_MARKER`,
   `SUMMARY_MESSAGE_PREFIX` (the tests build the prompts with the backend's

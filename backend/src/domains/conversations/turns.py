@@ -95,11 +95,13 @@ OPEN_WORK_WAIT_S = 15.0
 
 # How long the work registered after an exclusive section waits for it
 # before it goes on anyway (``ConversationTurns.wait_for_sections``): the
-# section's own wait (``OPEN_WORK_WAIT_S``) and its thread write
-# (``runner.RETRACT_WRITE_TIMEOUT_S``) are bounded, so only a section stuck
-# on something else (a database that hangs) reaches it. The deletion of the
-# thread's older checkpoints that follows a take-back or a regenerate runs
-# after the section, outside this budget.
+# section's own wait (``OPEN_WORK_WAIT_S``), its thread write
+# (``runner.RETRACT_WRITE_TIMEOUT_S``) and the clear of a pending truncation
+# its entry may repair (``runner.PENDING_CLEAR_TIMEOUT_S``) are bounded --
+# 15 + 10 + 2 < 30 -- so only a section stuck on something else (a database
+# that hangs) reaches it. The deletion of the thread's older checkpoints
+# that follows a take-back, a regenerate or an edit, and an edit's own clear
+# of the pending key, run after the section, outside this budget.
 SECTION_WAIT_S = 30.0
 
 # How often the shutdown's drain reads the registry again while only
@@ -471,6 +473,12 @@ class ConversationTurns:
         """The kinds of the conversation's work registered before ``before``
         and still open (a turn or a section past the bounded waits)."""
         return [kind for _, kind in self._earlier(conversation_id, before)]
+
+    def open_work(self, conversation_id: int) -> List[WorkKind]:
+        """The kinds of the conversation's work still open, all of it: what a
+        read-only caller (the pending-truncation detection of
+        ``fetch_messages``) asks to know a gesture or a turn is in flight."""
+        return [kind for _, kind in self._earlier(conversation_id, None)]
 
     def supersede_titles(self, conversation_id: int, before: asyncio.Event) -> None:
         """The section ``before`` empties the conversation (a take-back of its

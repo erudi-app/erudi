@@ -115,6 +115,7 @@ class TestConversationServiceGaps:
             attachments=None,
             client_turn_id=None,
             regenerate=False,
+            edit_of_message_id=None,
             queue_id=None,
         )
         events = [chunk async for chunk in service.query_and_respond_stream(987654, payload)]
@@ -131,6 +132,7 @@ class TestConversationServiceGaps:
             attachments=None,
             client_turn_id=None,
             regenerate=False,
+            edit_of_message_id=None,
             queue_id=None,
         )
         token = request_id_var.set("be-load0001")

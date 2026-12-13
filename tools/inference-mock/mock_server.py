@@ -200,6 +200,9 @@ def select_carrier(messages: List[Dict[str, Any]]) -> Optional[int]:
 
 
 _FLAG_DIRECTIVES = ("think", "echo-history", "echo-summary")
+#: ``[MOCK:error=...]``: ``oom`` (a 500, no real equivalent) and ``overflow``
+#: (llama-server's ``exceed_context_size_error``).
+ERRORS = ("oom", "overflow")
 _VALUE_DIRECTIVES = ("tokens", "delay", "error", "tool", "tool-hold", "answer-hold")
 
 
@@ -236,8 +239,8 @@ def parse_directives(text: str) -> Dict[str, Any]:
                 raise DirectiveError(f"delay={value!r} is not <N>ms")
             found[name] = int(delay.group(1)) / 1000.0
         elif name == "error":
-            if value != "oom":
-                raise DirectiveError(f"error={value!r}: the only error is oom")
+            if value not in ERRORS:
+                raise DirectiveError(f"error={value!r}: the errors are {', '.join(ERRORS)}")
             found[name] = value
         elif name == "tool":
             if not _TOOL_NAME_RE.fullmatch(value):
@@ -373,7 +376,7 @@ def usage_for(body: Dict[str, Any], completion_tokens: int) -> Dict[str, int]:
 class Plan:
     """What the mock answers to one request."""
 
-    kind: str  # ping | title | summary | error | oom | tool_call | text
+    kind: str  # ping | title | summary | error | oom | overflow | tool_call | text
     content: List[str] = field(default_factory=list)
     reasoning: List[str] = field(default_factory=list)
     tool_name: Optional[str] = None
@@ -424,6 +427,8 @@ def plan_request(body: Dict[str, Any]) -> Plan:
         return Plan("error", status=400, message=f"mock: {exc}")
     if directives.get("error") == "oom":
         return Plan("oom", status=500, message="mock: out of memory ([MOCK:error=oom])")
+    if directives.get("error") == "overflow":
+        return Plan("overflow", status=400)
     delay = directives.get("delay", 0.0)
     tool_name = directives.get("tool") or (DEFAULT_HOLD_TOOL if "tool-hold" in directives else None)
     tool_follows = carrier is not None and any(
@@ -485,14 +490,14 @@ LLAMA_FLAGS = {
 _LLAMA_INTS = ("--port", "-c", "-ngl", "-fitt", "-np", "--cache-ram")
 
 # mlx: ``MLX_Engine._spawn_child`` and ``mlx_embedder.spawn``, then the
-# runner's parameters (``src.seams.mlx.erudi_flags``).
+# runner's parameters each spawn sets (``src.seams.mlx.erudi_flags``). The
+# embedding child leaves the prefix cache and the token wait at mlx-vlm's
+# defaults, so it never passes their two flags.
 _MLX_COMMON = {
     "--host": True,
     "--port": True,
     "--log-level": True,
     "--api-key": True,
-    "--erudi-apc-num-blocks": True,
-    "--erudi-token-queue-timeout-s": True,
     "--erudi-watch-parent": True,
 }
 MLX_CHAT_FLAGS = {
@@ -501,6 +506,8 @@ MLX_CHAT_FLAGS = {
     "--enable-thinking": False,
     "--prefill-step-size": True,
     "--max-kv-size": True,
+    "--erudi-apc-num-blocks": True,
+    "--erudi-token-queue-timeout-s": True,
 }
 MLX_EMBEDDING_FLAGS = {**_MLX_COMMON, "--embedding-model": True}
 _MLX_INTS = ("--port", "--prefill-step-size", "--max-kv-size", "--erudi-apc-num-blocks")
@@ -1028,6 +1035,9 @@ class Handler(BaseHTTPRequestHandler):
             self._error(plan.status, plan.message, kind)
             journal.write("response", plan=plan.kind, status=plan.status, message=plan.message)
             return
+        if plan.kind == "overflow":
+            self._overflow(body)
+            return
         if plan.hold is not None and control_dir() is None:
             message = f"mock: a hold needs {CONTROL_DIR_ENV}"
             self._error(500, message, "server_error")
@@ -1058,6 +1068,33 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         journal.write("response", plan=plan.kind, status=200, text="".join(plan.content))
+
+    def _overflow(self, body: Dict[str, Any]) -> None:
+        """llama-server's refusal of a prompt over its window
+        (``exceed_context_size_error``, which ``src.agents.overflow`` parses):
+        the window of /props and a prompt one token past it at least.
+        mlx_vlm reports an overflow as a text detail instead: llama mode only."""
+        journal = self.server.journal
+        if self.server.config.mode != "llama":
+            message = "mock: [MOCK:error=overflow] is llama-server's error: llama mode only"
+            self._error(400, message, "invalid_request_error")
+            journal.write("response", plan="overflow", status=400, message=message)
+            return
+        n_ctx = props_for(self.server.config)["default_generation_settings"]["n_ctx"]
+        n_prompt = max(usage_for(body, 0)["prompt_tokens"], n_ctx + 1)
+        message = (
+            f"request ({n_prompt} tokens) exceeds the available context size "
+            f"({n_ctx} tokens), try increasing it"
+        )
+        error = {
+            "code": 400,
+            "message": message,
+            "type": "exceed_context_size_error",
+            "n_prompt_tokens": n_prompt,
+            "n_ctx": n_ctx,
+        }
+        self._json(400, {"error": error})
+        journal.write("response", plan="overflow", status=400, message=message)
 
     def _hold(self, token: str) -> str:
         """Hold the turn on ``token``: ``held-<token>`` is written on entry and

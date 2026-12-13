@@ -152,6 +152,7 @@ Request body (`ConversationQuery`):
 | `client_turn_id` | optional string | the client's name for this turn: a UUID it generates, in the canonical 8-4-4-4-12 hexadecimal form, either case (anything else is a 422); it is kept in lowercase. It names one turn of its conversation: a name already used there is a **409** (`STATE_CONFLICT`, `detail: {"reason": "turn_id_reused"}`) and nothing is written. Kept on the user row (`messages.client_turn_id`, unique per conversation) and used as the id of the question's `HumanMessage` in the checkpointer thread, so an operation on the turn after it ended finds it by identity: in the table always, in the thread once the agent has started (see [Persistence of a turn](#persistence-of-a-turn)). Left out, the row has none and the thread's question gets a generated UUID |
 | `regenerate` | optional boolean | `true`: answer a question again, as a new turn named by `client_turn_id` (then required, and new). The request carries no question, images or attachments (any of them is a 422): the backend rebuilds the question from its stored row. See [Regenerate the answer](#regenerate-the-answer) |
 | `regenerate_user_message_id` | integer, with `regenerate` | the row id of the question whose answer the user asked to regenerate (required with `regenerate`, a 422 without it); it must still be the conversation's last question |
+| `edit_of_message_id` | optional integer | edit the user row of this id: it and everything after it — later questions included — leave both stores, and this request's content (question, images, documents, like a normal send) takes its place as the new turn named by `client_turn_id` (then required, and new). Exclusive with `regenerate` and `queue_id` (422). See [Edit a message](#edit-a-message) |
 | `queue_id` | optional string | the queued message this query sends (see [Queued messages](#queued-messages)), in the same UUID form. Its queue row is deleted in the transaction that writes the question, so the message is never both queued and sent; a `queue_id` that names no message queued in this conversation (sent already, put back by the settle, deleted, never queued) is a **409** (`STATE_CONFLICT`, `detail: {"reason": "queue_item_gone"}`) and nothing is written. The question keeps `client_turn_id` as its name |
 
 `backend.log` records the values each turn runs with, overrides included, in one line:
@@ -444,7 +445,7 @@ never on the event loop.
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
-| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"not_last_turn"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
+| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"not_last_turn"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
 | `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
 
 `done` is also the refetch signal: the assistant message is committed to the database *before* it is
@@ -1449,7 +1450,19 @@ curl http://127.0.0.1:27182/erudi/conversations/42/fetch_messages
 ```
 
 Each `MessageResponse` carries `id`, `conversation_id`, `sender` (`user`, `assistant` or `llm`),
-`content`, `timestamp`, `starred`, and the optional `trace` described above.
+`content`, `timestamp`, `starred`, the optional `trace` described above, `client_turn_id` (the
+turn's name, on its user row), `attachments` (what the question carried, as sent — the record of
+[Attached documents](#attached-documents): the words as typed, the images' paths, the documents'
+paths; what an [edit](#edit-a-message) prefills from and what a take-back puts back in the input;
+`null` on assistant rows and on rows stored before 1.4.0) and `mid_turn` (whether the message
+slipped into an answer at a tool boundary, read from that record; an ordinary message everywhere
+else).
+
+The fetch is read only. When the thread carries a truncation an [edit](#edit-a-message) left
+half-done (its key still set, its target row still there), the fetch says so — one `WARNING` per
+key, and only while no work is open on the conversation (an edit in flight shows its key between
+its two writes, which is not a defect) — and repairs nothing: a GET deletes no rows and never races
+a gesture in flight; the next gesture or turn finishes the truncation.
 
 `GET /erudi/conversations/` lists conversations without their messages (and
 `GET /erudi/conversations/search?q=` finds some, see [Search the history](#search-the-history));
@@ -1809,7 +1822,9 @@ the table's commit. A failure between the two leaves the turn's rows, and the ta
 error; nothing retries it, and a new take-back request for the same turn removes the rows then
 (the thread no longer holds the question, so it is not written again). `removed` is false when
 neither store held the turn (the abort landed before the question was written, or the turn was
-already taken back): nothing is removed. The message sent again after a take-back is a new turn
+already taken back) **and** the take-back's entry did not finish a half-done
+[edit truncation](#edit-a-message) either: when that repair deleted rows (the named turn possibly
+among them), `removed` is true — the conversation did change. The message sent again after a take-back is a new turn
 with a **new** `client_turn_id`: the old one names the taken-back turn, and a query reusing it is a
 409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
 interface offers the action only while the turn runs. An ephemeral conversation is taken back the
@@ -1922,6 +1937,90 @@ line, under the new `client_turn_id`, and can be regenerated again. `backend.log
 `Regenerating the last answer of conversation N`, then `Answer to regenerate in conversation N:
 rows_removed=..., thread_messages_removed=...` (followed, when the thread was written, by `Thread
 N: older checkpoints deleted: ...`), or `Regenerate refused in conversation N:
+<reason>`.
+
+### Edit a message
+
+```bash
+curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+  -H 'Content-Type: application/json' \
+  -d '{"edit_of_message_id": 311, "question": "the corrected message",
+       "client_turn_id": "0c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f"}'
+```
+
+Editing a message is a truncation: the named user row — any of the user's messages after the last
+compaction marker, a slipped-in one included — and **everything after it**, later questions
+included, leave the screen and the model's memory, and the edited content takes its place as a new
+turn named by the request's `client_turn_id` (required with `edit_of_message_id`, and new). The
+request carries the edited content like a normal send: `question`, `images`, `image_paths`,
+`attachments`. It is exclusive with `regenerate` and with `queue_id` (422). The stream is a normal
+turn's stream, opened by its `turn` event (the edited message's new row id and the new
+`client_turn_id`) and closed by `done`. The new row starts unstarred — editing drops the star —
+and the conversation's title is never touched.
+
+The endpoint checks before the stream starts, and the exclusive section checks again under the
+lock; a refusal is a 409 (`STATE_CONFLICT`, `detail.reason` below) from the endpoint, or an
+`error` event carrying `refused` on the stream, `done` with both ids `null`, and nothing written:
+
+- `nothing_to_edit`: the named row is gone, or is no user row of the conversation;
+- `summarized_zone`: the row sits **above the row that carries the conversation's last compaction
+  marker** (`src/domains/conversations/truncation.py`, `in_summarized_zone`). The thread only holds
+  a summary of that part, and the conversation cannot go back before a summary. The rule reads the
+  table alone, by position against the marker, never "absent from the thread while a summary
+  exists": a question that never reached the thread (stopped while the model loaded) but sits below
+  the marker stays editable;
+- `history_unclear`: the row has no turn name (stored before 1.4.0), or the thread cannot be
+  aligned with the rows after it;
+- `turn_in_progress`: earlier work (a turn, a `/compact`, another rewrite) is still open past the
+  bounded wait and could write the conversation alongside the edit.
+
+A backend that began stopping while the edit (or a regenerate) waited in its section writes
+nothing: the standard stopping refusal, then `done` without ids, like any turn asked for while the
+backend stops.
+
+The edit registers its turn and its exclusive section together, with the same waits, the same
+bounds and the same delete semantics as a [regenerate](#regenerate-the-answer). In the section, by
+identity (`truncation.locate_at`): the thread anchor is the edited row's own question when it
+reached the thread; else the first later question that did (the rows between never entered the
+thread); else nothing — the thread is left untouched and the table alone is truncated, which is
+atomic on its own. The thread loses the anchor and every message after it, the tool calls and
+results of the removed turns included — the blocks of the turns before the edited message stay
+(`AgentRunner.atruncate_thread`); the compaction pause anchored on a removed message is cleared,
+and the prefix cache (Apple Silicon), when it holds this conversation, is marked stale. The table
+then loses the edited row and every row after it and gets the edited message, in one transaction:
+the conversation never shows a moment without a message there. The pasted images only the removed
+rows referenced are deleted after the commit; the ones the edited message reuses are protected by
+its own markers. Once the section is over, the thread's older checkpoints go as after a take-back.
+
+**A failure between the two stores never leaves them quietly apart.** The thread write carries, in
+the same checkpoint, the key `erudi_pending_truncation` — the edited row's identity and a
+**ceiling**, the conversation's greatest row id at that moment — and the key is cleared once the
+table commits (out of the section, bounded on its own: nothing waits on it, and it may queue
+behind the prune batches of the thread's older checkpoints). When the backend dies or the table
+write fails between the two, the key stays, and the next entry into the conversation finishes the
+work (`ConversationService._settle_pending_truncation`). Exactly these settle the key: the entry
+of every gesture (an edit, a regenerate, a take-back), the start of a turn — unless work other
+than a title is still open past the turn's bounded wait, in which case the repair waits for the
+next gesture or turn (a manual compaction never repairs; safe, the ceiling bounds what a later
+repair deletes) — and the [settle of the queued messages](#queued-messages), which writes rows at
+every reload, right after a crash included. The target row still there means the table was never
+written: the target's rows **up to the ceiling** are deleted (one `WARNING` line — the app
+finishing on its own what the edit's already-logged failure left; rows written above the ceiling
+by a writer that could not repair first are in the thread, and stay). The target gone means only
+the clear had failed: the key is cleared, nothing is deleted. The same edit replayed on the
+pending key's target finishes the truncation and then runs; replayed on a key whose work was
+already done, it is refused (`nothing_to_edit`) instead of writing the message twice, and a
+refusal right after a repair says so instead of "nothing was changed".
+`GET /{id}/fetch_messages` only detects (see [Read messages](#read-messages)).
+
+**Limit: a compaction separator that could not be saved.** The frozen zone is read from the
+compaction markers in the `messages` table. When a compaction could not save its separator
+(`separatorNotSaved`: the history is summarized, the marker row is not there), the zone cannot be
+told from the table, and editing a summarized message behaves like editing any message absent from
+the thread: the table is truncated from it, while the thread's summary keeps what it had absorbed.
+
+`backend.log` shows `Editing message N of conversation M: ...`, then `Message edited in
+conversation M: rows_removed=..., thread_messages_removed=...` or `Edit refused in conversation M:
 <reason>`.
 
 ### Delete

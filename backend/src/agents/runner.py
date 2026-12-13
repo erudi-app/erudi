@@ -369,6 +369,35 @@ SUMMARY_STALE_NOVEL_SHARE = 0.05
 # ends the pause.
 COMPACTION_PAUSE_MESSAGES = 4
 COMPACTION_PAUSE_KEY = "erudi_compaction_paused_at"
+# An edit's truncation writes the thread first, the table second
+# (``ConversationService``). This key, a channel of the thread state set in
+# the same checkpoint as the removal (``AgentRunner.atruncate_thread``) and
+# cleared once the table commits, carries the identity of the edited row
+# (``{"message_id", "client_turn_id"}``) across a failure between the two
+# writes: the next gesture or turn finishes the table truncation from it
+# (``ConversationService._settle_pending_truncation``).
+PENDING_TRUNCATION_KEY = "erudi_pending_truncation"
+# How long clearing the pending key may take inside a gesture's exclusive
+# section (the repair of a half-done truncation runs it there): short, so the
+# section's budget stays under what the work after it waits
+# (``turns.SECTION_WAIT_S``: 15 + 2 + 10 < 30). The saver's lock is FIFO, so
+# the clear waits for at most one #815 prune batch (1 s statement timeout)
+# before its own write; and a clear that fails is tolerated everywhere -- the
+# key's target is gone, so the next gesture or turn clears it and deletes
+# nothing.
+PENDING_CLEAR_TIMEOUT_S = 2.0
+# How long the clear after an edit's commit may take, out of the section:
+# nothing waits on it, so it affords queuing behind two #815 prune batches
+# (1 s statement timeout each) plus its own write.
+PENDING_CLEAR_SETTLED_TIMEOUT_S = 5.0
+# The threads known to carry no pending truncation, so the turns and the
+# message fetches do not read a checkpoint to learn it again (the state read
+# deserializes the whole message list). Fed only where no write can race it:
+# a clear that committed, and a read that found nothing while its caller held
+# the conversation alone (``cache_clean``); a truncation that writes the key
+# removes its thread first. A stale entry after a thread is deleted is
+# harmless: a fresh thread has no key.
+_NO_PENDING_TRUNCATION: set = set()
 
 
 def summarization_triggers(working_window: Optional[int], pct: int) -> list:
@@ -3931,6 +3960,48 @@ class AgentRunner:
         it is this conversation's, is only marked stale (``forget_prefix``):
         the next claim resets it, under the lock.
         """
+        return await self._truncate_committed(
+            thread_id,
+            turn_id,
+            refuse_later_questions=True,
+            pending=None,
+            failure="the message was not taken back",
+        )
+
+    async def atruncate_thread(
+        self, thread_id: str, anchor_id: str, *, pending: Optional[dict]
+    ) -> int:
+        """Truncate the thread from the question ``anchor_id`` (an edit): the
+        ``HumanMessage`` of that id and every message after it leave, later
+        questions included -- the one difference with ``aremove_turn``, whose
+        guard protects the take-back of the last exchange only. ``pending``
+        (``PENDING_TRUNCATION_KEY``) is written in the same checkpoint: the
+        caller writes the table next and clears it then
+        (``aclear_pending_truncation``); a failure between the two leaves the
+        key for the next gesture or turn to finish the table truncation.
+        Everything else is ``aremove_turn``: found by identity on the
+        committed checkpoint (0 and no write at all when the question never
+        reached the thread -- the caller then truncates the table alone, and
+        no key is needed: that one write is atomic), the compaction pause
+        cleared when its anchor leaves, the write bounded, the prefix cache
+        marked stale."""
+        return await self._truncate_committed(
+            thread_id,
+            anchor_id,
+            refuse_later_questions=False,
+            pending=pending,
+            failure="the message was not edited",
+        )
+
+    async def _truncate_committed(
+        self,
+        thread_id: str,
+        anchor_id: str,
+        *,
+        refuse_later_questions: bool,
+        pending: Optional[dict],
+        failure: str,
+    ) -> int:
         if self.checkpointer is None:
             return 0
         from langchain.agents import create_agent
@@ -3947,18 +4018,25 @@ class AgentRunner:
                 index
                 for index, message in enumerate(messages)
                 if getattr(message, "type", None) == "human"
-                and getattr(message, "id", None) == turn_id
+                and getattr(message, "id", None) == anchor_id
             ),
             None,
         )
         if start is None:
             return 0
         removed = messages[start:]
-        if any(getattr(message, "type", None) == "human" for message in removed[1:]):
+        if refuse_later_questions and any(
+            getattr(message, "type", None) == "human" for message in removed[1:]
+        ):
             raise not_last_turn_conflict()
         update: dict = {"messages": [RemoveMessage(id=message.id) for message in removed]}
         if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:
             update[COMPACTION_PAUSE_KEY] = None
+        if pending is not None:
+            # Before the write: a reader never finds the cache clean while
+            # the key is committed.
+            _NO_PENDING_TRUNCATION.discard(thread_id)
+            update[PENDING_TRUNCATION_KEY] = pending
         agent = create_agent(
             _thread_editor_model_class()(),
             tools=[],
@@ -3972,14 +4050,103 @@ class AgentRunner:
             )
         except asyncio.TimeoutError as exc:
             raise DatabaseException(
-                "The conversation's history could not be updated in time; "
-                "the message was not taken back.",
+                f"The conversation's history could not be updated in time; {failure}.",
                 trace=f"thread write past {RETRACT_WRITE_TIMEOUT_S:g} s",
             ) from exc
         engine = config.LLM_Engine
         if _engine_overrides(engine, "forget_prefix"):
             engine.forget_prefix(f"conv:{thread_id}")
         return len(removed)
+
+    async def apending_truncation(
+        self, thread_id: str, *, cache_clean: bool = False
+    ) -> Optional[dict]:
+        """The thread's pending truncation (``PENDING_TRUNCATION_KEY``), read
+        on the committed checkpoint, or None: no key, or no checkpointer.
+
+        A thread known clean (``_NO_PENDING_TRUNCATION``) is answered without
+        reading anything. ``cache_clean`` records a clean read there -- only
+        for a caller that holds the conversation alone (a gesture's entry, a
+        turn's start), where no truncation can be writing the key alongside
+        the read; the message fetch, which can run alongside a gesture,
+        never records. On the PostgreSQL saver the key is read alone
+        (``checkpoint.read_channel_value``): ``aget_tuple`` would deserialize
+        the whole message list on the event loop for one small key. The
+        in-memory saver of the tests keeps the ``aget_tuple`` read."""
+        if self.checkpointer is None:
+            return None
+        if thread_id in _NO_PENDING_TRUNCATION:
+            return None
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+        if isinstance(self.checkpointer, AsyncPostgresSaver):
+            from src.agents.checkpoint import read_channel_value
+
+            pending = await read_channel_value(self.checkpointer, thread_id, PENDING_TRUNCATION_KEY)
+        else:
+            checkpoint = await self.checkpointer.aget_tuple(
+                {"configurable": {"thread_id": thread_id}}
+            )
+            values = (
+                ((checkpoint.checkpoint or {}).get("channel_values") or {}) if checkpoint else {}
+            )
+            pending = values.get(PENDING_TRUNCATION_KEY)
+        if pending is None and cache_clean:
+            _NO_PENDING_TRUNCATION.add(thread_id)
+        return pending
+
+    async def aclear_pending_truncation(
+        self, thread_id: str, *, timeout: Optional[float] = None
+    ) -> None:
+        """Clear the thread's pending truncation, once the table side of the
+        edit is committed (or found already done). Bounded (``timeout``;
+        default ``PENDING_CLEAR_TIMEOUT_S``, the short bound of the repair
+        inside a gesture's exclusive section, whose budget stays under
+        ``turns.SECTION_WAIT_S``; the clear after an edit's commit, out of
+        the section, passes ``PENDING_CLEAR_SETTLED_TIMEOUT_S``); a failure
+        raises -- the caller tolerates it, the key is cleared at the next
+        gesture or turn (``_settle_pending_truncation``).
+
+        On the PostgreSQL saver the key's stored versions are overwritten in
+        place (``checkpoint.overwrite_channel_value``): the clear runs
+        outside the conversation's exclusive section, where a compaction can
+        write the thread alongside it, and a clear through ``aupdate_state``
+        -- read then write, two lock acquisitions -- would make its own
+        checkpoint the latest and lose the compaction's. The in-memory saver
+        of the tests keeps the ``aupdate_state`` write (its callers hold the
+        conversation; the race needs the real app's writers)."""
+        if self.checkpointer is None:
+            return
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+        if isinstance(self.checkpointer, AsyncPostgresSaver):
+            from src.agents.checkpoint import overwrite_channel_value
+
+            await asyncio.wait_for(
+                overwrite_channel_value(self.checkpointer, thread_id, PENDING_TRUNCATION_KEY, None),
+                timeout=timeout if timeout is not None else PENDING_CLEAR_TIMEOUT_S,
+            )
+            _NO_PENDING_TRUNCATION.add(thread_id)
+            return
+        from langchain.agents import create_agent
+
+        from src.agents.middleware import CompactionState
+
+        agent = create_agent(
+            _thread_editor_model_class()(),
+            tools=[],
+            checkpointer=self.checkpointer,
+            state_schema=CompactionState,
+        )
+        await asyncio.wait_for(
+            agent.aupdate_state(
+                {"configurable": {"thread_id": thread_id}},
+                {PENDING_TRUNCATION_KEY: None},
+                as_node="model",
+            ),
+            timeout=timeout if timeout is not None else PENDING_CLEAR_TIMEOUT_S,
+        )
+        _NO_PENDING_TRUNCATION.add(thread_id)
 
     async def aforget_older_checkpoints(self, thread_id: str) -> None:
         """Delete every checkpoint of the thread but its latest
