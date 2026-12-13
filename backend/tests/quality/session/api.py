@@ -138,16 +138,26 @@ class LiveSession(Session):
         refuses an unload naming a model that is not the loaded one (409
         `LOADED_MODEL_CHANGED`): the loaded model is read again. A busy engine
         (409 `ENGINE_BUSY`, or a lock held with nothing loaded yet, a load in
-        progress) is asked again every 2 s, for a minute.
+        progress), or a model loaded again right after its unload, is asked again
+        every 2 s; one minute bounds the whole loop.
         """
         started = self.clock()
         changes = 0
+        just_unloaded = False
+        kind = "none"
         while True:
+            # One minute for the whole loop, a 204 that did not hold included.
+            if self.clock() - started > UNLOAD_LIMIT_S:
+                raise SessionError(f"no cold start after {UNLOAD_LIMIT_S:g} s (last: {kind})")
             loaded = self.api.get_json("/erudi/llms/loaded")
             if loaded is None:
                 if not self.generation_busy():
                     return
                 kind = "busy with no model loaded (a load in progress)"
+            elif just_unloaded:
+                # Unloaded (204), and a model is loaded again: wait like a busy engine.
+                kind = "a model loaded again right after its unload"
+                just_unloaded = False
             else:
                 status, payload = self.api.request(
                     "POST",
@@ -156,6 +166,7 @@ class LiveSession(Session):
                     expect=(204, 409),
                 )
                 if status == 204:
+                    just_unloaded = True
                     continue  # read again: nothing must be loaded now
                 kind = _error_kind(payload)
                 if kind == "LOADED_MODEL_CHANGED":

@@ -24,6 +24,7 @@ class _Backend:
         self.busy_unloads = 0  # unloads answered 409 ENGINE_BUSY before one goes through
         self.swap_to = None  # the first unload finds this model loaded instead
         self.flap = False  # every unload finds another model loaded
+        self.sticky = False  # an unload answers 204, and the model is loaded again
         self.unloads = []
         self.created = []
         self.queries = []
@@ -64,7 +65,8 @@ class _Backend:
                         return self._send(204)
                     if body["llm_id"] != backend.loaded:
                         return self._send(409, _error("LOADED_MODEL_CHANGED"))
-                    backend.loaded = None
+                    if not backend.sticky:
+                        backend.loaded = None
                     return self._send(204)
                 if self.path == "/erudi/conversations/":
                     backend.created.append(body)
@@ -195,6 +197,17 @@ def test_cold_start_gives_up_on_a_model_that_keeps_changing(backend):
     with pytest.raises(SessionError) as caught:
         _session(backend).cold_start()
     assert "LOADED_MODEL_CHANGED" in str(caught.value)
+
+
+@pytest.mark.unit
+def test_cold_start_gives_up_after_a_minute_of_unloads_that_do_not_hold(backend):
+    """A 204 that leaves a model loaded counts against the same minute."""
+    backend.loaded, backend.sticky = 12, True
+    clock = _Clock()
+    with pytest.raises(SessionError):
+        _session(backend, clock).cold_start()
+    assert 60.0 <= clock.now <= 62.0
+    assert len(backend.unloads) <= 31
 
 
 @pytest.mark.unit
