@@ -46,13 +46,16 @@ from .launcher import (
     READY_TIMEOUT_S,
     BackendProcess,
     StartupFailure,
-    end_orphans,
+    SNAPSHOT_INTERVAL_S,
+    Proc,
+    Watch,
     identify,
     is_running,
     kill_identified,
     requester_lineage,
     stop_budget,
     stop_grace_seconds,
+    sweep,
 )
 from .provision import (
     HUB_URL,
@@ -106,6 +109,7 @@ _CLEARED = frozenset(
         "ERUDI_VRAM_OVERRIDE_GB",
         "ERUDI_FORCE_CPU",
         "ERUDI_MAX_TOKENS",
+        "ERUDI_LOG_LEVEL",  # a level above ERROR would hide the cut-short lines
     }
     | {name.upper() for env in PROFILE_ENV.values() for name in env}
 )
@@ -161,11 +165,22 @@ def _stop_file(folder: Path, index: int) -> Path:
 
 
 def _finish(
-    backend: BackendProcess, root: Path, grace: float, protect: list[int]
+    backend: BackendProcess,
+    root: Path,
+    grace: float,
+    protect: list[int] | None,
+    watch: Watch,
+    report: dict[str, Any],
 ) -> dict[str, Any]:
+    """Stop the backend and sweep what it left. The last snapshot of its
+    descendants is taken just before its stdin closes."""
+    watch.take()
+    report.update(watched=watch.to_json(), snapshot_failures=watch.failures)
     outcome = backend.stop(grace)
     since = (backend.identity or {}).get("started")
-    outcome["orphans"] = end_orphans(root, since=since, protect=protect)
+    outcome["orphans"] = sweep(
+        root, watched=watch.procs, since=since, protect=protect, uncertain=watch.failures
+    )
     return outcome
 
 
@@ -238,32 +253,52 @@ def supervise(folder: Path, index: int) -> int:
         failure, backend = failed.failure, failed.backend
         report.update(state="failed", kind=failure.kind, code=failure.code, detail=failure.detail)
         if backend.proc is not None:
-            protect = run.get("protect", [])
-            report["stop"] = _finish(backend, state.root, FAILED_START_GRACE_S, protect)
+            watch = Watch(backend.pid)
+            protect = run.get("protect")
+            report["stop"] = _finish(
+                backend, state.root, FAILED_START_GRACE_S, protect, watch, report
+            )
         report["events"] = backend.events[-20:]
         write_json(path, report)
         return DEFECT
-    report.update(state="ready", port=port)
+    watch = Watch(backend.pid)
+    watch.take()
+    report.update(state="ready", port=port, watched=watch.to_json())
+    report["snapshot_failures"] = watch.failures
     write_json(path, report)
 
     request, unrequested = _stop_file(state.folder, index), False
+    next_snapshot = time.monotonic() + SNAPSHOT_INTERVAL_S
     while True:
         asked = read_json(request)
         if asked is not None:
             grace = float(asked.get("grace", stop_grace_seconds()))
-            protect = list(asked.get("protect", []))
+            protect = asked.get("protect")  # None: the asking command's lineage is unknown
+            # Gone before it was asked: it exited on its own, whatever its code.
+            unrequested = backend.poll() is not None
             break
         if backend.poll() is not None:
             unrequested, grace, protect = True, 0.0, []
             break
+        if time.monotonic() >= next_snapshot:
+            watch.take()
+            report.update(watched=watch.to_json(), snapshot_failures=watch.failures)
+            write_json(path, report)
+            next_snapshot = time.monotonic() + SNAPSHOT_INTERVAL_S
         time.sleep(0.2)
     report["state"] = "stopping"
     write_json(path, report)
-    outcome = _finish(backend, state.root, grace, protect)
+    outcome = _finish(backend, state.root, grace, protect, watch, report)
     outcome["unrequested_exit"] = unrequested
     report.update(state="stopped", stop=outcome)
     write_json(path, report)
     return DONE
+
+
+def supervisor_env() -> dict[str, str]:
+    """The supervisor's environment: the runner's, in UTC (the backend it
+    starts inherits it, as on the hosted runners, which run in UTC)."""
+    return {**os.environ, "TZ": "UTC"}
 
 
 def _spawn_supervisor(folder: Path, index: int) -> subprocess.Popen:
@@ -272,6 +307,7 @@ def _spawn_supervisor(folder: Path, index: int) -> subprocess.Popen:
     log = (folder / f"supervisor-{index}.log").open("ab")
     kwargs: dict[str, Any] = {
         "cwd": BACKEND,
+        "env": supervisor_env(),
         "stdin": subprocess.DEVNULL,
         "stdout": log,
         "stderr": subprocess.STDOUT,
@@ -316,14 +352,25 @@ def _wait_report(folder: Path, index: int, supervisor, until: frozenset, timeout
 
 
 def _abandon(state: SessionState, report: dict[str, Any], why: str) -> dict[str, Any]:
-    """The supervisor did not report: end it and its backend, by identity
-    only (a pid alone is never killed), then sweep."""
-    killed = [name for name in ("backend", "supervisor") if kill_identified(report.get(name))]
-    since = (report.get("backend") or {}).get("started")
+    """The supervisor did not report: end its backend (its own group, its
+    identified tree on Windows) and the supervisor itself, by identity only (a
+    pid alone is never killed), then sweep with the snapshots it recorded."""
+    killed = []
+    if kill_identified(report.get("backend"), own_group=True, tree=os.name == "nt"):
+        killed.append("backend")
+    if kill_identified(report.get("supervisor")):
+        killed.append("supervisor")
+    watched = [Proc(**proc) for proc in report.get("watched") or []]
     return {
         "how": "forced",
         "detail": f"{why}; killed by identity: {killed or 'nothing'}",
-        "orphans": end_orphans(state.root, since=since),
+        "orphans": sweep(
+            state.root,
+            watched=watched,
+            since=(report.get("backend") or {}).get("started"),
+            protect=requester_lineage(),
+            uncertain=list(report.get("snapshot_failures") or []),
+        ),
     }
 
 
@@ -440,7 +487,11 @@ def cmd_start(args) -> int:
         argv = json.loads(args.backend_argv)
     else:
         argv = [sys.executable, str(BACKEND / "run.py")]
-    state = SessionState.create(folder, leg=args.leg, backend_argv=argv)
+    try:
+        state = SessionState.create(folder, leg=args.leg, backend_argv=argv)
+    except ValueError as exc:
+        _say(str(exc))
+        return DEFECT
     state.data["port"] = args.port
     return _launch(state, args.profile, args.ready_timeout, args.port, 0.0)
 

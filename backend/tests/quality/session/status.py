@@ -74,7 +74,7 @@ def stop_reasons(run: dict[str, Any]) -> list[str]:
     if not failed:
         if stop.get("how") == "forced":
             reasons.append(f"{name}: the backend did not stop within the grace and was killed")
-        elif stop.get("unrequested_exit"):
+        elif stop.get("unrequested_exit") or stop.get("how") == "already_exited":
             reasons.append(f"{name}: the backend exited on its own (code {stop.get('returncode')})")
         else:
             if stop.get("returncode") != 0:
@@ -84,7 +84,11 @@ def stop_reasons(run: dict[str, Any]) -> list[str]:
         if stop.get("cut_short"):
             reasons.append(f"{name}: the launcher cut its own shutdown short (hard limit)")
     for orphan in stop.get("orphans") or []:
-        reasons.append(f"{name}: left behind pid {orphan.get('pid')}: {orphan.get('command')}")
+        if orphan.get("pid") is None:  # "orphans cannot be ruled out: ..."
+            reasons.append(f"{name}: {orphan.get('command')}")
+            continue
+        why = f" ({orphan['why']})" if orphan.get("why") else ""
+        reasons.append(f"{name}: left behind pid {orphan.get('pid')}{why}: {orphan.get('command')}")
     return reasons
 
 

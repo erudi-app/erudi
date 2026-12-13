@@ -359,9 +359,24 @@ def test_a_backend_not_stopped_cleanly_is_gate_red(changes):
 
 
 @pytest.mark.unit
-def test_a_backend_that_had_ended_cleanly_when_asked_to_stop_is_clean():
+def test_a_backend_already_gone_when_asked_to_stop_exited_on_its_own():
+    """Even with code 0 and its `shutdown` event: nobody asked it to stop."""
     state = _state(runs=[_start(stop={**CLEAN_STOP, "how": "already_exited"})])
-    assert _status(state=state)["status"] == PASS
+    status = _status(state=state)
+    assert status["status"] == GATE_RED
+    assert any("exited on its own" in reason for reason in status["reasons"])
+
+
+@pytest.mark.unit
+def test_orphans_that_cannot_be_ruled_out_are_gate_red():
+    doubt = {
+        "pid": None,
+        "command": "orphans cannot be ruled out: the backend's start time is unknown",
+    }
+    state = _state(runs=[_start(stop={**CLEAN_STOP, "orphans": [doubt]})])
+    status = _status(state=state)
+    assert status["status"] == GATE_RED
+    assert any("cannot be ruled out" in reason for reason in status["reasons"])
 
 
 @pytest.mark.unit

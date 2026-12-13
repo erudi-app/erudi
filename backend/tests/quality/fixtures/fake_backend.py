@@ -16,6 +16,11 @@ does (`_cleanup_orphaned_models`): weights provisioned there would vanish.
   orphan         boot, start a detached process that names the data root in
                  its argv (as a postgres or an inference child would), then
                  stop on stdin EOF without stopping it
+  leak_child     boot, start a detached child whose command line does not
+                 name the root (as the MLX inference child), then stop on
+                 stdin EOF without stopping it
+  orphan_at_exit boot; on stdin EOF start a detached process naming the
+                 root, then exit (a postmaster pg_ctl left behind)
   die            boot, then exit 4 on its own after three seconds (after the start returned)
   exit_after_ready  boot, then exit 0 at once
   dir_in_use_once   the first start emits `startup_error` DATA_DIR_IN_USE, as a
@@ -29,6 +34,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -143,8 +149,9 @@ def wait_for_stdin_eof():
         pass
 
 
-def start_orphan():
-    argv = [sys.executable, "-c", "import time; time.sleep(600)", str(ROOT / "orphan-marker")]
+def start_orphan(marker=None):
+    marker = marker or str(ROOT / "orphan-marker")
+    argv = [sys.executable, "-c", "import time; time.sleep(600)", marker]
     kwargs = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
@@ -181,6 +188,9 @@ def main():
     emit({"event": "ready", "port": port})
     if MODE == "orphan":
         start_orphan()
+    if MODE == "leak_child":
+        # A checksum of the root, never the root itself: the command line does not name it.
+        start_orphan(f"leaked-child-{zlib.crc32(str(ROOT).encode())}")
     if MODE == "exit_after_ready":
         sys.exit(0)
     if MODE == "die":
@@ -190,6 +200,9 @@ def main():
         while True:
             time.sleep(1)
     wait_for_stdin_eof()
+    if MODE == "orphan_at_exit":
+        time.sleep(1.1)  # a later second than the backend's start: the floor tells them apart
+        start_orphan(str(ROOT / "orphan-at-exit"))
     server.shutdown()
     emit({"event": "shutdown"})
 

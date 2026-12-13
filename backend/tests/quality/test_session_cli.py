@@ -12,6 +12,7 @@ does: a restart that lost the weights would show here.
 import json
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,12 @@ from tests.quality.session.cli import (
     launch_budget,
     main,
 )
-from tests.quality.session.launcher import list_processes, stop_budget, stop_grace_seconds
+from tests.quality.session.launcher import (
+    _kill_pid,
+    list_processes,
+    stop_budget,
+    stop_grace_seconds,
+)
 from tests.quality.session.state import SessionState, read_json
 from tests.quality.session.status import GATE_RED, PASS, read_status
 
@@ -53,9 +59,14 @@ def folder(tmp_path, monkeypatch):
     monkeypatch.delenv("FAKE_BACKEND_MODE", raising=False)
     folder = tmp_path / "session"
     yield folder
-    # Whatever a test left running ends here.
+    # Whatever a test left running ends here, a failed test's leftovers included.
     if (folder / "session.json").exists():
         main(["stop", "--dir", str(folder), "--grace", "2"])
+        root = SessionState.load(folder).root
+        leak = f"leaked-child-{zlib.crc32(str(root).encode())}"
+        for proc in list_processes():
+            if str(root) in proc.command or leak in proc.command:
+                _kill_pid(proc.pid)
 
 
 def _models_file(tmp_path, **changes):
@@ -415,6 +426,7 @@ def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path
         "ERUDI_FORCE_CPU": "1",
         "ERUDI_MAX_TOKENS": "5",
         "ERUDI_CTX": "512",
+        "ERUDI_LOG_LEVEL": "CRITICAL",  # would hide the cut-short ERROR lines
         "PATH_KEPT_FOR_THE_TEST": "yes",
     }.items():
         monkeypatch.setenv(name, value)
@@ -435,6 +447,7 @@ def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path
         "ERUDI_FORCE_CPU",
         "ERUDI_MAX_TOKENS",
         "ERUDI_CTX",
+        "ERUDI_LOG_LEVEL",
     ):
         assert gone not in upper, gone
     assert env["PATH_KEPT_FOR_THE_TEST"] == "yes"
@@ -450,3 +463,49 @@ def test_the_start_waits_long_enough_for_a_failed_start_to_be_cleaned_up():
     assert launch_budget(360, 30) >= (
         360 + 30 + HEALTH_TIMEOUT_S + stop_budget(FAILED_START_GRACE_S)
     )
+
+
+@pytest.mark.unit
+def test_the_supervisor_runs_in_utc():
+    from tests.quality.session.cli import supervisor_env
+
+    assert supervisor_env()["TZ"] == "UTC"
+
+
+@pytest.mark.unit
+def test_a_session_at_the_top_of_the_disk_is_refused(tmp_path):
+    top = Path(tmp_path.anchor)
+    assert main(["start", "--dir", str(top), "--leg", "ubuntu-cpu"]) == 1
+    assert not (top / "session.json").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in detaches with a new session")
+def test_a_descendant_without_the_root_that_survives_the_stop_is_ended(folder, monkeypatch):
+    """The MLX inference child's command line does not name the root: the
+    supervisor's snapshots of the backend's descendants catch it."""
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "leak_child")
+    assert _start(folder) == 0
+    assert main(["stop", "--dir", str(folder)]) == 1
+    stop = SessionState.load(folder).current_run()["stop"]
+    (orphan,) = stop["orphans"]
+    assert "leaked-child" in orphan["command"]
+    assert orphan["why"] == "a descendant of the backend"
+    marker = f"leaked-child-{zlib.crc32(str(SessionState.load(folder).root).encode())}"
+    assert _alive_with(marker) == []
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform == "win32", reason="reparenting through a new session")
+def test_a_process_started_at_exit_and_naming_the_root_is_ended(folder, monkeypatch):
+    """Started after the last snapshot, reparented, naming the root at a path
+    boundary: what a postmaster pg_ctl detached looks like."""
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "orphan_at_exit")
+    assert _start(folder) == 0
+    marker = str(SessionState.load(folder).root / "orphan-at-exit")
+    assert main(["stop", "--dir", str(folder)]) == 1
+    stop = SessionState.load(folder).current_run()["stop"]
+    (orphan,) = stop["orphans"]
+    assert marker in orphan["command"]
+    assert orphan["why"] == "reparented, names the data root"
+    assert _alive_with(marker) == []

@@ -36,6 +36,7 @@ from ..engine import (
     write_result,
 )
 from .api import BackendApi, LiveSession
+from .launcher import check_root
 
 SCHEMA = 1
 LIVE_STATES = frozenset({"starting", "ready", "stopping"})
@@ -85,8 +86,10 @@ class SessionState:
 
     @classmethod
     def create(cls, folder: Path, *, leg: str, backend_argv: list[str]) -> SessionState:
+        check_root(Path(folder).absolute() / "root")  # before anything is written
         folder = Path(folder).resolve()
         root = folder / "root"
+        check_root(root)
         root.mkdir(parents=True, exist_ok=True)
         state = cls(
             folder,

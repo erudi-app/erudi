@@ -6,33 +6,48 @@ port it bound, `shutdown`, or `startup_error` with a code. The session reads
 those events, never a port it guessed. It stops the backend the way Electron
 does (`frontend/src/utils/backendShutdown.js`): it closes the backend's stdin
 (`ERUDI_WATCH_STDIN=1`), waits as long as Electron waits
-(`backend/tests/fixtures/shutdown_budget.json`), then kills the process tree.
+(`backend/tests/fixtures/shutdown_budget.json`), then kills the process group
+its start created (`taskkill /T` on Windows: the one process it holds).
 
-Afterwards nothing the backend started may still run: any process whose
-command line names the session's data root (the embedded postgres, which
-`pg_ctl` detaches from the backend, carries `-D <root>/data/...`; a llama.cpp
-child carries `-m <root>/pinned/...`) is an orphan: recorded, then ended, a
-postmaster by `pg_ctl stop -m immediate` first (a killed postmaster leaks its
-SysV shared memory on macOS). A process whose command line does not name the
-root (a console host, ...) is never touched.
+Afterwards nothing the backend started may still run (`sweep`). An orphan is:
+1. a process still alive with the identity (pid and start time) of one of
+   the backend's descendants, as the supervisor's snapshots saw them (at
+   `ready`, every `SNAPSHOT_INTERVAL_S`, and just before stdin closes),
+   whatever its command line: the MLX child and the embedders name no root;
+2. or a process that started after the backend, was reparented (its parent
+   is pid 1, a subreaper, gone, or younger than it) and whose command line
+   names the data root at a path boundary: a postmaster `pg_ctl` detached
+   (`-D <root>/data/...`).
+Nothing else is ever touched: a user's `tail -f <root>/...` or editor (their
+parent lives), a sibling `<root>2`, an older process, the command that asked
+for the stop and its parents. Without a floor (the backend's start time
+unknown, a snapshot failed, the asking command's lineage unknown) only (1)
+applies, and the sweep reports that orphans cannot be ruled out. Each orphan
+is killed by itself, never its group; a postmaster is first stopped by
+`pg_ctl stop -m immediate` when its `postmaster.pid` names it (a killed
+postmaster leaks its SysV shared memory on macOS).
 
 No pid is ever killed on its number alone: the session keeps each process's
-identity (pid and start time, as the process listing reports them) and a
-fallback kill checks both first.
+identity (pid and start time, as the process listing reports them, in UTC)
+and checks both first. Limits: `ps` start times have whole seconds, so a
+process of the backend's own start second is reported, not killed; a clock
+step (NTP) between two starts can misorder them.
 """
 
 from __future__ import annotations
 
 import base64
+import calendar
 import json
 import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +61,12 @@ KILL_WAIT_S = 60.0  # the backend's exit after the hard kill
 READER_JOIN_S = 10.0  # the stdout reader, after the exit
 ORPHAN_SETTLE_S = 5.0  # a child the backend stopped may take a moment to leave
 PG_STOP_TIMEOUT_S = 30  # pg_ctl stop -m immediate -t <this>
+# The listings of a stop: the snapshot just before stdin closes, the sweep's
+# first, the last one its settle loop starts, the one after a pg_ctl stop,
+# and one spare; the kills reuse the sweep's last listing.
+STOP_LISTINGS = 5
+# How often the supervisor snapshots the backend's descendants while it runs.
+SNAPSHOT_INTERVAL_S = 30.0
 # What run.py logs when it gives up waiting for its own shutdown (the hard
 # limit, or a server loop that never began it): the database may not have
 # stopped, so such a stop is never clean.
@@ -62,8 +83,7 @@ def stop_grace_seconds() -> float:
 def stop_budget(grace: float) -> float:
     """The longest a stop with this grace can take, the sweep included: the
     grace, the wait after the kill, the reader, the settle time, a pg_ctl
-    stop, and the listings (the snapshot before the kill, the one of the
-    kill, the first of the sweep and the last one the settle loop starts)."""
+    stop, and `STOP_LISTINGS` process listings."""
     return (
         grace
         + KILL_WAIT_S
@@ -72,7 +92,7 @@ def stop_budget(grace: float) -> float:
         + 1.0  # the settle loop's last pause
         + PG_STOP_TIMEOUT_S
         + 10.0  # pg_ctl's own start and exit
-        + 4 * LISTING_TIMEOUT_S
+        + STOP_LISTINGS * LISTING_TIMEOUT_S
     )
 
 
@@ -171,7 +191,8 @@ def list_processes() -> list[Proc]:
         env, parse = None, parse_windows_listing
     else:
         argv = ["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "command="]
-        env, parse = {**os.environ, "LC_ALL": "C"}, parse_ps_listing
+        # UTC and the C locale: start times read the same on every runner.
+        env, parse = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}, parse_ps_listing
     try:
         done = subprocess.run(argv, capture_output=True, timeout=LISTING_TIMEOUT_S, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -196,6 +217,25 @@ def descendants(pid: int, procs: list[Proc]) -> list[Proc]:
                 found.append(child)
                 queue.append(child.pid)
     return found
+
+
+# ---- start times ------------------------------------------------------------
+
+_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T")
+
+
+def start_epoch(started: str) -> float | None:
+    """A listing's start time in seconds since the epoch: the Windows
+    script's ISO 8601 UTC, or `ps` lstart, which `list_processes` asks in UTC
+    and the C locale (`Tue Dec 15 10:00:00 2026`, whole seconds). None when
+    it cannot be read."""
+    try:
+        if _ISO.match(started):
+            iso = re.sub(r"(\.\d{6})\d*", r"\1", started).replace("Z", "+00:00")
+            return datetime.fromisoformat(iso).timestamp()
+        return float(calendar.timegm(time.strptime(started, "%a %b %d %H:%M:%S %Y")))
+    except (ValueError, OverflowError):
+        return None
 
 
 # ---- identities: never kill a pid on its number alone ---------------------
@@ -226,43 +266,97 @@ def is_running(identity: dict[str, Any] | None) -> bool | None:
     return any(p.pid == identity["pid"] and p.started == identity["started"] for p in procs)
 
 
-def _kill(pid: int) -> None:
+def _kill_pid(pid: int) -> None:
+    """One process, never its group nor its tree."""
     if os.name == "nt":
-        # /T: the tree, as Electron's hard kill.
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=60)
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=60)
         return
     try:
-        if os.getpgid(pid) == pid:
-            os.killpg(pid, signal.SIGKILL)  # a group leader: its whole group
-            return
         os.kill(pid, signal.SIGKILL)
     except OSError:
         pass  # already gone: what the kill wanted
 
 
-def kill_identified(identity: dict[str, Any] | None) -> bool:
-    """Kill the process (its group when it leads one, its tree on Windows)
-    only when the pid still names the process identified; True when killed."""
-    if is_running(identity) is not True:
+def _tree(root: Proc, procs: list[Proc]) -> list[Proc]:
+    """The process and its descendants, each started no earlier than its
+    parent (an older 'child' is a reused parent pid, not ours)."""
+    children: dict[int, list[Proc]] = {}
+    for proc in procs:
+        children.setdefault(proc.ppid, []).append(proc)
+    found, queue = [root], [root]
+    while queue:
+        parent = queue.pop()
+        for child in children.get(parent.pid, []):
+            began, parent_began = start_epoch(child.started), start_epoch(parent.started)
+            if child in found or began is None or parent_began is None or began < parent_began:
+                continue
+            found.append(child)
+            queue.append(child)
+    return found
+
+
+def kill_identified(
+    identity: dict[str, Any] | None,
+    *,
+    procs: list[Proc] | None = None,
+    own_group: bool = False,
+    tree: bool = False,
+) -> bool:
+    """Kill the process only when its pid still names the process identified
+    (pid and start time, in `procs` or a fresh listing); True when killed.
+
+    `own_group`: the backend, which leads the group its start created
+    (POSIX), goes with that group; never used on another process. `tree`: its
+    identified descendants go too, each killed by itself (on Windows, in
+    place of `taskkill /T` on a process the session holds no handle to)."""
+    if not identity or not identity.get("pid") or not identity.get("started"):
         return False
-    _kill(identity["pid"])
+    if procs is None:
+        try:
+            procs = list_processes()
+        except ProcessListingError:
+            return False
+    match = [p for p in procs if p.pid == identity["pid"] and p.started == identity["started"]]
+    if not match:
+        return False
+    if own_group and os.name != "nt":
+        try:
+            if os.getpgid(match[0].pid) == match[0].pid:
+                os.killpg(match[0].pid, signal.SIGKILL)
+                return True
+        except OSError:
+            pass  # not a group leader any more: the process alone below
+    for proc in _tree(match[0], procs) if tree else match:
+        _kill_pid(proc.pid)
     return True
 
 
-def requester_lineage() -> list[int]:
+def requester_lineage() -> list[int] | None:
     """This process and its parents, for a supervisor to spare: the command
-    that asks for a stop (and the shell that ran it) may name the data root."""
+    that asks for a stop (and the shell that ran it) may name the data root.
+    None when it cannot be told: the sweep then ends only the backend's
+    identified descendants."""
     try:
         return sorted(_ancestors(list_processes()))
     except ProcessListingError:
-        return [os.getpid()]
+        return None
 
 
-# ---- orphans --------------------------------------------------------------
+def check_root(root: Path) -> None:
+    """A session root must sit at least two levels below the top of the disk:
+    the sweep looks for it in command lines, and `/` or `/tmp` would name
+    half the machine."""
+    for path in (Path(root), Path(root).resolve()):
+        if len(path.parts) < 3:
+            raise ValueError(
+                f"{root}: a session root must not be the top of the disk or a top-level folder"
+            )
 
 
-def _normalized(text: str) -> str:
-    return text.replace("/", "\\").lower() if os.name == "nt" else text
+# ---- orphans ----------------------------------------------------------------
+
+# The processes an orphan is handed to when its parent dies.
+SUBREAPERS = frozenset({"init", "launchd", "systemd", "tini", "dumb-init", "catatonit"})
 
 
 def _ancestors(procs: list[Proc], pid: int | None = None) -> set[int]:
@@ -275,48 +369,80 @@ def _ancestors(procs: list[Proc], pid: int | None = None) -> set[int]:
     return seen
 
 
-def start_epoch(started: str) -> float | None:
-    """A listing's start time in seconds: `ps` lstart (C locale) or the
-    Windows script's ISO 8601 UTC; None when it cannot be read."""
-    try:
-        if "T" in started:
-            iso = re.sub(r"(\.\d{6})\d*", r"\1", started).replace("Z", "+00:00")
-            return datetime.fromisoformat(iso).timestamp()
-        return time.mktime(time.strptime(started, "%a %b %d %H:%M:%S %Y"))
-    except (ValueError, OverflowError):
-        return None
+def names_root(command: str, root: Path, *, fold_case: bool | None = None) -> bool:
+    """Whether the command line names the data root as a path: the root at
+    the start of a word (or after `=`, `:`, a quote) and followed by a path
+    separator, a quote, a space or the end; `<root>2` or `/x<root>` is not
+    it. Without case on Windows and macOS, whose file systems ignore it."""
+    if fold_case is None:
+        fold_case = os.name == "nt" or sys.platform == "darwin"
+    text, marker = command, str(root)
+    if os.name == "nt":
+        text, marker = text.replace("/", "\\"), marker.replace("/", "\\")
+    pattern = r"(?:^|(?<=[\s\"'=:]))" + re.escape(marker) + r"(?=[/\\\"'\s]|$)"
+    return re.search(pattern, text, re.IGNORECASE if fold_case else 0) is not None
 
 
-def find_orphans(
-    root: Path, *, since: str | None = None, protect: Iterable[int] = ()
-) -> list[Proc]:
-    """The processes whose command line names the data root, but never this
-    process, its parents, the `protect`ed ones (the command that asked, and
-    its parents), nor a process started before `since` (the backend's own
-    start: an older process cannot be its orphan)."""
-    procs = list_processes()
-    excluded = _ancestors(procs) | set(protect)
-    marker = _normalized(str(root))
-    floor = start_epoch(since) if since else None
-    found = []
-    for proc in procs:
-        if proc.pid in excluded or marker not in _normalized(proc.command):
-            continue
-        began = start_epoch(proc.started)
-        if floor is not None and began is not None and began < floor - 1:
-            continue  # one second of slack: lstart counts whole seconds
-        found.append(proc)
-    return found
+def reparented(proc: Proc, procs: list[Proc]) -> bool:
+    """Whether the process lost the parent that started it: its parent is
+    pid 1 (or 0), gone, younger than it (a reused pid), or a subreaper."""
+    if proc.ppid in (0, 1):
+        return True
+    parent = next((p for p in procs if p.pid == proc.ppid), None)
+    if parent is None:
+        return True
+    began, parent_began = start_epoch(proc.started), start_epoch(parent.started)
+    if began is not None and parent_began is not None and parent_began > began:
+        return True
+    first = (
+        parent.command.strip().split('"')[1]
+        if parent.command.startswith('"')
+        else (parent.command.split() or [""])[0]
+    )
+    name = re.split(r"[\\/]", first)[-1].lstrip("-").lower().removesuffix(".exe")
+    return name in SUBREAPERS
+
+
+class Watch:
+    """The backend's descendants, as identified snapshots of the process
+    listing (pid, start time, parent, command line), every one ever seen."""
+
+    def __init__(self, pid: int | None):
+        self.pid = pid
+        self._seen: dict[tuple[int, str], Proc] = {}
+        self.failures: list[str] = []
+
+    def take(self) -> None:
+        if not self.pid:
+            self.failures.append("a snapshot failed: the backend has no pid")
+            return
+        try:
+            procs = list_processes()
+        except ProcessListingError as exc:
+            self.failures.append(f"a snapshot failed: {exc}")
+            return
+        for proc in descendants(self.pid, procs):
+            self._seen[(proc.pid, proc.started)] = proc
+
+    @property
+    def procs(self) -> list[Proc]:
+        return list(self._seen.values())
+
+    def to_json(self) -> list[dict[str, Any]]:
+        return [asdict(proc) for proc in self.procs]
 
 
 _POSTMASTER = re.compile(
     r'(?P<exe>"[^"]*?postgres(?:\.exe)?"|\S*?postgres(?:\.exe)?)\s(?:.*?\s)?-D\s+(?P<dir>"[^"]+"|\S+)',
     re.IGNORECASE,
 )
+_DESCENDANT = "a descendant of the backend"
+_ROOTED = "reparented, names the data root"
 
 
 def _stop_postmaster(proc: Proc) -> bool:
-    """`pg_ctl stop -m immediate` on a leftover postmaster, beside its binary."""
+    """`pg_ctl stop -m immediate` on a leftover postmaster, beside its binary,
+    only when its data folder's `postmaster.pid` names that very process."""
     match = _POSTMASTER.search(proc.command)
     if match is None:
         return False
@@ -324,9 +450,13 @@ def _stop_postmaster(proc: Proc) -> bool:
     if exe.name.lower() not in ("postgres", "postgres.exe"):
         return False
     pg_ctl = exe.with_name("pg_ctl.exe" if exe.suffix.lower() == ".exe" else "pg_ctl")
-    if not pg_ctl.is_file():
-        return False
     data_dir = match.group("dir").strip('"')
+    try:
+        first = (Path(data_dir) / "postmaster.pid").read_text(encoding="utf-8").splitlines()[0]
+    except (OSError, IndexError):
+        return False
+    if first.strip() != str(proc.pid) or not pg_ctl.is_file():
+        return False
     argv = [str(pg_ctl), "stop", "-D", data_dir, "-m", "immediate", "-w"]
     argv += ["-t", str(PG_STOP_TIMEOUT_S)]
     try:
@@ -336,38 +466,85 @@ def _stop_postmaster(proc: Proc) -> bool:
     return True
 
 
-def end_orphans(
+def sweep(
     root: Path,
-    settle: float = ORPHAN_SETTLE_S,
     *,
-    since: str | None = None,
-    protect: Iterable[int] = (),
+    watched: list[Proc],
+    since: str | None,
+    protect: list[int] | None,
+    settle: float = ORPHAN_SETTLE_S,
+    uncertain: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
-    """Find the orphans (`find_orphans`), end them, and say which they were.
-    A process still exiting when the backend ended is given `settle` seconds
-    to go; without a process listing no orphan can be ruled out, which counts
-    as one."""
+    """What the backend left running after its stop: found, ended, reported.
+
+    An orphan is (1) a process still alive with the identity (pid and start
+    time) of one of the backend's descendants the supervisor saw (`watched`),
+    whatever its command line (the MLX child names no root); or (2) a
+    process started after the backend (`since`), reparented, whose command
+    line names the data root at a path boundary (a postmaster `pg_ctl`
+    detached). Nothing else is touched: not this process nor its parents,
+    not the command that asked for the stop nor its parents (`protect`), not
+    a user's `tail -f <root>/...` (its parent lives), not an older process. A
+    process of (2) started in the backend's own second (whole-second start
+    times) cannot be told older or younger: reported, never killed.
+
+    Without a floor (the backend's start unknown, a snapshot failed:
+    `uncertain`, the asking command's lineage unknown) only (1) applies, and
+    the report says that orphans cannot be ruled out. Each orphan is killed
+    by itself, its identity checked against the sweep's last listing; a
+    postmaster is first stopped by `pg_ctl stop -m immediate`. A process
+    still leaving is given `settle` seconds."""
+    doubts = list(uncertain)
+    floor = start_epoch(since) if since else None
+    if floor is None:
+        doubts.append("the backend's start time is unknown")
+    if protect is None:
+        doubts.append("the lineage of the command that asked is unknown")
+    if doubts:
+        floor = None
+    seen = {(proc.pid, proc.started) for proc in watched}
+
+    def classify(procs: list[Proc]) -> tuple[list[tuple[Proc, str]], list[tuple[Proc, str]]]:
+        excluded = _ancestors(procs) | set(protect or ())
+        kill, report = [], []
+        for proc in procs:
+            if proc.pid in excluded or proc.command.endswith("<defunct>"):
+                continue  # a zombie has exited: only its parent's wait is left
+            if (proc.pid, proc.started) in seen:
+                kill.append((proc, _DESCENDANT))
+                continue
+            if floor is None or not names_root(proc.command, root) or not reparented(proc, procs):
+                continue
+            began = start_epoch(proc.started)
+            if began is not None and began < floor:
+                continue  # older than the backend: never its orphan
+            if began is None or began == floor:
+                why = "names the data root, but whether it started after the backend cannot be told"
+                report.append((proc, why + "; not killed"))
+            else:
+                kill.append((proc, _ROOTED))
+        return kill, report
+
     deadline = time.monotonic() + settle
-    protect = list(protect)
-
-    def find() -> list[Proc]:
-        return find_orphans(root, since=since, protect=protect)
-
     try:
-        orphans = find()
-        while orphans and time.monotonic() < deadline:
+        procs = list_processes()
+        kill, report = classify(procs)
+        while kill and time.monotonic() < deadline:
             time.sleep(0.5)
-            orphans = find()
-        if any([_stop_postmaster(proc) for proc in orphans]):
-            left = {(p.pid, p.started) for p in find()}
-        else:
-            left = {(p.pid, p.started) for p in orphans}
+            procs = list_processes()
+            kill, report = classify(procs)
+        if any([_stop_postmaster(proc) for proc, why in kill if why == _ROOTED]):
+            procs = list_processes()
     except ProcessListingError as exc:
         return [{"pid": None, "command": f"no orphan can be ruled out: {exc}"}]
-    for proc in orphans:
-        if (proc.pid, proc.started) in left:
-            kill_identified({"pid": proc.pid, "started": proc.started})
-    return [{"pid": proc.pid, "command": proc.command[:500]} for proc in orphans]
+    for proc, _ in kill:
+        kill_identified({"pid": proc.pid, "started": proc.started}, procs=procs)
+    found = [
+        {"pid": proc.pid, "command": proc.command[:500], "why": why} for proc, why in kill + report
+    ]
+    if doubts:
+        found.append({"pid": None, "command": "orphans cannot be ruled out: " + "; ".join(doubts)})
+    return found
 
 
 # ---- the backend process --------------------------------------------------
@@ -494,10 +671,15 @@ class BackendProcess:
         reused while unreaped: its group (POSIX) or tree (Windows) goes."""
         assert self.proc is not None
         if os.name == "nt":
-            _kill(self.proc.pid)
+            # /T on the backend alone: the one process the session holds.
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(self.proc.pid)],
+                capture_output=True,
+                timeout=60,
+            )
             return
         try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
+            os.killpg(self.proc.pid, signal.SIGKILL)  # the group its start created
         except OSError:
             pass  # the group is gone already
 
