@@ -13,9 +13,17 @@ from tests.quality.engine import SessionError
 from tests.quality.session.api import BackendApi, LiveSession
 
 
+def _error(kind):
+    """The backend's error body (src/core/exceptions.py, app_error_response)."""
+    return {"success": False, "error": {"type": kind, "message": "..."}}
+
+
 class _Backend:
     def __init__(self):
-        self.unload_answers = []  # statuses to answer, then 204
+        self.loaded = None  # the llm_id whose child is up
+        self.busy_unloads = 0  # unloads answered 409 ENGINE_BUSY before one goes through
+        self.swap_to = None  # the first unload finds this model loaded instead
+        self.flap = False  # every unload finds another model loaded
         self.unloads = []
         self.created = []
         self.queries = []
@@ -33,8 +41,8 @@ class _Backend:
             def _body(self):
                 return json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
 
-            def _send(self, status, body=None):
-                data = b"" if body is None else json.dumps(body).encode()
+            def _send(self, status, body=None, *, null=False):
+                data = b"null" if null else b"" if body is None else json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -44,8 +52,20 @@ class _Backend:
                 body = self._body()
                 if self.path == "/erudi/llms/loaded/unload":
                     backend.unloads.append(body)
-                    status = backend.unload_answers.pop(0) if backend.unload_answers else 204
-                    return self._send(status, {"detail": "busy"} if status != 204 else None)
+                    if backend.busy_unloads:
+                        backend.busy_unloads -= 1
+                        return self._send(409, _error("ENGINE_BUSY"))
+                    if backend.flap:
+                        backend.loaded = body["llm_id"] + 1
+                        return self._send(409, _error("LOADED_MODEL_CHANGED"))
+                    if backend.swap_to is not None:
+                        backend.loaded, backend.swap_to = backend.swap_to, None
+                    if backend.loaded is None:
+                        return self._send(204)
+                    if body["llm_id"] != backend.loaded:
+                        return self._send(409, _error("LOADED_MODEL_CHANGED"))
+                    backend.loaded = None
+                    return self._send(204)
                 if self.path == "/erudi/conversations/":
                     backend.created.append(body)
                     return self._send(201, {"id": 42, "llm_id": body["llm_id"]})
@@ -71,6 +91,11 @@ class _Backend:
                 return self._send(404, {"detail": "not found"})
 
             def do_GET(self):
+                if self.path == "/erudi/llms/loaded":
+                    loaded = backend.loaded
+                    if loaded is None:
+                        return self._send(200, null=True)
+                    return self._send(200, {"llm_id": loaded})
                 if self.path == "/erudi/conversations/42/fetch_messages":
                     return self._send(200, [{"id": 1, "sender": "user", "content": "q"}])
                 if self.path == "/erudi/llms/generation/status":
@@ -112,27 +137,64 @@ def _session(backend, clock=None):
 
 
 @pytest.mark.unit
+def test_cold_start_with_nothing_loaded_unloads_nothing(backend):
+    _session(backend).cold_start()
+    assert backend.unloads == []
+
+
+@pytest.mark.unit
 def test_cold_start_unloads_the_model(backend):
+    backend.loaded = 12
     _session(backend).cold_start()
     assert backend.unloads == [{"llm_id": 12}]
+    assert backend.loaded is None
+
+
+@pytest.mark.unit
+def test_cold_start_unloads_another_model_left_loaded(backend):
+    """The second model of a leg: the first one is still loaded, and an unload
+    naming the second would be refused (409 LOADED_MODEL_CHANGED)."""
+    backend.loaded = 7
+    _session(backend).cold_start()
+    assert backend.unloads == [{"llm_id": 7}]
+    assert backend.loaded is None
+
+
+@pytest.mark.unit
+def test_cold_start_reads_the_loaded_model_again_when_it_changed(backend):
+    backend.loaded, backend.swap_to = 7, 9
+    clock = _Clock()
+    _session(backend, clock).cold_start()
+    assert backend.unloads == [{"llm_id": 7}, {"llm_id": 9}]
+    assert backend.loaded is None
+    assert 2.0 not in clock.slept  # not a busy engine: no wait
 
 
 @pytest.mark.unit
 def test_cold_start_retries_a_busy_engine_every_two_seconds(backend):
-    backend.unload_answers = [409, 409]
+    backend.loaded, backend.busy_unloads = 12, 2
     clock = _Clock()
     _session(backend, clock).cold_start()
     assert len(backend.unloads) == 3
     assert clock.slept == [2.0, 2.0]
+    assert backend.loaded is None
 
 
 @pytest.mark.unit
 def test_cold_start_gives_up_after_a_minute_of_busy(backend):
-    backend.unload_answers = [409] * 100
+    backend.loaded, backend.busy_unloads = 12, 1000
     with pytest.raises(SessionError) as caught:
         _session(backend).cold_start()
-    assert "409" in str(caught.value)
+    assert "ENGINE_BUSY" in str(caught.value)
     assert len(backend.unloads) == 31  # at 0, 2, ..., 60 s
+
+
+@pytest.mark.unit
+def test_cold_start_gives_up_on_a_model_that_keeps_changing(backend):
+    backend.loaded, backend.flap = 7, True
+    with pytest.raises(SessionError) as caught:
+        _session(backend).cold_start()
+    assert "LOADED_MODEL_CHANGED" in str(caught.value)
 
 
 @pytest.mark.unit

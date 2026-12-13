@@ -21,6 +21,8 @@ from ..engine import Session, SessionError
 # the session asks again every 2 s, for a minute.
 UNLOAD_RETRY_S = 2.0
 UNLOAD_LIMIT_S = 60.0
+# Another model loaded between the read and the unload: read again, a few times.
+MAX_MODEL_CHANGES = 5
 # The read timeout of a turn's stream: S5 judges durations, this only keeps a
 # stream that never ends from holding the run.
 STREAM_TIMEOUT_S = 900.0
@@ -32,6 +34,14 @@ class ApiError(SessionError):
     def __init__(self, message: str, status: int):
         super().__init__(message)
         self.status = status
+
+
+def _error_kind(payload: bytes) -> str:
+    """The `error.type` of the backend's error body (`app_error_response`)."""
+    try:
+        return str(json.loads(payload)["error"]["type"])
+    except (ValueError, KeyError, TypeError):
+        return "unknown"
 
 
 class BackendApi:
@@ -120,18 +130,45 @@ class LiveSession(Session):
         self.sleep = sleep
 
     def cold_start(self) -> None:
-        """Unload the model (204 even when nothing is loaded), so the
-        scenario's first turn loads a cold child."""
+        """Bring the backend to no model child running, so the scenario's
+        first turn loads a cold one.
+
+        The unload names the model actually loaded (`GET /erudi/llms/loaded`),
+        which may be another one: the previous model of the leg. The backend
+        refuses an unload naming a model that is not the loaded one (409
+        `LOADED_MODEL_CHANGED`): the loaded model is read again. A busy engine
+        (409 `ENGINE_BUSY`, or a lock held with nothing loaded yet, a load in
+        progress) is asked again every 2 s, for a minute.
+        """
         started = self.clock()
+        changes = 0
         while True:
-            status, _ = self.api.request(
-                "POST", "/erudi/llms/loaded/unload", {"llm_id": self.llm_id}, expect=(204, 409)
-            )
-            if status == 204:
-                return
+            loaded = self.api.get_json("/erudi/llms/loaded")
+            if loaded is None:
+                if not self.generation_busy():
+                    return
+                kind = "busy with no model loaded (a load in progress)"
+            else:
+                status, payload = self.api.request(
+                    "POST",
+                    "/erudi/llms/loaded/unload",
+                    {"llm_id": loaded["llm_id"]},
+                    expect=(204, 409),
+                )
+                if status == 204:
+                    continue  # read again: nothing must be loaded now
+                kind = _error_kind(payload)
+                if kind == "LOADED_MODEL_CHANGED":
+                    changes += 1
+                    if changes >= MAX_MODEL_CHANGES:
+                        raise SessionError(
+                            f"the loaded model kept changing under the unload "
+                            f"(HTTP 409 LOADED_MODEL_CHANGED, {changes} times)"
+                        )
+                    continue
             if self.clock() - started >= UNLOAD_LIMIT_S:
                 raise SessionError(
-                    f"the unload was still refused (HTTP 409, busy) after {UNLOAD_LIMIT_S:g} s"
+                    f"the engine was still busy (HTTP 409 {kind}) after {UNLOAD_LIMIT_S:g} s"
                 )
             self.sleep(UNLOAD_RETRY_S)
 
