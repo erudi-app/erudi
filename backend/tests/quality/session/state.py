@@ -1,0 +1,246 @@
+"""The session's record: `<folder>/session.json` and the runs' results.
+
+    <folder>/
+      session.json          leg, data root, backend command, runs (one per
+                            backend start: profile, state, port, stop outcome),
+                            provisioned models, infra causes, defects
+      root/                 ERUDI_DATA_ROOT of every backend start
+        pinned/<model>/     the pinned weights (outside root/data/models)
+      run-<n>.json          what the supervisor of start n reports
+      backend-<n>.log       the backend's stdout (events and log lines)
+      supervisor-<n>.log    the supervisor's own output
+      results/<profile>/<model>/<run>.started   a run began
+      results/<profile>/<model>/<run>.json      its result (engine/report.py)
+
+Each command of the session CLI reads it, does its step, and writes it back.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from ..engine import (
+    ModelInfo,
+    RunContext,
+    Scenario,
+    Session,
+    read_gguf_control_tokens,
+    read_tokenizer_special_tokens,
+    run_scenarios,
+    write_result,
+)
+from .api import BackendApi, LiveSession
+from .launcher import check_root
+
+SCHEMA = 1
+LIVE_STATES = frozenset({"starting", "ready", "stopping"})
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Write atomically: a reader sees the old file or the new one, whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for attempt in range(50):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            # Windows refuses the replace while a reader holds the file open.
+            if attempt == 49:
+                raise
+            time.sleep(0.05)
+
+
+def read_json(path: Path) -> Any:
+    """The file's JSON, or None when it is absent."""
+    for attempt in range(50):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.05)  # Windows: the writer is replacing it
+
+
+class SessionState:
+    def __init__(self, folder: Path, data: dict[str, Any]):
+        self.folder = Path(folder)
+        self.data = data
+
+    @staticmethod
+    def path(folder: Path) -> Path:
+        return Path(folder) / "session.json"
+
+    @classmethod
+    def exists(cls, folder: Path) -> bool:
+        return cls.path(folder).is_file()
+
+    @classmethod
+    def create(cls, folder: Path, *, leg: str, backend_argv: list[str]) -> SessionState:
+        check_root(Path(folder).absolute() / "root")  # before anything is written
+        folder = Path(folder).resolve()
+        root = folder / "root"
+        check_root(root)
+        root.mkdir(parents=True, exist_ok=True)
+        state = cls(
+            folder,
+            {
+                "schema": SCHEMA,
+                "leg": leg,
+                "root": str(root),
+                "backend_argv": list(backend_argv),
+                "runs": [],
+                "models": {},
+                "infra": [],
+                "defects": [],
+            },
+        )
+        state.save()
+        return state
+
+    @classmethod
+    def load(cls, folder: Path) -> SessionState:
+        folder = Path(folder).resolve()
+        data = read_json(cls.path(folder))
+        if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+            raise FileNotFoundError(f"no quality session in {folder}")
+        return cls(folder, data)
+
+    def save(self) -> None:
+        write_json(self.path(self.folder), self.data)
+
+    @property
+    def leg(self) -> str:
+        return self.data["leg"]
+
+    @property
+    def root(self) -> Path:
+        return Path(self.data["root"])
+
+    def current_run(self) -> dict[str, Any] | None:
+        return self.data["runs"][-1] if self.data["runs"] else None
+
+    def add_defect(self, stage: str, kind: str, detail: str, **extra: Any) -> None:
+        self.data["defects"].append({"stage": stage, "kind": kind, "detail": detail, **extra})
+
+    def add_infra(self, stage: str, detail: str, **extra: Any) -> None:
+        self.data["infra"].append({"stage": stage, "detail": detail, **extra})
+
+    # ---- results -----------------------------------------------------------
+
+    def _result_path(self, profile: str, model: str, run_id: str, suffix: str) -> Path:
+        return self.folder / "results" / profile / model / f"{run_id}{suffix}"
+
+    def record_started(self, profile: str, model: str) -> str:
+        """Mark a run as begun and return its id: every run of a (model,
+        profile) pair keeps its own files, none overwrites another."""
+        run_id = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:8]}"
+        path = self._result_path(profile, model, run_id, ".started")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(run_id + "\n", encoding="utf-8")
+        return run_id
+
+    def record_result(
+        self, profile: str, model: str, run_id: str, result: Mapping[str, Any]
+    ) -> None:
+        write_result(dict(result), self._result_path(profile, model, run_id, ".json"))
+
+    def collect_runs(self) -> list[dict[str, Any]]:
+        """Every run recorded: started, its result (None when it never came),
+        and why a result could not be read."""
+        runs = []
+        base = self.folder / "results"
+        names = sorted(
+            {
+                (p.parent.parent.name, p.parent.name, p.stem)
+                for p in base.glob("*/*/*")
+                if p.suffix in (".started", ".json")
+            }
+        )
+        for profile, model, run_id in names:
+            started = self._result_path(profile, model, run_id, ".started").is_file()
+            result, error = None, None
+            path = self._result_path(profile, model, run_id, ".json")
+            if path.is_file():
+                try:
+                    result = json.loads(path.read_text(encoding="utf-8"))
+                except ValueError as exc:
+                    error = f"unreadable result: {exc}"
+                if result is not None and not isinstance(result, dict):
+                    result, error = None, "the result is not a JSON object"
+            runs.append(
+                {
+                    "profile": profile,
+                    "model": model,
+                    "run_id": run_id,
+                    "started": started,
+                    "result": result,
+                    "error": error,
+                }
+            )
+        return runs
+
+    # ---- the model under test ----------------------------------------------
+
+    def model_info(self, key: str) -> ModelInfo:
+        """The engine's view of a provisioned model; its control tokens read
+        from the pinned weights (a GGUF header, or an MLX `tokenizer.json`)."""
+        model = self.data["models"][key]
+        folder = Path(model["link"])
+        weights = [
+            name
+            for name in model["files"]
+            if name.endswith(".gguf") and not Path(name).name.startswith("mmproj")
+        ]
+        if weights:
+            tokens = read_gguf_control_tokens(folder / sorted(weights)[0])
+        elif (folder / "tokenizer.json").is_file():
+            tokens = read_tokenizer_special_tokens(folder / "tokenizer.json")
+        else:
+            tokens = frozenset()
+        return ModelInfo(
+            id=key,
+            params_b=float(model["params_b"]),
+            capabilities=frozenset(model["capabilities"]),
+            special_tokens=frozenset(tokens),
+        )
+
+
+def run_model(
+    state: SessionState,
+    key: str,
+    scenarios: Iterable[Scenario],
+    *,
+    session: Session | None = None,
+    model: ModelInfo | None = None,
+    app_capabilities: frozenset[str] = frozenset(),
+    duration_medians: Mapping[tuple[str, str], float] | None = None,
+) -> dict[str, Any]:
+    """Play the scenarios on one provisioned model under the current profile,
+    and record the run: started first, its result after. A run that dies in
+    between leaves its start without a result, which the status counts red."""
+    run = state.current_run()
+    if run is None or run.get("state") != "ready":
+        raise RuntimeError("no backend ready in this session")
+    if session is None:
+        session = LiveSession(BackendApi(run["url"]), state.data["models"][key]["row_id"])
+    context = RunContext(
+        leg=state.leg,
+        model=model or state.model_info(key),
+        profile=run["profile"],
+        app_capabilities=app_capabilities,
+        duration_medians=dict(duration_medians or {}),
+    )
+    run_id = state.record_started(run["profile"], key)
+    result = run_scenarios(scenarios, session, context)
+    state.record_result(run["profile"], key, run_id, result)
+    return result

@@ -51,7 +51,20 @@ _ENGINE_PAYLOAD_KEYS = {"question", "client_turn_id"}
 # provide it.
 MODEL_CAPABILITIES = frozenset({"tools", "vision", "thinking"})
 LEGS = frozenset({"ubuntu-cpu", "windows-cpu", "macos-mlx"})
-PROFILES = frozenset({"default", "ctx4096", "kb_systematic", "web_offline"})
+# A profile is the backend's environment: the session restarts the backend on
+# the same data root with these variables added (tests/quality/session/).
+PROFILE_ENV: dict[str, dict[str, str]] = {
+    "default": {},
+    "ctx4096": {"ERUDI_CTX": "4096"},
+    "kb_systematic": {"ERUDI_KB_AGENTIC": "0"},
+    # Web search goes nowhere; the local servers and the hub stay reachable.
+    "web_offline": {
+        "HTTPS_PROXY": "http://127.0.0.1:9",
+        "HTTP_PROXY": "http://127.0.0.1:9",
+        "NO_PROXY": "127.0.0.1,localhost,huggingface.co,hf.co,.hf.co,.huggingface.co",
+    },
+}
+PROFILES = frozenset(PROFILE_ENV)
 KAPPA_MIN_SAMPLES = 3  # a capacity is judged two times in three
 
 

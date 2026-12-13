@@ -4,9 +4,11 @@ backend actually reads (#409).
 The example file is the single place a contributor looks to learn which
 variables exist. Two things must hold for it to stay trustworthy:
 
-* every variable read from the environment in ``src/``, ``run.py`` and the
-  Alembic env is listed there (a new ``os.getenv("X")`` without a matching
-  line fails here, not in a user's setup), and
+* every variable read from the environment in ``src/``, ``run.py``, the
+  Alembic env and the quality session (``tests/quality/session/`` and the
+  quality ``conftest.py``, which drive a real backend) is listed there (a new
+  ``os.getenv("X")`` without a matching line fails here, not in a user's
+  setup), and
 * it never carries a value -- it is a template, not a config file, and the
   only secret the backend knows (``HF_TOKEN``) must not land in git by way of
   a "harmless" example.
@@ -25,8 +27,12 @@ import pytest
 BACKEND = Path(__file__).resolve().parents[1]
 ENV_EXAMPLE = BACKEND / ".env.example"
 
-_SCANNED_FILES = [BACKEND / "run.py", BACKEND / "alembic" / "env.py"] + sorted(
-    (BACKEND / "src").rglob("*.py")
+_QUALITY = BACKEND / "tests" / "quality"
+_SCANNED_FILES = (
+    [BACKEND / "run.py", BACKEND / "alembic" / "env.py"]
+    + sorted((BACKEND / "src").rglob("*.py"))
+    + [_QUALITY / "conftest.py"]
+    + sorted((_QUALITY / "session").glob("*.py"))
 )
 
 _LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=$")
@@ -110,6 +116,17 @@ def test_every_env_read_is_documented():
     assert (
         not missing
     ), f"environment variables read but absent from backend/.env.example: {missing}"
+
+
+@pytest.mark.unit
+def test_the_quality_session_variable_is_scanned_and_documented():
+    # The session reads its folder from ERUDI_QUALITY_SESSION; the scan must
+    # see the read (so a second variable cannot slip in unlisted).
+    reads = set()
+    for path in [_QUALITY / "conftest.py", *sorted((_QUALITY / "session").glob("*.py"))]:
+        reads |= _env_reads(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+    assert "ERUDI_QUALITY_SESSION" in reads
+    assert "ERUDI_QUALITY_SESSION" in _documented_names()
 
 
 @pytest.mark.unit

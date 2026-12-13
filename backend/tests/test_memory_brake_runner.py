@@ -853,19 +853,21 @@ def _record(alias="erudi-7", age_s=10.0):
     }
 
 
+# Factories, not records: a record built at collection is dated then, and a long
+# suite (a loaded hosted runner) can outlive BRAKE_RELOAD_TTL_S before the test runs.
 @pytest.mark.parametrize(
-    "record,announced",
+    "make_record,announced",
     [
-        (_record(), True),
-        (_record(alias="erudi-8"), False),
-        (None, False),
+        (_record, True),
+        (lambda: _record(alias="erudi-8"), False),
+        (lambda: None, False),
     ],
 )
 async def test_the_mlx_engine_announces_only_its_own_pending_reload(
-    monkeypatch, mlx, record, announced
+    monkeypatch, mlx, make_record, announced
 ):
     _answer(monkeypatch)
-    MLX_Engine._brake_reload = record
+    MLX_Engine._brake_reload = make_record()
 
     events = await _events(AgentRunner(checkpointer=InMemorySaver()))
 

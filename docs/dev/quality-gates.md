@@ -19,11 +19,21 @@ backend/tests/quality/
     special_tokens.py     special tokens from a GGUF header or a tokenizer.json
     runner.py             samples, paraphrases, aggregation into verdicts
     report.py             the machine-readable result
+  session/                the real backend the quality tests run against, standard library only
+    cli.py                the command line (python -m tests.quality.session) and the supervisor
+    launcher.py           start and stop through the launcher contract; orphans
+    api.py                the backend's HTTP API, and the live Session the engine drives
+    provision.py          pinned weights (revision + sha256), a catalog row switched to ready
+    state.py              session.json, the runs' results, run_model
+    status.py             n1-status-<leg>.json: PASS, GATE_RED or INFRA, and how to read one
+  conftest.py             the quality tests' fixture; a quality test without a session is skipped
+  fixtures/fake_backend.py  a stand-in for run.py, for the session's unit tests
   test_engine_*.py        the engine's unit tests, over a fake session
+  test_session_*.py       the session's tests (a stand-in backend, a stand-in hub, and run.py itself)
   test_quality_marker.py  the marker is declared and backend-ci deselects it
 ```
 
-The engine imports nothing outside the Python standard library (`test_engine_stdlib_only.py` inspects every import). It runs beside a backend it shares no code with, a frozen build included, so it never imports `src`.
+The engine and the session import nothing outside the Python standard library (`test_engine_stdlib_only.py` inspects every import). They run beside a backend they share no code with, a frozen build included, so they never import `src`.
 
 The engine never talks HTTP itself. A `Session` (`engine/session_api.py`) owns the backend, its model and its data root, and the engine asks it for five things: a cold start (no model child running), a new conversation from a scenario's `setup`, a turn (the raw NDJSON lines as they arrive), the conversation's stored rows, and whether the generation lock is still held. A session error fails the step that raised it; the steps after it in the same sample are `not_measured`, and the next sample starts afresh. A session error during a scenario's cold start fails every verdict of that scenario (the entry carries `session_error` and no sample), and the run goes on with the next scenario.
 
@@ -40,6 +50,74 @@ The engine's own unit tests are not marked: they run in that pass, on the three 
 ```bash
 cd backend && pytest tests/quality -q -m "not quality"   # the engine's tests alone
 ```
+
+## The session
+
+The quality tests run against a real backend that the session starts, provisions, restarts and stops, one command per workflow step, with pytest in between. Run every command from `backend/`, with the interpreter of the backend's venv (a source backend is started with that interpreter):
+
+```bash
+python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu           # run.py from sources
+python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu --backend-exe <frozen backend>
+python -m tests.quality.session provision --dir <folder> --models <models.json> --model qwen3-0.6b
+ERUDI_QUALITY_SESSION=<folder> python -m pytest <quality test files> --confcutdir=tests/quality -m quality
+python -m tests.quality.session profile --dir <folder> ctx4096                  # restart, same root
+ERUDI_QUALITY_SESSION=<folder> python -m pytest <quality test files> --confcutdir=tests/quality -m quality
+python -m tests.quality.session stop --dir <folder>                             # always
+python -m tests.quality.session status --dir <folder> --out n1-status-ubuntu-cpu.json --ledger <calibration.json>  # always, after stop
+```
+
+`--dir` defaults to `ERUDI_QUALITY_SESSION`. `--confcutdir=tests/quality` keeps `tests/conftest.py` (its throwaway database, `run`, `src`) out of the run; without a session, a test marked `quality` is skipped. pytest collects every module it is given, so the run names the quality test files rather than the whole folder: some engine unit tests import `src`.
+
+**Start.** The session creates `<folder>/root` and starts the backend with `ERUDI_DATA_ROOT=<folder>/root`, `ERUDI_WATCH_STDIN=1`, `ERUDI_NO_PARENT_WATCHDOG=1` and the profile's variables. It clears from the runner's environment, in any letter case, what would change the backend's behaviour or reach the network on the runner's say-so: the hub tokens (`HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`: the gate's models are public, the run is anonymous), the proxies (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`), the QA seams (`ERUDI_FORCE_MEMORY_PRESSURE`, `ERUDI_MEMORY_PRIOR_SCALE`, `ERUDI_VRAM_OVERRIDE_GB`, `ERUDI_FORCE_CPU`, `ERUDI_MAX_TOKENS`), `ERUDI_LOG_LEVEL` (a level above `ERROR` would hide the lines that tell a shutdown cut short), every variable a profile sets, and the test seams (`ERUDI_MOCK_*`: the gate runs real inference); a profile then sets its own. The supervisor, and the backend it starts, run in UTC (`TZ=UTC`, as the hosted runners do). The session folder's `root` must sit at least two levels below the top of the disk (`/root` or `C:\root` is refused): the sweep below looks for it in command lines. The session reads the launcher's events on stdout: the port comes from `ready`, never from a guess; a `startup_error` (its code), an exit before `ready`, no `ready` within 360 s, a backend that does not answer `GET /erudi/health/` right after `ready` or that ended before the start returned, all fail the start. On a restart (`profile`), a `DATA_DIR_IN_USE` (the previous backend still holds the folder) is waited out for 30 s, as Electron does. The backend outlives the command: a detached supervisor holds its stdin and drains its stdout (`backend-<n>.log`) until a `stop`; `start` waits for its report as long as a failed start can take to be cleaned up (`launch_budget`, derived from the readiness timeout and the stop budget).
+
+**Stop.** The way Electron stops the backend: its stdin closed, then the wait Electron gives it (`backend_shutdown_grace_ms` of `backend/tests/fixtures/shutdown_budget.json`, longer than the backend's own bound), then the hard kill of the process group its start created (`taskkill /T` on Windows, on that one process the session holds). A stop is clean only when the backend exited within the grace, with code 0, after its `shutdown` event, and without the launcher logging that it cut its own shutdown short (`Shutdown not finished`, `did not start its shutdown`); a backend already gone when the stop was asked exited on its own, which is never clean.
+
+Then nothing the backend started may still run. The supervisor snapshots the backend's descendants from the process listing, each with its identity (pid, start time, parent): at `ready`, every 30 s, and just before stdin closes. After the stop, an orphan is:
+
+1. a process still alive with the identity of a descendant one of those snapshots saw, whatever its command line (the MLX inference child and the embedders name no root);
+2. or a process that started after the backend, was reparented (its parent is pid 1, a subreaper such as `systemd` or `launchd`, gone, or younger than it: a reused pid), and whose command line names the data root at a path boundary (`<root>` followed by a separator, a quote, a space or the end; without case on Windows and macOS): a postmaster `pg_ctl` detached, `-D <root>/data/postgres`.
+
+On Windows one leaked program often shows as several descendants, each recorded and ended: a venv's `python.exe` is a redirector that starts the base interpreter (both carry the same arguments), and a console program has its `conhost.exe`. A redirector started after the last snapshot is beyond rule 2's reach for its base interpreter, whose parent (the redirector) still lives when the sweep looks; the backend's real detached child, the postmaster, is no venv program.
+
+Nothing else is ever touched: a user's `tail -f <root>/logs/... | grep` or editor (their parent still lives), a sibling `<root>2`, a process older than the backend, a zombie, the command that asked for the stop and its parents. Each orphan is killed by itself, never its group nor its tree, after its identity is checked against the sweep's last listing; a postmaster is first stopped by `pg_ctl stop -m immediate` (a killed postmaster leaks its SysV shared memory on macOS), only when its data folder's `postmaster.pid` names that very process. A process still leaving the process table is given 5 s. The sweep fails closed: when the backend's start time is unknown, a snapshot failed, or the lineage of the command that asked cannot be read, it ends only the identified descendants and reports that orphans cannot be ruled out; with no process listing at all (`ps`, or PowerShell's `Win32_Process` on Windows; a listing that misses the process asking counts as none) it kills nothing and says so. Either way the stop is not clean. No pid is ever killed on its number alone.
+
+Start times come from `ps -o lstart` (asked in UTC and the C locale, whole seconds) or from Windows' creation date. A process of rule 2 started in the backend's own second cannot be told older or younger: it is reported, not killed, and the stop is not clean. A clock step (NTP) between two starts can still misorder them.
+
+**Provision.** Each file of a model is downloaded from `<hub>/<repo>/resolve/<revision>/<file>` at a pinned commit and kept only when its sha256 (and its size, when given) matches the pin, into `<folder>/root/pinned/<model>/`. Never under `root/data/models`: the backend deletes, at each start, every folder there that is not the id of a ready row. The catalog row of `catalog_link` is then switched to ready on that folder (`PUT /erudi/llms/<id>` `{name, local: 1, link}`): its sampling facts and size are that model's, and a missing row is a defect, never another row in its place. Files already in place with the right sha256 are not downloaded again. Every failure is recorded before the command exits: INFRA for the network classes, a defect for anything else. The models file:
+
+```json
+{"schema": 1, "models": [
+  {"key": "qwen3-0.6b", "repo": "Qwen/Qwen3-0.6B-GGUF",
+   "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+   "files": [{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": "<64 hex>", "size": 639447744}],
+   "params_b": 0.6, "capabilities": ["thinking"], "catalog_link": "Qwen/Qwen3-0.6B-GGUF"}
+]}
+```
+
+`revision` is a full commit hash (40 hex), never a branch nor a short hash; `catalog_link` is required; `capabilities` are among the scenario file's model capabilities. The PUT computes no capability: the row keeps the catalog's `supports_tools`, and its `supports_tools_wire` stays unset until a later start verifies it, in the background after `ready` (`backfill_wire_tools_startup`); until then the backend routes a knowledge-base turn of that row systematically.
+
+**Profiles.** `profile <name>` stops the backend and starts it again on the same root with the profile's environment (`PROFILE_ENV` in `engine/scenario.py`, the one declaration of the profiles). After the restart it checks every provisioned model: its files still in place, its row still ready on them; a model lost is red.
+
+| Profile | Environment |
+|---|---|
+| `default` | — |
+| `ctx4096` | `ERUDI_CTX=4096` |
+| `kb_systematic` | `ERUDI_KB_AGENTIC=0` |
+| `web_offline` | `HTTPS_PROXY` and `HTTP_PROXY` to `http://127.0.0.1:9`, `NO_PROXY=127.0.0.1,localhost,huggingface.co,hf.co,.hf.co,.huggingface.co` |
+
+**Running the scenarios.** A quality test takes the `quality_session` fixture and calls `run_model(session, <model>, scenarios)` (`session/state.py`): it records the run as started under `results/<profile>/<model>/<run id>.started`, plays the scenarios through the live session, and writes the result beside it; every run keeps its own files. A run that dies in between leaves its start without a result. The live session's cold start reads the model actually loaded (`GET /erudi/llms/loaded`, which may be the leg's previous model) and unloads it: a `409 LOADED_MODEL_CHANGED` reads it again, a `409 ENGINE_BUSY` (or a lock held with nothing loaded yet) is asked again every 2 s, and so is a model loaded again right after its unload; one minute bounds the whole cold start.
+
+**Status.** `status` writes `n1-status-<leg>.json`, decided by the code. It takes the calibration ledger (`--ledger`, `{"schema": 1, "triplets": [{"leg", "model", "scenario", "step", "check", "gate"}, ...]}`), or `--no-ledger` for a run that gates nothing; the status says which (`"ledger": {"applied", "armed"}`, the number of armed triplets of the leg).
+
+| Status | When |
+|---|---|
+| `GATE_RED` | an armed gate did not pass: a triplet (leg, model, scenario step, check) marked `"gate": true` whose verdict is `fail` in any run, or `not_measured`, or that no run produced; or the session went wrong: a start that failed, pinned weights that do not match their pin, a catalog row missing, an invalid models file, a provisioning that failed otherwise, a model lost across a restart, a stop that was not clean, an orphan, a backend never stopped, an unreadable ledger; or nothing was judged: a run started without its result, a result unreadable, whose `summary.nothing_ran` is true, whose every verdict is `not_measured` or whose every scenario ended in a session error, a (model, profile) pair of the matrix (every provisioned model under every profile started) that no run covered, no run at all |
+| `INFRA` | only the classified causes, and nothing red: the network, the hub answering 429 or 5xx, or a transfer cut short during the pinned download, after two retries. They excuse the absences of the models they name, and nothing else |
+| `PASS` | otherwise; a failing verdict that is not armed is listed under `probation_red` and does not block |
+
+A reader of the statuses takes them through `read_status`: a missing or unreadable status is `GATE_RED` (a timeout, a crashed runner), never dispensable, unless the reader knows the runner was explicitly lost (`INFRA`). The commands exit 0 when done, 1 on a defect (`GATE_RED`), 2 on an infra failure (`INFRA`); `status` exits with its status the same way.
+
+The session's own tests run in backend-ci: against a stand-in of `run.py` (`fixtures/fake_backend.py`, which speaks the launcher contract and empties `data/models` as the backend does) for every start, stop and failure path, and against `run.py` itself (`test_session_real_backend.py`, no model): a pinned file survives a restart of the real backend while a folder put under `data/models` is removed, and the stop leaves no process behind.
 
 ## Scenarios
 
