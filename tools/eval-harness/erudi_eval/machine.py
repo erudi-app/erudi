@@ -30,7 +30,9 @@ PRESSURE_ORDER = {"normal": 0, "warn": 1, "critical": 2}
 # --- pure helpers ----------------------------------------------------------------------------
 
 
-def counter_rates(prev: dict[str, int] | None, cur: dict[str, int], dt: float) -> dict[str, float | None]:
+def counter_rates(
+    prev: dict[str, int] | None, cur: dict[str, int], dt: float
+) -> dict[str, float | None]:
     """Per-second rates of cumulative counters. No previous read, dt <= 0, or a decrease -> None."""
     out: dict[str, float | None] = {}
     for key, value in cur.items():
@@ -79,10 +81,26 @@ class VmStatistics64(ctypes.Structure):
 HOST_VM_INFO64 = 4
 HOST_VM_INFO64_COUNT = ctypes.sizeof(VmStatistics64) // 4
 MAC_PAGE_FIELDS = (
-    "free_count", "active_count", "inactive_count", "speculative_count", "wire_count", "purgeable_count",
-    "compressor_page_count", "total_uncompressed_pages_in_compressor", "internal_page_count", "external_page_count",
+    "free_count",
+    "active_count",
+    "inactive_count",
+    "speculative_count",
+    "wire_count",
+    "purgeable_count",
+    "compressor_page_count",
+    "total_uncompressed_pages_in_compressor",
+    "internal_page_count",
+    "external_page_count",
 )
-MAC_COUNTERS = ("pageins", "pageouts", "swapins", "swapouts", "compressions", "decompressions", "faults")
+MAC_COUNTERS = (
+    "pageins",
+    "pageouts",
+    "swapins",
+    "swapouts",
+    "compressions",
+    "decompressions",
+    "faults",
+)
 
 
 def derive_mac_memory(vm: dict[str, int], page_size: int) -> dict[str, int]:
@@ -111,7 +129,10 @@ def parse_vm_stat(text: str) -> dict[str, int]:
     if m:
         page = int(m.group(1))
     out = {}
-    for key, label in (("wired_bytes", "Pages wired down"), ("compressed_bytes", "Pages occupied by compressor")):
+    for key, label in (
+        ("wired_bytes", "Pages wired down"),
+        ("compressed_bytes", "Pages occupied by compressor"),
+    ):
         m = re.search(re.escape(label) + r":\s+(\d+)", text)
         if m:
             out[key] = int(m.group(1)) * page
@@ -119,8 +140,13 @@ def parse_vm_stat(text: str) -> dict[str, int]:
 
 
 class _XswUsage(ctypes.Structure):
-    _fields_ = [("xsu_total", ctypes.c_uint64), ("xsu_avail", ctypes.c_uint64), ("xsu_used", ctypes.c_uint64),
-                ("xsu_pagesize", ctypes.c_uint32), ("xsu_encrypted", ctypes.c_int32)]
+    _fields_ = [
+        ("xsu_total", ctypes.c_uint64),
+        ("xsu_avail", ctypes.c_uint64),
+        ("xsu_used", ctypes.c_uint64),
+        ("xsu_pagesize", ctypes.c_uint32),
+        ("xsu_encrypted", ctypes.c_int32),
+    ]
 
 
 _libc = None
@@ -131,8 +157,19 @@ def _mac_libc():
     if _libc is None:
         _libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
         _libc.mach_host_self.restype = ctypes.c_uint32
-        _libc.host_statistics64.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
-        _libc.sysctlbyname.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        _libc.host_statistics64.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _libc.sysctlbyname.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+        ]
     return _libc
 
 
@@ -173,7 +210,11 @@ def mac_swap() -> dict[str, int]:
     if raw is None or len(raw) < ctypes.sizeof(_XswUsage):
         raise OSError("sysctl vm.swapusage failed")
     x = _XswUsage.from_buffer_copy(raw)
-    return {"swap_total_bytes": x.xsu_total, "swap_used_bytes": x.xsu_used, "swap_free_bytes": x.xsu_avail}
+    return {
+        "swap_total_bytes": x.xsu_total,
+        "swap_used_bytes": x.xsu_used,
+        "swap_free_bytes": x.xsu_avail,
+    }
 
 
 def parse_pmset_therm(text: str) -> dict[str, Any]:
@@ -210,7 +251,16 @@ def parse_pmset_settings(text: str) -> dict[str, Any]:
 # --- Linux / Windows parsers ----------------------------------------------------------------
 
 
-MEMINFO_KEYS = ("MemTotal", "MemAvailable", "Cached", "SwapCached", "AnonPages", "Shmem", "SwapTotal", "SwapFree")
+MEMINFO_KEYS = (
+    "MemTotal",
+    "MemAvailable",
+    "Cached",
+    "SwapCached",
+    "AnonPages",
+    "Shmem",
+    "SwapTotal",
+    "SwapFree",
+)
 
 
 def parse_meminfo(text: str) -> dict[str, int]:
@@ -243,11 +293,20 @@ def parse_psi(text: str) -> dict[str, dict[str, float]]:
 
 class _WinPerfInfo(ctypes.Structure):
     _fields_ = [
-        ("cb", ctypes.c_uint32), ("CommitTotal", ctypes.c_size_t), ("CommitLimit", ctypes.c_size_t),
-        ("CommitPeak", ctypes.c_size_t), ("PhysicalTotal", ctypes.c_size_t), ("PhysicalAvailable", ctypes.c_size_t),
-        ("SystemCache", ctypes.c_size_t), ("KernelTotal", ctypes.c_size_t), ("KernelPaged", ctypes.c_size_t),
-        ("KernelNonpaged", ctypes.c_size_t), ("PageSize", ctypes.c_size_t), ("HandleCount", ctypes.c_uint32),
-        ("ProcessCount", ctypes.c_uint32), ("ThreadCount", ctypes.c_uint32),
+        ("cb", ctypes.c_uint32),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", ctypes.c_uint32),
+        ("ProcessCount", ctypes.c_uint32),
+        ("ThreadCount", ctypes.c_uint32),
     ]
 
 
@@ -287,22 +346,47 @@ class MachineReader:
             if level is None:
                 errors["memory_pressure_level"] = "sysctl failed"
             else:
-                out["memory_pressure_level"] = {1: "normal", 2: "warn", 4: "critical"}.get(level, str(level))
+                out["memory_pressure_level"] = {1: "normal", 2: "warn", 4: "critical"}.get(
+                    level, str(level)
+                )
         else:
+
             def swap():
                 sw = psutil.swap_memory()
-                out.update(swap_total_bytes=sw.total, swap_used_bytes=sw.used, swap_free_bytes=sw.free)
+                out.update(
+                    swap_total_bytes=sw.total, swap_used_bytes=sw.used, swap_free_bytes=sw.free
+                )
+
             attempt("swap", swap)
         if IS_LINUX:
-            attempt("meminfo", lambda: out.update({f"meminfo_{k}": v for k, v in parse_meminfo(Path("/proc/meminfo").read_text()).items()}))
-            attempt("vmstat", lambda: counters.update(parse_vmstat_counters(Path("/proc/vmstat").read_text())))
-            attempt("memory_psi", lambda: out.__setitem__("memory_psi", parse_psi(Path("/proc/pressure/memory").read_text())))
+            attempt(
+                "meminfo",
+                lambda: out.update(
+                    {
+                        f"meminfo_{k}": v
+                        for k, v in parse_meminfo(Path("/proc/meminfo").read_text()).items()
+                    }
+                ),
+            )
+            attempt(
+                "vmstat",
+                lambda: counters.update(parse_vmstat_counters(Path("/proc/vmstat").read_text())),
+            )
+            attempt(
+                "memory_psi",
+                lambda: out.__setitem__(
+                    "memory_psi", parse_psi(Path("/proc/pressure/memory").read_text())
+                ),
+            )
         if IS_WIN:
             attempt("performance_info", lambda: self._win_perf(out))
             errors["hard_page_faults_per_s"] = "unavailable: needs a PDH counter query"
 
         out["cpu_percent"] = psutil.cpu_percent(None)
-        attempt("load_average", lambda: out.__setitem__("load_average", [round(x, 2) for x in os.getloadavg()]))
+        attempt(
+            "load_average",
+            lambda: out.__setitem__("load_average", [round(x, 2) for x in os.getloadavg()]),
+        )
         attempt("process_count", lambda: out.__setitem__("process_count", len(psutil.pids())))
 
         def disk():
@@ -310,8 +394,14 @@ class MachineReader:
             if io is None:
                 raise OSError("no disk counters")
             counters.update(disk_read_bytes=io.read_bytes, disk_write_bytes=io.write_bytes)
+
         attempt("disk_io", disk)
-        attempt("data_volume_free_bytes", lambda: out.__setitem__("data_volume_free_bytes", shutil.disk_usage(_existing(self.disk_path)).free))
+        attempt(
+            "data_volume_free_bytes",
+            lambda: out.__setitem__(
+                "data_volume_free_bytes", shutil.disk_usage(_existing(self.disk_path)).free
+            ),
+        )
 
         dt = (now - self._prev_t) if self._prev_t is not None else 0.0
         out["counters"] = counters
@@ -348,10 +438,14 @@ class MachineReader:
             raise OSError("GetPerformanceInfo failed")
         page = info.PageSize
         out.update(
-            commit_charge_bytes=info.CommitTotal * page, commit_limit_bytes=info.CommitLimit * page,
-            system_cache_bytes=info.SystemCache * page, kernel_paged_bytes=info.KernelPaged * page,
-            kernel_nonpaged_bytes=info.KernelNonpaged * page, handle_count=info.HandleCount,
-            process_count_kernel=info.ProcessCount, thread_count=info.ThreadCount,
+            commit_charge_bytes=info.CommitTotal * page,
+            commit_limit_bytes=info.CommitLimit * page,
+            system_cache_bytes=info.SystemCache * page,
+            kernel_paged_bytes=info.KernelPaged * page,
+            kernel_nonpaged_bytes=info.KernelNonpaged * page,
+            handle_count=info.HandleCount,
+            process_count_kernel=info.ProcessCount,
+            thread_count=info.ThreadCount,
         )
 
     @staticmethod
@@ -365,7 +459,11 @@ class MachineReader:
                 ("settings", ["pmset", "-g"], parse_pmset_settings),
             ):
                 try:
-                    out.update(parser(subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout))
+                    out.update(
+                        parser(
+                            subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+                        )
+                    )
                 except (OSError, subprocess.SubprocessError) as e:
                     errors[key] = type(e).__name__
         else:
@@ -374,7 +472,10 @@ class MachineReader:
                 if batt is None:
                     out["power_source"] = "no battery reported"
                 else:
-                    out.update(power_source="AC Power" if batt.power_plugged else "Battery Power", battery_percent=batt.percent)
+                    out.update(
+                        power_source="AC Power" if batt.power_plugged else "Battery Power",
+                        battery_percent=batt.percent,
+                    )
             except (AttributeError, OSError, RuntimeError) as e:
                 errors["power_source"] = type(e).__name__
             errors["thermal"] = "unavailable on this OS (no cheap, reliable source)"
@@ -419,5 +520,8 @@ def top_other_processes(exclude: set[int], limit: int = 10) -> dict[str, Any]:
         "metric": "rss",
         "total_rss_mb": round(total / mb, 1),
         "unreadable": unreadable,
-        "top": [{"pid": pid, "name": name, "rss_mb": round(rss / mb, 1)} for rss, pid, name in rows[:limit]],
+        "top": [
+            {"pid": pid, "name": name, "rss_mb": round(rss / mb, 1)}
+            for rss, pid, name in rows[:limit]
+        ],
     }

@@ -44,7 +44,9 @@ def memory_by_phase(samples: list[dict[str, Any]]) -> dict[str, dict[str, dict[s
             acc[phase][key].append(float(totals.get(key, 0.0)))
             # inference_total derives from inference alone; the other two sums
             # are touched by any short category.
-            derived_short = bool(missing) if key in ("app_total", "app_overhead") else "inference" in missing
+            derived_short = (
+                bool(missing) if key in ("app_total", "app_overhead") else "inference" in missing
+            )
             if key in missing or (key in DERIVED and derived_short):
                 short[phase][key] += 1
     out = {}
@@ -68,10 +70,22 @@ def process_peaks(samples: list[dict[str, Any]], primary: str) -> list[dict[str,
         for p in s.get("processes", []):
             m = p.get("metrics", {})
             os_peak = next((m[k] for k in PEAK_METRICS if m.get(k) is not None), None)
-            value, source = (os_peak, "os_peak") if os_peak is not None else (m.get(primary), f"max_{primary}")
+            value, source = (
+                (os_peak, "os_peak") if os_peak is not None else (m.get(primary), f"max_{primary}")
+            )
             if value is None:
                 continue
-            row = peaks.setdefault(p["pid"], {"pid": p["pid"], "name": p.get("name"), "category": p["category"], "role": p.get("role"), "peak_mb": 0.0, "source": source})
+            row = peaks.setdefault(
+                p["pid"],
+                {
+                    "pid": p["pid"],
+                    "name": p.get("name"),
+                    "category": p["category"],
+                    "role": p.get("role"),
+                    "peak_mb": 0.0,
+                    "source": source,
+                },
+            )
             row["peak_mb"] = max(row["peak_mb"], round(value / MB, 1))
     return sorted(peaks.values(), key=lambda r: r["peak_mb"], reverse=True)
 
@@ -89,7 +103,9 @@ def read_anomalies(samples, phases, events) -> dict[str, Any]:
         for p in s.get("processes", []):
             metrics_seen.update(p.get("metrics", {}).keys())
             for metric, err in (p.get("errors") or {}).items():
-                row = unreadable.setdefault(metric, {"reads": 0, "processes": set(), "example": err})
+                row = unreadable.setdefault(
+                    metric, {"reads": 0, "processes": set(), "example": err}
+                )
                 row["reads"] += 1
                 row["processes"].add(f"{p['pid']} {p.get('name')} ({p['category']})")
             if primary not in p.get("metrics", {}):
@@ -97,11 +113,22 @@ def read_anomalies(samples, phases, events) -> dict[str, Any]:
     quit_rows = [e for e in events if e.get("type") == "quit_result"]
     return {
         "survivors_after_quit": quit_rows[-1]["survivors"] if quit_rows else None,
-        "unreadable_metrics": {k: {"reads": v["reads"], "example_error": v["example"], "processes": sorted(v["processes"])[:10]} for k, v in unreadable.items()},
+        "unreadable_metrics": {
+            k: {
+                "reads": v["reads"],
+                "example_error": v["example"],
+                "processes": sorted(v["processes"])[:10],
+            }
+            for k, v in unreadable.items()
+        },
         "primary_metric_missing_reads": dict(missing_primary),
         "metrics_available": sorted(metrics_seen),
         "metric_substitutions": "none: missing metrics are recorded as errors, never replaced",
-        "phases_not_ok": [{"phase": r["name"], "status": r["status"], "reason": r.get("reason")} for r in phases if r["status"] != "ok"],
+        "phases_not_ok": [
+            {"phase": r["name"], "status": r["status"], "reason": r.get("reason")}
+            for r in phases
+            if r["status"] != "ok"
+        ],
         "sampler_errors": sampler_errors,
         "harness_errors": [e.get("where") for e in events if e.get("type") == "error"],
     }
@@ -114,7 +141,16 @@ def system_by_phase(samples: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         block = s.get("system")
         if not block or "phase" not in s:
             continue
-        row = out.setdefault(s["phase"], {"min_available_mb": None, "max_swap_used_mb": None, "pressure": set(), "max_gpu_used_mb": None, "max_commit_mb": None})
+        row = out.setdefault(
+            s["phase"],
+            {
+                "min_available_mb": None,
+                "max_swap_used_mb": None,
+                "pressure": set(),
+                "max_gpu_used_mb": None,
+                "max_commit_mb": None,
+            },
+        )
 
         def keep(key: str, mb: float | None, pick) -> None:
             if mb is not None:
@@ -127,7 +163,9 @@ def system_by_phase(samples: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if block.get("memory_pressure_level"):
             row["pressure"].add(block["memory_pressure_level"])
         for gpu in (block.get("gpu") or {}).get("gpus") or []:
-            keep("max_gpu_used_mb", gpu.get("used_mb"), max)  # NVML/nvidia-smi values are already MB
+            keep(
+                "max_gpu_used_mb", gpu.get("used_mb"), max
+            )  # NVML/nvidia-smi values are already MB
     for row in out.values():
         row["pressure"] = sorted(row["pressure"])
     return out
@@ -179,17 +217,69 @@ def build_summary(run_dir: Path) -> dict[str, Any]:
     primary = next((s["primary_metric"] for s in samples if s.get("primary_metric")), None)
     boot = next((e["rows"] for e in events if e.get("type") == "boot_timeline"), [])
     turns = [
-        {k: e.get(k) for k in ("phase", "label", "conversation_id", "cold", "resident_before", "ttft_s", "first_event_type", "wall_s", "generation_s", "tool_time_s", "answer_chars", "thinking_chars", "answer_chars_per_s", "total_chars_per_s", "chars_per_s_note", "tool_calls", "done", "persisted")}
+        {
+            k: e.get(k)
+            for k in (
+                "phase",
+                "label",
+                "conversation_id",
+                "cold",
+                "resident_before",
+                "ttft_s",
+                "first_event_type",
+                "wall_s",
+                "generation_s",
+                "tool_time_s",
+                "answer_chars",
+                "thinking_chars",
+                "answer_chars_per_s",
+                "total_chars_per_s",
+                "chars_per_s_note",
+                "tool_calls",
+                "done",
+                "persisted",
+            )
+        }
         for e in events
         if e.get("type") == "turn"
     ]
-    turns += [{"phase": e["phase"], "label": "ui", "wall_s": e.get("duration_s"), "submit_method": e.get("submit_method")} for e in events if e.get("type") == "ui_turn"]
-    turns += [{"phase": e["phase"], "label": "arena", "ttft_s": e.get("ttft_s"), "wall_s": e.get("duration_s"), "answer_chars": e.get("chars")} for e in events if e.get("type") == "arena_turn"]
+    turns += [
+        {
+            "phase": e["phase"],
+            "label": "ui",
+            "wall_s": e.get("duration_s"),
+            "submit_method": e.get("submit_method"),
+        }
+        for e in events
+        if e.get("type") == "ui_turn"
+    ]
+    turns += [
+        {
+            "phase": e["phase"],
+            "label": "arena",
+            "ttft_s": e.get("ttft_s"),
+            "wall_s": e.get("duration_s"),
+            "answer_chars": e.get("chars"),
+        }
+        for e in events
+        if e.get("type") == "arena_turn"
+    ]
     return {
         "run_id": _load_json(run_dir / "config.json", {}).get("run_id", run_dir.name),
         "aborted": _load_json(run_dir / "aborted.json", {}).get("reason"),
         "primary_metric": primary,
-        "system": {k: system.get(k) for k in ("os", "cpu", "memory_total_bytes", "gpus", "app", "harness_version", "free_disk_bytes")},
+        "system": {
+            k: system.get(k)
+            for k in (
+                "os",
+                "cpu",
+                "memory_total_bytes",
+                "gpus",
+                "app",
+                "harness_version",
+                "free_disk_bytes",
+            )
+        },
         "phases": phases,
         "memory": memory_by_phase(samples),
         "system_by_phase": system_by_phase(samples),
@@ -199,9 +289,11 @@ def build_summary(run_dir: Path) -> dict[str, Any]:
         "machine_context": context_report.machine_context(samples),
         "machine_static": system.get("machine"),
         "profile": system.get("profile"),
-        "flavour": {**(system.get("flavour") or {}),
-                    "facts": next((e for e in reversed(events) if e.get("type") == "flavour_facts"), {}),
-                    "check": next((e for e in reversed(events) if e.get("type") == "flavour_check"), {})},
+        "flavour": {
+            **(system.get("flavour") or {}),
+            "facts": next((e for e in reversed(events) if e.get("type") == "flavour_facts"), {}),
+            "check": next((e for e in reversed(events) if e.get("type") == "flavour_check"), {}),
+        },
         "model": next((e for e in reversed(events) if e.get("type") == "model_bound"), {}),
         "download": next((e for e in reversed(events) if e.get("type") == "download"), {}),
         "conditions": system.get("conditions"),
@@ -212,7 +304,10 @@ def build_summary(run_dir: Path) -> dict[str, Any]:
             "install": snapshots[0].get("install") if snapshots else {},
             "data": snapshots[-1].get("data") if snapshots else {},
             "logs": snapshots[-1].get("logs") if snapshots else {},
-            "deltas": [{"snapshot": s.get("label"), "phase": s.get("phase"), "rows": s.get("delta", [])} for s in snapshots[1:]],
+            "deltas": [
+                {"snapshot": s.get("label"), "phase": s.get("phase"), "rows": s.get("delta", [])}
+                for s in snapshots[1:]
+            ],
         },
         "renderer": renderer_rows(read_jsonl(run_dir / "renderer.jsonl")),
         "anomalies": read_anomalies(samples, phases, events),
@@ -225,6 +320,7 @@ def build_summary(run_dir: Path) -> dict[str, Any]:
 def _table(headers: list[str], rows: list[list[Any]]) -> str:
     if not rows:
         return "_none_\n"
+
     def fmt(v: Any) -> str:
         if v is None:
             return ""
@@ -244,10 +340,20 @@ def _flavour_section(s: dict[str, Any]) -> str:
     rows = [
         ["requested flavour", fl.get("requested")],
         ["detected on the running app", check.get("message") or "not checked (app never answered)"],
-        ["inference process", f"expected `{facts.get('inference_role_expected') or (fl.get('backend_type') == 'mlx' and 'mlx_child' or 'llama_server')}`, seen `{facts.get('inference_role_seen')}`" if facts else "not observed (no turn ran)"],
+        [
+            "inference process",
+            f"expected `{facts.get('inference_role_expected') or (fl.get('backend_type') == 'mlx' and 'mlx_child' or 'llama_server')}`, seen `{facts.get('inference_role_seen')}`"
+            if facts
+            else "not observed (no turn ran)",
+        ],
         ["per-process GPU memory", fl.get("gpu") or facts.get("gpu_memory_expectation")],
     ]
-    for key, label in (("threads", "llama-server --threads"), ("ngl", "llama-server -ngl"), ("inference_gpu_mem_mb", "inference VRAM MB"), ("gpu", "GPU reported by the app")):
+    for key, label in (
+        ("threads", "llama-server --threads"),
+        ("ngl", "llama-server -ngl"),
+        ("inference_gpu_mem_mb", "inference VRAM MB"),
+        ("gpu", "GPU reported by the app"),
+    ):
         if facts.get(key) is not None:
             rows.append([label, facts[key]])
     if facts.get("gpu_memory_note"):
@@ -257,22 +363,31 @@ def _flavour_section(s: dict[str, Any]) -> str:
     rows.append(["model requested", fl.get("model_link")])
     if model:
         matched = model.get("matched_by")
-        rows.append(["model bound", f"id {model.get('llm_id')} ({model.get('name')}), matched by {matched}"])
+        rows.append(
+            ["model bound", f"id {model.get('llm_id')} ({model.get('name')}), matched by {matched}"]
+        )
         if matched == "name":
             rows.append(["model match caveat", model.get("note")])
         if model.get("installed_link") and model.get("installed_link") != fl.get("model_link"):
             rows.append(["installed row link", model["installed_link"]])
     if download:
-        rows.append(["downloaded by the harness", f"{_mb(download.get('bytes'))} MB in {download.get('duration_s')} s ({download.get('throughput_mb_s')} MB/s)"])
+        rows.append(
+            [
+                "downloaded by the harness",
+                f"{_mb(download.get('bytes'))} MB in {download.get('duration_s')} s ({download.get('throughput_mb_s')} MB/s)",
+            ]
+        )
     return _table(["", ""], rows)
 
 
 def _conditions_line(c: dict[str, Any]) -> str:
     if not c:
         return ""
-    return (f"- Conditions at start: uptime {c.get('uptime_human')}, swap {_mb(c.get('swap_used_bytes'))} / {_mb(c.get('swap_total_bytes'))} MB used, "
-            f"available {_mb(c.get('available_bytes'))} MB, pressure {c.get('memory_pressure_level')}, {c.get('power_source')} "
-            f"{c.get('battery_percent')}%, low power mode {c.get('low_power_mode')}, OS build {c.get('os_build')}, displays {c.get('display_count')}\n")
+    return (
+        f"- Conditions at start: uptime {c.get('uptime_human')}, swap {_mb(c.get('swap_used_bytes'))} / {_mb(c.get('swap_total_bytes'))} MB used, "
+        f"available {_mb(c.get('available_bytes'))} MB, pressure {c.get('memory_pressure_level')}, {c.get('power_source')} "
+        f"{c.get('battery_percent')}%, low power mode {c.get('low_power_mode')}, OS build {c.get('os_build')}, displays {c.get('display_count')}\n"
+    )
 
 
 def _mb(b: Any) -> Any:
@@ -294,16 +409,39 @@ def render_markdown(s: dict[str, Any]) -> str:
         "- Throughput is in characters per second: the API does not expose token counts.\n"
     )
     fl = s.get("flavour") or {}
-    out.append(f"- Flavour: `{fl.get('requested')}` (backend {fl.get('backend_type')}, engine {fl.get('engine')}, model `{fl.get('model_link')}`)\n")
+    out.append(
+        f"- Flavour: `{fl.get('requested')}` (backend {fl.get('backend_type')}, engine {fl.get('engine')}, model `{fl.get('model_link')}`)\n"
+    )
     wl_file = (s.get("workload") or {}).get("workload_file")
-    out.append(f"- Profile: `{s.get('profile')}`" + (f" (workload `{wl_file}`)\n" if wl_file else " (no workload file)\n"))
+    out.append(
+        f"- Profile: `{s.get('profile')}`"
+        + (f" (workload `{wl_file}`)\n" if wl_file else " (no workload file)\n")
+    )
     out.append(_conditions_line(s.get("conditions") or {}))
 
     out.append("\n## Phases\n")
-    out.append(_table(["phase", "status", "duration s", "reason"], [[p["name"], p["status"], p.get("duration_s"), p.get("reason")] for p in s["phases"]]))
+    out.append(
+        _table(
+            ["phase", "status", "duration s", "reason"],
+            [[p["name"], p["status"], p.get("duration_s"), p.get("reason")] for p in s["phases"]],
+        )
+    )
 
     out.append("\n## Memory per phase (mean / peak MB)\n")
-    cols = ["electron_main", "electron_renderer", "electron_gpu", "electron_utility", "backend", "database", "inference", "embedding", "transient", "app_overhead", "inference_total", "app_total"]
+    cols = [
+        "electron_main",
+        "electron_renderer",
+        "electron_gpu",
+        "electron_utility",
+        "backend",
+        "database",
+        "inference",
+        "embedding",
+        "transient",
+        "app_overhead",
+        "inference_total",
+        "app_total",
+    ]
     rows = []
     any_short = False
     for phase, cats in s["memory"].items():
@@ -315,17 +453,50 @@ def render_markdown(s: dict[str, Any]) -> str:
         rows.append([phase, next(iter(cats.values()))["samples"]] + cells)
     out.append(_table(["phase", "samples", *cols], rows))
     if any_short:
-        out.append("\n`*` under-reported: at least one member process's primary metric could not be read in some samples of that phase (counts in `summary.json` -> `memory.<phase>.<category>.incomplete_samples`).\n")
+        out.append(
+            "\n`*` under-reported: at least one member process's primary metric could not be read in some samples of that phase (counts in `summary.json` -> `memory.<phase>.<category>.incomplete_samples`).\n"
+        )
 
     out.append("\n### System-wide\n")
-    out.append(_table(["phase", "min available MB", "max swap used MB", "pressure", "max commit MB", "max GPU used MB"],
-                      [[ph, r["min_available_mb"], r["max_swap_used_mb"], ",".join(r["pressure"]), r["max_commit_mb"], r["max_gpu_used_mb"]] for ph, r in s.get("system_by_phase", {}).items()]))
+    out.append(
+        _table(
+            [
+                "phase",
+                "min available MB",
+                "max swap used MB",
+                "pressure",
+                "max commit MB",
+                "max GPU used MB",
+            ],
+            [
+                [
+                    ph,
+                    r["min_available_mb"],
+                    r["max_swap_used_mb"],
+                    ",".join(r["pressure"]),
+                    r["max_commit_mb"],
+                    r["max_gpu_used_mb"],
+                ]
+                for ph, r in s.get("system_by_phase", {}).items()
+            ],
+        )
+    )
 
     out.append("\n### Largest process peaks\n")
-    out.append(_table(["pid", "name", "category", "role", "peak MB", "source"], [[p["pid"], p["name"], p["category"], p["role"], p["peak_mb"], p["source"]] for p in s["process_peaks"][:15]]))
+    out.append(
+        _table(
+            ["pid", "name", "category", "role", "peak MB", "source"],
+            [
+                [p["pid"], p["name"], p["category"], p["role"], p["peak_mb"], p["source"]]
+                for p in s["process_peaks"][:15]
+            ],
+        )
+    )
 
     out.append("\n## Boot timeline\n")
-    out.append(context_report.render_boot(s.get("boot_memory") or {"rows": s["boot_timeline"]}, _table))
+    out.append(
+        context_report.render_boot(s.get("boot_memory") or {"rows": s["boot_timeline"]}, _table)
+    )
 
     out.append("\n## Flavour and model\n")
     out.append(_flavour_section(s))
@@ -345,12 +516,47 @@ def render_markdown(s: dict[str, Any]) -> str:
         " the wait before the first token and the tool gaps (`tool s`) are excluded, and characters per second"
         " are computed over it. Token counts are not exposed by the API, so throughput is in characters.\n\n"
     )
-    out.append(_table(
-        ["phase", "label", "cold", "TTFT s", "first event", "wall s", "tool s", "generation s", "answer chars", "thinking chars", "answer chars/s", "total chars/s", "tools", "done"],
-        [[t.get("phase"), t.get("label"), t.get("cold"), t.get("ttft_s"), t.get("first_event_type"), t.get("wall_s"), t.get("tool_time_s"), t.get("generation_s"),
-          t.get("answer_chars"), t.get("thinking_chars"), t.get("answer_chars_per_s") if t.get("answer_chars_per_s") is not None else (t.get("chars_per_s_note") and "n/a"),
-          t.get("total_chars_per_s"), ",".join(t.get("tool_calls") or []), t.get("done")] for t in s["turns"]],
-    ))
+    out.append(
+        _table(
+            [
+                "phase",
+                "label",
+                "cold",
+                "TTFT s",
+                "first event",
+                "wall s",
+                "tool s",
+                "generation s",
+                "answer chars",
+                "thinking chars",
+                "answer chars/s",
+                "total chars/s",
+                "tools",
+                "done",
+            ],
+            [
+                [
+                    t.get("phase"),
+                    t.get("label"),
+                    t.get("cold"),
+                    t.get("ttft_s"),
+                    t.get("first_event_type"),
+                    t.get("wall_s"),
+                    t.get("tool_time_s"),
+                    t.get("generation_s"),
+                    t.get("answer_chars"),
+                    t.get("thinking_chars"),
+                    t.get("answer_chars_per_s")
+                    if t.get("answer_chars_per_s") is not None
+                    else (t.get("chars_per_s_note") and "n/a"),
+                    t.get("total_chars_per_s"),
+                    ",".join(t.get("tool_calls") or []),
+                    t.get("done"),
+                ]
+                for t in s["turns"]
+            ],
+        )
+    )
     notes = {t.get("chars_per_s_note") for t in s["turns"] if t.get("chars_per_s_note")}
     for note in sorted(notes):
         out.append(f"\n- `n/a`: {note}\n")
@@ -359,9 +565,19 @@ def render_markdown(s: dict[str, Any]) -> str:
     out.append(f"\n## Storage (sizes are {st.get('size_kind')} bytes, MB)\n")
     inst = st.get("install") or {}
     out.append(f"\n### Install footprint: {_mb((inst.get('total') or {}).get('bytes'))} MB\n")
-    out.append(_table(["resources entry", "MB"], [[r["name"], _mb(r["bytes"])] for r in inst.get("resources_top", [])]))
+    out.append(
+        _table(
+            ["resources entry", "MB"],
+            [[r["name"], _mb(r["bytes"])] for r in inst.get("resources_top", [])],
+        )
+    )
     out.append("\n#### Backend bundled libraries (25 largest)\n")
-    out.append(_table(["entry", "MB"], [[r["name"], _mb(r["bytes"])] for r in inst.get("backend_lib_top25", [])]))
+    out.append(
+        _table(
+            ["entry", "MB"],
+            [[r["name"], _mb(r["bytes"])] for r in inst.get("backend_lib_top25", [])],
+        )
+    )
     data = st.get("data") or {}
     out.append(f"\n### Data root: {_mb((data.get('total') or {}).get('bytes'))} MB\n")
     drows = [["models/" + r["name"], _mb(r["bytes"])] for r in data.get("models", [])]
@@ -375,13 +591,51 @@ def render_markdown(s: dict[str, Any]) -> str:
     drows += [["other: " + r["name"], _mb(r["bytes"])] for r in data.get("other", [])]
     out.append(_table(["entry", "MB"], drows))
     out.append("\n### Logs\n")
-    out.append(_table(["log", "MB"], [[k, _mb(v.get("bytes"))] for k, v in (st.get("logs") or {}).items()]))
+    out.append(
+        _table(["log", "MB"], [[k, _mb(v.get("bytes"))] for k, v in (st.get("logs") or {}).items()])
+    )
     out.append("\n### Storage deltas per phase\n")
-    out.append(_table(["snapshot", "entry", "delta MB"], [[d["snapshot"], r["entry"], round(r["delta"] / MB, 3)] for d in st.get("deltas", []) for r in d["rows"]]))
+    out.append(
+        _table(
+            ["snapshot", "entry", "delta MB"],
+            [
+                [d["snapshot"], r["entry"], round(r["delta"] / MB, 3)]
+                for d in st.get("deltas", [])
+                for r in d["rows"]
+            ],
+        )
+    )
 
     out.append("\n## Renderer\n")
-    out.append(_table(["phase", "page", "trigger", "JS heap MB", "nodes", "documents", "listeners", "layouts", "style recalcs"],
-                      [[r["phase"], r["page"], r["trigger"], r["js_heap_used_mb"], r["nodes"], r["documents"], r["listeners"], r["layouts"], r["recalc_styles"]] for r in s["renderer"]]))
+    out.append(
+        _table(
+            [
+                "phase",
+                "page",
+                "trigger",
+                "JS heap MB",
+                "nodes",
+                "documents",
+                "listeners",
+                "layouts",
+                "style recalcs",
+            ],
+            [
+                [
+                    r["phase"],
+                    r["page"],
+                    r["trigger"],
+                    r["js_heap_used_mb"],
+                    r["nodes"],
+                    r["documents"],
+                    r["listeners"],
+                    r["layouts"],
+                    r["recalc_styles"],
+                ]
+                for r in s["renderer"]
+            ],
+        )
+    )
 
     an = s["anomalies"]
     out.append("\n## Anomalies\n")
@@ -393,14 +647,20 @@ def render_markdown(s: dict[str, Any]) -> str:
     if an["unreadable_metrics"]:
         out.append("- Unreadable metrics (recorded, not substituted):\n")
         for metric, v in an["unreadable_metrics"].items():
-            out.append(f"  - `{metric}`: {v['reads']} reads failed ({v['example_error']}), e.g. {', '.join(v['processes'][:3])}\n")
+            out.append(
+                f"  - `{metric}`: {v['reads']} reads failed ({v['example_error']}), e.g. {', '.join(v['processes'][:3])}\n"
+            )
     else:
         out.append("- Unreadable metrics: none\n")
-    out.append(f"- Primary metric missing (reads per category): {json.dumps(an['primary_metric_missing_reads']) if an['primary_metric_missing_reads'] else 'none'}\n")
+    out.append(
+        f"- Primary metric missing (reads per category): {json.dumps(an['primary_metric_missing_reads']) if an['primary_metric_missing_reads'] else 'none'}\n"
+    )
     out.append(f"- Metric substitutions: {an['metric_substitutions']}\n")
     out.append(f"- Metrics available: {', '.join(an['metrics_available'])}\n")
     if an["sampler_errors"] or an["harness_errors"]:
-        out.append(f"- Sampler errors: {an['sampler_errors']}; harness errors in: {an['harness_errors']}\n")
+        out.append(
+            f"- Sampler errors: {an['sampler_errors']}; harness errors in: {an['harness_errors']}\n"
+        )
     return "".join(out)
 
 

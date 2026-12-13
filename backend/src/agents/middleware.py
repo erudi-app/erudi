@@ -28,10 +28,14 @@ from src.core.logutils import truncate_for_log
 class CompactionState(AgentState):
     """The agent state of a compacting turn: the messages, plus the
     compaction pause (``src.agents.runner.COMPACTION_PAUSE_KEY``), the id of
-    the user message whose automatic compaction failed. Private to the
-    compaction middleware, persisted with the thread by the checkpointer."""
+    the user message whose automatic compaction failed, and the pending
+    truncation (``src.agents.runner.PENDING_TRUNCATION_KEY``), the identity
+    of the user row an edit removed from the thread whose table write has
+    not committed yet. Private to the middleware, persisted with the thread
+    by the checkpointer."""
 
     erudi_compaction_paused_at: NotRequired[Annotated[Optional[str], PrivateStateAttr]]
+    erudi_pending_truncation: NotRequired[Annotated[Optional[dict], PrivateStateAttr]]
 
 
 def _split_multimodal(content):
@@ -111,6 +115,51 @@ class _KbContextMiddleware(AgentMiddleware):
         return await handler(self._merge(request))
 
 
+def _has_images(message) -> bool:
+    content = getattr(message, "content", None)
+    return isinstance(content, list) and any(
+        isinstance(p, dict) and p.get("type") == "image_url" for p in content
+    )
+
+
+def _stripped_positions(messages, *, vision: bool) -> list:
+    """Where the image middlewares flatten a message to text: on a vision
+    model, every image-bearing message but the last one
+    (``_StripStaleImagesMiddleware``); on any other model, every message
+    whose content is a list of parts (``_StripImagesForTextModel``)."""
+    if not vision:
+        return [i for i, m in enumerate(messages) if isinstance(getattr(m, "content", None), list)]
+    return [i for i, m in enumerate(messages) if _has_images(m)][:-1]
+
+
+def images_flattened(message):
+    """``message`` with each image replaced by its ``[image]`` marker (a copy
+    keeping its id and kwargs)."""
+    return message.model_copy(update={"content": _flatten_without_images(message.content)})
+
+
+def strip_images(messages, *, vision: bool) -> list:
+    """``messages`` as the image middlewares send them (``vision``: the
+    model is positively vision-capable). Pure: copies, never mutates."""
+    messages = list(messages)
+    for i in _stripped_positions(messages, vision=vision):
+        messages[i] = images_flattened(messages[i])
+    return messages
+
+
+def image_stripped_ids(messages, *, vision: bool) -> frozenset:
+    """Message ids of the messages ``strip_images`` flattens: the compaction
+    counter costs their flattened copy (each image as its marker, never its
+    cost), so it counts any list it is handed -- suffixes, the summarizer's
+    pool -- as the request sends it."""
+    messages = list(messages)
+    return frozenset(
+        messages[i].id
+        for i in _stripped_positions(messages, vision=vision)
+        if getattr(messages[i], "id", None) is not None
+    )
+
+
 class _StripStaleImagesMiddleware(AgentMiddleware):
     """Carry only the MOST RECENT image forward in the model request.
 
@@ -122,29 +171,16 @@ class _StripStaleImagesMiddleware(AgentMiddleware):
     colour is his hair?") without re-attaching it, while the context still carries
     at most one turn's images. When the current turn itself has an image, that is
     the most recent one, so it is the one kept (the previous single-turn case).
+    The substitution is the pure ``strip_images``, which the compaction counter
+    and the projection share, so an image this strip leaves out counts as its
+    marker, never as its cost.
     """
-
-    @staticmethod
-    def _has_images(m):
-        return isinstance(m.content, list) and any(
-            isinstance(p, dict) and p.get("type") == "image_url" for p in m.content
-        )
 
     def _strip(self, request):
         messages = list(request.messages)
-        img_idxs = [i for i, m in enumerate(messages) if self._has_images(m)]
-        if not img_idxs:
+        if not _stripped_positions(messages, vision=True):
             return request
-        keep = img_idxs[-1]  # most recent image-bearing turn: carry it forward
-        changed = False
-        for i in img_idxs:
-            if i == keep:
-                continue
-            messages[i] = messages[i].model_copy(
-                update={"content": _flatten_without_images(messages[i].content)}
-            )
-            changed = True
-        return request.override(messages=messages) if changed else request
+        return request.override(messages=strip_images(messages, vision=True))
 
     def wrap_model_call(self, request, handler):
         return handler(self._strip(request))
@@ -163,23 +199,141 @@ class _StripImagesForTextModel(AgentMiddleware):
     broken inference. The caller adds this whenever ``supports_vision is not
     True`` (#212): unknown capability (None) strips too — the services prepend a
     user-facing notice — and only a positively-detected vision model keeps its
-    images.
+    images. The substitution is ``strip_images(vision=False)``: the counters
+    count every image of such a model as its marker.
     """
 
     def _strip(self, request):
         messages = list(request.messages)
-        changed = False
-        for i, m in enumerate(messages):
-            if isinstance(m.content, list):
-                messages[i] = m.model_copy(update={"content": _flatten_without_images(m.content)})
-                changed = True
-        return request.override(messages=messages) if changed else request
+        if not _stripped_positions(messages, vision=False):
+            return request
+        return request.override(messages=strip_images(messages, vision=False))
 
     def wrap_model_call(self, request, handler):
         return handler(self._strip(request))
 
     async def awrap_model_call(self, request, handler):
         return await handler(self._strip(request))
+
+
+class _ImageCostMiddleware(AgentMiddleware):
+    """Correct the cost of the new images a model call carried, from its usage.
+
+    Runs after every model call of a vision model's turn. The call's stamp
+    names the images that had no measured cost for the loaded model's family
+    (``image_costs.REQUEST_NEW_IMAGES_KEY``); the share of the reported
+    prompt tokens that is not text -- the text at the conversation's last
+    measured ratio (the history's own script weight when nothing is measured
+    yet), less the images already measured -- is theirs, bounded to [0.5x,
+    2x] their formula (``image_costs.image_corrections``). Each user message
+    concerned is written back under its own id with its corrected
+    ``erudi_image_costs`` (``add_messages`` replaces it in place, content
+    untouched), so the next call of the turn, and every later turn, reads
+    the measured cost. A call with no new image changes nothing.
+
+    The first measurement of a conversation has no measured text ratio: the
+    text then counts at the script weight of the history's own text, which
+    does not see the chat template's tokens nor the system prompt and tool
+    schemas the request also carried. What it misses is attributed to the
+    new images, so a first measurement leans high (compaction a little
+    early), within the 2x bound; the next request with no new image measures
+    the text ratio and later corrections use it.
+
+    Before every model call (``abefore_model``), the images whose message
+    stores no cost -- sent before costs were stored -- have their header read
+    in a worker thread (``image_costs.warm_image_facts``), so the compaction
+    counter and the chat client, which price them on the event loop, never
+    read one there. The caller puts this middleware first, so that runs
+    before the compaction's own count.
+    """
+
+    def __init__(self, rule):
+        super().__init__()
+        self.rule = rule
+
+    def before_model(self, state, runtime):
+        # The runner is async-only: no half-implemented sync path.
+        raise NotImplementedError("image facts are read through abefore_model only")
+
+    async def abefore_model(self, state, runtime):
+        from src.agents.image_costs import needs_facts, warm_image_facts
+
+        messages = list(state.get("messages") or [])
+        if needs_facts(messages):
+            await asyncio.to_thread(warm_image_facts, messages)
+        return None
+
+    def after_model(self, state, runtime):
+        # The runner is async-only: no half-implemented sync path.
+        raise NotImplementedError("image costs are corrected through aafter_model only")
+
+    async def aafter_model(self, state, runtime):
+        from src.agents.image_costs import (
+            IMAGE_COSTS_KWARG,
+            REQUEST_NEW_IMAGES_KEY,
+            corrected_entries,
+            image_corrections,
+        )
+        from src.agents.token_accounting import (
+            BUDGET_DENSE_TOKENS,
+            REQUEST_EST_KEY,
+            REQUEST_KB_EST_KEY,
+            REQUEST_KB_REAL_KEY,
+            measured_anchor,
+            message_text,
+            script_weight,
+        )
+
+        messages = list(state.get("messages") or [])
+        if not messages or getattr(messages[-1], "type", None) != "ai":
+            return None
+        answer = messages[-1]
+        stamp = getattr(answer, "response_metadata", None) or {}
+        if not stamp.get(REQUEST_NEW_IMAGES_KEY):
+            return None
+        usage = getattr(answer, "usage_metadata", None) or {}
+        input_tokens = usage.get("input_tokens")
+        if not isinstance(input_tokens, int) or input_tokens <= 0:
+            return None
+        history = messages[:-1]
+        _anchor, ratio = measured_anchor(history)
+        if ratio is None:
+            ratio = script_weight(
+                "".join(message_text(m) for m in history), dense=BUDGET_DENSE_TOKENS
+            )
+        kb_est, kb_real = stamp.get(REQUEST_KB_EST_KEY), stamp.get(REQUEST_KB_REAL_KEY)
+        if not isinstance(kb_est, int) or not isinstance(kb_real, int):
+            kb_est = kb_real = 0
+        corrections = image_corrections(
+            stamp,
+            input_tokens,
+            ratio,
+            est=stamp.get(REQUEST_EST_KEY) or 0,
+            kb_est=kb_est,
+            kb_real=kb_real,
+        )
+        formulas = {
+            (item[0], item[1]): item[2]
+            for item in stamp[REQUEST_NEW_IMAGES_KEY]
+            if isinstance(item, list) and len(item) == 3
+        }
+        by_message: dict = {}
+        for message_id, index, cost in corrections:
+            by_message.setdefault(message_id, {})[index] = cost
+            logger.debug(
+                f"Image cost measured: family={self.rule.family} "
+                f"formula={formulas.get((message_id, index))} measured={cost}"
+            )
+        updated = []
+        for message in history:
+            measured = by_message.get(getattr(message, "id", None))
+            if not measured or getattr(message, "type", None) != "human":
+                continue
+            # An image without a stored entry has its header read: off the loop.
+            entries = await asyncio.to_thread(corrected_entries, message, measured, self.rule)
+            kwargs = {**(message.additional_kwargs or {}), IMAGE_COSTS_KWARG: entries}
+            updated.append(message.model_copy(update={"additional_kwargs": kwargs}))
+        return {"messages": updated} if updated else None
 
 
 class _FoldSystemIntoUserMiddleware(AgentMiddleware):

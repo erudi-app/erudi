@@ -67,7 +67,9 @@ class GpuReader:
             import pynvml  # provided by nvidia-ml-py
 
             pynvml.nvmlInit()
-            self._handles = [pynvml.nvmlDeviceGetHandleByIndex(i) for i in range(pynvml.nvmlDeviceGetCount())]
+            self._handles = [
+                pynvml.nvmlDeviceGetHandleByIndex(i) for i in range(pynvml.nvmlDeviceGetCount())
+            ]
             self._nvml = pynvml
             self.source = "nvml"
         except Exception as e:  # noqa: BLE001 - no library, no driver, no GPU: all mean "try nvidia-smi"
@@ -105,18 +107,31 @@ class GpuReader:
                     "util_pct": util.gpu,
                 }
             )
-            for getter in ("nvmlDeviceGetComputeRunningProcesses", "nvmlDeviceGetGraphicsRunningProcesses"):
+            for getter in (
+                "nvmlDeviceGetComputeRunningProcesses",
+                "nvmlDeviceGetGraphicsRunningProcesses",
+            ):
                 try:
                     for p in getattr(nv, getter)(h):
                         used = p.usedGpuMemory
-                        per_pid[p.pid] = None if used is None else (per_pid.get(p.pid) or 0) + used / MB
+                        per_pid[p.pid] = (
+                            None if used is None else (per_pid.get(p.pid) or 0) + used / MB
+                        )
                 except Exception:  # noqa: BLE001 - not supported on some drivers/WDDM; per-pid stays absent
                     pass
         return {"source": "nvml", "gpus": gpus, "per_pid_mb": per_pid}
 
     def _read_smi(self) -> dict[str, Any]:
-        gpu_q = [self._smi, "--query-gpu=index,name,memory.total,memory.used,utilization.gpu,driver_version", "--format=csv,noheader,nounits"]
+        gpu_q = [
+            self._smi,
+            "--query-gpu=index,name,memory.total,memory.used,utilization.gpu,driver_version",
+            "--format=csv,noheader,nounits",
+        ]
         app_q = [self._smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]
-        gpus = parse_smi_gpus(subprocess.run(gpu_q, capture_output=True, text=True, timeout=10).stdout)
-        apps = parse_smi_apps(subprocess.run(app_q, capture_output=True, text=True, timeout=10).stdout)
+        gpus = parse_smi_gpus(
+            subprocess.run(gpu_q, capture_output=True, text=True, timeout=10).stdout
+        )
+        apps = parse_smi_apps(
+            subprocess.run(app_q, capture_output=True, text=True, timeout=10).stdout
+        )
         return {"source": "nvidia-smi", "gpus": gpus, "per_pid_mb": apps}

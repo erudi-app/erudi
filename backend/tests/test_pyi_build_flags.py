@@ -121,6 +121,23 @@ class TestSeamHiddenimports:
         assert "erudi_not_a_module" not in names
         assert "sys" not in names
 
+    def test_every_import_of_the_doubles_is_collected(self):
+        # The MLX child of a smoke build runs the mock with runpy against the
+        # frozen PYZ; its mlx-embeddings mode loads the embedding double.
+        sources = pyi_build_flags.mock_sources()
+        assert sources and all(p.is_file() for p in sources)
+        names = set(pyi_build_flags.seam_hiddenimports())
+        for source in sources:
+            imported = {
+                name
+                for name in pyi_build_flags._imports_of(source)
+                if not name.startswith("src") and pyi_build_flags._is_module(name)
+            }
+            assert imported and imported <= names, (source, imported - names)
+        # Their imports only: a double is a file of the checkout, never a
+        # module of the PYZ.
+        assert not [n for n in names if n == "tests" or n.startswith("tests.")]
+
     def test_the_default_sources_are_the_seam_package(self):
         sources = pyi_build_flags.seam_sources()
         backend = Path(pyi_build_flags.__file__).resolve().parent

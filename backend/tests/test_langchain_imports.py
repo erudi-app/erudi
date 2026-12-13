@@ -2,7 +2,7 @@
 surface the refactor depends on is importable.
 
 Fast guard so a missing/renamed dependency fails loudly in CI
-(``pytest --ignore=tests/e2e -m "not mlx_only"``) rather than at runtime in
+(``pytest --ignore=tests/e2e -m "not mlx_only and not quality"``) rather than at runtime in
 the middle of a stream. Every symbol asserted here is used by the new
 ``src.agents`` package or the checkpointer wiring.
 """

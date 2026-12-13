@@ -269,6 +269,8 @@ Verified against the frontend source (`frontend/src/App.jsx`, `components/Questi
 uv run --with pytest pytest tests/
 ```
 
+backend-ci runs this suite on every pull request, on macOS, Windows and Linux: from this folder, with the backend's dev venv, after the backend tests.
+
 Unit tests cover classification over process fixtures (one recorded from a real Erudi 1.1.2 on macOS, modelled ones for macOS, Windows and Linux), the NDJSON parser and turn metrics, lifecycle log parsing, storage walking (symlinks, hard links), the report and compare. `tests/test_fake_app_run.py` runs a full `run --attach --cleanup` against `tests/fake_app.py`, a stdlib stand-in that serves the endpoints the phases use, writes lifecycle and backend logs, and spawns processes shaped like the real tree (helpers with `--type=`, a backend with a multiprocessing inference child, a re-parented `pginstall/bin/postgres` binary). A second fake-app test runs `preflight,baseline,cold_boot,idle_after_boot,quit` without `--attach`: the harness samples the machine, then launches the fake main as the app binary with 0.25 s boot sampling. Tests kill only the PIDs the fake app wrote to its own registry. Set `ERUDI_EVAL_KEEP_RESULTS=<dir>` to keep those runs' output. macOS-only tests skip elsewhere; the fake-app test skips on Windows.
 
 ## Known limitations

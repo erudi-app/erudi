@@ -12,9 +12,16 @@ from .discovery import DiscoveryContext, ProcInfo, classify_snapshot
 from .layout import AppLayout
 
 
-def running_erudi(procs: list[ProcInfo], layout: AppLayout, api_port: int, exclude: set[int]) -> dict[int, str]:
+def running_erudi(
+    procs: list[ProcInfo], layout: AppLayout, api_port: int, exclude: set[int]
+) -> dict[int, str]:
     """{pid: category} of Erudi processes of this installation already running."""
-    ctx = DiscoveryContext(install_dirs=layout.install_dirs, data_root=str(layout.data_root), api_port=api_port, exclude_pids=frozenset(exclude))
+    ctx = DiscoveryContext(
+        install_dirs=layout.install_dirs,
+        data_root=str(layout.data_root),
+        api_port=api_port,
+        exclude_pids=frozenset(exclude),
+    )
     _, classified = classify_snapshot(procs, ctx)
     return {pid: c.category for pid, c in classified.items()}
 
@@ -27,7 +34,9 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
         if key.startswith(("UV_", "PYTHON")) or key == "__PYVENV_LAUNCHER__":
             env.pop(key)
     if venv and "PATH" in env:
-        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not p.startswith(venv))
+        env["PATH"] = os.pathsep.join(
+            p for p in env["PATH"].split(os.pathsep) if not p.startswith(venv)
+        )
     return env
 
 
@@ -37,9 +46,16 @@ def launch(layout: AppLayout, cdp_port: int, console_log: Path) -> subprocess.Po
         raise FileNotFoundError(f"app binary not found: {layout.main_exe}")
     console_log.parent.mkdir(parents=True, exist_ok=True)
     fh = open(console_log, "ab")
-    kwargs: dict = {"stdout": fh, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL, "env": clean_env()}
+    kwargs: dict = {
+        "stdout": fh,
+        "stderr": subprocess.STDOUT,
+        "stdin": subprocess.DEVNULL,
+        "env": clean_env(),
+    }
     if sys.platform.startswith("win"):
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # Ctrl+C in the harness does not reach the app
+        kwargs["creationflags"] = (
+            subprocess.CREATE_NEW_PROCESS_GROUP
+        )  # Ctrl+C in the harness does not reach the app
     else:
         kwargs["start_new_session"] = True
     return subprocess.Popen([str(layout.main_exe), f"--remote-debugging-port={cdp_port}"], **kwargs)
@@ -54,7 +70,7 @@ def quit_command(layout: AppLayout, main_pid: int, main_exe: str) -> list[str] |
     `pkill -TERM -f Erudi` without matching unrelated command lines).
     """
     if layout.os_name == "darwin" and layout.app_path and layout.app_path.suffix == ".app":
-        bundle_exe = str(layout.app_path / "Contents" / "MacOS") + "/"
+        bundle_exe = (layout.app_path / "Contents" / "MacOS").as_posix() + "/"
         if main_exe.startswith(bundle_exe):
             return ["osascript", "-e", f'quit app "{layout.app_path.stem}"']
     if layout.os_name == "windows":

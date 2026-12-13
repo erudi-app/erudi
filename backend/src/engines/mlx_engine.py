@@ -364,6 +364,25 @@ class MLX_Engine(BaseChatServerEngine):
             return None
 
     @classmethod
+    def image_token_rule(cls, llm_local_path: Union[str, Path]):
+        """How the MLX snapshot counts an image, from its processor
+        configuration (``src.engines.image_tokens.image_token_rule_for_mlx``:
+        ``config.json``, ``preprocessor_config.json``,
+        ``processor_config.json``). Unreadable -> the unknown rule, with a
+        WARNING: its images are then counted 2,048 tokens each."""
+        from src.engines.image_tokens import image_token_rule_for_mlx, unknown_rule
+
+        try:
+            return image_token_rule_for_mlx(cls._resolve_model_artifact(llm_local_path))
+        except Exception as exc:
+            # Counting high is the safe side: compaction comes a little early.
+            logger.warning(
+                f"[MLX_Engine] image token rule unreadable for {llm_local_path}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            return unknown_rule("mlx:?")
+
+    @classmethod
     def _spawn_child(
         cls,
         *,
@@ -416,7 +435,7 @@ class MLX_Engine(BaseChatServerEngine):
         # this file's other function-scoped imports; `chat_model` is
         # langchain-free at import (it defers `langchain_openai`), so there is
         # no import cycle.
-        from src.agents.chat_model import FIRST_CHUNK_ABSOLUTE_MAX_S, first_chunk_ceiling_s
+        from src.agents.chat_model import FIRST_CHUNK_ABSOLUTE_MAX_S
         from src.engines._mlx_vlm_server_runner import APC_BLOCK_SIZE_TOKENS
 
         # Size the APC pool to exactly cover the TRAINED window (the spawn's
@@ -435,22 +454,17 @@ class MLX_Engine(BaseChatServerEngine):
             if context_tokens is not None
             else None
         )
-        # Lift the child's per-token wait above the parent's first-chunk
-        # watchdog ceiling for this window (the SAME `first_chunk_ceiling_s` the
-        # parent clamps its budget to), so a legitimately long cold prefill is
-        # ended by the parent's curated turn (src.agents.runner) -- never by the
-        # child's raw "Increase MLX_VLM_TOKEN_QUEUE_TIMEOUT" error. +60s margin
-        # so the child comfortably outlives the ceiling. A memory bound applied
-        # after load only LOWERS a known window, hence the parent's ceiling.
-        # Without a trained window, though, the bound becomes the parent's
-        # first window and can raise its ceiling up to the absolute max: the
-        # child then waits the absolute max + 60s (the timeout only fires on a
-        # wedged worker; an abandoned request is cancelled at HTTP close).
-        token_queue_timeout_s: float = (
-            first_chunk_ceiling_s(context_tokens) + 60.0
-            if context_tokens is not None
-            else FIRST_CHUNK_ABSOLUTE_MAX_S + 60.0
-        )
+        # Lift the child's per-token wait above EVERY first-chunk budget the
+        # parent can grant: ``FIRST_CHUNK_ABSOLUTE_MAX_S``, the one bound the
+        # parent's budget never exceeds whatever its window (the allocated
+        # one, a memory bound applied after load, or none) and whatever the
+        # vision encoder's time on the request's images. So a legitimately
+        # long cold prefill is ended by the parent's curated turn
+        # (src.agents.runner) -- never by the child's raw "Increase
+        # MLX_VLM_TOKEN_QUEUE_TIMEOUT" error. +60s margin. The wait only fires
+        # on a wedged worker: the parent watches every request and an
+        # abandoned one is cancelled at HTTP close.
+        token_queue_timeout_s: float = FIRST_CHUNK_ABSOLUTE_MAX_S + 60.0
         # Before the roll below, so a file the PREVIOUS child on this port left
         # behind is older than this mark and cannot be read as ours.
         started_at = time.time()

@@ -8,11 +8,43 @@ CATALOG_LINK = "lmstudio-community/Qwen3-4B-MLX-4bit"
 DATA_ROOT = "/Users/u/Library/Application Support/erudi/backend/prod"
 # Recorded shapes from the first real run (2026-09-15): the catalog row keeps the HF link with local 0,
 # the installed row's link is the local model directory.
-CATALOG = [{"id": 20, "name": "Qwen3 4B", "link": CATALOG_LINK, "local": 0, "artifact_size_bytes": 2278972619}]
-INSTALLED_BY_PATH = {"id": 358, "name": "Qwen3 4B", "link": f"{DATA_ROOT}/data/models/358", "local": 1, "weights_available": True}
-INSTALLED_BY_LINK = {"id": 41, "name": "Qwen3 4B", "link": CATALOG_LINK, "local": 1, "weights_available": True}
-ASSISTANT = {"id": 400, "name": "erudi-eval kb", "link": f"{DATA_ROOT}/data/models/358", "local": 1, "is_attached_to_kb": 1}
-OTHER = {"id": 99, "name": "Gemma 3 4B", "link": "google/gemma-3-4b-it-qat-q4_0-gguf", "local": 1, "weights_available": True}
+CATALOG = [
+    {
+        "id": 20,
+        "name": "Qwen3 4B",
+        "link": CATALOG_LINK,
+        "local": 0,
+        "artifact_size_bytes": 2278972619,
+    }
+]
+INSTALLED_BY_PATH = {
+    "id": 358,
+    "name": "Qwen3 4B",
+    "link": f"{DATA_ROOT}/data/models/358",
+    "local": 1,
+    "weights_available": True,
+}
+INSTALLED_BY_LINK = {
+    "id": 41,
+    "name": "Qwen3 4B",
+    "link": CATALOG_LINK,
+    "local": 1,
+    "weights_available": True,
+}
+ASSISTANT = {
+    "id": 400,
+    "name": "erudi-eval kb",
+    "link": f"{DATA_ROOT}/data/models/358",
+    "local": 1,
+    "is_attached_to_kb": 1,
+}
+OTHER = {
+    "id": 99,
+    "name": "Gemma 3 4B",
+    "link": "google/gemma-3-4b-it-qat-q4_0-gguf",
+    "local": 1,
+    "weights_available": True,
+}
 
 
 def test_matches_on_the_catalog_link_when_the_row_kept_it():

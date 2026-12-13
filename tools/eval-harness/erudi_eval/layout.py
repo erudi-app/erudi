@@ -22,7 +22,9 @@ class AppLayout:
     backend_log_dir: Path
     capture_logs: list[Path]
     electron_log_dir: Path
-    extra_install_dirs: list[Path] = field(default_factory=list)  # e.g. AppImage mount, learnt at runtime
+    extra_install_dirs: list[Path] = field(
+        default_factory=list
+    )  # e.g. AppImage mount, learnt at runtime
 
     @property
     def backend_lib(self) -> Path | None:
@@ -30,7 +32,15 @@ class AppLayout:
 
     @property
     def install_dirs(self) -> tuple[str, ...]:
-        dirs = [p for p in [self.app_path if self.app_path and self.app_path.is_dir() else None, self.resources_dir, *self.extra_install_dirs] if p]
+        dirs = [
+            p
+            for p in [
+                self.app_path if self.app_path and self.app_path.is_dir() else None,
+                self.resources_dir,
+                *self.extra_install_dirs,
+            ]
+            if p
+        ]
         if self.app_path and self.app_path.is_file():
             dirs.append(self.app_path)  # an AppImage file
         return tuple(str(d) for d in dirs)
@@ -40,7 +50,11 @@ class AppLayout:
         if not exe:
             return
         exe_dir = Path(exe).parent
-        if self.os_name == "linux" and exe_dir not in self.extra_install_dirs and (exe_dir / "resources").is_dir():
+        if (
+            self.os_name == "linux"
+            and exe_dir not in self.extra_install_dirs
+            and (exe_dir / "resources").is_dir()
+        ):
             self.extra_install_dirs.append(exe_dir)
             self.resources_dir = exe_dir / "resources"
 
@@ -53,7 +67,9 @@ def current_os() -> str:
     return "linux"
 
 
-def resolve_layout(app_path: str | None = None, os_name: str | None = None, env: dict | None = None) -> AppLayout:
+def resolve_layout(
+    app_path: str | None = None, os_name: str | None = None, env: dict | None = None
+) -> AppLayout:
     os_name = os_name or current_os()
     env = os.environ if env is None else env
     if os_name == "darwin":
@@ -63,7 +79,10 @@ def resolve_layout(app_path: str | None = None, os_name: str | None = None, env:
         if not app.suffix == ".app" and app.is_dir():
             main_exe, resources = _generic_dir(app)
         return AppLayout(
-            os_name, app, main_exe, resources,
+            os_name,
+            app,
+            main_exe,
+            resources,
             data_root=HOME / "Library" / "Application Support" / "erudi" / "backend" / "prod",
             backend_log_dir=HOME / "Library" / "Logs" / "erudi",
             capture_logs=_capture_logs(Path(env.get("TMPDIR") or tempfile.gettempdir())),
@@ -76,7 +95,10 @@ def resolve_layout(app_path: str | None = None, os_name: str | None = None, env:
         if app.suffix.lower() == ".exe":
             app = app.parent
         return AppLayout(
-            os_name, app, app / "Erudi.exe", app / "resources",
+            os_name,
+            app,
+            app / "Erudi.exe",
+            app / "resources",
             data_root=local / "erudi" / "backend" / "prod",
             backend_log_dir=local / "erudi" / "logs",
             capture_logs=_capture_logs(Path(env.get("TEMP") or tempfile.gettempdir())),
@@ -86,9 +108,14 @@ def resolve_layout(app_path: str | None = None, os_name: str | None = None, env:
     data_home = Path(env.get("XDG_DATA_HOME") or HOME / ".local" / "share")
     state_home = Path(env.get("XDG_STATE_HOME") or HOME / ".local" / "state")
     app = Path(app_path) if app_path else _find_appimage()
-    main_exe, resources = (app, None) if app and app.is_file() else _generic_dir(app) if app else (None, None)
+    main_exe, resources = (
+        (app, None) if app and app.is_file() else _generic_dir(app) if app else (None, None)
+    )
     return AppLayout(
-        os_name, app, main_exe, resources,
+        os_name,
+        app,
+        main_exe,
+        resources,
         data_root=data_home / "erudi" / "backend" / "prod",
         backend_log_dir=state_home / "erudi" / "logs",
         capture_logs=_capture_logs(Path("/tmp")),
@@ -109,7 +136,11 @@ def _generic_dir(app: Path) -> tuple[Path | None, Path | None]:
 
 
 def _find_appimage() -> Path | None:
-    candidates = sorted((HOME / "Applications").glob("Erudi-*.AppImage")) if (HOME / "Applications").is_dir() else []
+    candidates = (
+        sorted((HOME / "Applications").glob("Erudi-*.AppImage"))
+        if (HOME / "Applications").is_dir()
+        else []
+    )
     return candidates[-1] if candidates else None
 
 
@@ -130,11 +161,20 @@ def app_version(layout: AppLayout) -> dict[str, str | None]:
             # -LiteralPath with a doubled-quote escape: --app-path is user
             # input, and a stray apostrophe must not break out of the string.
             exe_quoted = str(layout.main_exe).replace("'", "''")
-            version = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 f"(Get-Item -LiteralPath '{exe_quoted}').VersionInfo.ProductVersion"],
-                capture_output=True, text=True, timeout=20,
-            ).stdout.strip() or None
+            version = (
+                subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        f"(Get-Item -LiteralPath '{exe_quoted}').VersionInfo.ProductVersion",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                ).stdout.strip()
+                or None
+            )
         except (OSError, subprocess.SubprocessError):
             version = None
     elif app and app.is_file():
@@ -142,6 +182,12 @@ def app_version(layout: AppLayout) -> dict[str, str | None]:
         if m:
             version = m.group(1)
             flavour = "cuda" if m.group(2) else "cpu"
-    if layout.os_name != "darwin" and layout.backend_lib and (layout.backend_lib / "artifacts" / "llama-cpp").is_dir():
-        flavour = "cuda" if (layout.backend_lib / "artifacts" / "llama-cpp" / "cuda").is_dir() else "cpu"
+    if (
+        layout.os_name != "darwin"
+        and layout.backend_lib
+        and (layout.backend_lib / "artifacts" / "llama-cpp").is_dir()
+    ):
+        flavour = (
+            "cuda" if (layout.backend_lib / "artifacts" / "llama-cpp" / "cuda").is_dir() else "cpu"
+        )
     return {"version": version, "flavour": flavour}

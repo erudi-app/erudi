@@ -44,7 +44,11 @@ def test_snapshot_layout_and_delta(tmp_path):
     app = tmp_path / "Erudi.app"
     write(app / "Contents" / "Resources" / "backend" / "_internal" / "torch" / "lib.dylib", 30_000)
     write(app / "Contents" / "Resources" / "app.asar", 7_000)
-    install = {"app": app, "resources": app / "Contents" / "Resources", "backend_lib": app / "Contents" / "Resources" / "backend" / "_internal"}
+    install = {
+        "app": app,
+        "resources": app / "Contents" / "Resources",
+        "backend_lib": app / "Contents" / "Resources" / "backend" / "_internal",
+    }
     log = tmp_path / "erudi-backend.log"
     write(log, 100)
 

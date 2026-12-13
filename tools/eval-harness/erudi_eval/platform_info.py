@@ -42,18 +42,31 @@ def cpu_model() -> str:
 def gpu_info() -> list[dict[str, Any]]:
     if sys.platform == "darwin":
         try:
-            data = json.loads(_run(["system_profiler", "SPDisplaysDataType", "-json"], timeout=30) or "{}")
+            data = json.loads(
+                _run(["system_profiler", "SPDisplaysDataType", "-json"], timeout=30) or "{}"
+            )
         except json.JSONDecodeError:
             return []
         return [
-            {"name": d.get("sppci_model"), "cores": d.get("sppci_cores"), "vram": "unified", "displays": len(d.get("spdisplays_ndrvs") or [])}
+            {
+                "name": d.get("sppci_model"),
+                "cores": d.get("sppci_cores"),
+                "vram": "unified",
+                "displays": len(d.get("spdisplays_ndrvs") or []),
+            }
             for d in data.get("SPDisplaysDataType", [])
         ]
     smi = shutil.which("nvidia-smi")
     if not smi:
         return []
     return parse_smi_gpus(
-        _run([smi, "--query-gpu=index,name,memory.total,memory.used,utilization.gpu,driver_version", "--format=csv,noheader,nounits"])
+        _run(
+            [
+                smi,
+                "--query-gpu=index,name,memory.total,memory.used,utilization.gpu,driver_version",
+                "--format=csv,noheader,nounits",
+            ]
+        )
     )
 
 
@@ -72,9 +85,18 @@ def system_info(layout: AppLayout) -> dict[str, Any]:
     return {
         "harness_version": __version__,
         "python": sys.version.split()[0],
-        "os": {"system": platform.system(), "release": platform.release(), "version": platform.version(), "machine": platform.machine(),
-               "mac_ver": platform.mac_ver()[0] or None},
-        "cpu": {"model": cpu_model(), "physical_cores": psutil.cpu_count(logical=False), "logical_cores": psutil.cpu_count()},
+        "os": {
+            "system": platform.system(),
+            "release": platform.release(),
+            "version": platform.version(),
+            "machine": platform.machine(),
+            "mac_ver": platform.mac_ver()[0] or None,
+        },
+        "cpu": {
+            "model": cpu_model(),
+            "physical_cores": psutil.cpu_count(logical=False),
+            "logical_cores": psutil.cpu_count(),
+        },
         "memory_total_bytes": vm.total,
         "gpus": gpu_info(),
         "app": {
@@ -95,7 +117,11 @@ def os_build() -> str | None:
     if sys.platform == "darwin":
         return _run(["sw_vers", "-buildVersion"]).strip() or None
     if sys.platform.startswith("linux"):
-        for line in Path("/etc/os-release").read_text().splitlines() if Path("/etc/os-release").exists() else []:
+        for line in (
+            Path("/etc/os-release").read_text().splitlines()
+            if Path("/etc/os-release").exists()
+            else []
+        ):
             if line.startswith("PRETTY_NAME="):
                 return line.split("=", 1)[1].strip('"')
         return platform.release()
@@ -123,7 +149,9 @@ def conditions(machine_block: dict[str, Any], gpus: list[dict[str, Any]]) -> dic
     }
 
 
-def disk_allows_download(free_bytes: int | None, size_bytes: int | None, headroom_gb: float) -> tuple[bool, str]:
+def disk_allows_download(
+    free_bytes: int | None, size_bytes: int | None, headroom_gb: float
+) -> tuple[bool, str]:
     """Refuse when free disk < model size + headroom. Unknown sizes are refused too (never guess)."""
     if free_bytes is None:
         return False, "free disk space could not be read"
@@ -131,5 +159,8 @@ def disk_allows_download(free_bytes: int | None, size_bytes: int | None, headroo
         return False, "download size unknown"
     need = size_bytes + int(headroom_gb * 1024**3)
     if free_bytes < need:
-        return False, f"free disk {free_bytes / 1024**3:.1f} GB < size {size_bytes / 1024**3:.1f} GB + headroom {headroom_gb} GB"
+        return (
+            False,
+            f"free disk {free_bytes / 1024**3:.1f} GB < size {size_bytes / 1024**3:.1f} GB + headroom {headroom_gb} GB",
+        )
     return True, "ok"

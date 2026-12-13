@@ -67,10 +67,20 @@ REFUSAL_MESSAGES = {
 }
 
 
-def regenerate_conflict(reason: str) -> StateConflictException:
-    """The refusal of a regenerate: a 409 carrying ``reason``."""
+# The ``nothing_to_regenerate`` line of a regenerate refused right after a
+# repair deleted the stale rows a half-done truncation left: "nothing was
+# changed" would be false there.
+NOTHING_TO_REGENERATE_AFTER_REPAIR_MESSAGE = (
+    "This answer is no longer there: an interrupted edit was finished first; "
+    "nothing else was changed."
+)
+
+
+def regenerate_conflict(reason: str, message: Optional[str] = None) -> StateConflictException:
+    """The refusal of a regenerate: a 409 carrying ``reason``, with
+    ``message`` in place of the reason's usual line when given."""
     return StateConflictException(
-        REFUSAL_MESSAGES[reason], status_code=409, detail={"reason": reason}
+        message or REFUSAL_MESSAGES[reason], status_code=409, detail={"reason": reason}
     )
 
 

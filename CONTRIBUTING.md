@@ -86,8 +86,8 @@ pinned to the same version `backend/requirements/meta/dev.txt` installs and CI
 uses. Or run it by hand, from the repository root:
 
 ```bash
-ruff format backend scripts            # apply
-ruff format --check backend scripts    # what CI asks
+ruff format backend scripts tools            # apply
+ruff format --check backend scripts tools    # what CI asks
 ```
 
 The tree was reformatted in one pass, so `git blame` on a Python file can land
@@ -143,8 +143,8 @@ reviewers look for it. The page describes the software as it stands today.
 
 A change adapts, in the same pull request, the tests, mocks and interface
 contracts that describe the behaviour it touches. CI holds the API surface, the
-stream event types, the database schema and the capability plan against
-committed snapshots and registries: [docs/dev/contracts.md](docs/dev/contracts.md)
+stream event types, the database schema, the capability plan and the wire
+format of the inference children against committed snapshots and registries: [docs/dev/contracts.md](docs/dev/contracts.md)
 lists each one, what turns it red, and the command that updates it.
 
 ---
@@ -174,9 +174,10 @@ dimensions; `src/ingestion/embedder_child.py`).
 All three inference engines follow the same pattern: they spawn an
 OpenAI-compatible HTTP server in a child process and talk to it over
 `http://127.0.0.1:<port>/v1/chat/completions` (streaming SSE). The shared
-lifecycle (port pick, two-stage `GET /health` + chat-ping probe, SSE
-byte-buffer parser, atexit storage, idle-cleanup active marker, kwarg
-translation) lives in **`BaseChatServerEngine`**. **`BaseLlamaCppEngine`**
+lifecycle (port pick, two-stage `GET /health` + chat-ping probe, atexit
+storage, idle-cleanup active marker, kwarg translation) lives in
+**`BaseChatServerEngine`**; the SSE stream itself is read by `ChatOpenAI`
+(`Erudi_Chat_OpenAI`, built by `src/agents/model_factory.py`). **`BaseLlamaCppEngine`**
 sits between it and the CPU/CUDA concretes to factor the bits specific
 to the `llama-server` binary (Popen lifecycle, GGUF picker, install-dir
 resolution, `repetition_penalty → repeat_penalty` wire-name rename).
@@ -371,11 +372,15 @@ Run the same gates CI runs, locally, before you push.
 `ubuntu-latest`, `windows-latest` and `macos-15`):
 
 ```bash
-ruff check backend scripts
-ruff format --check backend scripts
+ruff check backend scripts tools
+ruff format --check backend scripts tools
 
 cd backend
 pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"
+
+# the eval harness suite, from its own folder
+cd ../tools/eval-harness
+pytest tests -q
 ```
 
 **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`):

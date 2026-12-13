@@ -8,8 +8,8 @@ OpenAI-compatible HTTP server in a child process and stream from it over SSE.
 ```text
 BaseEngine
 └── BaseChatServerEngine        ← shared: port pick, /health + chat-ping probe,
-    │                             SSE byte-buffer parser, atexit storage,
-    │                             last-used stamp, kwarg translation
+    │                             atexit storage, last-used stamp, kwarg
+    │                             translation (ChatOpenAI reads the SSE stream)
     ├── MLX_Engine               (mp.Process + mlx_vlm.server, ports 27300-27399)
     └── BaseLlamaCppEngine      ← shared CPU/CUDA: Popen, llama-server resolution,
         │                         GGUF picker, `repetition_penalty → repeat_penalty`
@@ -1221,6 +1221,21 @@ parameters as `--erudi-apc-num-blocks`, `--erudi-token-queue-timeout-s` and
 sees. In the child the seam reports through `child_warning` only, into the child's
 captured log. A llama prefix that is not a non-empty JSON array of non-empty strings fails
 the spawn with an `EngineException` naming the variable.
+
+The doubles are test tooling outside the backend. `tools/inference-mock/mock_server.py`
+serves the first three variables: its mode follows the argv (`-m`: llama, `--model`: mlx,
+`--embedding-model`: mlx-embeddings, `--list-devices` alone: the device list the CUDA
+engine reads), and any flag the real spawn does not pass exits 2, so a change to a spawn
+argv fails the mock's tests in the same pull request. What a turn answers is scripted by
+`[MOCK:...]` directives in the user's message, read from the last `user` message that
+carries one; holds stop a turn until the test releases it through
+`ERUDI_MOCK_CONTROL_DIR`. `tools/inference-mock/README.md` documents the directives, the
+reading rule, the holds and the GGUF/MLX fixture builders. The Windows/Linux embedding
+double (`ERUDI_MOCK_EMBEDDER_ARGV`) is `backend/tests/fixtures/fake_llama_embedding_server.py`.
+Both are held to the engine wire contract (`backend/tests/fixtures/wire_contract.json`,
+generated from the spawn code, the chat client and the response parsers), and so is the
+real `llama-server` on backend-ci's ubuntu leg: see
+[Contracts and registries](../contracts.md#engine-wire-contract).
 
 An armed seam (lock open, its variable set) needs `ERUDI_DATA_ROOT`: without it the seam
 refuses, logs `inference mock refused: ERUDI_DATA_ROOT is not set, ignoring <variable>`,
