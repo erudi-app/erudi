@@ -1371,6 +1371,55 @@ class TestPruneInteraction:
 # =====================================================================
 
 
+@pytest.mark.usefixtures("checkpointer_tables")
+class TestTargetedKeyRead:
+    async def test_the_key_is_read_without_deserializing_the_thread(
+        self, monkeypatch, pg_test_cluster
+    ):
+        """On the PostgreSQL saver, ``apending_truncation`` reads the key's
+        own blob (or its inline cleared value), never the whole checkpoint:
+        the full-state read would deserialize the message list on the event
+        loop at every fetch and every turn start."""
+        import uuid
+
+        from src.agents.checkpoint import open_checkpointer
+
+        async with open_checkpointer(pg_test_cluster.psycopg_url) as checkpointer:
+            runner = AgentRunner(checkpointer)
+            thread = f"pending-key-{uuid.uuid4()}"
+            agent = await _seed_thread(checkpointer, thread, [HumanMessage("q1", id=TURN_1)])
+            pending = {"message_id": 7, "client_turn_id": TURN_2, "ceiling": 9}
+            await agent.aupdate_state(
+                {"configurable": {"thread_id": thread}},
+                {PENDING_TRUNCATION_KEY: pending},
+                as_node="model",
+            )
+            agent_runner._NO_PENDING_TRUNCATION.discard(thread)
+            original = checkpointer.aget_tuple
+
+            async def no_full_read(*args, **kwargs):
+                raise AssertionError("apending_truncation must not load the whole checkpoint")
+
+            monkeypatch.setattr(checkpointer, "aget_tuple", no_full_read)
+            assert await runner.apending_truncation(thread) == pending
+
+            # The cleared key is stored inline (None): read back as no key.
+            monkeypatch.setattr(checkpointer, "aget_tuple", original)
+            await runner.aclear_pending_truncation(thread)
+            agent_runner._NO_PENDING_TRUNCATION.discard(thread)
+            monkeypatch.setattr(checkpointer, "aget_tuple", no_full_read)
+            assert await runner.apending_truncation(thread) is None
+
+    async def test_a_thread_without_a_checkpoint_has_no_key(self, pg_test_cluster):
+        import uuid
+
+        from src.agents.checkpoint import open_checkpointer
+
+        async with open_checkpointer(pg_test_cluster.psycopg_url) as checkpointer:
+            runner = AgentRunner(checkpointer)
+            assert await runner.apending_truncation(f"empty-{uuid.uuid4()}") is None
+
+
 class TestMessageResponse:
     def test_the_record_and_the_mid_turn_flag_ride_the_response(self):
         from src.domains.conversations.schemas import MessageResponse

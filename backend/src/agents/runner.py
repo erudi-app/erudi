@@ -3916,19 +3916,32 @@ class AgentRunner:
         on the committed checkpoint, or None: no key, or no checkpointer.
 
         A thread known clean (``_NO_PENDING_TRUNCATION``) is answered without
-        reading the checkpoint, whose state read deserializes the whole
-        message list. ``cache_clean`` records a clean read there -- only for
-        a caller that holds the conversation alone (a gesture's entry, a
+        reading anything. ``cache_clean`` records a clean read there -- only
+        for a caller that holds the conversation alone (a gesture's entry, a
         turn's start), where no truncation can be writing the key alongside
         the read; the message fetch, which can run alongside a gesture,
-        never records."""
+        never records. On the PostgreSQL saver the key is read alone
+        (``checkpoint.read_channel_value``): ``aget_tuple`` would deserialize
+        the whole message list on the event loop for one small key. The
+        in-memory saver of the tests keeps the ``aget_tuple`` read."""
         if self.checkpointer is None:
             return None
         if thread_id in _NO_PENDING_TRUNCATION:
             return None
-        checkpoint = await self.checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
-        values = ((checkpoint.checkpoint or {}).get("channel_values") or {}) if checkpoint else {}
-        pending = values.get(PENDING_TRUNCATION_KEY)
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+        if isinstance(self.checkpointer, AsyncPostgresSaver):
+            from src.agents.checkpoint import read_channel_value
+
+            pending = await read_channel_value(self.checkpointer, thread_id, PENDING_TRUNCATION_KEY)
+        else:
+            checkpoint = await self.checkpointer.aget_tuple(
+                {"configurable": {"thread_id": thread_id}}
+            )
+            values = (
+                ((checkpoint.checkpoint or {}).get("channel_values") or {}) if checkpoint else {}
+            )
+            pending = values.get(PENDING_TRUNCATION_KEY)
         if pending is None and cache_clean:
             _NO_PENDING_TRUNCATION.add(thread_id)
         return pending

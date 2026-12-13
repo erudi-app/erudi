@@ -82,6 +82,61 @@ _LATEST = """
     ORDER BY checkpoint_ns, checkpoint_id DESC
 """
 
+# One channel of the thread's latest root checkpoint: its blob row when the
+# saver wrote one (anything but None/str/int/float/bool), else its inline
+# value in the checkpoint's own ``channel_values``.
+_CHANNEL_SQL = """
+    WITH latest AS (
+        SELECT checkpoint_ns, checkpoint FROM checkpoints
+        WHERE thread_id = %(thread)s AND checkpoint_ns = ''
+        ORDER BY checkpoint_id DESC LIMIT 1
+    )
+    SELECT b.type, b.blob, latest.checkpoint -> 'channel_values' -> %(channel)s
+    FROM latest
+    LEFT JOIN checkpoint_blobs AS b
+      ON b.thread_id = %(thread)s
+     AND b.checkpoint_ns = latest.checkpoint_ns
+     AND b.channel = %(channel)s
+     AND b.version = latest.checkpoint -> 'channel_versions' ->> %(channel)s
+"""
+
+
+async def read_channel_value(
+    checkpointer: BaseCheckpointSaver, thread_id: str, channel: str
+) -> Optional[object]:
+    """The value of ``channel`` on the thread's latest root checkpoint, or
+    None: the channel was never written, holds None, or the thread has no
+    checkpoint.
+
+    One indexed read of one channel: ``aget_tuple`` would load and
+    deserialize every channel of the checkpoint -- the whole message list --
+    on the event loop, which a hot reader of one small key (the
+    pending-truncation detection of ``fetch_messages`` and of every turn's
+    start, ``AgentRunner.apending_truncation``) must not pay. The saver
+    stores ``None``, ``str``, ``int``, ``float`` and ``bool`` inline in the
+    checkpoint's own ``channel_values`` and everything else as a blob row
+    keyed by the version the checkpoint reads: both are read here, the blob
+    deserialized by the saver's own serde. Only for the single-connection
+    ``AsyncPostgresSaver`` (``TypeError`` otherwise, like ``prune_thread``);
+    runs under the saver's lock, like every read on its connection.
+    """
+    if not isinstance(checkpointer, AsyncPostgresSaver):
+        raise TypeError(f"no targeted channel read on a {type(checkpointer).__name__}")
+    if not isinstance(checkpointer.conn, AsyncConnection):
+        raise TypeError(
+            f"the checkpointer holds a {type(checkpointer.conn).__name__}, not the single "
+            f"AsyncConnection a channel is read on"
+        )
+    async with checkpointer.lock, checkpointer.conn.cursor(row_factory=tuple_row) as cursor:
+        await cursor.execute(_CHANNEL_SQL, {"thread": str(thread_id), "channel": channel})
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    blob_type, blob, inline = row
+    if blob_type is not None and blob_type != "empty":
+        return checkpointer.serde.loads_typed((blob_type, blob))
+    return inline
+
 
 # One batch per table: at most ``%(rows)s`` rows the latest checkpoints do not
 # read, picked again by every batch (a turn may have written a newer
