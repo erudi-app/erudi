@@ -1107,6 +1107,18 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         """
         return None
 
+    @classmethod
+    def image_token_rule(cls, local_path: Union[str, Path]):
+        """How the model at ``local_path`` counts an image
+        (``src.engines.image_tokens.ImageTokenRule``), read from its own
+        files, no model load: MLX from the snapshot's processor
+        configuration, llama.cpp from the ``mmproj`` projector's header. The
+        base default -- and any model these cannot read -- is the unknown
+        rule (2,048 tokens per image, an over-estimate)."""
+        from src.engines.image_tokens import UNKNOWN_RULE
+
+        return UNKNOWN_RULE
+
     # ======================= HARDWARE DETECTION & EVALUATION =======================
     @classmethod
     @abstractmethod

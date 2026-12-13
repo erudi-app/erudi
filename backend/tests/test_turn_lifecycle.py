@@ -37,6 +37,7 @@ import src.domains.conversations.services as conversation_services
 from src.agents.runner import INTERRUPTED_ANSWER_MESSAGE
 from src.core import config
 from src.core.exceptions import ModelLoadCancelledException
+from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService, _ConversationCompactionStore
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -102,6 +103,16 @@ def _rows(service, conversation_id) -> list[tuple[str, str]]:
 async def _thread(checkpointer, conversation_id) -> list:
     tup = await checkpointer.aget_tuple({"configurable": {"thread_id": str(conversation_id)}})
     return [] if tup is None else tup.checkpoint["channel_values"]["messages"]
+
+
+async def settle_checkpoint_prunes() -> None:
+    """Wait for the prune worker (#815) to have nothing left to do: a turn
+    that ends normally on the real checkpointer queues a prune of its
+    thread, which must end before the test reads the tables or closes the
+    saver."""
+    running = checkpoint_prunes.running()
+    if running:
+        await asyncio.wait_for(asyncio.gather(*running), 30)
 
 
 def _consume(service, conversation_id, payload, events: list):
@@ -279,6 +290,7 @@ class TestWire:
                         ConversationQuery(question="Hi", client_turn_id=TURN_2),
                     )
                 ]
+                await settle_checkpoint_prunes()
                 thread = await _thread(saver, conversation.id)
             finally:
                 await saver.adelete_thread(str(conversation.id))

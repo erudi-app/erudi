@@ -234,8 +234,9 @@ class TestKeepLatestCheckpoint:
         self, pg_test_cluster, threads
     ):
         """The runner bounds the deletion (``asyncio.wait_for``): cancelled
-        while a statement waits on a lock, the transaction rolls back and the
-        saver's connection still serves the next read and write."""
+        while its first batch waits on a lock, the batch's transaction rolls
+        back and the saver's connection still serves the next read and
+        write."""
         url = pg_test_cluster.psycopg_url
         thread, _ = threads
         async with open_checkpointer(url) as saver:

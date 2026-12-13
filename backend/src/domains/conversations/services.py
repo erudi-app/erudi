@@ -51,9 +51,11 @@ from src.agents.runner import (
     ERROR_SENTINEL,
     INTERRUPTED_ANSWER_MESSAGE,
     NOT_LAST_TURN,
+    PENDING_CLEAR_SETTLED_TIMEOUT_S,
     not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
+from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
     ConversationRepository,
@@ -62,8 +64,9 @@ from src.domains.conversations.repository import (
 from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversation_defaults
 from src.domains.llms.repository import detect_supports_vision
 from src.domains.conversations.regenerate import (
+    HISTORY_UNCLEAR,
     NOTHING_TO_REGENERATE,
-    REFUSAL_MESSAGES,
+    NOTHING_TO_REGENERATE_AFTER_REPAIR_MESSAGE,
     TURN_IN_PROGRESS,
     StoredQuestion,
     UserRow,
@@ -71,6 +74,14 @@ from src.domains.conversations.regenerate import (
     question_record,
     rebuild,
     regenerate_conflict,
+)
+from src.domains.conversations.truncation import (
+    NOTHING_TO_EDIT,
+    NOTHING_TO_EDIT_AFTER_REPAIR_MESSAGE,
+    SUMMARIZED_ZONE,
+    edit_conflict,
+    in_summarized_zone,
+    locate_at,
 )
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.turns import TurnStopped, conversation_turns
@@ -148,6 +159,11 @@ QUEUE_ITEM_GONE_MESSAGE = (
 class _QueueItemGone(Exception):
     """The queued message a question was to consume is no longer queued:
     nothing was written (``ConversationService._persist_user_message``)."""
+
+
+# The pending truncations ``fetch_messages`` already said a WARNING for
+# (conversation id, the pending key's turn name): detection says each once.
+_PENDING_TRUNCATION_WARNED: set = set()
 
 
 def _read_stored_images(paths) -> tuple[list[str], list[AttachmentIssue]]:
@@ -702,6 +718,12 @@ class ConversationService:
         self, conversation_id: int, client_turn_id: str, section: asyncio.Event, written: list
     ) -> dict:
         await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        # A truncation an edit left half-done is finished first (B-1). Never
+        # ``cache_clean``: a take-back goes on past its bounded waits with
+        # earlier work possibly still open.
+        _pending, repaired = await self._settle_pending_truncation(
+            conversation_id, cache_clean=False
+        )
         # The user row stays locked from here to the table's commit.
         tail, empties = await run_in_threadpool(
             self._lock_turn_tail, conversation_id, client_turn_id
@@ -724,7 +746,10 @@ class ConversationService:
             f"Turn taken back in conversation {conversation_id}: rows_removed={len(tail)}, "
             f"thread_messages_removed={thread_removed}, title_reset={title_reset}"
         )
-        return {"removed": bool(tail or thread_removed), "title_reset": title_reset}
+        # ``repaired``: the entry's repair deleted the stale rows a half-done
+        # truncation left (the named turn may have been among them) -- the
+        # conversation DID change, and ``removed: false`` would say it did not.
+        return {"removed": bool(tail or thread_removed or repaired), "title_reset": title_reset}
 
     def _lock_turn_tail(self, conversation_id: int, client_turn_id: str) -> tuple[list, bool]:
         """The turn's rows (``get_turn_tail``, its user row locked) and
@@ -864,6 +889,11 @@ class ConversationService:
             still_open = conversation_turns.open_before(conversation_id, turn)
             if any(kind in ("turn", "compact", "exclusive") for kind in still_open):
                 raise regenerate_conflict(TURN_IN_PROGRESS)
+            stop = conversation_turns.stop_of(turn)
+            if stop is not None and stop.requested:
+                # The backend began stopping while the section waited (#817):
+                # nothing is written.
+                raise TurnStopped()
             task = asyncio.get_running_loop().create_task(
                 self._regenerate_rewrite(
                     conversation_id, message_id, client_turn_id, adopt_question, written
@@ -899,9 +929,21 @@ class ConversationService:
         question uses them again. The title is left as it is.
         """
         thread_id = str(conversation_id)
-        tail, rows, has_earlier = await run_in_threadpool(
-            self._lock_question, conversation_id, message_id
-        )
+        # A truncation an edit left half-done is finished first (B-1): this
+        # gesture holds the conversation alone.
+        _pending, repaired = await self._settle_pending_truncation(conversation_id)
+        try:
+            tail, rows, has_earlier = await run_in_threadpool(
+                self._lock_question, conversation_id, message_id
+            )
+        except StateConflictException as exc:
+            if repaired and (exc.detail or {}).get("reason") == NOTHING_TO_REGENERATE:
+                # The repair just deleted rows (the named question may have
+                # been among them): "nothing was changed" would be false.
+                raise regenerate_conflict(
+                    NOTHING_TO_REGENERATE, message=NOTHING_TO_REGENERATE_AFTER_REPAIR_MESSAGE
+                )
+            raise
         try:
             reached = locate(await self.runner.athread_questions(thread_id), rows)
             stored = rebuild(rows[-1], reached)
@@ -993,6 +1035,407 @@ class ConversationService:
             self.db.rollback()
             raise
         adopt_question(question_id)
+
+    # ============ Edit a message (truncation of both stores) ============
+    async def refuse_stale_edit(self, conversation_id: int, payload: ConversationQuery) -> None:
+        """Before an edit's stream starts: an unknown conversation is
+        ``ConversationNotFoundException`` (404); a named message that is no
+        user row of it a 409 ``nothing_to_edit``, one above the last
+        compaction marker a 409 ``summarized_zone``, one without a turn name
+        a 409 ``history_unclear``; nothing is written. The section re-checks
+        under the lock. Any other query passes."""
+        if payload.edit_of_message_id is None:
+            return
+        await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        reason = await run_in_threadpool(
+            self._stale_edit_reason, conversation_id, payload.edit_of_message_id
+        )
+        if reason is not None:
+            raise edit_conflict(reason)
+
+    def _stale_edit_reason(self, conversation_id: int, message_id: int) -> Optional[str]:
+        target = self.db.get(Message, message_id)
+        if target is None or target.conversation_id != conversation_id or target.sender != "user":
+            return NOTHING_TO_EDIT
+        rows = self.message_repo.get_messages_by_conversation(conversation_id)
+        if in_summarized_zone(rows, target.id):
+            return SUMMARIZED_ZONE
+        if target.client_turn_id is None:
+            return HISTORY_UNCLEAR
+        return None
+
+    async def _truncate_for_edit(
+        self,
+        conversation_id: int,
+        turn: asyncio.Event,
+        section: Optional[asyncio.Event],
+        payload: ConversationQuery,
+        attachments,
+        adopt_question,
+    ) -> bool:
+        """Remove the named message (the user row ``edit_of_message_id``) and
+        everything after it from both stores, and write the edited message as
+        the new turn ``client_turn_id``; returns whether the conversation
+        holds messages before it. ``adopt_question`` is called with the new
+        row's id as soon as it is committed.
+
+        Runs in the conversation's exclusive section, registered with the
+        turn, like a regenerate's (``_take_back_for_regenerate``: same waits,
+        same ``turn_in_progress`` refusal of earlier work still open, same
+        shielded writes, same deletion of the older checkpoints once the
+        section is over). Refused with ``StateConflictException``
+        (``truncation.edit_conflict``), nothing written: the message gone or
+        no user row (``nothing_to_edit``); above the last compaction marker
+        (``summarized_zone``, decided on the row's position in the table: a
+        question that never reached the thread but sits below the marker
+        stays editable); without a turn name, or unalignable with the thread
+        (``history_unclear``).
+
+        The thread is written first (``AgentRunner.atruncate_thread``), with
+        ``erudi_pending_truncation`` set in the same checkpoint; the table
+        follows in one transaction (the tail deleted, the edited message
+        inserted: the conversation never shows a moment without a message
+        there); the key is then cleared, out of the section, so the section's
+        bound stays the regenerate's -- a clear that fails is one WARNING,
+        the next gesture or turn clears it (``_settle_pending_truncation``).
+        A truncation an earlier edit left half-done is finished first; when
+        its target is this very message (the same edit replayed), the edit
+        goes on from the repaired state instead of a ``nothing_to_edit``
+        refusal. The new row starts unstarred (editing drops the star); the
+        title is never touched; the pasted images only the removed rows
+        referenced are deleted after the commit -- the new row protects the
+        ones it reuses.
+        """
+        written: list = []
+        async with conversation_turns.exclusive(
+            conversation_id, exclude=turn, section=section
+        ) as held:
+            if held is None:
+                raise ConversationNotFoundException(conversation_id)
+            still_open = conversation_turns.open_before(conversation_id, turn)
+            if any(kind in ("turn", "compact", "exclusive") for kind in still_open):
+                raise edit_conflict(TURN_IN_PROGRESS)
+            stop = conversation_turns.stop_of(turn)
+            if stop is not None and stop.requested:
+                # The backend began stopping while the section waited (#817):
+                # nothing is written.
+                raise TurnStopped()
+            task = asyncio.get_running_loop().create_task(
+                self._edit_rewrite(conversation_id, payload, attachments, adopt_question, written)
+            )
+            cancelled = await wait_shielded(task)
+        if written:
+            if not task.cancelled() and task.exception() is None:
+                # The table is committed: the pending key has done its work.
+                # Cleared out of the section (its bound stays the
+                # regenerate's), run to its end whatever cancellation is in
+                # flight (a Stop right after the edit must not leave a stale
+                # key); a clear that fails leaves the key for the next
+                # gesture or turn, which deletes nothing (its target is gone).
+                clear = asyncio.get_running_loop().create_task(
+                    self._clear_pending_after_commit(conversation_id)
+                )
+                cancelled = await wait_shielded(clear) or cancelled
+            cancelled = await self._forget_thread_history(conversation_id) or cancelled
+        if cancelled:
+            raise asyncio.CancelledError()
+        return task.result()
+
+    async def _clear_pending_after_commit(self, conversation_id: int) -> None:
+        """Clear the pending key once the edit's table write is committed,
+        with the out-of-section bound (nothing waits on it; it may queue
+        behind #815 prune batches); a failure is one WARNING, never the
+        edit's."""
+        try:
+            await self.runner.aclear_pending_truncation(
+                str(conversation_id), timeout=PENDING_CLEAR_SETTLED_TIMEOUT_S
+            )
+        except Exception:
+            logger.warning(
+                f"Conversation {conversation_id}: the pending-truncation key could "
+                f"not be cleared after the edit; the next gesture or turn clears it",
+                exc_info=True,
+            )
+
+    async def _edit_rewrite(
+        self, conversation_id: int, payload: ConversationQuery, attachments, adopt_question, written
+    ) -> bool:
+        """The body of ``_truncate_for_edit``."""
+        thread_id = str(conversation_id)
+        message_id = payload.edit_of_message_id
+        await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        pending, repaired = await self._settle_pending_truncation(conversation_id)
+        content = self._user_display_content(
+            payload.question, payload.images, payload.image_paths or [], attachments.paths
+        )
+        record = question_record(
+            payload.question, len(payload.images or []), payload.image_paths, attachments.paths
+        )
+        if repaired and pending is not None and pending.get("message_id") == message_id:
+            # The same edit replayed on the target of the pending key, whose
+            # stale rows the repair above just deleted: only the edited
+            # message remains to write, and the turn runs on the repaired
+            # state. A stale key whose work was already done never comes
+            # here: replaying on it would append the message a second time.
+            has_earlier = await run_in_threadpool(self.message_repo.has_messages, conversation_id)
+            await run_in_threadpool(
+                self._insert_edited_question,
+                conversation_id,
+                [],
+                payload.client_turn_id,
+                content,
+                record,
+                adopt_question,
+            )
+            logger.info(
+                f"Message edited in conversation {conversation_id} (replayed on a repaired "
+                f"truncation): rows_removed=0, thread_messages_removed=0"
+            )
+            return has_earlier
+        try:
+            tail, has_earlier = await run_in_threadpool(
+                self._lock_edit_target, conversation_id, message_id
+            )
+        except StateConflictException as exc:
+            if repaired and (exc.detail or {}).get("reason") == NOTHING_TO_EDIT:
+                # The repair just deleted rows: "nothing was changed" would
+                # be false.
+                raise edit_conflict(NOTHING_TO_EDIT, message=NOTHING_TO_EDIT_AFTER_REPAIR_MESSAGE)
+            raise
+        target = tail[0]
+        try:
+            anchor = locate_at(
+                await self.runner.athread_questions(thread_id),
+                target.client_turn_id,
+                [row.client_turn_id for row in tail[1:] if row.sender == "user"],
+            )
+            removed = (
+                await self.runner.atruncate_thread(
+                    thread_id,
+                    anchor,
+                    pending={
+                        "message_id": target.id,
+                        "client_turn_id": target.client_turn_id,
+                        # The repair's ceiling: rows written after this (by a
+                        # writer that could not repair first) are in the
+                        # thread and must survive it.
+                        "ceiling": tail[-1].id,
+                    },
+                )
+                if anchor is not None
+                else 0
+            )
+        except BaseException:
+            await run_in_threadpool(self.db.rollback)
+            raise
+        if removed:
+            written.append(removed)
+        images = await run_in_threadpool(
+            self._insert_edited_question,
+            conversation_id,
+            tail,
+            payload.client_turn_id,
+            content,
+            record,
+            adopt_question,
+        )
+        if images:
+            await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
+        logger.info(
+            f"Message edited in conversation {conversation_id}: rows_removed={len(tail)}, "
+            f"thread_messages_removed={removed}"
+        )
+        return has_earlier
+
+    def _lock_edit_target(self, conversation_id: int, message_id: int) -> tuple[list, bool]:
+        """The edited message's rows (``get_question_tail``, its user row
+        locked until the table's commit) and whether any row precedes it.
+        Refused (lock released): a message that is gone or no user row
+        (``nothing_to_edit``), one above the last compaction marker
+        (``summarized_zone``), one without a turn name (``history_unclear``)."""
+        try:
+            tail = self.message_repo.get_question_tail(conversation_id, message_id)
+            if not tail:
+                raise edit_conflict(NOTHING_TO_EDIT)
+            rows = self.message_repo.get_messages_by_conversation(conversation_id)
+            if in_summarized_zone(rows, tail[0].id):
+                raise edit_conflict(SUMMARIZED_ZONE)
+            if tail[0].client_turn_id is None:
+                raise edit_conflict(HISTORY_UNCLEAR)
+            return tail, any(row.id < tail[0].id for row in rows)
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def _insert_edited_question(
+        self,
+        conversation_id: int,
+        tail: list,
+        client_turn_id: str,
+        content: str,
+        record: dict,
+        adopt_question,
+    ) -> list[PastedImage]:
+        """Delete the edited message's rows ``tail`` and write the edited
+        message in their place as the turn ``client_turn_id``, in one
+        transaction; commit, then hand the new row's id to ``adopt_question``.
+        Returns the pasted images the removed rows referenced (the caller
+        removes the ones nothing references any more). The new row starts
+        unstarred: editing drops the star."""
+        try:
+            images = self._pasted_images_in_rows(tail)
+            self._move_compaction_markers(conversation_id, tail)
+            self.message_repo.delete_messages(tail)
+            message = self.message_repo.create_message(
+                conversation_id=conversation_id,
+                sender="user",
+                content=content,
+                client_turn_id=client_turn_id,
+                attachments=record,
+            )
+            question_id = message.id
+            self.conversation_repo.update_last_message_time(conversation_id)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        adopt_question(question_id)
+        return images
+
+    async def _settle_pending_truncation(
+        self, conversation_id: int, *, cache_clean: bool = True
+    ) -> tuple[Optional[dict], bool]:
+        """Finish the truncation an edit left half-done (B-1), from the
+        thread's ``erudi_pending_truncation`` key; returns the key's value
+        (None when there was none) and whether this call deleted the target's
+        stale rows. Run where no gesture can be writing the conversation
+        alongside it: the entry of every gesture (edit, regenerate,
+        take-back), the start of a turn, and the queue settle, before any of
+        them writes anything; only a caller that holds the conversation
+        alone past its bounded waits caches a clean read (``cache_clean``).
+
+        The predicate is the key's target row: still there, the table was
+        never written -- the target's rows up to the key's ceiling (the
+        conversation's greatest row id when the thread was truncated) are
+        deleted, one WARNING (the app finishing on its own what the edit's
+        already-logged failure left), and the key is cleared; rows above the
+        ceiling were written since, by a writer that could not repair first,
+        and stay -- they are in the thread. A target gone means the table was
+        written and only the clear had failed: the key is cleared, nothing is
+        deleted. The pasted images of the deleted rows are left on disk: a
+        replayed edit may reuse them, and a conversation delete cleans its
+        folder."""
+        if self.checkpointer is None:
+            return None, False
+        pending = await self.runner.apending_truncation(
+            str(conversation_id), cache_clean=cache_clean
+        )
+        if not pending:
+            return None, False
+        doomed = await run_in_threadpool(
+            self._pending_truncation_rows,
+            conversation_id,
+            pending.get("message_id"),
+            pending.get("ceiling"),
+        )
+        if doomed:
+            logger.warning(
+                f"Conversation {conversation_id}: an edit's truncation had removed the thread "
+                f"side but not the table's (the edit had not happened); finishing it now: "
+                f"rows_removed={len(doomed)}"
+            )
+            await run_in_threadpool(self._finish_truncation_rows, conversation_id, doomed)
+        else:
+            logger.info(
+                f"Conversation {conversation_id}: a pending-truncation key whose work was "
+                f"done is cleared; nothing is removed"
+            )
+            # The lookups above opened a transaction (and a row lock when the
+            # target exists without a ceiling): released, nothing written.
+            await run_in_threadpool(self.db.rollback)
+        try:
+            await self.runner.aclear_pending_truncation(str(conversation_id))
+        except Exception:
+            logger.warning(
+                f"Conversation {conversation_id}: the pending-truncation key could not be "
+                f"cleared; the next gesture or turn clears it",
+                exc_info=True,
+            )
+        return pending, bool(doomed)
+
+    def _pending_truncation_rows(self, conversation_id: int, message_id, ceiling) -> list:
+        """The rows a half-done truncation removed from the thread: the
+        pending target's rows (its user row locked) up to the key's ceiling,
+        or ``[]``. A key without a ceiling deletes nothing (never written by
+        the app; cleared all the same)."""
+        if message_id is None or ceiling is None:
+            return []
+        try:
+            tail = self.message_repo.get_question_tail(conversation_id, message_id)
+            return [row for row in tail if row.id <= ceiling]
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def _finish_truncation_rows(self, conversation_id: int, tail: list) -> None:
+        """Delete the rows a half-done truncation left behind; commit."""
+        try:
+            self._move_compaction_markers(conversation_id, tail)
+            self.message_repo.delete_messages(tail)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+
+    async def warn_pending_truncation(self, conversation_id: int) -> None:
+        """Say -- once per pending key, never writing anything -- that the
+        conversation holds rows a half-done truncation already removed from
+        the thread (``GET /{id}/fetch_messages`` detects, the next gesture or
+        turn repairs). A read can run alongside a gesture: detection only,
+        and only while no work is open on the conversation -- an edit in
+        flight shows its key with its target still present between its two
+        writes, which is not a defect (and its own flow clears or repairs
+        it)."""
+        if self.checkpointer is None:
+            return
+        if conversation_turns.open_work(conversation_id):
+            return
+        try:
+            pending = await self.runner.apending_truncation(str(conversation_id))
+        except Exception:
+            # A read-only diagnostic never fails the fetch; the state read
+            # failing would fail the next turn, which reports it.
+            logger.debug(
+                f"Conversation {conversation_id}: the pending-truncation key could not be read",
+                exc_info=True,
+            )
+            return
+        if not pending:
+            return
+        key = (conversation_id, pending.get("client_turn_id"))
+        if key in _PENDING_TRUNCATION_WARNED:
+            return
+        target_exists = await run_in_threadpool(
+            lambda: self.db.query(Message.id)
+            .filter(
+                Message.id == pending.get("message_id"),
+                Message.conversation_id == conversation_id,
+            )
+            .first()
+            is not None
+        )
+        if not target_exists:
+            return
+        if len(_PENDING_TRUNCATION_WARNED) > 256:
+            # Bounded: the keys are one per crashed edit, so this never fills
+            # in practice; a cleared set warns a key once more at worst.
+            _PENDING_TRUNCATION_WARNED.clear()
+        _PENDING_TRUNCATION_WARNED.add(key)
+        logger.warning(
+            f"Conversation {conversation_id}: rows below message {pending.get('message_id')} "
+            f"were removed from the model's memory by an edit whose truncation did not "
+            f"finish; the next gesture or turn finishes it"
+        )
 
     # ===================== Streaming generation =====================
     def _retrieve_kb_excerpts(self, llm: Llm, query: str) -> list[KbExcerpt]:
@@ -1101,9 +1544,14 @@ class ConversationService:
             yield _ndjson({"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()})
             yield _ndjson(_done_event(None, None))
             return
-        # A regenerate rewrites the conversation: its exclusive section is
-        # registered with the turn, before anything can come between them.
-        section = conversation_turns.begin_section(conversation_id) if payload.regenerate else None
+        # A regenerate or an edit rewrites the conversation: its exclusive
+        # section is registered with the turn, before anything can come
+        # between them.
+        section = (
+            conversation_turns.begin_section(conversation_id)
+            if payload.regenerate or payload.edit_of_message_id is not None
+            else None
+        )
         try:
             # ``aclosing``: closing this generator closes the turn's first, so
             # its ``finally`` (the persistence) has run when the turn ends.
@@ -1212,15 +1660,21 @@ class ConversationService:
             image_note += f", attachments={len(payload.attachments)}"
         if payload.regenerate:
             logger.info(f"Regenerating the last answer of conversation {conversation_id}")
+        elif payload.edit_of_message_id is not None:
+            logger.info(
+                f"Editing message {payload.edit_of_message_id} of conversation "
+                f"{conversation_id}{image_note}: {truncate_for_log(payload.question, 2000)}"
+            )
         else:
             logger.info(
                 f"Processing query for conversation {conversation_id}{image_note}: "
                 f"{truncate_for_log(payload.question, 2000)}"
             )
-        if not payload.regenerate:
-            # A regenerate waits in its exclusive section instead, once
-            # (``_take_back_for_regenerate``): two waits in a row would let
-            # it outlast what the work after it waits for the section.
+        if not payload.regenerate and payload.edit_of_message_id is None:
+            # A regenerate and an edit wait in their exclusive section
+            # instead, once (``_take_back_for_regenerate``,
+            # ``_truncate_for_edit``): two waits in a row would let them
+            # outlast what the work after them waits for the section.
             await conversation_turns.wait_for_open(conversation_id, exclude=turn)
         stop = conversation_turns.stop_of(turn)
         if stop.requested:
@@ -1262,6 +1716,51 @@ class ConversationService:
             yield _ndjson(self._queue_item_gone_event())
             yield _ndjson(_done_event(None, None))
             return
+
+        if not payload.regenerate and payload.edit_of_message_id is None:
+            # A truncation an edit left half-done is finished before this
+            # turn writes anything (B-1), and before the conversation and its
+            # model are loaded: the repair's commit (or its released read)
+            # would expire them, and their next attribute read would then hit
+            # the database on the event loop. The turn holds the conversation
+            # alone here (``wait_for_open`` above; later work waits for it)
+            # -- a title still open only writes the name, so it never defers
+            # the repair; any other work still open past the wait does: the
+            # repair then waits for the next gesture or turn (safe, the
+            # ceiling bounds what it deletes -- a manual compaction has no
+            # repair of its own). The writes run to their end whatever
+            # cancellation is in flight; a repair failure the cancellation
+            # would hide is recorded here.
+            still_open = conversation_turns.open_before(conversation_id, turn)
+            if not any(kind != "title" for kind in still_open):
+                settle = asyncio.get_running_loop().create_task(
+                    self._settle_pending_truncation(conversation_id)
+                )
+                absorbed = await wait_shielded(settle)
+                failure = None if settle.cancelled() else settle.exception()
+                if failure is not None:
+                    # The response has started (an NDJSON stream), so no
+                    # exception handler will see this: the record is written
+                    # here, retrieved from the task whether or not a
+                    # cancellation would hide it.
+                    logger.error(
+                        f"The repair of a half-done truncation of conversation "
+                        f"{conversation_id} failed; the turn is refused",
+                        exc_info=failure,
+                    )
+                if absorbed:
+                    raise asyncio.CancelledError()
+                if failure is not None:
+                    yield _ndjson(
+                        {
+                            "t": "error",
+                            "text": ERROR_MESSAGE,
+                            "detail": error_detail(failure),
+                            "request_id": get_request_id(),
+                        }
+                    )
+                    yield _ndjson(_done_event(None, None))
+                    return
 
         try:
             conversation, llm = await run_in_threadpool(
@@ -1370,11 +1869,19 @@ class ConversationService:
                     yield _ndjson(
                         {
                             "t": "error",
-                            "text": f"{ERROR_SENTINEL} {REFUSAL_MESSAGES[reason]}",
+                            # The exception's own line: a refusal right after
+                            # a repair carries its special wording.
+                            "text": f"{ERROR_SENTINEL} {exc.message}",
                             "refused": reason,
                             "request_id": get_request_id(),
                         }
                     )
+                    yield _ndjson(_done_event(None, None))
+                    return
+                except TurnStopped:
+                    # The backend began stopping while the regenerate waited
+                    # in its section (#817): nothing was written.
+                    yield _ndjson(_stopping_refusal(conversation_id))
                     yield _ndjson(_done_event(None, None))
                     return
                 except ConversationNotFoundException:
@@ -1383,6 +1890,53 @@ class ConversationService:
                     logger.info(
                         f"Regenerate refused: conversation {conversation_id} is being deleted"
                     )
+                    yield _ndjson(
+                        {"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()}
+                    )
+                    yield _ndjson(_done_event(None, None))
+                    return
+            elif payload.edit_of_message_id is not None:
+                # The edited message's documents, read like a normal send's,
+                # before anything is written. Blocking parsing -> threadpool.
+                attachments = await run_in_threadpool(resolve_attachments, payload.attachments)
+                if stop.requested:
+                    # Stopped while it read its documents: still nothing written.
+                    yield _ndjson(_stopping_refusal(conversation_id))
+                    yield _ndjson(_done_event(None, None))
+                    return
+                # The edited row and everything after it leave both stores,
+                # and the edited message takes its place as this turn
+                # (``_truncate_for_edit``); then it runs as sent, through the
+                # same pipeline.
+                try:
+                    has_turns = await self._truncate_for_edit(
+                        conversation_id, turn, section, payload, attachments, _adopt_question
+                    )
+                except StateConflictException as exc:
+                    reason = (exc.detail or {}).get("reason", NOTHING_TO_EDIT)
+                    logger.info(f"Edit refused in conversation {conversation_id}: {reason}")
+                    yield _ndjson(
+                        {
+                            "t": "error",
+                            # The exception's own line: a refusal right after
+                            # a repair carries its special wording.
+                            "text": f"{ERROR_SENTINEL} {exc.message}",
+                            "refused": reason,
+                            "request_id": get_request_id(),
+                        }
+                    )
+                    yield _ndjson(_done_event(None, None))
+                    return
+                except TurnStopped:
+                    # The backend began stopping while the edit waited in its
+                    # section (#817): nothing was written.
+                    yield _ndjson(_stopping_refusal(conversation_id))
+                    yield _ndjson(_done_event(None, None))
+                    return
+                except ConversationNotFoundException:
+                    # Deleted (or left, an ephemeral conversation) meanwhile:
+                    # an outcome the client asked for, not a defect.
+                    logger.info(f"Edit refused: conversation {conversation_id} is being deleted")
                     yield _ndjson(
                         {"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()}
                     )
@@ -1618,6 +2172,11 @@ class ConversationService:
                         trace.append(event)
                         yield _ndjson(event)
             await _persist_assistant_once()
+            # The thread's older checkpoints, which nothing reads again, go
+            # on the prune worker (#815): neither ``done`` nor the next turn
+            # waits for it. Only here: a turn stopped by the client or by the
+            # backend leaves them to the next turn that ends normally.
+            checkpoint_prunes.schedule(self.checkpointer, conversation_id)
             yield _ndjson(_done_event(user_message_id, assistant_message_id))
         except TurnStopped:
             # The backend is stopping (#817): the runner closed the turn in

@@ -259,13 +259,13 @@ def get_queue_service(
 )
 async def get_messages_by_conversation(
     conversation_id: int,
-    message_repo: MessageRepository = Depends(get_message_repository),
+    service: ConversationService = Depends(get_conversation_service),
 ):
     """Fetch all messages for a specific conversation ordered by creation time.
 
     Args:
         conversation_id: ID of the conversation to fetch messages from.
-        message_repo: Injected message repository.
+        service: Injected conversation service.
 
     Returns:
         List[MessageResponse]: All messages (user and assistant) in the conversation.
@@ -278,14 +278,17 @@ async def get_messages_by_conversation(
                 {"id": 1, "role": "user", "content": "Hello"},
                 {"id": 2, "role": "assistant", "content": "Hi there!"}
               ]
-    """
-    """
-    Fetch all messages for a specific conversation.
+
+    Read only: a truncation an edit left half-done is detected (one WARNING
+    per key) and never repaired here -- a GET deletes no rows and never races
+    a gesture in flight; the next gesture or turn repairs
+    (``ConversationService._settle_pending_truncation``).
     """
     logger.debug(f"Fetching messages for conversation {conversation_id}")
+    await service.warn_pending_truncation(conversation_id)
     # Read-only operation, no commit needed
     return await run_in_threadpool(
-        message_repo.get_messages_by_conversation,
+        service.message_repo.get_messages_by_conversation,
         conversation_id,
     )
 
@@ -763,6 +766,14 @@ async def query_and_respond(
     and the question runs again as this turn, rebuilt from its stored row
     (``ConversationService._take_back_for_regenerate``).
 
+    With ``edit_of_message_id`` (the edited row's id, a new
+    ``client_turn_id``, and the edited content like a normal send), the named
+    message and everything after it -- later questions included -- are
+    removed from both stores, the edited message takes its place as this
+    turn, and the turn runs on it
+    (``ConversationService._truncate_for_edit``). The new row starts
+    unstarred; the title is never touched.
+
     Raises:
         StateConflictException: 409 (``reason: turn_id_reused``) when the
             payload's ``client_turn_id`` already names a turn of this
@@ -770,9 +781,14 @@ async def query_and_respond(
             ``queue_id`` names no message queued in it; for a regenerate, 409
             (``reason: nothing_to_regenerate``) when the named question is no
             user row of the conversation, 409 (``reason: not_last_turn``) when
-            another question follows it; nothing is written.
-        ConversationNotFoundException: 404 for a regenerate in an unknown
-            conversation.
+            another question follows it; for an edit, 409 (``reason:
+            nothing_to_edit``) when the named message is no user row of the
+            conversation, 409 (``reason: summarized_zone``) when its row is
+            above the last compaction marker, 409 (``reason:
+            history_unclear``) when it cannot be matched with the thread;
+            nothing is written.
+        ConversationNotFoundException: 404 for a regenerate or an edit in an
+            unknown conversation.
 
     Example:
         ::
@@ -799,6 +815,7 @@ async def query_and_respond(
     # stream starts: nothing is written.
     await service.refuse_reused_turn_id(conversation_id, payload.client_turn_id)
     await service.refuse_stale_regenerate(conversation_id, payload)
+    await service.refuse_stale_edit(conversation_id, payload)
     # So is a queued message that is no longer queued (sent, put back).
     await service.refuse_gone_queue_item(conversation_id, payload.queue_id)
     return StreamingResponse(

@@ -112,6 +112,43 @@ def _turns_running(monkeypatch):
     monkeypatch.setattr(conversation_turns, "_stopping", False)
 
 
+@pytest.fixture
+async def _checkpoint_prune_worker_stopped():
+    """Teardown of an async test: the prune worker still running is
+    cancelled and awaited on the test's own loop (an async fixture runs on
+    the runner of its scope, the test's), before that loop closes."""
+    import asyncio
+
+    from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
+
+    yield
+    left = checkpoint_prunes.running()
+    for task in left:
+        task.cancel()
+    if left:
+        await asyncio.wait(left, timeout=5)
+
+
+@pytest.fixture(autouse=True)
+def _no_checkpoint_prune_running(request, monkeypatch):
+    """A turn that ends normally on the real checkpointer queues a prune of
+    its thread (#815) on a process-wide worker. Every test starts with an
+    empty registry (a test that walks a real shutdown path also refuses
+    every prune for the rest of the process, by design), and an async test's
+    worker still running at its end is cancelled and awaited on the test's
+    own loop (``_checkpoint_prune_worker_stopped``): it never outlives the
+    loop, nor the saver the test closed. A sync test runs no loop of its
+    own the worker could run on, and gets no async fixture."""
+    import inspect
+
+    from src.domains.conversations.checkpoint_prunes import CheckpointPrunes, checkpoint_prunes
+
+    for name, value in vars(CheckpointPrunes()).items():
+        monkeypatch.setattr(checkpoint_prunes, name, value)
+    if inspect.iscoroutinefunction(getattr(request, "function", None)):
+        request.getfixturevalue("_checkpoint_prune_worker_stopped")
+
+
 @pytest.fixture(autouse=True)
 def _loads_allowed(monkeypatch):
     """A test that walks a real shutdown path (``run.request_shutdown``, the

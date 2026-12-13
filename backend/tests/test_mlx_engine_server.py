@@ -1919,15 +1919,19 @@ class TestSpawnApcAndTimeout:
 
     @pytest.mark.parametrize("window", [4096, 32768, 131072])
     def test_child_timeout_outlives_the_parent_ceiling(self, tmp_path, window):
-        from src.agents.chat_model import first_chunk_ceiling_s
+        from src.agents.chat_model import first_chunk_budget_s
 
         _handle, args = self._spawn_capture_args(tmp_path, {"max_position_embeddings": window})
-        ceiling = first_chunk_ceiling_s(window)
         token_queue_timeout = args[3]
-        # The child must outlast the parent's curated watchdog ceiling, so the
-        # parent owns a long prefill -- never the child's raw timeout error.
-        assert token_queue_timeout > ceiling
-        assert token_queue_timeout == pytest.approx(ceiling + 60.0)
+        # The child must outlast every budget the parent's curated watchdog
+        # can grant, so the parent owns a long prefill -- never the child's
+        # raw timeout error -- whatever window the parent holds (its own, a
+        # memory bound below it, or none) and whatever images the request
+        # carries (their encoder time on top).
+        for parent_window in (window, window // 2, None, 1_048_576):
+            for encoder_s in (0.0, 600.0, 100_000.0):
+                budget = first_chunk_budget_s(10 * window, parent_window, encoder_s=encoder_s)
+                assert token_queue_timeout > budget, (parent_window, encoder_s)
 
     def test_unknown_window_falls_back_to_defaults_and_outlives_any_parent_ceiling(self, tmp_path):
         from src.agents.chat_model import FIRST_CHUNK_ABSOLUTE_MAX_S, first_chunk_ceiling_s

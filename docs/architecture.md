@@ -201,9 +201,10 @@ How the child is launched differs:
   `mp.spawn` (configured in `backend/run.py` via `mp.freeze_support()` and
   `set_start_method("spawn", force=True)`), which re-executes the launcher in child mode.
 
-Shared lifecycle (port pick, two-stage `/health` + chat-ping probe, SSE byte-buffer
-parser, atexit storage, last-used stamp for the idle cleanup, kwarg translation) lives in
-`BaseChatServerEngine`; `BaseLlamaCppEngine` factors what is specific to `llama-server`.
+Shared lifecycle (port pick, two-stage `/health` + chat-ping probe, atexit storage,
+last-used stamp for the idle cleanup, kwarg translation) lives in `BaseChatServerEngine`;
+`BaseLlamaCppEngine` factors what is specific to `llama-server`. The SSE stream itself is
+read by `ChatOpenAI` (`Erudi_Chat_OpenAI`, built by `src/agents/model_factory.py`).
 See [Engines Architecture](dev/architecture/engines.md).
 
 ### Available engines
@@ -297,7 +298,7 @@ Other modules in the layer:
 
 | Module | Role |
 |---|---|
-| `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer`; `keep_latest_checkpoint` deletes a thread's older checkpoints after a take-back or a regenerate |
+| `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer`; `prune_thread` deletes a thread's older checkpoints in batches bounded in time, after every turn (`src/domains/conversations/checkpoint_prunes.py`, one worker for the process that the shutdown cancels as it begins) and, to the end, after a take-back or a regenerate (`keep_latest_checkpoint`) |
 | `kb_mode.py` | Chooses agentic (tool-driven) vs systematic KB retrieval; `ERUDI_KB_AGENTIC` overrides |
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
@@ -317,22 +318,36 @@ the client switches off):
 
 | Silence | Budget | Why |
 |---|---|---|
-| Before the first chunk | `clamp(120 s, 30 s + estimated prompt tokens / 25, ceiling)` | The model is reading the prompt. That grows with the conversation: 6878 tokens prefill in 132.9 s on an Apple M4 base running a 9B model, and a CPU-only machine is slower still. |
+| Before the first chunk | `clamp(120 s, 30 s + estimated prompt tokens / 25 + encoder, ceiling + encoder)` | The model is reading the prompt. That grows with the conversation: 6878 tokens prefill in 132.9 s on an Apple M4 base running a 9B model, and a CPU-only machine is slower still. Before that, the vision encoder reads the request's images. |
 | Between chunks | 120 s | Decode emits a token every few milliseconds on every engine, so two minutes of silence is a hang. |
 
 The ceiling derives from the loaded child's allocated context window
 (`effective_context_tokens`, stamped on the client per turn by the model factory):
 `max(900 s, 30 s + window / 25)`, so a legitimately full window is never killed
 mid-prefill — with the dynamic context window, a flat 900 s would recreate the very
-kill the two budgets fixed. An unknown window keeps 900 s.
+kill the two budgets fixed. An unknown window keeps 900 s. No budget exceeds one hour.
 
 The prompt size is bounded, not averaged: one token per UTF-8 byte of text, plus a flat
-allowance per message and per image part. A byte-level tokenizer cannot emit more tokens
+allowance per message, plus each image's bound — the cost a server measured for it, else
+twice the loaded model's formula (see [What an image
+costs](guides/conversations.md#what-an-image-costs)). A byte-level tokenizer cannot emit more tokens
 than the text has bytes, so the bound holds for every language — where a character-based
 heuristic would under-count Chinese or Japanese threefold and end a healthy turn on
 exactly the machines this budget exists for. The bound is loose on English, so long
 histories reach the ceiling; that only delays the detection of a true hang. Both
 budgets apply per model call, so each hop of a tool-calling turn gets its own.
+
+The encoder term is the time the vision encoder may spend on the request's images before
+the prefill starts. The encoder reads patches, not output tokens (a Qwen token is 2 × 2
+patches, a Gemma 3 image 4,096 patches pooled into 256 tokens): 0.01 s per patch of each
+image at its bound (a CPU encoded a Qwen image of about 4,000 tokens, 16,000 patches, in
+82 s; the rate is half that speed, like the prefill rate), and never less per image than
+the flat 1,024 tokens of prefill (41 s) every image was granted before its cost was known.
+It raises the ceiling too: an image is re-encoded whenever the prefix cache no longer holds
+it, so a turn after a compaction pays its images again. The MLX child's own per-token wait
+(`MLX_VLM_TOKEN_QUEUE_TIMEOUT`) is the one-hour maximum plus 60 s, above any budget the
+parent can grant whatever its window and its images, so the parent's curated turn always
+ends a long prefill first.
 
 Either budget expiring raises `GenerationTimeoutException`, which the runner turns into
 one `WARNING` (phase, budget, estimated prompt size) and an error turn that names the
@@ -391,11 +406,13 @@ first document read.
 Shutdown first ends the conversation work: the turns, interrupted when the shutdown was
 requested, save their answers like a Stop; a model load in progress is told to stop right
 after them (a turn stopped mid-load has left it running in the background, and a new
-conversation's title is what loads its model, which would otherwise hold the drain); and every
+conversation's title is what loads its model, which would otherwise hold the drain); the prune
+of older checkpoints running is cancelled, without waiting; and every
 piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
 the downloads, cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
 the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier
-ones), clean up the engine, delete the ephemeral
+ones), clean up the engine, wait for the prune of older checkpoints it cancelled as it began
+(at most 2 s from that cancel: the batch in flight rolls back), delete the ephemeral
 conversations still open (at most 10 s; the next start's sweep is the guarantee), close the
 checkpointer, close the KB store, and stop the PostgreSQL cluster last. Electron waits longer
 than the backend's own bound on all of this before it kills the process tree

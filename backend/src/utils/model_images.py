@@ -43,13 +43,20 @@ app-build smoke sees on every OS.
 
 Blocking (decoding and resampling a 12-megapixel photo takes about 100 ms):
 call ``build_user_message`` through ``run_in_threadpool`` from async code.
+
+``image_facts`` reads back what an image's token cost is computed from (the
+sha256 of the copy and its size, from its header only):
+``src.agents.image_costs``.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import io
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Optional, Sequence, Union
 
@@ -216,6 +223,67 @@ def model_image_url(data_url: str) -> str:
     if reduced is None:
         return data_url
     return f"data:{reduced.mime};base64,{base64.b64encode(reduced.data).decode('ascii')}"
+
+
+@dataclass(frozen=True)
+class ImageFacts:
+    """What an image's token cost is computed from: the sha256 of the bytes
+    the model reads (llama.cpp keys its image cache on them) and their upright
+    size in pixels (``None`` when Pillow cannot read the image)."""
+
+    sha256: str
+    width: Optional[int]
+    height: Optional[int]
+
+
+# ``image_facts`` results by data URL, keyed on the URL's length and hash (not
+# the URL itself, so the cache holds no image): a request reads the same
+# images on every model call of a turn.
+_FACTS_CACHE: "OrderedDict[tuple[int, int], ImageFacts]" = OrderedDict()
+_FACTS_CACHE_SIZE = 256
+_facts_lock = threading.Lock()
+
+
+def image_facts(data_url: str) -> ImageFacts:
+    """The facts of the image a model reads from ``data_url`` (the reduced
+    copy ``build_user_message`` made). Reads the image's header only, never
+    its pixels. A URL that is not a base64 data URL, or bytes Pillow cannot
+    read, give the sha256 of what there is and no size. Blocking (decoding
+    the base64 of a large image takes a few milliseconds): threadpool."""
+    key = (len(data_url), hash(data_url))
+    with _facts_lock:
+        cached = _FACTS_CACHE.get(key)
+        if cached is not None:
+            _FACTS_CACHE.move_to_end(key)
+            return cached
+    facts = _read_facts(data_url)
+    with _facts_lock:
+        _FACTS_CACHE[key] = facts
+        while len(_FACTS_CACHE) > _FACTS_CACHE_SIZE:
+            _FACTS_CACHE.popitem(last=False)
+    return facts
+
+
+def _read_facts(data_url: str) -> ImageFacts:
+    header, sep, payload = data_url.partition(",")
+    try:
+        if not sep or not header.startswith("data:") or not header.endswith(";base64"):
+            raise ValueError("not a base64 data URL")
+        data = base64.b64decode(payload, validate=True)
+    except (ValueError, binascii.Error):
+        return ImageFacts(hashlib.sha256(data_url.encode("utf-8")).hexdigest(), None, None)
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        with Image.open(io.BytesIO(data), formats=_READ_FORMATS) as image:
+            width, height = image.size
+            if image.getexif().get(_ORIENTATION) in _QUARTER_TURNS:
+                width, height = height, width
+    except Exception:
+        # Whatever a decoder raises on a header it cannot read: the image
+        # costs its model's fallback (``src.engines.image_tokens``), and the
+        # copy that reached the model already said so once (``downscale_image``).
+        return ImageFacts(digest, None, None)
+    return ImageFacts(digest, width, height)
 
 
 def build_user_message(
