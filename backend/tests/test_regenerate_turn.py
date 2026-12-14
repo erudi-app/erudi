@@ -965,15 +965,17 @@ class TestRegenerateAnyAnswer:
         assert len(await _thread(checkpointer, conversation.id)) == 6
         assert await _pending(checkpointer, conversation.id) is None
 
-    async def test_the_answer_of_the_marker_turn_follows_the_zone_rule(
+    async def test_the_answer_of_the_marker_turn_is_regenerable_and_its_marker_moves(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """The answer whose own turn compacted the history (its trace holds
-        the last marker): the thread kept its message after the summary.
-        Whether that message may go is the zone rule's call on it, as for an
-        edit: refused while the rule freezes it, nothing written; otherwise
-        the regenerate runs and the marker moves to the previous answer."""
-        _recording(monkeypatch, "a1 again")
+        """The answer of the turn an automatic compaction fired in: its
+        message is the first one the compaction kept (``kept_from``), the
+        summarized-zone boundary, so the regenerate runs -- the eager check
+        and the section let it through. The marker moves to the previous
+        answer stamped with where the deletion started (``removed_from``):
+        the rewritten message, written after it, stays below the boundary,
+        and its answer can be regenerated again."""
+        seen = _recording(monkeypatch, "a1 again", "a1 once more")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
         conversation = service.create_conversation(llm_id=mock_llm.id)
@@ -983,40 +985,26 @@ class TestRegenerateAnyAnswer:
             conversation.id,
             [summary, AIMessage("a0", id="a0"), HumanMessage("q1", id=TURN_2), AIMessage("a1")],
         )
-        compaction = {
-            "t": "compaction",
-            "phase": "done",
-            "summarized": 2,
-            "reason": "length",
-            "summary": "q0",
-        }
+        marker = {**COMPACTION_MARKER, "kept_from": TURN_2}
         _seed_rows(
             service,
             conversation.id,
             [
                 ("user", "q0", TURN_1, None),
-                ("llm", "a0", None, [{"t": "thinking", "text": "earlier"}]),
+                ("llm", "a0", None, None),
                 ("user", "q1", TURN_2, None),
-                ("llm", "a1", None, [compaction]),
+                ("llm", "a1", None, [marker]),
             ],
         )
-        stored = service.message_repo.get_messages_by_conversation(conversation.id)
-        frozen = in_summarized_zone(stored, stored[2].id)
+        q1 = _user_row_id(service, conversation.id, "q1")
+        await service.refuse_stale_regenerate(
+            conversation.id, _query(service, conversation.id, TURN_3, q1)
+        )
 
-        events = await _regenerate(service, conversation.id, TURN_3)
+        events = await _regenerate(service, conversation.id, TURN_3, question_id=q1)
 
+        assert all(e.get("refused") is None for e in events)
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
-        thread = await _thread(checkpointer, conversation.id)
-        if frozen:
-            assert events[0]["refused"] == "summarized_zone"
-            assert [(m.sender, m.content) for m in rows] == [
-                ("user", "q0"),
-                ("llm", "a0"),
-                ("user", "q1"),
-                ("llm", "a1"),
-            ]
-            assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_2]
-            return
         assert [(m.sender, m.content) for m in rows] == [
             ("user", "q0"),
             ("llm", "a0"),
@@ -1024,8 +1012,63 @@ class TestRegenerateAnyAnswer:
             ("llm", "a1 again"),
         ]
         test_db_session.refresh(rows[1])
-        assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
+        assert rows[1].trace == [{**marker, "removed_from": q1}]
+        assert in_summarized_zone(rows, rows[0].id) is True
+        assert in_summarized_zone(rows, rows[2].id) is False
+        thread = await _thread(checkpointer, conversation.id)
         assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_3]
+        assert _humans(seen[-1])[-1] == "q1"
+        assert all(m.content != "a1" for m in seen[-1])
+
+        again = await _regenerate(service, conversation.id, TURN_4, question_id=rows[2].id)
+
+        assert all(e.get("refused") is None for e in again)
+        assert _rows(service, conversation.id)[2:] == [("user", "q1"), ("llm", "a1 once more")]
+
+    async def test_the_last_answer_after_a_compact_is_refused(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A ``/compact`` saves its separator on the last answer with no
+        ``kept_from``: it freezes everything above that answer, the kept
+        last exchange included -- regenerating the last answer is refused
+        ``summarized_zone``, eagerly and in the section, nothing written."""
+        _recording(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        summary = HumanMessage("Here is a summary of the conversation to date: q1", id="summary")
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [summary, AIMessage("a1", id="a1"), HumanMessage("q2", id=TURN_2), AIMessage("a2")],
+        )
+        manual = {**COMPACTION_MARKER, "manual": True, "summary": "q1"}
+        rows = [
+            ("user", "q1", TURN_1, None),
+            ("llm", "a1", None, None),
+            ("user", "q2", TURN_2, None),
+            ("llm", "a2", None, [manual]),
+        ]
+        _seed_rows(service, conversation.id, rows)
+        q2 = _user_row_id(service, conversation.id, "q2")
+
+        with pytest.raises(StateConflictException) as err:
+            await service.refuse_stale_regenerate(
+                conversation.id, _query(service, conversation.id, TURN_3, q2)
+            )
+        assert err.value.detail == {"reason": "summarized_zone"}
+
+        events = await _regenerate(service, conversation.id, TURN_3, question_id=q2)
+
+        assert events[0]["refused"] == "summarized_zone"
+        assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+        assert _rows(service, conversation.id) == [(r[0], r[1]) for r in rows]
+        assert [m.id for m in await _thread(checkpointer, conversation.id)][:3] == [
+            "summary",
+            "a1",
+            TURN_2,
+        ]
+        assert await _pending(checkpointer, conversation.id) is None
 
     async def test_an_older_message_without_a_turn_name_is_refused(
         self, test_db_session, mock_llm, monkeypatch, engine
@@ -1832,6 +1875,60 @@ class TestTheQuestionRebuilt:
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert rows[0].client_turn_id == TURN_2
         assert rows[0].starred is True
+
+    async def test_the_automatic_summary_marker_moves_to_the_previous_answer(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Guard: the marker of the regenerated turn's automatic compaction
+        moves after the events the previous answer already carries, stamped
+        with where the deletion started (``removed_from``)."""
+        _recording(monkeypatch, "a1 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        summary = HumanMessage("Here is a summary of the conversation to date: q0", id="summary")
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [summary, AIMessage("a0", id="a0"), HumanMessage("q1", id=TURN_2), AIMessage("a1")],
+        )
+        compaction = {
+            "t": "compaction",
+            "phase": "done",
+            "summarized": 2,
+            "reason": "length",
+            "summary": "q0",
+            "kept_from": TURN_2,
+        }
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, [{"t": "thinking", "text": "earlier"}]),
+                ("user", "q1", TURN_2, None),
+                ("llm", "a1", None, [compaction]),
+            ],
+        )
+        q1_row_id = _user_row_id(service, conversation.id, "q1")
+
+        await _regenerate(service, conversation.id, TURN_3)
+
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content) for m in rows] == [
+            ("user", "q0"),
+            ("llm", "a0"),
+            ("user", "q1"),
+            ("llm", "a1 again"),
+        ]
+        test_db_session.refresh(rows[1])
+        # The moved copy remembers where the deletion started.
+        assert rows[1].trace == [
+            {"t": "thinking", "text": "earlier"},
+            {**compaction, "removed_from": q1_row_id},
+        ]
+        thread = await _thread(checkpointer, conversation.id)
+        assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_3]
 
 
 class TestImageFiles:
