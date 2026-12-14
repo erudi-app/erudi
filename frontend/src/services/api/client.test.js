@@ -318,6 +318,16 @@ describe("APIClient silentFailure (#485 self-feeding-badge fix)", () => {
   // the signal it observes. `silentFailure` breaks that loop by logging the
   // request's own failure at `info` instead, while everything else about the
   // request (retries, thrown error, network-status tracking) is unchanged.
+  let savedRetryDelay;
+  beforeEach(() => {
+    // The retries still run; only their backoff wait is collapsed.
+    savedRetryDelay = apiClient.retryDelay;
+    apiClient.retryDelay = 0;
+  });
+  afterEach(() => {
+    apiClient.retryDelay = savedRetryDelay;
+  });
+
   it("logs a 5xx api.failure at info instead of error when silentFailure is set", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,

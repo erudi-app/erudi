@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
 // Guarded base delete from the left-rail Local Models list (#317): during QA
 // the rail sent a bare DELETE, the backend answered 409 (base with dependent
@@ -49,19 +49,28 @@ const dependentsCalls = () =>
   tracedFetchMock.mock.calls.filter(([u]) => String(u).includes("/dependents"));
 
 // The component keeps its loading spinner for an extra second after the fetch
-// resolves, so async lookups need a timeout above that floor.
-const settle = { timeout: 4000 };
+// resolves. Only setTimeout is faked (waitFor and framer-motion poll through
+// other clocks), and this lets the fake second pass once the fetch has settled,
+// then hands back the real clock: RTL's waitFor and findBy* wait on a setTimeout
+// of their own, which a fake clock would leave pending.
+const finishLoading = async () => {
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  vi.useRealTimers();
+};
 
 const renderRail = async (rows) => {
   render(<ModelCollapsibleSection kind="local" />);
-  await waitFor(() => expect(screen.getByText(rows[0].name)).toBeDefined(), settle);
+  await finishLoading();
+  expect(screen.getByText(rows[0].name)).toBeDefined();
 };
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   tracedFetchMock.mockReset();
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("ModelCollapsibleSection guarded base delete (#317)", () => {
