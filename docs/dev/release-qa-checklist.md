@@ -221,6 +221,10 @@ When all assigned artifacts pass:
    feed (#115). If a leg failed, re-run it from the release run first, then
    dispatch again. (For a beta, flag prerelease manually instead.)
 3. Verify an installed older build detects + applies the update end-to-end.
+4. Read the tag's **Backend CI** run: on a tag it always runs the real
+   `llama-server` contract (the `Real llama-server contract` step of the ubuntu
+   leg), and `release.yml` does not wait on it, so a red step there blocks the
+   promotion by hand.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the
 > artifacts built + published, never that inference works on real GPU hardware —
