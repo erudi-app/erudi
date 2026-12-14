@@ -198,8 +198,9 @@ of `release.yml` compile and bundle the CPU flavour too (the processor engine ru
 it), and check each copy at its own path: the CPU copy is started there as well,
 and must not carry the CUDA runtime. Neither runs
 inference: no CI job runs a llama.cpp model, only the release QA pass on real
-hardware does. The MLX engine is the exception: `quality.yml`, below, runs it on
-a real model.
+hardware does. The exceptions are in `quality.yml`, below: it runs the MLX engine
+on a real model, and its N1 legs run small real models on the CPU engine and the
+MLX engine from the sources.
 
 Not a gate either, and it must never become a required check:
 **`quality.yml`**, the tests on real models and against the real Hub. Its
@@ -220,14 +221,34 @@ The surface (`scripts/ci/mlx_surface.py`, kept honest by
 collaborators; the agent layer the end-to-end tests also go through
 (`runner.py`, `chat_model.py`) is left off it, because it changes too often for
 the macOS runners, and is covered at the tag and on dispatch. The `paths` job
-skips the suite otherwise, which is why this workflow may filter. Dispatch
-inputs: `purpose` `run` runs the suite, `calibrate` runs no test job;
-`frozen_from` is read by no job, so any non-empty value fails the run. Never in
-the merge queue, never at night (no `schedule`), nothing on a draft pull
-request. A new push cancels the pull request's own run; across pull requests at
-most one of its macOS jobs runs at a time (`concurrency: quality-macos`), and
-GitHub cancels a pending one when another queues: a cancelled job did not run,
-re-run it by hand. The MLX fixture skips instead of failing when it cannot run,
+skips the suite otherwise, which is why this workflow may filter. Its `n1` jobs
+play the N1 gate (`docs/dev/quality-gates.md`, "N1 in CI") on a backend started
+from the sources, one leg per job: `ubuntu-cpu` and `windows-cpu` on pull
+requests that touch the engine surface (`scripts/ci/n1_surface.py`, the
+calibration ledger excluded), `macos-mlx` when the MLX surface is touched too,
+every leg on dispatch. A leg starts the session, provisions its models through
+the app's own download (`--mode download`), runs `pytest tests/quality/n1` under
+each profile, then always stops and writes `n1-status-<leg>.json`; the status
+alone is its verdict (`scripts/ci/n1_leg.py verdict`: the job summary, an
+annotation, a failed job unless `PASS`), advisory on a pull request. The ledger
+it applies is the pull request's own, else `main`'s (the `ledger` job). It
+restores backend-ci's pip cache and the real-server contract's `llama-server`
+(verified against its digest; compiled on a miss, and always on Windows) and the
+smoke gate's e5 GGUF, read-only; the weights are downloaded by the app on every
+run, never cached. Dispatch inputs: `purpose` `run` runs every N1 leg, the
+suite and the mock contract; `calibrate` runs every N1 leg, records each leg's verdicts
+(`scripts/ci/fold_calibration.py record`, the artifact `n1-calibration-<leg>`,
+kept 90 days), and the `calibration` job folds the last ten calibration and tag
+runs per leg into what may be armed, what to disarm and the risk bounds (it
+arms nothing); `frozen_from` is read by no job, so any non-empty value fails the
+run. `workflow_call` (inputs `frozen_from`, `stage`) is reserved for the release
+stages and refused while no job tests a frozen backend. A tag push runs the
+suite, not N1. Never in the merge queue, never at night (no `schedule`), nothing
+on a draft pull request. A new push cancels the pull request's own run; across
+pull requests at most one of its macOS jobs (mlx-integration, the macOS N1 leg)
+runs at a time (`concurrency: quality-macos`), and GitHub cancels a pending one
+when another queues: a cancelled job did not run, re-run it by hand. The MLX
+fixture skips instead of failing when it cannot run,
 so `scripts/ci/check_mlx_junit.py` reads the junit report and fails the job
 unless the sentinel test passed, none failed and every skip is one of the
 opt-in ones it lists (an xfail, or a module-level skip of a module with no

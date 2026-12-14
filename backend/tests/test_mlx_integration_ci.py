@@ -271,7 +271,8 @@ def test_quality_runs_no_nightly_job_and_stays_out_of_the_merge_queue():
     assert "schedule" not in triggers
     assert "merge_group" not in triggers
     assert "pull_request_target" not in triggers
-    assert set(triggers) == {"pull_request", "push", "workflow_dispatch"}
+    # workflow_call: the release stages (tests/test_n1_ci.py).
+    assert set(triggers) == {"pull_request", "push", "workflow_dispatch", "workflow_call"}
     assert triggers["push"] == {"tags": ["v*"]}
 
 
@@ -312,7 +313,10 @@ def test_every_job_declares_its_own_read_only_permissions():
     data, _ = _workflow()
     assert data["permissions"] == {}
     for name, job in data["jobs"].items():
-        assert job["permissions"] == {"contents": "read"}, name
+        # The calibration fold reads earlier runs' artifacts through the API.
+        expected = {"contents": "read", "actions": "read"} if name == "calibration" else None
+        assert job["permissions"] == (expected or {"contents": "read"}), name
+        assert set(job["permissions"].values()) == {"read"}, name
 
 
 def test_no_expression_is_expanded_inside_a_script():
@@ -346,6 +350,28 @@ def test_the_dispatch_inputs_fail_closed(tmp_path):
     assert frozen.returncode != 0
     assert "frozen_from" in frozen.stdout
     assert _dispatch_check(tmp_path, PURPOSE="nightly", FROZEN_FROM="").returncode != 0
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None, reason="runs the step under bash"
+)
+def test_a_release_stage_is_checked_then_refused(tmp_path):
+    # A release stage asks for the draft's frozen backend, which no job tests
+    # yet: even well-formed, it must fail rather than pass on the sources.
+    good = _dispatch_check(tmp_path, STAGE="n1", FROZEN_FROM="release:v1.5.0", PURPOSE="")
+    assert good.returncode != 0
+    assert "frozen backend" in good.stdout
+    bad_stage = _dispatch_check(tmp_path, STAGE="nightly", FROZEN_FROM="release:v1.5.0")
+    assert bad_stage.returncode != 0 and "stage must be" in bad_stage.stdout
+    for frozen in ("v1.5.0", "release:main", "release:v1.5.0; rm -rf /", ""):
+        bad = _dispatch_check(tmp_path, STAGE="cudabundle", FROZEN_FROM=frozen)
+        assert bad.returncode != 0 and "frozen_from must be" in bad.stdout, frozen
+
+
+def test_the_input_check_also_runs_on_a_release_stage():
+    (step,) = [s for s in _steps("paths") if s.get("name") == "Check the dispatch inputs"]
+    assert step["if"] == "github.event_name == 'workflow_dispatch' || inputs.stage != ''"
+    assert step["env"]["STAGE"] == "${{ inputs.stage }}"
 
 
 def test_mlx_integration_runs_the_marked_suite_and_guards_its_report():

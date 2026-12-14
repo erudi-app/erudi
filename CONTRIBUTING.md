@@ -239,7 +239,8 @@ Pytest markers (declared in `backend/pytest.ini`):
   backend-ci skips it; the `hf-mock-contract` job of `quality.yml` runs the
   Hugging Face mock's contract (`tests/contract/test_hf_mock_contract.py`)
 - `quality` — drives a real backend and a real model through the quality engine
-  (`tests/quality/`); deselected in CI, see `docs/dev/quality-gates.md`
+  (`tests/quality/`); deselected in backend-ci, played by the N1 legs of
+  `quality.yml`, see `docs/dev/quality-gates.md`
 
 `pytest.ini` sets `addopts = --strict-markers`, so any `@pytest.mark.<name>` not
 declared there is a hard error.
@@ -438,6 +439,17 @@ its contract test, `scripts/ci/hf_surface.py`), **`quality.yml`** also runs
 drift is a warning annotation, not a red check; read it, and update the mock
 in the same pull request. It also runs on every release tag and on demand.
 Locally: `cd backend && ERUDI_TEST_NETWORK=1 pytest tests/contract/test_hf_mock_contract.py -m network`.
+
+If your change touches the engine surface (what the N1 gate runs: the engines,
+the agent layer, the conversations, models and knowledge-base domains, the
+ingestion, the launcher, the requirements, the llama.cpp submodule, the quality
+session and scenarios; listed in `scripts/ci/n1_surface.py`), **`quality.yml`**
+also runs the N1 gate on small real models: `n1 (ubuntu-cpu)` and
+`n1 (windows-cpu)`, plus `n1 (macos-mlx)` when the MLX surface is touched too.
+A leg runs long (its job is bounded at six hours); it is advisory (a red leg is a warning on
+the pull request, never a blocked merge) and never runs in the merge queue. Its
+job summary gives the leg's status and why; read a red one as you would a red
+test (`docs/dev/quality-gates.md`, "N1 in CI", says how).
 
 If your change touches `scripts/dev/backend/build-llamacpp-*` or the llama.cpp
 submodule, **`llamacpp-build.yml`** will compile the inference binary for you and
