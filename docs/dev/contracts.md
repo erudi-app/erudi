@@ -254,37 +254,46 @@ the contract differ. The hash is the sha256 of the contract's canonical JSON
 
 ### The real server in CI
 
-backend-ci's ubuntu leg fetches the llama.cpp submodule on every run
-(`--depth 1`, three tries), restores the CPU `llama-server` from the Actions
-cache (key: the submodule's commit from `git ls-tree` and the hash of
-`build-llamacpp-cpu-linux.sh`), checks a restored binary against the sha256
+The real server matters when llama.cpp is bumped or when the exchange code
+changes (`wire_contract.json` is then regenerated), so backend-ci's ubuntu
+leg runs this suite only when the change touches one of its inputs
+(`INPUT_PATHS` of `scripts/ci/llama_contract_infra.py`): the submodule pin
+(`backend/forks/llama-cpp`), `backend/tests/fixtures/wire_contract.json` and
+its generator `scripts/dev/wire_contract.py`, `test_real_llama_contract.py`
+and its helpers `_real_llama.py` and `_wire.py`, the inference mock the test
+runs against the real server (`tools/inference-mock/mock_server.py`,
+`backend/tests/_inference_mock.py`),
+`scripts/dev/backend/build-llamacpp-cpu-linux.sh`, the script itself and
+`.github/workflows/backend-ci.yml`. The
+`inputs-changed` command compares `HEAD` with the base (the pull request's
+base, the merge group's base, or the commit before a push to `main`, fetched
+with `--depth 1` when the checkout lacks it). A release tag (`v*`, which
+backend-ci runs on) always runs it: that run is the systematic real-server
+contract run. `release.yml` does not wait on it, so the maintainer reads the
+tag's backend-ci run before promoting the draft
+(`docs/dev/release-qa-checklist.md`). The changed paths come from
+`git diff --name-only --no-renames --ignore-submodules=none`, so a pin bump is
+never hidden by a `.gitmodules` `ignore` setting; the stderr of a failed git
+call is printed in the step's log. A base that is missing, all zeros (a new
+branch) or cannot be fetched runs it too: doubt never skips. When it does not
+run, the job summary carries one line saying the contract was not needed.
+
+When it runs, the leg fetches the llama.cpp submodule (`--depth 1`, three
+tries, the step fails after the third), restores the CPU `llama-server` from
+the Actions cache (key: the submodule's commit from `git ls-tree` and the hash
+of `build-llamacpp-cpu-linux.sh`), checks a restored binary against the sha256
 stored beside it (a mismatch fails the job), or compiles it with that script
 on a miss (about 6 minutes on a hosted runner), and runs the suite with
 `ERUDI_LLAMA_CONTRACT_SERVER` pointing at it. Only pushes to `main` write the
-cache entry, with the digest: a pull request restores it and never writes
-one, so a pull request that bumps the submodule compiles the server.
+cache entry, with the digest: a pull request or a tag restores it and never
+writes one, so a pull request that bumps the submodule compiles the server.
 
-A miss is never a skip. A submodule that cannot be fetched
-(`scripts/ci/llama_contract_infra.py classify`) is:
-
-- a failure when the change moves the pin away from its base's (the pull
-  request's base, the merge group's base, or the commit before a push), or
-  when the base's pin cannot be read: a pin nobody can fetch is the change's
-  defect;
-- otherwise an infrastructure skip: the contract step is skipped, and
-  `llama_contract_infra.py bound` annotates it (`INFRA`), then reads the
-  Actions API, page by page and skipping cancelled runs, for the last run
-  whose ubuntu job passed the step `Real llama-server contract`. It fails the
-  job when that run started more than seven days ago, when there is none, or
-  when the API cannot be reached.
-
-The time guard fails closed on the required ubuntu leg: past the bound, every
-run of the leg is red until the submodule can be fetched again. It opens no
-issue (a pull request's token has no `issues: write`); the red job is the
-signal. A server given without its submodule (the vocabulary missing) or
-built from another commit fails the suite by name. The Windows and macOS legs
-skip the suite (the variable is unset). The job is bounded at 90 minutes, and
-each of the contract's steps has its own bound.
+A miss is never a skip, and a failure is a failure: no step is skipped for
+infrastructure, and a submodule that cannot be fetched fails the job. A server
+given without its submodule (the vocabulary missing) or built from another
+commit fails the suite by name. The Windows and macOS legs skip the suite (the
+variable is unset). The job is bounded at 90 minutes, and each of the
+contract's steps has its own bound.
 
 To run it locally, point the variable at a compiled server; from a worktree
 whose submodule is not initialised, `ERUDI_LLAMA_CONTRACT_SOURCE` names a
