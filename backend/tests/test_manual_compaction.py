@@ -218,8 +218,8 @@ async def test_a_manual_compaction_summarizes_everything_before_the_previous_ans
         "summary": "Ada lives in Lyon.",
         # Never ``kept_from``: the /compact separator sits under the last
         # answer and freezes everything above it, the kept last exchange
-        # included (the zone decision of 09/12; P1 = B names the automatic
-        # compaction only), so the marker must read conservatively.
+        # included (only an automatic compaction leaves its own message
+        # editable), so the marker must read conservatively.
     }
     assert marker.events == [event]
 

@@ -45,6 +45,7 @@ from src.agents.reasoning_effort import plan_reasoning_effort
 from src.agents.runner import (
     AgentRunner,
     COMPACTION_EVENT,
+    COMPACTION_REMOVED_FROM,
     ERROR_DETAIL_EVENT,
     GenParams,
     ERROR_MESSAGE,
@@ -79,6 +80,7 @@ from src.domains.conversations.truncation import (
     NOTHING_TO_EDIT,
     NOTHING_TO_EDIT_AFTER_REPAIR_MESSAGE,
     SUMMARIZED_ZONE,
+    SUMMARIZED_ZONE_AFTER_REPAIR_MESSAGE,
     edit_conflict,
     in_summarized_zone,
     locate_at,
@@ -668,9 +670,9 @@ class ConversationService:
         marker that cannot say (``truncation.in_summarized_zone``) -- is a
         409 (``reason: summarized_zone``) and nothing is written: the thread
         only holds the summary, and removing the rows would make the screen
-        forget what the model still remembers. The first take-back after an
-        automatic compaction targets the question the compaction kept and
-        runs; the next one targets an absorbed question and is refused. A
+        forget what the model still remembers. An automatic compaction never
+        absorbs the conversation's last question, so the first take-back
+        after one runs; repeated take-backs then stop at the boundary. A
         ``/compact`` separator (no ``kept_from``) freezes everything above
         its answer, the kept last exchange included: the take-back after it
         is refused at once.
@@ -735,9 +737,16 @@ class ConversationService:
             conversation_id, cache_clean=False
         )
         # The user row stays locked from here to the table's commit.
-        tail, empties = await run_in_threadpool(
-            self._lock_turn_tail, conversation_id, client_turn_id
-        )
+        try:
+            tail, empties = await run_in_threadpool(
+                self._lock_turn_tail, conversation_id, client_turn_id
+            )
+        except StateConflictException as exc:
+            if repaired and (exc.detail or {}).get("reason") == SUMMARIZED_ZONE:
+                # The repair just deleted rows: "nothing was changed" would
+                # be false.
+                raise edit_conflict(SUMMARIZED_ZONE, message=SUMMARIZED_ZONE_AFTER_REPAIR_MESSAGE)
+            raise
         if empties:
             # Before any write: a title that checks after this is not saved,
             # one already saving is overwritten by the default name below.
@@ -810,20 +819,24 @@ class ConversationService:
             raise
 
     def _move_compaction_markers(self, conversation_id: int, tail: list) -> None:
-        """Move the compaction markers the answers among ``tail`` (a turn's
+        """Move the compaction markers the rows among ``tail`` (a turn's
         rows, about to be removed) carry to the trace of the answer before
-        the turn's question, where ``/compact`` saves its separator: the
-        thread keeps the summary, which never holds the removed question.
-        Appended AFTER the events that answer already carries, so the latest
+        the turn's question, where ``/compact`` saves its separator -- or,
+        when no answer remains, to the last remaining row whatever its
+        sender: the thread keeps the summary, so the boundary must survive.
+        Appended AFTER the events that row already carries, so the latest
         compaction's event stays the one the zone rule reads
-        (``truncation.summarized_zone_boundary_row_id``); its ``kept_from``
-        is left as it is -- when the truncation deletes the named row, the
-        marker reads conservatively from its new position. Flushed with the
-        session, no commit."""
+        (``truncation.summarized_zone_boundary_row_id``). Each moved copy is
+        stamped with where this deletion starts
+        (``COMPACTION_REMOVED_FROM = tail[0].id``): when the truncation
+        deletes the row ``kept_from`` names, the zone rule falls back to that
+        point -- an absorbed question without an answer row can survive
+        after the marker's new row, and every row written later gets a
+        greater id, so the point freezes exactly what predates the deletion.
+        Flushed with the session, no commit."""
         markers = [
-            event
+            {**event, COMPACTION_REMOVED_FROM: tail[0].id}
             for row in tail
-            if row.sender != "user"
             for event in (row.trace or [])
             if _is_compaction(event)
         ]
@@ -831,15 +844,16 @@ class ConversationService:
             return
         previous = self.message_repo.get_last_message(
             conversation_id, sender="llm", before_id=tail[0].id
-        )
+        ) or self.message_repo.get_last_message(conversation_id, before_id=tail[0].id)
         if previous is not None:
             previous.trace = [*(previous.trace or []), *markers]
         else:
-            # Never expected: a compaction summarizes the history before a
-            # question, so an answer precedes it.
-            logger.warning(
-                f"Conversation {conversation_id}: no answer before the removed turn "
-                f"to hold its {len(markers)} compaction marker(s); they go with it"
+            # The conversation is emptied: no row remains for a gesture to
+            # target, so no boundary is needed; the thread's summary, when
+            # one survives above the removed question, stays its context.
+            logger.info(
+                f"Conversation {conversation_id}: no row remains to hold its "
+                f"{len(markers)} compaction marker(s); they go with it"
             )
 
     # ============ Regenerate the answer (both stores, before the turn runs) ============

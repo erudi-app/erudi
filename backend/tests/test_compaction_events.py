@@ -162,7 +162,8 @@ async def test_done_names_the_first_user_message_the_compaction_kept():
     """``kept_from``: the summarized-zone boundary
     (``src.domains.conversations.truncation``) and where PR-5 draws the
     separator. With the cutoff never passing the current question, that is
-    the question of the turn the compaction fired in (P1 = B)."""
+    the question of the turn the compaction fired in, which stays
+    editable."""
     summary = _ProbeSummaryModel(messages=iter([]), script=[SUMMARY])
     # A window so tight the compaction keeps as little as it can: the answer
     # before the current question, then the question itself.

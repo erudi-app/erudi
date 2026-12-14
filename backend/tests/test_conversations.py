@@ -1988,6 +1988,49 @@ class TestConversationEndpoints:
         assert messages[0]["content"] == "Hello"
         assert messages[1]["content"] == "Hi there"
 
+    def test_fetch_messages_says_which_rows_are_summarized(self, client, mock_llm, test_db_session):
+        """``summarized``: whether the row sits above the conversation's
+        summarized-zone boundary (``truncation.in_summarized_zone`` -- the
+        rule that refuses editing, regenerating and taking back there), so
+        the interface hides those gestures without re-reading the markers.
+        Answers carry it too: an answer above the boundary belongs to the
+        frozen part (its question cannot be regenerated)."""
+        turn_1 = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        turn_2 = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
+        create_response = client.post(
+            "/erudi/conversations/", json={"llm_id": mock_llm.id, "name": "Zone"}
+        )
+        conversation_id = create_response.json()["id"]
+        repo = MessageRepository(test_db_session)
+        repo.create_message(
+            conversation_id=conversation_id, content="q1", sender="user", client_turn_id=turn_1
+        )
+        repo.create_message(conversation_id=conversation_id, content="a1", sender="llm")
+        repo.create_message(
+            conversation_id=conversation_id, content="q2", sender="user", client_turn_id=turn_2
+        )
+        repo.create_message(
+            conversation_id=conversation_id,
+            content="a2",
+            sender="llm",
+            trace=[
+                {
+                    "t": "compaction",
+                    "phase": "done",
+                    "summarized": 2,
+                    "reason": "length",
+                    "kept_from": turn_2,
+                }
+            ],
+        )
+        test_db_session.commit()
+
+        response = client.get(f"/erudi/conversations/{conversation_id}/fetch_messages")
+
+        assert response.status_code == status.HTTP_200_OK
+        flags = [(m["content"], m["summarized"]) for m in response.json()]
+        assert flags == [("q1", True), ("a1", True), ("q2", False), ("a2", False)]
+
     def test_get_messages_endpoint_returns_a_100k_char_message_intact(
         self, client, mock_llm, test_db_session
     ):

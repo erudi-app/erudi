@@ -16,7 +16,7 @@ conversation goes on from it. Found by identity, never by position
   decided on the row's position in the table, never on its absence from the
   thread (a stopped question after the boundary stays editable). The boundary
   is the row the last compaction marker's ``kept_from`` names -- the first
-  user message the compaction kept, which stays editable (P1 = B) -- or,
+  user message the compaction kept, which stays editable -- or,
   when the marker carries none (1.4.x) or the named row is gone (the marker
   was moved), the marker row itself, conservatively;
 * a row without a turn name (pre-1.4.0) is refused ``history_unclear``.
@@ -213,9 +213,30 @@ class TestSummarizedZone:
     def test_no_marker_means_no_zone(self):
         assert summarized_zone_boundary_row_id([_Row(1, "user"), _Row(2, "llm")]) is None
 
-    def test_a_marker_in_a_user_row_content_is_never_one(self):
-        # Markers live in answer traces only; a user row never carries one.
-        assert summarized_zone_boundary_row_id([_Row(1, "user", [COMPACTION_MARKER])]) is None
+    def test_a_marker_parked_on_a_user_row_counts(self):
+        """A take-back with no remaining answer to carry the separator parks
+        it on the last remaining row, whatever its sender: the boundary
+        survives (the deletion point it remembers), instead of the zone
+        vanishing with the dropped marker."""
+        rows = [_Row(1, "user", [{**COMPACTION_MARKER, "removed_from": 4}], turn=TURN_1)]
+        assert summarized_zone_boundary_row_id(rows) == 4
+        assert in_summarized_zone(rows, 1) is True
+
+    def test_a_moved_marker_remembers_where_the_deletion_started(self):
+        """A moved marker whose ``kept_from`` row left carries the id the
+        deletion started at (``removed_from``): every row older than that
+        point is frozen -- a question the summary absorbed can sit AFTER the
+        marker's new row (it never had an answer row), and must stay frozen
+        -- while rows written later (higher ids) stay free."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm", [{**_kept(TURN_3), "removed_from": 5}]),
+            _Row(3, "user", turn=TURN_2),
+            _Row(7, "user", turn=TURN_4),
+        ]
+        assert in_summarized_zone(rows, 3) is True
+        assert in_summarized_zone(rows, 1) is True
+        assert in_summarized_zone(rows, 7) is False
 
     def test_the_marker_turn_is_frozen_but_its_answer_row_is_not(self):
         """Pins the conservative reading of a 1.4.x marker (no ``kept_from``):
@@ -229,9 +250,9 @@ class TestSummarizedZone:
         assert in_summarized_zone(rows, 2) is False
 
     def test_the_row_kept_from_names_stays_editable_and_what_came_before_is_frozen(self):
-        """P1 = B: the message of the turn during which the compaction fired
-        is what the compaction kept (``kept_from``); the boundary sits above
-        it, not above the marker row."""
+        """The compaction kept the message of the turn it fired in
+        (``kept_from`` names it): the boundary sits above that message, not
+        above the marker row, so it stays editable."""
         rows = [
             _Row(1, "user", turn=TURN_1),
             _Row(2, "llm"),
@@ -285,10 +306,10 @@ class TestSummarizedZone:
     def test_a_compact_separator_freezes_its_own_exchange(self):
         """A /compact saves its marker on the last answer A_m with no
         ``kept_from`` -- its separator sits UNDER A_m and freezes everything
-        above it (the 09/12 zone decision; P1 = B names the automatic
-        compaction only): editing Q_m, and regenerating A_m (PR-2 asks the
-        rule with Q_m's row id), are refused, although the thread keeps the
-        exchange."""
+        above it (only an automatic compaction leaves its own message
+        editable): editing that last question -- and regenerating its answer
+        (the regenerate asks this same rule with the question's row id) --
+        is refused, although the thread keeps the exchange."""
         rows = [
             _Row(1, "user", turn=TURN_1),
             _Row(2, "llm"),
@@ -312,6 +333,61 @@ class TestSummarizedZone:
         assert in_summarized_zone(rows, 3) is False
         assert in_summarized_zone(rows, 4) is False
         assert in_summarized_zone(rows, 1) is True
+
+
+def _turn_uuid(i: int) -> str:
+    return f"aaaaaaaa-0000-4000-8000-{i:012d}"
+
+
+async def test_a_real_compaction_marks_the_boundary_and_the_kept_question_stays_editable(
+    test_db_session, mock_llm, monkeypatch, engine
+):
+    """A turn whose automatic compaction fires for real (fake model, the
+    real middleware): the saved answer's trace holds the separator with
+    ``kept_from`` naming the first kept question -- that question is still
+    editable, and the question before the kept part is refused."""
+    summary_text = (
+        "The user walked through eleven questions about tides, moons and "
+        "harbours; the assistant answered each one with the schedule and "
+        "the reasons behind it."
+    )
+    _answers(monkeypatch, summary_text, "A fresh answer.", "An edited answer.")
+    checkpointer = InMemorySaver()
+    service = ConversationService(test_db_session, checkpointer)
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+    thread = []
+    rows = []
+    for i in range(1, 12):
+        thread.append(HumanMessage(f"Question {i} about the tides?", id=_turn_uuid(i)))
+        thread.append(AIMessage(f"Answer {i} about the tides.", id=f"answer-{i}"))
+        rows.append(("user", f"Question {i} about the tides?", _turn_uuid(i), None))
+        rows.append(("llm", f"Answer {i} about the tides.", None, None))
+    await _seed_thread(checkpointer, conversation.id, thread)
+    _seed_rows(service, conversation.id, rows)
+
+    events = await _send(service, conversation.id, "One more question?", _turn_uuid(50))
+
+    # The message-count trigger: the last ten messages are kept, so the
+    # first kept question is the eighth.
+    done = next(e for e in events if e.get("t") == "compaction" and e.get("phase") == "done")
+    assert done["kept_from"] == _turn_uuid(8)
+    answer_row = service.message_repo.get_last_message(conversation.id, sender="llm")
+    stored = [e for e in (answer_row.trace or []) if e.get("t") == "compaction"]
+    assert [e["kept_from"] for e in stored] == [_turn_uuid(8)]
+
+    # The question before the kept part was absorbed: refused.
+    frozen_id = _user_row_id(service, conversation.id, "Question 7 about the tides?")
+    refused = await _edit(service, conversation.id, frozen_id, TURN_4, "Question 7 edited")
+    assert refused[0]["refused"] == SUMMARIZED_ZONE
+
+    # The first kept question is editable.
+    kept_id = _user_row_id(service, conversation.id, "Question 8 about the tides?")
+    edited = await _edit(service, conversation.id, kept_id, TURN_5, "Question 8 edited")
+    assert all(e.get("refused") is None for e in edited)
+    contents = [
+        m.content for m in service.message_repo.get_messages_by_conversation(conversation.id)
+    ]
+    assert contents[-2:] == ["Question 8 edited", "An edited answer."]
 
 
 # =====================================================================
@@ -603,7 +679,8 @@ class TestEditRefusals:
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
         """The refusal is decided on the row's position relative to the row
-        carrying the last compaction marker, in the table (N4)."""
+        carrying the last compaction marker, in the table -- never on its
+        absence from the thread."""
         _answers(monkeypatch)
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
@@ -640,9 +717,9 @@ class TestEditRefusals:
     async def test_the_question_of_the_marker_turn_is_editable_when_kept_from_names_it(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """P1 = B (14/12): the message of the turn during which an automatic
-        compaction fired stays editable -- the compaction kept it
-        (``kept_from`` names it), the separator sits above it."""
+        """The message of the turn during which an automatic compaction
+        fired stays editable -- the compaction kept it (``kept_from`` names
+        it), the separator sits above it."""
         _recording(monkeypatch, "B1")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
@@ -669,8 +746,9 @@ class TestEditRefusals:
     ):
         """Editing the row ``kept_from`` names deletes it: the marker moves to
         the answer before, its ``kept_from`` resolves to nothing any more,
-        and the boundary falls back to the marker row -- the new row (below
-        it) is editable, every row above it is frozen."""
+        and the boundary falls back to the deletion point the moved copy
+        remembers -- the new row (written later, a greater id) is editable,
+        every row that predates the edit is frozen."""
         _recording(monkeypatch, "B2")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
@@ -709,9 +787,9 @@ class TestEditRefusals:
             ("llm", "B2"),
         ]
         test_db_session.refresh(rows[1])
-        assert rows[1].trace == [marker]
+        assert rows[1].trace == [{**marker, "removed_from": target_id}]
         # The moved marker's kept row is gone: the fallback freezes q1, and
-        # the edited row below the marker stays editable.
+        # the edited row (a later id) stays editable.
         assert in_summarized_zone(rows, rows[0].id) is True
         assert in_summarized_zone(rows, rows[2].id) is False
 
@@ -770,8 +848,8 @@ class TestEditRefusals:
         carries the last marker is refused, although the thread preserves it
         -- the conservative reading of a marker that does not say what the
         compaction kept (a moved one, and a /compact separator, read the
-        same). The next automatic compaction writes ``kept_from`` and P1 = B
-        applies again."""
+        same). The next automatic compaction writes ``kept_from`` and the
+        kept part is editable again."""
         _answers(monkeypatch)
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)

@@ -139,6 +139,11 @@ class MessageResponse(MessageBase):
         mid_turn: Whether the row is a message that slipped into an answer
             at a tool boundary (its record carries ``"mid_turn": true``); an
             ordinary message everywhere, told apart for display only.
+        summarized: Whether the row sits above the conversation's
+            summarized-zone boundary (``truncation.in_summarized_zone``, the
+            rule the edit, the regenerate and the take-back refusals apply):
+            the interface hides those gestures on it. Computed once per
+            conversation read (``fetch_messages``); False elsewhere.
     """
 
     """Schema for message responses."""
@@ -170,6 +175,17 @@ class MessageResponse(MessageBase):
         description=(
             "Whether the message slipped into an answer at a tool boundary "
             "(read from its record); an ordinary message everywhere else"
+        ),
+    )
+    summarized: bool = Field(
+        default=False,
+        description=(
+            "Whether the row sits above the conversation's summarized-zone "
+            "boundary: only a summary of that part remains in the model's "
+            "memory, so it cannot be edited, regenerated or taken back "
+            "(the gestures answer 409 summarized_zone there). True on answers "
+            "of that part too. Computed on the conversation read "
+            "(fetch_messages), from the same rule the gestures apply"
         ),
     )
 
@@ -431,8 +447,8 @@ class ConversationQuery(BaseModel):
             ``client_turn_id`` (required, a new name). Refused (409 from the
             endpoint, or ``refused`` on the stream's ``error`` event):
             ``nothing_to_edit`` (the row is gone or is no user row of the
-            conversation), ``summarized_zone`` (the row is above the last
-            compaction marker), ``history_unclear`` (a row the thread cannot
+            conversation), ``summarized_zone`` (the row is above the
+            summarized-zone boundary), ``history_unclear`` (a row the thread cannot
             be aligned with), ``turn_in_progress`` (earlier work could still
             write). Exclusive with ``regenerate`` and ``queue_id``.
         queue_id: Optional name of the queued message this query sends

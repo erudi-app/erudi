@@ -1454,9 +1454,12 @@ Each `MessageResponse` carries `id`, `conversation_id`, `sender` (`user`, `assis
 turn's name, on its user row), `attachments` (what the question carried, as sent — the record of
 [Attached documents](#attached-documents): the words as typed, the images' paths, the documents'
 paths; what an [edit](#edit-a-message) prefills from and what a take-back puts back in the input;
-`null` on assistant rows and on rows stored before 1.4.0) and `mid_turn` (whether the message
+`null` on assistant rows and on rows stored before 1.4.0), `mid_turn` (whether the message
 slipped into an answer at a tool boundary, read from that record; an ordinary message everywhere
-else).
+else) and `summarized` (whether the row sits above the conversation's
+[summarized-zone boundary](#edit-a-message), answers included: the gestures are refused there, so
+the interface hides Edit, Regenerate and the take-back on those rows without re-reading the
+compaction markers; evaluated once per read, from the same rule the gestures apply).
 
 The fetch is read only. When the thread carries a truncation an [edit](#edit-a-message) left
 half-done (its key still set, its target row still there), the fetch says so — one `WARNING` per
@@ -1752,11 +1755,12 @@ back: a turn followed by another question, in either store, is a 409 (`STATE_CON
 boundary — the rule the [edit](#edit-a-message) defines, shared by the three gestures — is a 409
 (`detail.reason: "summarized_zone"`) and nothing is written: a summary holds its question, and
 removing the rows would make the screen forget what the model still remembers. Taking back
-repeatedly unpicks the conversation from the end until it reaches the summarized part: the first
-take-back after an automatic compaction targets the question the compaction kept (the marker's
-`kept_from`) and runs; the next one targets an absorbed question and is refused. After a
-`/compact`, whose separator sits under the last answer, the take-back is refused at once. An
-unknown conversation, or one being deleted, is a 404.
+repeatedly unpicks the conversation from the end until it reaches the summarized part: an
+automatic compaction never absorbs the conversation's last question, so the first take-back after
+one runs, and the following ones stop at the boundary (the marker's `kept_from` — the first KEPT
+question, often an earlier one than the last). After a `/compact`, whose separator sits under the
+last answer, the take-back is refused at once. An unknown conversation, or one being deleted, is a
+404.
 
 The retract runs in an **exclusive section** of the conversation
 (`ConversationTurns.exclusive`, `backend/src/domains/conversations/turns.py`): it first waits for
@@ -1787,10 +1791,11 @@ Then, by the turn's identity, never by position:
 - **The `messages` table** loses the user row carrying that `client_turn_id` and every row after
   it: its answer, an interrupted marker, an error row. An automatic compaction that ran during the
   turn left its marker in the removed answer's trace; it moves to the trace of the answer before
-  the question (where `/compact` saves its separator), appended after the events that answer
-  already carries, since the thread keeps the summary. The moved marker's `kept_from` then names a
-  deleted row, so the summarized zone is read conservatively from the marker's new position: the
-  next take-back into that part is refused (`summarized_zone`, above).
+  the question (where `/compact` saves its separator) — or of the last remaining row when no
+  answer remains — appended after the events that row already carries, since the thread keeps the
+  summary. Each moved copy is stamped with the row id the deletion started at (`removed_from`);
+  when the take-back deletes the row `kept_from` names, the zone is read from that point, and the
+  next take-back into the summarized part is refused (`summarized_zone`, above).
 - **The title**: a conversation left with no message — whether rows were removed or the question
   never reached the table — takes the default name back (`New Conversation`, translated by the
   interface), and `title_reset` is true; the next first message titles it again. A title still
@@ -1983,13 +1988,16 @@ lock; a refusal is a 409 (`STATE_CONFLICT`, `detail.reason` below) from the endp
   boundary is read from the conversation's last compaction marker (the last `compaction` event, in
   trace order, of the last answer whose trace holds one): the marker's `kept_from` names the first
   user message the compaction **kept**, and the boundary is that row — the message of the turn the
-  compaction fired in stays editable, and so does everything after it. A marker without
-  `kept_from` is read conservatively: the boundary is the marker row itself, so the whole part
-  above it is frozen until the next automatic compaction writes a fresh `kept_from`. Three markers
-  read that way: one stored by 1.4.x; one whose named row a truncation deleted (the marker was
-  then moved to the answer before); and a `/compact` separator — the manual compaction keeps the
-  last exchange, but its separator sits under the last answer, so everything above it is frozen,
-  that exchange included. The rule
+  compaction fired in stays editable, and so does everything after it. A marker whose `kept_from`
+  resolves to nothing is read conservatively, and the whole part above its boundary is frozen
+  until the next automatic compaction writes a fresh `kept_from`. Three markers read that way: a
+  marker stored by 1.4.x and a `/compact` separator carry none and bound the zone at their own
+  row (the manual compaction keeps the last exchange, but its separator sits under the last
+  answer, so everything above it is frozen, that exchange included); a marker whose named row a
+  truncation deleted was moved by that truncation — to the answer before, or to the last
+  remaining row when no answer remains — and bounds the zone at the deletion point stamped on the
+  moved copy (`removed_from`): a question the summary absorbed can survive AFTER the marker's new
+  row when it never got an answer row, and must stay frozen. The rule
   reads the table alone, by position against the boundary, never "absent from the thread while a
   summary exists": a question that never reached the thread (stopped while the model loaded) but
   sits below the boundary stays editable;
@@ -2040,8 +2048,9 @@ refusal right after a repair says so instead of "nothing was changed".
 **Limit: a compaction separator that could not be saved.** The frozen zone is read from the
 compaction markers in the `messages` table. When a compaction could not save its separator
 (`separatorNotSaved`: the history is summarized, the marker row is not there), the zone cannot be
-told from the table, and editing a summarized message behaves like editing any message absent from
-the thread: the table is truncated from it, while the thread's summary keeps what it had absorbed.
+told from the table; editing a summarized message then behaves like editing any message absent from
+the thread (the table is truncated from it, while the thread's summary keeps what it had absorbed),
+and taking one back removes its rows the same way.
 
 `backend.log` shows `Editing message N of conversation M: ...`, then `Message edited in
 conversation M: rows_removed=..., thread_messages_removed=...` or `Edit refused in conversation M:

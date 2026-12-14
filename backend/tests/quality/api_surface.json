@@ -380,6 +380,7 @@
     "MessageResponse.mid_turn": "mid_turn_insert",
     "MessageResponse.sender": "base",
     "MessageResponse.starred": "base",
+    "MessageResponse.summarized": "take_back_last",
     "MessageResponse.timestamp": "base",
     "MessageResponse.trace": "base",
     "MessageStarRequest.message_id": "base",

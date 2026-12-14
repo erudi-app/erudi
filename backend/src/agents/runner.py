@@ -1260,15 +1260,28 @@ COMPACTION_EVENT = "compaction"
 # message the compaction KEPT (its ``HumanMessage`` id = the user row's
 # ``client_turn_id``) -- the summarized-zone boundary. Everything before that
 # message was absorbed by the summary; that message and everything after it
-# are still in the thread, so the gestures (edit, regenerate, take back) stay
-# allowed on them (``src.domains.conversations.truncation.in_summarized_zone``)
-# and the interface draws the "Summary" separator above that message. A marker
-# without it reads conservatively -- everything above the marker row is
-# refused: one stored by 1.4.x, one moved by a truncation that deleted the
-# named row, and a manual compaction's (``/compact`` keeps the last exchange,
-# but its separator sits under the last answer and freezes everything above
-# it; P1 = B names the automatic compaction only).
+# are still in the thread, so the server's zone rule
+# (``src.domains.conversations.truncation.in_summarized_zone``) keeps the
+# gestures (edit, regenerate, take back) allowed on them, and the
+# conversation read exposes the resulting zone per message
+# (``MessageResponse.summarized``), which the interface's masking follows. A
+# marker without it reads conservatively -- everything above the marker row
+# (or above the deletion point a moved marker remembers,
+# ``COMPACTION_REMOVED_FROM``) is refused: one stored by 1.4.x, one moved by
+# a truncation that deleted the named row, and a manual compaction's
+# (``/compact`` keeps the last exchange, but its separator sits under the
+# last answer and freezes everything above it; only the automatic compaction
+# leaves its own message editable).
 COMPACTION_KEPT_FROM = "kept_from"
+# On a marker a truncation MOVED (``_move_compaction_markers``): the row id
+# the deletion started at. The compaction never writes it. A truncation can
+# delete the row ``kept_from`` names while an older absorbed question -- one
+# that never got an answer row -- survives AFTER the marker's new position,
+# so the marker row alone cannot bound the zone: the deletion point can
+# (every surviving older row has a smaller id, every row written later a
+# greater one), and the zone rule reads it when ``kept_from`` resolves to
+# nothing.
+COMPACTION_REMOVED_FROM = "removed_from"
 # Trace event of a turn that failed unexpectedly (#615): the cleaned cause and the
 # request id of the failing request, persisted with the failed message.
 ERROR_DETAIL_EVENT = "error_detail"
@@ -1284,10 +1297,11 @@ def first_kept_turn_id(preserved: list) -> Optional[str]:
     tail the rewrite leaves after the summary), what the ``done`` event
     carries as ``COMPACTION_KEPT_FROM``; ``None`` when no user message was
     kept or the first one has no id (the event then omits the key and the
-    zone rule reads the marker conservatively). The cutoff never passes the
-    current question (``compaction_cutoff``, rules 2-3), so with the thread
-    shapes a turn writes this is the question of the turn the compaction
-    fired in; recorded from what was REALLY kept, never assumed."""
+    zone rule reads the marker conservatively). Usually an EARLIER question
+    than the current turn's -- the keep budget often spans several exchanges
+    -- and at most that one: the cutoff never passes the current question
+    (``compaction_cutoff``, rules 2-3). Recorded from what was REALLY kept,
+    never assumed."""
     for message in preserved:
         if getattr(message, "type", None) == "human" and not _is_previous_summary(message):
             return getattr(message, "id", None)
@@ -1877,7 +1891,8 @@ def _summarization_middleware_class():
             summary = await self._acreate_summary(messages_to_summarize)
             # Never ``kept_from`` on a manual compaction: its separator sits
             # under the last answer and freezes everything above it, the kept
-            # exchange included (P1 = B names the automatic compaction only),
+            # exchange included (only an automatic compaction leaves its own
+            # message editable),
             # so its marker must read conservatively.
             update = [
                 RemoveMessage(id=REMOVE_ALL_MESSAGES),

@@ -15,7 +15,7 @@ question's ``HumanMessage``), never by position:
 * a turn above the summarized-zone boundary (``truncation.in_summarized_zone``,
   the rule the edit and the regenerate share) is refused ``summarized_zone``
   and nothing is written: the summary holds its question, and the screen must
-  not forget what the model still remembers (I2 / CH-T3);
+  not forget what the model still remembers;
 * a conversation left empty takes the default name back;
 * the pasted images of the removed question are deleted, a picked file never;
 * the prefix cache the conversation owns is marked stale, without the
@@ -728,13 +728,22 @@ class TestWhatGoesWithIt:
                 ("llm", "a1", None, [compaction, {"t": "thinking", "text": "hmm"}]),
             ],
         )
+        q1_row_id = next(
+            m.id
+            for m in service.message_repo.get_messages_by_conversation(conversation.id)
+            if m.content == "q1"
+        )
 
         assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
 
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [(m.sender, m.content) for m in rows] == [("user", "q0"), ("llm", "a0")]
         test_db_session.refresh(rows[1])
-        assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
+        # The moved copy remembers where the deletion started.
+        assert rows[1].trace == [
+            {"t": "thinking", "text": "earlier"},
+            {**compaction, "removed_from": q1_row_id},
+        ]
         thread = await _thread(checkpointer, conversation.id)
         assert [m.id for m in thread] == ["summary", "a0"]
         assert thread[0].content == summary.content
@@ -807,7 +816,7 @@ def test_the_cutoff_never_summarizes_the_current_question():
 
 
 # =====================================================================
-# The summarized zone (I2 / CH-T3)
+# The summarized zone
 # =====================================================================
 
 
@@ -832,13 +841,14 @@ def _summary_message() -> HumanMessage:
 class TestSummarizedZone:
     """The take-back refuses ``summarized_zone`` when its target sits above
     the conversation's summarized-zone boundary, decided on the row's
-    position in the table (N4), and writes nothing (I2: on main the table
-    lost the rows while the thread kept the summary)."""
+    position in the table, and writes nothing -- without the refusal, the
+    table lost the rows while the thread kept the summary: the screen
+    forgot what the model still remembered."""
 
     async def test_a_second_take_back_into_the_summarized_zone_is_refused_and_writes_nothing(
         self, test_db_session, mock_llm, engine
     ):
-        """CH-T3: a compaction, then two take-backs. The first targets the
+        """A compaction, then two take-backs. The first targets the
         message the compaction kept (``kept_from``) and succeeds, moving the
         marker; the second targets a message the summary absorbed and is a
         409 ``summarized_zone`` -- both stores untouched."""
@@ -867,12 +877,18 @@ class TestSummarizedZone:
             ],
         )
 
+        q2_row_id = next(
+            m.id
+            for m in service.message_repo.get_messages_by_conversation(conversation.id)
+            if m.content == "q2"
+        )
+
         # The first take-back: the compaction kept q2, so it is retractable.
         assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [(m.sender, m.content) for m in rows] == [("user", "q1"), ("llm", "a1")]
         test_db_session.refresh(rows[1])
-        assert rows[1].trace == [marker]
+        assert rows[1].trace == [{**marker, "removed_from": q2_row_id}]
         assert _shape(await _thread(checkpointer, conversation.id)) == [
             ("human", _summary_message().content),
             ("ai", "a1"),
@@ -925,6 +941,150 @@ class TestSummarizedZone:
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [m.content for m in rows] == ["q1", "a1", "q2", "a2"]
 
+    async def test_an_absorbed_question_stays_frozen_after_the_kept_row_left(
+        self, test_db_session, mock_llm, engine
+    ):
+        """A question with no answer row (its write failed, or a message
+        slipped in before it got one) can be ABOVE the first kept message:
+        the compaction absorbed it while keeping a later row. Taking back
+        the kept row moves the marker to an answer BELOW the absorbed
+        question -- the moved marker must still freeze it (it remembers
+        where the deletion started), or the next take-back deletes rows the
+        summary still holds."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                _summary_message(),
+                AIMessage("a0", id="a0"),
+                HumanMessage("S", id=TURN_3),
+                AIMessage("ak", id="ak"),
+            ],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, None),
+                # Absorbed by the summary, no answer row of its own.
+                ("user", "qk", TURN_2, None),
+                ("user", "S", TURN_3, None),
+                ("llm", "ak", None, [_kept_marker(kept_from=TURN_3)]),
+            ],
+        )
+
+        # The kept row S is retractable; the marker moves to a0, BELOW qk.
+        assert (await service.retract_turn(conversation.id, TURN_3))["removed"] is True
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [m.content for m in rows] == ["q0", "a0", "qk"]
+
+        # qk was absorbed: frozen, although it sits after the marker's row.
+        with pytest.raises(StateConflictException) as err:
+            await service.retract_turn(conversation.id, TURN_2)
+
+        assert err.value.detail == {"reason": "summarized_zone"}
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [m.content for m in rows] == ["q0", "a0", "qk"]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", _summary_message().content),
+            ("ai", "a0"),
+        ]
+
+    async def test_the_boundary_survives_when_no_answer_remains_to_carry_the_marker(
+        self, test_db_session, mock_llm, engine
+    ):
+        """No answer row before the taken-back turn (the conversation's
+        first answered exchange leaves, an unanswered question before it):
+        the marker is parked on the last remaining row -- a user row -- so
+        the boundary survives and the absorbed question stays frozen,
+        instead of the markers being dropped and the zone vanishing."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [_summary_message(), HumanMessage("q2", id=TURN_2), AIMessage("a2", id="a2")],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                # Absorbed by the summary, never answered in the table.
+                ("user", "q1", TURN_1, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "a2", None, [_kept_marker(kept_from=TURN_2)]),
+            ],
+        )
+
+        assert (await service.retract_turn(conversation.id, TURN_2))["removed"] is True
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [m.content for m in rows] == ["q1"]
+        # The separator survives on the remaining row.
+        test_db_session.refresh(rows[0])
+        assert any(e.get("t") == "compaction" for e in rows[0].trace or [])
+
+        with pytest.raises(StateConflictException) as err:
+            await service.retract_turn(conversation.id, TURN_1)
+
+        assert err.value.detail == {"reason": "summarized_zone"}
+        assert [
+            m.content for m in service.message_repo.get_messages_by_conversation(conversation.id)
+        ] == ["q1"]
+
+    async def test_a_refusal_right_after_a_repair_says_the_repair_happened(
+        self, test_db_session, mock_llm, engine
+    ):
+        """The take-back's entry finishes a half-done edit truncation first;
+        when the take-back is then refused ``summarized_zone``, its line says
+        the repair happened instead of "nothing was changed"."""
+        from src.agents.runner import PENDING_TRUNCATION_KEY
+        from src.domains.conversations.truncation import SUMMARIZED_ZONE_AFTER_REPAIR_MESSAGE
+
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "a1", None, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "a2", None, [_kept_marker(kept_from=TURN_2)]),
+            ],
+        )
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        pending = {
+            "message_id": rows[2].id,
+            "client_turn_id": TURN_2,
+            "ceiling": rows[3].id,
+        }
+        # The thread as the half-done edit left it: truncated from q2, the
+        # pending key committed with it.
+        agent = await _seed_thread(
+            checkpointer, conversation.id, [_summary_message(), AIMessage("a1", id="a1")]
+        )
+        await agent.aupdate_state(
+            {"configurable": {"thread_id": str(conversation.id)}},
+            {PENDING_TRUNCATION_KEY: pending},
+            as_node="model",
+        )
+        agent_runner._NO_PENDING_TRUNCATION.discard(str(conversation.id))
+
+        with pytest.raises(StateConflictException) as err:
+            await service.retract_turn(conversation.id, TURN_1)
+
+        assert err.value.detail == {"reason": "summarized_zone"}
+        assert err.value.message == SUMMARIZED_ZONE_AFTER_REPAIR_MESSAGE
+        # The repair removed q2's stale rows; the refusal removed nothing else.
+        left = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [m.content for m in left] == ["q1", "a1"]
+
     async def test_a_take_back_above_a_compact_separator_is_refused(
         self, test_db_session, mock_llm, engine
     ):
@@ -969,7 +1129,7 @@ class TestSummarizedZone:
     async def test_a_stopped_question_after_the_boundary_stays_retractable(
         self, test_db_session, mock_llm, engine
     ):
-        """Guard (N4): a question absent from the thread (its turn was
+        """Guard: a question absent from the thread (its turn was
         stopped while the model loaded) sits below the boundary: the
         take-back removes its rows and leaves the thread untouched -- never
         refused for being absent from the thread while a summary exists."""

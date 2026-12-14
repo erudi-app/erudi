@@ -132,6 +132,7 @@ from src.domains.conversations.schemas import (
 from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.conversations.services import ConversationService
+from src.domains.conversations.truncation import summarized_zone_boundary_row_id
 from src.domains.conversations.turns import conversation_turns
 from src.entities.Llm import Llm
 from src.ingestion.embedder_child import prewarm_embedder
@@ -279,6 +280,12 @@ async def get_messages_by_conversation(
                 {"id": 2, "role": "assistant", "content": "Hi there!"}
               ]
 
+    Each message says whether it sits above the conversation's
+    summarized-zone boundary (``summarized``: the gestures are refused
+    there), from the same rule the gestures apply
+    (``truncation.summarized_zone_boundary_row_id``), evaluated once per
+    read.
+
     Read only: a truncation an edit left half-done is detected (one WARNING
     per key) and never repaired here -- a GET deletes no rows and never races
     a gesture in flight; the next gesture or turn repairs
@@ -287,10 +294,17 @@ async def get_messages_by_conversation(
     logger.debug(f"Fetching messages for conversation {conversation_id}")
     await service.warn_pending_truncation(conversation_id)
     # Read-only operation, no commit needed
-    return await run_in_threadpool(
+    rows = await run_in_threadpool(
         service.message_repo.get_messages_by_conversation,
         conversation_id,
     )
+    boundary_row_id = summarized_zone_boundary_row_id(rows)
+    messages = []
+    for row in rows:
+        message = MessageResponse.model_validate(row)
+        message.summarized = boundary_row_id is not None and row.id < boundary_row_id
+        messages.append(message)
+    return messages
 
 
 @router.get("/", response_model=List[ConversationResponse])
