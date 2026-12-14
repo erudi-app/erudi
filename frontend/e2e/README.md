@@ -304,11 +304,13 @@ specs may take, set to twice the slowest run measured on the hosted runners
 slowest), rounded up to the half minute, at least two minutes; a new group
 starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
-runners (10.5 s and 20.2 s on Windows); `conversations`, `errors` and
-`gestures` from a development machine (about 21 s, 95 s and 9 s), to revisit
-from their first job summaries. `test_run_e2e_suite.py` holds every budget to that shape.
+runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`,
+`relaunch` and `assistants` from a development machine (about 21 s, 95 s, 9 s,
+4 s per launch and 24 s), to revisit from their first job summaries. A group of
+two launches has a budget per launch, measured on its slower launch.
+`test_run_e2e_suite.py` holds every budget to that shape.
 
-- **Per group**: `run_e2e_suite.py` gives the group's launch the budget as
+- **Per group**: `run_e2e_suite.py` gives each launch of the group the budget as
   `--command-timeout`, and Playwright's `globalTimeout` (in
   `ERUDI_E2E_GLOBAL_TIMEOUT_MS`) ends 30 s before it, so Playwright reports
   first. Past its budget, the suite's process tree is stopped, the app closes
@@ -316,11 +318,14 @@ from their first job summaries. `test_run_e2e_suite.py` holds every budget to th
   and the next group runs. Each launch also gets bounds tighter than the
   launcher's own (DevTools 60 s, the backend's port 120 s, its health 30 s).
 - **Per run**: the run's bound is every group's budget, plus 2 minutes per
-  group for its launch and close (measured under 25 s), plus one worst-case
+  group for its launch and close (measured under 25 s), each counted once per
+  launch of the group, plus one worst-case
   launch and close (every launch bound, and every wait of the close: the
   suite's kill, the page-close requests, each graceful stage, the app's kill,
   the port release and its probes, the Hugging Face mock's stop and kill,
-  Xvfb's stop) kept in hand. The run counts the step's timeout from the step's
+  Xvfb's stop) kept in hand; more when a group of two launches has too
+  little after it to carry its second launch's worst case (`run_seconds` keeps
+  every group's worst case in hand, whatever the order). The run counts the step's timeout from the step's
   start, which the workflow exports first (`ERUDI_E2E_STEP_STARTED`, read as
   `--step-started`; without it, from the run's own start), so the setup before
   the run is counted, and never starts a group whose worst case no longer fits
