@@ -4,7 +4,7 @@ ledger a leg applies, and the leg's verdict.
     python scripts/ci/n1_leg.py legs --event pull_request --changed changed.txt
     python scripts/ci/n1_leg.py legs --event workflow_dispatch --purpose run|calibrate
     python scripts/ci/n1_leg.py legs --event push
-    python scripts/ci/n1_leg.py legs --event push|workflow_dispatch [--purpose ...] --stage n1|cudabundle
+    python scripts/ci/n1_leg.py legs --event workflow_run|workflow_dispatch [--purpose ...] --stage n1|cudabundle
     python scripts/ci/n1_leg.py ledger --event <event> --tree <calibration.json> \\
         --tree-commit <sha> --main <calibration.json of main> --main-commit <sha> --out <dir>
     python scripts/ci/n1_leg.py budget --started <epoch s> --job-minutes 240 \\
@@ -24,10 +24,11 @@ request plays the CPU legs when it touches the engine surface
 push none. ``--stage`` asks for a release stage on a frozen backend (a run
 with `frozen_from`): the stage's legs (`STAGES`: `n1`, the three legs on each
 installer's backend; `cudabundle`, the two CUDA installers' backend on a
-runner without a GPU), recorded as a `tag` calibration run at a release run
-(a tag push), as a `calibrate` one on a `calibrate` dispatch, and not at all
-otherwise (a `run` dispatch, the rehearsal). A pull request never asks for a
-stage.
+runner without a GPU), recorded as a `tag` calibration run when they follow a
+release run (`workflow_run`, release-quality.yml), as a `calibrate` one on a
+`calibrate` dispatch, and not at all otherwise (a `run` dispatch, the
+rehearsal). Only those two events ask for a stage, and a `workflow_run` always
+does.
 
 ``budget`` prints ``minutes=<N>`` for the tests step's bound: what the job has
 left before its own bound (``--job-minutes`` since ``--started``) minus the
@@ -159,9 +160,10 @@ def decide(
 ) -> tuple:
     """(the legs a run plays, its calibration kind)."""
     if stage:
-        # A release stage on a frozen backend: a release run (a tag push) is a
-        # tag calibration run, a `calibrate` dispatch a calibration run.
-        if event == "push":
+        # A release stage on a frozen backend: the stages that follow a
+        # release run (release-quality.yml, `workflow_run`) are a tag
+        # calibration run, a `calibrate` dispatch a calibration run.
+        if event == "workflow_run":
             return STAGES[stage], "tag"
         return STAGES[stage], "calibrate" if purpose == "calibrate" else ""
     if event == "pull_request":
@@ -214,8 +216,12 @@ def cmd_legs(args) -> int:
         except OSError as exc:
             _say(f"cannot read {args.changed}: {exc}")
             return USAGE
-    if args.stage and args.event == "pull_request":
-        _say("a pull request plays the sources, never a release stage")
+    # A stage follows a release run or a dispatch; a source run never asks one.
+    if args.stage and args.event not in ("workflow_run", "workflow_dispatch"):
+        _say(f"a {args.event} run plays the sources, never a release stage")
+        return USAGE
+    if args.event == "workflow_run" and not args.stage:
+        _say("a run that follows a release run plays a release stage")
         return USAGE
     # A release stage called from a dispatch (the rehearsal) has no purpose.
     allowed = PURPOSES + (("",) if args.stage else ())
@@ -460,7 +466,7 @@ def _parser() -> argparse.ArgumentParser:
     legs.add_argument(
         "--event",
         required=True,
-        choices=("pull_request", "workflow_dispatch", "push"),
+        choices=("pull_request", "workflow_dispatch", "push", "workflow_run"),
     )
     legs.add_argument("--purpose", default="")
     legs.add_argument(

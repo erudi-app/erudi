@@ -725,9 +725,7 @@ def test_only_the_canary_sets_seam_variables_in_release():
     for job_name, job in workflow["jobs"].items():
         for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
             assert variable not in str(job.get("env", {})), job_name
-            # A job that calls a workflow (the quality stages) passes inputs.
-            assert variable not in str(job.get("with", {})), job_name
-        for step in job.get("steps", []):
+        for step in job["steps"]:
             if step.get("name") == "Canary boot with the seam variables set":
                 continue
             for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):

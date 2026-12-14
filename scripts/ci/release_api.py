@@ -1,4 +1,5 @@
-"""The GitHub release API, as the release's quality stages use it.
+"""The GitHub API, as the release's quality stages use it: the releases, and
+the Actions runs and jobs they gate on (`run_jobs`, `active_runs`).
 
     from release_api import ReleaseApi
     api = ReleaseApi("erudi-app/erudi", token=os.environ["GH_TOKEN"])
@@ -38,6 +39,8 @@ PER_PAGE = 100
 MAX_PAGES = 10  # a thousand releases: far beyond this repository's
 TIMEOUT_S = 60
 CHUNK = 1 << 20
+# A run that has not completed, in every state the Actions API names.
+ACTIVE_STATUSES = ("requested", "queued", "pending", "waiting", "in_progress")
 
 
 class ApiError(Exception):
@@ -161,6 +164,34 @@ class ReleaseApi:
             return size, digest.hexdigest()
 
         return self._call(request, sink)
+
+    # ------------------------------------------------------------- actions
+
+    def run_jobs(self, run_id: int) -> list[dict]:
+        """The jobs of a workflow run (its latest attempt)."""
+        jobs: list[dict] = []
+        for page in range(1, MAX_PAGES + 1):
+            batch = self._json(
+                "GET",
+                f"/repos/{self.repo}/actions/runs/{int(run_id)}/jobs?per_page={PER_PAGE}&page={page}",
+            )
+            found = (batch or {}).get("jobs") or []
+            jobs.extend(found)
+            if len(found) < PER_PAGE:
+                break
+        return jobs
+
+    def active_runs(self, workflow: str) -> list[dict]:
+        """The runs of a workflow file that have not completed."""
+        runs: list[dict] = []
+        for status in ACTIVE_STATUSES:
+            batch = self._json(
+                "GET",
+                f"/repos/{self.repo}/actions/workflows/{workflow}/runs"
+                f"?status={status}&per_page={PER_PAGE}",
+            )
+            runs.extend((batch or {}).get("workflow_runs") or [])
+        return runs
 
     # --------------------------------------------------------------- write
 

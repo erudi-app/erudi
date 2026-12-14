@@ -44,7 +44,12 @@ installers carry it beside the CUDA one, which a runner without a GPU cannot
 start). It writes `N1_BACKEND_EXE` and `ERUDI_QUALITY_LLAMA_SERVER` (the
 sentinel's server) to `--github-env`, and `before_session=failure` to
 `--github-output` when the fetch failed for the network, `success` otherwise:
-the leg's verdict reads INFRA from it, and only from it.
+the leg's verdict reads INFRA from it, and only from it. With `--binding`, it
+writes beside the leg's status what that status will have judged: the tag,
+the installer and the sha256 of its bytes, the run (`--run-id`, default
+`GITHUB_RUN_ID`) and its attempt (`--run-attempt`, default
+`GITHUB_RUN_ATTEMPT`); `release_quality.py` holds a status to it. Nothing is
+written when the extraction fails.
 
 Standard library only.
 """
@@ -111,7 +116,8 @@ class Failure(Exception):
 
 
 def version_of(tag: str) -> str:
-    match = TAG_RE.match(tag or "")
+    # fullmatch: `$` alone would accept a tag followed by a newline.
+    match = TAG_RE.fullmatch(tag or "")
     if not match:
         raise ValueError(f"{tag!r} is not a release tag (vX.Y.Z)")
     return match.group(1)
@@ -353,7 +359,26 @@ def extract(asset_dir: Path, leg: str, tag: str, out: Path) -> dict:
                 f"{name}: {len(servers)} CPU llama-server under artifacts/llama-cpp/cpu/bin, not one",
             )
         server = servers[0]
-    return {"backend": backend, "llama_server": server}
+    return {
+        "backend": backend,
+        "llama_server": server,
+        "asset": name,
+        "sha256": asset.get("sha256"),
+    }
+
+
+def binding(leg: str, tag: str, found: dict, run_id: str, run_attempt: int) -> dict:
+    """What a leg's status judged: the release's tag, the installer and its
+    sha256, the run and its attempt (`release_quality.py` checks it)."""
+    return {
+        "schema": SCHEMA,
+        "leg": leg,
+        "tag": tag,
+        "asset": found["asset"],
+        "sha256": found["sha256"],
+        "run_id": str(run_id),
+        "run_attempt": int(run_attempt),
+    }
 
 
 def cmd_extract(args) -> int:
@@ -381,6 +406,9 @@ def cmd_extract(args) -> int:
         if args.github_env:
             with open(args.github_env, "a", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
+        if args.binding:
+            record = binding(args.leg, args.tag, found, args.run_id, args.run_attempt)
+            Path(args.binding).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as fh:
             fh.write(f"before_session={before}\n")
@@ -409,6 +437,11 @@ def _parser() -> argparse.ArgumentParser:
     extract_.add_argument("--out", required=True)
     extract_.add_argument("--github-env")
     extract_.add_argument("--github-output")
+    extract_.add_argument("--binding", help="where to write what the leg's status judges")
+    extract_.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    extract_.add_argument(
+        "--run-attempt", type=int, default=int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1)
+    )
     extract_.set_defaults(handler=cmd_extract)
     return parser
 

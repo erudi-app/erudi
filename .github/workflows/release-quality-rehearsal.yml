@@ -8,11 +8,13 @@ name: Release quality rehearsal
 # them with this run's read-only token, where a release run's
 # release-quality.yml reads its draft. Each leg's status stays in this run's
 # artifacts (`n1-status-<leg>`, and `release-quality-<stage>` with every leg's
-# status as read, a missing one as GATE_RED), and the "Quality" block each
-# stage would write goes to the `report` job's summary.
+# status as judged, a missing or stale one as GATE_RED), and the "Quality"
+# block each stage would write goes to the `report` job's summary.
 #
 # Every job holds a read-only token: no job may write to a release, published
-# or draft.
+# or draft. What it cannot exercise: the draft's fetch, the annotation's
+# writes and the `workflow_run` trigger of release-quality.yml; a throwaway
+# tag does (docs/dev/quality-gates.md, "The rehearsal").
 #
 #   gh workflow run release-quality-rehearsal.yml -f tag=v1.4.2
 on:
@@ -42,8 +44,9 @@ jobs:
       - name: Check the tag
         env:
           TAG: ${{ inputs.tag }}
+        # The whole value, never one of its lines (grep would match a line).
         run: |
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::tag must be vX.Y.Z"
             exit 1
           fi
@@ -137,7 +140,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           STAGE: ${{ matrix.stage }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 scripts/ci/release_quality.py render --stage "$STAGE" --tag "$TAG" --statuses statuses --ledger-source ledger/ledger-source.json --run-url "$RUN_URL" --out stage-statuses
+        run: python3 scripts/ci/release_quality.py render --stage "$STAGE" --tag "$TAG" --statuses statuses --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --ledger-source ledger/ledger-source.json --run-url "$RUN_URL" --out stage-statuses
 
       - name: Keep the stage's statuses
         if: always()

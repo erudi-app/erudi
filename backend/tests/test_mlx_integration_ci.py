@@ -360,6 +360,10 @@ def test_the_dispatch_inputs_fail_closed(tmp_path):
         assert frozen.returncode == 0, frozen.stdout
     bad = _dispatch_check(tmp_path, PURPOSE="run", STAGE="n1", FROZEN_FROM="v1.4.2")
     assert bad.returncode != 0 and "frozen_from must be" in bad.stdout
+    # The whole value is matched, never one of its lines.
+    for value in ("release:v1.4.2\nrelease:v1.4.3", "release:v1.4.2\n", "x\nrelease:v1.4.2"):
+        bad = _dispatch_check(tmp_path, PURPOSE="run", STAGE="n1", FROZEN_FROM=value)
+        assert bad.returncode != 0 and "frozen_from must be" in bad.stdout, repr(value)
     assert _dispatch_check(tmp_path, PURPOSE="nightly", STAGE="n1", FROZEN_FROM="").returncode != 0
 
 

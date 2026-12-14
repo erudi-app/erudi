@@ -6,6 +6,9 @@ name: Promote release
 # promote, so prod never gets version skew or a missing latest-*.yml auto-update feed.
 # It replaces the raw `gh release edit <tag> --draft=false` with a gated one-click step;
 # the human QA gate stays (you choose when to dispatch), the atomicity is enforced here.
+# It refuses while a quality stage of the tag (release-quality.yml) still runs, and
+# publishes inside the stages' annotation group, so no annotation writes mid-promotion.
+# It does not read the stages' statuses: read the draft's "Quality" blocks first.
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +20,42 @@ permissions:
   contents: write # un-draft (publish) the GitHub Release
 
 jobs:
+  # The quality stages of the tag (release-quality.yml) write on the draft
+  # while they run: no promotion while one runs. Checked here before the
+  # promotion queues in the annotation's concurrency group (queuing there
+  # first could push a stage's pending annotation out of the group), and
+  # again inside it, right before the release is published.
+  quality-stages:
+    name: No quality stage of the tag running
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Refuse while a quality stage runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+
   promote:
     name: Require all legs green, then publish
+    needs: quality-stages
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    # One writer at a time on the draft: the quality stages' annotations of
+    # the tag and this promotion share the group.
+    concurrency:
+      group: release-quality-annotate-${{ inputs.tag }}
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ inputs.tag }}
@@ -43,6 +79,14 @@ jobs:
             echo "::error::Refusing to promote $TAG — need all 5 platform legs green (got $GREEN/$TOTAL). Re-run the failed leg(s), then dispatch again."
             exit 1
           fi
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Refuse while a quality stage runs
+        run: python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
 
       - name: Promote — un-draft the release
         run: |

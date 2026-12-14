@@ -808,11 +808,12 @@ def _tag():
     return fold.SOURCES[1]
 
 
-def _run(id_, event="workflow_dispatch", branch="main", repo=REPO_ID, attempt=1):
+def _run(id_, event="workflow_dispatch", branch="main", repo=REPO_ID, attempt=1, title=""):
     return {
         "id": id_,
         "event": event,
         "head_branch": branch,
+        "display_title": title,
         "head_sha": f"{id_:040d}",
         "run_attempt": attempt,
         "created_at": f"2026-12-{id_ % 28 + 1:02d}T08:00:00Z",
@@ -828,7 +829,15 @@ def test_the_sources_are_main_dispatches_and_release_tag_pushes():
         "branch": "main",
         "kind": "calibrate",
     }
-    assert _tag() == {"workflow": "release.yml", "event": "push", "branch": "v*", "kind": "tag"}
+    # The release stages run in release-quality.yml after a release run
+    # (`workflow_run`, on main's definition); the run's name carries the tag.
+    assert _tag() == {
+        "workflow": "release-quality.yml",
+        "event": "workflow_run",
+        "branch": "main",
+        "kind": "tag",
+        "title": "Release quality ",
+    }
 
 
 def test_only_runs_of_the_repository_from_main_or_a_release_tag_are_read():
@@ -840,7 +849,14 @@ def test_only_runs_of_the_repository_from_main_or_a_release_tag_are_read():
         _run(5),
     ]
     assert [r["id"] for r in fold.select_runs(runs, _dispatch(), REPO_ID)] == [1, 5]
-    tags = [_run(6, "push", "v1.5.0"), _run(7, "push", "main"), _run(8, "push", "release")]
+    tags = [
+        _run(6, "workflow_run", title="Release quality v1.5.0"),
+        _run(7, "workflow_run", title="Release quality main"),  # no tag: the gate skipped
+        _run(8, "workflow_run", branch="feature/x", title="Release quality v1.5.0"),
+        _run(9, "push", "v1.5.0", title="Release quality v1.5.0"),
+        _run(10, "workflow_run", title="Release quality v1.5.0\nv2"),
+        _run(11, "workflow_run", repo=99, title="Release quality v1.5.0"),
+    ]
     assert [r["id"] for r in fold.select_runs(tags, _tag(), REPO_ID)] == [6]
 
 
@@ -856,7 +872,8 @@ def test_a_record_is_stamped_with_its_runs_metadata():
         "created": "2099-01-01T00:00:00Z",
         "triplets": [],
     }
-    stamped = fold.stamp(claimed, _run(706, event="push", branch="v1.5.0", attempt=2), _tag(), LEG)
+    run = _run(706, event="workflow_run", attempt=2, title="Release quality v1.5.0")
+    stamped = fold.stamp(claimed, run, _tag(), LEG)
     assert stamped["run_id"] == "706" and stamped["run_attempt"] == 2
     assert stamped["leg"] == LEG and stamped["kind"] == "tag"
     assert stamped["ref"] == "refs/tags/v1.5.0"
@@ -905,7 +922,7 @@ def test_fetch_counts_usable_records_and_reads_past_the_others(tmp_path):
 
     def open_url(url):
         calls.append(url)
-        if "/workflows/release.yml/" in url:
+        if "/workflows/release-quality.yml/" in url:
             raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
         if "/workflows/quality.yml/runs" in url:
             assert "event=workflow_dispatch" in url
@@ -939,7 +956,7 @@ def test_a_record_that_is_not_one_is_skipped(tmp_path):
     runs = [_run(910)]
 
     def open_url(url):
-        if "/workflows/release.yml/" in url:
+        if "/workflows/release-quality.yml/" in url:
             return json.dumps({"total_count": 0, "workflow_runs": []}).encode()
         if "/workflows/" in url:
             return json.dumps({"total_count": 1, "workflow_runs": runs}).encode()

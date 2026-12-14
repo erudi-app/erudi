@@ -200,8 +200,8 @@ and must not carry the CUDA runtime. Neither runs
 inference: no CI job runs a llama.cpp model, only the release QA pass on real
 hardware does. The exceptions are in `quality.yml`, below: it runs the MLX engine
 on a real model, and its N1 legs run small real models on the CPU engine and the
-MLX engine, from the sources or, at a release, on the frozen backend of the
-draft's installers.
+MLX engine, from the sources or, after a release run, on the frozen backend of
+the draft's installers.
 
 Not a gate either, and it must never become a required check:
 **`quality.yml`**, the tests on real models and against the real Hub. Its
@@ -259,15 +259,18 @@ leg's verdicts
 kept 90 days), and the `calibration` job folds the last ten calibration and tag
 runs per leg into what may be armed, what to disarm and the risk bounds (it
 arms nothing), reading the records only through the runs the Actions API lists
-(dispatches on `main`, release runs on `v*` tags, of this repository) and
-stamping each with its run's metadata; `frozen_from` (`release:vX.Y.Z`, a
-published release) and `stage` (`n1` or `cudabundle`) replay a release stage,
-its installers fetched by the workflow's own `fetch` job with its read-only
-token. `workflow_call` (inputs `frozen_from`, `stage`, no purpose) is the
-release stages' entry: `release-quality.yml` at a release run, which records
-each leg as a tag calibration run, and `release-quality-rehearsal.yml`; a call
-without its frozen source is refused, and its groups and ledger artifact carry
-the stage. A tag push runs the suite, not N1. Never in
+(dispatches on `main`, and the `Release quality <tag>` runs of
+`release-quality.yml`, of this repository) and stamping each with its run's
+metadata; `frozen_from` (`release:vX.Y.Z`, a published release) and `stage`
+(`n1` or `cudabundle`) replay a release stage, its installers fetched by the
+workflow's own `fetch` job with its read-only token. `workflow_call` (inputs
+`frozen_from`, `stage`, no purpose) is the release stages' entry:
+`release-quality.yml` after a release run (the event there is `workflow_run`),
+which records each leg as a tag calibration run, and
+`release-quality-rehearsal.yml`; a call without its frozen source is refused,
+and its groups and ledger artifact carry the stage. A frozen leg writes beside
+its status what it judged (`n1-binding-<leg>.json`), and fails its start when
+the extraction named no backend. A tag push runs the suite, not N1. Never in
 the merge queue, never at night (no `schedule`), nothing on a draft pull
 request. A new push cancels the pull request's own run; across pull requests
 each N1 leg runs one job at a time (`concurrency: quality-n1-<leg>`, one running
@@ -286,27 +289,39 @@ is. On a failure the step keeps the whole response in the assertion and the
 child's log (`ERUDI_TEST_ARTIFACTS_DIR`), and the job uploads both.
 
 **The release's quality stages** (`docs/dev/quality-gates.md`, "The release
-stages"). Once `release.yml`'s five build legs have published the draft, two
-jobs call `release-quality.yml` (`needs: build`, `if: !cancelled()`, granting
-`contents: write` and `actions: read`, no secret): `Quality (n1)` and
-`Quality (cudabundle)`. Each names its stage's legs, fetches each leg's
-installer from the draft (`fetch-draft`, `contents: write`: a draft is listed
-only to a token that may write), calls `quality.yml` with `frozen_from:
-release:<tag>` and `stage`, then `annotate` (`contents: write`,
-`scripts/ci/release_quality.py`) refuses any release that is not a draft before
-writing, puts each leg's `n1-status-<leg>.json` among the draft's assets (a
-missing status as `GATE_RED`) and rewrites the stage's "Quality" block between
-its own markers in the draft's notes. A stage never stops the draft from
-existing; a red leg is a red run and a red block, which the maintainer reads
-before the QA pass and the promotion (`release-promote.yml` counts the build
-legs only). No caller takes a `quality-` concurrency group (quality.yml's own).
+stages"). `release-quality.yml` runs when a release run completes
+(`workflow_run` on `release.yml`); `release.yml` calls nothing of it, so a
+defect on the quality side never stops the build legs or the draft. GitHub
+runs `main`'s definition at that moment: the stages a tag gets, and the engine
+and scenarios they play, are `main`'s then. Its run is named `Release quality
+<tag>`. A `gate` lets only a `v*` tag push of this repository through, with at
+least one build leg green (`release_quality.py gate`); `fetch-draft`
+(`contents: write`: a draft is listed only to a token that may write) takes
+each leg's installer from the draft; `quality-n1` and `quality-cudabundle` call
+`quality.yml` with `frozen_from: release:<tag>`; `annotate-<stage>`
+(`contents: write`, `scripts/ci/release_quality.py`) holds each status to its
+binding (the tag, the installer's sha256 the draft still holds, this run at no
+later attempt; else stale, `GATE_RED`), puts each leg's `n1-status-<leg>.json`
+among the draft's assets and rewrites the stage's "Quality" block between its
+own markers in the draft's notes, reading the release right before every
+write and writing nothing more once it finds it published; it fails when a
+status was substituted (missing, unreadable, stale). A red leg is a red run and
+a red block, which the maintainer reads before the QA pass and the promotion;
+`release-promote.yml` refuses while a `Release quality <tag>` run is in
+progress and publishes inside the annotations' concurrency group
+(`release-quality-annotate-<tag>`), and does not read the statuses. No job
+takes a `quality-` concurrency group (quality.yml's own).
 `release-quality-rehearsal.yml` (`workflow_dispatch`, `tag`) makes the same two
 calls on a published release with read-only tokens only, renders each stage's
 block to its job summary and keeps the statuses in the run's artifacts; it holds
 the place of the macOS end-to-end suite at a tag (`e2e-mac`), skipped by name
-for a tag older than `frontend/e2e`. `backend/tests/test_release_workflows.py`
-holds the permissions (each caller grants what its callee declares), the two
-stages, the draft-only annotation, the rehearsal's read-only tokens and the
+for a tag older than `frontend/e2e`. It cannot exercise the draft's fetch, the
+annotation's writes nor the `workflow_run` trigger: the throwaway tag
+`v1.4.99-rehearsal.1` must run them before the 1.5.0 tag.
+`backend/tests/test_release_workflows.py` holds the trigger and the gate,
+`release.yml` calling no quality workflow, the permissions (each caller grants
+what its callee declares) and the inputs of every call, the stages, the draft
+checks, the promotion's wait, the rehearsal's read-only tokens and the
 triggers (no `schedule`, no `pull_request_target`).
 
 ## Logs

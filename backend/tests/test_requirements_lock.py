@@ -166,13 +166,11 @@ def _workflow(name):
 @pytest.mark.unit
 @pytest.mark.parametrize("workflow", ["release.yml", "app-build-smoke.yml"])
 def test_builds_install_only_through_the_locked_script_before_freezing(workflow):
-    jobs = _workflow(workflow)["jobs"]
-    # release.yml: the build legs; its quality stages install no backend.
-    if workflow == "release.yml":
-        jobs = {"build": jobs["build"]}
     # app-build-smoke's macOS job aliases the steps of its gate job, so one
-    # set of steps stands for every job left.
-    (steps,) = {id(job["steps"]): job["steps"] for job in jobs.values()}.values()
+    # set of steps stands for every job of both workflows.
+    (steps,) = {
+        id(job["steps"]): job["steps"] for job in _workflow(workflow)["jobs"].values()
+    }.values()
     runs = [step.get("run", "") for step in steps]
     (install,) = [i for i, run in enumerate(runs) if "install_backend_requirements.sh" in run]
     (freeze,) = [i for i, run in enumerate(runs) if run.startswith("pyinstaller ")]

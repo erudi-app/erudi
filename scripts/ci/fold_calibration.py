@@ -22,9 +22,11 @@ artifact `n1-calibration-<leg>`, kept 90 days.
 
 **fetch** downloads the records the fold reads, the folding run's own
 included, through the runs the Actions API lists (`SOURCES`): the
-`workflow_dispatch` runs of `quality.yml` on `main`, and the `push` runs of
-`release.yml` on a `v*` tag, of this repository (`--repository-id`, the run
-and its head both), newest first. A run's `n1-calibration-<leg>` artifact is
+`workflow_dispatch` runs of `quality.yml` on `main`, and the `workflow_run`
+runs of `release-quality.yml` (the release stages, on `main`'s definition)
+whose run name carries a `v*` tag, of this repository (`--repository-id`, the
+run and its head both), newest first; a stage's record takes its tag from that
+run name (`refs/tags/<tag>`). A run's `n1-calibration-<leg>` artifact is
 downloaded and stamped with the run's own metadata (`stamp`: run id,
 attempt, commit, ref, time, kind, leg), whatever the record claims: a pull
 request, a fork or a branch can upload an artifact of that name, never be
@@ -86,6 +88,7 @@ import json
 import math
 import os
 import platform
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -663,10 +666,11 @@ def _opener(token: str | None) -> Callable[[str], bytes]:
 
 # Where the calibration records come from: the runs, never what a record says
 # of itself. A dispatch of this workflow on `main` (it runs `main`'s workflow
-# file, so `main`'s rules decide whether it records), and a release run pushed
-# by a `v*` tag (the release stages it calls belong to its run). A pull
-# request, a fork or a dispatch on another branch can upload an artifact of
-# the same name: none of them is listed.
+# file, so `main`'s rules decide whether it records), and the release stages
+# that follow a release run (release-quality.yml, `workflow_run`: it runs
+# `main`'s definition, and its run name, "Release quality <tag>", carries the
+# tag its gate checked). A pull request, a fork or a dispatch on another
+# branch can upload an artifact of the same name: none of them is listed.
 SOURCES = (
     {
         "workflow": "quality.yml",
@@ -674,9 +678,26 @@ SOURCES = (
         "branch": "main",
         "kind": "calibrate",
     },
-    {"workflow": "release.yml", "event": "push", "branch": "v*", "kind": "tag"},
+    {
+        "workflow": "release-quality.yml",
+        "event": "workflow_run",
+        "branch": "main",
+        "kind": "tag",
+        "title": "Release quality ",
+    },
 )
 MAX_RUNS = 200  # per source: how far back the fetch looks for a full window
+TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?")
+
+
+def _title_tag(run: dict, source: dict) -> str | None:
+    """The tag a release stage's run name carries, or None."""
+    title = str(run.get("display_title") or "")
+    prefix = source.get("title", "")
+    if not title.startswith(prefix):
+        return None
+    tag = title[len(prefix) :]
+    return tag if TAG_RE.fullmatch(tag) else None
 
 
 def _selected(run: dict, source: dict, repository_id: int) -> bool:
@@ -685,6 +706,7 @@ def _selected(run: dict, source: dict, repository_id: int) -> bool:
         and (run.get("repository") or {}).get("id") == repository_id
         and (run.get("head_repository") or {}).get("id") == repository_id
         and fnmatch.fnmatchcase(run.get("head_branch") or "", source["branch"])
+        and ("title" not in source or _title_tag(run, source) is not None)
     )
 
 
@@ -698,7 +720,8 @@ def stamp(record: dict, run: dict, source: dict, leg: str) -> dict:
     """The record as its run says: the run, the attempt, the commit, the ref,
     the time and the kind come from the Actions API, whatever it claims."""
     branch = run.get("head_branch") or ""
-    ref = f"refs/tags/{branch}" if source["event"] == "push" else f"refs/heads/{branch}"
+    tag = _title_tag(run, source) if "title" in source else None
+    ref = f"refs/tags/{tag}" if tag else f"refs/heads/{branch}"
     return {
         **record,
         "kind": source["kind"],

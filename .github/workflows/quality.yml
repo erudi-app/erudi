@@ -53,10 +53,11 @@ on:
         type: choice
         options: [n1, cudabundle]
         default: n1
-  # The release stages: a release run's (release-quality.yml, after the build
-  # legs, which fetches the draft's installers: a draft is visible only to a
-  # token that may write) and the rehearsal's (which reads a published
-  # release itself, in the `fetch` job below).
+  # The release stages: a release run's (release-quality.yml, which follows
+  # release.yml through `workflow_run`, so the event here is `workflow_run`,
+  # and fetches the draft's installers: a draft is visible only to a token
+  # that may write) and the rehearsal's (which reads a published release
+  # itself, in the `fetch` job below).
   workflow_call:
     inputs:
       frozen_from:
@@ -136,7 +137,8 @@ jobs:
             esac
           fi
           if [ -n "$FROZEN_FROM" ]; then
-            if ! printf '%s' "$FROZEN_FROM" | grep -Eq '^release:v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            # The whole value, never one of its lines (grep would match a line).
+            if ! [[ $FROZEN_FROM =~ ^release:v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
               echo "::error::frozen_from must be release:vX.Y.Z"
               exit 1
             fi
@@ -194,14 +196,14 @@ jobs:
   # A frozen run's installers, one per leg, from a published release (a frozen
   # dispatch, the rehearsal), handed to the leg as the artifact
   # `n1-frozen-<leg>`: the installer and its manifest, or the manifest alone
-  # saying why the fetch failed (scripts/ci/fetch_draft_backend.py). A release
-  # run (a tag push) fetches its draft in release-quality.yml instead, with
-  # the same steps: a draft is visible only to a token that may write the
-  # contents, which this workflow never holds.
+  # saying why the fetch failed (scripts/ci/fetch_draft_backend.py). The
+  # stages of a release run (`workflow_run`) fetch the draft in
+  # release-quality.yml instead, with the same steps: a draft is visible only
+  # to a token that may write the contents, which this workflow never holds.
   fetch:
     name: fetch (${{ matrix.leg }})
     needs: paths
-    if: inputs.frozen_from != '' && github.event_name != 'push' && needs.paths.outputs.n1_legs != '[]'
+    if: inputs.frozen_from != '' && github.event_name != 'workflow_run' && needs.paths.outputs.n1_legs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -701,7 +703,9 @@ jobs:
       # the sentinel runs), and `before_session=failure` when the fetch failed
       # for the network: the verdict's INFRA. An installer missing from the
       # release, unlike its digest or unpackable fails this step: no session
-      # starts and the status is GATE_RED.
+      # starts and the status is GATE_RED. Beside the status goes what it
+      # judges (`n1-binding-<leg>.json`: the tag, the installer's sha256, the
+      # run and its attempt), which the annotation holds it to.
       - name: Download the frozen backend's installer
         if: inputs.frozen_from != ''
         timeout-minutes: 15
@@ -716,7 +720,7 @@ jobs:
         timeout-minutes: 20
         env:
           TAG: ${{ needs.paths.outputs.frozen_tag }}
-        run: python scripts/ci/fetch_draft_backend.py extract --leg "$N1_LEG" --tag "$TAG" --asset-dir "$RUNNER_TEMP/n1-frozen/asset" --out "$RUNNER_TEMP/n1-frozen/app" --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT"
+        run: python scripts/ci/fetch_draft_backend.py extract --leg "$N1_LEG" --tag "$TAG" --asset-dir "$RUNNER_TEMP/n1-frozen/asset" --out "$RUNNER_TEMP/n1-frozen/app" --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT" --binding "$ERUDI_QUALITY_SESSION/n1-binding-$N1_LEG.json"
 
       # `--version` exits from the argument parser, before any model: the
       # binary loads and its libraries resolve. The frozen installer's server
@@ -770,12 +774,17 @@ jobs:
       #    wrong in the session; the status judges it. A failed start skips
       #    the provisioning and the tests; stop and status still run. A frozen
       #    leg starts the release's backend (`--backend-exe`), a source leg
-      #    run.py with the venv's Python.
+      #    run.py with the venv's Python; a frozen leg without its backend
+      #    fails, never falling back to the sources.
       - name: Start the session
         id: start
         continue-on-error: true
         timeout-minutes: 15
         run: |
+          if [ -n "$N1_FROZEN_FROM" ] && [ -z "$N1_BACKEND_EXE" ]; then
+            echo "::error::a frozen leg ($N1_FROZEN_FROM) has no N1_BACKEND_EXE: the extraction did not name the backend"
+            exit 1
+          fi
           cd backend
           first=${N1_PROFILES%% *}
           backend=()
@@ -903,7 +912,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: n1-status-${{ matrix.leg }}
-          path: ${{ runner.temp }}/n1-session/n1-status-${{ matrix.leg }}.json
+          # The binding (a frozen leg's) travels with the status it vouches for.
+          path: |
+            ${{ runner.temp }}/n1-session/n1-status-${{ matrix.leg }}.json
+            ${{ runner.temp }}/n1-session/n1-binding-${{ matrix.leg }}.json
           if-no-files-found: warn
           retention-days: 30
           overwrite: true

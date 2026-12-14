@@ -11,19 +11,14 @@ name: Release
 # app-update.yml at build time, so a user picks cpu-vs-cuda once at download and
 # then auto-updates within that channel. On every Windows and Linux leg, the cuda
 # legs included, CI starts the bundled CPU inference binary, but it can run no
-# inference on a GPU (no GPU runner, and the CUDA binaries need an NVIDIA driver to
-# load at all), so a tag publishes a DRAFT that is QA'd on real hardware before
-# promotion (see docs/dev/release-qa-checklist.md).
+# inference (no GPU runner, and the CUDA binaries need an NVIDIA driver to load at
+# all), so a tag publishes a DRAFT that is QA'd on real hardware before promotion
+# (release.yml only builds + publishes the draft — see docs/dev/release-qa-checklist.md).
 #
-# Once the build legs have published the draft, two quality stages
-# (release-quality.yml) test the frozen backend inside its installers, with small
-# real models on the hosted runners (docs/dev/quality-gates.md, "The release
-# stages"): `quality-n1` plays N1 on the backend of the Linux, Windows CPU and
-# macOS installers, `quality-cudabundle` the release subset on the two CUDA
-# installers' backend, without a GPU. Each stage puts its legs' statuses
-# (`n1-status-<leg>.json`) among the draft's assets and its "Quality" block in the
-# draft's notes; a stage never touches a published release, and never stops the
-# draft from existing.
+# When this run completes, release-quality.yml (`workflow_run`, main's definition)
+# tests the frozen backend inside the draft's installers and annotates the draft
+# (docs/dev/quality-gates.md, "The release stages"). This workflow calls nothing
+# of it: a defect on the quality side can never stop the build legs or the draft.
 on:
   push:
     tags:
@@ -527,34 +522,3 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --mac --config electron-builder.yml --prepackaged dist/mac-arm64/Erudi.app --publish always
-
-  # ── The quality stages, on the draft the build legs published ─────────────
-  # Each runs whatever the build legs concluded: a leg whose installer is not
-  # on the draft is a GATE_RED status, never a stage skipped. Their names
-  # never start with "build": release-promote.yml counts the build legs by
-  # name. The caller grants the union of what release-quality.yml's jobs
-  # declare (contents: write for the draft's fetch and annotation, actions:
-  # read for quality.yml's calibration fold); no secret is passed.
-  quality-n1:
-    name: Quality (n1)
-    needs: build
-    if: ${{ !cancelled() }}
-    permissions:
-      contents: write
-      actions: read
-    uses: ./.github/workflows/release-quality.yml
-    with:
-      tag: ${{ github.ref_name }}
-      stage: n1
-
-  quality-cudabundle:
-    name: Quality (cudabundle)
-    needs: build
-    if: ${{ !cancelled() }}
-    permissions:
-      contents: write
-      actions: read
-    uses: ./.github/workflows/release-quality.yml
-    with:
-      tag: ${{ github.ref_name }}
-      stage: cudabundle
