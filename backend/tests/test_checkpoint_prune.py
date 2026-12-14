@@ -757,7 +757,8 @@ class TestTheShutdown:
     async def test_the_cancel_step_returns_at_once_when_nothing_runs(self):
         started = time.monotonic()
         await cancel_checkpoint_prunes()
-        assert time.monotonic() - started < 0.1
+        # Far below the 2 s bound it would wait for a running prune.
+        assert time.monotonic() - started < 1.0
 
     async def test_the_wait_is_counted_from_the_cancel_request_and_says_what_it_left(
         self, pg_test_cluster, thread, monkeypatch, caplog

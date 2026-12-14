@@ -57,9 +57,11 @@ def test_custom_prompt_appended():
 
 
 def test_param_size_none_falls_back():
-    # m4: defensive fallback when a seeded model has no param_size.
-    p = build_agent_system_prompt(_Llm(param_size=None))
-    assert isinstance(p, str) and len(p) > 0
+    # m4: defensive fallback when a seeded model has no param_size: it is
+    # treated as a 2B model.
+    assert build_agent_system_prompt(_Llm(param_size=None)) == build_agent_system_prompt(
+        _Llm(param_size=2)
+    )
 
 
 def test_plain_prompt_is_unchanged_by_kb_composition():

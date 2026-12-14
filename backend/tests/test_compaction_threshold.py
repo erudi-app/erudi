@@ -395,19 +395,11 @@ class TestUserSettingsCompactionThreshold:
 
     def test_put_threshold_leaves_the_other_settings_untouched(self, client):
         client.put("/erudi/user_settings/", json={"language": "fr"})
+        before = client.get("/erudi/user_settings/").json()
         response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": 60})
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "fr",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 60,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
+        expected = {**before, "default_compaction_threshold": 60}
+        assert response.json() == expected
+        assert client.get("/erudi/user_settings/").json() == expected
 
 
 class TestConversationCompactionThreshold:

@@ -460,7 +460,9 @@ class TestAQueryAfterTheStop:
         events: list = []
 
         task = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
-        await asyncio.sleep(0.1)
+        # The turn is registered, so it is past the refusal at its start and
+        # the stop reaches it while it waits for the earlier work.
+        await _until(lambda: "turn" in conversation_turns.open_work(conversation.id))
         interrupt_active_turns()
         conversation_turns.end(conversation.id, earlier)
         await asyncio.wait_for(task, 10)

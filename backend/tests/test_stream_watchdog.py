@@ -104,9 +104,9 @@ async def test_a_first_chunk_inside_a_long_budget_survives_a_short_inter_budget(
     # budget is NOT a hang, and must not be cut. A single uniform timeout of
     # ``inter_budget_s`` would have killed this stream.
     chunks = await _drain(
-        _scripted([(0.15, "first"), (0.01, "second")]),
-        first_budget_s=0.4,
-        inter_budget_s=0.05,
+        _scripted([(0.3, "first"), (0, "second")]),
+        first_budget_s=1.0,
+        inter_budget_s=0.1,
     )
 
     assert chunks == ["first", "second"]

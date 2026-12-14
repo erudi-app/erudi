@@ -2626,15 +2626,11 @@ def test_summarization_triggers_clamps_a_tiny_window_to_at_least_one():
 
 
 def _compaction_tokens(allocated, memory):
-    # Mirror ``_build_middleware`` exactly: a KNOWN memory ceiling is clamped up
-    # to >= 1 before folding (the compact-ASAP safety net for the corner where
-    # the model's fixed part alone already fills the memory budget), then
-    # canonical_working takes the min.
-    from src.engines.working_window import canonical_working_window
-
-    if memory is not None:
-        memory = max(1, memory)
-    working = canonical_working_window(allocated, memory)
+    # The token trigger the production fold gives: ``_fold_windows`` clamps a
+    # known memory ceiling and folds it with the allocated window, then
+    # ``summarization_triggers`` takes 80 % of the working window.
+    budget = SimpleNamespace(tokens_at_ceiling=lambda: memory) if memory is not None else None
+    _, working = AgentRunner._fold_windows(allocated, budget)
     triggers = dict(runner_module.summarization_triggers(working, 80))
     return triggers.get("tokens")
 

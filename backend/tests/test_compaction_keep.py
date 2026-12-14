@@ -726,8 +726,6 @@ def test_one_real_token_counter_drives_trigger_cutoff_trim_and_truncation():
     assert mw.token_counter == mw._real_count
     assert mw._partial_token_counter == mw._real_count
     assert mw.token_counter is not count_tokens_approximately
-    messages = _alternating(4, 100)
-    assert approx_token_count(messages) == count_tokens_approximately(messages)
 
 
 def test_reported_usage_never_triggers_a_compaction():

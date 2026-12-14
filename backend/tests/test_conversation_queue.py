@@ -1012,7 +1012,7 @@ class TestSettle:
         real = ConversationQueueService._settle_conversation
 
         async def settle_conversation(self, conversation_id):
-            kinds.extend(conversation_turns._open.get(conversation_id, {}).values())
+            kinds.extend(conversation_turns.open_work(conversation_id))
             return await real(self, conversation_id)
 
         monkeypatch.setattr(ConversationQueueService, "_settle_conversation", settle_conversation)
