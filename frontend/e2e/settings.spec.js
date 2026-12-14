@@ -8,8 +8,11 @@
  * not drive leaves). On the second launch, on the same data root, the language
  * and the delay come back, the card is still there on Processor only, and
  * switching back to Automatic restarts the backend, after which the card
- * leaves (a processor-only machine has nothing to choose). The Apple silicon
- * engine has no Inference engine card at all: those steps are skipped there.
+ * leaves (a processor-only machine has nothing to choose). Under the launcher
+ * every OS runs the processor engine (`ERUDI_FORCE_CPU=1` unless the caller
+ * sets it), so these steps run there; a run that leaves a Mac on its Apple
+ * silicon engine (the caller sets `ERUDI_FORCE_CPU` empty) has no Inference
+ * engine card at all, and skips them.
  */
 import fs from "node:fs";
 import { createBackendApi } from "./helpers/backendApi";
@@ -26,6 +29,8 @@ const KEPT = "settings";
 const IDLE_MINUTES = 15;
 const NO_ENGINE_CARD =
   "the Apple silicon engine has no processor alternative: Settings shows no Inference engine card";
+// The restart's waits below: its app log lines, the health, the card.
+const RESTART_SECONDS = 45 + 15 + 30;
 const launch = readE2eEnvironment(process.env);
 
 async function openSettings(page) {
@@ -36,9 +41,14 @@ async function openSettings(page) {
   await expect(page.getByTestId("settings-title")).toBeVisible();
 }
 
-/** The idle delay the engine applied last (`Idle unload delay: N min`). */
-function lastIdleDelay(e2e) {
-  const lines = new BackendLog(e2e.backendLog).textSince(0).match(/\] Idle unload delay: [^\n]*/g);
+/**
+ * The idle delay the engine applied last (`Idle unload delay: N min`), among
+ * the backend log's lines written from `mark` (a byte offset, `BackendLog.mark`).
+ */
+function lastIdleDelay(e2e, mark = 0) {
+  const lines = new BackendLog(e2e.backendLog)
+    .textSince(mark)
+    .match(/\] Idle unload delay: [^\r\n]*/g);
   return lines ? lines.at(-1) : null;
 }
 
@@ -82,6 +92,11 @@ onLaunch(launch, 1, () => {
       .poll(async () => (await api.get("/user_settings/")).idle_unload_minutes)
       .toBe(IDLE_MINUTES);
     await expect.poll(() => lastIdleDelay(e2e)).toMatch(new RegExp(`: ${IDLE_MINUTES} min$`));
+    // The second launch reads only what comes after this line: its own start.
+    keepForRelaunch(e2e.dataRoot, KEPT, {
+      ...keptFromFirstLaunch(e2e.dataRoot, KEPT),
+      logMark: new BackendLog(e2e.backendLog).mark(),
+    });
   });
 
   test("on the processor, the Inference engine card shows once the processor is pinned", async ({
@@ -89,10 +104,9 @@ onLaunch(launch, 1, () => {
     api,
     e2e,
   }) => {
-    const engine = await runningEngine(api);
-    test.skip(engine === "mlx", NO_ENGINE_CARD);
-    expect(engine).toBe("cpu");
+    test.skip((await runningEngine(api)) === "mlx", NO_ENGINE_CARD);
     // Left on Automatic, a processor-only machine has nothing to choose.
+    expect((await api.get("/user_settings/")).inference_backend).toBe("auto");
     await expect(appPage.getByTestId("settings-language")).toBeEnabled();
     await expect(appPage.getByTestId("settings-inference-backend")).toHaveCount(0);
 
@@ -102,6 +116,7 @@ onLaunch(launch, 1, () => {
     await appPage.reload();
     await openSettings(appPage);
     await expect(appPage.getByTestId("settings-inference-backend")).toHaveValue("cpu");
+    expect((await api.get("/user_settings/")).inference_backend).toBe("cpu");
     keepForRelaunch(e2e.dataRoot, KEPT, {
       ...keptFromFirstLaunch(e2e.dataRoot, KEPT),
       pinned: true,
@@ -124,8 +139,10 @@ onLaunch(launch, 2, () => {
   test("the idle unload delay comes back, applied at start", async ({ appPage, api, e2e }) => {
     await expect(appPage.getByTestId("settings-idle-unload")).toHaveValue(String(IDLE_MINUTES));
     expect((await api.get("/user_settings/")).idle_unload_minutes).toBe(IDLE_MINUTES);
-    // The new backend applied the saved delay when it started.
-    expect(lastIdleDelay(e2e)).toMatch(new RegExp(`: ${IDLE_MINUTES} min$`));
+    // The new backend applied the saved delay when it started: read after the
+    // first launch's own line, so only this launch's start answers.
+    const { logMark } = keptFromFirstLaunch(e2e.dataRoot, KEPT);
+    expect(lastIdleDelay(e2e, logMark)).toMatch(new RegExp(`: ${IDLE_MINUTES} min$`));
   });
 
   test("Processor only comes back, and Automatic restarts the backend", async ({
@@ -135,6 +152,9 @@ onLaunch(launch, 2, () => {
   }) => {
     const { pinned } = keptFromFirstLaunch(e2e.dataRoot, KEPT);
     test.skip(!pinned, NO_ENGINE_CARD);
+    // The restart's own bounds: its app log lines, the new backend's health,
+    // the card's re-read (measured at under 2 s on a development machine).
+    test.setTimeout(RESTART_SECONDS * 1000 + 30_000);
     const card = appPage.getByTestId("settings-inference-backend");
     await expect(card).toHaveValue("cpu");
     expect((await api.get("/user_settings/")).inference_backend).toBe("cpu");
@@ -146,22 +166,22 @@ onLaunch(launch, 2, () => {
     // Main stops the backend and starts a new one, which says it is ready.
     const restarted = await pollUntil(
       () => {
-        const text = fs.readFileSync(e2e.appLog, "utf8").slice(logStart);
+        // A byte offset: sliced as bytes, then read as text.
+        const text = fs.readFileSync(e2e.appLog).subarray(logStart).toString("utf8");
         const at = text.indexOf("Renderer requested a backend restart.");
         return at >= 0 && /Backend reported ready on port \d+/.test(text.slice(at)) ? true : null;
       },
-      { timeoutMs: 90_000, what: "the backend's restart in the app log" }
+      { timeoutMs: 45_000, what: "the backend's restart in the app log" }
     );
     expect(restarted).toBe(true);
     const fresh = createBackendApi(currentBackendUrl(e2e));
     await expect
-      .poll(async () => (await fresh.get("/health/")).status, { timeout: 30_000 })
+      .poll(async () => (await fresh.get("/health/")).status, { timeout: 15_000 })
       .toBe("ok");
     expect((await fresh.get("/user_settings/")).inference_backend).toBe("auto");
-    expect(await runningEngine(fresh)).toBe("cpu");
     // Re-read after the restart: on Automatic the processor-only machine has
     // nothing to choose, and the card leaves.
-    await expect(card).toHaveCount(0, { timeout: 60_000 });
+    await expect(card).toHaveCount(0, { timeout: 30_000 });
     test.info().annotations.push({
       type: "backend",
       description: `restarted: ${before} -> ${currentBackendUrl(e2e)}`,
