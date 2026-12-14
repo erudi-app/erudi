@@ -37,7 +37,6 @@ export const HF_FIXTURES = {
     link: "erudi-e2e/Erudi-Fixture-Slow-GGUF",
     weights: ["erudi-fixture-slow-f16.gguf"],
     size: SLOW_SIZE,
-    holdToken: SLOW_HOLD_TOKEN,
     capabilities: TOOLS_NO_VISION,
   },
   /** Its weights answer 429 to the first GET, then are served. */

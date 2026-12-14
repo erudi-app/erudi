@@ -114,11 +114,12 @@ describe("provisionModel", () => {
 });
 
 describe("waitForDownload", () => {
-  it("answers a cancelled job instead of throwing when asked to", async () => {
+  it("throws at once on a cancelled job", async () => {
     const backend = fakeBackend({ terminal: "cancelled" });
     const api = createBackendApi(await serve(backend.handler));
-    const job = await waitForDownload(api, 7, { intervalMs: 5, accept: ["cancelled"] });
-    expect(job.status).toBe("cancelled");
+    const error = await waitForDownload(api, 7, { intervalMs: 5 }).catch((e) => e);
+    expect(error).toBeInstanceOf(DownloadFailedError);
+    expect(error.status).toBe("cancelled");
   });
 
   it("gives up after its timeout, naming the job", async () => {

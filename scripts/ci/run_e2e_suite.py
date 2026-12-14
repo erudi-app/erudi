@@ -112,10 +112,11 @@ def group_problems(groups: dict, e2e_dir) -> list:
 
 def worst_case_seconds(group_count: int) -> float:
     """The longest a run of `group_count` groups can take with the launcher's
-    default bounds: per group, the Hugging Face mock's start, Xvfb, the DevTools wait, the backend's port and
-    health, the suite and its kill, then every graceful close stage (two on
-    Windows and Linux, each waiting Electron's grace), the kill, the port
-    release and the Hugging Face mock's stop."""
+    default bounds: per group, the Hugging Face mock's start, Xvfb, the
+    DevTools wait, the backend's port and health, the suite and its kill, then
+    every graceful close stage (two on Windows and Linux, each waiting
+    Electron's grace), the kill, the port release and the Hugging Face mock's
+    stop."""
     per_group = (
         launch.HF_MOCK_START_SECONDS
         + launch.XVFB_START_SECONDS

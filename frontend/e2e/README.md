@@ -110,7 +110,7 @@ Import `test` and `expect` from `./fixtures`, not from `@playwright/test`:
 
 | Fixture                | Scope           | What it gives                                                                                                         |
 | ---------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `hfEndpoint`, `summaryFile`                 |
+| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `summaryFile`                               |
 | `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and `failure.png` under `test-results/`  |
 | `api`                  | test            | `get`, `post`, `put`, `patch`, `delete` on `/erudi/...`; a non-2xx answer throws `BackendApiError` (`status`, `body`) |
 | `controlDir`           | test            | the mock's control directory                                                                                          |

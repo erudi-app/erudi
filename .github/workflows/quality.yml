@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       purpose:
-        description: 'run: the MLX integration suite. calibrate: runs no test job (the integration suite does not run on calibrate).'
+        description: 'run: the MLX integration suite and the Hugging Face mock contract. calibrate: runs no test job (neither runs on calibrate).'
         type: choice
         options: [run, calibrate]
         default: run

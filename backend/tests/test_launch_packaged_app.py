@@ -9,13 +9,13 @@ fake HTTP server, the real shutdown stages against fake apps (one that exits on
 import http.server
 import importlib.util
 import json
-import urllib.request
 import os
 import pathlib
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 import pytest
 import yaml

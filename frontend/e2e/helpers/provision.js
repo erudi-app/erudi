@@ -35,21 +35,17 @@ async function sleep(ms) {
 /**
  * Poll `GET /llms/downloads/{jobId}/status` until the job ends. A `completed`
  * job is answered; a `failed` or `cancelled` one throws `DownloadFailedError`
- * at once unless its status is in `accept`.
+ * at once.
  * @param {ReturnType<import("./backendApi").createBackendApi>} api
  * @param {number} jobId
- * @param {{timeoutMs?: number, intervalMs?: number, accept?: string[]}} [options]
+ * @param {{timeoutMs?: number, intervalMs?: number}} [options]
  */
-export async function waitForDownload(
-  api,
-  jobId,
-  { timeoutMs = 120000, intervalMs = 250, accept = [] } = {}
-) {
+export async function waitForDownload(api, jobId, { timeoutMs = 120000, intervalMs = 250 } = {}) {
   const deadline = Date.now() + timeoutMs;
   let last = null;
   for (;;) {
     last = await api.get(`/llms/downloads/${jobId}/status`);
-    if (last.status === "completed" || accept.includes(last.status)) return last;
+    if (last.status === "completed") return last;
     if (last.status === "failed" || last.status === "cancelled") {
       throw new DownloadFailedError(last);
     }

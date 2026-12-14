@@ -20,8 +20,7 @@ function port(env, name) {
 /**
  * @param {object} env - `process.env`.
  * @returns {{cdpUrl: string, backendUrl: string, dataRoot: string, backendLog: string,
- *   appLog: string, controlDir: string | null, hfEndpoint: string | null,
- *   allowedErrorsFile: string,
+ *   appLog: string, controlDir: string | null, allowedErrorsFile: string,
  *   summaryFile: string | null}}
  */
 export function readE2eEnvironment(env) {
@@ -42,8 +41,6 @@ export function readE2eEnvironment(env) {
     backendLog: path.join(dataRoot, "logs", "backend.log"),
     appLog: path.join(dataRoot, "logs", "erudi-backend.log"),
     controlDir: env.ERUDI_MOCK_CONTROL_DIR || null,
-    // The Hugging Face mock every Hub request of the app goes to (--e2e).
-    hfEndpoint: env.HF_ENDPOINT || null,
     // The records the tests allowed (helpers/backendLog.js), for the scan of
     // the whole run at its end (globalTeardown.js).
     allowedErrorsFile: path.join(dataRoot, "e2e-allowed-backend-errors.ndjson"),

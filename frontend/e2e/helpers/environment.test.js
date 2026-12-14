@@ -31,12 +31,6 @@ describe("readE2eEnvironment", () => {
     expect(readE2eEnvironment(BASE).controlDir).toBeNull();
   });
 
-  it("knows the Hugging Face mock the app was pointed at", () => {
-    const url = "http://127.0.0.1:50123";
-    expect(readE2eEnvironment({ ...BASE, HF_ENDPOINT: url }).hfEndpoint).toBe(url);
-    expect(readE2eEnvironment(BASE).hfEndpoint).toBeNull();
-  });
-
   it("refuses to run outside the launcher, naming what is missing", () => {
     expect(() => readE2eEnvironment({})).toThrow(/ERUDI_E2E_CDP_PORT/);
     expect(() => readE2eEnvironment({})).toThrow(/launch_packaged_app\.py/);
