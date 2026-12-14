@@ -20,15 +20,6 @@
     },
     "steps": [
       {
-        "do": "ask",
-        "label": "base",
-        "lang": "en",
-        "question": "Suggest a name for a black cat.",
-        "checks": [
-          "@protocol"
-        ]
-      },
-      {
         "do": "ingest",
         "label": "job",
         "args": {
@@ -41,6 +32,15 @@
           "K1",
           "K2",
           "M5"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "base",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": [
+          "@protocol"
         ]
       },
       {

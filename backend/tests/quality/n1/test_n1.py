@@ -1,7 +1,6 @@
-"""The N1 scenarios on the session's models: one test per (model, scenario
-file) the plan runs under the session's current profile; a pair the plan does
-not run is listed as skipped with the reason of every scenario in it
-(`not_measured`), never left out.
+"""The N1 scenarios on the session's models: one test per (model, scenario)
+the plan runs under the session's current profile; a pair the plan does not
+run is listed as skipped with its reason (`not_measured`), never left out.
 
     cd backend
     ERUDI_QUALITY_SESSION=<folder> python -m pytest tests/quality/n1 \\
@@ -45,20 +44,20 @@ def _cases():
     ]
     params = []
     for case in n1_cases(state.leg, planned, load_scenarios(SCENARIOS_DIR), profile):
-        case_id = case.model if case.source is None else f"{case.model}-{Path(case.source).stem}"
+        case_id = case.model if case.scenario is None else f"{case.model}-{case.scenario}"
         if case.runs:
-            # Each test plays a whole file: its own timeout, the sum of its steps'
-            # bounds (plan.time_budget), not pytest.ini's 600 s.
+            # Each test plays one scenario: its own timeout, the sum of its
+            # steps' bounds (plan.time_budget), not pytest.ini's 600 s.
             marks = pytest.mark.timeout(case.timeout_s)
         else:
             marks = pytest.mark.skip(reason=case.reason)
-        params.append(pytest.param(case.model, case.source, id=case_id, marks=marks))
+        params.append(pytest.param(case.model, case.scenario, id=case_id, marks=marks))
     return params
 
 
-@pytest.mark.parametrize("model,source", _cases())
-def test_n1(quality_session, model, source):
-    scenarios = [s for s in load_scenarios(SCENARIOS_DIR) if s.source == source]
+@pytest.mark.parametrize("model,scenario", _cases())
+def test_n1(quality_session, model, scenario):
+    scenarios = [s for s in load_scenarios(SCENARIOS_DIR) if s.id == scenario]
     result = run_model(quality_session, model, scenarios)
     failing = [
         f"{entry['id']}:{v['step']}:{v['check']} {v['detail']}"
@@ -66,6 +65,6 @@ def test_n1(quality_session, model, source):
         for v in entry.get("verdicts", [])
         if v["status"] == "fail"
     ]
-    print(json.dumps({"model": model, "file": source, "summary": result["summary"]}))
+    print(json.dumps({"model": model, "scenario": scenario, "summary": result["summary"]}))
     for line in failing:
         print(f"  fail: {line}")

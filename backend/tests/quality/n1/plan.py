@@ -26,6 +26,7 @@ from typing import Any
 
 from ..engine import ModelInfo, RunContext, Scenario, load_scenarios, skip_reason
 from ..engine.actions import LOCK_POLL_LIMIT_S, STOP_LOCK_LIMIT_S, STOP_ROW_LIMIT_S
+from ..engine.checks import DURATION_CAP_S, DURATION_FIRST_LOAD_S
 from ..engine.scenario import LEGS
 from ..session.api import (
     EMBEDDING_LIMIT_S,
@@ -33,7 +34,6 @@ from ..session.api import (
     SENTINEL_READY_S,
     SENTINEL_REQUEST_S,
     SENTINEL_STOP_S,
-    STREAM_TIMEOUT_S,
     TITLE_TIMEOUT_S,
     UNLOAD_LIMIT_S,
 )
@@ -45,22 +45,30 @@ SCENARIOS_DIR = QUALITY / "scenarios"
 CALIBRATION_FILE = QUALITY / "calibration.json"
 RUN, NOT_MEASURED = "run", "not_measured"
 
-# The longest each step may take before its own bound ends it: a turn's
-# stream read timeout and the lock wait, a stop's wait for a load, an
-# ingestion's (the embedding model's download and the job), the sentinel's
-# server. One N1 test plays a whole file (every sample of every scenario):
-# its pytest timeout is the sum, a hang guard far above the durations S5
-# judges, never a judge itself (pytest.ini's 600 s would cut a file short).
-TURN_BOUND_S = STREAM_TIMEOUT_S + LOCK_POLL_LIMIT_S
+# The longest each step may take before its own bound ends it. A turn is
+# bounded by twice S5's ceiling (600 s for the turn that loads the model,
+# 300 s otherwise) and the lock wait; a turn whose stream falls silent longer
+# than its read timeout aborts the whole run at once (SessionAborted). A stop
+# adds its wait for a load, an ingestion its embedding model and its job, the
+# sentinel its server. One N1 test plays one scenario on one model: its pytest
+# timeout is the sum, a hang guard above the durations S5 judges, never a
+# judge itself (pytest.ini's 600 s would cut a scenario short).
+FIRST_TURN_BOUND_S = 2 * DURATION_FIRST_LOAD_S + LOCK_POLL_LIMIT_S
+TURN_BOUND_S = 2 * DURATION_CAP_S + LOCK_POLL_LIMIT_S
 COLD_START_BOUND_S = UNLOAD_LIMIT_S
 TEST_MARGIN_S = 120.0
+# No N1 test may run longer than this: the longest scenario's budget, with
+# room; a scenario beyond it is split (test_n1_files.py holds it).
+MAX_TEST_BUDGET_S = 75 * 60
+_TURNS = ("ask", "regenerate", "queue", "assistant_ask", "unload_ask")
 
 
-def _step_bound(step) -> float:
-    if step.do in ("ask", "regenerate", "queue", "assistant_ask"):
-        return TURN_BOUND_S
+def _step_bound(step, loads: bool) -> float:
+    turn = FIRST_TURN_BOUND_S if loads else TURN_BOUND_S
     if step.do == "unload_ask":
-        return UNLOAD_LIMIT_S + TURN_BOUND_S
+        return UNLOAD_LIMIT_S + FIRST_TURN_BOUND_S  # it loads the model again
+    if step.do in _TURNS:
+        return turn
     if step.do == "stop":
         return TURN_BOUND_S + STOP_LOCK_LIMIT_S + STOP_ROW_LIMIT_S
     if step.do == "title":
@@ -74,21 +82,27 @@ def _step_bound(step) -> float:
 
 
 def time_budget(scenarios: Iterable[Scenario]) -> int:
-    """The pytest timeout of a test playing these scenarios (seconds)."""
+    """The pytest timeout of a test playing these scenarios (seconds). The
+    first turn of a scenario's first sample loads the model (a cold start)."""
     total = TEST_MARGIN_S
     for scenario in scenarios:
-        per_sample = sum(_step_bound(step) for step in scenario.steps)
-        total += COLD_START_BOUND_S + scenario.samples * per_sample
+        total += COLD_START_BOUND_S
+        for sample in range(scenario.samples):
+            loading = sample == 0
+            for step in scenario.steps:
+                total += _step_bound(step, loading and step.do in _TURNS)
+                if step.do in _TURNS:
+                    loading = False
     return int(total)
 
 
 @dataclass(frozen=True)
 class Case:
-    """One N1 test: a model and a scenario file. `runs`: the plan runs at least
-    one of its scenarios (`scenarios`, in file order) under the profile; else
-    `reason` says why every one is `not_measured`."""
+    """One N1 test: a model and a scenario. `runs`: the plan runs it under the
+    profile; else `reason` says why it is `not_measured`."""
 
     model: str
+    scenario: str | None
     source: str | None
     runs: bool
     reason: str | None
@@ -153,38 +167,30 @@ def build_plan(leg: str, models: Iterable[PlannedModel], scenarios: list[Scenari
     return cells
 
 
-def runnable_files(cells: Iterable[Cell]) -> dict[tuple[str, str], list[str]]:
-    """(model, profile) -> the scenario files with at least one cell to run."""
-    files: dict[tuple[str, str], set[str]] = {}
-    for cell in cells:
-        files.setdefault((cell.model, cell.profile), set())
-        if cell.status == RUN:
-            files[(cell.model, cell.profile)].add(cell.source)
-    return {key: sorted(sources) for key, sources in files.items()}
-
-
 def n1_cases(
     leg: str, models: list[PlannedModel], scenarios: list[Scenario], profile: str
 ) -> list[Case]:
-    """The N1 tests of a session under `profile`: one per (model, scenario file)."""
+    """The N1 tests of a session under `profile`: one per (model, scenario)."""
     cells = build_plan(leg, models, scenarios)
-    runnable = runnable_files(cells)
     by_id = {s.id: s for s in scenarios}
     cases = []
     for model in models:
         if profile not in model.profiles:
             why = f"not_measured: {model.key} does not run under the profile {profile}"
-            cases.append(Case(model.key, None, False, why, None))
+            cases.append(Case(model.key, None, None, False, why, None))
             continue
-        mine = [c for c in cells if c.model == model.key and c.profile == profile]
-        for source in sorted({c.source for c in mine}):
-            in_file = [c for c in mine if c.source == source]
-            if source in runnable.get((model.key, profile), []):
-                played = tuple(by_id[c.scenario] for c in in_file if c.status == RUN)
-                cases.append(Case(model.key, source, True, None, time_budget(played), played))
+        for cell in cells:
+            if cell.model != model.key or cell.profile != profile:
                 continue
-            reasons = "; ".join(f"{c.scenario}: {c.reason}" for c in in_file)
-            cases.append(Case(model.key, source, False, f"not_measured: {reasons}", None))
+            if cell.status == RUN:
+                played = (by_id[cell.scenario],)
+                budget = time_budget(played)
+                cases.append(
+                    Case(model.key, cell.scenario, cell.source, True, None, budget, played)
+                )
+            else:
+                why = f"not_measured: {cell.reason}"
+                cases.append(Case(model.key, cell.scenario, cell.source, False, why, None))
     return cases
 
 

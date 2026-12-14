@@ -302,10 +302,10 @@ def test_every_model_runs_something_under_each_of_its_profiles(specs, scenarios)
     nothing, which the status counts red."""
     for leg in LEGS:
         cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
-        runnable = n1_plan.runnable_files(cells)
+        runnable = {(c.model, c.profile) for c in cells if c.status == "run"}
         for spec in n1_plan.leg_models(specs, leg):
             for profile in spec.profiles:
-                assert runnable.get((spec.key, profile)), (leg, spec.key, profile)
+                assert (spec.key, profile) in runnable, (leg, spec.key, profile)
 
 
 @pytest.mark.unit
@@ -327,9 +327,12 @@ def test_the_sentinel_is_not_measured_on_the_mlx_leg_and_says_why(specs, scenari
 
 
 @pytest.mark.unit
-def test_every_n1_test_carries_a_timeout_from_its_scenarios(specs, scenarios):
-    """pytest's default timeout (600 s) would cut one N1 test, which plays a
-    whole file; each test carries the sum of its steps' own bounds instead."""
+def test_every_n1_test_carries_a_timeout_from_its_scenario(specs, scenarios):
+    """One N1 test per (model, scenario): pytest's default timeout (600 s)
+    would cut one short; each carries the sum of its steps' bounds instead, a
+    turn bounded by twice S5's ceiling (600 s for the turn that loads the
+    model, 300 s otherwise), and none runs for hours."""
+    longest = 0
     for leg in LEGS:
         planned = n1_plan.static_models(specs, leg)
         cases = n1_plan.n1_cases(leg, planned, scenarios, "default")
@@ -338,11 +341,29 @@ def test_every_n1_test_carries_a_timeout_from_its_scenarios(specs, scenarios):
             if not case.runs:
                 assert case.reason.startswith("not_measured: "), case
                 continue
-            played = [s for s in case.scenarios]
-            assert case.timeout_s == n1_plan.time_budget(played) > 600, case
-    format_file = [s for s in scenarios if s.source == "format.json"]
-    # A turn is bounded by the stream's read timeout; nine samples of a turn or two.
-    assert n1_plan.time_budget(format_file) >= 12 * n1_plan.TURN_BOUND_S
+            (scenario,) = case.scenarios
+            assert case.scenario == scenario.id
+            assert case.timeout_s == n1_plan.time_budget([scenario]), case
+            longest = max(longest, case.timeout_s)
+    assert 600 < longest <= n1_plan.MAX_TEST_BUDGET_S <= 75 * 60, longest
+    assert n1_plan.FIRST_TURN_BOUND_S == 2 * 600 + n1_plan.LOCK_POLL_LIMIT_S
+    assert n1_plan.TURN_BOUND_S == 2 * 300 + n1_plan.LOCK_POLL_LIMIT_S
+
+
+@pytest.mark.unit
+def test_a_scenario_over_the_longest_budget_is_refused():
+    """The guard can fail: nine turns that each may load a model exceed it."""
+    from tests.quality.engine import load_scenario
+
+    heavy = load_scenario(
+        {
+            "schema": 1,
+            "id": "n1.heavy",
+            "samples": 9,
+            "steps": [{"do": "unload_ask", "question": "Q?", "checks": ["M1"]}] * 1,
+        }
+    )
+    assert n1_plan.time_budget([heavy]) > n1_plan.MAX_TEST_BUDGET_S
 
 
 @pytest.mark.unit
