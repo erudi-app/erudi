@@ -366,7 +366,9 @@ class LiveSession(Session):
         try:
             with self._log_file().open("rb") as handle:
                 handle.seek(mark[1] if same else 0)
-                return handle.read().decode("utf-8", "replace")
+                # The backend log is written in text mode: CRLF on Windows.
+                # The checks read lines, the same on every OS.
+                return handle.read().decode("utf-8", "replace").replace("\r\n", "\n")
         except FileNotFoundError:
             return None
 
