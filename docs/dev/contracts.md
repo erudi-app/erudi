@@ -258,8 +258,9 @@ on small trained models, one suite per server:
   recorded body is answered, `/props` carries every field read, the stream
   carries every field read (`reasoning_content` included), the over-window
   error is the one `parse_context_overflow` reads. Beside them: the reasoning
-  stays out of the content, and a tool call is parsed into `tool_calls` with
-  its required argument two times in three.
+  stays out of the content, and the `cpu-vision` argv (`--mmproj`) starts the
+  server on the pinned vision GGUF and its projector (`qwen3.5-0.8b`) and
+  answers a turn with an image.
 - `contract/test_real_mlx_server_contract.py` (Apple Silicon):
   `mlx_vlm.server` started the way the engine starts it (`run_mlx_vlm_server`
   in a spawned process) on the contract's argv: the chat child on the pinned
@@ -268,8 +269,12 @@ on small trained models, one suite per server:
   `/v1/chat/completions`, `/v1/embeddings`) answers with the key and refuses
   without it, every recorded body is answered, the settings and the
   embeddings carry every field read (384 dimensions), the stream carries both
-  reasoning fields. `/props` is llama-server's and is never asked. Beside them:
-  a tool call two times in three.
+  reasoning fields. `/props` is llama-server's and is never asked.
+
+Both suites also report how many of three tool calls the server parsed
+(`tool_calls_parsed` in the junit properties, a warning below three): whether
+a small model calls a tool is a capacity, N1's to judge (O1, O6), never a
+failure of the wire contract.
 
 `_real_servers.SHARED_IDS` lists, per server, the mock suite's ids each suite
 carries; `contract/test_real_server_suites.py` (every leg, offline) holds the
@@ -288,6 +293,8 @@ ubuntu and windows, `mlx_vlm.server` on macOS.
 | `ERUDI_REAL_LLAMA_SERVER` | the `llama-server` binary (the CPU build of the checkout, or a frozen backend's) |
 | `ERUDI_REAL_LLAMA_MODEL` | the chat GGUF, `qwen3-0.6b` pinned |
 | `ERUDI_REAL_LLAMA_EMBEDDING_MODEL` | the e5 Q8_0 GGUF, built by `scripts/dev/backend/build_e5_gguf.py` |
+| `ERUDI_REAL_LLAMA_VISION_MODEL`, `ERUDI_REAL_LLAMA_MMPROJ` | the vision GGUF and its projector, `qwen3.5-0.8b` pinned |
+| `ERUDI_REAL_SUITES_REQUIRED` | `1`: a suite whose variables are all unset fails instead of skipping (a workflow that means to run them sets it) |
 | `ERUDI_REAL_MLX_MODEL` | the chat snapshot, `qwen3-0.6b-mlx` pinned |
 | `ERUDI_REAL_MLX_EMBEDDING_MODEL` | the e5 snapshot, `intfloat/multilingual-e5-small` at the revision every knowledge base is embedded with |
 
