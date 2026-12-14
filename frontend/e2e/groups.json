@@ -14,7 +14,7 @@
       "description": "Two launches on one data root: a model, a conversation and the settings changed on the first; after the quit, the second finds them all, answers one more turn and restarts its engine from Settings.",
       "specs": ["persistence.spec.js", "settings.spec.js"],
       "launches": 2,
-      "budget_seconds": 120
+      "budget_seconds": 150
     },
     "conversations": {
       "description": "Conversations with a model installed through the download path: an answer streamed, stopped, reloaded and titled, its reasoning folded; messages queued behind an answer, removed, and handed back by a Stop.",
@@ -34,7 +34,7 @@
     "assistants": {
       "description": "One prompt answered by two models side by side in the Arena; a knowledge-base assistant made from a document, whose agentic turns call the knowledge base's search and the calculator.",
       "specs": ["arena.spec.js", "kb.spec.js"],
-      "budget_seconds": 120
+      "budget_seconds": 150
     }
   }
 }

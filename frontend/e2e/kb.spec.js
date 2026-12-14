@@ -35,6 +35,9 @@ const ASK_DOCUMENTS =
   "When does the tide peak at Port Erudi? [MOCK:tool=search_knowledge_base][MOCK:echo-history]";
 const ASK_CALCULATOR = "What is six times seven? [MOCK:tool=calculator][MOCK:echo-history]";
 
+// How long the assistant's job may take, from the confirmation to its result.
+const INGESTION_MS = 60_000;
+
 let model = null;
 let assistant = null;
 let conversationId = null;
@@ -90,8 +93,10 @@ test("a model installed through the download path, its tool calls verified", asy
 });
 
 test("the Knowledge Base page is open, its embedding model available", async ({ appPage, api }) => {
+  // The window's start, then (macOS) the gate's download: each its own bound.
+  test.setTimeout(30_000 + 60_000 + 30_000);
   const status = "/knowledge_base/embedding-model/status";
-  await appPage.getByTestId("loading-screen").waitFor({ state: "detached", timeout: 60_000 });
+  await appPage.getByTestId("loading-screen").waitFor({ state: "detached", timeout: 30_000 });
   await appPage.evaluate(() => {
     window.location.hash = "#/erudi/attach_knowledge_base";
   });
@@ -113,6 +118,9 @@ test("an assistant is made from the model and a document, which is ingested", as
   api,
   e2e,
 }) => {
+  // The ingestion's own bound (measured at 2.3 s on a development machine)
+  // and the form's steps around it.
+  test.setTimeout(INGESTION_MS + 30_000);
   const document = path.join(e2e.dataRoot, "e2e-documents", "harbour-notes.txt");
   fs.mkdirSync(path.dirname(document), { recursive: true });
   fs.writeFileSync(document, DOCUMENT);
@@ -134,7 +142,7 @@ test("an assistant is made from the model and a document, which is ingested", as
   const success = appPage.waitForFunction(
     () => document.querySelector('[data-testid="kb-result"]')?.dataset.state || null,
     null,
-    { timeout: 120_000, polling: 100 }
+    { timeout: INGESTION_MS, polling: 100 }
   );
   await appPage.getByTestId("kb-confirm").click();
   expect(await (await success).jsonValue()).toBe("success");
@@ -163,7 +171,7 @@ test("an agentic turn searches the documents and the answer quotes the excerpt",
 }) => {
   conversationId = await startConversation(appPage, assistant.id, ASK_DOCUMENTS);
   const answer = answers(appPage).last();
-  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 60_000 });
+  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });
   await expect(answer).toHaveAttribute("data-error", "false");
 
   // The tool round, in the reasoning strip: the call, then the excerpt.
@@ -212,7 +220,7 @@ test("the calculator answers a tool round on the same agentic conversation", asy
 }) => {
   await sendFromComposer(appPage, ASK_CALCULATOR);
   const answer = answers(appPage).last();
-  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 60_000 });
+  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });
   await expect(answer).toHaveAttribute("data-error", "false");
 
   const { calls, results } = await traceRows(answer);

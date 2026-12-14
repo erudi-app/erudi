@@ -22,6 +22,8 @@ const tokens = (n) => Array.from({ length: n }, (_, i) => `tok${i + 1}`).join(" 
 // Slow enough for each panel to be caught mid-stream (30 tokens, 200 ms apart).
 const PROMPT = "Compare your answers [MOCK:tokens=30][MOCK:delay=200ms]";
 const ARENA_QUERY = /\/erudi\/arena\/(\d+)\/query$/;
+// Each wait on the panels' streams.
+const STREAM_WAIT_MS = 30_000;
 
 let models = [];
 
@@ -51,6 +53,9 @@ test("one prompt streams into each panel in turn, and each stream ends whole", a
   appPage,
   controlDir,
 }) => {
+  // Two looks at the window and the end of both answers, each its own bound
+  // (the whole test measured at 14 s on a development machine).
+  test.setTimeout(3 * STREAM_WAIT_MS + 30_000);
   // Each panel's request to the backend, read once its stream has ended.
   const streams = [];
   const onResponse = (response) => {
@@ -89,7 +94,7 @@ test("one prompt streams into each panel in turn, and each stream ends whole", a
           return at >= 0 && midway(answers[at]) ? { at, answers } : null;
         },
         { streamingAt, last: "tok30" },
-        { timeout: 60_000, polling: 100 }
+        { timeout: STREAM_WAIT_MS, polling: 100 }
       );
     const first = await (await lookAt(null)).jsonValue();
     expect(first.answers[1 - first.at]).toBe("");
@@ -97,7 +102,7 @@ test("one prompt streams into each panel in turn, and each stream ends whole", a
     expect(second.answers[first.at]).toBe(tokens(30));
 
     // Both done: the composer is back on Send, each panel holds its whole answer.
-    await expect(appPage.getByTestId("composer-send")).toBeVisible({ timeout: 60_000 });
+    await expect(appPage.getByTestId("composer-send")).toBeVisible({ timeout: STREAM_WAIT_MS });
     for (let i = 0; i < 2; i += 1) {
       const answer = panels(appPage)
         .nth(i)

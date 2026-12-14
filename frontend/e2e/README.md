@@ -91,9 +91,12 @@ end-to-end environment. `--e2e` refuses a data root that is not empty;
 starts on it again. A relaunch answers for its own launch only: the DevTools
 port file and the Hugging Face mock's port file are removed before the start,
 and the app log's `Backend reported ready` and `Stopping backend process`
-lines count from where the log ended when the app started. The close checks
-that the backend the app named last no longer answers: a backend restarted
-during the suite may answer on another port than the one the launch checked.
+lines count from where the log ended when the app started (all of it when
+main rotated the log meanwhile); its output goes to `launch-output-2.log`, the
+first launch's stays in `launch-output.log`. A port file the OS will not remove
+fails the launch, with its result. The close checks that the backend the app
+named last no longer answers: a backend restarted during the suite may answer
+on another port than the one the launch checked.
 
 | Variable                    | Value                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -306,8 +309,14 @@ starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`,
 `relaunch` and `assistants` from a development machine (about 21 s, 95 s, 9 s,
-4 s per launch and 24 s), to revisit from their first job summaries. A group of
-two launches has a budget per launch, measured on its slower launch.
+2.7 s then 4.0 s, and 24 s; `relaunch`'s second launch includes a backend
+restart), to revisit from their first Windows job summaries. A group of two
+launches has a budget per launch, measured on its slower launch. A budget also
+covers the group's longest test: Playwright's global timeout (the budget less
+30 s) is at least that test's own `test.setTimeout`, sized to its inner waits
+(the engine switch's restart and `kb.spec.js`'s ingestion and gate,
+`arena.spec.js`'s streams: 120 s each), so `relaunch` and `assistants` hold
+150 s, the first half minute whose global timeout reaches 120 s.
 `test_run_e2e_suite.py` holds every budget to that shape.
 
 - **Per group**: `run_e2e_suite.py` gives each launch of the group the budget as
