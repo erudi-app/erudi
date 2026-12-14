@@ -535,11 +535,24 @@ class TestSystemNotifications:
         response = client.put("/erudi/user_settings/", json={"web_search_enabled": True})
         assert response.json()["system_notifications_enabled"] is False
 
-    @pytest.mark.parametrize("value", ["maybe", None])
-    def test_put_rejects_a_value_that_is_not_a_boolean(self, client, value):
-        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": value})
+    def test_put_rejects_a_value_that_is_not_a_boolean(self, client):
+        response = client.put(
+            "/erudi/user_settings/", json={"system_notifications_enabled": "maybe"}
+        )
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is True
+
+    def test_a_null_beside_another_setting_leaves_them_alone(self, client):
+        # A null is "not sent": the other setting lands and the preference
+        # keeps its value instead of being overwritten with NULL.
+        response = client.put(
+            "/erudi/user_settings/",
+            json={"language": "fr", "system_notifications_enabled": None},
+        )
+        assert response.status_code == 200, response.text
+        body = client.get("/erudi/user_settings/").json()
+        assert body["language"] == "fr"
+        assert body["system_notifications_enabled"] is True
 
 
 # ============ Idle unload delay (#619) ============
