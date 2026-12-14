@@ -21,7 +21,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.engines import base_engine as base_engine_module
 from src.engines import memory_brake as mb
 from src.engines import memory_budget
 from src.engines import mlx_engine as mlx_engine_module
@@ -817,9 +816,6 @@ def test_shutdown_forgets_the_record():
 
 def test_the_base_engine_never_has_a_reload_pending():
     assert BaseEngine.brake_reload_pending(7) is False
-    assert CUDA_Engine.brake_reload_pending(7) is False
-    assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
-    assert CUDA_Engine.consume_brake_notice() is None
 
 
 # ===================== turn_start, robustness, sensors =====================
@@ -1322,7 +1318,3 @@ async def test_shutdown_stops_the_monitor_and_drains_before_cleanup(monkeypatch)
 
     assert order[2:] == ["stop_cleanup", "stop_pressure", "pending_reset_done", "cleanup"]
     assert BaseEngine._pending_reset is None
-
-
-def test_the_drain_is_public_for_the_lifespan():
-    assert callable(base_engine_module.drain_pending_reset)

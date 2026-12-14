@@ -50,20 +50,17 @@ def test_importing_the_app_does_not_load_the_document_parsers():
     assert loaded == dict.fromkeys(PARSER_MODULES, False)
 
 
-def test_importing_the_reader_does_not_load_the_document_parsers():
-    loaded = _loaded_after("import src.ingestion.reader", PARSER_MODULES)
-    assert loaded == dict.fromkeys(PARSER_MODULES, False)
-
-
 @pytest.mark.parametrize(
     "extension, module",
     [(".pdf", "pypdf"), (".docx", "docx"), (".xlsx", "openpyxl")],
 )
 def test_a_parser_loads_on_the_first_document_of_its_kind(extension, module):
+    # Importing the reader loads no parser (nor lxml): only reading a
+    # document of a kind loads that kind's parser.
     code = (
         "import sys, tempfile, pathlib\n"
         "from src.ingestion.reader import DocumentReader\n"
-        f"assert {module!r} not in sys.modules\n"
+        f"assert not [m for m in {PARSER_MODULES!r} if m in sys.modules], 'a parser at import'\n"
         f"p = pathlib.Path(tempfile.mkdtemp()) / 'x{extension}'\n"
         "p.write_bytes(b'not a real document')\n"
         "try:\n"

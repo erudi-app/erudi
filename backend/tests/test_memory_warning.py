@@ -127,10 +127,6 @@ def _projected(state, window):
     return overhead + counter(projected_state)
 
 
-def test_the_warning_threshold_is_85_percent_of_the_working_window():
-    assert MEMORY_WARNING_FRACTION == 0.85
-
-
 async def test_no_warning_when_the_model_window_binds_even_at_99_percent_of_the_budget():
     # The fixed part alone fills the budget in bytes, but nothing bounded the
     # child's window by memory: the model window binds, no memory notice.

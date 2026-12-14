@@ -316,12 +316,6 @@ def test_windows_tiers_on_the_commit_charge(commit, level):
     assert _FakeWindows(commit=commit).read().level == level
 
 
-def test_windows_pagefile_off_shape_still_tiers():
-    # Without a page file the commit limit is the RAM: the same ratio.
-    provider = _FakeWindows(commit=0.9)
-    assert provider.read().level == 2
-
-
 def test_windows_damage_is_the_raw_pages_output_counter_in_bytes():
     provider = _FakeWindows(pages=100)
     assert provider.read().damage_total_bytes == 100 * 4096

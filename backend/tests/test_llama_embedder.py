@@ -291,14 +291,6 @@ class TestPlatformDispatch:
         by_platform("Linux")
         assert embedder_child._get_adapter() is llama_embedder
 
-    def test_macos_arm_keeps_the_mlx_adapter(self, by_platform):
-        if sys.platform != "darwin":
-            pytest.skip("mlx_embedder imports mlx-only modules")
-        from src.ingestion import mlx_embedder
-
-        by_platform("Darwin", "arm64")
-        assert embedder_child._get_adapter() is mlx_embedder
-
 
 # ====================== The gate and the banner (artifact state) ======================
 

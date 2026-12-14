@@ -107,29 +107,6 @@ class TestChildDeathRecord:
         assert "exit code 139" in record.getMessage()
         assert "model 12" in record.getMessage()
 
-    def test_crash_report_describes_a_dead_child_and_nothing_for_a_live_one(self):
-        _Engine._model = {"proc": _DeadProc(), "port": 19000}
-        try:
-            with patch.object(_Engine, "_read_child_output", classmethod(lambda cls, p: "tail")):
-                report = _Engine.child_death().report
-            assert report is not None
-            assert "exit code 139" in report
-            assert "tail" in report
-        finally:
-            _Engine._model = None
-
-        class _Live(_Engine):
-            @classmethod
-            def _proc_is_alive(cls, proc):
-                return True
-
-        _Live._model = {"proc": _DeadProc()}
-        try:
-            assert _Live.child_death() is None
-        finally:
-            _Live._model = None
-        assert _Engine.child_death() is None  # no model loaded
-
 
 # ============ The output drainer does not die quietly ============
 

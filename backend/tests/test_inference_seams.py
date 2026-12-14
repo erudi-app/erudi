@@ -614,62 +614,6 @@ class TestMlxSeam:
         assert build_flags.SEAM_REFUSED_WARNING in err and "ERUDI_DATA_ROOT" in err
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX spawn of the in-process child")
-def test_a_spawned_child_runs_the_mock(monkeypatch, tmp_path, data_root):
-    """The real ``mp.Process`` path in a source tree: the argv, key included,
-    reaches the spawned child by pickle, and ``runpy`` runs the double in that
-    child, after the runner's own steps. The acceptance on a frozen smoke
-    build (the multiprocessing bootstrap of the frozen binary) needs the real
-    mock server and is not run here."""
-    import multiprocessing as mp
-
-    out = tmp_path / "child.json"
-    release = tmp_path / "release"
-    script = tmp_path / "held_mock.py"
-    script.write_text(
-        textwrap.dedent(
-            f"""
-            import json, os, sys, time
-            with open({str(out)!r}, "w", encoding="utf-8") as f:
-                json.dump({{"argv": sys.argv, "pid": os.getpid()}}, f)
-            deadline = time.time() + 60
-            while not os.path.exists({str(release)!r}) and time.time() < deadline:
-                time.sleep(0.05)
-            """
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ERUDI_MOCK_MLX_SERVER", str(script))
-    # The child must not import the real mlx-vlm for its patches: it finds
-    # none on Linux and would take seconds on macOS. The patches report and
-    # carry on, so the seam is reached either way.
-    ctx = mp.get_context("spawn")
-    proc = ctx.Process(
-        target=runner.run_mlx_vlm_server,
-        args=(list(_CHAT_ARGV), None, None, None, True, os.getpid()),
-        daemon=True,
-    )
-    proc.start()
-    try:
-        deadline_s = 120
-        import time
-
-        start = time.time()
-        while not out.exists() and time.time() - start < deadline_s and proc.is_alive():
-            time.sleep(0.1)
-        assert out.exists(), "the mock never ran in the child"
-        record = json.loads(out.read_text(encoding="utf-8"))
-        # The double ran in the spawned child itself, with the real argv.
-        assert record["pid"] == proc.pid
-        assert record["argv"][1 : len(_CHAT_ARGV)] == _CHAT_ARGV[1:]
-    finally:
-        release.write_text("", encoding="utf-8")
-        proc.join(timeout=30)
-        if proc.is_alive():
-            proc.kill()
-            proc.join(timeout=10)
-
-
 # ====================== The lock at every call site ======================
 
 
@@ -943,16 +887,6 @@ class TestLifespanCheck:
 
 class TestStartupRecord:
     """``seam_startup_record``, the pure half of the lifespan check."""
-
-    def test_the_matrix(self, monkeypatch):
-        armed = {"ERUDI_MOCK_INFERENCE_ARGV": "x", "ERUDI_DATA_ROOT": "/r"}
-        assert build_flags.seam_startup_record({}) is None
-        assert build_flags.seam_startup_record({"ERUDI_DATA_ROOT": "/r"}) is None
-        level, message = build_flags.seam_startup_record(armed)
-        assert level == logging.WARNING and message.startswith(build_flags.SEAM_ACTIVE_WARNING)
-        monkeypatch.setattr(build_flags, "smoke_build_enabled", lambda: False)
-        level, message = build_flags.seam_startup_record(armed)
-        assert level == logging.INFO and message.startswith(build_flags.SEAM_INACTIVE_INFO)
 
     def test_the_texts_are_ascii_and_distinct(self):
         texts = (

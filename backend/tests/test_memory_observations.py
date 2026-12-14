@@ -447,11 +447,12 @@ async def test_the_client_pushes_its_estimate_when_a_call_starts(monkeypatch):
     assert started == [estimate_prompt(messages, digit_tokens=client.digit_tokens).total]
 
 
-def test_only_the_conversation_client_announces_its_calls(monkeypatch):
+def test_only_the_conversation_client_announces_its_calls_and_pushes_usage(monkeypatch):
     from src.agents.model_factory import build_chat_model
     from src.core import config
 
     starts = []
+    pushed = []
 
     class _Engine:
         @staticmethod
@@ -465,40 +466,6 @@ def test_only_the_conversation_client_announces_its_calls(monkeypatch):
         @staticmethod
         def note_call_start(handle, estimated):
             starts.append(estimated)
-
-    class _Llm:
-        id = 1
-        link = "/x"
-        name = "x"
-
-    monkeypatch.setattr(config, "LLM_Engine", _Engine)
-    conversation = build_chat_model(
-        _Llm(), temperature=0.1, top_p=0.9, max_tokens=8, record_usage=True
-    )
-    title = build_chat_model(_Llm(), temperature=0.1, top_p=0.9, max_tokens=8)
-
-    assert title.call_start_hook is None
-    conversation.call_start_hook(42)
-    assert starts == [42]
-
-
-# ===================== the client's usage hook =====================
-
-
-def test_only_the_conversation_client_pushes_usage(monkeypatch):
-    from src.agents.model_factory import build_chat_model
-    from src.core import config
-
-    pushed = []
-
-    class _Engine:
-        @staticmethod
-        def get_model_and_tokenizer(llm_id, link):
-            return ({"base_url": "http://127.0.0.1:1", "alias": "a"}, {})
-
-        @staticmethod
-        def _payload_model_value(handle):
-            return "m"
 
         @staticmethod
         def note_call_usage(handle, n_in, n_out, cached=0, has_images=False):
@@ -515,10 +482,16 @@ def test_only_the_conversation_client_pushes_usage(monkeypatch):
     )
     title = build_chat_model(_Llm(), temperature=0.1, top_p=0.9, max_tokens=8)
 
+    assert title.call_start_hook is None
+    conversation.call_start_hook(42)
+    assert starts == [42]
     assert conversation.usage_hook is not None
     assert title.usage_hook is None
     conversation.usage_hook(10, 2, 0, False)
     assert pushed == [(10, 2)]
+
+
+# ===================== the client's usage hook =====================
 
 
 async def test_the_client_pushes_the_usage_chunk_once(monkeypatch):

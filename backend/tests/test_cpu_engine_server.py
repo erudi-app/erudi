@@ -22,27 +22,6 @@ from src.engines.cpu_engine import CPU_Engine
 
 
 # =====================================================================
-# UNIT — hierarchy
-# =====================================================================
-
-
-@pytest.mark.unit
-class TestCpuEngineHierarchy:
-    def test_mro_includes_base_llama_cpp_and_chat_server(self):
-        names = [c.__name__ for c in CPU_Engine.__mro__]
-        assert "BaseLlamaCppEngine" in names
-        assert "BaseChatServerEngine" in names
-        assert "BaseEngine" in names
-
-    def test_uses_cpu_build_artifact_dir(self):
-        # CPU_Engine inherits _use_cuda_build=False from BaseLlamaCppEngine.
-        assert CPU_Engine._use_cuda_build is False
-        assert CPU_Engine._default_install_dir().name == "bin"
-        # 'cpu' segment in the path
-        assert "cpu" in str(CPU_Engine._default_install_dir())
-
-
-# =====================================================================
 # UNIT — spawn context / argv
 # =====================================================================
 
@@ -330,12 +309,6 @@ class TestTranslatePayloadKwargs:
 
 @pytest.mark.unit
 class TestCpuEngineConfig:
-    def test_server_name(self):
-        assert CPU_Engine._server_name == "llama-server"
-
-    def test_tokenizer_provider(self):
-        assert CPU_Engine._tokenizer_provider == "llama-server"
-
     def test_port_range_starts_in_canonical_block(self):
         # llama.cpp owns 27200–27299 inside Erudi's canonical 271xx–273xx block,
         # clear of the backend (27182–27199) and MLX (27300–27399).

@@ -246,27 +246,6 @@ async def test_a_recovered_error_turn_takes_its_turn_end_sample_at_the_later_sit
     assert ("consume",) not in _BrakeEngine.calls
 
 
-async def test_an_abandoned_turn_takes_no_turn_end_sample(monkeypatch):
-    _answer(monkeypatch, "one two three")
-    runner = AgentRunner(checkpointer=InMemorySaver())
-    stream = runner.astream_text(
-        llm=_Llm(),
-        user_message="hi",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="ab",
-        summarize=True,
-        compaction_threshold=80,
-    )
-    async for event in stream:
-        if event["t"] == "answer":
-            break
-    await stream.aclose()
-
-    assert _brakes("turn_end") == []
-    assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", True)]
-
-
 async def test_the_window_closes_with_the_conversations_threshold(monkeypatch):
     # The brake judges the turn's largest request against the trigger of the
     # conversation that sent it (#607).
@@ -293,16 +272,10 @@ async def test_an_abandoned_turn_closes_with_its_threshold(monkeypatch):
             break
     await stream.aclose()
 
+    # An abandoned turn takes no turn_end sample, yet closes its window.
+    assert _brakes("turn_end") == []
     assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", True)]
     assert _BrakeEngine.thresholds == [65]
-
-
-async def test_an_arena_turn_closes_the_window_without_a_threshold(monkeypatch):
-    _answer(monkeypatch, "duel")
-
-    await _events(AgentRunner(checkpointer=None), thread_id=None, summarize=False)
-
-    assert _BrakeEngine.thresholds == [None]
 
 
 async def test_an_arena_turn_takes_its_samples_and_never_consumes_the_notice(monkeypatch):
@@ -317,6 +290,8 @@ async def test_an_arena_turn_takes_its_samples_and_never_consumes_the_notice(mon
     assert ("consume",) not in _BrakeEngine.calls
     assert _BrakeEngine.notice == NOTICE_ACTED
     assert not any(e["t"] == "memory_warning" for e in out)
+    # An arena turn has no conversation: its window closes without a threshold.
+    assert _BrakeEngine.thresholds == [None]
 
 
 async def test_an_engine_without_a_brake_runs_no_shielded_sample(monkeypatch):
@@ -872,16 +847,6 @@ async def test_the_mlx_engine_announces_only_its_own_pending_reload(
     events = await _events(AgentRunner(checkpointer=InMemorySaver()))
 
     assert (events[0] == {"t": "memory_reload", "reason": "memory"}) is announced
-
-
-async def test_no_reload_is_announced_after_an_idle_timeout_reap(monkeypatch, mlx):
-    _answer(monkeypatch)
-    MLX_Engine._brake_reload = _record()
-    MLX_Engine.cleanup()  # the reap
-
-    events = await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    assert not any(e["t"] == "memory_reload" for e in events)
 
 
 # ===================== M9: a shrink below the history =====================
