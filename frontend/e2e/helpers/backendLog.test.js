@@ -158,6 +158,21 @@ describe("BackendLog", () => {
     ]);
   });
 
+  it("reads a log written with CRLF line ends (Windows) as LF lines", () => {
+    // The backend's log handler writes in text mode: CRLF on Windows. Every
+    // line-anchored pattern of the specs must read the same text everywhere.
+    fs.writeFileSync(file, line("INFO", "Idle unload delay: 15 min") + "\r\n");
+    const log = new BackendLog(file);
+    const text = log.textSince(0);
+    expect(text).not.toContain("\r");
+    expect(text).toMatch(/Idle unload delay: 15 min$/m);
+    // Marks stay byte offsets of the file as written.
+    const mark = log.mark();
+    fs.appendFileSync(file, line("ERROR", "after") + "\r\n");
+    expect(log.textSince(mark)).toBe(line("ERROR", "after") + "\n");
+    expect(log.errorsSince(mark).map((r) => r.message)).toEqual(["after"]);
+  });
+
   it("reads an absent log as empty", () => {
     const log = new BackendLog(path.join(dir, "missing.log"));
     expect(log.mark()).toBe(0);
