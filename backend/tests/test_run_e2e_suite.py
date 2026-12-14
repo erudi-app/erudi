@@ -496,10 +496,7 @@ def test_a_group_of_two_launches_counts_both_in_its_worst_case():
     # Before a group whose allowance carries it, the reserve stays one spare.
     big = _group("b.spec.js", budget=600)
     assert suite.run_seconds({"a": two, "b": big}) == (
-        2 * (120 + suite.GROUP_OVERHEAD_SECONDS)
-        + 600
-        + suite.GROUP_OVERHEAD_SECONDS
-        + spare
+        2 * (120 + suite.GROUP_OVERHEAD_SECONDS) + 600 + suite.GROUP_OVERHEAD_SECONDS + spare
     )
 
 

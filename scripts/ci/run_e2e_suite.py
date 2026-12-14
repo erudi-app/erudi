@@ -7,7 +7,11 @@ started on a fresh data root (`<root>/<group>`) by `launch_packaged_app.py
 --e2e`, which runs Playwright on that group's specs (named in
 `ERUDI_E2E_GROUP`, read by `e2e/playwright.config.js`) and closes the app. A
 group whose specs need a first launch (`boot.spec.js`) never shares its app
-with specs that leave models or conversations behind.
+with specs that leave models or conversations behind. A group with
+`"launches": 2` is launched twice on its data root: once the first launch
+passed and its app closed, the app starts again on the same root
+(`--relaunch`) and the specs run a second time, told which launch they run in
+(`ERUDI_E2E_LAUNCH` of `ERUDI_E2E_LAUNCHES`); its budget is per launch.
 
 `run` checks the manifest against the files first and launches nothing when
 they disagree. Every group runs, whatever the outcome of the previous ones;
@@ -300,7 +304,9 @@ def _run_launch(args, launcher_options, command, root, name, group, number, coun
     `ERUDI_E2E_LAUNCH` and `ERUDI_E2E_LAUNCHES`."""
     relaunch = number > 1
     title = f"End-to-end: {name}" + (f" (launch {number} of {count})" if count > 1 else "")
-    result_file = root / (f"{name}.launch-{number}.result.json" if relaunch else f"{name}.result.json")
+    result_file = root / (
+        f"{name}.launch-{number}.result.json" if relaunch else f"{name}.result.json"
+    )
     os.environ["ERUDI_E2E_GROUP"] = name
     os.environ["ERUDI_E2E_LAUNCH"] = str(number)
     os.environ["ERUDI_E2E_LAUNCHES"] = str(count)
@@ -382,9 +388,7 @@ def run(args, launcher_options, command) -> int:
             results.append(result)
             if code != 0:
                 if number < count:
-                    text = (
-                        f"\nLaunch {number + 1} of {count} not run: launch {number} failed.\n"
-                    )
+                    text = f"\nLaunch {number + 1} of {count} not run: launch {number} failed.\n"
                     launch.log(f"group {name}: {text.strip()}")
                     _append(args.summary_file, text)
                 break

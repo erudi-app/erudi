@@ -19,30 +19,35 @@ substitute: the specs test what ships.
 
 ## Layout
 
-| Path                      | What it is                                                                       |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root            |
-| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`       |
-| `fixtures.js`             | the `test` and `expect` every spec imports (below)                               |
-| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed           |
-| `boot.spec.js`            | the app boots on a fresh data root and shows the Models page from what it ships  |
-| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
-| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded           |
-| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop |
-| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out |
-| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction  |
-| `helpers/environment.js`  | the app under test, from the launcher's environment                              |
-| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                |
-| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection, the app window                        |
-| `helpers/backendApi.js`   | a small client for the backend the app spawned                                   |
-| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                  |
-| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                           |
-| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities  |
-| `helpers/provision.js`    | a model installed through the real download path, for specs that need one        |
-| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns      |
-| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                     |
-| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                 |
-| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright |
+| Path                      | What it is                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root                              |
+| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`                         |
+| `fixtures.js`             | the `test` and `expect` every spec imports (below)                                                 |
+| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed                             |
+| `boot.spec.js`            | the app boots on a fresh data root and shows the Models page from what it ships                    |
+| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install                    |
+| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded                             |
+| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop                   |
+| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out                   |
+| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction                    |
+| `persistence.spec.js`     | a model and a conversation kept across a quit and a relaunch; a turn after it                      |
+| `settings.spec.js`        | the language and the idle delay, at once and after a relaunch; the engine switch                   |
+| `arena.spec.js`           | one prompt answered by two models, one panel after the other, each stream read whole               |
+| `kb.spec.js`              | an assistant made from a document; agentic turns calling the knowledge base and the calculator     |
+| `helpers/environment.js`  | the app under test, from the launcher's environment                                                |
+| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                                  |
+| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection (a local browser: file inputs get paths), the app window |
+| `helpers/backendApi.js`   | a small client for the backend the app runs                                                        |
+| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                                    |
+| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                                             |
+| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities                    |
+| `helpers/provision.js`    | a model installed through the real download path, for specs that need one                          |
+| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns                        |
+| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                                       |
+| `helpers/relaunch.js`     | a group of two launches: each launch's tests, what the first keeps for the second                  |
+| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                                   |
+| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright                   |
 
 ## Groups
 
@@ -53,13 +58,27 @@ exactly one group: `run_e2e_suite.py` refuses to launch anything otherwise, and
 group's specs share one app, one at a time, in file order; the next group
 starts a new app on a new data root.
 
-| Group           | Specs                           | Why together, or alone                                                                                                                                                                    |
-| --------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fresh-install` | `boot.spec.js`                  | asserts a first launch (the welcome dialog, no model installed, a clean boot log), which any spec that installs a model or writes a conversation would spoil                              |
-| `downloads`     | `download.spec.js`              | installs models and checks the models folder, which another spec's downloads would change                                                                                                 |
-| `conversations` | `chat.spec.js`, `queue.spec.js` | both start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                         |
-| `errors`        | `errors.spec.js`                | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own |
-| `gestures`      | `gestures.spec.js`              | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                      |
+A group with `"launches": 2` runs on two launches of its app on the same data
+root: its specs run on the first launch, the app quits the way a user quits it
+(its close checked as any other), then the app starts again on that data root
+(`launch_packaged_app.py --relaunch`) and the specs run a second time. The
+second launch runs only when the first passed. A spec of such a group
+declares each launch's tests with `onLaunch(e2e, n, () => {...})` and hands
+the second launch what it must find again (ids, contents) with
+`keepForRelaunch(dataRoot, name, value)` and `keptFromFirstLaunch(dataRoot,
+name)` (`helpers/relaunch.js`, files under `<data root>/e2e-relaunch/`). The
+job summary has one section per launch (`End-to-end: relaunch (launch 2 of
+2)`), and the group's annotation names the launch that failed.
+
+| Group           | Specs                                     | Why together, or alone                                                                                                                                                                                                                                             |
+| --------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fresh-install` | `boot.spec.js`                            | asserts a first launch (the welcome dialog, no model installed, a clean boot log), which any spec that installs a model or writes a conversation would spoil                                                                                                       |
+| `downloads`     | `download.spec.js`                        | installs models and checks the models folder, which another spec's downloads would change                                                                                                                                                                          |
+| `conversations` | `chat.spec.js`, `queue.spec.js`           | both start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                                                                                                  |
+| `errors`        | `errors.spec.js`                          | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own                                                                          |
+| `gestures`      | `gestures.spec.js`                        | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                                                                                               |
+| `relaunch`      | `persistence.spec.js`, `settings.spec.js` | two launches on one data root: what the first writes (a model, a conversation, the settings) is what the second must find. Settings ends the group: its last test restarts the backend (the inference engine switch), which nothing after it should have to follow |
+| `assistants`    | `arena.spec.js`, `kb.spec.js`             | each installs its own models and writes nothing the other reads: the Arena runs first, on the two models it installs, before the knowledge-base assistant joins the model list                                                                                     |
 
 A new spec joins the group whose starting state it needs, or a new group.
 
@@ -67,7 +86,14 @@ A new spec joins the group whose starting state it needs, or a new group.
 
 `launch_packaged_app.py <app> --e2e --data-root <dir> [--xvfb] --command-cwd frontend -- <command>`
 starts the app with `--remote-debugging-port=0` and, with `--e2e`, in the
-end-to-end environment. `--e2e` refuses a data root that is not empty.
+end-to-end environment. `--e2e` refuses a data root that is not empty;
+`--e2e --relaunch` requires one that holds an earlier launch, and the app
+starts on it again. A relaunch answers for its own launch only: the DevTools
+port file and the Hugging Face mock's port file are removed before the start,
+and the app log's `Backend reported ready` and `Stopping backend process`
+lines count from where the log ended when the app started. The close checks
+that the backend the app named last no longer answers: a backend restarted
+during the suite may answer on another port than the one the launch checked.
 
 | Variable                    | Value                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -102,14 +128,15 @@ from a frozen parent) is first exercised by the chat specs, which load a model.
 The command after `--` runs once the app is up, with the app's environment
 plus:
 
-| Variable                      | Value                                                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `ERUDI_E2E_CDP_PORT`          | the DevTools port the app bound                                                                       |
-| `ERUDI_E2E_BACKEND_PORT`      | the backend's port, from the app log                                                                  |
-| `ERUDI_E2E_DATA_ROOT`         | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)                   |
-| `ERUDI_E2E_SUMMARY_FILE`      | the job summary (when the launcher has one), which `reporters/summary.js` appends to                  |
-| `ERUDI_E2E_GROUP`             | the group, set by `run_e2e_suite.py`                                                                  |
-| `ERUDI_E2E_GLOBAL_TIMEOUT_MS` | Playwright's `globalTimeout`, set by `run_e2e_suite.py` from the group's budget ([Budgets](#budgets)) |
+| Variable                                 | Value                                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ERUDI_E2E_CDP_PORT`                     | the DevTools port the app bound                                                                       |
+| `ERUDI_E2E_BACKEND_PORT`                 | the backend's port, from the app log                                                                  |
+| `ERUDI_E2E_DATA_ROOT`                    | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)                   |
+| `ERUDI_E2E_SUMMARY_FILE`                 | the job summary (when the launcher has one), which `reporters/summary.js` appends to                  |
+| `ERUDI_E2E_GROUP`                        | the group, set by `run_e2e_suite.py`                                                                  |
+| `ERUDI_E2E_GLOBAL_TIMEOUT_MS`            | Playwright's `globalTimeout`, set by `run_e2e_suite.py` from the group's budget ([Budgets](#budgets)) |
+| `ERUDI_E2E_LAUNCH`, `ERUDI_E2E_LAUNCHES` | which launch of the group this is, of how many, set by `run_e2e_suite.py` (`1` of `1` when unset)     |
 
 The command is not run when the app did not come up, and is stopped after
 `--command-timeout` (`run_e2e_suite.py` passes the group's budget; 480 s for a
@@ -121,14 +148,14 @@ facts before the command, a row per test as it ends, the close facts last.
 
 Import `test` and `expect` from `./fixtures`, not from `@playwright/test`:
 
-| Fixture                | Scope           | What it gives                                                                                                         |
-| ---------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `summaryFile`                               |
-| `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and `failure.png` under `test-results/`  |
-| `api`                  | test            | `get`, `post`, `put`, `patch`, `delete` on `/erudi/...`; a non-2xx answer throws `BackendApiError` (`status`, `body`) |
-| `controlDir`           | test            | the mock's control directory                                                                                          |
-| `backendLog`           | test, automatic | fails the test on an ERROR or CRITICAL record it answers for (below)                                                  |
-| `allowedBackendErrors` | option          | the records the test expects: a `RegExp` over the message, or a function of the record                                |
+| Fixture                | Scope           | What it gives                                                                                                                                                                                                                            |
+| ---------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `summaryFile`, `launch`, `launches`                                                                                                                            |
+| `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and `failure.png` under `test-results/`                                                                                                                     |
+| `api`                  | test            | `get`, `post`, `put`, `patch`, `delete` on `/erudi/...` of the backend the app log named last (`currentBackendUrl`: a backend restarted by an earlier test may have moved); a non-2xx answer throws `BackendApiError` (`status`, `body`) |
+| `controlDir`           | test            | the mock's control directory                                                                                                                                                                                                             |
+| `backendLog`           | test, automatic | fails the test on an ERROR or CRITICAL record it answers for (below)                                                                                                                                                                     |
+| `allowedBackendErrors` | option          | the records the test expects: a `RegExp` over the message, or a function of the record                                                                                                                                                   |
 
 The backend's ERROR records are checked twice:
 
@@ -215,6 +242,22 @@ state is read through these `data-testid`:
 | `error-details`                                    | a failure's Details                         | `error-details-toggle`, `error-details-text` (the cause)                                                                                                                                |
 | `conversation-row`                                 | a conversation in the history list          | `data-conversation-id`; `conversation-row-name`, its title                                                                                                                              |
 
+The other screens the specs drive:
+
+| `data-testid`                                                             | On                                                                   | Attributes and content                                                                                           |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `arena-panel`                                                             | an Arena panel                                                       | `data-model`: the name of the panel's model                                                                      |
+| `arena-message`                                                           | each message of a panel                                              | `data-role` (`user`, `assistant`), `data-error`, `data-interrupted`; `arena-message-bubble`, what the user reads |
+| `kb-model`                                                                | a model in the Knowledge Base page's library                         | `data-model-id`, `data-selected`                                                                                 |
+| `kb-assistant-name`                                                       | the new assistant's name field                                       |                                                                                                                  |
+| `kb-file-input`                                                           | the hidden file input behind Browse files                            | `setInputFiles` adds a document by its path                                                                      |
+| `kb-file`                                                                 | each document picked                                                 | `data-path`: the absolute path Electron resolved                                                                 |
+| `kb-file-notice`                                                          | the notice of documents refused (unsupported, no path, over the cap) |                                                                                                                  |
+| `kb-create`, `kb-confirm`                                                 | Create Assistant, then its confirmation                              |                                                                                                                  |
+| `kb-result`                                                               | the end of the job, before the form resets (3 s on a success)        | `data-state` (`success`, `partial`)                                                                              |
+| `settings-title`                                                          | the Settings page's title                                            | in the interface language                                                                                        |
+| `settings-language`, `settings-idle-unload`, `settings-inference-backend` | the Settings selects                                                 | `value`; the Inference engine card shows only on a CUDA engine, or on a processor pinned from one                |
+
 What the model received is in the mock's journal: `turnRequests(readJournal(controlDir))`
 keeps the chat mock's turn requests in order (without the readiness probes, the
 titles and the summaries), and `carrierText(request.body)` is the message the
@@ -225,11 +268,15 @@ own by their carriers, never by their position.
 The directives the conversation specs use: `tokens=N` and `delay=Nms` (an
 answer slow enough to be seen streaming, and stopped mid-way), `think` (the
 reasoning strip), `answer-hold=<token>` (an answer held while messages queue
-behind it, or never released), `error=oom` and `error=overflow`. No spec
-covers a tool round yet: a plain conversation offers the model no tool
-(`backend/src/agents/kb_mode.py`, zero tools in plain mode; the web search
-apart, which would reach the internet), and `calculator` and
-`search_knowledge_base` ride the knowledge base's agentic turns only.
+behind it, or never released), `error=oom` and `error=overflow`. A plain
+conversation offers the model no tool (`backend/src/agents/kb_mode.py`, zero
+tools in plain mode; the web search apart, which would reach the internet), so
+the tool rounds are `kb.spec.js`'s: `calculator` and `search_knowledge_base`
+ride a knowledge-base assistant's agentic turns, which a model with a chat
+template gets on its own (`supports_tools` and `supports_tools_wire`, no
+`ERUDI_KB_AGENTIC`). `tool=<name>` makes the first hop call the tool, and
+`echo-history` makes the answer hop quote the request it received, the tool's
+result included.
 
 ### The mirror wait
 

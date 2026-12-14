@@ -46,6 +46,8 @@ describe("onLaunch", () => {
   });
 
   it("refuses a launch the group does not have", () => {
-    expect(() => onLaunch({ launch: 1, launches: 1 }, 2, () => {})).toThrow(/launch 2 in a group of launches: 1/);
+    expect(() => onLaunch({ launch: 1, launches: 1 }, 2, () => {})).toThrow(
+      /launch 2 in a group of launches: 1/
+    );
   });
 });

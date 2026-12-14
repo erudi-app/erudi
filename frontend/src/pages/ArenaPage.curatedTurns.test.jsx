@@ -162,12 +162,7 @@ describe("an Arena panel", () => {
     await waitFor(() => expect(getArenaSnapshot().running).toBe(false));
     const messages = screen.getAllByTestId("arena-message");
     // Both panels: the prompt, then the answer.
-    expect(messages.map((m) => m.dataset.role)).toEqual([
-      "user",
-      "assistant",
-      "user",
-      "assistant",
-    ]);
+    expect(messages.map((m) => m.dataset.role)).toEqual(["user", "assistant", "user", "assistant"]);
     expect(messages.map((m) => m.dataset.error)).toEqual(["false", "false", "false", "false"]);
     expect(messages[1].querySelector('[data-testid="arena-message-bubble"]').textContent).toBe(
       "Fine answer"
