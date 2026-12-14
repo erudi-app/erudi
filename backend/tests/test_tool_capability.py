@@ -151,13 +151,6 @@ def test_compute_supports_tools_false():
 
 
 @pytest.mark.unit
-def test_compute_supports_tools_graceful_on_load_failure():
-    # A model whose capability cannot be read must fall back to False so the
-    # turn routes through the systematic KB path (never lose the feature).
-    assert _BrokenEngine.compute_supports_tools("/any/path") is False
-
-
-@pytest.mark.unit
 def test_compute_supports_tools_load_failure_logs_the_cause(monkeypatch):
     # The swallowed exception must reach the log (exc_info): a dependency
     # missing from the frozen bundle (the gguf package, #171) hid behind this

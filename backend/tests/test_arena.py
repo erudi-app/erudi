@@ -14,6 +14,7 @@ import json
 import pytest
 from unittest.mock import patch
 from fastapi import status
+from pydantic import ValidationError
 
 from tests._helpers import ToolableFakeChatModel
 from langchain_core.messages import AIMessage
@@ -103,11 +104,9 @@ class TestArenaService:
 
         assert _arena_text(result) == "AI is artificial intelligence."
 
-    async def test_query_llm_stream_empty_question_rejected_by_pydantic(
-        self, test_db_session, mock_llm
-    ):
+    def test_query_llm_stream_empty_question_rejected_by_pydantic(self):
         # Empty question with no images is rejected at the schema level -> 422.
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError, match="Question cannot be empty"):
             ArenaQueryPayload(question="", temperature=0.5)
 
     def test_payload_attachment_only_is_valid(self):
@@ -490,9 +489,14 @@ class TestArenaEndpoints:
         assert _arena_text(response.text) == "Machine learning is AI."
 
     def test_query_endpoint_invalid_payload(self, client, test_db_session, mock_llm):
-        payload = {"question": "", "temperature": 3.0}  # empty + out-of-range
-        response = client.post(f"/erudi/arena/{mock_llm.id}/query", json=payload)
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        # Each refusal on its own, the rest of the payload valid.
+        empty = client.post(f"/erudi/arena/{mock_llm.id}/query", json={"question": ""})
+        assert empty.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert "Question cannot be empty" in empty.text
+        out_of_range = client.post(
+            f"/erudi/arena/{mock_llm.id}/query", json={"question": "q", "temperature": 3.0}
+        )
+        assert out_of_range.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
     def test_query_endpoint_model_not_found(self, client):
         response = client.post("/erudi/arena/999/query", json={"question": "Test question"})

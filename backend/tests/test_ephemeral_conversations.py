@@ -632,18 +632,34 @@ class TestSweeps:
                 await saver.adelete_thread(str(living.id))
                 await saver.adelete_thread(foreign)
 
-    async def test_the_orphan_query_reads_the_three_checkpointer_tables(
-        self, checkpointer_tables, test_db_session
+    async def test_a_thread_with_only_pending_writes_left_is_an_orphan_too(
+        self, checkpointer_tables, test_db_session, pg_test_cluster
     ):
-        # The tables adelete_thread clears: a thread with only pending writes
-        # or blobs left is an orphan too.
-        tables = {
-            row[0]
-            for row in test_db_session.execute(
-                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-            )
-        }
-        assert {"checkpoints", "checkpoint_writes", "checkpoint_blobs"} <= tables
+        # The sweep reads the three tables adelete_thread clears: a thread
+        # whose checkpoints are gone but whose pending writes stayed is purged.
+        from src.agents.checkpoint import open_checkpointer
+
+        # A conversation id no conversation row holds.
+        orphan = str(900_000_000 + uuid.uuid4().int % 100_000_000)
+        writes = text("SELECT count(*) FROM checkpoint_writes WHERE thread_id = :thread")
+        async with open_checkpointer(pg_test_cluster.psycopg_url) as saver:
+            config_ = {
+                "configurable": {
+                    "thread_id": orphan,
+                    "checkpoint_ns": "",
+                    "checkpoint_id": empty_checkpoint()["id"],
+                }
+            }
+            await saver.aput_writes(config_, [("messages", "left behind")], "task-1")
+            try:
+                assert await saver.aget_tuple(_thread(orphan)) is None
+                assert test_db_session.execute(writes, {"thread": orphan}).scalar() == 1
+
+                await purge_orphan_threads(test_db_session, saver)
+
+                assert test_db_session.execute(writes, {"thread": orphan}).scalar() == 0
+            finally:
+                await saver.adelete_thread(orphan)
 
     async def test_start_and_stop_sweeps_log_at_info(
         self, test_db_session, mock_llm, monkeypatch, caplog

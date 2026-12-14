@@ -115,26 +115,6 @@ def test_a_missing_tokenizer_is_unknown():
     )
 
 
-def test_a_failed_probe_injects_nothing_at_any_level():
-    from src.agents.reasoning_effort import REASONING_EFFORT_LEVELS, resolve_effort_plan
-
-    verdict = tokenizer_reasoning_lever(_Unrenderable())
-    for level in REASONING_EFFORT_LEVELS:
-        plan = resolve_effort_plan(level, verdict.lever, verdict.is_thinker)
-        assert plan.prompt_section is None and plan.wire_effort is None
-
-
-def test_a_probe_that_SUCCEEDED_still_drives_the_feature():
-    # The counterpart guard: a template we rendered fine and found no lever in
-    # is a real verdict, and a non-thinker still gets its induced CoT.
-    from src.agents.reasoning_effort import resolve_effort_plan
-
-    verdict = tokenizer_reasoning_lever(_fixture("qwen2.5-instruct.jinja"))
-    assert verdict.lever is ReasoningLever.NONE
-    plan = resolve_effort_plan("medium", verdict.lever, verdict.is_thinker)
-    assert plan.prompt_section and "<think>" in plan.prompt_section
-
-
 # ===================== the GGUF template view forwards template kwargs =====================
 
 

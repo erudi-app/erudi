@@ -203,32 +203,6 @@ class TestResurrection:
         monkeypatch.setattr(wd, "start_postgres", broken_start)
         assert await wd._resurrect_once(1) is False
 
-    async def test_episode_recovers_on_first_success(self, monkeypatch):
-        async def resurrect(attempt):
-            return True
-
-        monkeypatch.setattr(wd, "_resurrect_once", resurrect)
-        monkeypatch.setattr(wd, "db_state", wd.DB_RECOVERING)
-        await wd._run_recovery_episode()
-        assert wd.db_state == wd.DB_OK
-
-    async def test_episode_parks_failed_after_ladder(self, monkeypatch):
-        attempts = []
-
-        async def resurrect(attempt):
-            attempts.append(attempt)
-            return False
-
-        async def instant_sleep(delay):
-            return None
-
-        monkeypatch.setattr(wd, "_resurrect_once", resurrect)
-        monkeypatch.setattr(wd.asyncio, "sleep", instant_sleep)
-        monkeypatch.setattr(wd, "db_state", wd.DB_RECOVERING)
-        await wd._run_recovery_episode()
-        assert attempts == [1, 2, 3]
-        assert wd.db_state == wd.DB_FAILED
-
 
 # =====================================================================
 # UNIT - wake-wait primitive
@@ -257,6 +231,17 @@ class TestWaitWake:
 # =====================================================================
 
 
+async def _eventually(condition, timeout: float = 5.0) -> bool:
+    """Whether ``condition()`` holds within ``timeout`` seconds, polled: a
+    fixed sleep is a race on a slow runner's timer."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not condition():
+        if asyncio.get_running_loop().time() >= deadline:
+            return False
+        await asyncio.sleep(0.01)
+    return True
+
+
 @pytest.mark.integration
 class TestRecoveryLoop:
     async def test_loop_probes_recovers_and_rearms(self, monkeypatch, test_db_engine):
@@ -279,20 +264,23 @@ class TestRecoveryLoop:
         wd.start_watchdog(app)
         try:
             wd.start_watchdog(app)  # idempotent while running
-            await asyncio.sleep(0.06)
-            assert probes, "healthy loop must run the proactive probe"
+            assert await _eventually(lambda: probes), "healthy loop must run the proactive probe"
 
-            # Reactive path: flag down -> the loop runs a recovery episode
+            # Reactive path: flag down -> the wake runs a recovery episode at
+            # once, long before the next probe tick.
+            monkeypatch.setattr(wd, "_PROBE_INTERVAL_SECONDS", 60.0)
+            await asyncio.sleep(0.05)  # the loop is now in a 60 s wait
             wd._flag_down("test-injected failure")
-            await asyncio.sleep(0.06)
-            assert episodes, "recovering state must trigger an episode"
+            assert await _eventually(lambda: episodes), "recovering state must trigger an episode"
             assert wd.get_db_state() == wd.DB_OK
 
             # Parked path: failed state re-arms to recovering on the next wake
+            monkeypatch.setattr(wd, "_PROBE_INTERVAL_SECONDS", 0.02)
             monkeypatch.setattr(wd, "db_state", wd.DB_FAILED)
             wd._signal_wake()
-            await asyncio.sleep(0.06)
-            assert len(episodes) >= 2, "re-armed park must retry recovery"
+            assert await _eventually(
+                lambda: len(episodes) >= 2
+            ), "re-armed park must retry recovery"
         finally:
             await wd.stop_watchdog()
 

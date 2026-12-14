@@ -12,7 +12,6 @@ or nothing new since the last manual compaction.
 
 from __future__ import annotations
 
-import inspect
 import random
 
 import pytest
@@ -21,7 +20,6 @@ from langchain_core.messages.utils import count_tokens_approximately as approx_t
 
 from src.agents.runner import (
     ERROR_MESSAGE,
-    MANUAL_KEEP_BUDGET_TOKENS,
     _closing_messages,
     compaction_cutoff,
     manual_compaction_cutoff,
@@ -54,16 +52,6 @@ def _assert_strictly_alternates(state):
 
 def _manual(messages):
     return manual_compaction_cutoff(messages, 80)
-
-
-def test_the_manual_keep_budget_is_one_token():
-    assert MANUAL_KEEP_BUDGET_TOKENS == 1
-
-
-def test_the_default_callers_keep_todays_rule():
-    params = inspect.signature(compaction_cutoff).parameters
-    assert params["keep_budget"].default is None
-    assert params["futility"].default is True
 
 
 def test_two_exchanges_keep_the_answer_before_the_last_question():

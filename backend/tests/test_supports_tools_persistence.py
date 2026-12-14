@@ -2,14 +2,14 @@
 
 - ``unit``: the ``detect_supports_tools`` helper (engine verdict, graceful None)
   and the ``LLMResponse`` field, fully mocked.
-- ``integration``: the column exists on ``llms`` (the ALTER shim ran), a row
-  round-trips, and ``LLMResponse`` surfaces it from the ORM.
+- ``integration``: a row without a verdict stores NULL, and ``LLMResponse``
+  surfaces the column from the ORM. The column itself is held by the schema
+  snapshot (``test_db_schema_snapshot.py``).
 """
 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import inspect as sa_inspect
 
 from src.domains.llms.repository import detect_supports_tools
 from src.domains.llms.schemas import LLMResponse
@@ -79,24 +79,7 @@ def test_llmresponse_field_present_default_none():
     assert LLMResponse.model_fields["supports_tools"].default is None
 
 
-# ---------------- integration: column + round-trip ----------------
-
-
-@pytest.mark.integration
-def test_supports_tools_column_exists(test_db_engine):
-    cols = {c["name"] for c in sa_inspect(test_db_engine).get_columns("llms")}
-    assert "supports_tools" in cols
-
-
-@pytest.mark.integration
-def test_supports_tools_roundtrip_true(test_db_session):
-    llm = Llm(
-        name="tool model", local=1, link="m/x", type="qwen", param_size=0.5, supports_tools=True
-    )
-    test_db_session.add(llm)
-    test_db_session.commit()
-    test_db_session.refresh(llm)
-    assert llm.supports_tools is True
+# ---------------- integration: round-trip ----------------
 
 
 @pytest.mark.integration

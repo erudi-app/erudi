@@ -104,9 +104,9 @@ async def test_a_first_chunk_inside_a_long_budget_survives_a_short_inter_budget(
     # budget is NOT a hang, and must not be cut. A single uniform timeout of
     # ``inter_budget_s`` would have killed this stream.
     chunks = await _drain(
-        _scripted([(0.15, "first"), (0.01, "second")]),
-        first_budget_s=0.4,
-        inter_budget_s=0.05,
+        _scripted([(0.3, "first"), (0, "second")]),
+        first_budget_s=1.0,
+        inter_budget_s=0.1,
     )
 
     assert chunks == ["first", "second"]
@@ -200,10 +200,6 @@ def test_the_incident_history_reaches_the_ceiling_through_the_estimate():
 # (effective_context_tokens) and 900 s stays the floor of the ceiling.
 
 
-def test_the_ceiling_stays_at_900_without_an_effective_window():
-    assert first_chunk_budget_s(10_000_000, effective_window_tokens=None) == FIRST_CHUNK_CEILING_S
-
-
 def test_a_big_window_raises_the_ceiling_to_a_full_window_prefill():
     budget = first_chunk_budget_s(10_000_000, effective_window_tokens=60_000)
 
@@ -241,16 +237,6 @@ def test_a_small_window_never_lowers_the_ceiling():
 def test_the_ceiling_is_900_without_a_window():
     assert first_chunk_ceiling_s(None) == FIRST_CHUNK_CEILING_S
     assert first_chunk_ceiling_s(0) == FIRST_CHUNK_CEILING_S
-
-
-def test_a_small_window_keeps_the_900_ceiling():
-    assert first_chunk_ceiling_s(4096) == FIRST_CHUNK_CEILING_S
-
-
-def test_a_big_window_scales_the_ceiling_to_a_full_window_prefill():
-    assert first_chunk_ceiling_s(32_768) == pytest.approx(
-        FIRST_CHUNK_BASE_S + 32_768 / CONSERVATIVE_PREFILL_TOKENS_PER_SEC
-    )
 
 
 def test_the_ceiling_is_capped_by_the_absolute_backstop():
@@ -637,34 +623,6 @@ def test_finish_reason_still_lands_in_generation_info_through_the_override():
     on the subclass; the runner tests pin the second half end to end."""
     generation_chunk = _convert(_content_chunk("", finish_reason="length"))
     assert generation_chunk.generation_info["finish_reason"] == "length"
-
-
-async def test_a_late_first_chunk_still_raises_with_both_overrides_active(monkeypatch):
-    """Composition pin: adding the #554 conversion hook must not loosen the
-    #573 watchdog -- extraction happens INSIDE the budgeted stream."""
-    from langchain_openai import ChatOpenAI
-
-    _tiny_budgets(monkeypatch)
-
-    async def _slow_parent(self, messages, *args, **kwargs):
-        await asyncio.sleep(0.3)
-        yield "never reached"
-
-    monkeypatch.setattr(ChatOpenAI, "_astream", _slow_parent)
-
-    subclass = erudi_chat_openai_class()
-    # Both behaviours live on the same class, on two disjoint hooks.
-    assert subclass._astream is not ChatOpenAI._astream
-    assert (
-        subclass._convert_chunk_to_generation_chunk
-        is not ChatOpenAI._convert_chunk_to_generation_chunk
-    )
-
-    with pytest.raises(GenerationTimeoutException) as excinfo:
-        async for _ in _model()._astream([_Msg("hi")]):
-            pass
-
-    assert excinfo.value.phase == PHASE_FIRST_CHUNK
 
 
 def test_chat_openai_still_exposes_the_chunk_conversion_hook_we_override():

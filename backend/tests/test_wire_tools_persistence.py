@@ -2,15 +2,15 @@
 
 - ``unit``: the ``detect_wire_tools`` wrapper (engine verdict, graceful None —
   it must never block download finalization) and the ``LLMResponse`` field.
-- ``integration``: the ``llms.supports_tools_wire`` column exists (migration
-  ran), a row round-trips, ``LLMResponse`` surfaces it from the ORM, and the
-  startup backfill computes+persists it for local rows where it is NULL.
+- ``integration``: a row without a verdict stores NULL, ``LLMResponse``
+  surfaces ``llms.supports_tools_wire`` from the ORM, and the startup backfill
+  computes+persists it for local rows where it is NULL. The column itself is
+  held by the schema snapshot (``test_db_schema_snapshot.py``).
 """
 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import inspect as sa_inspect
 
 from src.database.seed import Database_Seeder
 from src.domains.llms.repository import detect_wire_tools
@@ -93,30 +93,7 @@ def test_llmresponse_field_present_default_none():
     assert LLMResponse.model_fields["supports_tools_wire"].default is None
 
 
-# ---------------- integration: column + round-trip ----------------
-
-
-@pytest.mark.integration
-def test_supports_tools_wire_column_exists(test_db_engine):
-    cols = {c["name"] for c in sa_inspect(test_db_engine).get_columns("llms")}
-    assert "supports_tools_wire" in cols
-
-
-@pytest.mark.integration
-def test_supports_tools_wire_roundtrip(test_db_session):
-    llm = Llm(
-        name="wire model",
-        local=1,
-        link="m/x",
-        type="qwen",
-        param_size=0.5,
-        supports_tools=True,
-        supports_tools_wire=True,
-    )
-    test_db_session.add(llm)
-    test_db_session.commit()
-    test_db_session.refresh(llm)
-    assert llm.supports_tools_wire is True
+# ---------------- integration: round-trip ----------------
 
 
 @pytest.mark.integration
