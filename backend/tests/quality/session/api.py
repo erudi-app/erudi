@@ -246,8 +246,8 @@ class LiveSession(Session):
 
     A scenario's `setup` holds `conversation` (the settings a new conversation
     is created with) and `kb` (corpus documents: the conversation opens on a
-    knowledge-base assistant of the model built from them, once per session
-    and set of documents)."""
+    knowledge-base assistant of the model built from them, once per live
+    session, that is per run, and set of documents)."""
 
     SETUP_KEYS = frozenset({"conversation", "kb"})
 

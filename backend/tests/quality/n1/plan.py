@@ -79,7 +79,7 @@ TEST_MARGIN_S = 120.0
 MAX_TEST_BUDGET_S = 120 * 60
 _TURNS = ("ask", "regenerate", "queue", "assistant_ask", "unload_ask", "ask_image", "edit")
 # A knowledge base a scenario's setup names is built by its first conversation
-# (once per session): the embedding model, then the ingestion job.
+# (once per run, one N1 test): the embedding model, then the ingestion job.
 KB_SETUP_BOUND_S = EMBEDDING_LIMIT_S + INGEST_LIMIT_S + 60.0
 
 
