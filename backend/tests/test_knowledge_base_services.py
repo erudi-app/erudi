@@ -1200,19 +1200,28 @@ class TestFirstIngestionStartFailures:
             return fake_get(url, timeout=timeout, headers=headers)
 
         http.get = held_get
-        real_ensure = embedder_child.ensure_embedder_running
-        job_waiting = threading.Event()
+        job_queued = threading.Event()
 
-        def ensure():
-            if threading.current_thread().name != "kb-embedder-start":
-                job_waiting.set()
-            return real_ensure()
+        class _WatchedSpawnLock:
+            """The spawn lock, telling when a thread other than the start
+            queues on it: from then on the job waits behind the spawn in
+            flight, having read the failure count it compares afterwards."""
 
-        monkeypatch.setattr(embedder_child, "ensure_embedder_running", ensure)
+            def __init__(self):
+                self._lock = threading.Lock()
+
+            def __enter__(self):
+                if threading.current_thread().name != "kb-embedder-start":
+                    job_queued.set()
+                return self._lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self._lock.__exit__(*exc)
+
+        monkeypatch.setattr(embedder_child, "_spawn_lock", _WatchedSpawnLock())
 
         def releaser():
-            job_waiting.wait(5.0)
-            time.sleep(0.3)  # the job is queued behind the spawn in flight
+            job_queued.wait(5.0)
             release.set()
 
         threading.Thread(target=releaser, daemon=True).start()
