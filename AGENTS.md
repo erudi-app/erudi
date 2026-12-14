@@ -199,7 +199,13 @@ hardware does. The MLX engine is the exception: `quality.yml`, below, runs it on
 a real model.
 
 Not a gate either, and it must never become a required check:
-**`quality.yml`**, the tests on real models. Its `mlx-integration` job runs
+**`quality.yml`**, the tests on real models and against the real Hub. Its
+`hf-mock-contract` job holds the Hugging Face mock of the end-to-end suite to
+the real Hub (`tests/contract/test_hf_mock_contract.py`, marked `network`,
+opt-in with `ERUDI_TEST_NETWORK=1`), advisory, at the release tag, on dispatch
+and on pull requests that change `huggingface_hub` in `backend/requirements/`
+or the mock (`scripts/ci/hf_surface.py`; `docs/dev/contracts.md`, "Hugging
+Face mock contract"). Its `mlx-integration` job runs
 `pytest tests/ -m mlx_only` on `macos-15` (Metal works on the hosted runner) with
 the real `mlx_vlm` child and the fixture model at the commit
 `MLX_TEST_MODEL_REVISION` pins (`tests/conftest.py`), downloaded on every run
