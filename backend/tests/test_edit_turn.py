@@ -963,7 +963,8 @@ class TestPendingTruncation:
         events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
         elapsed = time.perf_counter() - started
 
-        assert any(e["t"] == "error" for e in events)
+        error = next(e for e in events if e["t"] == "error")
+        assert "the message was not edited" in str(error.get("detail"))
         # The clear's bound, the thread write's bound and some slack: far
         # under the (unscaled) section wait the later work would pay.
         assert elapsed < 1.5

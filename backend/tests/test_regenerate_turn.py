@@ -1068,7 +1068,7 @@ class TestRegenerateAnyAnswer:
         assert _rows(service, conversation.id) == [(r[0], r[1]) for r in rows]
         assert len(await _thread(checkpointer, conversation.id)) == 4
 
-    async def test_the_endpoint_lets_a_middle_answer_through(
+    async def test_refuse_stale_regenerate_lets_a_middle_answer_through(
         self, test_db_session, mock_llm, engine
     ):
         service = ConversationService(test_db_session, InMemorySaver())
@@ -1123,6 +1123,41 @@ class TestPendingTruncation:
         events = await _regenerate(service, conversation.id, TURN_4, question_id=q2)
         assert any(e["t"] == "error" for e in events)
         return q2
+
+    async def test_a_thread_write_past_its_bound_says_the_answer_was_not_regenerated(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The thread write is bounded (``RETRACT_WRITE_TIMEOUT_S``, scaled
+        down here): past it the turn ends red, its detail naming the
+        regenerate's outcome -- never an edit's -- and the table untouched."""
+        import src.agents.runner as agent_runner
+
+        monkeypatch.setattr(agent_runner, "RETRACT_WRITE_TIMEOUT_S", 0.25)
+        _recording(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "A1", None, None)]
+        )
+
+        async def hang(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(checkpointer, "aput", hang)
+
+        events = await _regenerate(service, conversation.id, TURN_2)
+
+        error = next(e for e in events if e["t"] == "error")
+        assert "the answer was not regenerated" in str(error.get("detail"))
+        assert "edited" not in str(error.get("detail"))
+        assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "A1")]
 
     async def test_a_failure_between_the_stores_leaves_the_key_and_the_rows(
         self, test_db_session, mock_llm, monkeypatch, engine
@@ -2038,13 +2073,18 @@ class TestRefusals:
 def test_a_regenerate_section_ends_before_the_work_after_it_stops_waiting():
     """The bounds a compaction registered after a regenerate relies on: the
     regenerate's section waits for the earlier work at most
-    ``OPEN_WORK_WAIT_S``, then writes the thread within
-    ``RETRACT_WRITE_TIMEOUT_S``; together they stay under ``SECTION_WAIT_S``,
-    what the work after it waits for the section before going on. The
-    deletion of the older checkpoints runs after the section, outside it."""
-    from src.agents.runner import RETRACT_WRITE_TIMEOUT_S
+    ``OPEN_WORK_WAIT_S``, clears the pending key a repair at its entry
+    finished within ``PENDING_CLEAR_TIMEOUT_S``, then writes the thread
+    within ``RETRACT_WRITE_TIMEOUT_S``; together they stay under
+    ``SECTION_WAIT_S``, what the work after it waits for the section before
+    going on. The clear after the commit and the deletion of the older
+    checkpoints run after the section, outside it."""
+    from src.agents.runner import PENDING_CLEAR_TIMEOUT_S, RETRACT_WRITE_TIMEOUT_S
 
-    assert turns_module.OPEN_WORK_WAIT_S + RETRACT_WRITE_TIMEOUT_S < turns_module.SECTION_WAIT_S
+    assert (
+        turns_module.OPEN_WORK_WAIT_S + PENDING_CLEAR_TIMEOUT_S + RETRACT_WRITE_TIMEOUT_S
+        < turns_module.SECTION_WAIT_S
+    )
 
 
 class TestTheSection:

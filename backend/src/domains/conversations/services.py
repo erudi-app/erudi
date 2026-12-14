@@ -1052,6 +1052,7 @@ class ConversationService:
             source.starred,
             adopt_question,
             written,
+            failure="the answer was not regenerated",
         )
         logger.info(
             f"Answer to regenerate in conversation {conversation_id}: rows_removed={len(tail)}, "
@@ -1156,10 +1157,13 @@ class ConversationService:
         starred: bool,
         adopt_question,
         written: list,
+        *,
+        failure: str,
     ) -> int:
         """The two writes of a truncation at the user row ``tail[0]`` (an
         edit, a regenerate), whose row lock the caller holds; returns how
-        many thread messages were removed.
+        many thread messages were removed. ``failure`` is what the gesture
+        did not do, said in the error of a thread write past its bound.
 
         The thread first, from the question ``anchor`` and every message
         after it (``AgentRunner.atruncate_thread``; nothing at all when
@@ -1184,6 +1188,7 @@ class ConversationService:
                         "client_turn_id": target.client_turn_id,
                         "ceiling": tail[-1].id,
                     },
+                    failure=failure,
                 )
                 if anchor is not None
                 else 0
@@ -1405,6 +1410,7 @@ class ConversationService:
             False,
             adopt_question,
             written,
+            failure="the message was not edited",
         )
         logger.info(
             f"Message edited in conversation {conversation_id}: rows_removed={len(tail)}, "
