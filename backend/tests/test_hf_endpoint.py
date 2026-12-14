@@ -131,7 +131,7 @@ thread.join(timeout=60)
 # What the stopped transfer left on disk: download_llm promotes nothing
 # (the cancel endpoint deletes the rest, end-to-end).
 outcome["left_over"] = {
-    str(p.relative_to(work)): p.stat().st_size for p in work.glob("*slow*/**/*") if p.is_file()
+    p.relative_to(work).as_posix(): p.stat().st_size for p in work.glob("*slow*/**/*") if p.is_file()
 }
 result["cancel"] = outcome
 
