@@ -3,21 +3,30 @@ ledger a leg applies, and the leg's verdict.
 
     python scripts/ci/n1_leg.py legs --event pull_request --changed changed.txt
     python scripts/ci/n1_leg.py legs --event workflow_dispatch --purpose run|calibrate
-    python scripts/ci/n1_leg.py legs --event push|workflow_call
+    python scripts/ci/n1_leg.py legs --event push
     python scripts/ci/n1_leg.py ledger --event <event> --tree <calibration.json> \\
         --tree-commit <sha> --main <calibration.json of main> --main-commit <sha> --out <dir>
+    python scripts/ci/n1_leg.py budget --started <epoch s> --job-minutes 240 \\
+        --reserve-minutes <m> --max-minutes 170
     python scripts/ci/n1_leg.py verdict --status <n1-status-<leg>.json> --leg <leg> \\
-        [--ledger-source <ledger-source.json>] [--timings <file>] [--session <dir>] [--advisory]
+        [--ledger-source <ledger-source.json>] [--timings <file>] [--session <dir>] \\
+        [--before-session <step>=<outcome> ...] [--advisory]
 
 ``legs`` prints two lines for ``$GITHUB_OUTPUT``: ``n1_legs=<JSON>``, the
 matrix of the legs the run plays (each entry: the leg, its runner, its venv
 folder, its requirements, the OS part of backend-ci's pip cache key, whether
-it runs the CPU engine), and ``calibration=<calibrate|tag|>``, the kind of
+it runs the CPU engine), and ``calibration=<calibrate|>``, the kind of
 calibration run this is (empty when it is none). A pull request plays the CPU
 legs when it touches the engine surface (`n1_surface.py`), and the macOS leg
 when it touches the MLX surface (`mlx_surface.py`) as well; a dispatch plays
-every leg; a release stage (``workflow_call``) every leg, as a tag run; a tag
-push none (the tag's N1 is the release stage, on the frozen backend).
+every leg; a tag push none (the tag's N1 is the release stage, on the frozen
+backend, which no job runs yet: the workflow refuses a call before it asks).
+
+``budget`` prints ``minutes=<N>`` for the tests step's bound: what the job has
+left before its own bound (``--job-minutes`` since ``--started``) minus the
+reserve the steps after the tests need, at most ``--max-minutes``; 0 under
+``MIN_TEST_MINUTES``, and the tests then do not start (their runs are missing,
+which the status names).
 
 ``ledger`` picks the calibration ledger the leg's status applies: a pull
 request its own tree's (the change it proposes, a ledger change included),
@@ -32,7 +41,12 @@ is not handed on (exit 1): the status then reads no ledger and is GATE_RED.
 unreadable status is GATE_RED), writes the job summary (the status, its
 reasons, the gates red, the alerts, the infra causes, the runs, the
 timings), prints the annotation, and exits 0 for PASS only. ``--advisory``
-(a pull request) makes the annotation a warning; the exit stays 1.
+(a pull request) makes the annotation a warning; the exit stays 1. When no
+session was started (no ``session.json`` in ``--session``) and a step before
+it failed among ``--before-session`` (the requirements, the submodule, the
+compile, the e5 conversion: the network or the toolchain), the leg is INFRA,
+not GATE_RED: the verdict writes that status over the one the session wrote,
+naming the step.
 
 Standard library only. Exit 2 on a usage error.
 """
@@ -86,6 +100,8 @@ LEGS: dict[str, dict] = {
 CPU_LEGS = ("ubuntu-cpu", "windows-cpu")
 EVERY_LEG = ("ubuntu-cpu", "windows-cpu", "macos-mlx")
 PURPOSES = ("run", "calibrate")
+# Under this, no N1 scenario can finish: the tests are not started.
+MIN_TEST_MINUTES = 10
 DONE, RED, USAGE = 0, 1, 2
 
 
@@ -112,9 +128,32 @@ def decide(event: str, purpose: str = "", changed: list[str] | None = None) -> t
         return legs, ""
     if event == "workflow_dispatch":
         return EVERY_LEG, "calibrate" if purpose == "calibrate" else ""
-    if event == "workflow_call":
-        return EVERY_LEG, "tag"
     return (), ""
+
+
+# ---------------------------------------------------------------- budget
+
+
+def tests_budget(started: float, now: float, job: int, reserve: int, cap: int) -> int:
+    left = int(job - (now - started) / 60 - reserve)
+    minutes = min(cap, left)
+    return minutes if minutes >= MIN_TEST_MINUTES else 0
+
+
+def cmd_budget(args) -> int:
+    import time
+
+    now = args.now if args.now is not None else time.time()
+    minutes = tests_budget(
+        args.started, now, args.job_minutes, args.reserve_minutes, args.max_minutes
+    )
+    print(f"minutes={minutes}")
+    if minutes == 0:
+        print(
+            "::warning title=N1 budget::no time left for the tests before the job's bound;"
+            " they do not start"
+        )
+    return DONE
 
 
 def cmd_legs(args) -> int:
@@ -289,8 +328,43 @@ def _summary(status: dict, leg: str, source: dict | None, timings, provisioned) 
     return "\n".join(lines) + "\n"
 
 
+def _infra_before_session(args) -> list[str]:
+    """The steps before the session that failed, when no session started."""
+    if args.session and (Path(args.session) / "session.json").is_file():
+        return []
+    failed = []
+    for item in args.before_session or []:
+        name, _, outcome = item.partition("=")
+        if outcome == "failure":
+            failed.append(name)
+    return failed
+
+
 def cmd_verdict(args) -> int:
     status_module = _load(STATUS_MODULE, "n1_status")
+    failed = _infra_before_session(args)
+    if failed:
+        # The leg never reached its session because the network or the
+        # toolchain failed first: INFRA, written where the status is read.
+        infra = {
+            "schema": status_module.SCHEMA,
+            "leg": args.leg,
+            "status": status_module.INFRA,
+            "reasons": [],
+            "gates_red": [],
+            "probation_red": [],
+            "infra": [
+                {
+                    "stage": "before the session",
+                    "detail": f"the step {name} failed (network or toolchain); read its log",
+                }
+                for name in failed
+            ],
+            "alerts": [],
+            "ledger": {"applied": False, "armed": 0},
+            "runs": [],
+        }
+        status_module.write_status(infra, args.status)
     status = status_module.read_status(Path(args.status), leg=args.leg)
     source = None
     if args.ledger_source:
@@ -338,7 +412,7 @@ def _parser() -> argparse.ArgumentParser:
     legs.add_argument(
         "--event",
         required=True,
-        choices=("pull_request", "workflow_dispatch", "workflow_call", "push"),
+        choices=("pull_request", "workflow_dispatch", "push"),
     )
     legs.add_argument("--purpose", default="")
     legs.add_argument("--changed", help="the changed paths, one per line (pull request)")
@@ -360,6 +434,20 @@ def _parser() -> argparse.ArgumentParser:
     verdict.add_argument("--timings")
     verdict.add_argument("--session")
     verdict.add_argument("--advisory", action="store_true")
+    verdict.add_argument(
+        "--before-session",
+        action="append",
+        metavar="STEP=OUTCOME",
+        help="a step before the session and its outcome (success, failure, skipped)",
+    )
+
+    budget = commands.add_parser("budget", help="the tests step's bound, in minutes")
+    budget.add_argument("--started", type=float, required=True, help="the job's first step")
+    budget.add_argument("--now", type=float)
+    budget.add_argument("--job-minutes", type=int, required=True)
+    budget.add_argument("--reserve-minutes", type=int, required=True)
+    budget.add_argument("--max-minutes", type=int, required=True)
+    budget.set_defaults(handler=cmd_budget)
     verdict.set_defaults(handler=cmd_verdict)
     return parser
 

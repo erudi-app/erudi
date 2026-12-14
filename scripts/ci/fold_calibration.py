@@ -3,8 +3,8 @@ runs into what the ledger may arm.
 
     python scripts/ci/fold_calibration.py record --session <dir> --status <n1-status-<leg>.json> \\
         --leg <leg> --kind calibrate|tag --models <models.json> --scenarios <dir> --out <file>
-    python scripts/ci/fold_calibration.py fetch --repo <owner/name> --leg <leg> [--leg ...] \\
-        --limit <N> --out <dir> [--exclude-run <run id>]
+    python scripts/ci/fold_calibration.py fetch --repo <owner/name> --repository-id <id> \\
+        --leg <leg> [--leg ...] --limit <N> --out <dir>
     python scripts/ci/fold_calibration.py fold --records <dir> [<dir> ...] --ledger <calibration.json> \\
         --models <models.json> --scenarios <dir> --out <file> [--window N] [--ledger-commit <sha>]
 
@@ -20,17 +20,26 @@ and named under `excluded`. Run by the `n1` job of `quality.yml` on a
 calibration dispatch and on a release stage; the record is uploaded as the
 artifact `n1-calibration-<leg>`, kept 90 days.
 
-**fetch** downloads the records of earlier runs: the artifacts named
-`n1-calibration-<leg>`, newest first, one per workflow run, from `main` and
-from release tags only, skipping expired ones and `--exclude-run` (the run
-that is folding, whose records it downloads itself), at most `--limit` per
-leg. Needs `actions: read` (`GH_TOKEN` or `GITHUB_TOKEN`); the token is
+**fetch** downloads the records the fold reads, the folding run's own
+included, through the runs the Actions API lists (`SOURCES`): the
+`workflow_dispatch` runs of `quality.yml` on `main`, and the `push` runs of
+`release.yml` on a `v*` tag, of this repository (`--repository-id`, the run
+and its head both), newest first. A run's `n1-calibration-<leg>` artifact is
+downloaded and stamped with the run's own metadata (`stamp`: run id,
+attempt, commit, ref, time, kind, leg), whatever the record claims: a pull
+request, a fork or a branch can upload an artifact of that name, never be
+listed. Per leg and source it reads on until `--limit` records hold verdicts;
+one without any (a leg that crashed) is written too, for the fold, and fills
+no place. Needs `actions: read` (`GH_TOKEN` or `GITHUB_TOKEN`); the token is
 never sent to the storage the download redirects to.
 
 **fold** reads every record under `--records` and, per leg, keeps the last
 `--window` runs (newest first; a run's latest attempt) among the calibration
 and tag runs of `main` or a release tag whose status covers the whole leg
-and that recorded a verdict (a leg that never got to play takes no place).
+and that recorded a verdict. A run whose leg recorded no verdict takes no
+place, but one within the window's span is a crash (`crashed_runs`), a
+disarm signal for every armed gate of the leg: at a tag, an armed gate that
+does not run is red.
 A record entry counts only when the model's pin and the scenario's hash are
 those of the models file and scenarios given (`main`'s): a run on other
 weights or another scenario tested something else (`stale_runs`). Per triplet
@@ -48,7 +57,7 @@ miss, one when fewer than three are measured). Then:
   every sample of every run measured (`MIN_RUNS` x the scenario's samples at
   least). `why` says what is missing;
 - `candidates`: the armable triplets not yet armed, as ledger triplets;
-- `disarm`: armed triplets the window contradicts: a failing or
+- `disarm`: armed triplets the window contradicts: a crash, a failing or
   `not_measured` verdict, or for a capacity a pass rate under
   `KAPPA_MIN_RATE`;
 - `armed_unobserved`: armed triplets no run of the window produced;
@@ -77,8 +86,8 @@ import json
 import math
 import os
 import platform
-import re
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
@@ -98,7 +107,6 @@ Z95 = 1.96
 SIGMA_CLASSES = ("sigma", "sigma_capacity")
 API_URL = "https://api.github.com"
 PER_PAGE = 100
-MAX_PAGES = 10
 DONE, INPUT_ERROR = 0, 2
 
 
@@ -340,10 +348,6 @@ def _read_records(folders: list[Path]) -> tuple[list[dict], list[dict]]:
                 ignored.append({"file": path.name, "why": f"{name}: ran on {record.get('ref')}"})
             elif record.get("restricted"):
                 ignored.append({"file": path.name, "why": f"{name}: a restricted status"})
-            elif not record.get("triplets"):
-                # A leg that never got to play: it takes no place in the window.
-                why = f"{name}: no verdict recorded (status {record.get('status')})"
-                ignored.append({"file": path.name, "why": why})
             else:
                 records.append(record)
     # A re-run attempt replaces the first: one record per (leg, run).
@@ -367,7 +371,16 @@ def _armed(ledger: dict) -> set[tuple]:
 
 
 def _fold_leg(leg, records, window, armed, pins, scenarios) -> dict:
-    chosen = sorted(records, key=lambda r: str(r.get("created")), reverse=True)[:window]
+    newest = sorted(records, key=lambda r: str(r.get("created")), reverse=True)
+    # A run whose leg recorded no verdict (it never got to play) takes no
+    # place in the window, but within the window's span it is a crash: at a
+    # tag, an armed gate that does not run is red.
+    chosen = [r for r in newest if r.get("triplets")][:window]
+    since = str(chosen[-1].get("created")) if len(chosen) >= window else ""
+    crashed = sorted(
+        (r for r in newest if not r.get("triplets") and str(r.get("created")) >= since),
+        key=lambda r: (str(r.get("created")), str(r.get("run_id"))),
+    )
     stats: dict[tuple, dict] = {}
     for record in chosen:
         for entry in record.get("triplets") or []:
@@ -411,6 +424,12 @@ def _fold_leg(leg, records, window, armed, pins, scenarios) -> dict:
                 total["failed"] += int(counts.get("failed") or 0)
 
     triplets, candidates, disarm = [], [], []
+    crash_reason = (
+        f"crashed: {len(crashed)} runs of the window recorded no verdict"
+        " (an armed gate that does not run is red)"
+        if crashed
+        else ""
+    )
     for key in sorted(stats, key=lambda k: tuple(str(x) for x in k)):
         cell = stats[key]
         _, model, scenario_id, step_label, check = key
@@ -467,7 +486,7 @@ def _fold_leg(leg, records, window, armed, pins, scenarios) -> dict:
         if entry["armable"] and not is_armed:
             candidates.append({**triplet, "gate": True})
         if is_armed:
-            reasons = []
+            reasons = [crash_reason] if crash_reason else []
             if cell["verdicts"]["fail"]:
                 reasons.append(f"fail: {cell['verdicts']['fail']} failing verdicts")
             if cell["verdicts"]["not_measured"]:
@@ -492,7 +511,10 @@ def _fold_leg(leg, records, window, armed, pins, scenarios) -> dict:
         for k in sorted(armed, key=lambda k: tuple(str(x) for x in k))
         if k[0] == leg and k not in stats
     ]
+    if crash_reason:
+        disarm += [{"leg": leg, **u, "why": crash_reason} for u in unobserved]
     return {
+        "crashed_runs": [str(r.get("run_id")) for r in crashed],
         "records": [
             {
                 "run_id": str(r.get("run_id")),
@@ -568,6 +590,11 @@ def _summary(result: dict) -> str:
                 f"- {d['model']} {d['scenario']}:{d['step']}:{d['check']} ({d['why']})"
                 for d in data["disarm"]
             ]
+        if data["crashed_runs"]:
+            lines += [
+                "",
+                f"Crashed in the window (no verdict recorded): runs {', '.join(data['crashed_runs'])}.",
+            ]
         if data["armed_unobserved"]:
             lines += ["", "Armed but not observed in the window (no run produced them):"]
             lines += [
@@ -632,23 +659,54 @@ def _opener(token: str | None) -> Callable[[str], bytes]:
     return open_url
 
 
-def select_artifacts(listing: Iterable[dict], limit: int, exclude_run: str = "") -> list[dict]:
-    """The window's artifacts, newest first: one per workflow run, of `main`
-    or a release tag, not expired, not the run that is folding."""
-    chosen, runs = [], set()
-    for artifact in listing:
-        run = artifact.get("workflow_run") or {}
-        run_id = str(run.get("id"))
-        branch = run.get("head_branch") or ""
-        if artifact.get("expired") or run_id == str(exclude_run) or run_id in runs:
-            continue
-        if branch != "main" and not re.match(r"^v\d", branch):
-            continue
-        runs.add(run_id)
-        chosen.append(artifact)
-        if len(chosen) >= limit:
-            break
-    return chosen
+# Where the calibration records come from: the runs, never what a record says
+# of itself. A dispatch of this workflow on `main` (it runs `main`'s workflow
+# file, so `main`'s rules decide whether it records), and a release run pushed
+# by a `v*` tag (the release stages it calls belong to its run). A pull
+# request, a fork or a dispatch on another branch can upload an artifact of
+# the same name: none of them is listed.
+SOURCES = (
+    {
+        "workflow": "quality.yml",
+        "event": "workflow_dispatch",
+        "branch": "main",
+        "kind": "calibrate",
+    },
+    {"workflow": "release.yml", "event": "push", "branch": "v*", "kind": "tag"},
+)
+MAX_RUNS = 200  # per source: how far back the fetch looks for a full window
+
+
+def _selected(run: dict, source: dict, repository_id: int) -> bool:
+    return (
+        run.get("event") == source["event"]
+        and (run.get("repository") or {}).get("id") == repository_id
+        and (run.get("head_repository") or {}).get("id") == repository_id
+        and fnmatch.fnmatchcase(run.get("head_branch") or "", source["branch"])
+    )
+
+
+def select_runs(runs: Iterable[dict], source: dict, repository_id: int) -> list[dict]:
+    """The runs of a source a record may come from: its event, this
+    repository's own code, its branch (`main`) or tag (`v*`)."""
+    return [run for run in runs if _selected(run, source, repository_id)]
+
+
+def stamp(record: dict, run: dict, source: dict, leg: str) -> dict:
+    """The record as its run says: the run, the attempt, the commit, the ref,
+    the time and the kind come from the Actions API, whatever it claims."""
+    branch = run.get("head_branch") or ""
+    ref = f"refs/tags/{branch}" if source["event"] == "push" else f"refs/heads/{branch}"
+    return {
+        **record,
+        "kind": source["kind"],
+        "leg": leg,
+        "run_id": str(run["id"]),
+        "run_attempt": int(run.get("run_attempt") or 1),
+        "commit": run.get("head_sha"),
+        "ref": ref,
+        "created": run.get("created_at"),
+    }
 
 
 def extract_record(data: bytes, leg: str) -> bytes | None:
@@ -662,47 +720,89 @@ def extract_record(data: bytes, leg: str) -> bytes | None:
     return None
 
 
-def _listing(repo: str, leg: str, open_url, api: str) -> Iterable[dict]:
-    for page in range(1, MAX_PAGES + 1):
+def _runs(repo: str, source: dict, open_url, api: str) -> Iterable[dict]:
+    """The source's runs, newest first, page by page, at most MAX_RUNS."""
+    seen = 0
+    for page in range(1, MAX_RUNS // PER_PAGE + 1):
         url = (
-            f"{api}/repos/{repo}/actions/artifacts"
-            f"?name=n1-calibration-{leg}&per_page={PER_PAGE}&page={page}"
+            f"{api}/repos/{repo}/actions/workflows/{source['workflow']}/runs"
+            f"?event={source['event']}&per_page={PER_PAGE}&page={page}"
         )
-        artifacts = json.loads(open_url(url)).get("artifacts") or []
-        yield from artifacts
-        if len(artifacts) < PER_PAGE:
+        runs = json.loads(open_url(url)).get("workflow_runs") or []
+        for run in runs:
+            seen += 1
+            yield run
+        if len(runs) < PER_PAGE or seen >= MAX_RUNS:
             return
 
 
-def fetch(repo, legs, limit, out, exclude_run="", open_url=None, api=API_URL) -> int:
+def fetch(repo, repository_id, legs, limit, out, open_url=None, api=API_URL) -> dict:
+    """Download, per leg and per source, the newest records until `limit` of
+    them are usable (they hold verdicts); a record without any (a leg that
+    crashed) is written too, for the fold to count, but fills no place.
+    Returns, per leg, the usable and the crashed records written."""
     open_url = open_url or _opener(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for leg in legs:
-        for artifact in select_artifacts(_listing(repo, leg, open_url, api), limit, exclude_run):
-            run = artifact["workflow_run"]["id"]
-            data = extract_record(
-                open_url(f"{api}/repos/{repo}/actions/artifacts/{artifact['id']}/zip"), leg
-            )
-            if data is None:
-                _say(f"artifact {artifact['id']} of run {run} holds no record of {leg}")
-                continue
-            (out / f"{run}-{leg}.json").write_bytes(data)
-            count += 1
-    return count
+    counts = {leg: {"usable": 0, "crashed": 0} for leg in legs}
+    for source in SOURCES:
+        usable = {leg: 0 for leg in legs}
+        try:
+            for run in _runs(repo, source, open_url, api):
+                pending = [leg for leg in legs if usable[leg] < limit]
+                if not pending:
+                    break
+                if not _selected(run, source, repository_id):
+                    continue
+                listing = (
+                    json.loads(
+                        open_url(
+                            f"{api}/repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100"
+                        )
+                    ).get("artifacts")
+                    or []
+                )
+                names = {a.get("name"): a for a in listing if not a.get("expired")}
+                for leg in pending:
+                    artifact = names.get(f"n1-calibration-{leg}")
+                    if artifact is None:
+                        continue  # not a calibration run, or the leg did not run
+                    zipped = open_url(f"{api}/repos/{repo}/actions/artifacts/{artifact['id']}/zip")
+                    data = extract_record(zipped, leg)
+                    try:
+                        record = json.loads(data) if data is not None else None
+                    except ValueError:
+                        record = None
+                    if not isinstance(record, dict) or record.get("schema") != SCHEMA:
+                        _say(f"run {run['id']}: no readable record of {leg}")
+                        continue
+                    record = stamp(record, run, source, leg)
+                    (out / f"{run['id']}-{leg}.json").write_text(
+                        json.dumps(record, ensure_ascii=False), encoding="utf-8"
+                    )
+                    if record.get("triplets") and not record.get("restricted"):
+                        usable[leg] += 1
+                        counts[leg]["usable"] += 1
+                    else:
+                        counts[leg]["crashed"] += 1
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            _say(f"{source['workflow']}: no such workflow, no record from it")
+    return counts
 
 
 def cmd_fetch(args) -> int:
     api = os.environ.get("GITHUB_API_URL", API_URL)
     try:
-        count = fetch(args.repo, args.leg, args.limit, args.out, args.exclude_run or "", api=api)
+        counts = fetch(args.repo, args.repository_id, args.leg, args.limit, args.out, api=api)
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         print(
-            f"::warning title=N1 calibration::the earlier runs' records could not be fetched: {exc}"
+            f"::warning title=N1 calibration::the calibration records could not be fetched: {exc}"
         )
         return 1
-    print(f"fetched {count} records of earlier runs into {args.out}")
+    for leg, count in counts.items():
+        print(f"{leg}: {count['usable']} usable records, {count['crashed']} without a verdict")
     return DONE
 
 
@@ -731,9 +831,14 @@ def _parser() -> argparse.ArgumentParser:
     fetch_ = commands.add_parser("fetch", help="the records of earlier runs")
     fetch_.add_argument("--repo", required=True)
     fetch_.add_argument("--leg", required=True, action="append", choices=LEGS)
+    fetch_.add_argument(
+        "--repository-id",
+        type=int,
+        default=int(os.environ.get("GITHUB_REPOSITORY_ID") or 0),
+        help="the repository's numeric id (default: $GITHUB_REPOSITORY_ID)",
+    )
     fetch_.add_argument("--limit", type=int, default=WINDOW)
     fetch_.add_argument("--out", required=True)
-    fetch_.add_argument("--exclude-run", default="")
     fetch_.set_defaults(handler=cmd_fetch)
 
     fold = commands.add_parser("fold", help="fold the last runs into what may be armed")

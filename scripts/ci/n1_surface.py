@@ -7,22 +7,25 @@ Prints ``n1=true`` or ``n1=false``. The `n1` legs of
 true (`scripts/ci/n1_leg.py legs` reads it; the macOS leg needs the MLX
 surface of `mlx_surface.py` as well).
 
-N1 drives a whole backend from its sources on small real models: the app's
-own download and its capability verdicts, the turns and their stream, the
-history gestures, the title, the ingestion and its embedder child, the start
-and the stop through the launcher contract. The surface is what those paths
-run: the inference binary and how it is built, the requirements, the engines,
-the agent layer, the domains N1 drives (conversations, llms, knowledge base,
-diagnostics), the ingestion, the launcher, the core, persistence and the
-utilities they share; and the gate itself: the quality engine, the session,
-the N1 plan, its scenarios, corpus and model matrix, the wire contract the
-sentinel starts `llama-server` with, and this workflow's own tooling.
+The surface is narrow on purpose. A leg holds a hosted runner for hours, and
+the organisation's 20 hosted runners are shared with the required checks and
+the merge queue: a wide filter (the whole backend) would run N1 on two pull
+requests in three. It holds what decides how a model is served and read:
 
-Not on it: the calibration ledger (arming or disarming a gate is a policy
-change, read from `main` by every run that is not a pull request), the
-quality package's unit tests and the capability contract files that live
-beside N1 (backend-ci runs and checks them), the arena, the test seams, the
-frontend, the docs and the tools.
+- the inference binary and how it is built (the llama.cpp submodule, the CPU
+  build scripts), the e5 GGUF conversion, and the locks (every requirement
+  change regenerates them);
+- the engines, the model factory and the chat model that read the stream,
+  and the embedder children;
+- the wire contract the sentinel starts `llama-server` with;
+- the gate itself: the quality engine, the session, the N1 plan, its
+  scenarios, its corpus and its model matrix, and this tooling.
+
+Everything else (the agent runner, the domains, the core, persistence, the
+launcher, this workflow) runs N1 on demand: a dispatch on the pull request's
+branch (`gh workflow run quality.yml --ref <branch> -f purpose=run`). The
+calibration ledger is off it too: arming or disarming a gate is a policy
+change.
 
 Patterns are ``fnmatch`` patterns, where ``*`` also matches ``/``. Standard
 library only.
@@ -35,39 +38,26 @@ import sys
 
 N1_SURFACE = (
     "backend/forks/llama-cpp",
-    "backend/requirements/*",
-    "backend/run.py",
-    "backend/src/main.py",
-    "backend/src/agents/*",
-    "backend/src/core/*",
-    "backend/src/database/*",
-    "backend/src/entities/*",
+    "backend/requirements/lock/*",
     "backend/src/engines/*",
-    "backend/src/ingestion/*",
-    "backend/src/launcher/*",
-    "backend/src/utils/*",
-    "backend/src/domains/conversations/*",
-    "backend/src/domains/diagnostics/*",
-    "backend/src/domains/knowledge_base/*",
-    "backend/src/domains/llms/*",
+    "backend/src/agents/model_factory.py",
+    "backend/src/agents/chat_model.py",
+    "backend/src/ingestion/embedder_child.py",
+    "backend/src/ingestion/llama_embedder.py",
+    "backend/src/ingestion/mlx_embedder.py",
     "backend/tests/fixtures/wire_contract.json",
-    "backend/tests/quality/conftest.py",
-    "backend/tests/quality/corpus/*",
     "backend/tests/quality/engine/*",
-    "backend/tests/quality/fixtures/hub_listings.json",
-    "backend/tests/quality/models.json",
+    "backend/tests/quality/session/*",
     "backend/tests/quality/n1/*",
     "backend/tests/quality/scenarios/*",
-    "backend/tests/quality/session/*",
-    "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
-    "scripts/dev/backend/build-llamacpp-cpu-win.ps1",
+    "backend/tests/quality/corpus/*",
+    "backend/tests/quality/models.json",
+    "scripts/dev/backend/build-llamacpp-cpu-*",
     "scripts/dev/backend/build_e5_gguf.py",
     "scripts/dev/backend/e5-conversion.patch",
-    "scripts/ci/fold_calibration.py",
-    "scripts/ci/llama_contract_infra.py",
     "scripts/ci/n1_leg.py",
     "scripts/ci/n1_surface.py",
-    ".github/workflows/quality.yml",
+    "scripts/ci/fold_calibration.py",
 )
 
 # Matched by nothing above, named so the rule is written down (and its

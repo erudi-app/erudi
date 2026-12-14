@@ -55,33 +55,55 @@ leg_tool = _load("scripts/ci/n1_leg.py")
     [
         "backend/forks/llama-cpp",
         "backend/requirements/lock/linux-cpu-prod.txt",
-        "backend/requirements/meta/base.txt",
-        "backend/run.py",
+        "backend/requirements/lock/win-cpu-prod.txt",
         "backend/src/engines/cpu_engine.py",
         "backend/src/engines/mlx_engine.py",
-        "backend/src/agents/runner.py",
-        "backend/src/domains/conversations/endpoints.py",
-        "backend/src/domains/llms/services.py",
-        "backend/src/domains/knowledge_base/services.py",
+        "backend/src/agents/model_factory.py",
+        "backend/src/agents/chat_model.py",
+        "backend/src/ingestion/embedder_child.py",
         "backend/src/ingestion/llama_embedder.py",
-        "backend/src/launcher/postgres_runtime.py",
-        "backend/src/core/hf_http.py",
+        "backend/src/ingestion/mlx_embedder.py",
         "backend/tests/quality/scenarios/history.json",
         "backend/tests/quality/engine/checks.py",
         "backend/tests/quality/session/provision.py",
         "backend/tests/quality/n1/plan.py",
+        "backend/tests/quality/corpus/nimbus-contract.md",
         "backend/tests/quality/models.json",
         "backend/tests/fixtures/wire_contract.json",
         "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
         "scripts/dev/backend/build-llamacpp-cpu-win.ps1",
         "scripts/dev/backend/build_e5_gguf.py",
+        "scripts/dev/backend/e5-conversion.patch",
         "scripts/ci/n1_leg.py",
+        "scripts/ci/n1_surface.py",
         "scripts/ci/fold_calibration.py",
-        ".github/workflows/quality.yml",
     ],
 )
 def test_the_engine_surface_holds(path):
     assert surface.touches_n1([path])
+
+
+# The surface is narrow on purpose: N1 holds hosted runners for hours, and
+# the free organisation shares 20 of them with the required checks. A change
+# off it is validated on demand by a dispatch on its branch.
+@pytest.mark.parametrize(
+    "path",
+    [
+        "backend/requirements/meta/base.txt",  # a requirement change regenerates a lock
+        "backend/run.py",
+        "backend/src/agents/runner.py",
+        "backend/src/core/hf_http.py",
+        "backend/src/database/core.py",
+        "backend/src/domains/conversations/endpoints.py",
+        "backend/src/domains/llms/services.py",
+        "backend/src/launcher/postgres_runtime.py",
+        "backend/src/ingestion/chunking.py",
+        "backend/tests/quality/conftest.py",
+        ".github/workflows/quality.yml",
+    ],
+)
+def test_the_rest_of_the_backend_runs_n1_on_demand_only(path):
+    assert not surface.touches_n1([path])
 
 
 @pytest.mark.parametrize(
@@ -122,7 +144,9 @@ def test_every_literal_surface_path_exists():
 def test_the_surface_script_reads_changed_paths_on_stdin(capsys, monkeypatch):
     import io
 
-    monkeypatch.setattr("sys.stdin", io.StringIO("docs/usage.md\nbackend/run.py\n"))
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO("docs/usage.md\nbackend/src/engines/cpu_engine.py\n")
+    )
     assert surface.main([]) == 0
     assert capsys.readouterr().out.strip() == "n1=true"
     monkeypatch.setattr("sys.stdin", io.StringIO("docs/usage.md\n"))
@@ -205,9 +229,10 @@ def test_a_tag_push_runs_no_source_leg(capsys):
     assert _legs(capsys, "--event", "push") == ([], "")
 
 
-def test_a_release_stage_runs_every_leg_and_records_its_calibration(capsys):
-    every = ["ubuntu-cpu", "windows-cpu", "macos-mlx"]
-    assert _legs(capsys, "--event", "workflow_call") == (every, "tag")
+def test_a_release_stage_plays_no_leg_until_a_job_tests_the_frozen_backend():
+    # The paths job refuses every call before it decides; the leg tool does
+    # not know the event at all.
+    assert leg_tool.main(["legs", "--event", "workflow_call"]) == 2
 
 
 def test_a_pull_request_without_its_changed_files_is_a_usage_error(tmp_path):
@@ -557,13 +582,37 @@ def test_the_legs_are_one_matrix_job_from_the_decision():
     assert job["timeout-minutes"] <= 360
 
 
+STAGE_SUFFIX = "inputs.stage && format('-{0}', inputs.stage) || ''"
+
+
+def test_on_pull_requests_each_leg_runs_once_at_a_time_across_all_of_them():
+    # At most one running and one pending job per leg across every pull
+    # request: the legs never hold more than three of the organisation's
+    # hosted runners for pull requests, whatever the number of pull requests.
+    group = _job("n1")["concurrency"]["group"]
+    assert "github.event_name == 'pull_request'" in group
+    assert "format('quality-n1-{0}', matrix.leg)" in group
+    assert _job("n1")["concurrency"]["cancel-in-progress"] is False
+
+
 def test_the_macos_leg_shares_the_macos_group_with_mlx_integration():
     group = _job("n1")["concurrency"]["group"]
     assert "matrix.leg == 'macos-mlx'" in group
     assert "'quality-macos'" in group
-    assert "format('quality-macos-{0}', github.run_id)" in group
-    assert _job("n1")["concurrency"]["cancel-in-progress"] is False
     assert "'quality-macos'" in _job("mlx-integration")["concurrency"]["group"]
+
+
+def test_a_run_that_is_not_a_pull_request_gets_groups_of_its_own_per_stage():
+    # Two release stages called from one release run share its run id: the
+    # stage keeps their groups apart.
+    data, _ = _workflow()
+    assert STAGE_SUFFIX in data["concurrency"]["group"]
+    for job in ("n1", "mlx-integration"):
+        group = _job(job)["concurrency"]["group"]
+        assert "github.run_id" in group and STAGE_SUFFIX in group, job
+    n1 = _job("n1")["concurrency"]["group"]
+    assert "format('quality-macos-{0}{1}', github.run_id, " + STAGE_SUFFIX + ")" in n1
+    assert "format('quality-n1-{0}-{1}{2}', matrix.leg, github.run_id, " + STAGE_SUFFIX + ")" in n1
 
 
 SESSION_STEPS = (
@@ -710,11 +759,13 @@ def test_the_cpu_legs_restore_the_e5_gguf_the_smoke_gate_caches():
     assert "matrix.cpu" in restore["if"]
 
 
-def test_the_pip_cache_is_backend_cis():
+def test_the_pip_cache_is_backend_cis_newest_entry_of_the_os():
+    # actions/setup-python's key also names the OS version on Linux, so no
+    # exact match is assumed: the prefix restores the newest entry of the OS.
     restore = _step(_job("n1"), "Restore backend-ci's pip cache")
     assert restore["uses"].startswith("actions/cache/restore@")
-    assert restore["with"]["key"].endswith("-pip-${{ hashFiles('backend/requirements/**') }}")
-    assert restore["with"]["key"].startswith("setup-python-${{ matrix.pip_os }}-python-")
+    assert restore["with"]["restore-keys"] == "setup-python-${{ matrix.pip_os }}-"
+    assert restore["with"]["key"].startswith("setup-python-${{ matrix.pip_os }}-")
 
 
 def test_the_calibration_job_folds_the_runs_against_mains_ledger():
@@ -734,17 +785,204 @@ def test_the_calibration_job_folds_the_runs_against_mains_ledger():
     ):
         assert path in sparse
     runs = "\n".join(s.get("run", "") for s in job["steps"])
+    # Every record, this run's included, comes through the runs the Actions
+    # API lists: a record is judged by its run, never by what it says of itself.
     assert "scripts/ci/fold_calibration.py fetch" in runs
+    assert '--repository-id "$GITHUB_REPOSITORY_ID"' in runs
+    assert "--exclude-run" not in runs
     assert "scripts/ci/fold_calibration.py fold" in runs
+    assert not [s for s in job["steps"] if "download-artifact@" in s.get("uses", "")]
     (upload,) = [
         s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")
     ]
-    # Outside the records' pattern, which the job downloads.
     assert upload["with"]["name"] == "n1-fold"
-    (download,) = [
-        s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@")
-    ]
-    assert download["with"]["pattern"] == "n1-calibration-*"
+
+
+# ---------------- bounds ----------------
+
+POST_TESTS = (
+    "Stop the session",
+    "Write the leg's status",
+    "Verdict",
+    "Report the free disk",
+    "Record the calibration run",
+    "Upload the status",
+    "Upload the calibration record",
+    "Upload the session",
+)
+
+
+def test_every_step_of_a_leg_is_bounded():
+    for step in _job("n1")["steps"]:
+        assert "timeout-minutes" in step, step.get("name")
+
+
+def test_the_always_steps_keep_their_time_before_the_job_bound():
+    """The tests step's bound is the time the job has left, minus a reserve
+    that covers every step after it: whatever the steps before took, the
+    stop, the status, the verdict and the uploads run before the job ends."""
+    job = _job("n1")
+    names = [s.get("name") for s in job["steps"]]
+    tests_at = names.index("Run the N1 scenarios")
+    after = [s for s in job["steps"][tests_at + 1 :]]
+    assert [s["name"] for s in after] == list(POST_TESTS)
+    post = sum(int(s["timeout-minutes"]) for s in after)
+    env = job["env"]
+    assert job["timeout-minutes"] == 240 == int(env["N1_JOB_MINUTES"])
+    reserve = int(env["N1_RESERVE_MINUTES"])
+    # The job's own setup before the first step, and the gaps between steps.
+    assert post + 2 <= reserve <= post + 10
+    cap = int(env["N1_TESTS_MAX_MINUTES"])
+    assert cap == 170
+    # With the tests at their cap, the steps before them still have this long.
+    assert 240 - cap - reserve >= 30
+    tests = _step(job, "Run the N1 scenarios")
+    assert tests["timeout-minutes"] == "${{ fromJSON(steps.budget.outputs.minutes || '1') }}"
+    assert "steps.budget.outputs.minutes != '0'" in tests["if"]
+    budget = _step(job, "Budget the tests")
+    assert _index(job, "Budget the tests") == tests_at - 1
+    assert "scripts/ci/n1_leg.py budget" in budget["run"]
+    clock = job["steps"][0]
+    assert clock["name"] == "Start the clock" and "N1_JOB_START" in clock["run"]
+
+
+def test_the_budget_is_what_is_left_before_the_reserve_capped(capsys):
+    def budget(elapsed_min):
+        assert (
+            leg_tool.main(
+                [
+                    "budget",
+                    "--started",
+                    "1000",
+                    "--now",
+                    str(1000 + elapsed_min * 60),
+                    "--job-minutes",
+                    "240",
+                    "--reserve-minutes",
+                    "35",
+                    "--max-minutes",
+                    "170",
+                ]
+            )
+            == 0
+        )
+        out = capsys.readouterr().out.strip().splitlines()
+        return int(dict(line.split("=", 1) for line in out)["minutes"])
+
+    assert budget(10) == 170  # capped
+    assert budget(50) == 155  # 240 - 50 - 35
+    # Under the minimum a scenario needs, the tests do not start at all:
+    # their run is then missing and the status says so.
+    assert budget(196) == 0
+    assert budget(300) == 0
+
+
+# ---------------- infra before the session, disk ----------------
+
+
+def test_a_failure_of_the_network_or_toolchain_before_the_session_is_infra(
+    tmp_path, monkeypatch, capsys
+):
+    # No session was started; the status step wrote "no session" (GATE_RED,
+    # no leg). The verdict knows a step before the session failed: INFRA.
+    status = tmp_path / "n1-status-ubuntu-cpu.json"
+    status.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "leg": None,
+                "status": "GATE_RED",
+                "reasons": ["no quality session was started"],
+                "gates_red": [],
+                "probation_red": [],
+                "infra": [],
+                "alerts": [],
+                "ledger": {"applied": False, "armed": 0},
+                "runs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    session = tmp_path / "session"
+    session.mkdir()
+    code, out, summary = _verdict(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        status,
+        "--session",
+        str(session),
+        "--before-session",
+        "install=success",
+        "--before-session",
+        "submodule=failure",
+        "--before-session",
+        "compile=skipped",
+    )
+    assert code == 1
+    assert "::error title=N1 ubuntu-cpu::INFRA" in out
+    written = json.loads(status.read_text(encoding="utf-8"))
+    assert written["status"] == "INFRA" and written["leg"] == "ubuntu-cpu"
+    assert "submodule" in written["infra"][0]["detail"]
+    assert "INFRA" in summary
+
+
+def test_a_failure_before_the_session_is_not_infra_once_a_session_ran(
+    tmp_path, monkeypatch, capsys
+):
+    session = tmp_path / "session"
+    session.mkdir()
+    (session / "session.json").write_text("{}", encoding="utf-8")
+    status = _status(tmp_path, status="GATE_RED", reasons=["a defect"])
+    code, out, _ = _verdict(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        status,
+        "--session",
+        str(session),
+        "--before-session",
+        "compile=failure",
+    )
+    assert code == 1 and "GATE_RED" in out
+    assert json.loads(status.read_text(encoding="utf-8"))["status"] == "GATE_RED"
+
+
+def test_no_failure_before_the_session_leaves_no_session_red(tmp_path, monkeypatch, capsys):
+    status = tmp_path / "n1-status-ubuntu-cpu.json"  # never written
+    code, out, _ = _verdict(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        status,
+        "--session",
+        str(tmp_path / "none"),
+        "--before-session",
+        "install=success",
+    )
+    assert code == 1 and "GATE_RED" in out
+
+
+def test_the_verdict_is_told_the_outcome_of_every_step_before_the_session():
+    job = _job("n1")
+    verdict = _step(job, "Verdict")
+    for step_id in ("install", "submodule", "compile", "e5"):
+        assert any(s.get("id") == step_id for s in job["steps"]), step_id
+        assert f"steps.{step_id}.outcome" in str(verdict["env"]), step_id
+    assert "--before-session" in verdict["run"]
+
+
+def test_the_ubuntu_leg_frees_disk_and_every_leg_reports_it():
+    job = _job("n1")
+    free = _step(job, "Free disk space (ubuntu)")
+    assert free["if"] == "runner.os == 'Linux'"
+    assert "/usr/share/dotnet" in free["run"] and "df -h" in free["run"]
+    assert _index(job, "Free disk space (ubuntu)") < _index(
+        job, "Create venv & install requirements"
+    )
+    report = _step(job, "Report the free disk")
+    assert report["if"] == "always()"
+    assert "df -h" in report["run"] and "GITHUB_STEP_SUMMARY" in report["run"]
 
 
 def test_no_hub_token_reaches_the_quality_workflow():

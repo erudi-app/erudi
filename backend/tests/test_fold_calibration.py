@@ -553,7 +553,45 @@ def test_a_run_that_recorded_no_verdict_takes_no_place_in_the_window(tmp_path, i
         _write_record(records, inputs, 5000 + i, 20 + i, [])
     _, result, _ = _fold(tmp_path, inputs, "--window", "5")
     assert _find(result, "R2")["runs"] == 5
-    assert sum("no verdict" in item["why"] for item in result["ignored"]) == 3
+    assert result["legs"][LEG]["crashed_runs"] == ["5000", "5001", "5002"]
+
+
+def test_a_crashed_run_is_a_disarm_signal_for_the_armed_gates(tmp_path, inputs):
+    # At a tag, an armed gate that did not run is red: a leg that crashes in
+    # the window would have failed the tag.
+    inputs["ledger"].write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "triplets": [
+                    {
+                        "leg": LEG,
+                        "model": "qwen3-1.7b",
+                        "scenario": "n1.t.contract",
+                        "step": "answer",
+                        "check": "R2",
+                        "gate": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    records = tmp_path / "records"
+    _runs(tmp_path, inputs, 5, lambda i: [_contract()])
+    _write_record(records, inputs, 6000, 3, [])  # inside the window's span
+    _, result, summary = _fold(tmp_path, inputs)
+    (disarm,) = result["legs"][LEG]["disarm"]
+    assert disarm["check"] == "R2" and disarm["why"].startswith("crashed")
+    assert "crashed" in summary
+
+
+def test_a_crash_older_than_the_window_is_no_signal(tmp_path, inputs):
+    records = tmp_path / "records"
+    _write_record(records, inputs, 6001, 1, [])
+    _runs(tmp_path, inputs, 5, lambda i: [_contract()], start_day=5)
+    _, result, _ = _fold(tmp_path, inputs, "--window", "5")
+    assert result["legs"][LEG]["crashed_runs"] == []
 
 
 def test_an_armed_gate_no_run_observed_is_named(tmp_path, inputs):
@@ -759,29 +797,72 @@ def test_a_record_written_by_record_folds(tmp_path, inputs):
 # ---------------- fetch: the earlier runs' records ----------------
 
 
-def _artifact(id_, run, branch="main", expired=False):
+REPO_ID = 4242
+
+
+def _dispatch():
+    return fold.SOURCES[0]
+
+
+def _tag():
+    return fold.SOURCES[1]
+
+
+def _run(id_, event="workflow_dispatch", branch="main", repo=REPO_ID, attempt=1):
     return {
         "id": id_,
-        "name": f"n1-calibration-{LEG}",
-        "expired": expired,
-        "created_at": "2026-12-01T00:00:00Z",
-        "workflow_run": {"id": run, "head_branch": branch},
+        "event": event,
+        "head_branch": branch,
+        "head_sha": f"{id_:040d}",
+        "run_attempt": attempt,
+        "created_at": f"2026-12-{id_ % 28 + 1:02d}T08:00:00Z",
+        "repository": {"id": REPO_ID},
+        "head_repository": {"id": repo},
     }
 
 
-def test_the_window_takes_one_artifact_per_run_from_main_and_tags():
-    listing = [
-        _artifact(1, 900),
-        _artifact(2, 900),  # a second artifact of the same run
-        _artifact(3, 901, expired=True),
-        _artifact(4, 902, branch="feature/x"),
-        _artifact(5, 903, branch="v1.5.0"),
-        _artifact(6, 999),  # this run: downloaded beside, not fetched
-        _artifact(7, 904),
-        _artifact(8, 905),
+def test_the_sources_are_main_dispatches_and_release_tag_pushes():
+    assert _dispatch() == {
+        "workflow": "quality.yml",
+        "event": "workflow_dispatch",
+        "branch": "main",
+        "kind": "calibrate",
+    }
+    assert _tag() == {"workflow": "release.yml", "event": "push", "branch": "v*", "kind": "tag"}
+
+
+def test_only_runs_of_the_repository_from_main_or_a_release_tag_are_read():
+    runs = [
+        _run(1),
+        _run(2, event="pull_request"),  # a pull request uploads what it likes
+        _run(3, repo=99),  # a fork's run
+        _run(4, branch="feature/x"),  # a dispatch on a branch runs the branch's workflow
+        _run(5),
     ]
-    chosen = fold.select_artifacts(listing, limit=3, exclude_run="999")
-    assert [a["id"] for a in chosen] == [1, 5, 7]
+    assert [r["id"] for r in fold.select_runs(runs, _dispatch(), REPO_ID)] == [1, 5]
+    tags = [_run(6, "push", "v1.5.0"), _run(7, "push", "main"), _run(8, "push", "release")]
+    assert [r["id"] for r in fold.select_runs(tags, _tag(), REPO_ID)] == [6]
+
+
+def test_a_record_is_stamped_with_its_runs_metadata():
+    claimed = {
+        "schema": 1,
+        "kind": "calibrate",
+        "leg": "windows-cpu",
+        "run_id": "1",
+        "run_attempt": 9,
+        "commit": "f" * 40,
+        "ref": "refs/heads/main",
+        "created": "2099-01-01T00:00:00Z",
+        "triplets": [],
+    }
+    stamped = fold.stamp(claimed, _run(706, event="push", branch="v1.5.0", attempt=2), _tag(), LEG)
+    assert stamped["run_id"] == "706" and stamped["run_attempt"] == 2
+    assert stamped["leg"] == LEG and stamped["kind"] == "tag"
+    assert stamped["ref"] == "refs/tags/v1.5.0"
+    assert stamped["commit"] == f"{706:040d}"
+    assert stamped["created"] == _run(706)["created_at"]
+    assert fold.stamp(claimed, _run(5), _dispatch(), LEG)["ref"] == "refs/heads/main"
 
 
 def _zip(members):
@@ -799,27 +880,78 @@ def test_only_the_record_is_taken_from_an_artifact():
     assert fold.extract_record(_zip({"../evil.json": b"x"}), LEG) is None
 
 
-def test_fetch_writes_the_records_of_the_window(tmp_path):
-    record = json.dumps({"schema": 1}).encode()
+def _record_bytes(triplets):
+    return json.dumps(
+        {"schema": 1, "kind": "calibrate", "leg": LEG, "restricted": False, "triplets": triplets}
+    ).encode()
+
+
+def test_fetch_counts_usable_records_and_reads_past_the_others(tmp_path):
+    """Newest first: a run whose leg recorded no verdict (written, a crash),
+    a `run` dispatch with no record, a pull request (never listed by event),
+    then a usable run. The limit counts usable records only."""
+    import urllib.error
+
+    runs = [_run(905), _run(904), _run(903), _run(902), _run(901)]
+    artifacts = {
+        905: {"n1-calibration-" + LEG: _record_bytes([])},
+        904: {},
+        903: {"n1-calibration-" + LEG: _record_bytes([{"check": "R2"}])},
+        902: {"n1-calibration-" + LEG: _record_bytes([{"check": "R2"}])},
+        901: {"n1-calibration-" + LEG: _record_bytes([{"check": "R2"}])},
+    }
+    ids = {}
     calls = []
 
     def open_url(url):
         calls.append(url)
-        if "/artifacts?" in url:
-            return json.dumps(
-                {"total_count": 2, "artifacts": [_artifact(11, 700), _artifact(12, 701)]}
-            ).encode()
+        if "/workflows/release.yml/" in url:
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        if "/workflows/quality.yml/runs" in url:
+            assert "event=workflow_dispatch" in url
+            return json.dumps({"total_count": len(runs), "workflow_runs": runs}).encode()
+        if "/runs/" in url and "/artifacts" in url:
+            run = int(url.split("/runs/")[1].split("/")[0])
+            listing = []
+            for name in artifacts[run]:
+                ids[len(ids) + 1] = (run, name)
+                listing.append({"id": len(ids), "name": name, "expired": False})
+            return json.dumps({"total_count": len(listing), "artifacts": listing}).encode()
         assert url.endswith("/zip")
-        return _zip({f"n1-calibration-{LEG}.json": record})
+        run, name = ids[int(url.split("/artifacts/")[1].split("/")[0])]
+        return _zip({f"{name}.json": artifacts[run][name]})
 
-    out = tmp_path / "previous"
-    count = fold.fetch("erudi-app/erudi", [LEG], 5, out, exclude_run="", open_url=open_url)
-    assert count == 2
-    assert sorted(p.name for p in out.iterdir()) == [f"700-{LEG}.json", f"701-{LEG}.json"]
-    assert calls[0] == (
-        "https://api.github.com/repos/erudi-app/erudi/actions/artifacts"
-        f"?name=n1-calibration-{LEG}&per_page=100&page=1"
-    )
+    out = tmp_path / "records"
+    counts = fold.fetch("erudi-app/erudi", REPO_ID, [LEG], 2, out, open_url=open_url)
+    assert counts == {LEG: {"usable": 2, "crashed": 1}}
+    assert sorted(p.name for p in out.iterdir()) == [
+        f"902-{LEG}.json",
+        f"903-{LEG}.json",
+        f"905-{LEG}.json",
+    ]
+    # The window was full at 902: the older run was never downloaded.
+    assert not any("/runs/901/" in url for url in calls)
+    written = json.loads((out / f"903-{LEG}.json").read_text(encoding="utf-8"))
+    assert written["run_id"] == "903" and written["ref"] == "refs/heads/main"
+
+
+def test_a_record_that_is_not_one_is_skipped(tmp_path):
+    runs = [_run(910)]
+
+    def open_url(url):
+        if "/workflows/release.yml/" in url:
+            return json.dumps({"total_count": 0, "workflow_runs": []}).encode()
+        if "/workflows/" in url:
+            return json.dumps({"total_count": 1, "workflow_runs": runs}).encode()
+        if "/artifacts?" in url:
+            item = {"id": 1, "name": f"n1-calibration-{LEG}", "expired": False}
+            return json.dumps({"total_count": 1, "artifacts": [item]}).encode()
+        return _zip({f"n1-calibration-{LEG}.json": b"{not json"})
+
+    out = tmp_path / "records"
+    counts = fold.fetch("erudi-app/erudi", REPO_ID, [LEG], 5, out, open_url=open_url)
+    assert counts == {LEG: {"usable": 0, "crashed": 0}}
+    assert not list(out.iterdir())
 
 
 def test_the_token_never_follows_a_redirect():
