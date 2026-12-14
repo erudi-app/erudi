@@ -5,14 +5,16 @@ shares no code with, a frozen build included. docs/dev/quality-gates.md
 describes the checks, their classes and how to add one.
 """
 
-from .actions import ACTIONS
+from .actions import ACTION_SPECS, ACTIONS
 from .checks import (
     CHECKS,
     FAIL,
     GROUPS,
     KAPPA,
+    LEG_ENGINES,
     NOT_MEASURED,
     PASS,
+    PROTOCOL,
     SIGMA,
     SIGMA_CAPACITY,
     STRUCTURAL,
@@ -44,6 +46,7 @@ from .special_tokens import (
 from .turn import ERROR_EVENTS, STREAM_EVENTS, Turn
 
 __all__ = [
+    "ACTION_SPECS",
     "ACTIONS",
     "CHECKS",
     "ERROR_EVENTS",
@@ -51,8 +54,10 @@ __all__ = [
     "FIXED_SPECIAL_TOKENS",
     "GROUPS",
     "KAPPA",
+    "LEG_ENGINES",
     "NOT_MEASURED",
     "PASS",
+    "PROTOCOL",
     "RESULT_SCHEMA",
     "SIGMA",
     "SIGMA_CAPACITY",

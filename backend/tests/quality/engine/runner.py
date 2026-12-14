@@ -119,6 +119,7 @@ def _run_sample(
                     step_lang=step.lang,
                     known_events=run.known_events,
                     duration_median_s=run.duration_medians.get((scenario.id, step.label)),
+                    leg=run.leg,
                 )
                 outcomes = [_evaluate(spec, turn, ctx, by_label) for spec in step.checks]
             first_load = False

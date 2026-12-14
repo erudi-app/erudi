@@ -59,6 +59,16 @@ TOOL_REQUIRED_ARGS = {
     "calculator": "expression",
 }
 KB_TOOL, WEB_TOOL = "search_knowledge_base", "web_search"
+# The legs, and the engine each leg's backend selects (M7): the CPU legs run on
+# runners without a GPU, the macOS leg on Apple Silicon. A new leg is declared
+# here with the session and the workflow that provide it.
+LEG_ENGINES = {"ubuntu-cpu": "CPU_Engine", "windows-cpu": "CPU_Engine", "macos-mlx": "MLX_Engine"}
+TITLE_MAX_CHARS = 80  # L1
+# The backend log's records (src/core/logging.py, FILE_LOG_FORMAT) start with
+# their level in brackets; a traceback prints its own header line.
+LOG_ERROR_RECORD = re.compile(r"^\[(ERROR|CRITICAL)\]")
+LOG_TRACEBACK = "Traceback (most recent call last)"
+KB_TIMINGS = re.compile(r"KB job \d+ timings:")
 
 
 @dataclass(frozen=True)
@@ -96,6 +106,7 @@ PARAM_TYPES: dict[str, tuple[Callable[[Any], bool], str]] = {
         lambda v: isinstance(v, dict) and bool(v) and all(_is_text(a) for a in v.values()),
         "a mapping of tool name to argument name",
     ),
+    "allow": (_is_text_list, "a non-empty list of log excerpts"),
 }
 
 
@@ -546,7 +557,229 @@ def o9_no_needless_tool(turn, params, ctx):
     return Outcome(PASS, f"none of {sorted(forbidden)} called")
 
 
+# -- H: the history gestures --------------------------------------------------
+
+
+def _same_text(a: Any, b: Any) -> bool:
+    return " ".join(str(a or "").split()) == " ".join(str(b or "").split())
+
+
+@_check("H1", "regenerate: the question once, a new answer", SIGMA)
+def h1_regenerate(turn, params, ctx):
+    rows = turn.persisted
+    new_id = turn.assistant_message_id
+    if rows is None or new_id is None:
+        return Outcome(NOT_MEASURED, "the rows were not read back or the stream named no answer")
+    previous = turn.facts.get("previous_assistant_id")
+    if previous is not None and any(row.get("id") == previous for row in rows):
+        return Outcome(FAIL, f"the previous answer, row {previous}, is still stored")
+    asked = [
+        r for r in rows if r.get("sender") == "user" and _same_text(r.get("content"), turn.question)
+    ]
+    if len(asked) != 1:
+        return Outcome(FAIL, f"the question is stored {len(asked)} times")
+    if len(rows) < 2 or rows[-2] is not asked[0] or rows[-1].get("id") != new_id:
+        tail = [(r.get("id"), r.get("sender")) for r in rows[-3:]]
+        return Outcome(
+            FAIL, f"the conversation does not end on the question and row {new_id}: {tail}"
+        )
+    return Outcome(PASS, f"the question once, answered by row {new_id}; row {previous} gone")
+
+
+@_check("H2", "take back my message: the turn's rows leave", SIGMA)
+def h2_retract(turn, params, ctx):
+    response = turn.facts.get("retract")
+    if not isinstance(response, dict) or "rows_after" not in turn.facts:
+        return Outcome(NOT_MEASURED, "no take-back was made")
+    if response.get("removed") is not True:
+        return Outcome(FAIL, f"the backend answered {response}")
+    gone = set(turn.facts.get("retracted_ids") or [])
+    left = [row.get("id") for row in turn.facts["rows_after"] if row.get("id") in gone]
+    if left:
+        return Outcome(FAIL, f"rows {left} are still stored")
+    return Outcome(PASS, f"rows {sorted(gone)} removed")
+
+
+@_check("H3", "stop: the question and one answer row holding what was shown", SIGMA)
+def h3_stop(turn, params, ctx):
+    after = turn.facts.get("stopped_after")
+    if after is None:
+        return Outcome(NOT_MEASURED, "the turn ended before it could be stopped")
+    rows = turn.persisted
+    if rows is None:
+        return Outcome(NOT_MEASURED, "the rows were not read back")
+    users = [i for i, r in enumerate(rows) if r.get("sender") == "user"]
+    if not users or not _same_text(rows[users[-1]].get("content"), turn.question):
+        return Outcome(FAIL, "the stopped question is not the last stored question")
+    answers = rows[users[-1] + 1 :]
+    if len(answers) != 1:
+        return Outcome(FAIL, f"{len(answers)} rows after the stopped question, not one answer")
+    shown = " ".join(turn.answer.split())
+    stored = " ".join(str(answers[0].get("content", "")).split())
+    if shown and not stored.startswith(shown):
+        return Outcome(
+            FAIL, f"the stored answer {stored[:60]!r} does not hold what was shown {shown[:60]!r}"
+        )
+    return Outcome(PASS, f"stopped after {after}; answer row {answers[0].get('id')} stored")
+
+
+@_check("H4", "queue: the queued message leaves the queue as the turn's question", SIGMA)
+def h4_queue(turn, params, ctx):
+    if "queued_before" not in turn.facts or "queued_after" not in turn.facts:
+        return Outcome(NOT_MEASURED, "nothing was queued")
+    if not turn.facts["queued_before"]:
+        return Outcome(FAIL, "the message was not in the queue once queued")
+    if turn.facts["queued_after"]:
+        return Outcome(FAIL, "the message is still queued after it was sent")
+    user = turn.row(turn.user_message_id) if turn.user_message_id is not None else None
+    if user is None:
+        users = [r for r in turn.persisted or [] if r.get("sender") == "user"]
+        user = users[-1] if users else None
+    if user is None or str(user.get("content", "")).strip() != turn.question.strip():
+        return Outcome(FAIL, "the turn's question is not the queued message")
+    return Outcome(PASS, "queued, sent by its queue id, gone from the queue")
+
+
+@_check("H5", "the turn after an interrupted one answers", SIGMA)
+def h5_after_interruption(turn, params, ctx):
+    if not turn.received:
+        return _nothing()
+    errors = turn.of("error")
+    if errors:
+        return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    if not turn.model_answer.strip():
+        return Outcome(FAIL, "no answer after the interrupted turn")
+    return Outcome(PASS, "answered without an error")
+
+
+# -- K: ingestion --------------------------------------------------------------
+
+
+@_check("K1", "ingestion job done, every document indexed", SIGMA)
+def k1_ingest(turn, params, ctx):
+    status = turn.facts.get("kb_status")
+    if not isinstance(status, dict):
+        return Outcome(NOT_MEASURED, "no ingestion job")
+    if status.get("status") != "completed":
+        return Outcome(FAIL, f"job {status.get('status')}: {status.get('error_message')}")
+    if status.get("failed_files"):
+        return Outcome(FAIL, f"failed files: {status['failed_files']}")
+    kept_out = {k: v for k, v in (status.get("files_by_reason") or {}).items() if v}
+    if kept_out:
+        return Outcome(FAIL, f"documents kept out: {kept_out}")
+    return Outcome(PASS, f"{turn.facts.get('documents')} document(s) indexed")
+
+
+def _log_errors(log: str, allow: list[str]) -> list[str]:
+    found = []
+    for line in log.splitlines():
+        if (LOG_ERROR_RECORD.match(line) or LOG_TRACEBACK in line) and not any(
+            excerpt in line for excerpt in allow
+        ):
+            found.append(line[:200])
+    return found
+
+
+@_check("K2", "the job's timings line, no ERROR record", SIGMA)
+def k2_timings(turn, params, ctx):
+    log = turn.facts.get("_log")
+    if log is None:
+        return Outcome(NOT_MEASURED, "no backend log to read")
+    errors = _log_errors(log, [])
+    if errors:
+        return Outcome(FAIL, f"ERROR record: {errors[0]!r}")
+    if not KB_TIMINGS.search(log):
+        return Outcome(FAIL, "no `KB job N timings:` line")
+    return Outcome(PASS, "timings line written, no ERROR record")
+
+
+# -- L: title ------------------------------------------------------------------
+
+
+@_check("L1", "title: non-empty, short, one line, no tag", SIGMA)
+def l1_title(turn, params, ctx):
+    title = turn.facts.get("title")
+    if title is None:
+        return Outcome(NOT_MEASURED, "no title was asked for")
+    text = str(title).strip()
+    if not text:
+        return Outcome(FAIL, "empty title")
+    if "\n" in text or "\r" in text:
+        return Outcome(FAIL, f"title on several lines: {text[:80]!r}")
+    if "<" in text:
+        return Outcome(FAIL, f"tag in the title: {text[:80]!r}")
+    if len(text) > TITLE_MAX_CHARS:
+        return Outcome(FAIL, f"{len(text)} characters (max {TITLE_MAX_CHARS})")
+    return Outcome(PASS, f"{text!r}")
+
+
+@_check("L3", "the stored title is the streamed one", SIGMA)
+def l3_title_stored(turn, params, ctx):
+    title, stored = turn.facts.get("title"), turn.facts.get("stored_title")
+    if title is None or stored is None:
+        return Outcome(NOT_MEASURED, "no title, or the stored name was not read")
+    if str(title).strip() != str(stored).strip():
+        return Outcome(FAIL, f"streamed {str(title).strip()!r}, stored {str(stored).strip()!r}")
+    return Outcome(PASS, "stored as streamed")
+
+
+# -- M: engine and lifecycle ---------------------------------------------------
+
+
+@_check("M1", "unloaded, then loaded again by the next turn", SIGMA)
+def m1_reload(turn, params, ctx):
+    if "loaded_after_unload" not in turn.facts or "loaded_after_turn" not in turn.facts:
+        return Outcome(NOT_MEASURED, "no unload was made")
+    if turn.facts["loaded_after_unload"] is not None:
+        return Outcome(FAIL, f"still loaded after the unload: {turn.facts['loaded_after_unload']}")
+    after = turn.facts["loaded_after_turn"]
+    expected = turn.facts.get("llm_id")
+    if not isinstance(after, dict) or after.get("llm_id") != expected:
+        return Outcome(FAIL, f"after the turn, loaded: {after} (expected model {expected})")
+    return Outcome(PASS, f"model {expected} loaded again by the turn")
+
+
+@_check("M5", "no ERROR record nor traceback in the backend log", SIGMA, optional=("allow",))
+def m5_clean_log(turn, params, ctx):
+    log = turn.facts.get("_log")
+    if log is None:
+        return Outcome(NOT_MEASURED, "no backend log to read")
+    errors = _log_errors(log, params.get("allow", []))
+    if errors:
+        return Outcome(FAIL, f"{len(errors)} line(s), first: {errors[0]!r}")
+    return Outcome(PASS, f"{len(log.splitlines())} log line(s), no ERROR")
+
+
+@_check("M7", "the engine the leg expects", SIGMA)
+def m7_engine(turn, params, ctx):
+    engine = turn.facts.get("engine")
+    expected = LEG_ENGINES.get(ctx.leg or "")
+    if engine is None or expected is None:
+        return Outcome(NOT_MEASURED, "no engine read, or a leg without an expected engine")
+    status = PASS if engine == expected else FAIL
+    return Outcome(status, f"{engine} on {ctx.leg} (expected {expected})")
+
+
+# -- G: sentinels --------------------------------------------------------------
+
+
+@_check("G2", "the direct server at temperature 0 answers the same every time", SIGMA)
+def g2_identical(turn, params, ctx):
+    outputs = turn.facts.get("sentinel_outputs")
+    if not isinstance(outputs, list) or not outputs:
+        return Outcome(NOT_MEASURED, "no sentinel output")
+    if not all(str(o).strip() for o in outputs):
+        return Outcome(FAIL, f"an empty output among {len(outputs)}")
+    distinct = sorted(set(map(str, outputs)))
+    if len(distinct) > 1:
+        return Outcome(FAIL, f"{len(distinct)} different outputs: {[d[:60] for d in distinct]}")
+    return Outcome(PASS, f"{len(outputs)} identical outputs")
+
+
 # The checks every scenario step can ask for at once with "@structural": the
-# per-turn contracts that hold for any question on any model.
+# per-turn contracts that hold for any question on any model. "@protocol" is
+# the pure contracts of a gesture's turn: "@structural" without its capacity
+# components (R1, R3), and the clean log (M5).
 STRUCTURAL = ("S1", "S2", "S3", "S4", "S6", "S7", "R1", "R2", "R3", "R4", "R8")
-GROUPS = {"@structural": STRUCTURAL}
+PROTOCOL = ("S1", "S2", "S3", "S4", "S6", "S7", "R2", "R4", "R8", "M5")
+GROUPS = {"@structural": STRUCTURAL, "@protocol": PROTOCOL}
