@@ -1181,6 +1181,12 @@ class TestTheQuestionRebuilt:
             ],
         )
 
+        q1_row_id = next(
+            m.id
+            for m in service.message_repo.get_messages_by_conversation(conversation.id)
+            if m.content == "q1"
+        )
+
         await _regenerate(service, conversation.id, TURN_3)
 
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
@@ -1191,7 +1197,11 @@ class TestTheQuestionRebuilt:
             ("llm", "a1 again"),
         ]
         test_db_session.refresh(rows[1])
-        assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
+        # The moved copy remembers where the deletion started.
+        assert rows[1].trace == [
+            {"t": "thinking", "text": "earlier"},
+            {**compaction, "removed_from": q1_row_id},
+        ]
         thread = await _thread(checkpointer, conversation.id)
         assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_3]
 

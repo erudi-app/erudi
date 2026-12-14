@@ -139,6 +139,12 @@ class MessageResponse(MessageBase):
         mid_turn: Whether the row is a message that slipped into an answer
             at a tool boundary (its record carries ``"mid_turn": true``); an
             ordinary message everywhere, told apart for display only.
+        summarized: Whether the row is in the conversation's summarized
+            zone (``truncation.in_summarized_zone``, the rule the edit, the
+            regenerate and the take-back refusals apply): what an interface
+            hides those gestures by. An answer takes its question's value.
+            Computed once per conversation read (``fetch_messages``, the
+            conversation with its messages); False elsewhere.
     """
 
     """Schema for message responses."""
@@ -170,6 +176,20 @@ class MessageResponse(MessageBase):
         description=(
             "Whether the message slipped into an answer at a tool boundary "
             "(read from its record); an ordinary message everywhere else"
+        ),
+    )
+    summarized: bool = Field(
+        default=False,
+        description=(
+            "Whether the row is in the conversation's summarized zone: only "
+            "a summary of that part remains in the model's memory, so it "
+            "cannot be edited, regenerated or taken back (the gestures "
+            "answer 409 summarized_zone there) -- what an interface hides "
+            "those gestures by. An answer takes its question's value: the "
+            "gesture an answer offers (regenerating it) is decided on its "
+            "question. Computed on the conversation reads (fetch_messages "
+            "and the conversation with its messages), from the same rule "
+            "the gestures apply"
         ),
     )
 
@@ -424,15 +444,15 @@ class ConversationQuery(BaseModel):
             question whose answer the user asked to regenerate; refused when
             another question came after it meanwhile.
         edit_of_message_id: Edit the user row of this id (any of the user's
-            messages after the last compaction marker, a slipped-in one
+            messages after the summarized-zone boundary, a slipped-in one
             included): the row and everything after it leave both stores, and
             this request's content -- question, images, documents, like a
             normal send -- takes its place as the new turn named by
             ``client_turn_id`` (required, a new name). Refused (409 from the
             endpoint, or ``refused`` on the stream's ``error`` event):
             ``nothing_to_edit`` (the row is gone or is no user row of the
-            conversation), ``summarized_zone`` (the row is above the last
-            compaction marker), ``history_unclear`` (a row the thread cannot
+            conversation), ``summarized_zone`` (the row is above the
+            summarized-zone boundary), ``history_unclear`` (a row the thread cannot
             be aligned with), ``turn_in_progress`` (earlier work could still
             write). Exclusive with ``regenerate`` and ``queue_id``.
         queue_id: Optional name of the queued message this query sends
