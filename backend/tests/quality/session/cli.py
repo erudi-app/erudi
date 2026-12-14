@@ -3,6 +3,7 @@
     cd backend
     python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu
     python -m tests.quality.session provision --dir <folder> --models <models.json> --model <key>
+        [--via download|pin]
     ERUDI_QUALITY_SESSION=<folder> python -m pytest <files> --confcutdir=tests/quality -m quality
     python -m tests.quality.session profile --dir <folder> ctx4096
     ERUDI_QUALITY_SESSION=<folder> python -m pytest ...
@@ -59,12 +60,16 @@ from .launcher import (
 )
 from .provision import (
     HUB_URL,
+    AppDownloadFailed,
     CatalogRowMissing,
     InfraError,
     ModelSpecError,
     PinnedWeightsInvalid,
+    capability_problems,
+    download_through_app,
     fetch_pinned,
     flip_catalog_row,
+    granted_capabilities,
     load_model_specs,
 )
 from .state import LIVE_STATES, SessionState, read_json, write_json
@@ -502,16 +507,28 @@ _NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, http.cl
 
 
 def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
+    """One model, `--via download` (the app's own download path, a user's
+    row) or `--via pin` (the pinned files and a PUT, no capability computed);
+    provision.py says what each leaves."""
     key = spec.key
+    drift: list[str] = []
     try:
-        folder = fetch_pinned(spec, state.root, args.hub_url, retries=args.retries)
-        row = flip_catalog_row(api, spec, folder)
+        if args.via == "download":
+            outcome = download_through_app(
+                api, spec, state.root, args.hub_url, retries=args.retries
+            )
+            folder, row, drift = outcome.folder, outcome.row, outcome.drift
+        else:
+            folder = fetch_pinned(spec, state.root, args.hub_url, retries=args.retries)
+            row = flip_catalog_row(api, spec, folder)
     except InfraError as exc:
         state.add_infra("provision", str(exc), model=key)
     except PinnedWeightsInvalid as exc:
         state.add_defect("provision", "pinned_weights_invalid", str(exc), model=key)
     except CatalogRowMissing as exc:
         state.add_defect("provision", "catalog_row_missing", str(exc), model=key)
+    except AppDownloadFailed as exc:
+        state.add_defect("provision", "app_download_failed", str(exc), model=key)
     except SessionError as exc:
         state.add_defect("provision", "backend_refused", str(exc), model=key)
     except _NETWORK_ERRORS as exc:
@@ -519,19 +536,34 @@ def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
     except Exception as exc:  # anything else (a ProvisionError, a bug): recorded, never lost
         state.add_defect("provision", "provision_failed", f"{type(exc).__name__}: {exc}", model=key)
     else:
+        if args.via == "download":
+            # D2: what the matrix declares, the app must have granted the row.
+            for problem in capability_problems(spec, row):
+                state.add_defect("provision", "capability_mismatch", problem, model=key)
         state.data["models"][key] = {
             "row_id": row["id"],
             "link": str(folder),
             "repo": spec.repo,
             "revision": spec.revision,
+            "via": args.via,
+            "upstream_drift": drift,
             "params_b": spec.params_b,
             "capabilities": sorted(spec.capabilities),
+            "row_capabilities": granted_capabilities(row),
             "files": {
-                f.name: {"sha256": f.sha256, "size": (folder / f.name).stat().st_size}
+                f.name: {
+                    "sha256": f.sha256,
+                    "git_blob": f.git_blob,
+                    "size": (folder / f.name).stat().st_size,
+                }
                 for f in spec.files
             },
         }
-        _say(f"provisioned {key} on row {row['id']} from {folder}")
+        if drift:
+            _say(
+                f"{key}: the repository moved on since the pin ({drift}); the pinned files are used"
+            )
+        _say(f"provisioned {key} via {args.via} on row {row['id']} from {folder}")
 
 
 def cmd_provision(args) -> int:
@@ -651,6 +683,13 @@ def _parser() -> argparse.ArgumentParser:
     provision.add_argument("--hub-url", default=HUB_URL)
     provision.add_argument(
         "--retries", type=int, default=2, help="tries after the first, per file (default 2)"
+    )
+    provision.add_argument(
+        "--via",
+        choices=("download", "pin"),
+        default="download",
+        help="download: the app's own download path, a user's row (default); "
+        "pin: the pinned files and a PUT, no capability computed (local runs)",
     )
 
     profile = command("profile", cmd_profile, "restart the backend on the same root")

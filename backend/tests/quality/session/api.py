@@ -9,13 +9,37 @@ neither concerns the session talking to its backend.
 from __future__ import annotations
 
 import json
+import os
+import secrets
+import socket
+import subprocess
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 from ..engine import Session, SessionError
+
+QUALITY = Path(__file__).resolve().parents[1]
+BACKEND = QUALITY.parents[1]
+CORPUS_DIR = QUALITY / "corpus"
+# The argv the llama.cpp engines spawn their child with, recorded by the wire
+# contract (`docs/dev/contracts.md`): the sentinel's own server runs with it.
+WIRE_CONTRACT = BACKEND / "tests" / "fixtures" / "wire_contract.json"
+# The sentinel's server binary: the CPU build the source backend runs, unless
+# the variable names another (a frozen backend's, extracted from a draft).
+LLAMA_SERVER_VARIABLE = "ERUDI_QUALITY_LLAMA_SERVER"
+SENTINEL_CTX = 4096
+SENTINEL_READY_S = 120.0
+SENTINEL_STOP_S = 10.0
+# Ingestion: the embedding model may have to be downloaded first (macOS, a
+# fresh data root), then the job reads, chunks and embeds the corpus.
+EMBEDDING_LIMIT_S = 1200.0
+INGEST_LIMIT_S = 900.0
+INGEST_POLL_S = 2.0
 
 # A busy engine refuses the unload (409) while it holds the generation lock:
 # the session asks again every 2 s, for a minute.
@@ -94,6 +118,20 @@ class BackendApi:
     def post_json(self, path: str, body: Any, expect: tuple[int, ...] = (200, 201)) -> Any:
         return self._json("POST", path, body, expect)
 
+    def post_text(self, path: str, body: Any, timeout: float) -> str:
+        """POST `body` and return the whole text answer (a plain-text stream)."""
+        response = self._open("POST", path, body, timeout)
+        try:
+            status = response.status if hasattr(response, "status") else response.code
+            payload = response.read()
+        except OSError as exc:
+            raise SessionError(f"POST {path}: connection lost: {exc}") from exc
+        finally:
+            response.close()
+        if status != 200:
+            raise ApiError(f"POST {path}: HTTP {status}: {payload[:300]!r}", status)
+        return payload.decode("utf-8", "replace")
+
     def stream_lines(self, path: str, body: Any) -> Iterator[str]:
         """POST `body` and yield the response's lines as they arrive."""
         response = self._open("POST", path, body, STREAM_TIMEOUT_S)
@@ -111,8 +149,64 @@ class BackendApi:
             response.close()
 
 
+def default_llama_server() -> list[str]:
+    """The sentinel's server command: `ERUDI_QUALITY_LLAMA_SERVER`, else the
+    CPU build of a source checkout."""
+    named = os.environ.get(LLAMA_SERVER_VARIABLE)
+    if named:
+        return [named]
+    exe = "llama-server.exe" if os.name == "nt" else "llama-server"
+    return [str(BACKEND / "artifacts" / "llama-cpp" / "cpu" / "bin" / exe)]
+
+
+def sentinel_argv(
+    program: list[str], model: Path, port: int, api_key: str, alias: str
+) -> list[str]:
+    """The CPU engine's spawn argv (the wire contract's `cpu` template), filled in."""
+    contract = json.loads(WIRE_CONTRACT.read_text(encoding="utf-8"))
+    template = contract["spawn"]["llama-chat"]["argv"]["cpu"]
+    values = {
+        "<model>": str(model),
+        "<port>": str(port),
+        "<alias>": alias,
+        "<ctx>": str(SENTINEL_CTX),
+        "<api-key>": api_key,
+    }
+    argv = []
+    for item in template:
+        if item == "<llama-server>":
+            argv.extend(program)
+        else:
+            argv.append(values.get(item, item))
+    return argv
+
+
+def sentinel_request(prompt: str, alias: str, max_tokens: int) -> dict[str, Any]:
+    """One sentinel request: temperature 0 and NO prompt cache, so each run
+    computes the whole prompt again and the runs are comparable (a cached
+    prefix changes the arithmetic, and the tokens, of the next run)."""
+    return {
+        "model": alias,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "cache_prompt": False,
+        "stream": False,
+    }
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 class LiveSession(Session):
-    """The engine's session on a running backend, for one provisioned model row."""
+    """The engine's session on a running backend, for one provisioned model row.
+
+    `model_dir` holds the model's files (the sentinel's server loads its GGUF);
+    `llama_server` is the sentinel's server command; `corpus_dir` the documents
+    an ingestion step names."""
 
     SETUP_KEYS = frozenset({"conversation"})
 
@@ -123,11 +217,19 @@ class LiveSession(Session):
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        model_dir: Path | None = None,
+        llama_server: list[str] | None = None,
+        corpus_dir: Path = CORPUS_DIR,
     ):
         self.api = api
         self.llm_id = llm_id
         self.clock = clock
         self.sleep = sleep
+        self.model_dir = model_dir
+        self.llama_server = llama_server or default_llama_server()
+        self.corpus_dir = Path(corpus_dir)
+        self._log_path: Path | None = None
+        self._sentinel_proc: subprocess.Popen | None = None
 
     def cold_start(self) -> None:
         """Bring the backend to no model child running, so the scenario's
@@ -206,3 +308,170 @@ class LiveSession(Session):
 
     def generation_busy(self) -> bool:
         return bool(self.api.get_json("/erudi/llms/generation/status").get("busy"))
+
+    # ---- the gestures ----------------------------------------------------------
+
+    def _log_file(self) -> Path:
+        if self._log_path is None:
+            environment = self.api.get_json("/erudi/diagnostics/").get("environment") or {}
+            self._log_path = Path(environment["backend_log_path"])
+        return self._log_path
+
+    def log_mark(self) -> tuple[int, int]:
+        """The log file's identity and size: a rotation (the file renamed
+        aside, a new one begun) is read from the new file's start."""
+        try:
+            stat = self._log_file().stat()
+        except FileNotFoundError:
+            return (0, 0)
+        return (stat.st_ino, stat.st_size)
+
+    def log_since(self, mark: Any) -> str | None:
+        path = self._log_file()
+        try:
+            with path.open("rb") as handle:
+                stat = os.fstat(handle.fileno())
+                inode, size = mark
+                same = stat.st_ino == inode and size <= stat.st_size
+                handle.seek(size if same else 0)
+                return handle.read().decode("utf-8", "replace")
+        except FileNotFoundError:
+            return ""
+
+    def retract(self, conversation: Any, client_turn_id: str) -> dict[str, Any]:
+        path = f"/erudi/conversations/{conversation}/turns/{client_turn_id}/retract"
+        return self.api.post_json(path, None, expect=(200,))
+
+    def enqueue(self, conversation: Any, queue_id: str, question: str) -> None:
+        self.api.post_json(
+            f"/erudi/conversations/{conversation}/queue",
+            {"queue_id": queue_id, "question": question},
+            expect=(201,),
+        )
+
+    def queued(self, conversation: Any) -> list[dict[str, Any]]:
+        return self.api.get_json(f"/erudi/conversations/{conversation}/queue")
+
+    def generate_title(self, conversation: Any, question: str) -> str:
+        path = f"/erudi/conversations/{conversation}/generate_title"
+        return self.api.post_text(path, {"question": question}, timeout=600.0)
+
+    def conversation_title(self, conversation: Any) -> str:
+        return self.api.get_json(f"/erudi/conversations/{conversation}").get("name")
+
+    def loaded_model(self) -> dict[str, Any] | None:
+        return self.api.get_json("/erudi/llms/loaded")
+
+    def engine_name(self) -> str | None:
+        return (self.api.get_json("/erudi/diagnostics/").get("environment") or {}).get("engine")
+
+    def _poll(self, path: str, done: Callable[[dict], bool], limit: float, what: str) -> dict:
+        started = self.clock()
+        while True:
+            answer = self.api.get_json(path)
+            if done(answer):
+                return answer
+            if self.clock() - started >= limit:
+                raise SessionError(f"{what} did not end within {limit:g} s (last: {answer})")
+            self.sleep(INGEST_POLL_S)
+
+    def ingest(self, documents: list[str]) -> dict[str, Any]:
+        """A knowledge-base assistant of the session's model, built from the
+        corpus documents; the job's final status. The embedding model is
+        fetched first when the data root has none (macOS), as the app does."""
+        status_path = "/erudi/knowledge_base/embedding-model/status"
+        status = self.api.get_json(status_path)
+        if not status.get("available"):
+            if not status.get("downloading"):
+                self.api.post_json("/erudi/knowledge_base/embedding-model/download", None)
+            self._poll(
+                status_path,
+                lambda s: bool(s.get("available")) or bool(s.get("error")),
+                EMBEDDING_LIMIT_S,
+                "the embedding model's download",
+            )
+        created = self.api.post_json(
+            "/erudi/knowledge_base/create",
+            {
+                "paths": [str(self.corpus_dir / name) for name in documents],
+                "selectedModel": self.llm_id,
+                "modelName": f"quality-{uuid.uuid4().hex[:8]}",
+                "description": "",
+            },
+            expect=(200,),
+        )
+        return self._poll(
+            f"/erudi/knowledge_base/{created['model_id']}/status",
+            lambda s: s.get("status") in ("completed", "failed"),
+            INGEST_LIMIT_S,
+            "the ingestion job",
+        )
+
+    def _sentinel_model(self) -> Path:
+        if self.model_dir is None:
+            raise SessionError("the sentinel needs the model's folder")
+        weights = sorted(
+            p
+            for p in Path(self.model_dir).glob("*.gguf")
+            if not p.name.lower().startswith("mmproj")
+        )
+        if not weights:
+            raise SessionError(f"no GGUF weights in {self.model_dir}")
+        return weights[0]
+
+    def sentinel(self, prompt: str, runs: int, max_tokens: int) -> list[str]:
+        """Start the model's own llama-server with the CPU engine's argv, ask
+        it `runs` times (`sentinel_request`), stop it."""
+        model = self._sentinel_model()
+        port, key, alias = _free_port(), secrets.token_hex(16), "erudi-sentinel"
+        argv = sentinel_argv(self.llama_server, model, port, key, alias)
+        try:
+            self._sentinel_proc = subprocess.Popen(
+                argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        except OSError as exc:
+            raise SessionError(f"the sentinel's server did not start: {exc}") from exc
+        server = BackendApi(f"http://127.0.0.1:{port}", timeout=300.0)
+        try:
+            self._wait_sentinel(server)
+            return [self._ask_sentinel(server, key, prompt, alias, max_tokens) for _ in range(runs)]
+        finally:
+            self._sentinel_proc.terminate()
+            try:
+                self._sentinel_proc.wait(timeout=SENTINEL_STOP_S)
+            except subprocess.TimeoutExpired:
+                self._sentinel_proc.kill()
+                self._sentinel_proc.wait()
+
+    def _wait_sentinel(self, server: BackendApi) -> None:
+        started = time.monotonic()
+        while True:
+            if self._sentinel_proc.poll() is not None:
+                raise SessionError(
+                    f"the sentinel's server exited with code {self._sentinel_proc.returncode}"
+                )
+            try:
+                server.request("GET", "/health")
+                return
+            except SessionError:
+                pass
+            if time.monotonic() - started >= SENTINEL_READY_S:
+                raise SessionError(f"the sentinel's server was not ready in {SENTINEL_READY_S:g} s")
+            time.sleep(0.25)
+
+    def _ask_sentinel(self, server, key, prompt, alias, max_tokens) -> str:
+        request = urllib.request.Request(
+            server.base_url + "/v1/chat/completions",
+            data=json.dumps(sentinel_request(prompt, alias, max_tokens)).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+        )
+        try:
+            with server._opener.open(request, timeout=server.timeout) as response:
+                answer = json.loads(response.read())
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise SessionError(f"the sentinel's request failed: {exc}") from exc
+        try:
+            return str(answer["choices"][0]["message"]["content"] or "")
+        except (KeyError, IndexError, TypeError) as exc:
+            raise SessionError(f"the sentinel's answer has no content: {answer!r}") from exc

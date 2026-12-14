@@ -58,7 +58,7 @@ def test_the_pinned_model_survives_a_restart_of_the_real_backend(tmp_path):
                 "catalog_link": catalog[-1]["link"],
             }
             models.write_text(json.dumps({"schema": 1, "models": [entry]}), encoding="utf-8")
-            provision = ["provision", "--dir", str(folder), "--models", str(models)]
+            provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
             assert main(provision + ["--model", "fixture", "--hub-url", hub.url]) == 0
         state = SessionState.load(folder)
         model = state.data["models"]["fixture"]

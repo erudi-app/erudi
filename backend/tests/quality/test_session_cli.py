@@ -227,7 +227,7 @@ def test_a_restart_on_the_same_root_keeps_the_pinned_weights(folder, tmp_path):
     models = _models_file(tmp_path)
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
         downloads = len(hub.requests)
         state = SessionState.load(folder)
@@ -261,7 +261,7 @@ def test_a_model_lost_across_a_restart_is_a_defect(folder, tmp_path):
     models = _models_file(tmp_path)
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
     link = Path(SessionState.load(folder).data["models"]["qwen3-0.6b"]["link"])
     (link / "Qwen3-0.6B-Q8_0.gguf").unlink()
@@ -276,7 +276,7 @@ def test_a_wrong_sha256_fails_the_provisioning_as_a_defect(folder, tmp_path):
     models = _models_file(tmp_path, files=[{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": "0" * 64}])
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 1
     state = SessionState.load(folder)
     assert state.data["defects"][0]["kind"] == "pinned_weights_invalid"
@@ -290,7 +290,8 @@ def test_a_hub_down_fails_the_provisioning_as_infra(folder, tmp_path):
     with _hub() as hub:
         hub.failures = 100
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models), "--retries", "0"]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
+        provision += ["--retries", "0"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 2
     state = SessionState.load(folder)
     assert state.data["infra"][0]["model"] == "qwen3-0.6b"
@@ -304,7 +305,7 @@ def test_the_status_of_a_full_session(folder, tmp_path):
     models = _models_file(tmp_path)
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
     state = SessionState.load(folder)
     verdict = {"step": "s0", "check": "R2", "class": "sigma", "status": "pass", "detail": ""}
@@ -390,7 +391,7 @@ def test_an_unreadable_ledger_is_gate_red(tmp_path, ledger):
 def test_an_invalid_models_file_fails_the_provisioning_as_a_defect(folder, tmp_path):
     models = _models_file(tmp_path, revision="main")
     assert _start(folder) == 0
-    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
     assert main(provision + ["--model", "qwen3-0.6b"]) == 1
     assert SessionState.load(folder).data["defects"][0]["kind"] == "models_file_invalid"
 
@@ -431,7 +432,7 @@ def test_every_provisioning_failure_is_recorded(folder, tmp_path, monkeypatch, e
     monkeypatch.setattr(cli, "fetch_pinned", broken)
     models = _models_file(tmp_path)
     assert _start(folder) == 0
-    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    provision = ["provision", "--dir", str(folder), "--models", str(models), "--via", "pin"]
     assert main(provision + ["--model", "qwen3-0.6b"]) == (1 if record == "defects" else 2)
     (entry,) = SessionState.load(folder).data[record]
     assert entry["model"] == "qwen3-0.6b" and str(error) in entry["detail"]
@@ -535,3 +536,46 @@ def test_a_process_started_at_exit_and_naming_the_root_is_ended(folder, monkeypa
     assert main(["stop", "--dir", str(folder)]) == 1
     _assert_orphans_ended(folder, marker, "reparented, names the data root")
     assert _alive_with(marker) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "granted, defects",
+    [
+        ({"supports_tools": True, "supports_tools_wire": True, "supports_vision": False}, []),
+        (
+            {"supports_tools": True, "supports_tools_wire": None, "supports_vision": False},
+            ["capability_mismatch"],
+        ),
+    ],
+)
+def test_the_download_path_records_the_row_the_app_made(
+    folder, tmp_path, monkeypatch, granted, defects
+):
+    """`--via download` (the default) keeps the row the app's download made and
+    its capabilities; a capability the matrix declares and the app did not
+    grant is a defect (D2), and the drift from the pin is recorded."""
+    from tests.quality.session import cli
+    from tests.quality.session.provision import DownloadOutcome
+
+    weights = tmp_path / "data-models-20"
+    weights.mkdir()
+    (weights / "Qwen3-0.6B-Q8_0.gguf").write_bytes(WEIGHTS)
+    row = {"id": 20, "name": "Qwen3", "local": 1, "link": str(weights), **granted}
+
+    def downloaded(api, spec, root, hub_url, **kwargs):
+        return DownloadOutcome(row, weights, ["Qwen3-0.6B-Q8_0.gguf"])
+
+    monkeypatch.setattr(cli, "download_through_app", downloaded)
+    models = _models_file(tmp_path, capabilities=["thinking", "tools"])
+    assert _start(folder) == 0
+    code = main(
+        ["provision", "--dir", str(folder), "--models", str(models), "--model", "qwen3-0.6b"]
+    )
+    state = SessionState.load(folder)
+    assert [d["kind"] for d in state.data["defects"]] == defects
+    assert code == (1 if defects else 0)
+    model = state.data["models"]["qwen3-0.6b"]
+    assert (model["via"], model["row_id"], model["link"]) == ("download", 20, str(weights))
+    assert model["upstream_drift"] == ["Qwen3-0.6B-Q8_0.gguf"]
+    assert model["row_capabilities"] == granted  # what model_info grants from

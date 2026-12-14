@@ -1,4 +1,23 @@
-"""Pinned provisioning: the gate's weights, exactly the bytes calibrated.
+"""Provisioning: the gate's weights, exactly the bytes calibrated, on a row in
+a real user's state.
+
+Two ways, `--via download` (the default) and `--via pin`:
+
+- download: the catalog row is downloaded through the app's own path (`POST
+  /erudi/llms/<id>/download`, the job polled to its end), which creates the
+  row, finalizes it and computes its capabilities (`supports_tools`,
+  `supports_tools_wire`, `supports_vision`): a user's state. The downloaded
+  files are then checked against the pins; files that moved on since the pin
+  (the repository was updated) are recorded as an upstream drift, and the row
+  is pointed at the pinned files, fetched as below, keeping the capabilities
+  the app computed;
+- pin: the files are fetched as below and a catalog row is switched to ready
+  on them by a PUT. The PUT computes no capability: `supports_tools` stays
+  NULL (only a download's finalization computes it) and `supports_tools_wire`
+  too until a later start's backfill, so the row routes every knowledge-base
+  turn systematic and gets no web search. The session then counts the model
+  without `tools` (`SessionState.model_info`). It is the local way, on weights
+  already on the disk, never a gate's.
 
 Each file is downloaded from `<hub>/<repo>/resolve/<revision>/<name>` at a
 pinned commit and checked against its sha256 before it is kept, into
@@ -34,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..engine.scenario import MODEL_CAPABILITIES
+from ..engine.scenario import LEGS, MODEL_CAPABILITIES, PROFILES
 from .api import BackendApi
 
 HUB_URL = "https://huggingface.co"
@@ -42,9 +61,21 @@ CHUNK = 1 << 20
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^[0-9a-f]{40}$")
+_GIT_BLOB = re.compile(r"^[0-9a-f]{40}$")
 _REPO = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
-_ENTRY_KEYS = {"key", "repo", "revision", "files", "params_b", "capabilities", "catalog_link"}
-_FILE_KEYS = {"name", "sha256", "size"}
+_ENTRY_KEYS = {
+    "key",
+    "repo",
+    "revision",
+    "files",
+    "params_b",
+    "capabilities",
+    "catalog_link",
+    "family",
+    "legs",
+    "profiles",
+}
+_FILE_KEYS = {"name", "sha256", "git_blob", "size"}
 
 
 class ProvisionError(Exception):
@@ -63,15 +94,25 @@ class CatalogRowMissing(ProvisionError):
     """No catalog row to switch to ready (a defect)."""
 
 
+class AppDownloadFailed(ProvisionError):
+    """The app's own download failed for a cause that is not the network, or
+    never ended (a defect)."""
+
+
 class ModelSpecError(ValueError):
     """A model entry that does not follow the schema."""
 
 
 @dataclass(frozen=True)
 class FileSpec:
+    """A pinned file: by its sha256 (a file the Hub keeps in LFS, the weights
+    always), or by its git blob id (a small file kept in git, a config); the
+    Hub's metadata gives one or the other."""
+
     name: str
-    sha256: str
+    sha256: str | None
     size: int | None = None
+    git_blob: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +124,9 @@ class ModelSpec:
     params_b: float
     capabilities: frozenset[str]
     catalog_link: str
+    family: str | None = None
+    legs: frozenset[str] = LEGS
+    profiles: tuple[str, ...] = ("default",)
 
 
 def _file_spec(raw: Any, key: str) -> FileSpec:
@@ -92,13 +136,17 @@ def _file_spec(raw: Any, key: str) -> FileSpec:
     parts = PurePosixPath(name).parts if isinstance(name, str) else ()
     if not parts or name.startswith("/") or "\\" in name or any(p in ("..", ".") for p in parts):
         raise ModelSpecError(f"{key}: file name {name!r} must be a relative path inside the repo")
-    sha = raw.get("sha256")
-    if not isinstance(sha, str) or not _SHA256.match(sha):
+    sha, blob = raw.get("sha256"), raw.get("git_blob")
+    if (sha is None) == (blob is None):
+        raise ModelSpecError(f"{key}: {name}: pin it by its sha256 or git_blob, exactly one")
+    if sha is not None and (not isinstance(sha, str) or not _SHA256.match(sha)):
         raise ModelSpecError(f"{key}: {name}: sha256 must be 64 lowercase hex digits")
+    if blob is not None and (not isinstance(blob, str) or not _GIT_BLOB.match(blob)):
+        raise ModelSpecError(f"{key}: {name}: git_blob must be 40 lowercase hex digits")
     size = raw.get("size")
     if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size < 0):
         raise ModelSpecError(f"{key}: {name}: size must be a number of bytes")
-    return FileSpec(name, sha, size)
+    return FileSpec(name, sha, size, blob)
 
 
 def _model_spec(raw: Any) -> ModelSpec:
@@ -137,7 +185,32 @@ def _model_spec(raw: Any) -> ModelSpec:
         raise ModelSpecError(
             f"{key}: catalog_link must name the catalog row's repository (<owner>/<name>)"
         )
-    return ModelSpec(key, repo, revision, specs, float(params), frozenset(capabilities), link)
+    family = raw.get("family")
+    if family is not None and not (isinstance(family, str) and family.strip()):
+        raise ModelSpecError(f"{key}: family must name the model's family")
+    legs = raw.get("legs", sorted(LEGS))
+    if not isinstance(legs, list) or not legs or set(legs) - LEGS:
+        raise ModelSpecError(f"{key}: legs must be a non-empty list among {sorted(LEGS)}")
+    profiles = raw.get("profiles", ["default"])
+    if (
+        not isinstance(profiles, list)
+        or not profiles
+        or set(profiles) - PROFILES
+        or len(set(profiles)) != len(profiles)
+    ):
+        raise ModelSpecError(f"{key}: profiles must be a list among {sorted(PROFILES)}")
+    return ModelSpec(
+        key,
+        repo,
+        revision,
+        specs,
+        float(params),
+        frozenset(capabilities),
+        link,
+        family,
+        frozenset(legs),
+        tuple(profiles),
+    )
 
 
 def load_model_specs(data: Any) -> dict[str, ModelSpec]:
@@ -161,20 +234,37 @@ def pinned_dir(root: Path, key: str) -> Path:
     return Path(root) / "pinned" / key
 
 
-def _sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
+def _digests(path: Path, file: FileSpec) -> str:
+    """The file's digest in the kind its pin uses: sha256, or git blob id."""
+    if file.sha256 is not None:
+        digest = hashlib.sha256()
+    else:
+        digest = hashlib.sha1(b"blob %d\0" % path.stat().st_size)
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(CHUNK), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
 
+def _pin(file: FileSpec) -> str:
+    return file.sha256 if file.sha256 is not None else str(file.git_blob)
+
+
+def matches_pin(path: Path, file: FileSpec) -> bool:
+    """Whether the file at `path` is the pinned one (size first: cheap)."""
+    if not path.is_file():
+        return False
+    if file.size is not None and path.stat().st_size != file.size:
+        return False
+    return _digests(path, file) == _pin(file)
+
+
 class _Transient(Exception):
     """A failure worth another try."""
 
 
-def _download_once(url: str, part: Path, timeout: float) -> str:
-    """Write the body to `part`; return its sha256."""
+def _download_once(url: str, part: Path, timeout: float) -> None:
+    """Write the body to `part`."""
     request = urllib.request.Request(url, headers={"User-Agent": "erudi-quality-session"})
     try:
         response = urllib.request.urlopen(request, timeout=timeout)
@@ -184,7 +274,6 @@ def _download_once(url: str, part: Path, timeout: float) -> str:
         raise PinnedWeightsInvalid(f"HTTP {exc.code} from {url}") from exc
     except (urllib.error.URLError, OSError) as exc:
         raise _Transient(f"{url}: {exc}") from exc
-    digest = hashlib.sha256()
     received = 0
     try:
         expected = response.headers.get("Content-Length")
@@ -194,7 +283,6 @@ def _download_once(url: str, part: Path, timeout: float) -> str:
                 if not chunk:
                     break
                 handle.write(chunk)
-                digest.update(chunk)
                 received += len(chunk)
     except (http.client.HTTPException, OSError) as exc:
         raise _Transient(f"{url}: transfer cut after {received} bytes: {exc}") from exc
@@ -202,7 +290,6 @@ def _download_once(url: str, part: Path, timeout: float) -> str:
         response.close()
     if expected is not None and expected.isdigit() and received != int(expected):
         raise _Transient(f"{url}: {received} of {expected} bytes received")
-    return digest.hexdigest()
 
 
 def _fetch_file(
@@ -216,7 +303,7 @@ def _fetch_file(
 ) -> None:
     target = folder / file.name
     if target.is_file():
-        if _sha256_of(target) == file.sha256:
+        if matches_pin(target, file):
             return  # already the pinned bytes: never downloaded twice
         target.unlink()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -227,7 +314,7 @@ def _fetch_file(
     try:
         while True:
             try:
-                digest = _download_once(url, part, timeout)
+                _download_once(url, part, timeout)
                 break
             except _Transient as exc:
                 if attempt >= retries:
@@ -239,9 +326,11 @@ def _fetch_file(
             raise PinnedWeightsInvalid(
                 f"{spec.key}: {file.name}: {size} bytes, the pin says {file.size}"
             )
-        if digest != file.sha256:
+        digest = _digests(part, file)
+        if digest != _pin(file):
+            kind = "sha256" if file.sha256 is not None else "git blob"
             raise PinnedWeightsInvalid(
-                f"{spec.key}: {file.name}: sha256 {digest}, the pin says {file.sha256}"
+                f"{spec.key}: {file.name}: {kind} {digest}, the pin says {_pin(file)}"
             )
         part.replace(target)
     finally:
@@ -280,6 +369,31 @@ def flip_catalog_row(api: BackendApi, spec: ModelSpec, folder: Path) -> dict[str
     for row in rows:
         if row.get("local") == 1 and row.get("link") == link:
             return row
+    row = _catalog_row(rows, spec)
+    return api.put_json(f"/erudi/llms/{row['id']}", {"name": spec.key, "local": 1, "link": link})
+
+
+# ---- the app's own download path ---------------------------------------------
+
+# A download is polled every few seconds, for as long as the gate's largest
+# model takes on a slow runner; the capabilities come right after it ends
+# (the finalization commits the job, then detects them).
+DOWNLOAD_POLL_S = 2.0
+DOWNLOAD_LIMIT_S = 1800.0
+CAPABILITY_LIMIT_S = 180.0
+# The failures the app classifies as the network's (download_errors.py).
+NETWORK_ERROR_CODES = frozenset({"offline", "rate_limited", "hub_unavailable"})
+_CAPABILITY_COLUMNS = ("supports_tools", "supports_tools_wire")
+
+
+@dataclass(frozen=True)
+class DownloadOutcome:
+    row: dict[str, Any]
+    folder: Path
+    drift: list[str]  # the pinned files the app's download did not reproduce
+
+
+def _catalog_row(rows: list[dict[str, Any]], spec: ModelSpec) -> dict[str, Any]:
     candidates = [
         r
         for r in rows
@@ -289,5 +403,85 @@ def flip_catalog_row(api: BackendApi, spec: ModelSpec, folder: Path) -> dict[str
     ]
     if not candidates:
         raise CatalogRowMissing(f"{spec.key}: no catalog row links {spec.catalog_link}")
-    row = min(candidates, key=lambda r: r["id"])
-    return api.put_json(f"/erudi/llms/{row['id']}", {"name": spec.key, "local": 1, "link": link})
+    return min(candidates, key=lambda r: r["id"])
+
+
+def download_through_app(
+    api: BackendApi,
+    spec: ModelSpec,
+    root: Path,
+    hub_url: str = HUB_URL,
+    *,
+    retries: int = 2,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    timeout: float = 60.0,
+) -> DownloadOutcome:
+    """Download the catalog row of `spec.catalog_link` the way a user does,
+    then hold its files to the pins (module docstring)."""
+    row = _catalog_row(api.get_json("/erudi/llms/"), spec)
+    job = api.post_json(f"/erudi/llms/{row['id']}/download", None, expect=(200,))
+    job_id = job.get("id", job.get("job_id"))
+    started = clock()
+    while True:
+        job = api.get_json(f"/erudi/llms/downloads/{job_id}/status")
+        state = job.get("status")
+        if state == "completed":
+            break
+        if state in ("failed", "cancelled"):
+            code = job.get("error_code")
+            detail = f"{spec.key}: the app's download {state} ({code}): {job.get('error_message')}"
+            if code in NETWORK_ERROR_CODES:
+                raise InfraError(detail)
+            raise AppDownloadFailed(detail)
+        if clock() - started >= DOWNLOAD_LIMIT_S:
+            raise AppDownloadFailed(
+                f"{spec.key}: the app's download did not end within {DOWNLOAD_LIMIT_S:g} s"
+            )
+        sleep(DOWNLOAD_POLL_S)
+    row_id = job["local_model_id"]
+    waited = clock()
+    while True:
+        downloaded = api.get_json(f"/erudi/llms/{row_id}")
+        computed = all(downloaded.get(c) is not None for c in _CAPABILITY_COLUMNS)
+        if computed or clock() - waited >= CAPABILITY_LIMIT_S:
+            break
+        sleep(DOWNLOAD_POLL_S)
+    folder = Path(downloaded["link"])
+    drift = [f.name for f in spec.files if not matches_pin(folder / f.name, f)]
+    if not drift:
+        return DownloadOutcome(downloaded, folder, [])
+    pinned = fetch_pinned(spec, root, hub_url, retries=retries, sleep=sleep, timeout=timeout)
+    pointed = api.put_json(
+        f"/erudi/llms/{row_id}",
+        {"name": downloaded["name"], "local": 1, "link": str(pinned)},
+    )
+    return DownloadOutcome(pointed, pinned, drift)
+
+
+def capability_problems(spec: ModelSpec, row: dict[str, Any]) -> list[str]:
+    """The capabilities the matrix declares that the app did not grant the row.
+
+    `tools` is the app's gate for a tool turn (`supports_tools` and a verified
+    `supports_tools_wire`), `vision` its `supports_vision`. A capability the
+    app grants and the matrix does not declare is no fault: the model is not
+    given the scenarios that need it."""
+    problems = []
+    if "tools" in spec.capabilities and not (
+        row.get("supports_tools") is True and row.get("supports_tools_wire") is True
+    ):
+        problems.append(
+            f"{spec.key}: tools declared, the app says supports_tools="
+            f"{row.get('supports_tools')}, supports_tools_wire={row.get('supports_tools_wire')}"
+        )
+    if "vision" in spec.capabilities and row.get("supports_vision") is not True:
+        problems.append(
+            f"{spec.key}: vision declared, the app says supports_vision={row.get('supports_vision')}"
+        )
+    return problems
+
+
+def granted_capabilities(row: dict[str, Any] | None) -> dict[str, Any]:
+    """The capability columns of a row, as the session records them."""
+    row = row or {}
+    return {c: row.get(c) for c in ("supports_tools", "supports_tools_wire", "supports_vision")}

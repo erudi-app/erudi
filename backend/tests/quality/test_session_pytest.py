@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.quality.engine import ModelInfo, load_scenario
+from tests.quality.engine import ModelInfo, Session, load_scenario
 from tests.quality.session.state import SessionState, run_model
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -99,7 +99,7 @@ def test_a_quality_test_without_a_session_is_skipped(tmp_path):
     assert "ERUDI_QUALITY_SESSION" in done.stdout
 
 
-class _Session:
+class _Session(Session):
     """Answers every question the same way; no backend."""
 
     def __init__(self, crash=False):

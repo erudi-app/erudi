@@ -193,8 +193,22 @@ class SessionState:
 
     def model_info(self, key: str) -> ModelInfo:
         """The engine's view of a provisioned model; its control tokens read
-        from the pinned weights (a GGUF header, or an MLX `tokenizer.json`)."""
+        from the pinned weights (a GGUF header, or an MLX `tokenizer.json`).
+
+        Its capabilities are the matrix's, but `tools` and `vision` only when
+        the app granted them to the row (`row_capabilities`, read after the
+        provisioning): a row the app does not route tool turns to (the pin
+        path computes no capability) is not given the scenarios that need
+        tools, and says why in the result ("model lacks ['tools']")."""
         model = self.data["models"][key]
+        granted = model.get("row_capabilities") or {}
+        withheld = set()
+        if not (
+            granted.get("supports_tools") is True and granted.get("supports_tools_wire") is True
+        ):
+            withheld.add("tools")
+        if granted.get("supports_vision") is not True:
+            withheld.add("vision")
         folder = Path(model["link"])
         weights = [
             name
@@ -210,7 +224,7 @@ class SessionState:
         return ModelInfo(
             id=key,
             params_b=float(model["params_b"]),
-            capabilities=frozenset(model["capabilities"]),
+            capabilities=frozenset(model["capabilities"]) - withheld,
             special_tokens=frozenset(tokens),
         )
 
@@ -232,7 +246,10 @@ def run_model(
     if run is None or run.get("state") != "ready":
         raise RuntimeError("no backend ready in this session")
     if session is None:
-        session = LiveSession(BackendApi(run["url"]), state.data["models"][key]["row_id"])
+        model_entry = state.data["models"][key]
+        session = LiveSession(
+            BackendApi(run["url"]), model_entry["row_id"], model_dir=Path(model_entry["link"])
+        )
     context = RunContext(
         leg=state.leg,
         model=model or state.model_info(key),
