@@ -288,6 +288,23 @@ describe("a curated turn, reloaded", () => {
     expect(await screen.findByText(`❌ ${MEMORY_ZH}`)).toBeTruthy();
   });
 
+  it("names each message's sender, row and state for the end-to-end suite", async () => {
+    await reloadWith(turn(`${SENTINEL} ${MEMORY_EN}`, [{ t: "curated_error", ...memoryKind }]));
+
+    await waitFor(() => expect(screen.getAllByTestId("message")).toHaveLength(2));
+    const [user, answer] = screen.getAllByTestId("message");
+    expect(user.dataset).toMatchObject({ sender: "user", rowId: "11", error: "false" });
+    expect(answer.dataset).toMatchObject({
+      sender: "assistant",
+      rowId: "12",
+      streaming: "false",
+      error: "true",
+      interrupted: "false",
+      curatedKind: "memory_overflow",
+    });
+    expect(answer.querySelector('[data-testid="message-bubble"]').textContent).toContain("8,584");
+  });
+
   it("translates a kind without numbers", async () => {
     await i18n.changeLanguage("zh");
     await reloadWith(

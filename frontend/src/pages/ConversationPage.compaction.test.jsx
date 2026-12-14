@@ -41,7 +41,7 @@ vi.mock("../components/TraceStrip", async (importOriginal) => {
   return {
     ...mod,
     default: (props) => (
-      <div data-testid="trace-strip">
+      <div data-testid="trace-strip-mount">
         <Real {...props} />
       </div>
     ),
@@ -212,7 +212,7 @@ describe("ConversationPage compaction: while it runs", () => {
     expect(screen.queryByText(COMPACTING)).toBeNull();
     expect(screen.getAllByTestId("typing").length).toBe(1);
     // A trace holding only the compaction mounts no reasoning strip.
-    expect(screen.queryByTestId("trace-strip")).toBeNull();
+    expect(screen.queryByTestId("trace-strip-mount")).toBeNull();
 
     await push(turn, '{"t":"answer","text":"Sure."}\n');
     await waitFor(() => expect(screen.queryAllByTestId("typing").length).toBe(0));
@@ -234,7 +234,7 @@ describe("ConversationPage compaction: while it runs", () => {
 
     await push(turn, '{"t":"thinking","text":"hm"}\n');
     await waitFor(() => expect(screen.queryAllByTestId("typing").length).toBe(0));
-    expect(screen.getByTestId("trace-strip")).toBeTruthy();
+    expect(screen.getByTestId("trace-strip-mount")).toBeTruthy();
     await act(async () => {
       turn.end();
     });
@@ -373,7 +373,7 @@ describe("ConversationPage compaction: the marker", () => {
       await screen.findByText("1 earlier message was summarized to fit this computer's memory")
     ).toBeTruthy();
     // A compaction-only trace mounts no strip at all.
-    expect(screen.queryByTestId("trace-strip")).toBeNull();
+    expect(screen.queryByTestId("trace-strip-mount")).toBeNull();
     expect(screen.getByTestId("answer").textContent).toBe("Then Lyon.");
     fireEvent.click(screen.getByRole("button", { name: "Show summary" }));
     expect(screen.getByText("Ada lives in Lyon.")).toBeTruthy();

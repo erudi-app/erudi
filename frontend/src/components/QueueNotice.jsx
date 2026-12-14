@@ -53,6 +53,8 @@ export default function QueueNotice({ notice }) {
     <div
       role="status"
       aria-live="polite"
+      data-testid="queue-notice"
+      data-kind={notice.kind}
       className={[
         "mb-2 w-fit px-3 py-1.5 rounded-lg border text-xs",
         "bg-white/5 border-white/15 text-gray-200",
