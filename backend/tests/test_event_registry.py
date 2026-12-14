@@ -473,9 +473,10 @@ def test_module_constant_unshadowed_inside_a_function_is_resolved(tmp_path):
 
 
 def test_the_real_code_has_no_dynamic_event_site():
-    # Every type the backend emits is static: the allowlist stays empty.
+    # Every type the backend emits is static: the allowlist stays empty. A
+    # dynamic site in the real code is reported by
+    # test_every_event_type_is_registered.
     assert DYNAMIC_EVENT_SITES == {}
-    assert [site.key for site in scan_event_sites(BACKEND_DIR).dynamic] == []
 
 
 def test_think_splitter_types_are_resolved_statically():

@@ -266,14 +266,33 @@ class TestStartup_Integration:
     Tests end-to-end flows involving multiple layers (endpoint → repository → entity).
     """
 
-    def test_database_rollback_on_error(self, client: TestClient, test_db_session: Session):
-        """Test database rollback on errors (simulated via invalid operations)."""
-        # This test verifies the try-except-rollback pattern in endpoints
-        # In real scenarios, errors would trigger rollback
+    def test_database_rollback_on_error(
+        self, client: TestClient, test_db_session: Session, monkeypatch
+    ):
+        """A database error in the check-and-set is a structured 500 and leaves
+        the flag unset: the next start shows the popup again."""
+        record = StartupVariables(welcome_popup_has_already_displayed=False)
+        test_db_session.add(record)
+        test_db_session.commit()
 
-        # Normal operation should work
+        real_mark = Startup_Variables_Repository.mark_welcome_popup_displayed
+
+        def failing_mark(self, vars):
+            # The flag is flushed, then the write fails before the commit.
+            real_mark(self, vars)
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(
+            Startup_Variables_Repository, "mark_welcome_popup_displayed", failing_mark
+        )
+
         response = client.get("/erudi/startup/welcome-popup")
-        assert response.status_code == 200
 
-        # Verify record exists
-        assert test_db_session.query(StartupVariables).count() >= 1
+        assert response.status_code == 500
+        assert response.json() == {
+            "success": False,
+            "error": {"type": "DATABASE_ERROR", "message": "Failed to get welcome popup status"},
+        }
+        test_db_session.expire_all()
+        stored = test_db_session.query(StartupVariables).one()
+        assert stored.welcome_popup_has_already_displayed is False

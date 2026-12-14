@@ -63,8 +63,11 @@ class TestPromptUtils:
         """
         prompt = build_system_prompt(model_name="Test Small 2B", size_category="small")
 
-        assert isinstance(prompt, str)
-        assert len(prompt) > 0
+        # Its own tier: the depth line the tiny prompt lacks, without the
+        # medium tier's caution line.
+        assert "enough depth" in prompt
+        assert "say so rather than guessing" not in prompt
+        assert prompt != build_system_prompt(model_name="Test Small 2B", size_category="tiny")
 
     def test_build_system_prompt_medium(self):
         """Test system prompt generation for medium models (4-8B).
@@ -181,17 +184,14 @@ class TestPromptUtils:
         assert budgets == sorted(budgets)
 
     def test_get_prompting_strategy_edge_cases(self):
-        """Test strategy selection with edge case sizes.
+        """Test strategy selection at the boundaries.
 
-        Should handle zero, negative, and very large sizes gracefully.
+        Zero and an unmeasured size (#201) take the conservative tiny tier; a
+        very large size takes the top tier.
         """
-        # Zero size
-        strategy = get_prompting_strategy(param_size=0)
-        assert isinstance(strategy, dict)
-
-        # Very large size
-        strategy = get_prompting_strategy(param_size=100)
-        assert isinstance(strategy, dict)
+        assert get_prompting_strategy(param_size=0)["system_prompt_size_category"] == "tiny"
+        assert get_prompting_strategy(param_size=None)["system_prompt_size_category"] == "tiny"
+        assert get_prompting_strategy(param_size=100)["system_prompt_size_category"] == "xlarge"
 
 
 # ============ HF Metadata Utils Tests ============
@@ -311,8 +311,8 @@ class TestHFMetadataUtils:
 
         metadata = format_model_info_metadata(model_info=mock_model_info)
 
-        assert isinstance(metadata, str)
         assert "test/model" in metadata
+        assert "Size: Unknown" in metadata
 
     def test_parse_quantization_type_4bit(self):
         """Test quantization type detection for 4-bit models.
