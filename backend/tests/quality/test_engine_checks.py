@@ -499,6 +499,10 @@ QUESTION = "What is the capital of France?"
 TIMINGS = (
     "[INFO] 2026-12-14T10:00:00.000Z [-] - erudi - services.py:150 - KB job 7 timings: read_ms=3"
 )
+KEPT = (
+    "[INFO] 2026-12-14T10:00:02.000Z [-] - erudi - base_chat_server_engine.py:787 - "
+    "[CPU_Engine] Model 9 serves the same weights as loaded model 5: child kept (alias=erudi-5)"
+)
 ERROR_LINE = "[ERROR] 2026-12-14T10:00:01.000Z [abc] - erudi - runner.py:10 - Turn failed"
 
 
@@ -746,6 +750,28 @@ CASES += [
     ("L1", "fail", lambda: facts_only({"title": "x" * 81}), {}, {}, FAIL),
     ("L1", "limit", lambda: facts_only({"title": "x" * 80}), {}, {}, PASS),
     ("L1", "not_measured", lambda: facts_only({}), {}, {}, NOT_MEASURED),
+    # The app rejected the model's title (nothing streamed) and kept the default
+    # name: its deliberate fallback, not a title to judge.
+    (
+        "L1",
+        "not_measured",
+        lambda: facts_only(
+            {"title": "", "stored_title": "New Conversation", "default_title": "New Conversation"}
+        ),
+        {},
+        {},
+        NOT_MEASURED,
+    ),
+    (
+        "L1",
+        "fail",
+        lambda: facts_only(
+            {"title": "", "stored_title": "Cactus", "default_title": "New Conversation"}
+        ),
+        {},
+        {},
+        FAIL,
+    ),
     # L3 the stored title is the streamed one
     (
         "L3",
@@ -772,6 +798,16 @@ CASES += [
         PASS,
     ),
     ("L3", "not_measured", lambda: facts_only({"title": "Capital"}), {}, {}, NOT_MEASURED),
+    (
+        "L3",
+        "limit",
+        lambda: facts_only(
+            {"title": "", "stored_title": "New Conversation", "default_title": "New Conversation"}
+        ),
+        {},
+        {},
+        PASS,
+    ),
     # M1 unloaded, then loaded again by the next turn
     (
         "M1",
@@ -836,7 +872,46 @@ CASES += [
         PASS,
     ),
     ("M5", "limit", lambda: facts_only({"_log": ""}), {}, {}, PASS),
+    # A turn always writes its `Query completed` line: an empty log during a
+    # turn is a log that is not the backend's, never a clean one.
+    ("M5", "fail", lambda: gesture({"_log": ""}), {}, {}, FAIL),
     ("M5", "not_measured", lambda: facts_only({}), {}, {}, NOT_MEASURED),
+    # M3 a KB assistant on its base's weights: the child is kept, re-keyed (#755)
+    (
+        "M3",
+        "pass",
+        lambda: gesture({"assistant_id": 9, "loaded_after_turn": {"llm_id": 9}, "_log": KEPT}),
+        {},
+        {},
+        PASS,
+    ),
+    (
+        "M3",
+        "fail",
+        lambda: gesture({"assistant_id": 9, "loaded_after_turn": {"llm_id": 9}, "_log": TIMINGS}),
+        {},
+        {},
+        FAIL,
+    ),
+    (
+        "M3",
+        "fail",
+        lambda: gesture({"assistant_id": 9, "loaded_after_turn": {"llm_id": 5}, "_log": KEPT}),
+        {},
+        {},
+        FAIL,
+    ),
+    (
+        "M3",
+        "limit",
+        lambda: gesture(
+            {"assistant_id": 9, "loaded_after_turn": {"llm_id": 9}, "_log": TIMINGS + "\n" + KEPT}
+        ),
+        {},
+        {},
+        PASS,
+    ),
+    ("M3", "not_measured", lambda: gesture({"_log": KEPT}), {}, {}, NOT_MEASURED),
     # M7 the engine the leg expects
     ("M7", "pass", lambda: facts_only({"engine": "CPU_Engine"}), {}, {"leg": "ubuntu-cpu"}, PASS),
     ("M7", "fail", lambda: facts_only({"engine": "CUDA_Engine"}), {}, {"leg": "windows-cpu"}, FAIL),
@@ -976,7 +1051,22 @@ def test_classes_follow_the_plan():
     for check_id in ("R5", "R6", "R7", "O1", "O2", "O4", "O9"):
         assert check_class(check_id, big) == KAPPA
     # The N1 structural checks are contracts of the code.
-    for check_id in ("H1", "H2", "H3", "H4", "H5", "K1", "K2", "L1", "L3", "M1", "M5", "M7", "G2"):
+    for check_id in (
+        "H1",
+        "H2",
+        "H3",
+        "H4",
+        "H5",
+        "K1",
+        "K2",
+        "L1",
+        "L3",
+        "M1",
+        "M3",
+        "M5",
+        "M7",
+        "G2",
+    ):
         assert check_class(check_id, small) == SIGMA, check_id
 
 

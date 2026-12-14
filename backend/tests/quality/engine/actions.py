@@ -249,9 +249,14 @@ def title(session, conversation, step, question, *, clock, sleep, first_load) ->
     """Ask for the conversation's title from its first question, as the app
     does after the first turn, then read the stored name back (L1, L3)."""
     mark = session.log_mark()
+    before = session.conversation_title(conversation)
     streamed = session.generate_title(conversation, question)
     _wait_for_lock(session, clock, sleep)
-    facts = {"title": streamed, "stored_title": session.conversation_title(conversation)}
+    facts = {
+        "title": streamed,
+        "stored_title": session.conversation_title(conversation),
+        "default_title": before,
+    }
     return Turn.from_lines({"question": question}, [], facts=_logged(session, mark, facts))
 
 
@@ -265,6 +270,21 @@ def unload_ask(session, conversation, step, question, *, clock, sleep, first_loa
     }
     turn = ask(session, conversation, step, question, clock=clock, sleep=sleep, first_load=True)
     turn.facts.update(facts, loaded_after_turn=session.loaded_model())
+    return turn
+
+
+def assistant_ask(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Ask the knowledge-base assistant an earlier `ingest` step of the sample
+    built, in a conversation of its own, then read what is loaded: the
+    assistant shares its base's weights, so the base's child is kept (M3)."""
+    assistant_conversation = session.open_assistant_conversation({})
+    turn = ask(
+        session, assistant_conversation, step, question, clock=clock, sleep=sleep, first_load=False
+    )
+    turn.facts.update(
+        assistant_id=getattr(session, "assistant_id", None),
+        loaded_after_turn=session.loaded_model(),
+    )
     return turn
 
 
@@ -302,6 +322,7 @@ ACTIONS: dict[str, Callable[..., Turn]] = {
     "queue": queue,
     "title": title,
     "unload_ask": unload_ask,
+    "assistant_ask": assistant_ask,
     "diagnose": diagnose,
     "ingest": ingest,
     "sentinel": sentinel,
@@ -317,6 +338,7 @@ ACTION_SPECS: dict[str, ActionSpec] = {
     "queue": ActionSpec(),
     "title": ActionSpec(),
     "unload_ask": ActionSpec(),
+    "assistant_ask": ActionSpec(),
     "diagnose": ActionSpec(question="none"),
     "ingest": ActionSpec(
         question="none",

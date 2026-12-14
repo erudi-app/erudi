@@ -69,6 +69,9 @@ TITLE_MAX_CHARS = 80  # L1
 LOG_ERROR_RECORD = re.compile(r"^\[(ERROR|CRITICAL)\]")
 LOG_TRACEBACK = "Traceback (most recent call last)"
 KB_TIMINGS = re.compile(r"KB job \d+ timings:")
+# The line the engine writes when a KB assistant's turn finds its base's child
+# serving the same weights (#755, `BaseChatServerEngine.adopt_loaded_model`).
+CHILD_KEPT = re.compile(r"Model (\d+) serves the same weights as loaded model \d+: child kept")
 
 
 @dataclass(frozen=True)
@@ -696,11 +699,23 @@ def k2_timings(turn, params, ctx):
 # -- L: title ------------------------------------------------------------------
 
 
+def _title_fallback(facts: dict[str, Any]) -> bool:
+    """The app rejected the model's title (nothing streamed) and kept the
+    conversation's name as it was: its deliberate fallback."""
+    return (
+        not str(facts.get("title") or "").strip()
+        and facts.get("default_title") is not None
+        and str(facts.get("stored_title") or "").strip() == str(facts["default_title"]).strip()
+    )
+
+
 @_check("L1", "title: non-empty, short, one line, no tag", SIGMA)
 def l1_title(turn, params, ctx):
     title = turn.facts.get("title")
     if title is None:
         return Outcome(NOT_MEASURED, "no title was asked for")
+    if _title_fallback(turn.facts):
+        return Outcome(NOT_MEASURED, "the app rejected the model's title and kept the name")
     text = str(title).strip()
     if not text:
         return Outcome(FAIL, "empty title")
@@ -718,6 +733,8 @@ def l3_title_stored(turn, params, ctx):
     title, stored = turn.facts.get("title"), turn.facts.get("stored_title")
     if title is None or stored is None:
         return Outcome(NOT_MEASURED, "no title, or the stored name was not read")
+    if _title_fallback(turn.facts):
+        return Outcome(PASS, f"nothing streamed, the name kept: {str(stored).strip()!r}")
     if str(title).strip() != str(stored).strip():
         return Outcome(FAIL, f"streamed {str(title).strip()!r}, stored {str(stored).strip()!r}")
     return Outcome(PASS, "stored as streamed")
@@ -739,11 +756,32 @@ def m1_reload(turn, params, ctx):
     return Outcome(PASS, f"model {expected} loaded again by the turn")
 
 
+@_check("M3", "a KB assistant on its base's weights keeps the child (#755)", SIGMA)
+def m3_child_kept(turn, params, ctx):
+    assistant = turn.facts.get("assistant_id")
+    log = turn.facts.get("_log")
+    if assistant is None or log is None:
+        return Outcome(NOT_MEASURED, "no assistant turn, or no log")
+    kept = {int(m.group(1)) for m in CHILD_KEPT.finditer(log)}
+    if assistant not in kept:
+        return Outcome(FAIL, f"no `child kept` line for model {assistant}: respawned?")
+    after = turn.facts.get("loaded_after_turn")
+    if not isinstance(after, dict) or after.get("llm_id") != assistant:
+        return Outcome(
+            FAIL, f"after the turn, loaded: {after} (expected the assistant {assistant})"
+        )
+    return Outcome(PASS, f"child kept, re-keyed to the assistant {assistant}")
+
+
 @_check("M5", "no ERROR record nor traceback in the backend log", SIGMA, optional=("allow",))
 def m5_clean_log(turn, params, ctx):
     log = turn.facts.get("_log")
     if log is None:
         return Outcome(NOT_MEASURED, "no backend log to read")
+    if turn.received and not log.strip():
+        # A turn always logs its `Query completed` line: the log read is not
+        # the backend's, and its silence proves nothing.
+        return Outcome(FAIL, "a turn ran and the backend log gained no line")
     errors = _log_errors(log, params.get("allow", []))
     if errors:
         return Outcome(FAIL, f"{len(errors)} line(s), first: {errors[0]!r}")

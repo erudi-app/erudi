@@ -64,7 +64,7 @@ class GestureSession(Session):
             "client_turn_id": payload["client_turn_id"],
         }
         self.rows.append(user)
-        self.loaded = {"llm_id": 5}
+        self.loaded = {"llm_id": getattr(self, "assistant_id", 5) if conversation == 2 else 5}
         self.log += "[INFO] turn\n"
         answer = {"id": self._id(), "sender": "llm", "content": "Paris is the capital."}
 
@@ -129,7 +129,13 @@ class GestureSession(Session):
 
     def ingest(self, documents):
         self.log += "[INFO] KB job 3 timings: read_ms=1\n"
+        self.assistant_id = 9
         return {"status": "completed", "failed_files": [], "files_by_reason": {}}
+
+    def open_assistant_conversation(self, setup):
+        if getattr(self, "assistant_id", None) is None:
+            raise SessionError("no knowledge-base assistant was built in this sample")
+        return 2
 
     def sentinel(self, prompt, runs, max_tokens):
         return ["Paris."] * runs
@@ -236,6 +242,23 @@ def test_title_records_the_streamed_and_the_stored_title():
     turn = act(session, "title", "What is the capital of France?", checks=("L1", "L3"))
     assert turn.facts["title"] == "Capital of France"
     assert turn.facts["stored_title"] == "Capital of France"
+    assert turn.facts["default_title"] == "New conversation", "the name before the title"
+
+
+@pytest.mark.unit
+def test_assistant_ask_asks_the_assistant_the_ingestion_built():
+    session = GestureSession()
+    act(session, "ingest", args={"documents": ["a.md"]}, checks=("K1",))
+    turn = act(session, "assistant_ask", "Notice period?", checks=("M3",))
+    assert turn.facts["assistant_id"] == 9
+    assert turn.facts["loaded_after_turn"] == {"llm_id": 9}
+    assert session.payloads[-1]["question"] == "Notice period?"
+
+
+@pytest.mark.unit
+def test_assistant_ask_without_an_assistant_is_a_session_error():
+    with pytest.raises(SessionError, match="assistant"):
+        act(GestureSession(), "assistant_ask", "Notice period?", checks=("M3",))
 
 
 @pytest.mark.unit

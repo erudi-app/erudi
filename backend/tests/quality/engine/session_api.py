@@ -90,6 +90,10 @@ class Session(abc.ABC):
         session's model and return its job's final status."""
         self._absent("ingest")
 
+    def open_assistant_conversation(self, setup: dict[str, Any]) -> Any:
+        """A conversation on the knowledge-base assistant the last `ingest` built."""
+        self._absent("open_assistant_conversation")
+
     def sentinel(self, prompt: str, runs: int, max_tokens: int) -> list[str]:
         """Ask the model's inference server directly, `runs` times, at
         temperature 0 without the prompt cache; return every answer."""
