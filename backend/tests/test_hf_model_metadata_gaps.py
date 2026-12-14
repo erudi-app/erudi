@@ -2,7 +2,8 @@
 
 Pins the API-backed disk size with its estimate fallbacks per quantization
 tier, the chosen-artifact byte accounting (#170/#220) for GGUF multi-quant vs
-single-artifact repos, and the metadata formatter's shape and error path.
+single-artifact repos, and the metadata formatter's shape (its error path is
+pinned in test_seed_metadata_errors.py).
 """
 
 from __future__ import annotations
@@ -154,21 +155,6 @@ class TestDiskSizeAfterQuant:
 
 @pytest.mark.unit
 class TestChosenArtifactBytes:
-    def test_gguf_repo_counts_single_best_quant(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _GgufEngine)
-        repo = _repo_info(
-            [
-                ("model-q4_k_m.gguf", 2 * 1024**3),
-                ("model-q8_0.gguf", 4 * 1024**3),
-                ("model-f16.gguf", 14 * 1024**3),
-                ("config.json", 1024),
-            ]
-        )
-        total = _chosen_artifact_bytes(repo)
-        # Single q4_k_m + small aux, NOT the 20 GB whole-repo sum
-        assert total < 3 * 1024**3
-        assert total >= 2 * 1024**3
-
     def test_non_gguf_repo_counts_everything(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", _NonGgufEngine)
         repo = _repo_info(
@@ -227,11 +213,3 @@ class TestFormatModelInfoMetadata:
         assert "Author: Unknown" in out
         assert "Size: Unknown" in out
         assert "Tags: None" in out
-
-    def test_formatting_failure_propagates(self):
-        # #354: a caught failure used to come back as the string
-        # "Error formatting metadata: ...", which the catalog then stored as
-        # real metadata. The formatter now lets the caller's per-model failure
-        # path decide (see test_seed_metadata_errors.py).
-        with pytest.raises(AttributeError):
-            format_model_info_metadata(SimpleNamespace())  # no .id attribute

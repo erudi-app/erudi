@@ -1,9 +1,11 @@
 """Gap coverage: live HF search pipeline (#122 follow-up) and the structured
 exception contract.
 
-`search_huggingface` is exercised with a fake HF client through every filter
-(downloads floor, pipeline allowlist, dedup, runnability, limit cap) and its
-degrade-to-empty error paths. The exception matrix pins each AppBaseException
+`search_huggingface` is exercised with a fake HF client through its filters
+(downloads floor, pipeline allowlist, dedup, runnability) and its
+missing-engine path; the blank query, the failed listing and the limit are
+pinned in test_hf_search.py and test_hf_search_sizes.py. The exception
+matrix pins each AppBaseException
 subclass's HTTP status and erudi code - the contract the global handler and
 the frontend error normalizer rely on.
 """
@@ -68,18 +70,8 @@ def fake_hf(monkeypatch):
 
 @pytest.mark.unit
 class TestSearchHuggingface:
-    def test_empty_query_returns_empty(self):
-        assert hf_search.search_huggingface("   ") == []
-
     def test_no_engine_format_tag_returns_empty(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", None)
-        assert hf_search.search_huggingface("gemma") == []
-
-    def test_api_failure_degrades_to_empty(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _Engine)
-        api = MagicMock()
-        api.list_models.side_effect = RuntimeError("HF 429")
-        monkeypatch.setattr(config, "get_hf_api", lambda: api, raising=False)
         assert hf_search.search_huggingface("gemma") == []
 
     def test_results_are_filtered_and_shaped(self, fake_hf):
@@ -99,10 +91,6 @@ class TestSearchHuggingface:
         assert row["param_size"] == 7.0
         assert row["downloads"] == 10_000
         assert row["gated"] is False
-
-    def test_limit_caps_results(self, fake_hf):
-        fake_hf([_hit(f"org/model-{i}-gguf") for i in range(10)])
-        assert len(hf_search.search_huggingface("model", limit=4)) == 4
 
     def test_runnability_probe_failure_keeps_candidate(self, monkeypatch, fake_hf):
         fake_hf([_hit("org/model-gguf")])
@@ -179,8 +167,4 @@ class TestExceptionContract:
         instance = exc.EngineException("model failed to load")
         assert instance.message == "model failed to load"
         assert str(instance) == "model failed to load"
-
-    def test_message_carries_no_contact_details(self):
-        instance = exc.AppBaseException("boom")
-        assert "@" not in instance.message
-        assert "report" not in instance.message.lower()
+        assert exc.AppBaseException("boom").message == "boom"
