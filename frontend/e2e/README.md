@@ -416,6 +416,16 @@ ERUDI_E2E_GROUP=conversations python scripts/ci/launch_packaged_app.py \
   --config e2e/playwright.config.js e2e/chat.spec.js
 ```
 
+A group of two launches runs that way twice on the same data root: the second
+command with `--relaunch` and `ERUDI_E2E_LAUNCH=2 ERUDI_E2E_LAUNCHES=2` (the
+first with `ERUDI_E2E_LAUNCH=1 ERUDI_E2E_LAUNCHES=2`).
+
+On a Mac the knowledge base embeds through the MLX embedding child, whatever
+engine the chat runs on, and `--e2e` arms only the Windows and Linux seams:
+for `kb.spec.js`, export `ERUDI_MOCK_MLX_EMBEDDER=<repo>/tools/inference-mock/mock_server.py`
+before the run (the launcher passes a variable it does not set through to the
+app), so the embedding child is the mock in its mlx-embeddings mode.
+
 On a Mac where Erudi is installed, add `--arg=--use-mock-keychain` (passed on
 to every launch): the window's network layer reads its cookie key from the
 `Erudi Safe Storage` Keychain item, and when an Erudi signed otherwise created
