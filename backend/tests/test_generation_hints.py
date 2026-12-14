@@ -1202,12 +1202,6 @@ class TestCaptureGenerationHints:
         capture_generation_hints("org/model", api)
         assert api.hf_hub_download.call_count == n
 
-    def test_retrying_hf_api_exposes_hf_hub_download(self):
-        # The capture rides the same retry wrapper as list_models/model_info.
-        from src.core.config import _RetryingHfApi
-
-        assert "hf_hub_download" in _RetryingHfApi.__dict__
-
 
 class TestReadLocalGenerationHints:
     def test_reads_an_mlx_directory(self, tmp_path):

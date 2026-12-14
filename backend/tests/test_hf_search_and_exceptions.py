@@ -133,24 +133,28 @@ class TestExceptionContract:
         (exc.AppBaseException(), 500, "INTERNAL_SERVER_ERROR"),
         (exc.ModelNotFoundException("m"), 404, "MODEL_NOT_FOUND"),
         (exc.InvalidInputException("field"), 422, "INVALID_INPUT"),
-        (exc.StateConflictException("busy"), 400, None),
-        (exc.StateConflictException("conflict", status_code=409), 409, None),
-        (exc.DatabaseException("db", trace="t"), 500, None),
-        (exc.FileSystemException("fs"), 500, None),
-        (exc.HuggingFaceAPIException("hf"), 503, None),
-        (exc.ModelLoadingException("load"), 500, None),
-        (exc.GenerationException("gen"), 500, None),
-        (exc.KnowledgeBaseNotFoundException(1), 404, None),
-        (exc.KnowledgeBaseCorruptedException(1, "bad index"), 500, None),
-        (exc.ConversationNotFoundException(1), 404, None),
-        (exc.MessageNotFoundException(1), 404, None),
-        (exc.InsufficientMemoryException("load 7B"), None, None),
-        (exc.UnsupportedPlatformException("MLX", "needs Apple Silicon"), None, None),
-        (exc.DownloadJobNotFoundException(1), 404, None),
-        (exc.TokenizationException("tok"), None, None),
-        (exc.ConfigurationException("cfg"), None, None),
-        (exc.EngineException("engine"), None, None),
-        (exc.HardwareException("hw"), None, None),
+        (exc.StateConflictException("busy"), 400, "STATE_CONFLICT"),
+        (exc.StateConflictException("conflict", status_code=409), 409, "STATE_CONFLICT"),
+        (exc.DatabaseException("db", trace="t"), 500, "DATABASE_ERROR"),
+        (exc.FileSystemException("fs"), 500, "FILESYSTEM_ERROR"),
+        (exc.HuggingFaceAPIException("hf"), 503, "HUGGINGFACE_API_ERROR"),
+        (exc.ModelLoadingException("load"), 500, "MODEL_LOADING_ERROR"),
+        (exc.GenerationException("gen"), 500, "GENERATION_ERROR"),
+        (exc.KnowledgeBaseNotFoundException(1), 404, "KB_NOT_FOUND"),
+        (exc.KnowledgeBaseCorruptedException(1, "bad index"), 500, "KB_CORRUPTED"),
+        (exc.ConversationNotFoundException(1), 404, "CONVERSATION_NOT_FOUND"),
+        (exc.MessageNotFoundException(1), 404, "MESSAGE_NOT_FOUND"),
+        (exc.InsufficientMemoryException("load 7B"), 507, "INSUFFICIENT_MEMORY"),
+        (
+            exc.UnsupportedPlatformException("MLX", "needs Apple Silicon"),
+            501,
+            "UNSUPPORTED_PLATFORM",
+        ),
+        (exc.DownloadJobNotFoundException(1), 404, "DOWNLOAD_JOB_NOT_FOUND"),
+        (exc.TokenizationException("tok"), 500, "TOKENIZATION_ERROR"),
+        (exc.ConfigurationException("cfg"), 500, "CONFIGURATION_ERROR"),
+        (exc.EngineException("engine"), 500, "LLM_ENGINE_FAILURE"),
+        (exc.HardwareException("hw"), 500, "HARDWARE_ERROR"),
     ]
 
     @pytest.mark.parametrize(
@@ -159,14 +163,12 @@ class TestExceptionContract:
         ids=[type(c[0]).__name__ + str(i) for i, c in enumerate(CASES)],
     )
     def test_every_exception_carries_the_contract(self, instance, status_code, erudi_code):
+        # The frontend reads these codes (frontend/src/utils/apiErrors.js), so
+        # each row pins both the status and the code.
         assert isinstance(instance, exc.AppBaseException)
-        assert isinstance(instance.status_code, int)
-        if status_code is not None:
-            assert instance.status_code == status_code
-        if erudi_code is not None:
-            assert instance.erudi_code == erudi_code
+        assert instance.status_code == status_code
+        assert instance.erudi_code == erudi_code
         assert instance.message
-        assert isinstance(instance.erudi_code, str)
 
     def test_message_is_exactly_what_the_raiser_wrote(self):
         # The error message is the failure, nothing else. Where to report a

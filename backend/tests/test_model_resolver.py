@@ -110,7 +110,7 @@ class TestResolveQuant:
             resolve_quant("google/gemma-2-2b-it", "mlx", api) == "mlx-community/gemma-2-2b-it-4bit"
         )
 
-    def test_prefers_4bit_among_exacts(self):
+    def test_equal_quant_rank_exacts_fall_back_to_downloads(self):
         api = _FakeApi(
             [
                 ("mlx-community/gpt-oss-20b-MXFP4-Q8", 397624),

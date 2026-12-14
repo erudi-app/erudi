@@ -63,7 +63,9 @@ class TestDiskSizeAfterQuant:
         self._fail_api(monkeypatch)
         size = get_disk_size_after_quant("mlx-community/Some-Model-7B-4bit")
         assert size.is_estimate is True
-        assert size.size_gb > 0
+        # 7B at half a byte per parameter, plus the 12.5 % overhead.
+        assert size.source == "calculated"
+        assert size.size_gb == pytest.approx(3.9375)
 
     def test_fallback_int4_default_seven_b(self, monkeypatch):
         self._fail_api(monkeypatch)
@@ -76,19 +78,19 @@ class TestDiskSizeAfterQuant:
     @pytest.mark.parametrize(
         "repo,expected_gb",
         [
-            ("someone/tiny-1b-8bit", 1.5),
-            ("someone/small-2b-8bit", 2.5),
+            ("someone/tiny-1b-8bit", 1.125),
+            ("someone/small-2b-8bit", 2.25),
             ("someone/mid-4b-8bit", 4.5),
         ],
     )
-    def test_fallback_int8_size_hints(self, monkeypatch, repo, expected_gb):
+    def test_fallback_int8_estimates_from_the_parameter_count(self, monkeypatch, repo, expected_gb):
         self._fail_api(monkeypatch)
         size = get_disk_size_after_quant(repo)
-        # A size token in the id may be picked up by the parameter-pattern
-        # calculation first; either way the estimate must land in the hinted
-        # ballpark rather than the 7B default.
+        # The parameter count in the id wins: one byte per parameter, plus the
+        # 12.5 % overhead, rather than the 7B default.
         assert size.is_estimate is True
-        assert 0 < size.size_gb <= expected_gb + 2.0
+        assert size.source == "calculated"
+        assert size.size_gb == pytest.approx(expected_gb)
 
     def test_fallback_int8_default(self, monkeypatch):
         self._fail_api(monkeypatch)
