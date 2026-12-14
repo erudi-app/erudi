@@ -762,6 +762,11 @@ def m3_child_kept(turn, params, ctx):
     log = turn.facts.get("_log")
     if assistant is None or log is None:
         return Outcome(NOT_MEASURED, "no assistant turn, or no log")
+    before = turn.facts.get("loaded_before_turn")
+    if "loaded_before_turn" in turn.facts and (
+        not isinstance(before, dict) or before.get("llm_id") != turn.facts.get("base_id")
+    ):
+        return Outcome(NOT_MEASURED, f"the base was not loaded before the turn ({before})")
     kept = {int(m.group(1)) for m in CHILD_KEPT.finditer(log)}
     if assistant not in kept:
         return Outcome(FAIL, f"no `child kept` line for model {assistant}: respawned?")

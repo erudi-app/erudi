@@ -278,10 +278,15 @@ def assistant_ask(session, conversation, step, question, *, clock, sleep, first_
     built, in a conversation of its own, then read what is loaded: the
     assistant shares its base's weights, so the base's child is kept (M3)."""
     assistant_conversation = session.open_assistant_conversation({})
+    base = {
+        "base_id": getattr(session, "llm_id", None),
+        "loaded_before_turn": session.loaded_model(),
+    }
     turn = ask(
         session, assistant_conversation, step, question, clock=clock, sleep=sleep, first_load=False
     )
     turn.facts.update(
+        base,
         assistant_id=getattr(session, "assistant_id", None),
         loaded_after_turn=session.loaded_model(),
     )

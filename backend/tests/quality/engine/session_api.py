@@ -18,6 +18,12 @@ class SessionError(Exception):
     request failed at the transport level). The step that raised it fails."""
 
 
+class SessionAborted(SessionError):
+    """The backend can no longer be trusted (a turn's stream fell silent past
+    its read timeout): the run stops at once, every scenario still to play
+    fails with this diagnostic, and no later run starts on this session."""
+
+
 class Session(abc.ABC):
     @abc.abstractmethod
     def cold_start(self) -> None:

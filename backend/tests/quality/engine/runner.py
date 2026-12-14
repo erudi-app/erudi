@@ -39,7 +39,7 @@ from .checks import (
 from .context import CheckContext, RunContext
 from .report import build_result
 from .scenario import CheckSpec, Scenario, question_for, skip_reason
-from .session_api import Session, SessionError
+from .session_api import Session, SessionAborted, SessionError
 from .turn import Turn
 
 KAPPA_MIN_PASSES = 2
@@ -107,6 +107,8 @@ def _run_sample(
                     sleep=sleep,
                     first_load=first_load,
                 )
+            except SessionAborted:
+                raise  # the run ends: _run_scenario and run_scenarios record it
             except SessionError as exc:
                 broken = str(exc)
                 record["session_error"] = broken
@@ -187,6 +189,13 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
     return verdict
 
 
+class _Aborted(Exception):
+    def __init__(self, entry: dict[str, Any], detail: str):
+        super().__init__(detail)
+        self.entry = entry
+        self.detail = detail
+
+
 def _failed_start(scenario: Scenario, run: RunContext, error: str) -> dict[str, Any]:
     """A scenario whose cold start failed: no sample ran, every verdict fails."""
     verdicts = [
@@ -223,7 +232,12 @@ def _run_scenario(scenario, session, run, clock, sleep) -> dict[str, Any]:
     first_load = True
     samples = []
     for index in range(scenario.samples):
-        sample, first_load = _run_sample(scenario, index, session, run, first_load, clock, sleep)
+        try:
+            sample, first_load = _run_sample(
+                scenario, index, session, run, first_load, clock, sleep
+            )
+        except SessionAborted as exc:
+            raise _Aborted(_failed_start(scenario, run, f"run aborted: {exc}"), str(exc)) from exc
         samples.append(sample)
     verdicts = [
         _verdict(number, step.label, spec.id, samples)
@@ -270,11 +284,22 @@ def run_scenarios(
 ) -> dict[str, Any]:
     """Run every scenario that applies to this run; return the result (report.py)."""
     entries: list[dict[str, Any]] = []
+    aborted = None
     for scenario in scenarios:
         reason = skip_reason(scenario, run)
         if reason is not None:
             entries.append({"id": scenario.id, "source": scenario.source, "skipped": reason})
             continue
-        entries.append(_run_scenario(scenario, session, run, clock, sleep))
+        if aborted is not None:
+            entries.append(_failed_start(scenario, run, f"run aborted: {aborted}"))
+            continue
+        try:
+            entries.append(_run_scenario(scenario, session, run, clock, sleep))
+        except _Aborted as exc:
+            entries.append(exc.entry)
+            aborted = exc.detail
     _apply_paraphrase_rule(entries)
-    return build_result(run, entries)
+    result = build_result(run, entries)
+    if aborted is not None:
+        result["summary"]["aborted"] = aborted
+    return result

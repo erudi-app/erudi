@@ -251,6 +251,8 @@ def test_assistant_ask_asks_the_assistant_the_ingestion_built():
     act(session, "ingest", args={"documents": ["a.md"]}, checks=("K1",))
     turn = act(session, "assistant_ask", "Notice period?", checks=("M3",))
     assert turn.facts["assistant_id"] == 9
+    assert turn.facts["base_id"] == 5
+    assert turn.facts["loaded_before_turn"] == {"llm_id": 5}, "read right before the turn"
     assert turn.facts["loaded_after_turn"] == {"llm_id": 9}
     assert session.payloads[-1]["question"] == "Notice period?"
 

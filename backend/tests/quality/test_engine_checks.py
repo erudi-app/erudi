@@ -912,6 +912,24 @@ CASES += [
         PASS,
     ),
     ("M3", "not_measured", lambda: gesture({"_log": KEPT}), {}, {}, NOT_MEASURED),
+    # The base was no longer loaded when the assistant's turn began (an idle
+    # unload, a brake): there was no child to keep, so nothing is measured.
+    (
+        "M3",
+        "not_measured",
+        lambda: gesture(
+            {
+                "assistant_id": 9,
+                "base_id": 5,
+                "loaded_before_turn": None,
+                "loaded_after_turn": {"llm_id": 9},
+                "_log": TIMINGS,
+            }
+        ),
+        {},
+        {},
+        NOT_MEASURED,
+    ),
     # M7 the engine the leg expects
     ("M7", "pass", lambda: facts_only({"engine": "CPU_Engine"}), {}, {"leg": "ubuntu-cpu"}, PASS),
     ("M7", "fail", lambda: facts_only({"engine": "CUDA_Engine"}), {}, {"leg": "windows-cpu"}, FAIL),
