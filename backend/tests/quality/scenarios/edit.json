@@ -6,7 +6,10 @@
       "#846"
     ],
     "requires": {
-      "min_params_b": 1.0
+      "min_params_b": 1.0,
+      "app_capabilities": [
+        "edit_message"
+      ]
     },
     "setup": {
       "conversation": {

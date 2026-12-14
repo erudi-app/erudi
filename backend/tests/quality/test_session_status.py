@@ -590,6 +590,21 @@ def test_a_golden_that_moved_is_an_alert_never_a_red():
 
 
 @pytest.mark.unit
+def test_an_armed_gate_left_unmeasured_by_the_infra_is_infra_not_red():
+    """M2 on qwen3-0.6b needs llama3.2-1b, which the network kept out at its
+    provisioning: the switch is not measured because of the infra, and the
+    leg is INFRA, never GATE_RED for it."""
+    verdict = {**_verdict("switched", "M2", "not_measured"), "infra": "llama3.2-1b kept out"}
+    gate = (LEG, "qwen3-0.6b", "n1.format.hello", "switched", "M2")
+    state = _state(infra=[{"stage": "provision", "model": "llama3.2-1b", "detail": "HTTP 503"}])
+    status = _status(
+        state=state, runs=[_run(_result([verdict, _verdict("s0", "R1", "pass")]))], armed={gate}
+    )
+    assert status["status"] == INFRA, status
+    assert status["gates_red"] == []
+
+
+@pytest.mark.unit
 def test_a_capacity_that_fails_before_it_is_armed_is_reported_never_red():
     """A Κ verdict counts only once calibration arms it (P8): until then a
     failing one is listed under `probation_red`, with its class."""

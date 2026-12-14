@@ -267,7 +267,22 @@ def test_the_scenarios_hold_every_capacity_and_the_remaining_contracts(scenarios
     """The capacities (Κ) with their controls and the contract families of P6:
     tools and knowledge base, compaction, vision, two models, the golden."""
     used = {spec.id for s in scenarios for step in s.steps for spec in step.checks}
-    capacities = {"O1", "O2", "O3", "O4", "O5b", "O8", "O9", "C3", "V3", "R6", "R7", "B4"}
+    capacities = {
+        "O1",
+        "O2",
+        "O3",
+        "O4",
+        "O5b",
+        "O8",
+        "O9",
+        "C3",
+        "C4b",
+        "V3",
+        "R5",
+        "R6",
+        "R7",
+        "B4",
+    }
     contracts = {"O5", "O6", "O7", "O10", "C1", "C2", "C4", "C5", "V1", "V2", "V4", "M2", "G1"}
     assert capacities | contracts | {"H6"} <= used
     assert {cid for cid in used if CHECKS[cid].cls == KAPPA} <= capacities | {"R3", "O6"}
@@ -285,6 +300,7 @@ def test_an_absence_is_judged_only_after_its_positive_control(scenarios):
                 if spec.id in NEEDS_CONTROL:
                     seen.add(spec.id)
                     assert spec.control is not None, (scenario.id, step.label, spec.id)
+    assert seen == NEEDS_CONTROL
 
 
 @pytest.mark.unit
@@ -492,12 +508,41 @@ def test_every_model_runs_something_under_each_of_its_profiles(specs, scenarios)
 
 @pytest.mark.unit
 def test_every_scenario_runs_somewhere(specs, scenarios):
+    """Every scenario but those waiting for a capability `coverage.json`
+    still plans (they run once it is active)."""
     ran = set()
     for leg in LEGS:
         for cell in n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios):
             if cell.status == "run":
                 ran.add(cell.scenario)
-    assert ran == {s.id for s in scenarios}
+    active = n1_plan.app_capabilities()
+    waiting = {s.id for s in scenarios if s.app_capabilities - active}
+    assert waiting == {"n1.history.edit"}
+    assert ran == {s.id for s in scenarios} - waiting
+
+
+@pytest.mark.unit
+def test_the_app_capabilities_are_the_active_ones_of_the_plan():
+    assert n1_plan.app_capabilities() == {"tool_result_memory"}
+    assert "edit_message" in n1_plan.app_capabilities(include_planned=True)
+
+
+@pytest.mark.unit
+def test_the_edit_scenario_waits_for_its_capability(scenarios):
+    (edit,) = [s for s in scenarios if s.id == "n1.history.edit"]
+    assert edit.app_capabilities == {"edit_message"}
+
+
+@pytest.mark.unit
+def test_a_vision_model_plays_only_the_vision_scenarios(specs, scenarios):
+    for leg in LEGS:
+        for spec in n1_plan.leg_models(specs, leg):
+            if "vision" not in spec.capabilities:
+                continue
+            assert spec.scenarios == ("n1.vision.",), spec.key
+            cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
+            played = {c.scenario for c in cells if c.model == spec.key and c.status == "run"}
+            assert played and all(sid.startswith("n1.vision.") for sid in played), played
 
 
 @pytest.mark.unit

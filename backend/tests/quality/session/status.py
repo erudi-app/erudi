@@ -178,6 +178,8 @@ def compute_status(
         reasons.append(f"the run was aborted: {state['aborted']}")
 
     observed: dict[GateKey, list[str]] = {}
+    # Verdicts the infrastructure left unmeasured (another model kept out).
+    infra_verdicts: dict[GateKey, str] = {}
     probation_red = []
     covered: set[tuple[str, str]] = set()
     for run in runs:
@@ -208,6 +210,8 @@ def compute_status(
                     verdict.get("check"),
                 )
                 observed.setdefault(key, []).append(verdict.get("status"))
+                if verdict.get("infra"):
+                    infra_verdicts[key] = str(verdict["infra"])
                 if verdict.get("status") == "fail" and key not in armed:
                     probation_red.append(
                         {
@@ -241,6 +245,10 @@ def compute_status(
             why = "did not run"
         elif "fail" in seen:
             why = "fail"
+        elif "not_measured" in seen and key in infra_verdicts:
+            # The infra kept out what the step needed: INFRA, not a red.
+            infra.append({"stage": "run", "model": key[1], "detail": infra_verdicts[key]})
+            continue
         elif "not_measured" in seen:
             why = "not_measured"
         else:

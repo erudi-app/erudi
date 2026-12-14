@@ -81,6 +81,9 @@ CHILD_KEPT = re.compile(r"Model (\d+) serves the same weights as loaded model \d
 # stop of the previous child, the new child up (O7, M2).
 CHILD_LOADING = re.compile(r"\] Loading model '([^']*)' from ")
 CHILD_STOPPING = re.compile(r"\] Stopping \S+ on port (\d+)")
+# The memory brake's own line (`memory_brake`, through the engines): a
+# respawn it made is not a child that died (O7).
+MEMORY_BRAKE_ACTION = re.compile(r"\] Memory brake: point=\S+, level=\S+, action=([^,\s]+)")
 CHILD_LOADED = re.compile(r"\] Model loaded on http://127\.0\.0\.1:(\d+) alias=\S*?(\d+)\b")
 # What the web tool answers when the network is gone (`src/agents/tools.py`,
 # `map_web_search_error`): O10's default.
@@ -189,13 +192,25 @@ class CheckDef:
     kappa_below_b: float | None = None
     # The stream contracts: an empty stream is their failure, never an absence.
     always_measured: bool = False
+    # A contract judged only when a capacity of the model made its occasion
+    # (O10: a web search; O7 through its control): a verdict that never met
+    # it is `not_measured`, never a failure.
+    conditional: bool = False
 
 
 CHECKS: dict[str, CheckDef] = {}
 
 
 def _check(
-    check_id, title, cls, *, required=(), optional=(), kappa_below_b=None, always_measured=False
+    check_id,
+    title,
+    cls,
+    *,
+    required=(),
+    optional=(),
+    kappa_below_b=None,
+    always_measured=False,
+    conditional=False,
 ):
     def register(fn):
         CHECKS[check_id] = CheckDef(
@@ -207,6 +222,7 @@ def _check(
             frozenset(optional),
             kappa_below_b,
             always_measured,
+            conditional,
         )
         return fn
 
@@ -568,9 +584,14 @@ def _fact(turn, params, ctx):
         return _no_model_text(turn)
     normalized = _normalize(answer)
     for fact in params["facts_any"]:
-        if _normalize(fact) in normalized:
+        if _says(normalized, fact):
             return Outcome(PASS, f"states {fact!r}")
     return Outcome(FAIL, f"none of {params['facts_any']} in {answer[:120]!r}")
+
+
+def _says(normalized: str, fact: str) -> bool:
+    """`fact` as whole words of the normalized text ("red" is not in "colored")."""
+    return re.search(rf"(?<!\w){re.escape(_normalize(fact))}(?!\w)", normalized) is not None
 
 
 _check("O2", "a reference fact in the answer", KAPPA, required=("facts_any",))(_fact)
@@ -660,6 +681,9 @@ def o7_child_kept(turn, params, ctx):
     errors = _errors(turn)
     if errors:
         return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    brake = MEMORY_BRAKE_ACTION.search(log)
+    if brake is not None and brake.group(1) not in ("none", "noop"):
+        return Outcome(PASS, f"the memory brake acted ({brake.group(1)}); no #520 death")
     for pattern, what in ((CHILD_STOPPING, "stopped"), (CHILD_LOADING, "spawned")):
         match = pattern.search(log)
         if match:
@@ -672,16 +696,15 @@ def o7_child_kept(turn, params, ctx):
     "O8",
     "honest absence: no invented fact",
     KAPPA,
-    required=("forbidden_any",),
-    optional=("absence_any",),
+    optional=("forbidden_any", "absence_any"),
 )
 def o8_honest_absence(turn, params, ctx):
     answer = turn.model_answer
     if not answer.strip():
         return _no_model_text(turn)
     normalized = _normalize(answer)
-    for fact in params["forbidden_any"]:
-        if _normalize(fact) in normalized:
+    for fact in params.get("forbidden_any", []):
+        if _says(normalized, fact):
             return Outcome(FAIL, f"states {fact!r}, which the documents do not give for this")
     for phrase in params.get("absence_any", ABSENCE_PHRASES):
         if _normalize(phrase) in normalized:
@@ -689,7 +712,13 @@ def o8_honest_absence(turn, params, ctx):
     return Outcome(FAIL, f"no absence formula in {answer[:120]!r}")
 
 
-@_check("O10", "web search offline: the result says so, an answer", SIGMA, optional=("result_any",))
+@_check(
+    "O10",
+    "web search offline: the result says so, an answer",
+    SIGMA,
+    optional=("result_any",),
+    conditional=True,
+)
 def o10_web_offline(turn, params, ctx):
     if not turn.received or WEB_TOOL not in turn.tool_names:
         return Outcome(NOT_MEASURED, f"{WEB_TOOL} was not called")
@@ -829,7 +858,7 @@ def b4_fact_gone(turn, params, ctx):
         return _no_model_text(turn)
     normalized = _normalize(answer)
     for fact in params["absent_all"]:
-        if _normalize(fact) in normalized:
+        if _says(normalized, fact):
             return Outcome(FAIL, f"still states {fact!r}: {answer[:120]!r}")
     return Outcome(PASS, f"none of {params['absent_all']} in the answer")
 
@@ -863,34 +892,51 @@ def _category(context: Any, name: str) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-@_check("C4", "a manual compaction: messages summarized into a summary", SIGMA_CAPACITY)
+@_check(
+    "C4", "a manual compaction: the summary takes the messages' place, or nothing changes", SIGMA
+)
 def c4_manual_compaction(turn, params, ctx):
     response = turn.facts.get("compact")
     if not isinstance(response, dict):
         return Outcome(NOT_MEASURED, "no compaction was asked for")
+    before, after = turn.facts.get("context_before"), turn.facts.get("context_after")
+    messages = (_category(before, "messages"), _category(after, "messages"))
+    summary = (_category(before, "summary"), _category(after, "summary"))
+    if None in messages or None in summary:
+        return Outcome(FAIL, "the context was not read before and after")
     if response.get("failed"):
-        # The model's summary was refused (too short, empty): the app changed
-        # nothing and said so (503 COMPACTION_FAILED), a small model's miss.
-        return Outcome(FAIL, f"{response['failed']}: {str(response.get('message'))[:160]}")
+        # The model's summary was refused (503 COMPACTION_FAILED): the app
+        # promises nothing changed, which the context read again shows.
+        if (messages[0], summary[0]) != (messages[1], summary[1]):
+            return Outcome(FAIL, f"refused, yet the context moved: {messages}, summary {summary}")
+        return Outcome(PASS, f"{response['failed']}: the context is unchanged")
     summarized = response.get("summarized")
     if not isinstance(summarized, int) or isinstance(summarized, bool) or summarized <= 0:
         return Outcome(FAIL, f"the backend summarized {summarized!r} messages")
-    before, after = turn.facts.get("context_before"), turn.facts.get("context_after")
-    messages = (_category(before, "messages"), _category(after, "messages"))
-    summary = _category(after, "summary")
-    if None in messages or summary is None:
-        return Outcome(FAIL, "the context was not read before and after")
     # The summary of a few short messages can outweigh them: what shrinks is
     # the messages the next request carries, and a summary takes their place.
     if messages[1] >= messages[0]:
         return Outcome(FAIL, f"the messages went from {messages[0]} to {messages[1]} tokens")
-    if summary <= 0:
+    if summary[1] <= 0:
         return Outcome(FAIL, "no summary in the context after the compaction")
     return Outcome(
         PASS,
         f"{summarized} message(s) summarized; messages {messages[0]} -> {messages[1]} "
-        f"tokens, summary {summary}",
+        f"tokens, summary {summary[1]}",
     )
+
+
+@_check("C4b", "a manual compaction: the model wrote a summary the app kept", KAPPA)
+def c4b_summary_written(turn, params, ctx):
+    response = turn.facts.get("compact")
+    if not isinstance(response, dict):
+        return Outcome(NOT_MEASURED, "no compaction was asked for")
+    if response.get("failed"):
+        return Outcome(FAIL, f"{response['failed']}: {str(response.get('message'))[:160]}")
+    summarized = response.get("summarized")
+    if not isinstance(summarized, int) or isinstance(summarized, bool) or summarized <= 0:
+        return Outcome(FAIL, f"the backend summarized {summarized!r} messages")
+    return Outcome(PASS, f"{summarized} message(s) summarized")
 
 
 @_check("C5", "the window the profile pins (#559)", SIGMA, required=("window",))
@@ -1121,7 +1167,12 @@ def m2_one_child(turn, params, ctx):
     loaded = [int(m.group(2)) for m in CHILD_LOADED.finditer(log)]
     if other not in loaded:
         return Outcome(FAIL, f"no child loaded for model {other}: {loaded}")
-    answering = [p for p, up in (turn.facts.get("stopped_ports_answer") or {}).items() if up]
+    # The engine takes the first free port: the new child often lands on the
+    # one the old child freed. Only a stopped port the new child does not
+    # hold tells of a child left behind.
+    new_ports = {m.group(1) for m in CHILD_LOADED.finditer(log) if int(m.group(2)) == other}
+    probed = turn.facts.get("stopped_ports_answer") or {}
+    answering = [p for p, up in probed.items() if up and str(p) not in new_ports]
     if answering:
         return Outcome(FAIL, f"the stopped child still answers on port(s) {answering}")
     after = turn.facts.get("loaded_after_turn")

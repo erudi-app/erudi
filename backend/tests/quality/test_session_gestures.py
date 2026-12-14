@@ -453,6 +453,43 @@ def test_another_provisioned_model_and_a_closed_port(live):
 
 
 @pytest.mark.unit
+def test_another_model_the_infra_kept_out_is_an_infra_not_a_session_error(live):
+    from tests.quality.engine import SessionInfra
+
+    session, _ = live
+    session.infra_models = {"llama3.2-1b"}
+    with pytest.raises(SessionInfra, match="llama3.2-1b"):
+        session.open_other_conversation(["llama3.2-1b", "llama3.2-1b-mlx"], {})
+
+
+@pytest.mark.unit
+def test_a_knowledge_base_is_built_once_per_backend_start_across_runs(live):
+    """Each N1 test is a run with its own live session: the assistant built by
+    one is reused by the next ones of the same backend start (`kb_cache`)."""
+    session, backend = live
+    cache = {}
+    session.kb_cache = cache
+    session.open_conversation({"kb": ["a.md"]})
+    again = LiveSession(BackendApi(backend.url), 5, corpus_dir=session.corpus_dir, kb_cache=cache)
+    again.open_conversation({"kb": ["a.md"]})
+    creates = [p for _, p, _ in backend.requests if p == "/erudi/knowledge_base/create"]
+    assert len(creates) == 1 and cache == {"5|a.md": 31}
+
+
+@pytest.mark.unit
+def test_the_run_reuses_the_knowledge_bases_of_its_backend_start(tmp_path):
+    state = _state(tmp_path, ["thinking"], {})
+    state.data["runs"] = [{"index": 0, "profile": "default", "state": "ready"}]
+    cache = state.kb_cache()
+    cache["2|a.md"] = 31
+    state.save()
+    reloaded = SessionState.load(state.folder)
+    assert reloaded.kb_cache() == {"2|a.md": 31}
+    reloaded.data["runs"].append({"index": 1, "profile": "ctx4096", "state": "ready"})
+    assert reloaded.kb_cache() == {}, "a new backend start builds its own"
+
+
+@pytest.mark.unit
 def test_the_engine_is_told_the_matrix_capabilities_beside_the_granted_ones(tmp_path):
     """V1 holds the app's vision verdict to the matrix: the engine is told what
     the matrix declares, beside what the run may use."""

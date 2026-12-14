@@ -25,6 +25,10 @@
         "checks": [
           "@structural",
           "M5",
+          {
+            "id": "R5",
+            "max_words": 150
+          },
           "R6",
           "R7"
         ]
@@ -41,6 +45,10 @@
         "checks": [
           "@structural",
           "M5",
+          {
+            "id": "R5",
+            "max_words": 150
+          },
           "R6",
           "R7"
         ]

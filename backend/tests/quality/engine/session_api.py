@@ -18,6 +18,12 @@ class SessionError(Exception):
     request failed at the transport level). The step that raised it fails."""
 
 
+class SessionInfra(SessionError):
+    """What the step needs was kept out of the session by the infrastructure
+    (another model whose provisioning the network failed): the step is not
+    measured, and its verdict names the cause."""
+
+
 class SessionAborted(SessionError):
     """The backend can no longer be trusted (a turn's stream fell silent past
     its read timeout): the run stops at once, every scenario still to play

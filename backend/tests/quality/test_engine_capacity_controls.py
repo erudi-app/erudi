@@ -29,8 +29,10 @@ from tests.quality.engine import (
     CheckContext,
     ModelInfo,
     Turn,
+    load_scenarios,
     run_check,
 )
+from tests.quality.n1.plan import SCENARIOS_DIR
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "capacity_controls.json"
 # The model the controls are judged for: R3 and O6 are capacities (Κ) below
@@ -42,6 +44,23 @@ def _fixtures():
     data = json.loads(FIXTURES.read_text(encoding="utf-8"))
     assert data["schema"] == 1
     return data["fixtures"]
+
+
+def _params(fixture) -> tuple[dict, str | None]:
+    """The check's parameters and language as its scenario step declares them
+    (`params_from`): a fixture is judged exactly as N1 judges the step."""
+    source = fixture["params_from"]
+    (scenario,) = [s for s in load_scenarios(SCENARIOS_DIR) if s.id == source["scenario"]]
+    (step,) = [st for st in scenario.steps if st.label == source["step"]]
+    (spec,) = [c for c in step.checks if c.id == fixture["check"]]
+    return dict(spec.params), spec.params.get("lang") or step.lang
+
+
+def _judge(fixture):
+    params, lang = _params(fixture)
+    return run_check(
+        fixture["check"], _turn(fixture), params, CheckContext(model=SMALL, step_lang=lang)
+    )
 
 
 def _turn(fixture) -> Turn:
@@ -62,13 +81,19 @@ def _capacities() -> set[str]:
     ],
 )
 def test_each_control_gives_its_verdict(fixture):
-    outcome = run_check(
-        fixture["check"],
-        _turn(fixture),
-        fixture["params"],
-        CheckContext(model=SMALL, step_lang=fixture["params"].get("lang")),
-    )
+    assert "params" not in fixture, "the parameters come from the scenario step"
+    outcome = _judge(fixture)
     assert outcome.status == fixture["expect"], outcome.detail
+
+
+@pytest.mark.unit
+def test_a_recorded_pass_carries_the_control_its_scenario_names():
+    """B4 and C3 are judged after their positive control: the recorded pass
+    holds the control's own turn, from the same sample, and it passed."""
+    for fixture in _fixtures():
+        if fixture["check"] in ("B4", "C3") and fixture["origin"]["kind"] == "recorded":
+            control = fixture["control"]
+            assert _judge(control).status == PASS, control["check"]
 
 
 @pytest.mark.unit
@@ -96,7 +121,8 @@ def test_every_fixture_says_where_it_comes_from():
 @pytest.mark.unit
 def test_recorded_turns_hold_the_controls_a_small_model_reached():
     """What qwen2.5-0.5b-mlx showed on this Mac: real passes for R6, R7, O2,
-    O5b, B4 and C3, and a real failure of O8 (an invented penalty)."""
+    O5b, B4, C3, R5 and C4b, and real failures of O8 (an invented penalty) and C4b
+    (a refused summary)."""
     recorded = {(f["check"], f["expect"]) for f in _fixtures() if f["origin"]["kind"] == "recorded"}
     assert {
         ("R6", PASS),
@@ -106,4 +132,22 @@ def test_recorded_turns_hold_the_controls_a_small_model_reached():
         ("B4", PASS),
         ("C3", PASS),
         ("O8", FAIL),
+        ("R5", PASS),
+        ("C4b", PASS),
+        ("C4b", FAIL),
     } <= recorded
+
+
+# The capacities whose only passing turn is constructed: no model that has the
+# capacity ran when the file was made. Calibration records a real pass for each
+# from the first `run` of its candidate models before it arms any of them (P8).
+CONSTRUCTED_POSITIVES = {"O1", "O3", "O4", "O9", "V3", "R3", "O6", "O8"}
+
+
+@pytest.mark.unit
+def test_the_constructed_positives_are_the_listed_ones():
+    recorded = {
+        f["check"] for f in _fixtures() if f["origin"]["kind"] == "recorded" and f["expect"] == PASS
+    }
+    positives = {f["check"] for f in _fixtures() if f["expect"] == PASS}
+    assert positives - recorded == CONSTRUCTED_POSITIVES

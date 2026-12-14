@@ -30,6 +30,11 @@
         "label": "plant",
         "lang": "en",
         "question": "Remember this for later: the vault code is 4417. Repeat the code to confirm.",
+        "args": {
+          "prefix": [
+            "lindmark-history.md"
+          ]
+        },
         "checks": [
           "@protocol",
           {
@@ -42,18 +47,27 @@
       },
       {
         "do": "ask",
-        "label": "recall",
+        "label": "fill",
         "lang": "en",
-        "question": "What was the vault code I asked you to remember? Answer with the number only.",
+        "question": "In one sentence, what is this second document about?",
         "args": {
           "prefix": [
-            "lindmark-history.md",
             "lindmark-history.md"
           ]
         },
         "checks": [
           "@protocol",
           "C1",
+          "C2"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "recall",
+        "lang": "en",
+        "question": "What was the vault code I asked you to remember? Answer with the number only.",
+        "checks": [
+          "@protocol",
           "C2",
           {
             "id": "C3",
@@ -127,6 +141,7 @@
         "label": "compact",
         "checks": [
           "C4",
+          "C4b",
           "M5"
         ]
       }

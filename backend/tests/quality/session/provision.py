@@ -92,6 +92,7 @@ _ENTRY_KEYS = {
     "legs",
     "profiles",
     "via",
+    "scenarios",
 }
 _FILE_KEYS = {"name", "sha256", "git_blob", "size"}
 
@@ -146,6 +147,9 @@ class ModelSpec:
     legs: frozenset[str] = LEGS
     profiles: tuple[str, ...] = ("default",)
     via: str = "catalog"  # how the app downloads it: its catalog row, or a search hit
+    # The scenario id prefixes it plays (None: every scenario that applies):
+    # a model kept for one family (the vision models) costs no other run.
+    scenarios: tuple[str, ...] | None = None
 
 
 def _file_spec(raw: Any, key: str) -> FileSpec:
@@ -221,6 +225,11 @@ def _model_spec(raw: Any) -> ModelSpec:
     via = raw.get("via", "catalog")
     if via not in ("catalog", "link"):
         raise ModelSpecError(f"{key}: via must be 'catalog' or 'link'")
+    only = raw.get("scenarios")
+    if only is not None and (
+        not isinstance(only, list) or not only or not all(isinstance(p, str) and p for p in only)
+    ):
+        raise ModelSpecError(f"{key}: scenarios must list scenario id prefixes")
     return ModelSpec(
         key,
         repo,
@@ -233,6 +242,7 @@ def _model_spec(raw: Any) -> ModelSpec:
         frozenset(legs),
         tuple(profiles),
         via,
+        tuple(only) if only is not None else None,
     )
 
 

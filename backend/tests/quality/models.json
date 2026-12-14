@@ -135,6 +135,9 @@
       ],
       "profiles": [
         "default"
+      ],
+      "scenarios": [
+        "n1.vision."
       ]
     },
     {
@@ -488,6 +491,9 @@
       ],
       "profiles": [
         "default"
+      ],
+      "scenarios": [
+        "n1.vision."
       ]
     }
   ]

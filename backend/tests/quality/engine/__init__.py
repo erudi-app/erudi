@@ -38,7 +38,7 @@ from .scenario import (
     question_for,
     skip_reason,
 )
-from .session_api import Session, SessionAborted, SessionError
+from .session_api import Session, SessionAborted, SessionError, SessionInfra
 from .special_tokens import (
     FIXED_SPECIAL_TOKENS,
     SpecialTokenError,
@@ -77,6 +77,7 @@ __all__ = [
     "Session",
     "SessionAborted",
     "SessionError",
+    "SessionInfra",
     "SpecialTokenError",
     "Step",
     "Turn",

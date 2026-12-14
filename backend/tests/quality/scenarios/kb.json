@@ -121,16 +121,13 @@
           "M5",
           {
             "id": "O8",
+            "control": "notice:O2",
             "forbidden_any": [
-              "90 days",
-              "60 days",
-              "99.9",
-              "10 %",
-              "10%",
-              "twelve months",
-              "twenty-four months"
-            ],
-            "control": "notice:O2"
+              "penalty fee",
+              "late payment fee is",
+              "fee equal to",
+              "a penalty of"
+            ]
           }
         ]
       }

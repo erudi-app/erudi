@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from ..engine import Session, SessionAborted, SessionError
+from ..engine import Session, SessionAborted, SessionError, SessionInfra
 from ..engine.checks import DURATION_FIRST_LOAD_S
 
 QUALITY = Path(__file__).resolve().parents[1]
@@ -246,8 +246,8 @@ class LiveSession(Session):
 
     A scenario's `setup` holds `conversation` (the settings a new conversation
     is created with) and `kb` (corpus documents: the conversation opens on a
-    knowledge-base assistant of the model built from them, once per live
-    session, that is per run, and set of documents)."""
+    knowledge-base assistant of the model built from them, once per backend
+    start and set of documents: `kb_cache`, which the runs of a start share)."""
 
     SETUP_KEYS = frozenset({"conversation", "kb"})
 
@@ -263,10 +263,15 @@ class LiveSession(Session):
         corpus_dir: Path = CORPUS_DIR,
         log_dir: Path | None = None,
         others: dict[str, int] | None = None,
+        infra_models: set[str] | None = None,
+        kb_cache: dict[str, int] | None = None,
     ):
         self.api = api
         self.others = dict(others or {})
-        self._kb_assistants: dict[tuple[str, ...], int] = {}
+        self.infra_models = set(infra_models or ())
+        # The knowledge bases built on this backend start, by "<model row>|<documents>":
+        # shared by the runs (one per N1 test) of that start (`SessionState.kb_cache`).
+        self.kb_cache = {} if kb_cache is None else kb_cache
         self.llm_id = llm_id
         self.clock = clock
         self.sleep = sleep
@@ -344,21 +349,23 @@ class LiveSession(Session):
             documents = setup["kb"]
             if not isinstance(documents, list) or not documents:
                 raise SessionError("setup.kb must list corpus documents")
-            llm_id = self._kb_assistant(tuple(documents))
+            llm_id = self._kb_assistant(list(documents))
         created = self.api.post_json(
             "/erudi/conversations/", {"llm_id": llm_id, **settings}, expect=(201,)
         )
         return created["id"]
 
-    def _kb_assistant(self, documents: tuple[str, ...]) -> int:
+    def _kb_assistant(self, documents: list[str]) -> int:
         """The knowledge-base assistant of the model built from `documents`:
-        built by the first conversation that names them, reused after."""
-        if documents not in self._kb_assistants:
-            status = self.ingest(list(documents))
+        built by the first conversation of the backend start that names them,
+        reused after."""
+        key = "|".join([str(self.llm_id), *documents])
+        if key not in self.kb_cache:
+            status = self.ingest(documents)
             if status.get("status") != "completed" or status.get("failed_files"):
-                raise SessionError(f"the knowledge base of {list(documents)} failed: {status}")
-            self._kb_assistants[documents] = self.assistant_id
-        return self._kb_assistants[documents]
+                raise SessionError(f"the knowledge base of {documents} failed: {status}")
+            self.kb_cache[key] = self.assistant_id
+        return self.kb_cache[key]
 
     def query(self, conversation: Any, payload: dict[str, Any]) -> Iterator[str]:
         return self.api.stream_lines(f"/erudi/conversations/{conversation}/query", payload)
@@ -526,6 +533,9 @@ class LiveSession(Session):
     def open_other_conversation(self, models: list[str], setup: dict[str, Any]) -> tuple[Any, Any]:
         other = next((key for key in models if key in self.others), None)
         if other is None:
+            kept_out = sorted(set(models) & self.infra_models)
+            if kept_out:
+                raise SessionInfra(f"{kept_out} kept out of the session by the infrastructure")
             raise SessionError(f"none of {models} is provisioned in this session")
         created = self.api.post_json(
             "/erudi/conversations/",

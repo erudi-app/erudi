@@ -229,6 +229,18 @@ class SessionState:
             declared_capabilities=frozenset(model["capabilities"]),
         )
 
+    def infra_models(self) -> set[str]:
+        """The models the infrastructure kept out of the session."""
+        return {cause["model"] for cause in self.data.get("infra") or [] if cause.get("model")}
+
+    def kb_cache(self) -> dict[str, int]:
+        """The knowledge-base assistants built on the current backend start,
+        by "<model row>|<documents>": the runs of one start (one per N1 test)
+        build each once."""
+        run = self.current_run()
+        index = str(run.get("index")) if run else "none"
+        return self.data.setdefault("kb_assistants", {}).setdefault(index, {})
+
     def other_rows(self, key: str) -> dict[str, int]:
         """The row ids of the other models the session provisioned, by key."""
         return {
@@ -267,6 +279,8 @@ def run_model(
             model_dir=Path(model_entry["link"]),
             log_dir=state.folder,
             others=state.other_rows(key),
+            infra_models=state.infra_models(),
+            kb_cache=state.kb_cache(),
         )
     context = RunContext(
         leg=state.leg,
@@ -279,6 +293,7 @@ def run_model(
     run_id = state.record_started(run["profile"], key)
     result = run_scenarios(scenarios, session, context)
     state.record_result(run["profile"], key, run_id, result)
+    state.save()  # the knowledge bases this run built, for the next runs
     aborted = result["summary"].get("aborted")
     if aborted:
         # A backend gone silent: no later run starts on this session, and the

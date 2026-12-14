@@ -53,6 +53,9 @@ QUALITY = Path(__file__).resolve().parents[1]
 MODELS_FILE = QUALITY / "models.json"
 SCENARIOS_DIR = QUALITY / "scenarios"
 CALIBRATION_FILE = QUALITY / "calibration.json"
+# The capability plan: a scenario that needs an app capability runs once it is
+# `active` there (the code that has it is the code under test).
+COVERAGE_FILE = QUALITY / "coverage.json"
 # The initial capacity gates (plan #739, 6.15): candidates, never armed here.
 CANDIDATES_FILE = QUALITY / "gate_candidates.json"
 # The sentinels' golden outputs, per leg and model (G1, an alert).
@@ -141,6 +144,18 @@ class PlannedModel:
     key: str
     info: ModelInfo
     profiles: tuple[str, ...]
+    scenarios: tuple[str, ...] | None = None  # the id prefixes it plays (None: all)
+
+
+def app_capabilities(
+    path: Path = COVERAGE_FILE, *, include_planned: bool = False
+) -> frozenset[str]:
+    """The app capabilities the code under test has: the `active` entries of
+    `coverage.json` (with `include_planned`, the planned ones too)."""
+    plan = json.loads(Path(path).read_text(encoding="utf-8")).get("capabilities") or {}
+    return frozenset(
+        name for name, entry in plan.items() if include_planned or entry.get("status") == "active"
+    )
 
 
 @dataclass(frozen=True)
@@ -167,18 +182,33 @@ def static_models(specs: dict[str, ModelSpec], leg: str) -> list[PlannedModel]:
     """The leg's models as the matrix declares them (a session may grant fewer
     capabilities: `SessionState.model_info`)."""
     return [
-        PlannedModel(spec.key, ModelInfo(spec.key, spec.params_b, spec.capabilities), spec.profiles)
+        PlannedModel(
+            spec.key,
+            ModelInfo(spec.key, spec.params_b, spec.capabilities),
+            spec.profiles,
+            spec.scenarios,
+        )
         for spec in leg_models(specs, leg)
     ]
 
 
-def build_plan(leg: str, models: Iterable[PlannedModel], scenarios: list[Scenario]) -> list[Cell]:
+def build_plan(
+    leg: str,
+    models: Iterable[PlannedModel],
+    scenarios: list[Scenario],
+    app: frozenset[str] | None = None,
+) -> list[Cell]:
+    """`app`: the app capabilities (default: the active ones of `coverage.json`)."""
+    app = app_capabilities() if app is None else app
     cells = []
     for model in models:
         for profile in model.profiles:
-            run = RunContext(leg=leg, model=model.info, profile=profile)
+            run = RunContext(leg=leg, model=model.info, profile=profile, app_capabilities=app)
             for scenario in scenarios:
                 reason = skip_reason(scenario, run)
+                if reason is None and model.scenarios is not None:
+                    if not scenario.id.startswith(model.scenarios):
+                        reason = f"{model.key} plays only {list(model.scenarios)}"
                 cells.append(
                     Cell(
                         leg,
@@ -231,7 +261,10 @@ def leg_profiles(specs: dict[str, ModelSpec], leg: str) -> list[str]:
 
 
 def ledger_problems(
-    ledger: Any, specs: dict[str, ModelSpec], scenarios: list[Scenario]
+    ledger: Any,
+    specs: dict[str, ModelSpec],
+    scenarios: list[Scenario],
+    app: frozenset[str] | None = None,
 ) -> list[str]:
     """Why the calibration ledger does not fit the plan: every triplet names a
     cell the plan runs, a step of that scenario and a check of that step."""
@@ -266,7 +299,7 @@ def ledger_problems(
         if triplet.get("gate") is True and CHECKS[triplet["check"]].cls == ALERT:
             problems.append(f"{triplet}: {triplet['check']} is an alert, never a gate")
             continue
-        cells = build_plan(leg, [planned[model]], [scenario])
+        cells = build_plan(leg, [planned[model]], [scenario], app)
         if not any(cell.status == RUN for cell in cells):
             problems.append(f"{triplet}: the plan does not run {scenario.id} for {model}")
     return problems
@@ -303,7 +336,9 @@ def candidate_problems(
     candidate by writing it into the ledger (P8)."""
     if not isinstance(candidates, list):
         return ["candidates must be a list"]
-    problems = ledger_problems({"schema": 1, "triplets": candidates}, specs, scenarios)
+    # A candidate may wait for a capability still planned (B4: edit_message).
+    future = app_capabilities(include_planned=True)
+    problems = ledger_problems({"schema": 1, "triplets": candidates}, specs, scenarios, future)
     per_leg: dict[str, int] = {}
     for candidate in candidates:
         if "gate" in candidate:

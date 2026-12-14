@@ -539,3 +539,64 @@ def test_an_alert_check_passes_on_its_golden_and_is_not_measured_without_one():
     )
     assert missing["status"] == NOT_MEASURED
     assert PRIMES_SHA in missing["detail"], "the hashes to record are in the detail"
+
+
+@pytest.mark.unit
+def test_a_contract_whose_capacity_condition_never_held_is_not_measured():
+    """O7 is judged after the tool turn its control names: a model that never
+    called the tool leaves it unexercised, never failed (a Κ condition)."""
+    tool_then_follow = scenario(
+        [{"id": "O1", "first_tool": "search_knowledge_base"}],
+        extra_steps=[
+            {
+                "do": "ask",
+                "label": "follow",
+                "question": "Thanks.",
+                "checks": [{"id": "O7", "control": "ask:O1"}],
+            }
+        ],
+    )
+    result, _ = run([tool_then_follow])
+    found = verdict(result, "O7", step="follow")
+    assert found["status"] == NOT_MEASURED, found
+
+
+@pytest.mark.unit
+def test_a_conditional_contract_whose_condition_never_held_is_not_measured():
+    """O10 judges a web search that failed offline: no search, nothing to judge."""
+    result, _ = run([scenario(["O10"])])
+    assert verdict(result, "O10")["status"] == NOT_MEASURED
+
+
+class InfraSession(FakeSession):
+    def open_other_conversation(self, models, setup):
+        from tests.quality.engine import SessionInfra
+
+        raise SessionInfra("llama3.2-1b was kept out by the network at its provisioning")
+
+
+@pytest.mark.unit
+def test_another_model_kept_out_by_the_infra_leaves_the_switch_not_measured():
+    switch = scenario(
+        ["@structural"],
+        samples=1,
+        paraphrases=["Hi?"],
+        extra_steps=[
+            {
+                "do": "switch_ask",
+                "label": "switched",
+                "question": "Hello?",
+                "args": {"to": ["llama3.2-1b"]},
+                "checks": ["M2"],
+            }
+        ],
+    )
+    clock = FakeClock()
+    session = InfraSession({}, clock=clock)
+    result = run_scenarios(
+        [switch], session, RunContext(leg="ubuntu-cpu", model=MODEL), clock=clock, sleep=clock.sleep
+    )
+    found = verdict(result, "M2", step="switched")
+    assert found["status"] == NOT_MEASURED
+    assert "kept out by the network" in found["infra"]
+    assert verdict(result, "S1")["status"] == "pass", "the other steps are judged as usual"

@@ -1475,6 +1475,78 @@ CASES += [
     ("B4", "not_measured", lambda: turn_with(""), {"absent_all": ["4417"]}, {}, NOT_MEASURED),
 ]
 
+# -- the review's fixes ------------------------------------------------------------
+
+LOADED_SAME_PORT = LOADED_OTHER.replace("27202", "27201")
+BRAKE = (
+    "[INFO] 2026-12-14T10:00:05.000Z [-] - erudi - base_llama_cpp_engine.py:1257 - "
+    "[CPU_Engine] Memory brake: point=turn, level=high, action=shrink+respawn, window=8192->4096"
+)
+
+
+def refused(changed=False):
+    """A /compact whose summary the model could not write: nothing changed."""
+    after = context_usage(1900 if changed else 1800)
+    return facts_only(
+        {
+            "context_before": context_usage(1800),
+            "compact": {"failed": "COMPACTION_FAILED", "message": "nothing was changed"},
+            "context_after": after,
+        }
+    )
+
+
+CASES += [
+    # M2: the engine picks the first free port, so the new child often lands
+    # on the port the old one freed: that port answering is no fault.
+    (
+        "M2",
+        "limit",
+        lambda: switched(port_answers=True, log=STOPPING + "\n" + LOADED_SAME_PORT),
+        {},
+        {},
+        PASS,
+    ),
+    # V3 matches whole words: "red" is not in "colored" nor in "hundred".
+    ("V3", "fail", lambda: image_turn(events("It is colored.")), {"facts_any": ["red"]}, {}, FAIL),
+    (
+        "V3",
+        "fail",
+        lambda: image_turn(events("A hundred dots.")),
+        {"facts_any": ["red"]},
+        {},
+        FAIL,
+    ),
+    # C4 (Σ): a refused summary leaves the context exactly as it was.
+    ("C4", "pass", lambda: refused(), {}, {}, PASS),
+    ("C4", "fail", lambda: refused(changed=True), {}, {}, FAIL),
+    # C4b (Κ): the model wrote a summary the app kept.
+    ("C4b", "pass", lambda: compacted(), {}, {}, PASS),
+    ("C4b", "fail", lambda: refused(), {}, {}, FAIL),
+    ("C4b", "limit", lambda: compacted(summarized=1), {}, {}, PASS),
+    ("C4b", "not_measured", lambda: facts_only({}), {}, {}, NOT_MEASURED),
+    # O7: a child the memory brake respawned is the brake's, not #520's.
+    (
+        "O7",
+        "limit",
+        lambda: gesture({"_log": BRAKE + "\n" + STOPPING + "\n" + LOADING}),
+        {},
+        {},
+        PASS,
+    ),
+    # O8: an honest absence may quote other figures of the documents.
+    (
+        "O8",
+        "limit",
+        lambda: turn_with(
+            "The contract does not mention a late payment penalty; the notice is 90 days."
+        ),
+        {},
+        {},
+        PASS,
+    ),
+]
+
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
@@ -1619,11 +1691,11 @@ def test_the_capacity_checks_and_the_remaining_contracts_have_their_class():
     from tests.quality.engine import ALERT
 
     small = model(params_b=0.5, capabilities=())
-    for check_id in ("O3", "O5b", "O8", "C3", "V3", "B4"):
+    for check_id in ("O3", "O5b", "O8", "C3", "C4b", "V3", "B4"):
         assert check_class(check_id, small) == KAPPA, check_id
-    for check_id in ("O7", "O10", "C1", "C2", "C5", "V1", "V4", "M2", "H6"):
+    for check_id in ("O7", "O10", "C1", "C2", "C4", "C5", "V1", "V4", "M2", "H6"):
         assert check_class(check_id, small) == SIGMA, check_id
-    for check_id in ("V2", "C4"):
+    for check_id in ("V2",):
         assert check_class(check_id, small) == SIGMA_CAPACITY, check_id
     assert check_class("G1", small) == ALERT
 
