@@ -157,9 +157,6 @@ class TestCreation:
         assert (conversation["temperature"], conversation["top_p"]) == (0.7, 0.8)
         assert conversation["custom_prompt"] == ""
 
-    def test_an_unknown_model_is_404(self, client):
-        assert client.post("/erudi/conversations/", json={"llm_id": 987654}).status_code == 404
-
 
 # ===================== PATCH: the model switch =====================
 

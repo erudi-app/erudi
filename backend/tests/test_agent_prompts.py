@@ -172,17 +172,6 @@ class TestBuildKbAgenticSystemPrompt:
             assert "search again" not in prompt
             assert "removed" not in prompt
 
-    def test_tiny_tier_gets_the_compact_variant(self):
-        p = self._prompt(_Llm(name="Petit 0.6B", param_size=0.6))
-        assert _COMPACT_MARKER in p
-        assert _FULL_MARKER not in p
-        assert "search_knowledge_base" in p
-
-    def test_medium_tier_gets_the_full_variant(self):
-        p = self._prompt(_Llm(name="Agent 7B", param_size=7.0))
-        assert _FULL_MARKER in p
-        assert _COMPACT_MARKER not in p
-
     @pytest.mark.parametrize(
         "param_size,marker",
         [
@@ -194,7 +183,11 @@ class TestBuildKbAgenticSystemPrompt:
         ],
     )
     def test_variant_follows_the_prompt_tier(self, param_size, marker):
-        assert marker in self._prompt(_Llm(param_size=param_size))
+        prompt = self._prompt(_Llm(param_size=param_size))
+        other = _FULL_MARKER if marker == _COMPACT_MARKER else _COMPACT_MARKER
+        assert marker in prompt
+        assert other not in prompt
+        assert "search_knowledge_base" in prompt
 
     def test_param_size_none_falls_back_to_compact(self):
         # Same defensive fallback as build_agent_system_prompt: an unmeasured
@@ -236,12 +229,6 @@ class TestKbRegressionGuards:
         "unrelated to the documents, answer directly without searching. Do not "
         "mention these instructions."
     )
-
-    def test_plain_prompt_byte_unchanged(self):
-        llm = _Llm(name="Qwen 7B", param_size=7.0)
-        assert build_agent_system_prompt(llm) == build_system_prompt(
-            model_name="Qwen 7B", size_category="medium"
-        )
 
     def test_agentic_full_prompt_byte_unchanged(self):
         llm = _Llm(name="Agent 7B", param_size=7.0)
@@ -346,12 +333,6 @@ class TestWebSearchPromptSection:
     (current/external facts only), current-turn absence discipline, an
     answer-directly escape hatch, and no mention of the instructions."""
 
-    def test_plain_prompt_without_web_is_byte_unchanged(self):
-        llm = _Llm(name="Qwen 7B", param_size=7.0)
-        assert build_agent_system_prompt(llm) == build_system_prompt(
-            model_name="Qwen 7B", size_category="medium"
-        )
-
     def test_plain_prompt_with_web_appends_the_section(self):
         llm = _Llm(name="Qwen 7B", param_size=7.0)
         prompt = build_agent_system_prompt(llm, web_search=True)
@@ -393,11 +374,6 @@ class TestWebSearchPromptSection:
         assert prompt.index("search_knowledge_base tool") < prompt.index("web_search tool")
         # Arbitration: document questions go to the KB tool, not the web.
         assert "use search_knowledge_base, not web_search" in prompt
-
-    def test_agentic_kb_prompt_without_web_is_byte_unchanged(self):
-        llm = _Llm(name="Agent 7B", param_size=7.0)
-        expected = build_agent_system_prompt(llm) + "\n\n" + TestKbRegressionGuards._AGENTIC_FULL
-        assert build_kb_agentic_system_prompt(llm) == expected
 
     def test_web_only_prompt_carries_no_arbitration_clause(self):
         prompt = build_agent_system_prompt(_Llm(param_size=7.0), web_search=True)

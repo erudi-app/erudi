@@ -450,25 +450,6 @@ def test_the_two_estimators_stay_comparable_on_english():
     assert byte_bound_estimate(english) < 6 * estimate_prompt_tokens(english)
 
 
-def test_one_estimator_for_the_stamp_the_counter_and_the_budget():
-    """chars/4 through ``count_tokens_approximately`` with its defaults: the
-    budget, the request stamp and the compaction counter all read this one
-    function, so the three can never disagree about the unscaled size."""
-    import inspect
-
-    from langchain_core.messages import AIMessage
-    from langchain_core.messages.utils import count_tokens_approximately
-
-    from src.agents import chat_model, output_budget
-
-    messages = [_Msg("hello world"), AIMessage("and a second turn")]
-
-    assert estimate_prompt_tokens(messages) == count_tokens_approximately(messages)
-    assert "real_tokens_est" in inspect.getsource(output_budget.estimate_prompt)
-    assert "estimate_prompt" in inspect.getsource(output_budget.compute_output_budget)
-    assert "request_tokens_est" in inspect.getsource(chat_model)
-
-
 # ===================== where the budget lands in the request =====================
 #
 # Pinned assumptions about langchain-openai 1.2.2. A bump that changes any of

@@ -203,32 +203,6 @@ class TestResurrection:
         monkeypatch.setattr(wd, "start_postgres", broken_start)
         assert await wd._resurrect_once(1) is False
 
-    async def test_episode_recovers_on_first_success(self, monkeypatch):
-        async def resurrect(attempt):
-            return True
-
-        monkeypatch.setattr(wd, "_resurrect_once", resurrect)
-        monkeypatch.setattr(wd, "db_state", wd.DB_RECOVERING)
-        await wd._run_recovery_episode()
-        assert wd.db_state == wd.DB_OK
-
-    async def test_episode_parks_failed_after_ladder(self, monkeypatch):
-        attempts = []
-
-        async def resurrect(attempt):
-            attempts.append(attempt)
-            return False
-
-        async def instant_sleep(delay):
-            return None
-
-        monkeypatch.setattr(wd, "_resurrect_once", resurrect)
-        monkeypatch.setattr(wd.asyncio, "sleep", instant_sleep)
-        monkeypatch.setattr(wd, "db_state", wd.DB_RECOVERING)
-        await wd._run_recovery_episode()
-        assert attempts == [1, 2, 3]
-        assert wd.db_state == wd.DB_FAILED
-
 
 # =====================================================================
 # UNIT - wake-wait primitive

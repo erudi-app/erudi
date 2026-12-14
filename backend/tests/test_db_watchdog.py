@@ -210,6 +210,8 @@ class TestRecoveryEpisode:
             calls.append(attempt)
             return False  # never recovers
 
+        # Three attempts per episode (#162), then the state parks.
+        assert len(db_watchdog._BACKOFF_LADDER) == 3
         monkeypatch.setattr(db_watchdog, "_resurrect_once", fake_resurrect)
         monkeypatch.setattr(db_watchdog, "_BACKOFF_LADDER", (0, 0, 0))
         db_watchdog.db_state = db_watchdog.DB_RECOVERING

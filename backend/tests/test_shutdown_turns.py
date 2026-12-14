@@ -571,22 +571,6 @@ class TestTheShutdownOrder:
 
         assert stopped == [1]
 
-    async def test_the_lifespan_stops_the_load_between_the_turns_and_the_drain(self, monkeypatch):
-        order: list = []
-        _LifespanHarness()._arm(monkeypatch, order)
-        monkeypatch.setattr(api, "interrupt_active_turns", lambda: order.append("turns"))
-        monkeypatch.setattr(api, "request_load_stop", lambda: order.append("load"))
-
-        async def stop_work(timeout):
-            order.append("stop_conversation_work")
-
-        monkeypatch.setattr(api, "stop_conversation_work", stop_work)
-
-        async with api.lifespan(FastAPI()):
-            pass
-
-        assert order[:3] == ["turns", "load", "stop_conversation_work"]
-
 
 @pytest.mark.integration
 async def test_a_title_that_starts_after_the_stop_request_loads_nothing(

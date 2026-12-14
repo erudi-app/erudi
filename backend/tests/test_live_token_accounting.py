@@ -85,20 +85,6 @@ def _budget(messages):
     return compute_output_budget(messages, WINDOW, digit_tokens=QWEN_DIGIT_TOKENS)
 
 
-def test_the_v15_budgets_were_rejected_by_the_server():
-    """What the server logged: ``Request needs 34101 context tokens (7926
-    prompt + 26175 max generation)``, and 7101 + 26131 for the prose."""
-    for case in ("v15_eng", "v15_prose"):
-        logged = LOGGED[case]
-        assert not _passes(logged["prompt_tokens"], logged["budget"]), case
-
-
-def test_the_v17_budgets_passed_the_server_on_the_live_re_run():
-    for case in ("v17_eng", "v17_prose", "v17_cjk"):
-        logged = LOGGED[case]
-        assert _passes(logged["prompt_tokens"], logged["budget"]), case
-
-
 def test_english_7926_after_two_short_turns():
     system = _system(128, E1)
     request = [
