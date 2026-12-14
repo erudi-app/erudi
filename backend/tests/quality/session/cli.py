@@ -25,7 +25,8 @@ it, its stdin closed, on every OS (Windows has no SIGTERM).
 
 Exit codes: 0 done; 1 a defect (recorded in session.json, GATE_RED at the
 status); 2 an infra failure (INFRA at the status). `status` exits 0 PASS,
-1 GATE_RED, 2 INFRA.
+1 GATE_RED, 2 INFRA, 3 PASS_RESTRICTED (`--model`: part of the matrix, a
+local run, never a gate's pass).
 """
 
 from __future__ import annotations
@@ -78,6 +79,7 @@ from .status import (
     GATE_RED,
     INFRA,
     PASS,
+    PASS_RESTRICTED,
     armed_gates,
     compute_status,
     stop_reasons,
@@ -88,6 +90,7 @@ BACKEND = Path(__file__).resolve().parents[3]
 SESSION_VARIABLE = "ERUDI_QUALITY_SESSION"
 CANONICAL_PORT = 27182
 DONE, DEFECT, INFRA_FAILURE = 0, 1, 2
+RESTRICTED = 3  # `status` over part of the leg's matrix: never a gate's pass
 TERMINAL = frozenset({"ready", "failed", "stopping", "stopped"})
 # A start that failed is stopped with this grace before its tree is killed.
 FAILED_START_GRACE_S = 10.0
@@ -511,6 +514,17 @@ def cmd_start(args) -> int:
 _NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException)
 
 
+LISTINGS = BACKEND / "tests" / "quality" / "fixtures" / "hub_listings.json"
+
+
+def _listing(spec) -> list[str] | None:
+    """The repository's recorded file listing at its pin, when it is recorded."""
+    entry = (read_json(LISTINGS) or {}).get(spec.key) or {}
+    if (entry.get("repo"), entry.get("revision")) != (spec.repo, spec.revision):
+        return None
+    return entry.get("files")
+
+
 def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
     """One model, `--mode download` (the app's own download path, a user's
     row) or `--mode pin` (the pinned files and a PUT, no capability computed);
@@ -524,7 +538,7 @@ def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
     try:
         if args.mode == "download":
             outcome = download_through_app(
-                api, spec, state.root, args.hub_url, retries=args.retries
+                api, spec, state.root, args.hub_url, retries=args.retries, listing=_listing(spec)
             )
             folder, row, drift = outcome.folder, outcome.row, outcome.drift
         else:
@@ -609,7 +623,7 @@ def cmd_provision(args) -> int:
     if any(i.get("model") in args.model for i in state.data["infra"]):
         return INFRA_FAILURE
     if any(d.get("model") in args.model for d in state.data.get("drift", [])):
-        return INFRA_FAILURE
+        return DEFECT  # D1b: refresh the pin; running again changes nothing
     return DONE
 
 
@@ -681,7 +695,9 @@ def cmd_status(args) -> int:
     )
     for reason in status["reasons"]:
         _say(f"  red: {reason}")
-    return {PASS: DONE, GATE_RED: DEFECT, INFRA: INFRA_FAILURE}[status["status"]]
+    return {PASS: DONE, GATE_RED: DEFECT, INFRA: INFRA_FAILURE, PASS_RESTRICTED: RESTRICTED}[
+        status["status"]
+    ]
 
 
 def cmd_supervise(args) -> int:

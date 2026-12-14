@@ -327,3 +327,52 @@ def test_the_sentinel_server_writes_its_output_beside_the_session(tmp_path):
         session.sentinel("Q?", 3, 8)
     (log,) = logs.glob("sentinel-*.log")
     assert "no such model" in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_a_log_absent_when_the_step_began_is_no_log(live):
+    """No earlier ERROR may be counted: a log that did not exist at the mark is
+    not read from its start, the step's log checks are not measured."""
+    session, backend = live
+    backend.log_path.unlink()
+    mark = session.log_mark()
+    backend.log_path.write_text("[ERROR] written before the step\n", encoding="utf-8")
+    assert session.log_since(mark) is None
+
+
+@pytest.mark.unit
+def test_a_stream_that_falls_silent_aborts_the_run(monkeypatch):
+    """The read timeout of a turn's stream: the backend stopped answering, and
+    no later step can trust it (SessionAborted ends the run)."""
+    import time as _time
+
+    from tests.quality.engine import SessionAborted
+    from tests.quality.session import api as api_module
+
+    class Silent(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            data = b'{"t": "turn"}\n'
+            self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+            self.wfile.flush()
+            _time.sleep(3)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Silent)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(api_module, "STREAM_TIMEOUT_S", 0.5)
+    try:
+        lines = BackendApi(f"http://127.0.0.1:{server.server_address[1]}").stream_lines("/q", {})
+        assert next(lines) == '{"t": "turn"}'
+        with pytest.raises(SessionAborted, match="no line"):
+            next(lines)
+    finally:
+        server.shutdown()
+        server.server_close()

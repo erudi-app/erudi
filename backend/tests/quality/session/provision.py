@@ -11,11 +11,13 @@ Two modes, `--mode download` (the default) and `--mode pin`:
   state. The downloaded files are then held to the pins. A file unlike the
   pin is compared with what the Hub serves now: unlike it too, the app's
   download is wrong (D1, a defect); like it, the repository moved on since the
-  pin (D1b, an upstream drift): the model is not played, since its row was
-  finalized on bytes the gate never calibrated. A network failure the app
-  reports is checked by the session's own probe of the Hub: a Hub that
-  answers makes it a defect; otherwise the download is started again, twice,
-  then it is INFRA. The app under test never decides INFRA by itself;
+  pin (D1b, an upstream drift, the pinned file also counting as drifted when
+  the Hub no longer serves it, serves it from the other store, or the listing
+  changed): the model is not played, since its row was finalized on bytes the
+  gate never calibrated. A network failure the app reports is asked again,
+  twice; then the session probes the Hub the app uses (huggingface.co): a
+  Hub that answers makes it a defect, otherwise it is INFRA. The app under
+  test never decides INFRA by itself;
 - pin: the files are fetched as below and a catalog row is switched to ready
   on them by a PUT. The PUT computes no capability: `supports_tools` stays
   NULL (only a download's finalization computes it) and `supports_tools_wire`
@@ -68,6 +70,10 @@ from ..engine.scenario import LEGS, MODEL_CAPABILITIES, PROFILES
 from .api import BackendApi
 
 HUB_URL = "https://huggingface.co"
+# The Hub the app downloads from (its HF_ENDPOINT is cleared): what the session
+# compares the app's download with and probes, whatever `--hub-url` the pinned
+# fetch reads (it may be a mirror).
+APP_HUB_URL = "https://huggingface.co"
 CHUNK = 1 << 20
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -423,11 +429,31 @@ def _catalog_row(rows: list[dict[str, Any]], spec: ModelSpec) -> dict[str, Any]:
     return min(candidates, key=lambda r: r["id"])
 
 
+def _search_hit(api: BackendApi, spec: ModelSpec) -> dict[str, Any]:
+    """The repository as the app's own search shows it to a user."""
+    query = urllib.parse.urlencode({"q": spec.repo, "limit": 30})
+    for hit in api.get_json(f"/erudi/llms/search/huggingface?{query}"):
+        if hit.get("link") == spec.repo:
+            return hit
+    raise AppDownloadFailed(f"{spec.key}: the app's search does not find {spec.repo}")
+
+
 def _start_download(api: BackendApi, spec: ModelSpec) -> Any:
     """Start the app's download the way a user does: the catalog row's
-    download, or a search hit's by its repository (`via: link`)."""
+    download, or a search hit's by its repository (`via: link`), with the
+    hit's fields as the interface sends them (its type reaches the title
+    prompt)."""
     if spec.via == "link":
-        body = {"link": spec.repo, "param_size": spec.params_b}
+        hit = _search_hit(api, spec)
+        body = {
+            "link": hit["link"],
+            "name": hit.get("name"),
+            "type": hit.get("type"),
+            "param_size": hit.get("param_size"),
+            "quantized": hit.get("quantized", True),
+            "category": hit.get("category") or "general",
+            "published_at": hit.get("published_at"),
+        }
         job = api.post_json("/erudi/llms/download/huggingface", body, expect=(200,))
     else:
         row = _catalog_row(api.get_json("/erudi/llms/"), spec)
@@ -449,28 +475,30 @@ def _app_job(api: BackendApi, spec: ModelSpec, job_id: Any, sleep, clock) -> dic
         sleep(DOWNLOAD_POLL_S)
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None  # a redirect is an answer: the Hub is reachable
-
-
-def hub_answers(spec: ModelSpec, hub_url: str, timeout: float = 30.0) -> bool:
-    """The session's own probe of the Hub: an anonymous HEAD of the first
-    pinned file at its revision. Any answer but a 5xx or a 429 is the Hub
-    answering; no answer is the network."""
+def probe_hub(spec: ModelSpec, hub_url: str = APP_HUB_URL, timeout: float = 30.0) -> bool:
+    """The session's own probe of the Hub the app downloads from: its model
+    API (`api/models/<repo>`), then one byte of the first pinned file at its
+    revision, the redirect to the CDN followed as a download follows it.
+    False when either does not answer (no answer, a 5xx or a 429)."""
     quoted = urllib.parse.quote(spec.files[0].name)
-    url = f"{hub_url.rstrip('/')}/{spec.repo}/resolve/{spec.revision}/{quoted}"
-    request = urllib.request.Request(
-        url, method="HEAD", headers={"User-Agent": "erudi-quality-session"}
-    )
-    opener = urllib.request.build_opener(_NoRedirect)
-    try:
-        with opener.open(request, timeout=timeout):
-            return True
-    except urllib.error.HTTPError as exc:
-        return not (exc.code == 429 or exc.code >= 500)
-    except (urllib.error.URLError, OSError):
-        return False
+    base = hub_url.rstrip("/")
+    requests = [
+        urllib.request.Request(f"{base}/api/models/{spec.repo}"),
+        urllib.request.Request(
+            f"{base}/{spec.repo}/resolve/{spec.revision}/{quoted}", headers={"Range": "bytes=0-0"}
+        ),
+    ]
+    for request in requests:
+        request.add_header("User-Agent", "erudi-quality-session")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                response.read(1)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 or exc.code >= 500:
+                return False
+        except (urllib.error.URLError, OSError):
+            return False
+    return True
 
 
 def _hub_head(spec: ModelSpec, hub_url: str, retries: int, sleep, timeout: float) -> dict:
@@ -510,10 +538,14 @@ def download_through_app(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     timeout: float = 60.0,
+    listing: list[str] | None = None,
+    app_hub: str = APP_HUB_URL,
+    probe: Callable[[ModelSpec, str], bool] = probe_hub,
 ) -> DownloadOutcome:
     """Download the model the way a user does, then hold its files to the pins
-    (module docstring). `drift` lists the files the Hub now serves otherwise
-    than the pin: the caller keeps such a model out of the run."""
+    (module docstring). `drift` lists the pinned files the Hub now serves
+    otherwise (D1b): the caller keeps such a model out of the run. `listing`
+    is the repository's recorded file listing (fixtures/hub_listings.json)."""
     for attempt in range(retries + 1):
         job = _app_job(api, spec, _start_download(api, spec), sleep, clock)
         if job.get("status") == "completed":
@@ -525,13 +557,15 @@ def download_through_app(
         )
         if code not in NETWORK_ERROR_CODES:
             raise AppDownloadFailed(detail)
-        # The app under test never decides INFRA by itself: the session asks
-        # the Hub, and a Hub that answers makes the app's report a defect.
-        if hub_answers(spec, hub_url):
+        if attempt < retries:
+            sleep(5.0 * (attempt + 1))
+            continue
+        # The app under test never decides INFRA by itself: after its retries,
+        # the session asks the Hub the app uses; one that answers makes the
+        # app's report a defect.
+        if probe(spec, app_hub):
             raise AppDownloadFailed(f"{detail}; the Hub answers the session")
-        if attempt == retries:
-            raise InfraError(f"{detail} (after {attempt + 1} tries; the Hub does not answer)")
-        sleep(5.0 * (attempt + 1))
+        raise InfraError(f"{detail} (after {attempt + 1} tries; the Hub does not answer)")
     row_id = job["local_model_id"]
     waited = clock()
     while True:
@@ -544,21 +578,28 @@ def download_through_app(
     off_pin = [f for f in spec.files if not matches_pin(folder / f.name, f)]
     if not off_pin:
         return DownloadOutcome(downloaded, folder, [])
-    head = _hub_head(spec, hub_url, retries, sleep, timeout)
-    unlike_hub = []
+    head = _hub_head(spec, app_hub, retries, sleep, timeout)
+    listing_changed = listing is not None and sorted(head) != sorted(listing)
+    drift, unlike_hub = [], []
     for file in off_pin:
         served = head.get(file.name) or {}
-        path = folder / file.name
         kind = "sha256" if file.sha256 is not None else "git_blob"
-        if not path.is_file() or served.get(kind) is None:
-            unlike_hub.append(file.name)
-        elif _digests(path, file) != served[kind]:
+        path = folder / file.name
+        if served.get(kind) is None:
+            drift.append(file.name)  # gone from the Hub, or moved between git and LFS
+        elif not path.is_file():
+            # The app picks from the listing: a new listing, another pick (D1b);
+            # the same listing, the app's download lost a file (D1).
+            (drift if listing_changed else unlike_hub).append(file.name)
+        elif _digests(path, file) == served[kind]:
+            drift.append(file.name)
+        else:
             unlike_hub.append(file.name)
     if unlike_hub:
         raise AppDownloadFailed(
             f"{spec.key}: the app downloaded {unlike_hub} unlike what the Hub serves (D1)"
         )
-    return DownloadOutcome(downloaded, folder, [f.name for f in off_pin])
+    return DownloadOutcome(downloaded, folder, drift)
 
 
 def capability_problems(spec: ModelSpec, row: dict[str, Any]) -> list[str]:

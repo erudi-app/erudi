@@ -21,7 +21,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from ..engine import Session, SessionError
+from ..engine import Session, SessionAborted, SessionError
+from ..engine.checks import DURATION_FIRST_LOAD_S
 
 QUALITY = Path(__file__).resolve().parents[1]
 BACKEND = QUALITY.parents[1]
@@ -47,9 +48,11 @@ UNLOAD_RETRY_S = 2.0
 UNLOAD_LIMIT_S = 60.0
 # Another model loaded between the read and the unload: read again, a few times.
 MAX_MODEL_CHANGES = 5
-# The read timeout of a turn's stream: S5 judges durations, this only keeps a
-# stream that never ends from holding the run.
-STREAM_TIMEOUT_S = 900.0
+# The read timeout of a turn's stream: twice S5's ceiling for the turn that
+# loads the model (the backend streams no keep-alive while it loads). S5 judges
+# durations; a stream silent this long is a backend no later step can trust,
+# and the run is aborted (SessionAborted).
+STREAM_TIMEOUT_S = 2 * DURATION_FIRST_LOAD_S
 
 
 class ApiError(SessionError):
@@ -133,8 +136,15 @@ class BackendApi:
         return payload.decode("utf-8", "replace")
 
     def stream_lines(self, path: str, body: Any) -> Iterator[str]:
-        """POST `body` and yield the response's lines as they arrive."""
-        response = self._open("POST", path, body, STREAM_TIMEOUT_S)
+        """POST `body` and yield the response's lines as they arrive. A stream
+        silent past STREAM_TIMEOUT_S aborts the run (SessionAborted)."""
+        silent = f"no line from the backend for {STREAM_TIMEOUT_S:g} s on POST {path}"
+        try:
+            response = self._open("POST", path, body, STREAM_TIMEOUT_S)
+        except SessionError as exc:
+            if _timed_out(exc.__cause__):
+                raise SessionAborted(silent) from exc
+            raise
         try:
             status = response.status if hasattr(response, "status") else response.code
             if status != 200:
@@ -144,9 +154,17 @@ class BackendApi:
                 for raw in response:
                     yield raw.decode("utf-8", "replace").rstrip("\r\n")
             except OSError as exc:
+                if _timed_out(exc):
+                    raise SessionAborted(silent) from exc
                 raise SessionError(f"POST {path}: stream cut: {exc}") from exc
         finally:
             response.close()
+
+
+def _timed_out(exc: BaseException | None) -> bool:
+    """Whether a transport error is a read timeout (urllib wraps it, or not)."""
+    reason = getattr(exc, "reason", None)
+    return isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError)
 
 
 def default_llama_server() -> list[str]:
@@ -340,9 +358,11 @@ class LiveSession(Session):
         """What the log gained since `mark`; None when there is no log to
         read, which leaves the checks that read it `not_measured`."""
         now = self._log_identity()
-        if now is None:
+        if now is None or mark is None:
+            # No log now, or none when the step began: what a log begun since
+            # holds may predate the step, so nothing is read.
             return None
-        same = mark is not None and mark[0] == now[0] and mark[1] <= now[1]
+        same = mark[0] == now[0] and mark[1] <= now[1]
         try:
             with self._log_file().open("rb") as handle:
                 handle.seek(mark[1] if same else 0)

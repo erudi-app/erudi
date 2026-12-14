@@ -630,10 +630,11 @@ def test_the_download_path_records_the_row_the_app_made(
 
 
 @pytest.mark.integration
-def test_an_upstream_drift_keeps_the_model_out_and_is_infra(folder, tmp_path, monkeypatch):
+def test_an_upstream_drift_keeps_the_model_out_and_is_red(folder, tmp_path, monkeypatch):
     """The Hub serves other bytes than the pin: the model is not played (its
     row was finalized on bytes the gate never calibrated), the drift is
-    recorded for the status (D1b), and the command exits 2."""
+    recorded for the status (D1b), and the command exits 1: running again
+    changes nothing, the pin must be refreshed."""
     from tests.quality.session import cli
     from tests.quality.session.provision import DownloadOutcome
 
@@ -648,7 +649,7 @@ def test_an_upstream_drift_keeps_the_model_out_and_is_infra(folder, tmp_path, mo
     models = _models_file(tmp_path)
     assert _start(folder) == 0
     provision = ["provision", "--dir", str(folder), "--models", str(models)]
-    assert main(provision + ["--model", "qwen3-0.6b"]) == 2
+    assert main(provision + ["--model", "qwen3-0.6b"]) == 1
     state = SessionState.load(folder)
     assert "qwen3-0.6b" not in state.data["models"]
     (drift,) = state.data["drift"]
@@ -681,3 +682,28 @@ def test_a_model_off_the_sessions_leg_is_refused_at_provisioning(folder, tmp_pat
     (defect,) = SessionState.load(folder).data["defects"]
     assert defect["kind"] == "model_not_on_leg"
     assert "macos-mlx" in defect["detail"]
+
+
+@pytest.mark.integration
+def test_a_restricted_status_exits_neither_pass_nor_infra(folder, tmp_path):
+    """`status --model` covers part of the leg's matrix (a local run): its best
+    is PASS_RESTRICTED, exit 3, which no gate takes for a pass."""
+    models = _models_file(tmp_path)
+    with _hub() as hub:
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
+    state = SessionState.load(folder)
+    verdict = {"step": "s0", "check": "R2", "class": "sigma", "status": "pass", "detail": ""}
+    result = {
+        "schema": 1,
+        "scenarios": [{"id": "n1.x", "source": "x.json", "verdicts": [verdict]}],
+        "summary": {"pass": 1, "fail": 0, "not_measured": 0, "nothing_ran": False},
+    }
+    run_id = state.record_started("default", "qwen3-0.6b")
+    state.record_result("default", "qwen3-0.6b", run_id, result)
+    assert main(["stop", "--dir", str(folder)]) == 0
+    out = folder / "status.json"
+    status = ["status", "--models", str(MATRIX), "--dir", str(folder), "--out", str(out)]
+    assert main(status + ["--model", "qwen3-0.6b", "--no-ledger"]) == 3
+    assert read_status(out, leg="ubuntu-cpu")["status"] == "PASS_RESTRICTED"

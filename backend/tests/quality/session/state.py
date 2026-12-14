@@ -245,6 +245,8 @@ def run_model(
     run = state.current_run()
     if run is None or run.get("state") != "ready":
         raise RuntimeError("no backend ready in this session")
+    if state.data.get("aborted"):
+        raise RuntimeError(f"the session's run was aborted: {state.data['aborted']}")
     if session is None:
         model_entry = state.data["models"][key]
         session = LiveSession(
@@ -263,4 +265,10 @@ def run_model(
     run_id = state.record_started(run["profile"], key)
     result = run_scenarios(scenarios, session, context)
     state.record_result(run["profile"], key, run_id, result)
+    aborted = result["summary"].get("aborted")
+    if aborted:
+        # A backend gone silent: no later run starts on this session, and the
+        # status says why (GATE_RED).
+        state.data["aborted"] = f"{aborted} ({key}, {run['profile']})"
+        state.save()
     return result

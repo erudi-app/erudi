@@ -17,9 +17,10 @@ are then checked against the pins:
 - other bytes that are not what the Hub serves: the app's download is wrong,
   a defect;
 - a failed download the app reports as the network's (`offline`,
-  `rate_limited`, `hub_unavailable`) is asked again, twice; INFRA only when
-  the session's own probe of the Hub fails too: the app under test never
-  decides INFRA by itself. Any other failure is a defect.
+  `rate_limited`, `hub_unavailable`) is asked again, twice; then INFRA only
+  when the session's own probe of the Hub (huggingface.co, which the app uses)
+  fails too: the app under test never decides INFRA by itself. Any other
+  failure is a defect.
 """
 
 import hashlib
@@ -52,24 +53,27 @@ def git_blob(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def hub_metadata(files):
-    """`api/models/<repo>/revision/main?blobs=true`: what the Hub serves now."""
+def hub_metadata(files, lfs=None):
+    """`api/models/<repo>/revision/main?blobs=true`: what the Hub serves now.
+    `lfs`: the names kept in LFS (default: all but the JSON files)."""
     siblings = []
     for name, data in files.items():
-        if name.endswith(".json"):
+        in_lfs = (not name.endswith(".json")) if lfs is None else name in lfs
+        if not in_lfs:
             siblings.append({"rfilename": name, "blobId": git_blob(data), "size": len(data)})
         else:
             siblings.append({"rfilename": name, "size": len(data), "lfs": {"sha256": sha256(data)}})
     return json.dumps({"sha": "f" * 40, "siblings": siblings}).encode()
 
 
-def hub(*, head=None, reachable=True):
+def hub(*, head=None, reachable=True, lfs=None):
     """A Hub serving the pinned files, and `head` as what its main branch holds."""
     files = {
         f"{REPO}/resolve/{REVISION}/Qwen3-1.7B-Q8_0.gguf": WEIGHTS,
         f"{REPO}/resolve/{REVISION}/config.json": CONFIG,
+        f"api/models/{REPO}": b'{"id": "x"}',
         f"api/models/{REPO}/revision/main?blobs=true": hub_metadata(
-            head or {"Qwen3-1.7B-Q8_0.gguf": WEIGHTS, "config.json": CONFIG}
+            head or {"Qwen3-1.7B-Q8_0.gguf": WEIGHTS, "config.json": CONFIG}, lfs
         ),
     }
     fake = FakeHub(files)
@@ -102,11 +106,15 @@ def spec(**changes):
 class FakeApp:
     """The llms routes of the download path, over a list of rows."""
 
-    def __init__(self, root: Path, *, files=None, fail=None, polls=2, capability_polls=1):
+    def __init__(
+        self, root: Path, *, files=None, fail=None, fail_times=10**6, polls=2, capability_polls=1
+    ):
         self.root = root
         self.files = {"Qwen3-1.7B-Q8_0.gguf": WEIGHTS, "config.json": CONFIG}
         self.files.update(files or {})
-        self.fail = fail  # an error_code: the job fails with it
+        self.files = {k: v for k, v in self.files.items() if v is not None}
+        self.fail = fail  # an error_code: the job fails with it ...
+        self.fail_times = fail_times  # ... this many times, then it succeeds
         self.polls_left = polls
         self.polls = polls
         self.downloads = 0
@@ -136,11 +144,23 @@ class FakeApp:
                 app.requests.append(("GET", self.path))
                 if self.path == "/erudi/llms/":
                     return self._send(200, app.rows)
+                if self.path.startswith("/erudi/llms/search/huggingface?"):
+                    hit = {
+                        "link": REPO,
+                        "name": "Qwen3 1.7B GGUF",
+                        "type": "qwen3",
+                        "param_size": 1.7,
+                        "category": "general",
+                        "quantized": True,
+                        "published_at": "2025-04-28",
+                        "downloads": 10,
+                    }
+                    return self._send(200, [{**hit, "link": "org/other"}, hit])
                 if self.path == "/erudi/llms/downloads/77/status":
                     if app.polls_left > 0:
                         app.polls_left -= 1
                         return self._send(200, {"id": 77, "status": "running"})
-                    if app.fail:
+                    if app.fail and app.downloads <= app.fail_times:
                         return self._send(
                             200,
                             {
@@ -217,10 +237,28 @@ class Clock:
         self.now += seconds
 
 
-def run(app, root, hub_url="http://127.0.0.1:9", **kw):
+LISTING = ["Qwen3-1.7B-Q8_0.gguf", "config.json"]
+
+
+def run(app, root, app_hub="http://127.0.0.1:9", *, probe=None, listing=LISTING, **kw):
+    """`app_hub` stands for huggingface.co (the app's Hub: its metadata, and
+    what the probe asks); `probe` replaces the probe (None: never called)."""
     clock = Clock()
+
+    def no_probe(spec, hub_url):
+        raise AssertionError("the Hub was probed")
+
     return download_through_app(
-        app.api, spec(**kw), root, hub_url, sleep=clock.sleep, clock=clock, retries=2
+        app.api,
+        spec(**kw),
+        root,
+        "http://127.0.0.1:9",
+        sleep=clock.sleep,
+        clock=clock,
+        retries=2,
+        listing=listing,
+        app_hub=app_hub,
+        probe=probe or no_probe,
     )
 
 
@@ -270,6 +308,45 @@ def test_bytes_the_hub_serves_now_but_not_the_pinned_ones_are_an_upstream_drift(
 
 
 @pytest.mark.unit
+def test_a_pinned_file_gone_with_a_new_listing_is_an_upstream_drift(root):
+    """The repository's listing changed (a new preferred quant, the pinned file
+    removed): the app picks another file, the pinned one is absent. D1b."""
+    app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": None, "Qwen3-1.7B-Q4_K_M.gguf": WEIGHTS})
+    head = {"Qwen3-1.7B-Q4_K_M.gguf": WEIGHTS, "config.json": CONFIG}
+    try:
+        with hub(head=head) as fake:
+            outcome = run(app, root, fake.url)
+    finally:
+        app.close()
+    assert outcome.drift == ["Qwen3-1.7B-Q8_0.gguf"]
+
+
+@pytest.mark.unit
+def test_a_pinned_file_absent_with_the_same_listing_is_the_apps_defect(root):
+    app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": None})
+    try:
+        with hub() as fake, pytest.raises(AppDownloadFailed, match="D1"):
+            run(app, root, fake.url)
+    finally:
+        app.close()
+
+
+@pytest.mark.unit
+def test_a_file_moved_between_git_and_lfs_is_an_upstream_drift(root):
+    """The pin says LFS (sha256); the Hub now keeps the file in git: the pin
+    is stale, not the app's download."""
+    newer = b"GGUF moved to git"
+    app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": newer})
+    head = {"Qwen3-1.7B-Q8_0.gguf": newer, "config.json": CONFIG}
+    try:
+        with hub(head=head, lfs=set()) as fake:
+            outcome = run(app, root, fake.url)
+    finally:
+        app.close()
+    assert outcome.drift == ["Qwen3-1.7B-Q8_0.gguf"]
+
+
+@pytest.mark.unit
 def test_bytes_the_hub_does_not_serve_are_the_apps_defect(root):
     app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": b"GGUF corrupted by the app"})
     try:
@@ -290,26 +367,54 @@ def test_a_hub_unreachable_for_its_metadata_is_infra(root):
 
 
 @pytest.mark.unit
+def test_a_network_failure_is_asked_again_before_anything_is_concluded(root):
+    app = FakeApp(root, fail="offline", fail_times=1)
+    try:
+        outcome = run(app, root)
+    finally:
+        app.close()
+    assert len([r for r in app.requests if r[0] == "POST"]) == 2
+    assert outcome.row["id"] == 20
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("code", ["offline", "rate_limited", "hub_unavailable"])
 def test_a_network_failure_the_session_confirms_is_infra_after_two_retries(root, code):
     app = FakeApp(root, fail=code)
+    probed = []
     try:
-        with hub(reachable=False) as fake, pytest.raises(InfraError, match=code):
-            run(app, root, fake.url)
+        with pytest.raises(InfraError, match=code):
+            run(app, root, probe=lambda spec, hub_url: probed.append(hub_url) or False)
     finally:
         app.close()
-    posts = [r for r in app.requests if r[0] == "POST"]
-    assert len(posts) == 3, "the first download and two retries"
+    assert len([r for r in app.requests if r[0] == "POST"]) == 3, "the first try and two retries"
+    assert len(probed) == 1, "the Hub is probed once the retries are spent"
 
 
 @pytest.mark.unit
 def test_a_network_failure_the_hub_contradicts_is_the_apps_defect(root):
     app = FakeApp(root, fail="offline")
     try:
-        with hub() as fake, pytest.raises(AppDownloadFailed, match="the Hub answers"):
-            run(app, root, fake.url)
+        with pytest.raises(AppDownloadFailed, match="the Hub answers"):
+            run(app, root, probe=lambda spec, hub_url: True)
     finally:
         app.close()
+    assert len([r for r in app.requests if r[0] == "POST"]) == 3
+
+
+@pytest.mark.unit
+def test_the_probe_asks_the_hub_the_app_uses():
+    from tests.quality.session.provision import APP_HUB_URL, probe_hub
+
+    assert APP_HUB_URL == "https://huggingface.co"
+    with hub() as fake:
+        assert probe_hub(spec(), fake.url) is True
+        paths = list(fake.requests)
+    assert f"api/models/{REPO}" in paths
+    assert f"{REPO}/resolve/{REVISION}/Qwen3-1.7B-Q8_0.gguf" in paths
+    with hub(reachable=False) as fake:
+        assert probe_hub(spec(), fake.url) is False
+    assert probe_hub(spec(), "http://127.0.0.1:9") is False
 
 
 @pytest.mark.unit
@@ -324,15 +429,29 @@ def test_any_other_failed_download_is_a_defect(root, code):
 
 
 @pytest.mark.unit
-def test_a_link_entry_is_downloaded_as_a_search_hit(root):
+def test_a_link_entry_is_downloaded_as_its_search_hit(root):
+    """By link, the way a user downloads a search hit: the app's own search
+    finds the repository, and its hit's fields go with the download (the
+    model's type reaches the title prompt)."""
     app = FakeApp(root)
     try:
         outcome = run(app, root, via="link", catalog_link="org/Some-Base-GGUF")
     finally:
         app.close()
+    assert any(
+        r[0] == "GET" and r[1].startswith("/erudi/llms/search/huggingface?") for r in app.requests
+    )
     (post,) = [r for r in app.requests if r[0] == "POST"]
     assert post[1] == "/erudi/llms/download/huggingface"
-    assert post[2]["link"] == REPO
+    assert post[2] == {
+        "link": REPO,
+        "name": "Qwen3 1.7B GGUF",
+        "type": "qwen3",
+        "param_size": 1.7,
+        "quantized": True,
+        "category": "general",
+        "published_at": "2025-04-28",
+    }
     assert outcome.row["id"] == 20
 
 
