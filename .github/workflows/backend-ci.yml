@@ -188,8 +188,9 @@ jobs:
       #    changes (wire_contract.json is then regenerated), so it runs only
       #    when the change touches one of its inputs (INPUT_PATHS of
       #    scripts/ci/llama_contract_infra.py: the submodule pin, the wire
-      #    contract, the real-server test and its helper, the server's build
-      #    script, that script), compared with the base commit, and on every
+      #    contract and its generator, the real-server test and its helpers,
+      #    the inference mock, the server's build script, that script and
+      #    this workflow), compared with the base commit, and on every
       #    release tag. A base that cannot be read runs it: doubt never skips.
       #    When it does not run, the job summary says so.
       #
@@ -212,12 +213,12 @@ jobs:
         run: |
           tag=""
           if [ "$REF_TYPE" = "tag" ]; then tag="--tag"; fi
-          # No pipe: a crash of the script fails the step instead of being
-          # masked by `tee`. The gates below are `run != 'false'`, so a step
-          # that wrote no output runs the contract too.
-          python scripts/ci/llama_contract_infra.py inputs-changed --base "$BASE_SHA" $tag > llama-inputs.out
-          cat llama-inputs.out
-          cat llama-inputs.out >> "$GITHUB_OUTPUT"
+          # The step has no pipe, so the script's exit status is the step's.
+          # The gates below are `run != 'false'`: a step that wrote no output
+          # runs the contract too.
+          python scripts/ci/llama_contract_infra.py inputs-changed --base "$BASE_SHA" $tag > "$RUNNER_TEMP/llama-inputs.out"
+          cat "$RUNNER_TEMP/llama-inputs.out"
+          cat "$RUNNER_TEMP/llama-inputs.out" >> "$GITHUB_OUTPUT"
 
       - name: Fetch the llama.cpp submodule (real-server contract)
         id: llama-source

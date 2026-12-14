@@ -36,15 +36,22 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 # What the contract depends on: the submodule pin (a gitlink), the recorded
-# wire contract, the real-server test and its helper, the script that compiles
-# the server, and this script.
+# wire contract and what generates it, the real-server test and its helper, the
+# inference mock and its test wrapper (the test runs the mock against the real
+# server), the script that compiles the server, this script, and the workflow
+# whose steps run the contract.
 INPUT_PATHS = (
     "backend/forks/llama-cpp",
     "backend/tests/fixtures/wire_contract.json",
     "backend/tests/contract/test_real_llama_contract.py",
     "backend/tests/contract/_real_llama.py",
+    "backend/tests/contract/_wire.py",
+    "backend/tests/_inference_mock.py",
+    "tools/inference-mock/mock_server.py",
+    "scripts/dev/wire_contract.py",
     "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
     "scripts/ci/llama_contract_infra.py",
+    ".github/workflows/backend-ci.yml",
 )
 
 Git = Callable[[Sequence[str]], Tuple[int, str]]
@@ -62,6 +69,9 @@ def touches_inputs(paths: Sequence[str]) -> bool:
 
 def _git(args: Sequence[str]) -> Tuple[int, str]:
     done = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if done.returncode != 0 and done.stderr:
+        # The step's log is where a decision taken by doubt is explained.
+        print(f"git {args[0]} failed: {done.stderr.strip()}", file=sys.stderr)
     return done.returncode, done.stdout
 
 
@@ -73,7 +83,9 @@ def changed_paths(base: str, git: Git) -> Optional[List[str]]:
     if git(["cat-file", "-e", f"{base}^{{commit}}"])[0] != 0:
         if git(["fetch", "--quiet", "--depth", "1", "origin", base])[0] != 0:
             return None
-    code, out = git(["diff", "--name-only", base, "HEAD"])
+    code, out = git(
+        ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, "HEAD"]
+    )
     if code != 0:
         return None
     return [line for line in out.splitlines() if line]
@@ -90,8 +102,7 @@ def decide(base: str, tag: bool, git: Git) -> Tuple[bool, str]:
         return True, "the change touches an input of the real llama-server contract"
     return False, (
         "the real llama-server contract was not needed: the change touches none of its "
-        "inputs (the llama.cpp pin, the wire contract, the real-server test, the "
-        "server build script)"
+        "inputs (INPUT_PATHS of scripts/ci/llama_contract_infra.py)"
     )
 
 

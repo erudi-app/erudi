@@ -258,13 +258,23 @@ The real server matters when llama.cpp is bumped or when the exchange code
 changes (`wire_contract.json` is then regenerated), so backend-ci's ubuntu
 leg runs this suite only when the change touches one of its inputs
 (`INPUT_PATHS` of `scripts/ci/llama_contract_infra.py`): the submodule pin
-(`backend/forks/llama-cpp`), `backend/tests/fixtures/wire_contract.json`,
-`test_real_llama_contract.py`, `_real_llama.py`,
-`scripts/dev/backend/build-llamacpp-cpu-linux.sh` and the script itself. The
+(`backend/forks/llama-cpp`), `backend/tests/fixtures/wire_contract.json` and
+its generator `scripts/dev/wire_contract.py`, `test_real_llama_contract.py`
+and its helpers `_real_llama.py` and `_wire.py`, the inference mock the test
+runs against the real server (`tools/inference-mock/mock_server.py`,
+`backend/tests/_inference_mock.py`),
+`scripts/dev/backend/build-llamacpp-cpu-linux.sh`, the script itself and
+`.github/workflows/backend-ci.yml`. The
 `inputs-changed` command compares `HEAD` with the base (the pull request's
 base, the merge group's base, or the commit before a push to `main`, fetched
 with `--depth 1` when the checkout lacks it). A release tag (`v*`, which
-backend-ci runs on) always runs it. A base that is missing, all zeros (a new
+backend-ci runs on) always runs it: that run is the systematic real-server
+contract run. `release.yml` does not wait on it, so the maintainer reads the
+tag's backend-ci run before promoting the draft
+(`docs/dev/release-qa-checklist.md`). The changed paths come from
+`git diff --name-only --no-renames --ignore-submodules=none`, so a pin bump is
+never hidden by a `.gitmodules` `ignore` setting; the stderr of a failed git
+call is printed in the step's log. A base that is missing, all zeros (a new
 branch) or cannot be fetched runs it too: doubt never skips. When it does not
 run, the job summary carries one line saying the contract was not needed.
 

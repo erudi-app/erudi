@@ -67,6 +67,11 @@ class FakeGit:
         "backend/tests/contract/_real_llama.py",
         "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
         "scripts/ci/llama_contract_infra.py",
+        "backend/tests/contract/_wire.py",
+        "backend/tests/_inference_mock.py",
+        "tools/inference-mock/mock_server.py",
+        "scripts/dev/wire_contract.py",
+        ".github/workflows/backend-ci.yml",
     ],
 )
 def test_each_input_path_makes_the_contract_run(infra, path):
@@ -108,7 +113,15 @@ def test_every_input_path_exists_in_the_repository(infra):
 def test_changed_paths_are_read_from_the_base(infra):
     git = FakeGit(diff=(0, "README.md\nbackend/forks/llama-cpp\n"))
     assert infra.changed_paths(BASE, git) == ["README.md", "backend/forks/llama-cpp"]
-    assert ["diff", "--name-only", BASE, "HEAD"] in git.calls
+    (diff,) = [call for call in git.calls if call[0] == "diff"]
+    assert "--ignore-submodules=none" in diff and "--no-renames" in diff
+    assert diff[-2:] == [BASE, "HEAD"]
+
+
+def test_a_failed_git_call_prints_its_stderr(infra, capsys):
+    code, _ = infra._git(["rev-parse", "--verify", "no-such-ref-for-the-test"])
+    assert code != 0
+    assert "git rev-parse failed" in capsys.readouterr().err
 
 
 def test_a_base_that_is_not_local_is_fetched(infra):
@@ -245,15 +258,15 @@ def test_the_decision_step_reads_the_base_and_the_ref_type(job):
 def test_the_decision_step_cannot_mask_a_script_failure(job):
     (decide,) = [step for step in job["steps"] if step.get("id") == "llama-inputs"]
     assert "|" not in decide["run"].replace("||", "")
+    assert "RUNNER_TEMP" in decide["run"]
 
 
 def test_the_gates_fail_closed(job):
     """A decision that wrote no output runs the contract: only an explicit
     ``false`` skips it."""
-    assert GATE.endswith("!= 'false'")
-    assert "llama-inputs.outputs.run == 'true'" not in "".join(
-        step["if"] for step in _contract_steps(job)
-    )
+    conditions = "".join(step["if"] for step in _contract_steps(job))
+    assert "steps.llama-inputs.outputs.run != 'false'" in conditions
+    assert "llama-inputs.outputs.run == 'true'" not in conditions
 
 
 def test_every_contract_step_is_gated_on_the_decision(job):
