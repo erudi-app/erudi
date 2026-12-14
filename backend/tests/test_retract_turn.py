@@ -925,6 +925,47 @@ class TestSummarizedZone:
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [m.content for m in rows] == ["q1", "a1", "q2", "a2"]
 
+    async def test_a_take_back_above_a_compact_separator_is_refused(
+        self, test_db_session, mock_llm, engine
+    ):
+        """A /compact saves its separator on the last answer with no
+        ``kept_from``: everything above it is frozen, the kept last exchange
+        included -- the take-back of that exchange is refused
+        ``summarized_zone`` and writes nothing (the separator the interface
+        draws under that answer stays the boundary)."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                _summary_message(),
+                AIMessage("a1", id="a1"),
+                HumanMessage("q2", id=TURN_2),
+                AIMessage("a2", id="a2"),
+            ],
+        )
+        manual = {**_kept_marker(), "manual": True, "summary": "q0 and q1"}
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "a1", None, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "a2", None, [manual]),
+            ],
+        )
+
+        with pytest.raises(StateConflictException) as err:
+            await service.retract_turn(conversation.id, TURN_2)
+
+        assert err.value.detail == {"reason": "summarized_zone"}
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [m.content for m in rows] == ["q1", "a1", "q2", "a2"]
+        assert len(await _thread(checkpointer, conversation.id)) == 4
+
     async def test_a_stopped_question_after_the_boundary_stays_retractable(
         self, test_db_session, mock_llm, engine
     ):

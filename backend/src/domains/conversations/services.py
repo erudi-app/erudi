@@ -668,9 +668,12 @@ class ConversationService:
         marker that cannot say (``truncation.in_summarized_zone``) -- is a
         409 (``reason: summarized_zone``) and nothing is written: the thread
         only holds the summary, and removing the rows would make the screen
-        forget what the model still remembers. The first take-back after a
-        compaction targets the question the compaction kept and runs; the
-        next one targets an absorbed question and is refused.
+        forget what the model still remembers. The first take-back after an
+        automatic compaction targets the question the compaction kept and
+        runs; the next one targets an absorbed question and is refused. A
+        ``/compact`` separator (no ``kept_from``) freezes everything above
+        its answer, the kept last exchange included: the take-back after it
+        is refused at once.
 
         A stopped turn may outlive the section's wait (a model load is not
         cancellable): its late answer is written only while its question

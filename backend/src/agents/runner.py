@@ -1256,15 +1256,18 @@ class TurnRefused(Exception):
 # history is rewritten -- the conversation service keeps that one in the
 # turn's trace, so the thread marks where the summary took over.
 COMPACTION_EVENT = "compaction"
-# On the ``done`` event: the id of the first user message the compaction KEPT
-# (its ``HumanMessage`` id = the user row's ``client_turn_id``) -- the
-# summarized-zone boundary. Everything before that message was absorbed by the
-# summary; that message and everything after it are still in the thread, so
-# the gestures (edit, regenerate, take back) stay allowed on them
-# (``src.domains.conversations.truncation.in_summarized_zone``) and the
-# interface draws the "Summary" separator above that message. A marker without
-# it (stored by 1.4.x, or moved by a truncation that deleted the named row)
-# reads conservatively: everything above the marker row is refused.
+# On an AUTOMATIC compaction's ``done`` event: the id of the first user
+# message the compaction KEPT (its ``HumanMessage`` id = the user row's
+# ``client_turn_id``) -- the summarized-zone boundary. Everything before that
+# message was absorbed by the summary; that message and everything after it
+# are still in the thread, so the gestures (edit, regenerate, take back) stay
+# allowed on them (``src.domains.conversations.truncation.in_summarized_zone``)
+# and the interface draws the "Summary" separator above that message. A marker
+# without it reads conservatively -- everything above the marker row is
+# refused: one stored by 1.4.x, one moved by a truncation that deleted the
+# named row, and a manual compaction's (``/compact`` keeps the last exchange,
+# but its separator sits under the last answer and freezes everything above
+# it; P1 = B names the automatic compaction only).
 COMPACTION_KEPT_FROM = "kept_from"
 # Trace event of a turn that failed unexpectedly (#615): the cleaned cause and the
 # request id of the failing request, persisted with the failed message.
@@ -1872,7 +1875,10 @@ def _summarization_middleware_class():
             self._freeze(messages)
             messages_to_summarize, preserved = self._partition_messages(messages, cutoff)
             summary = await self._acreate_summary(messages_to_summarize)
-            self._record_kept_from(preserved)
+            # Never ``kept_from`` on a manual compaction: its separator sits
+            # under the last answer and freezes everything above it, the kept
+            # exchange included (P1 = B names the automatic compaction only),
+            # so its marker must read conservatively.
             update = [
                 RemoveMessage(id=REMOVE_ALL_MESSAGES),
                 *self._build_new_messages(summary),
@@ -1882,9 +1888,9 @@ def _summarization_middleware_class():
 
         def _record_kept_from(self, preserved) -> None:
             """Put the summarized-zone boundary (``first_kept_turn_id``) on
-            the compaction's facts, for its ``done`` event; omitted when no
-            kept user message has an id (the marker then reads
-            conservatively)."""
+            the AUTOMATIC compaction's facts, for its ``done`` event; omitted
+            when no kept user message has an id (the marker then reads
+            conservatively). A manual compaction never records one."""
             kept_from = first_kept_turn_id(preserved)
             if kept_from is not None and self._last_compaction is not None:
                 self._last_compaction[COMPACTION_KEPT_FROM] = kept_from

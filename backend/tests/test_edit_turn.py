@@ -282,6 +282,22 @@ class TestSummarizedZone:
         assert in_summarized_zone(rows, 1) is True
         assert in_summarized_zone(rows, 3) is False
 
+    def test_a_compact_separator_freezes_its_own_exchange(self):
+        """A /compact saves its marker on the last answer A_m with no
+        ``kept_from`` -- its separator sits UNDER A_m and freezes everything
+        above it (the 09/12 zone decision; P1 = B names the automatic
+        compaction only): editing Q_m, and regenerating A_m (PR-2 asks the
+        rule with Q_m's row id), are refused, although the thread keeps the
+        exchange."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm"),
+            _Row(3, "user", turn=TURN_2),
+            _Row(4, "llm", [{**COMPACTION_MARKER, "manual": True}]),
+        ]
+        assert in_summarized_zone(rows, 3) is True
+        assert in_summarized_zone(rows, 1) is True
+
     def test_rows_slipped_in_after_the_kept_row_stay_out_of_the_zone(self):
         """A turn may hold several user rows (a slipped-in message, PR-7):
         the boundary is the kept row's identity, so the rows after it stay
@@ -699,14 +715,63 @@ class TestEditRefusals:
         assert in_summarized_zone(rows, rows[0].id) is True
         assert in_summarized_zone(rows, rows[2].id) is False
 
+    async def test_editing_the_last_question_after_a_compact_is_refused(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """After a /compact, its separator (saved on the last answer, no
+        ``kept_from``) freezes the conversation up to that answer: editing
+        the last question is refused ``summarized_zone`` and nothing is
+        written, although the thread keeps the exchange."""
+        _answers(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                HumanMessage(
+                    "Here is a summary of the conversation to date:\n\nq0.",
+                    id="summary",
+                    additional_kwargs={"lc_source": "summarization"},
+                ),
+                AIMessage("A1", id="a1"),
+                HumanMessage("q2", id=TURN_2),
+                AIMessage("A2", id="a2"),
+            ],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "A1", None, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "A2", None, [{**COMPACTION_MARKER, "manual": True, "summary": "q0 q1"}]),
+            ],
+        )
+        target_id = _user_row_id(service, conversation.id, "q2")
+
+        events = await _edit(service, conversation.id, target_id, TURN_4, "q2 edited")
+
+        assert events[0]["refused"] == SUMMARIZED_ZONE
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q2"),
+            ("llm", "A2"),
+        ]
+        assert len(await _thread(checkpointer, conversation.id)) == 4
+
     async def test_the_question_of_the_marker_turn_is_refused(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
         """A 1.4.x marker (no ``kept_from``): the question whose own answer
         carries the last marker is refused, although the thread preserves it
         -- the conservative reading of a marker that does not say what the
-        compaction kept (a moved one reads the same). The next compaction
-        writes ``kept_from`` and P1 = B applies again."""
+        compaction kept (a moved one, and a /compact separator, read the
+        same). The next automatic compaction writes ``kept_from`` and P1 = B
+        applies again."""
         _answers(monkeypatch)
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)

@@ -16,11 +16,14 @@ identity, never by position:
   boundary is that row -- the message of the turn the compaction fired in
   stays editable, regenerable and retractable (P1 = B), and so does every
   row after it, slipped-in rows of the same turn included. A marker without
-  ``kept_from`` (stored by 1.4.x), or whose named row a truncation deleted
-  (the marker was moved to the answer before), reads conservatively: the
-  boundary is the marker row itself, so rows the thread may still hold can
-  be refused, but a row whose question the summary absorbed is NEVER
-  allowed. The rule never reads the thread: a question that never reached
+  ``kept_from`` reads conservatively -- the boundary is the marker row
+  itself, so rows the thread may still hold can be refused, but a row whose
+  question the summary absorbed is NEVER allowed: one stored by 1.4.x, one
+  whose named row a truncation deleted (the marker was moved to the answer
+  before), and a ``/compact`` separator, which sits under the last answer
+  and freezes everything above it, the kept last exchange included (the
+  09/12 zone decision; P1 = B names the automatic compaction only). The
+  rule never reads the thread: a question that never reached
   it (its turn was stopped while the model loaded) sits below the boundary
   and stays editable, even though it is absent from the thread (N4);
 * **the thread anchor** (``locate_at``): the edited row's own question when
@@ -98,10 +101,11 @@ def summarized_zone_boundary_row_id(rows: Sequence) -> Optional[int]:
     so the latest compaction's event always reads last). When that event's
     ``kept_from`` names a user row still in ``rows``, the boundary is that
     row: the first user message the compaction kept, everything before it
-    absorbed. Otherwise (a 1.4.x marker, or the named row deleted by the
-    very truncation that moved the marker) the boundary is the marker row
-    itself -- conservative: it may refuse rows the thread still holds, never
-    the other way around."""
+    absorbed. Otherwise (a 1.4.x marker, the named row deleted by the very
+    truncation that moved the marker, or a ``/compact`` separator, which
+    never carries one) the boundary is the marker row itself -- conservative:
+    it may refuse rows the thread still holds, never the other way
+    around."""
     marker_row_id = None
     marker_event = None
     for row in rows:

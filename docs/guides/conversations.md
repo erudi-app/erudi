@@ -442,7 +442,7 @@ never on the event loop.
 | `thinking` | `text` | A chunk of the model's reasoning (see below) |
 | `tool_call` | `name`, `args` | The agent called a tool (`search_knowledge_base`, `web_search`, `calculator`) |
 | `tool_result` | `name`, `text` | What that tool returned |
-| `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary`, `kept_from` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text, `kept_from` = the `client_turn_id` of the first user message the compaction **kept** — the [summarized-zone boundary](#edit-a-message): that message and everything after it stay editable, regenerable and retractable. Omitted when no kept user message has an id; a marker stored by 1.4.x carries none. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
+| `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary`, `kept_from` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text, `kept_from` (automatic compactions only) = the `client_turn_id` of the first user message the compaction **kept** — the [summarized-zone boundary](#edit-a-message): that message and everything after it stay editable, regenerable and retractable. Omitted when no kept user message has an id; a marker stored by 1.4.x, and a `/compact` separator, carry none and freeze everything above the marker row. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
 | `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"not_last_turn"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
@@ -1629,9 +1629,10 @@ message, and keeping the last question alone would put two user messages in a ro
 chat templates reject. With two exchanges or more (a previous summary counts as history) everything
 before the previous answer is summarized; a single exchange, or nothing said since the last manual
 compaction, is `{"summarized": 0}` — decided on the committed thread before the model is loaded,
-and nothing is stored. The separator saved on the last answer carries `kept_from` — the kept last
-question — like any compaction `done` event, so that question stays editable and retractable after
-a `/compact` (see [Edit a message](#edit-a-message)).
+and nothing is stored. The separator saved on the last answer carries no `kept_from`: it sits
+under that answer and freezes everything above it — after a `/compact`, the kept last exchange
+cannot be edited, regenerated or taken back (`summarized_zone`, see
+[Edit a message](#edit-a-message)), although the model still reads it.
 
 The request never re-assigns a model and never waits in line:
 
@@ -1752,9 +1753,10 @@ boundary — the rule the [edit](#edit-a-message) defines, shared by the three g
 (`detail.reason: "summarized_zone"`) and nothing is written: a summary holds its question, and
 removing the rows would make the screen forget what the model still remembers. Taking back
 repeatedly unpicks the conversation from the end until it reaches the summarized part: the first
-take-back after a compaction targets the question the compaction kept (the marker's `kept_from`)
-and runs; the next one targets an absorbed question and is refused. An unknown conversation, or
-one being deleted, is a 404.
+take-back after an automatic compaction targets the question the compaction kept (the marker's
+`kept_from`) and runs; the next one targets an absorbed question and is refused. After a
+`/compact`, whose separator sits under the last answer, the take-back is refused at once. An
+unknown conversation, or one being deleted, is a 404.
 
 The retract runs in an **exclusive section** of the conversation
 (`ConversationTurns.exclusive`, `backend/src/domains/conversations/turns.py`): it first waits for
@@ -1982,9 +1984,12 @@ lock; a refusal is a 409 (`STATE_CONFLICT`, `detail.reason` below) from the endp
   trace order, of the last answer whose trace holds one): the marker's `kept_from` names the first
   user message the compaction **kept**, and the boundary is that row — the message of the turn the
   compaction fired in stays editable, and so does everything after it. A marker without
-  `kept_from` (stored by 1.4.x), or whose named row a truncation deleted (the marker was then
-  moved to the answer before), is read conservatively: the boundary is the marker row itself, so
-  the whole part above it is frozen until the next compaction writes a fresh `kept_from`. The rule
+  `kept_from` is read conservatively: the boundary is the marker row itself, so the whole part
+  above it is frozen until the next automatic compaction writes a fresh `kept_from`. Three markers
+  read that way: one stored by 1.4.x; one whose named row a truncation deleted (the marker was
+  then moved to the answer before); and a `/compact` separator — the manual compaction keeps the
+  last exchange, but its separator sits under the last answer, so everything above it is frozen,
+  that exchange included. The rule
   reads the table alone, by position against the boundary, never "absent from the thread while a
   summary exists": a question that never reached the thread (stopped while the model loaded) but
   sits below the boundary stays editable;
