@@ -1,0 +1,111 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.history.regenerate",
+    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "first",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": ["@protocol"]
+      },
+      {"do": "regenerate", "label": "again", "checks": ["@protocol", "H1"]}
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.history.retract",
+    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "first",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": ["@protocol"]
+      },
+      {"do": "retract", "label": "back", "checks": ["H2", "M5"]},
+      {
+        "do": "ask",
+        "label": "after",
+        "lang": "en",
+        "question": "Suggest a name for a white dog.",
+        "checks": ["@protocol"]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.history.stop_while_loading",
+    "covers": ["#812"],
+    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "steps": [
+      {
+        "do": "stop",
+        "label": "stopped",
+        "question": "Write a short story about a lighthouse keeper.",
+        "args": {"after": "turn"},
+        "checks": ["H3", "M5"]
+      },
+      {
+        "do": "ask",
+        "label": "after",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": ["@protocol", {"id": "H5", "control": "stopped:H3"}]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.history.stop_mid_answer",
+    "covers": ["#249"],
+    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "warm",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": ["@protocol"]
+      },
+      {
+        "do": "stop",
+        "label": "stopped",
+        "question": "Write a 300-word story about a lighthouse keeper.",
+        "args": {"after": "answer"},
+        "checks": ["H3", "M5"]
+      },
+      {
+        "do": "ask",
+        "label": "after",
+        "lang": "en",
+        "question": "Suggest a name for a white dog.",
+        "checks": ["@protocol", {"id": "H5", "control": "stopped:H3"}]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.history.queue",
+    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "first",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": ["@protocol"]
+      },
+      {
+        "do": "queue",
+        "label": "queued",
+        "lang": "en",
+        "question": "Suggest a name for a white dog.",
+        "checks": ["@protocol", "H4"]
+      }
+    ]
+  }
+]

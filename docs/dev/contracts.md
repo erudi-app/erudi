@@ -139,7 +139,10 @@ inference mock (`tools/inference-mock/mock_server.py`) for `llama-server`,
 `mlx_vlm.server` and the MLX embedding child, the embedding double
 (`backend/tests/fixtures/fake_llama_embedding_server.py`) for the embedding
 `llama-server`. `wire_contract.json` is what the doubles must implement, and
-it is generated from the backend's own code by `scripts/dev/wire_contract.py`:
+it is generated from the backend's own code by `scripts/dev/wire_contract.py`.
+The N1 sentinel (`docs/dev/quality-gates.md`, "Sentinels") also starts a real
+`llama-server` with the `cpu` argv of its `spawn` section, so a change of that
+argv reaches the sentinel in the same change:
 
 | Section | Holds | Built by |
 |---|---|---|

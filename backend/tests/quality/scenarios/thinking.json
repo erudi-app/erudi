@@ -1,0 +1,48 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.thinking.low",
+    "covers": ["#90", "#554"],
+    "requires": {"model_capabilities": ["thinking"]},
+    "setup": {"conversation": {"reasoning_effort": "low"}},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "answer",
+        "lang": "en",
+        "question": "A train leaves at 9:40 and arrives at 11:15. How long is the trip?",
+        "checks": ["@protocol", "T1", "T4"]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.thinking.none",
+    "covers": ["#554"],
+    "requires": {"model_capabilities": ["thinking"]},
+    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "answer",
+        "lang": "en",
+        "question": "What is the capital of Italy? Answer in one short sentence.",
+        "checks": ["@protocol", "T2"]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.thinking.absent",
+    "requires": {"without_model_capabilities": ["thinking"]},
+    "steps": [
+      {
+        "do": "ask",
+        "label": "answer",
+        "lang": "en",
+        "question": "What is the capital of Italy? Answer in one short sentence.",
+        "checks": ["@protocol", "T3"]
+      }
+    ]
+  }
+]

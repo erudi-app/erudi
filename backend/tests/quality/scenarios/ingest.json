@@ -1,0 +1,14 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.ingest.small_corpus",
+    "steps": [
+      {
+        "do": "ingest",
+        "label": "job",
+        "args": {"documents": ["nimbus-contract.md", "orion-contract.txt"]},
+        "checks": ["K1", "K2", "M5"]
+      }
+    ]
+  }
+]

@@ -1,0 +1,69 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.format.plain",
+    "covers": ["#249", "#266"],
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "answer",
+        "lang": "en",
+        "paraphrases": [
+          "Explain in two sentences why the sky is blue.",
+          "In two sentences, why does the sky look blue?",
+          "Why is the sky blue? Answer in two sentences."
+        ],
+        "checks": ["@structural", "S5", "M5"]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.format.french",
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "answer",
+        "lang": "fr",
+        "paraphrases": [
+          "Donne trois conseils pour bien dormir.",
+          "Quels sont trois conseils pour mieux dormir ?",
+          "Cite trois habitudes qui aident à bien dormir."
+        ],
+        "checks": ["@structural", "S5", "M5"]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.format.follow_up",
+    "covers": ["#249"],
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "first",
+        "lang": "en",
+        "paraphrases": [
+          "Name a fruit that is yellow.",
+          "Which fruit is yellow? Name one.",
+          "Give me the name of one yellow fruit."
+        ],
+        "checks": ["@structural", "M5"]
+      },
+      {
+        "do": "ask",
+        "label": "second",
+        "lang": "en",
+        "paraphrases": [
+          "Now name one that is red.",
+          "And a red one?",
+          "Now give me a red fruit."
+        ],
+        "checks": ["@structural", "S5", "M5"]
+      }
+    ]
+  }
+]
