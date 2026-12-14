@@ -15,7 +15,6 @@ const done = (overrides = {}) => ({
   summarized: 12,
   reason: "length",
   summary: "Ada lives in Lyon.",
-  summary_lost: false,
   ...overrides,
 });
 
@@ -91,8 +90,28 @@ describe("CompactionMarker", () => {
     expect(screen.getByText("Ada lives in Lyon.")).toBeTruthy();
   });
 
+  it("stacks one separator per compaction, each with its own toggle", () => {
+    render(
+      <CompactionMarker
+        events={[
+          done({ summarized: 4, summary: "First." }),
+          done({ summarized: 2, summary: "Second." }),
+        ]}
+      />
+    );
+
+    const lines = screen.getAllByText(/earlier messages were summarized/);
+    expect(lines.map((l) => l.textContent)).toEqual([
+      "4 earlier messages were summarized to keep the conversation within the model's context",
+      "2 earlier messages were summarized to keep the conversation within the model's context",
+    ]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Show summary" })[1]);
+    expect(screen.getByText("Second.")).toBeTruthy();
+    expect(screen.queryByText("First.")).toBeNull();
+  });
+
   it("offers no toggle when there is no summary text", () => {
-    render(<CompactionMarker events={[done({ summary_lost: true, summary: "" })]} />);
+    render(<CompactionMarker events={[done({ summary: "" })]} />);
 
     expect(screen.queryByRole("button")).toBeNull();
   });

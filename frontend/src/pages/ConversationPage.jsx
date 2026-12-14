@@ -20,11 +20,13 @@ import useStopOnEscape from "../shared/turns/useStopOnEscape";
 import { composerContentOf, queueRestore } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
+  cancelQueuedRewrite,
+  clearEditNotice,
   clearEngineFailure,
   clearMemoryWarning,
-  cancelQueuedRegenerate,
   clearRegenerateNotice,
   coverRegenerate,
+  edit as editTurn,
   engineVersion,
   getSnapshot,
   regenerate as regenerateTurn,
@@ -34,6 +36,7 @@ import {
   setViewing,
   stop as stopTurn,
   subscribe as subscribeTurns,
+  takeBackLast as takeBackLastTurn,
   takeLastQueued,
   takeQueued,
   takeQueuedItem,
@@ -50,6 +53,8 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import ContextUsagePanel from "../components/ContextUsagePanel";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import ErrorModal from "../components/modals/ErrorModal";
+import DropFollowingDialog from "../components/modals/DropFollowingDialog";
+import InlineMessageEditor from "../components/InlineMessageEditor";
 import {
   AlertTriangle,
   Copy,
@@ -59,6 +64,7 @@ import {
   Pencil,
   RotateCcw,
   Star,
+  Trash2,
 } from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
@@ -99,6 +105,12 @@ import {
   hasStripEvents,
   manualCompactions,
 } from "../utils/traceEvents";
+import {
+  anotherMessageFollows,
+  keptFromSeparator,
+  messageGestures,
+} from "../utils/messageGestures";
+import { readMessageRecord } from "../utils/messageRecord";
 
 const log = createLogger("ConversationPage");
 
@@ -355,6 +367,9 @@ const turnTail = (snapshot, fetched) => {
     content: user.content,
     images: user.images,
     attachmentNames: user.attachmentNames,
+    // The turn's name: a compaction of this turn names it as the first
+    // message it kept (`keptFromSeparator`).
+    clientTurnId: turnId,
     local: true,
   });
   const { settled, live, queue, retracting } = snapshot;
@@ -409,9 +424,10 @@ const turnTail = (snapshot, fetched) => {
   // Below the live answer, so they move down as it grows; each keeps its id
   // when it becomes the live turn, and settles in place.
   for (const queued of queue) {
-    // A regenerate waiting its turn shows nothing yet: the old exchange stays
-    // as it is until the engine is free (it is the answer's own pending line).
-    if (queued.regenerate) {
+    // An edit or a regenerate waiting its turn shows nothing yet: the old
+    // exchange stays as it is until the engine is free (its own pending line
+    // says it waits).
+    if (queued.regenerate || queued.edit) {
       continue;
     }
     tail.push({
@@ -541,6 +557,12 @@ export default function ConversationPage() {
     };
   }, [id]);
 
+  // "Edit this message" (1.5.0): the message whose inline composer is open,
+  // `{rowId, initial}` (`initial` its record, read back for the composer), or
+  // null; and the confirmation an edit or a regenerate waits on when another
+  // message follows, `{run}` (what Confirm does), or null.
+  const [editing, setEditing] = useState(null);
+  const [confirming, setConfirming] = useState(null);
   // The page-local notices start over while rendering, so no render shows the
   // previous conversation's state under the new id; the usage epoch moves in
   // the effect.
@@ -552,6 +574,8 @@ export default function ConversationPage() {
     setCommandNotice(null);
     setContextPanels([]);
     setEphemeral(false);
+    setEditing(null);
+    setConfirming(null);
   }
   useEffect(() => {
     contextEpochRef.current += 1;
@@ -1161,6 +1185,13 @@ export default function ConversationPage() {
     [messages, turnSnapshot]
   );
 
+  // The separator of the last automatic compaction moves above the first
+  // message it kept (`keptFromSeparator`): what is above it is the summarized
+  // part, and that message, the one of the turn the compaction fired in,
+  // stays editable. Read over the whole thread, the store's bubbles
+  // included, so it is in place while the turn still streams.
+  const movedSeparator = useMemo(() => keptFromSeparator(displayedMessages), [displayedMessages]);
+
   // Auto-scroll only when the user hasn't scrolled up. It follows the
   // rendered list — the store's tail changes on every flush — so coming back
   // to a streaming conversation lands at the bottom too.
@@ -1397,75 +1428,151 @@ export default function ConversationPage() {
     }
   }, [messages, hiddenNewUserId, id]);
 
-  // "Regenerate the answer" belongs to the conversation's LAST exchange: its
-  // answer (a finished one, a red error, "Answer interrupted"), or the last
-  // question when it has none (messages put back after a restart). Only
-  // persisted rows qualify: the target is named by its row id.
-  const lastExchange = (() => {
-    if (messages.length === 0) {
-      return null;
-    }
-    const last = messages[messages.length - 1];
-    if (last.sender === "user") {
-      return typeof last.id === "number" ? { row: last, answerId: null } : null;
-    }
-    if (last.sender !== "llm") {
-      return null;
-    }
-    for (let i = messages.length - 2; i >= 0; i -= 1) {
-      if (messages[i].sender === "user") {
-        return typeof messages[i].id === "number" ? { row: messages[i], answerId: last.id } : null;
-      }
-    }
-    return null;
-  })();
-  // A regenerate waiting its turn behind another conversation's: the exchange
-  // says so, and can cancel it (Stop and Escape do too).
-  const regeneratePending = turnSnapshot.queue.some((queued) => queued.regenerate);
-  // Offered never while a turn of this conversation is live, settling,
-  // waiting or being taken back, and never on older rows. A turn that failed
-  // with nothing persisted (a 503, a reused turn id) leaves its red bubble in
-  // the tail as a settled turn: nothing is offered until a refetch releases
-  // it, and not on the previous exchange meanwhile -- the user resends.
-  const regenerateTarget =
+  // What the messages offer (1.5.0, utils/messageGestures.js): "Edit this
+  // message" on every message of the user, "Regenerate the answer" on every
+  // answer (and on a message without one), "Delete" on the last exchange;
+  // never in the summarized part. None of them while this conversation has a
+  // turn live, settling, waiting or being taken back, a rewrite's old rows
+  // still out of the thread, or a /compact running: the persisted rows are
+  // then not the whole conversation. A turn that failed with nothing
+  // persisted (a 503, a reused turn id) leaves its red bubble in the tail as
+  // a settled turn: nothing is offered until a refetch releases it -- the
+  // user resends. Edit and Regenerate need the conversation's model; the
+  // take-back loads none.
+  const gesturesOpen = !(
     turnSnapshot.live ||
     turnSnapshot.settled ||
     turnSnapshot.retracting ||
+    turnSnapshot.takingBack ||
     turnSnapshot.hidden ||
     turnSnapshot.queue.length > 0 ||
-    compactingHere ||
-    isModelOrphaned
-      ? null
-      : lastExchange;
-
-  const regenerateAnswer = () => {
-    if (!regenerateTarget) {
-      return;
+    compactingHere
+  );
+  const gestures = useMemo(
+    () => (gesturesOpen ? messageGestures(messages) : new Map()),
+    [gesturesOpen, messages]
+  );
+  const rewritesOpen = gesturesOpen && !isModelOrphaned;
+  // An edit or a regenerate waiting its turn behind another conversation's:
+  // its line says so under the message (an edit) or the answer (a
+  // regenerate) it rewrites from, and can cancel it (Stop and Escape do too).
+  const pendingRewrite = turnSnapshot.queue.find((queued) => queued.regenerate || queued.edit);
+  const pendingRewriteRowId = (() => {
+    if (!pendingRewrite) return null;
+    const at = messages.findIndex((m) => m.id === pendingRewrite.rewriteOf);
+    if (pendingRewrite.regenerate && messages[at + 1] && messages[at + 1].sender !== "user") {
+      return messages[at + 1].id;
     }
-    const { row } = regenerateTarget;
+    return pendingRewrite.rewriteOf;
+  })();
+  const cancelPendingRewrite = () => {
+    const edits = cancelQueuedRewrite(id);
+    if (edits.length > 0) queueRestore(id, composerContentOf(edits));
+  };
+
+  // The newest persisted row: only rows a turn itself creates may cover its
+  // bubbles (#303), and a rewrite's old rows end there.
+  const newestRowId = () =>
+    Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0)));
+
+  // An edit or a regenerate drops the messages after its source message:
+  // when another message of the user follows, the one generic confirmation
+  // asks first (the same for both gestures, naming nothing); the last
+  // message, or the last answer, asks nothing.
+  const confirmIfFollowed = (sourceRowId, run) => {
+    if (anotherMessageFollows(messages, sourceRowId)) {
+      setConfirming({ run });
+    } else {
+      run();
+    }
+  };
+  const confirmDropFollowing = () => {
+    const pending = confirming;
+    setConfirming(null);
+    pending?.run();
+  };
+
+  // The view follows the new answer, wherever the rewritten message was.
+  const followNewTurn = () => {
     clearTimeout(scrollCheckTimerRef.current);
     userScrolledUpRef.current = false;
     setScrolledUp(false);
     clearContextPanels();
     setCommandNotice(null);
-    regenerateTurn(id, {
-      userMessageId: row.id,
-      question: row.content,
-      images: row.images ?? [],
-      attachmentNames: row.attachmentNames?.length
-        ? row.attachmentNames
-        : getAttachmentNames(row.content),
-      baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
+    clearRegenerateNotice(id);
+    clearEditNotice(id);
+  };
+
+  const regenerateAnswer = (sourceRowId) => {
+    const row = messages.find((m) => m.id === sourceRowId);
+    if (!row || !rewritesOpen) {
+      return;
+    }
+    confirmIfFollowed(row.id, () => {
+      followNewTurn();
+      regenerateTurn(id, {
+        userMessageId: row.id,
+        question: row.content,
+        images: row.images ?? [],
+        attachmentNames: row.attachmentNames?.length
+          ? row.attachmentNames
+          : getAttachmentNames(row.content),
+        baselineRowId: newestRowId(),
+      });
     });
   };
 
-  // A regenerate that wrote nothing (refused, or never answered): the old
-  // rows are back and the notice says why, in the interface language. It is
-  // the store's until the user closes it, sends or leaves.
+  // "Edit this message": its record (the words as typed, its images read
+  // again from their files, its documents) prefills the inline composer.
+  const openEditor = async (row) => {
+    const conversationId = id;
+    const initial = await readMessageRecord(row);
+    if (idRef.current !== conversationId) return;
+    setEditing({ rowId: row.id, initial });
+  };
+  const submitEdit = (content) => {
+    const rowId = editing?.rowId;
+    if (rowId === undefined || rowId === null || !rewritesOpen) {
+      return;
+    }
+    confirmIfFollowed(rowId, () => {
+      setEditing(null);
+      followNewTurn();
+      editTurn(id, {
+        editOfMessageId: rowId,
+        question: content.question,
+        images: content.images,
+        imagePaths: content.imagePaths,
+        attachments: content.attachments,
+        baselineRowId: newestRowId(),
+      });
+    });
+  };
+  // The edited message left the thread (taken back, rewritten elsewhere):
+  // its composer closes.
+  const editingRowId = editing?.rowId ?? null;
+  const editingGone = editingRowId !== null && !messages.some((m) => m.id === editingRowId);
+  if (editingGone) {
+    setEditing(null);
+  }
+
+  // A rewrite that wrote nothing (refused, or never answered): the old rows
+  // are back and the notice says why, in the interface language (an edit's
+  // content is back in the composer). It is the store's until the user
+  // closes it, sends or leaves.
   const regenerateNotice = turnSnapshot.regenerateNotice
     ? errorNotice(`chat:regenerate.${turnSnapshot.regenerateNotice}`)
     : null;
-  useEffect(() => () => clearRegenerateNotice(id), [id]);
+  const editNotice = turnSnapshot.editNotice
+    ? errorNotice(`chat:edit.${turnSnapshot.editNotice}`)
+    : null;
+  useEffect(
+    () => () => {
+      clearRegenerateNotice(id);
+      clearEditNotice(id);
+    },
+    [id]
+  );
 
   // A sent message makes the /context snapshots stale, and drops any still
   // on its way. The turn itself belongs to the session store: it starts at
@@ -1480,7 +1587,7 @@ export default function ConversationPage() {
     if (taken.length === 0) return;
     queueRestore(id, composerContentOf(taken));
   };
-  useStopOnEscape(liveHere || regeneratePending, handleStop);
+  useStopOnEscape(liveHere || Boolean(pendingRewrite), handleStop);
 
   // Take back my message (1.4.0): the live turn is aborted and its exchange
   // removed, and the composer gets the message back with its images and
@@ -1510,6 +1617,50 @@ export default function ConversationPage() {
     }
   };
 
+  // "Delete" on the last exchange once its turn has ended (1.5.0): the
+  // backend removes the last message and everything after it, by the
+  // message's turn name, and the composer gets the message back from its
+  // record -- read BEFORE the removal, which deletes a pasted image's file.
+  // Repeated, it unpicks the conversation from the end, up to the summarized
+  // part. A refusal leaves the thread as it is and says why; a request the
+  // backend did not confirm hands the message back all the same (nothing
+  // typed is lost) and says so.
+  const takingBackRef = useRef(false);
+  const handleTakeBackLast = async ({ clientTurnId, sourceRowId }) => {
+    const row = messages.find((m) => m.id === sourceRowId);
+    if (!row || takingBackRef.current) return;
+    takingBackRef.current = true;
+    const conversationId = id;
+    try {
+      const content = await readMessageRecord(row);
+      const result = await takeBackLastTurn(conversationId, {
+        clientTurnId,
+        fromRowId: sourceRowId,
+      });
+      if (!result) return;
+      const here = String(idRef.current) === String(conversationId);
+      if (result.refused) {
+        if (here) setCommandNotice(errorNotice(`chat:takeBackRefused.${result.refused}`));
+        return;
+      }
+      // As for a live take-back: a pasted image's file went with the
+      // exchange, so it comes back with no path and the composer saves it
+      // again from its bytes; a picked file is never the backend's to delete.
+      const user = result.removed
+        ? {
+            ...content,
+            imagePaths: content.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
+          }
+        : content;
+      queueRestore(conversationId, composerContentOf([user]));
+      if (result.failed && here) {
+        setCommandNotice(errorNotice("chat:message.takeBackFailed"));
+      }
+    } finally {
+      takingBackRef.current = false;
+    }
+  };
+
   // A queued message comes back into the composer to be edited (a click on
   // it, or Arrow Up in an empty composer for the last one): it leaves the
   // queue, and lands above anything typed, like every restore.
@@ -1533,6 +1684,7 @@ export default function ConversationPage() {
     clearContextPanels();
     setCommandNotice(null);
     clearRegenerateNotice(id);
+    clearEditNotice(id);
     sendTurn(id, {
       question,
       images,
@@ -1627,9 +1779,30 @@ export default function ConversationPage() {
               const traceLive = showTrace && !!msg.streaming && !msg.content;
               // Where a compaction took over (#614): separators above the
               // strip and the bubble, error turns included; a /compact run
-              // saved on this answer (#585) below it.
-              const compactions = !isUser ? automaticCompactions(traceEvents) : [];
-              const manualRuns = !isUser ? manualCompactions(traceEvents) : [];
+              // saved on this answer (#585) below it. The last automatic one
+              // sits above the first message it kept instead, when that
+              // message is on screen (`movedSeparator`). A marker a
+              // truncation parked on a message of the user is drawn there.
+              const movedHere = movedSeparator?.carrierRowId === msg.id;
+              const compactions = [
+                ...(movedSeparator?.aboveRowId === msg.id ? [movedSeparator.event] : []),
+                ...automaticCompactions(msg.trace).filter(
+                  (event) => !movedHere || event !== movedSeparator.event
+                ),
+              ];
+              const manualRuns = manualCompactions(msg.trace);
+              // What this message offers (1.5.0): see `gestures` above.
+              const offered = gestures.get(msg.id);
+              const offersEdit = isUser && rewritesOpen && Boolean(offered?.edit);
+              const regenerateFrom = rewritesOpen ? (offered?.regenerate ?? null) : null;
+              const takeBackOffer = offered?.takeBack ?? null;
+              const isEditing = editingRowId !== null && msg.id === editingRowId;
+              // The rows a take-back in flight removes stay, dimmed, until the
+              // backend answers.
+              const dimmedByTakeBack =
+                turnSnapshot.takingBack !== null &&
+                typeof msg.id === "number" &&
+                msg.id >= turnSnapshot.takingBack.fromRowId;
 
               // Show TypingIndicator on the streaming assistant bubble before
               // its first content, but not once the live trace strip has taken
@@ -1692,18 +1865,7 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
-              // The last answer, or the last question when it has none.
-              const isLastExchangeRow =
-                !!lastExchange &&
-                (isUser
-                  ? lastExchange.answerId === null && msg.id === lastExchange.row.id
-                  : msg.id === lastExchange.answerId);
-              const waitsToRegenerate = regeneratePending && isLastExchangeRow;
-              const offersRegenerate =
-                !!regenerateTarget &&
-                (isUser
-                  ? regenerateTarget.answerId === null && msg.id === regenerateTarget.row.id
-                  : msg.id === regenerateTarget.answerId);
+              const waitsToRewrite = pendingRewriteRowId !== null && msg.id === pendingRewriteRowId;
               // A message waiting its turn: its own bubble, which a click (or
               // Enter / Space) brings back into the composer.
               if (msg.queuedTurnId) {
@@ -1733,14 +1895,24 @@ export default function ConversationPage() {
                   data-error={isError}
                   data-interrupted={isInterrupted}
                   data-curated-kind={isUser ? undefined : curatedErrorOf(msg.trace)?.kind}
-                  aria-busy={msg.retracting || undefined}
-                  className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting ? "opacity-60" : ""}`}
+                  aria-busy={msg.retracting || dimmedByTakeBack || undefined}
+                  className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting || dimmedByTakeBack ? "opacity-60" : ""}`}
                 >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
                   {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
+                  {/* Edit this message: the inline composer takes the place
+                      of the message's images, documents and bubble. */}
+                  {isEditing && (
+                    <InlineMessageEditor
+                      initial={editing.initial}
+                      onSend={submitEdit}
+                      onCancel={() => setEditing(null)}
+                      sendDisabled={!rewritesOpen}
+                    />
+                  )}
                   {/* Attached images: their OWN glass panel (chat-header
                       material), a sibling of the text bubble, not nested in it. */}
-                  {hasImages && (
+                  {!isEditing && hasImages && (
                     <div
                       className={[
                         "mb-2 w-fit max-w-[75%] rounded-2xl p-2",
@@ -1762,7 +1934,7 @@ export default function ConversationPage() {
                   )}
 
                   {/* Attached documents: a chip per file, above the bubble. */}
-                  {hasAttachments && (
+                  {!isEditing && hasAttachments && (
                     <div className="mb-2 flex w-fit max-w-[75%] flex-wrap gap-2">
                       {attachmentNames.map((name, i) => (
                         <span
@@ -1780,7 +1952,8 @@ export default function ConversationPage() {
                       no empty bubble shows beneath the picture or the chips. */}
                   {/* An interrupted answer with nothing before its line has
                       no bubble: the label below takes its place. */}
-                  {!(isInterrupted && !displayText) &&
+                  {!isEditing &&
+                    !(isInterrupted && !displayText) &&
                     ((!hasImages && !hasAttachments) ||
                       displayText ||
                       msg.imageRefusals?.length > 0 ||
@@ -1882,38 +2055,46 @@ export default function ConversationPage() {
                       {t("chat:message.interrupted")}
                     </div>
                   )}
-                  {waitsToRegenerate && (
+                  {dimmedByTakeBack && msg.id === messages.at(-1)?.id && (
+                    <div
+                      role="status"
+                      className="flex items-center gap-1 px-1 text-xs italic text-[var(--ink-faint)]"
+                    >
+                      <Loader2 size={12} className="animate-spin" aria-hidden />
+                      {t("chat:message.takingBack")}
+                    </div>
+                  )}
+                  {waitsToRewrite && (
                     <span className="flex items-center gap-2 text-xs italic text-gray-400">
                       <Loader2 size={14} className="animate-spin" aria-hidden />
-                      {t("chat:regenerate.waiting")}
+                      {t(pendingRewrite.edit ? "chat:edit.waiting" : "chat:regenerate.waiting")}
                       <button
                         type="button"
-                        onClick={() => cancelQueuedRegenerate(id)}
+                        onClick={cancelPendingRewrite}
                         className="not-italic underline hover:text-white transition-colors"
                       >
-                        {t("chat:regenerate.cancel")}
+                        {t(pendingRewrite.edit ? "chat:edit.cancel" : "chat:regenerate.cancel")}
                       </button>
                     </span>
                   )}
-                  <div className="flex mt-1 space-x-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <div
+                    className={`flex mt-1 space-x-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 ${isEditing ? "hidden" : ""}`}
+                  >
                     {/* Take back my message: only on the message whose
-                        answer is being written. Never on a regenerate's
-                        question: its row predates the turn, and retracting
-                        the turn would remove the question itself. Stop is
-                        the way out of a regenerate. */}
-                    {isUser &&
-                      liveHere &&
-                      !turnSnapshot.live.regenerate &&
-                      isLiveUserMessage(msg) && (
-                        <button
-                          type="button"
-                          onClick={handleTakeBack}
-                          className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
-                        >
-                          <Pencil size={14} aria-hidden />
-                          {t("chat:message.takeBack")}
-                        </button>
-                      )}
+                        answer is being written. Never on an edit's or a
+                        regenerate's message: the turn rewrites the
+                        conversation from it, and Stop is its way out. */}
+                    {isUser && liveHere && !turnSnapshot.live.rewrite && isLiveUserMessage(msg) && (
+                      <button
+                        type="button"
+                        data-testid="message-take-back"
+                        onClick={handleTakeBack}
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                      >
+                        <Pencil size={14} aria-hidden />
+                        {t("chat:message.takeBack")}
+                      </button>
+                    )}
                     {/* Copy button */}
                     <button
                       onClick={() => {
@@ -1946,15 +2127,41 @@ export default function ConversationPage() {
                         fill={starredIds[msg.id] ? "currentColor" : "none"}
                       />
                     </button>
-                    {offersRegenerate && (
+                    {offersEdit && (
                       <button
                         type="button"
-                        onClick={regenerateAnswer}
+                        data-testid="message-edit"
+                        onClick={() => openEditor(msg)}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors"
+                        title={t("chat:message.edit")}
+                        aria-label={t("chat:message.edit")}
+                      >
+                        <Pencil size={16} />
+                      </button>
+                    )}
+                    {regenerateFrom !== null && (
+                      <button
+                        type="button"
+                        data-testid="message-regenerate"
+                        onClick={() => regenerateAnswer(regenerateFrom)}
                         className="text-gray-400 hover:text-white focus-visible:text-white transition-colors"
                         title={t("chat:message.regenerate")}
                         aria-label={t("chat:message.regenerate")}
                       >
                         <RotateCcw size={16} />
+                      </button>
+                    )}
+                    {/* Delete: the last exchange, once its turn has ended. */}
+                    {takeBackOffer && (
+                      <button
+                        type="button"
+                        data-testid="message-take-back-last"
+                        onClick={() => handleTakeBackLast(takeBackOffer)}
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white focus-visible:text-white transition-colors"
+                        title={t("chat:message.takeBackLastHint")}
+                      >
+                        <Trash2 size={14} aria-hidden />
+                        {t("chat:message.takeBackLast")}
                       </button>
                     )}
                   </div>
@@ -2044,6 +2251,7 @@ export default function ConversationPage() {
             )}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <CommandNotice notice={regenerateNotice} onDismiss={() => clearRegenerateNotice(id)} />
+            <CommandNotice notice={editNotice} onDismiss={() => clearEditNotice(id)} />
             {/* Where a message that did not start at once waits. One per
                 conversation: coming back to one shows only a recent notice. */}
             <QueueNotice key={id} notice={turnSnapshot.queueNotice} />
@@ -2086,6 +2294,14 @@ export default function ConversationPage() {
         models={models}
         onPickModel={pickModel}
         onCompact={compactConversation}
+      />
+
+      {/* An edit or a regenerate above another message of the user: what
+          follows leaves. One dialog for both, naming nothing. */}
+      <DropFollowingDialog
+        isOpen={confirming !== null}
+        onConfirm={confirmDropFollowing}
+        onClose={() => setConfirming(null)}
       />
 
       {/* The Markdown export failed (#430). */}

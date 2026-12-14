@@ -19,7 +19,7 @@ const STRIP_KINDS = new Set(["thinking", "tool_call", "tool_result"]);
 
 const isEvent = (e) => !!e && typeof e === "object";
 
-const isCompactionDone = (e) => isEvent(e) && e.t === "compaction" && e.phase === "done";
+export const isCompactionDone = (e) => isEvent(e) && e.t === "compaction" && e.phase === "done";
 
 /** Whether the trace holds anything the reasoning strip renders. */
 export function hasStripEvents(trace) {

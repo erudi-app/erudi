@@ -206,13 +206,23 @@ describe("Take back my message on the conversation page", () => {
     expect(document.activeElement).toBe(buttons[0]);
   });
 
-  it("is not offered once the turn has ended", async () => {
+  it("gives way to Delete on the answer once the turn has ended", async () => {
     queryStream = () => finishedStream();
     await renderPage();
+    conversationRows = [
+      { id: 1, sender: "user", content: "earlier" },
+      { id: 2, sender: "user", content: "my question", client_turn_id: "turn-2" },
+      { id: 3, sender: "llm", content: "ok" },
+    ];
     act(() => sendTurn("7", { question: "my question" }));
     await waitFor(() => expect(getSnapshot("7").live).toBeNull());
     await waitFor(() => expect(queries).toHaveLength(1));
     expect(screen.queryByRole("button", { name: TAKE_BACK })).toBeNull();
+    // The finished exchange is taken back from its answer (1.5.0).
+    const deleteButton = await screen.findByRole("button", { name: "Delete" });
+    expect(screen.getByText("ok").closest('[data-testid="message"]').contains(deleteButton)).toBe(
+      true
+    );
   });
 
   it("aborts, retracts by the turn id and restores the message with its images and documents", async () => {

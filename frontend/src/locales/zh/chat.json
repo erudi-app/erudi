@@ -218,7 +218,10 @@
     "takeBack": "收回我的消息",
     "takingBack": "正在收回消息…",
     "takeBackFailed": "无法确认收回。你的消息已回到输入框；原来的那条可能仍在对话中。",
-    "regenerate": "重新生成回答"
+    "regenerate": "重新生成回答",
+    "edit": "编辑这条消息",
+    "takeBackLast": "删除",
+    "takeBackLastHint": "删除这条回答，并把我的消息放回输入框"
   },
   "queue": {
     "label": "排队中",
@@ -231,14 +234,39 @@
     }
   },
   "regenerate": {
-    "not_last_turn": "无法重新生成这个回答：这个问题之后现在还有另一条消息。",
     "nothing_to_regenerate": "没有可重新生成的内容：该问题已不在对话中。",
+    "summarized_zone": "这条消息属于对话中已被摘要的部分；无法回到摘要之前。",
     "turn_in_progress": "无法重新生成这个回答：对话仍在处理中。请在它结束后重试。",
     "history_unclear": "无法重新生成这个回答：无法安全地匹配对话历史，因此没有做任何更改。",
     "failed": "无法重新生成回答；对话保持原样。",
     "unsure": "连接已中断；回答可能尚未重新生成。对话显示其当前状态。",
     "waiting": "正在等待重新生成回答…",
     "cancel": "取消"
+  },
+  "edit": {
+    "nothing_to_edit": "没有可编辑的内容：这条消息已不在对话中。你的文字已放回输入框。",
+    "summarized_zone": "这条消息属于对话中已被摘要的部分；无法回到摘要之前。你的文字已放回输入框。",
+    "turn_in_progress": "无法编辑这条消息：对话仍在忙。你的文字已放回输入框；请在完成后再试。",
+    "history_unclear": "无法编辑这条消息：无法安全地匹配对话历史，因此没有做任何更改。你的文字已放回输入框。",
+    "failed": "无法编辑这条消息；对话保持原样。你的文字已放回输入框。",
+    "unsure": "连接已断开；这条消息可能没有被编辑。你的文字已放回输入框，对话显示的是当前状态。",
+    "waiting": "正在等待发送编辑后的消息…",
+    "cancel": "取消"
+  },
+  "takeBackRefused": {
+    "summarized_zone": "这条消息属于对话中已被摘要的部分；无法回到摘要之前。",
+    "not_last_turn": "这次交流已不是最后一次：没有删除任何内容。"
+  },
+  "editor": {
+    "label": "编辑你的消息",
+    "send": "发送",
+    "removeImage": "移除图片 {{index}}",
+    "removeDocument": "移除 {{name}}"
+  },
+  "dropFollowing": {
+    "title": "删除后续内容？",
+    "body": "后面的消息将被删除。",
+    "confirm": "确认"
   },
   "thread": {
     "backToBottom": "回到最新消息"
@@ -254,9 +282,7 @@
     "memory_one": "已将 {{count}} 条之前的消息总结为摘要，以适应这台电脑的内存",
     "memory_other": "已将 {{count}} 条之前的消息总结为摘要，以适应这台电脑的内存",
     "memoryNoCount": "已将之前的消息总结为摘要，以适应这台电脑的内存",
-    "lost": "之前的消息无法总结，已从模型可见的内容中移除。",
     "showSummary": "显示摘要",
-    "showKeptSummary": "显示模型保留的摘要",
     "hideSummary": "隐藏摘要",
     "manual_one": "您已将 {{count}} 条之前的消息总结为摘要。",
     "manual_other": "您已将 {{count}} 条之前的消息总结为摘要。",
