@@ -1229,7 +1229,11 @@ fetched):
 - **Regenerate the answer** (a circular arrow) on every answer — finished, red error or "Answer
   interrupted" — and on a message of the user that has no answer of its own;
 - **Delete** (a bin icon and the label) on the last exchange: on the last answer, or on the last
-  message of the user when it has no answer.
+  message of the user when it has no answer; its tooltip and accessible name say what it does
+  ("Delete this answer and put my message back in the composer", or "Delete this message and put
+  it back in the composer").
+
+Every action shows the app's green focus ring when reached with the keyboard.
 
 None of them is offered while this conversation has an answer being written, a turn settling,
 messages waiting in its queue, a take-back in flight, a rewrite's old rows still out of the thread
@@ -1238,7 +1242,10 @@ or a `/compact` running, nor on a row of the summarized part: the backend marks 
 marked rows and Delete when the last message of the user is marked — the same rule the backend's
 `summarized_zone` refusal applies, so a gesture shown is a gesture the backend accepts. Edit and
 Delete name the message by its turn (`client_turn_id`): a row stored before 1.4.0 offers neither.
-Edit and Regenerate need the conversation's model; Delete loads none.
+Regenerate names the row, and the backend aligns a message without a turn name by its text, as the
+conversation's last message only: such a message regenerates only while no other message of the
+user follows it (elsewhere the backend answers `history_unclear`). Edit and Regenerate need the
+conversation's model; Delete loads none.
 
 **The confirmation.** An edit or a regenerate drops everything after its message. When at least
 one other message of the user follows that message (the one edited, or the one the regenerated
@@ -1254,7 +1261,10 @@ the words as typed, the images read again from their files through the main proc
 reader (an image that cannot be read is left out, one `WARNING` in the renderer log), and the
 documents as chips. The text is edited, an image or a document is removed with its cross; Enter or
 Send sends (after the confirmation when it applies), Shift+Enter breaks the line, Escape or Cancel
-closes it. The edit runs as a turn of the store (`edit`): the edited message and everything after
+closes it and gives the focus back to the message's Edit button. Its box takes the green focus cue
+of the app's fields. A message that stops being editable while its composer is open (the
+conversation busy, or the message now in the summarized part after a compaction) keeps the
+composer and its text, Send disabled. The edit runs as a turn of the store (`edit`): the edited message and everything after
 it are out of the thread at once, the edited message shows with its new answer streaming, and the
 refetch at its end brings the stored rows. The title is never touched, and the star of the edited
 message falls.
@@ -1285,7 +1295,10 @@ from its bytes) and its documents — above anything typed, and the thread is re
 again, it takes back the exchange before, unpicking the conversation from the end until the
 summarized part, where it is no longer offered. A refusal (`summarized_zone`, `not_last_turn`, a
 409) leaves the thread as it is, puts nothing in the composer and says why; a request the backend
-did not confirm hands the message back all the same and says the take-back could not be confirmed.
+did not confirm hands the message back all the same and says the take-back could not be confirmed;
+a backend that removed nothing (`removed: false`: the exchange was already gone) hands nothing
+back, and the thread read again shows the conversation as it is. One take-back runs at a time per
+conversation, and none while the conversation is being deleted.
 An emptied conversation takes the default name back and its next first message is titled again.
 
 **The Summary separator** of the conversation's last automatic compaction is drawn above the first
@@ -2644,7 +2657,9 @@ answer text from the `model` node only.
   the working window smaller than the allocated one, or the allocated window is unknown and the
   working window comes from the memory ceiling alone. N counts the user messages and the answers
   summarized; with N at 0 the line names no number. "Show summary" reveals the summary as plain
-  text, its inline `<think>` blocks removed when the model wrote any. A turn that compacts
+  text, its inline `<think>` blocks removed when the model wrote any. A separator stored with
+  `summary_lost: true` says "Earlier messages could not be summarized and were dropped from what
+  the model sees." and offers the summary it carries, when there is one. A turn that compacts
   several times shows one separator per compaction, in order. The stored event also carries
   `kept_from`, the first message the compaction kept, which the summarized-zone rule reads (see
   [Edit a message](#edit-a-message)): the conversation's last automatic separator is drawn above

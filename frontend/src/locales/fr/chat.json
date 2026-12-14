@@ -221,7 +221,8 @@
     "regenerate": "Relancer la réponse",
     "edit": "Modifier ce message",
     "takeBackLast": "Supprimer",
-    "takeBackLastHint": "Supprimer cette réponse et remettre mon message dans la zone de saisie"
+    "takeBackLastHint": "Supprimer cette réponse et remettre mon message dans la zone de saisie",
+    "takeBackLastMessageHint": "Supprimer ce message et le remettre dans la zone de saisie"
   },
   "queue": {
     "label": "En file d'attente",
@@ -282,7 +283,9 @@
     "memory_one": "{{count}} message précédent a été résumé pour tenir dans la mémoire de cet ordinateur",
     "memory_other": "{{count}} messages précédents ont été résumés pour tenir dans la mémoire de cet ordinateur",
     "memoryNoCount": "Les messages précédents ont été résumés pour tenir dans la mémoire de cet ordinateur",
+    "lost": "Les messages précédents n'ont pas pu être résumés et ont été retirés de ce que voit le modèle.",
     "showSummary": "Afficher le résumé",
+    "showKeptSummary": "Afficher le résumé que le modèle conserve",
     "hideSummary": "Masquer le résumé",
     "manual_one": "Vous avez résumé {{count}} message précédent.",
     "manual_other": "Vous avez résumé {{count}} messages précédents.",

@@ -1548,8 +1548,25 @@ export default function ConversationPage() {
       });
     });
   };
+  // Cancel or Escape: the composer closes and the focus goes back to the
+  // message's Edit button (after the render that shows it again).
+  const refocusEditRef = useRef(null);
+  const closeEditor = () => {
+    refocusEditRef.current = editing?.rowId ?? null;
+    setEditing(null);
+  };
+  useEffect(() => {
+    const rowId = refocusEditRef.current;
+    if (editing !== null || rowId === null) return;
+    refocusEditRef.current = null;
+    document
+      .querySelector(`[data-testid="message"][data-row-id="${rowId}"] [data-testid="message-edit"]`)
+      ?.focus();
+  }, [editing]);
   // The edited message left the thread (taken back, rewritten elsewhere):
-  // its composer closes.
+  // its composer closes. One that is no longer editable (in the summarized
+  // part after a compaction, or while the conversation is busy) stays open,
+  // Send disabled.
   const editingRowId = editing?.rowId ?? null;
   const editingGone = editingRowId !== null && !messages.some((m) => m.id === editingRowId);
   if (editingGone) {
@@ -1624,13 +1641,16 @@ export default function ConversationPage() {
   // Repeated, it unpicks the conversation from the end, up to the summarized
   // part. A refusal leaves the thread as it is and says why; a request the
   // backend did not confirm hands the message back all the same (nothing
-  // typed is lost) and says so.
-  const takingBackRef = useRef(false);
+  // typed is lost) and says so; a backend that removed nothing (the exchange
+  // was already gone, the thread read again shows it) hands nothing back.
+  // One take-back at a time per conversation, from its click on: the record's
+  // read comes before the store's own gate.
+  const takingBackRef = useRef(new Set());
   const handleTakeBackLast = async ({ clientTurnId, sourceRowId }) => {
     const row = messages.find((m) => m.id === sourceRowId);
-    if (!row || takingBackRef.current) return;
-    takingBackRef.current = true;
-    const conversationId = id;
+    const conversationId = String(id);
+    if (!row || takingBackRef.current.has(conversationId)) return;
+    takingBackRef.current.add(conversationId);
     try {
       const content = await readMessageRecord(row);
       const result = await takeBackLastTurn(conversationId, {
@@ -1643,6 +1663,7 @@ export default function ConversationPage() {
         if (here) setCommandNotice(errorNotice(`chat:takeBackRefused.${result.refused}`));
         return;
       }
+      if (!result.removed && !result.failed) return;
       // As for a live take-back: a pasted image's file went with the
       // exchange, so it comes back with no path and the composer saves it
       // again from its bytes; a picked file is never the backend's to delete.
@@ -1657,7 +1678,7 @@ export default function ConversationPage() {
         setCommandNotice(errorNotice("chat:message.takeBackFailed"));
       }
     } finally {
-      takingBackRef.current = false;
+      takingBackRef.current.delete(conversationId);
     }
   };
 
@@ -1906,8 +1927,8 @@ export default function ConversationPage() {
                     <InlineMessageEditor
                       initial={editing.initial}
                       onSend={submitEdit}
-                      onCancel={() => setEditing(null)}
-                      sendDisabled={!rewritesOpen}
+                      onCancel={closeEditor}
+                      sendDisabled={!offersEdit}
                     />
                   )}
                   {/* Attached images: their OWN glass panel (chat-header
@@ -2089,7 +2110,7 @@ export default function ConversationPage() {
                         type="button"
                         data-testid="message-take-back"
                         onClick={handleTakeBack}
-                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors"
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
                       >
                         <Pencil size={14} aria-hidden />
                         {t("chat:message.takeBack")}
@@ -2106,7 +2127,7 @@ export default function ConversationPage() {
                           copiedTimerRef.current = setTimeout(() => setCopiedMessageId(null), 1000);
                         });
                       }}
-                      className="text-gray-400 hover:text-white transition-colors"
+                      className="text-gray-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
                       title={t("chat:message.copy")}
                     >
                       {copiedMessageId === msg.id ? (
@@ -2118,7 +2139,7 @@ export default function ConversationPage() {
                     {/* Star button */}
                     <button
                       onClick={() => toggleStar(msg.id)}
-                      className="text-gray-400 hover:text-white transition-colors"
+                      className="text-gray-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
                       title={t("chat:message.star")}
                     >
                       <Star
@@ -2132,7 +2153,7 @@ export default function ConversationPage() {
                         type="button"
                         data-testid="message-edit"
                         onClick={() => openEditor(msg)}
-                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors"
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
                         title={t("chat:message.edit")}
                         aria-label={t("chat:message.edit")}
                       >
@@ -2144,7 +2165,7 @@ export default function ConversationPage() {
                         type="button"
                         data-testid="message-regenerate"
                         onClick={() => regenerateAnswer(regenerateFrom)}
-                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors"
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
                         title={t("chat:message.regenerate")}
                         aria-label={t("chat:message.regenerate")}
                       >
@@ -2157,8 +2178,17 @@ export default function ConversationPage() {
                         type="button"
                         data-testid="message-take-back-last"
                         onClick={() => handleTakeBackLast(takeBackOffer)}
-                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white focus-visible:text-white transition-colors"
-                        title={t("chat:message.takeBackLastHint")}
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
+                        title={t(
+                          takeBackOffer.answered
+                            ? "chat:message.takeBackLastHint"
+                            : "chat:message.takeBackLastMessageHint"
+                        )}
+                        aria-label={t(
+                          takeBackOffer.answered
+                            ? "chat:message.takeBackLastHint"
+                            : "chat:message.takeBackLastMessageHint"
+                        )}
                       >
                         <Trash2 size={14} aria-hidden />
                         {t("chat:message.takeBackLast")}

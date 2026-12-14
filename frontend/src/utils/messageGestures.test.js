@@ -77,13 +77,21 @@ describe("messageGestures", () => {
 
   it("offers the take-back on the last answer, for the last message of the user", () => {
     const gestures = messageGestures([user(1), answer(2), user(3), answer(4)]);
-    expect(gestures.get(4).takeBack).toEqual({ clientTurnId: "turn-3", sourceRowId: 3 });
+    expect(gestures.get(4).takeBack).toEqual({
+      clientTurnId: "turn-3",
+      sourceRowId: 3,
+      answered: true,
+    });
     for (const id of [1, 2, 3]) expect(gestures.get(id).takeBack).toBe(null);
   });
 
   it("offers the take-back on the last message itself when it has no answer", () => {
     const gestures = messageGestures([user(1), answer(2), user(3)]);
-    expect(gestures.get(3).takeBack).toEqual({ clientTurnId: "turn-3", sourceRowId: 3 });
+    expect(gestures.get(3).takeBack).toEqual({
+      clientTurnId: "turn-3",
+      sourceRowId: 3,
+      answered: false,
+    });
     expect(gestures.get(2).takeBack).toBe(null);
   });
 
@@ -117,6 +125,22 @@ describe("messageGestures", () => {
     expect(gestures.get(2).takeBack).toBe(null);
     // Regenerate reads the message's row: the backend aligns an old one itself.
     expect(gestures.get(2).regenerate).toBe(1);
+  });
+
+  it("offers no Regenerate from a message without a turn name that another message follows", () => {
+    // The backend matches such a message by its text, as the last one only:
+    // anywhere else it answers history_unclear.
+    const gestures = messageGestures([
+      user(1, { client_turn_id: null }),
+      answer(2),
+      user(3),
+      answer(4),
+    ]);
+    expect(gestures.get(2).regenerate).toBe(null);
+    expect(gestures.get(4).regenerate).toBe(3);
+    // Unanswered and followed: the same.
+    const unanswered = messageGestures([user(1, { client_turn_id: null }), user(2), answer(3)]);
+    expect(unanswered.get(1).regenerate).toBe(null);
   });
 
   it("offers nothing on rows the store still holds (no persisted id)", () => {

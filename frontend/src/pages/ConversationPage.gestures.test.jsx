@@ -54,7 +54,10 @@ import { ERROR_SENTINEL } from "../utils/messageContent";
 
 const EDIT = "Edit this message";
 const REGENERATE = "Regenerate the answer";
-const DELETE = "Delete";
+// The Delete button's accessible name says what it does: the last answer
+// goes and its message comes back (or, with no answer, the message itself).
+const DELETE = "Delete this answer and put my message back in the composer";
+const DELETE_MESSAGE = "Delete this message and put it back in the composer";
 const IMG = "data:image/png;base64,AAAA";
 const PASTED_PATH = "/data/erudi/pasted-images/paste-1-abc.png";
 
@@ -189,6 +192,15 @@ describe("the hover actions", () => {
     }
     expect(screen.getAllByRole("button", { name: DELETE })).toHaveLength(1);
     expect(actionIn("third answer", DELETE)).toBeTruthy();
+    // Every action shows the app's focus ring from the keyboard.
+    for (const button of [
+      actionIn("second", EDIT),
+      actionIn("second answer", REGENERATE),
+      actionIn("third answer", DELETE),
+    ]) {
+      expect(button.className).toContain("focus-visible:ring-2");
+      expect(button.className).toContain("focus-visible:ring-emerald-400/60");
+    }
     // In the row revealed by hover and by keyboard focus.
     const row = actionIn("second", EDIT).parentElement;
     expect(row.className).toContain("group-hover:opacity-100");
@@ -325,13 +337,64 @@ describe("editing a message", () => {
     expect(queryBodies).toHaveLength(0);
   });
 
-  it("is cancelled without a trace", async () => {
+  it("is cancelled without a trace, the focus back on its Edit button", async () => {
     await renderWith(THREAD);
     fireEvent.click(actionIn("first", EDIT));
     fireEvent.click(await screen.findByTestId("message-editor-cancel"));
     expect(screen.queryByTestId("message-editor")).toBeNull();
     expect(screen.getByText("first")).toBeTruthy();
     expect(queryBodies).toHaveLength(0);
+    await waitFor(() => expect(document.activeElement).toBe(actionIn("first", EDIT)));
+  });
+
+  it("closed by Escape gives the focus back to its Edit button", async () => {
+    await renderWith(THREAD);
+    fireEvent.click(actionIn("second", EDIT));
+    const input = await screen.findByTestId("message-editor-input");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByTestId("message-editor")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(actionIn("second", EDIT)));
+  });
+
+  it("cannot be sent once its message is no longer editable (now in the summarized part)", async () => {
+    onQuery = () =>
+      streamOf(
+        { t: "turn", user_message_id: 17 },
+        { t: "answer", text: "fourth answer" },
+        { t: "done", user_message_id: 17, assistant_message_id: 18 }
+      );
+    await renderWith(THREAD);
+    fireEvent.click(actionIn("first", EDIT));
+    await screen.findByTestId("message-editor");
+    // A message sent from the composer compacts the conversation: the first
+    // exchange is now in the summarized part.
+    rows = [
+      user(11, "first", { summarized: true }),
+      answer(12, "first answer", { summarized: true }),
+      ...THREAD.slice(2),
+      user(17, "fourth"),
+      answer(18, "fourth answer"),
+    ];
+    act(() => sendTurn("7", { question: "fourth" }));
+    await waitFor(() => expect(getSnapshot("7").live).toBeNull());
+    await waitFor(() => expect(getSnapshot("7").settled).toBeNull());
+    await screen.findByText("fourth answer");
+    expect(screen.getByTestId("message-editor-send").disabled).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("message-editor-input"), { key: "Enter" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(queryBodies.filter((b) => b.edit_of_message_id !== undefined)).toHaveLength(0);
+  });
+
+  it("styles its focus the app's way: no form ring on the field, a green cue on the box", async () => {
+    await renderWith(THREAD);
+    fireEvent.click(actionIn("first", EDIT));
+    const input = await screen.findByTestId("message-editor-input");
+    for (const cls of ["border-0", "focus:outline-none", "focus:ring-0", "focus:shadow-none"]) {
+      expect(input.className).toContain(cls);
+    }
+    expect(screen.getByTestId("message-editor").className).toContain(
+      "focus-within:border-emerald-400/60"
+    );
   });
 
   it("refused (summarized_zone) puts the rows back, says why and hands the text to the composer", async () => {
@@ -416,6 +479,13 @@ describe("taking back the last exchange after its turn", () => {
     await waitFor(() => expect(box().value).toBe("last one\n\ntyped meanwhile"));
     expect(retracts).toEqual(["turn-13"]);
     expect(readImage).toHaveBeenCalledWith(PASTED_PATH);
+    // The record is read BEFORE the retract, which deletes a pasted image's file.
+    const retractCall = tracedFetchMock.mock.calls.findIndex(([url]) =>
+      String(url).endsWith("/retract")
+    );
+    expect(readImage.mock.invocationCallOrder[0]).toBeLessThan(
+      tracedFetchMock.mock.invocationCallOrder[retractCall]
+    );
     // The pasted image's file went with the exchange: saved again from its bytes.
     await waitFor(() => expect(savePasted).toHaveBeenCalledWith(IMG));
     expect(screen.getByText("report.pdf")).toBeTruthy();
@@ -434,6 +504,28 @@ describe("taking back the last exchange after its turn", () => {
     expect(alert.textContent).toMatch(/summarized part of the conversation/);
     expect(box().value).toBe("");
     expect(loggerMock.error).not.toHaveBeenCalled();
+  });
+
+  it("puts nothing back when the backend removed nothing", async () => {
+    retractAnswer = async () => ({
+      ok: true,
+      json: async () => ({ removed: false, title_reset: false }),
+    });
+    await renderWith(WITH_RECORD);
+    fireEvent.click(actionIn("last answer", DELETE));
+    await waitFor(() => expect(retracts).toEqual(["turn-13"]));
+    await waitFor(() => expect(getSnapshot("7").takingBack).toBeNull());
+    await act(async () => {});
+    expect(box().value).toBe("");
+    expect(screen.queryAllByTestId("composer-image")).toHaveLength(0);
+  });
+
+  it("on a last message without an answer, says it deletes that message", async () => {
+    await renderWith([user(11, "first"), answer(12, "first answer"), user(13, "unanswered")]);
+    const button = actionIn("unanswered", DELETE_MESSAGE);
+    expect(button).toBeTruthy();
+    expect(button.textContent).toBe("Delete");
+    expect(button.getAttribute("title")).toBe(DELETE_MESSAGE);
   });
 
   it("repeated, it unpicks the conversation from the end", async () => {

@@ -57,7 +57,7 @@ export default function InlineMessageEditor({ initial, onSend, onCancel, sendDis
   return (
     <div
       data-testid="message-editor"
-      className="ml-auto flex w-full max-w-[75%] flex-col gap-2 rounded-2xl rounded-tr-none border border-white/15 bg-[#191919] p-3 text-white"
+      className="ml-auto flex w-full max-w-[75%] flex-col gap-2 rounded-2xl rounded-tr-none border border-white/15 bg-[#191919] p-3 text-white transition-colors focus-within:border-emerald-400/60"
     >
       {images.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -114,14 +114,16 @@ export default function InlineMessageEditor({ initial, onSend, onCancel, sendDis
         onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
         rows={Math.min(10, Math.max(2, text.split("\n").length))}
-        className="w-full resize-none bg-transparent font-sans text-white outline-none placeholder:text-gray-500"
+        // The forms plugin styles every textarea (a border, a blue ring on
+        // focus): the box carries the app's green focus cue instead.
+        className="w-full resize-none border-0 bg-transparent p-0 font-sans text-white placeholder:text-gray-500 focus:shadow-none focus:outline-none focus:ring-0"
       />
       <div className="flex justify-end gap-2">
         <button
           type="button"
           data-testid="message-editor-cancel"
           onClick={onCancel}
-          className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-gray-100 transition hover:border-white/20 hover:bg-white/10"
+          className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-gray-100 transition hover:border-white/20 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
         >
           {t("common:actions.cancel")}
         </button>
@@ -130,7 +132,7 @@ export default function InlineMessageEditor({ initial, onSend, onCancel, sendDis
           data-testid="message-editor-send"
           onClick={send}
           disabled={empty || sendDisabled}
-          className="rounded-xl border border-emerald-400/40 bg-emerald-500/80 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-xl border border-emerald-400/40 bg-emerald-500/80 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
         >
           {t("chat:editor.send")}
         </button>

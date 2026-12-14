@@ -1412,13 +1412,19 @@ export async function retract(id, turnId) {
  * (`TAKE_BACK_REFUSALS`: the message is no longer the last one, or it sits in
  * the summarized part), nothing removed; `failed` when the backend did not
  * answer (the exchange may remain). Resolves null when a turn, a queued
- * message or another take-back holds the conversation. The page reads the
+ * message, another take-back or a delete holds the conversation. The page reads the
  * rows again either way; an emptied conversation is titled again at its next
  * first message.
  */
 export async function takeBackLast(id, { clientTurnId, fromRowId } = {}) {
   const record = ensureRecord(id);
-  if (record.live || record.queue.length > 0 || record.retractGate || !clientTurnId) {
+  if (
+    record.live ||
+    record.queue.length > 0 ||
+    record.retractGate ||
+    record.deleteGate ||
+    !clientTurnId
+  ) {
     return null;
   }
   let openGate;

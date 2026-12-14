@@ -56,7 +56,7 @@ import i18n from "../i18n";
 const conversationDetail = {
   id: 7,
   name: "Named chat",
-  messages: [{ id: 1, sender: "user", content: "x" }],
+  messages: [{ id: 1, sender: "user", content: "x", client_turn_id: "turn-1" }],
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -117,9 +117,9 @@ const lastRegenerate = () => regenerateButtons().at(-1);
 const texts = () => screen.queryAllByTestId("bubble").map((n) => n.textContent);
 
 const OLD = [
-  { id: 11, sender: "user", content: "first" },
+  { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
   { id: 12, sender: "llm", content: "first answer" },
-  { id: 13, sender: "user", content: "second" },
+  { id: 13, sender: "user", content: "second", client_turn_id: "turn-13" },
   { id: 14, sender: "llm", content: "second answer" },
 ];
 
@@ -153,7 +153,7 @@ describe("where Regenerate the answer is offered", () => {
     ["an interrupted answer", "[The answer was interrupted.]"],
   ])("is on a last answer that ended as %s", async (_label, content) => {
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content },
     ]);
 
@@ -162,9 +162,9 @@ describe("where Regenerate the answer is offered", () => {
 
   it("is on a last question that has no answer, never on a question that has one", async () => {
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content: "first answer" },
-      { id: 13, sender: "user", content: "put back after a restart" },
+      { id: 13, sender: "user", content: "put back after a restart", client_turn_id: "turn-13" },
     ]);
 
     const buttons = regenerateButtons();
@@ -247,7 +247,7 @@ describe("regenerating", () => {
     rows = [
       OLD[0],
       OLD[1],
-      { id: 15, sender: "user", content: "second" },
+      { id: 15, sender: "user", content: "second", client_turn_id: "turn-15" },
       { id: 16, sender: "llm", content: "a fresh answer" },
     ];
     await act(async () => {
@@ -265,7 +265,7 @@ describe("regenerating", () => {
   it("works on a last answer that ended in a red error", async () => {
     onQuery = () => openStreamOf({ t: "answer", text: "recovered" });
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content: `${ERROR_SENTINEL} I apologize, it failed.` },
     ]);
 
@@ -279,7 +279,7 @@ describe("regenerating", () => {
   it("works on an interrupted answer", async () => {
     onQuery = () => openStreamOf({ t: "answer", text: "complete this time" });
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content: "[The answer was interrupted.]" },
     ]);
 
@@ -291,7 +291,9 @@ describe("regenerating", () => {
 
   it("answers an unanswered last question", async () => {
     onQuery = () => openStreamOf({ t: "answer", text: "at last" });
-    await renderWith([{ id: 11, sender: "user", content: "never answered" }]);
+    await renderWith([
+      { id: 11, sender: "user", content: "never answered", client_turn_id: "turn-11" },
+    ]);
 
     fireEvent.click(lastRegenerate());
 
@@ -366,7 +368,7 @@ describe("a regenerate in progress", () => {
     rows = [
       OLD[0],
       OLD[1],
-      { id: 15, sender: "user", content: "second" },
+      { id: 15, sender: "user", content: "second", client_turn_id: "turn-15" },
       { id: 16, sender: "llm", content: "[The answer was interrupted.]" },
     ];
     await act(async () => stream.release());

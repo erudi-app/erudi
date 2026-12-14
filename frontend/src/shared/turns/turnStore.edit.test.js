@@ -22,7 +22,9 @@ vi.mock("../../services/api/client", () => ({
 }));
 
 import {
+  beginConversationDelete,
   cancelQueuedRewrite,
+  conversationDeleteFailed,
   clearEditNotice,
   configureTurnStore,
   edit,
@@ -443,6 +445,18 @@ describe("turnStore.takeBackLast", () => {
     expect(await takeBackLast("7", TARGET)).toBe(null);
     answer(jsonResponse({ removed: true, title_reset: false }));
     await first;
+  });
+
+  it("does nothing while the conversation is being deleted", async () => {
+    const fetcher = makeFetcher({
+      onRetract: () => jsonResponse({ removed: true, title_reset: false }),
+    });
+    configureTurnStore({ fetcher });
+    await takeBackLast("7", TARGET);
+    beginConversationDelete("7");
+    expect(await takeBackLast("7", TARGET)).toBe(null);
+    expect(fetcher.calls.filter((c) => c.url.endsWith("/retract"))).toHaveLength(1);
+    conversationDeleteFailed("7");
   });
 
   it("an emptied conversation is titled again at its next first message", async () => {

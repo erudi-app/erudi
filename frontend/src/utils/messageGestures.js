@@ -11,8 +11,11 @@
 // (`summarized`, the rule its refusals apply: an answer takes its message's
 // value), and the take-back not when the last message of the user is there.
 // An edit and a take-back name the message by its turn (`client_turn_id`):
-// a row without one (stored before 1.4.0) offers neither; a regenerate
-// names the row, and the backend aligns an old one itself.
+// a row without one (stored before 1.4.0) offers neither. A regenerate names
+// the row: the backend aligns one without a turn name by its text, as the
+// conversation's last message only, so such a message regenerates only while
+// no other message of the user follows it (elsewhere the backend would
+// answer `history_unclear`).
 //
 // The page applies the conversation-wide gate (an answer being written,
 // messages waiting, a take-back or a /compact in flight) before reading these.
@@ -40,33 +43,42 @@ export function anotherMessageFollows(rows, sourceRowId) {
  * The gestures each persisted row offers: a Map from row id to
  * `{edit, regenerate, takeBack}` — `edit` a boolean, `regenerate` the row id
  * of the message to answer again (or null), `takeBack` `{clientTurnId,
- * sourceRowId}` of the last message (or null). Rows the turn store still
+ * sourceRowId, answered}` of the last message (or null). Rows the turn store still
  * holds (no persisted id) offer nothing and are not keys.
  */
 export function messageGestures(rows) {
   const persisted = rows.filter(isPersisted);
   const gestures = new Map();
+  // Whether the message at `index` can be answered again (see above).
+  const regenerable = (index) =>
+    Boolean(turnNameOf(persisted[index])) || !persisted.slice(index + 1).some(isUser);
   let lastUser = null;
+  let lastUserIndex = -1;
   persisted.forEach((row, i) => {
     if (row.summarized) {
       gestures.set(row.id, NO_GESTURE);
-      if (isUser(row)) lastUser = row;
+      if (isUser(row)) {
+        lastUser = row;
+        lastUserIndex = i;
+      }
       return;
     }
     if (isUser(row)) {
       lastUser = row;
+      lastUserIndex = i;
       const next = persisted[i + 1];
       gestures.set(row.id, {
         edit: Boolean(turnNameOf(row)),
         // A message with no answer of its own is answered from itself.
-        regenerate: !next || isUser(next) ? row.id : null,
+        regenerate: (!next || isUser(next)) && regenerable(i) ? row.id : null,
         takeBack: null,
       });
       return;
     }
     gestures.set(row.id, {
       edit: false,
-      regenerate: lastUser && !lastUser.summarized ? lastUser.id : null,
+      regenerate:
+        lastUser && !lastUser.summarized && regenerable(lastUserIndex) ? lastUser.id : null,
       takeBack: null,
     });
   });
@@ -79,7 +91,12 @@ export function messageGestures(rows) {
   if (last && isPersisted(last) && lastUser && !lastUser.summarized && turnNameOf(lastUser)) {
     gestures.set(last.id, {
       ...gestures.get(last.id),
-      takeBack: { clientTurnId: turnNameOf(lastUser), sourceRowId: lastUser.id },
+      takeBack: {
+        clientTurnId: turnNameOf(lastUser),
+        sourceRowId: lastUser.id,
+        // Whether an answer goes with the message (what the button says).
+        answered: last !== lastUser,
+      },
     });
   }
   return gestures;

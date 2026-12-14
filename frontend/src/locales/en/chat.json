@@ -221,7 +221,8 @@
     "regenerate": "Regenerate the answer",
     "edit": "Edit this message",
     "takeBackLast": "Delete",
-    "takeBackLastHint": "Delete this answer and put my message back in the composer"
+    "takeBackLastHint": "Delete this answer and put my message back in the composer",
+    "takeBackLastMessageHint": "Delete this message and put it back in the composer"
   },
   "queue": {
     "label": "Queued",
@@ -282,7 +283,9 @@
     "memory_one": "{{count}} earlier message was summarized to fit this computer's memory",
     "memory_other": "{{count}} earlier messages were summarized to fit this computer's memory",
     "memoryNoCount": "Earlier messages were summarized to fit this computer's memory",
+    "lost": "Earlier messages could not be summarized and were dropped from what the model sees.",
     "showSummary": "Show summary",
+    "showKeptSummary": "Show the summary the model keeps",
     "hideSummary": "Hide summary",
     "manual_one": "You summarized {{count}} earlier message.",
     "manual_other": "You summarized {{count}} earlier messages.",

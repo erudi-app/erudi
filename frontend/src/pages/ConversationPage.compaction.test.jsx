@@ -158,6 +158,7 @@ const doneLine = (fields = {}) =>
     summarized: 12,
     reason: "length",
     summary: "Ada lives in Lyon.",
+    summary_lost: false,
     ...fields,
   })}\n`;
 const LENGTH_12 =
@@ -356,6 +357,7 @@ describe("ConversationPage compaction: the marker", () => {
             summarized: 1,
             reason: "memory",
             summary: "Ada lives in Lyon.",
+            summary_lost: false,
           },
         ],
       },

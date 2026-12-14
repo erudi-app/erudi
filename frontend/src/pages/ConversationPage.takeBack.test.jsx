@@ -219,7 +219,9 @@ describe("Take back my message on the conversation page", () => {
     await waitFor(() => expect(queries).toHaveLength(1));
     expect(screen.queryByRole("button", { name: TAKE_BACK })).toBeNull();
     // The finished exchange is taken back from its answer (1.5.0).
-    const deleteButton = await screen.findByRole("button", { name: "Delete" });
+    const deleteButton = await screen.findByRole("button", {
+      name: "Delete this answer and put my message back in the composer",
+    });
     expect(screen.getByText("ok").closest('[data-testid="message"]').contains(deleteButton)).toBe(
       true
     );

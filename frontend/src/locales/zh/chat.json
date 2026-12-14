@@ -221,7 +221,8 @@
     "regenerate": "重新生成回答",
     "edit": "编辑这条消息",
     "takeBackLast": "删除",
-    "takeBackLastHint": "删除这条回答，并把我的消息放回输入框"
+    "takeBackLastHint": "删除这条回答，并把我的消息放回输入框",
+    "takeBackLastMessageHint": "删除这条消息，并把它放回输入框"
   },
   "queue": {
     "label": "排队中",
@@ -282,7 +283,9 @@
     "memory_one": "已将 {{count}} 条之前的消息总结为摘要，以适应这台电脑的内存",
     "memory_other": "已将 {{count}} 条之前的消息总结为摘要，以适应这台电脑的内存",
     "memoryNoCount": "已将之前的消息总结为摘要，以适应这台电脑的内存",
+    "lost": "之前的消息无法总结，已从模型可见的内容中移除。",
     "showSummary": "显示摘要",
+    "showKeptSummary": "显示模型保留的摘要",
     "hideSummary": "隐藏摘要",
     "manual_one": "您已将 {{count}} 条之前的消息总结为摘要。",
     "manual_other": "您已将 {{count}} 条之前的消息总结为摘要。",

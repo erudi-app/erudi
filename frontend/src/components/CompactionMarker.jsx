@@ -11,6 +11,8 @@ import { useTranslation } from "react-i18next";
 // conversation outgrew the model's context (`length`) or this computer's
 // memory bounds it (`memory`). The summary is readable on demand, as plain
 // text (never markdown: it is the model's working memory, shown as written).
+// A lost summary says the earlier messages were dropped, and offers the
+// previous summary the model still keeps, when there is one.
 //
 // A /compact run (#585, `manual: true`) is drawn the same way BELOW the answer
 // it was saved on, with its own copy ("You summarized N earlier messages.")
@@ -42,8 +44,17 @@ function CompactionSeparator({ event }) {
   const panelId = useId();
   const count = Number.isInteger(event.summarized) && event.summarized > 0 ? event.summarized : 0;
   const keys = event.manual === true ? MANUAL_KEYS : reasonKeys(event.reason);
-  const label = count > 0 ? t(keys.counted, { count }) : t(keys.uncounted);
+  const lost = event.summary_lost === true;
+  let label;
+  if (lost) {
+    label = t("chat:compaction.lost");
+  } else if (count > 0) {
+    label = t(keys.counted, { count });
+  } else {
+    label = t(keys.uncounted);
+  }
   const summary = typeof event.summary === "string" ? event.summary.trim() : "";
+  const showLabel = lost ? t("chat:compaction.showKeptSummary") : t("chat:compaction.showSummary");
 
   return (
     <div
@@ -69,7 +80,7 @@ function CompactionSeparator({ event }) {
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span>{open ? t("chat:compaction.hideSummary") : t("chat:compaction.showSummary")}</span>
+          <span>{open ? t("chat:compaction.hideSummary") : showLabel}</span>
         </button>
       )}
       {summary && open && (
@@ -89,6 +100,7 @@ CompactionSeparator.propTypes = {
     summarized: PropTypes.number,
     reason: PropTypes.string,
     summary: PropTypes.string,
+    summary_lost: PropTypes.bool,
     manual: PropTypes.bool,
   }).isRequired,
 };
