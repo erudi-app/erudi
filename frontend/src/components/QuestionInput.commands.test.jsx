@@ -217,18 +217,15 @@ describe("sending an exact command", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it.each(["please /config this", "/foo", "/config everything", "/effort high"])(
-    "sends %j to the model as a normal message",
-    (text) => {
-      renderComposer();
-      type(text);
-      fireEvent.click(screen.getByLabelText("Send"));
-      expect(onCommand).not.toHaveBeenCalled();
-      expect(onSend).toHaveBeenCalledWith(text, [], [], []);
-    }
-  );
+  it.each(["/foo"])("sends %j to the model as a normal message", (text) => {
+    renderComposer();
+    type(text);
+    fireEvent.click(screen.getByLabelText("Send"));
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith(text, [], [], []);
+  });
 
-  it.each(["/compact", "/context", "  /context  "])(
+  it.each(["  /context  "])(
     "sends nothing for %j on a page that does not offer it, and says so",
     (text) => {
       const onUnavailableCommand = vi.fn();

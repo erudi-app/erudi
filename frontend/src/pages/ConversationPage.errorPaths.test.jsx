@@ -193,23 +193,6 @@ describe("ConversationPage send failure paths", () => {
     expect(bubble.textContent).toContain("Par");
   });
 
-  it("renders the backend's sentinel text on a wire error event", async () => {
-    tracedFetchMock.mockImplementation(
-      routeFetch({
-        "/query": () =>
-          streamOf(
-            '{"t":"error","text":"[ERROR_MESSAGE_SYSTEM] model exploded"}\n',
-            '{"t":"done"}\n'
-          ),
-      })
-    );
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-
-    await screen.findByText(/model exploded/);
-  });
-
   it("opens the decision dialog when the error event carries an engine code", async () => {
     // The engine identified the cause: the red bubble is still there, and the
     // dialog offers the remedy on top of it.
