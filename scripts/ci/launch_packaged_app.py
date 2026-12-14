@@ -30,9 +30,12 @@ after it whatever its outcome.
 `--e2e` starts the app (and the command) in the end-to-end environment: the
 inference-mock seams armed with the checkout's doubles (the chat mock,
 tools/inference-mock/mock_server.py, and the embedding double), the mock's
-control directory under the data root, the Hugging Face endpoint pointed at a
-closed loopback port so nothing reaches the hub, and the updater off
-(`ERUDI_DISABLE_AUTOUPDATE=1`, honoured by a packaged smoke build only). These
+control directory under the data root, the Hugging Face endpoint pointed at
+the Hugging Face mock (tools/inference-mock/hf_mock_server.py, started here
+before the app on a free loopback port, its fixtures under
+`<data root>/hf-mock`, stopped once the app's close is checked), and the
+updater off (`ERUDI_DISABLE_AUTOUPDATE=1`, honoured by a packaged smoke build
+only). When the Hugging Face mock does not come up, the app is not launched. These
 values replace the caller's, and the log names each variable it replaced
 (never the replaced value). `--e2e` refuses a data root that is not empty: the
 specs assume a first launch. The seams arm only in a smoke build (BUILD.md,
@@ -93,12 +96,13 @@ MOCK_INFERENCE_ARGV = "ERUDI_MOCK_INFERENCE_ARGV"
 MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
 MOCK_SERVER = pathlib.Path("tools/inference-mock/mock_server.py")
 EMBEDDING_DOUBLE = pathlib.Path("backend/tests/fixtures/fake_llama_embedding_server.py")
-# A closed loopback port: a request to the Hugging Face hub fails, as offline,
-# and no model can download. It fails at once on Linux and macOS; Windows
-# retries a refused connection and gives up after about 2 s. That costs boot.spec
-# nothing (the app makes no hub request at boot) and adds about 2 s to any spec
-# that makes one.
-UNREACHABLE_HF_ENDPOINT = "http://127.0.0.1:9"
+# The Hub every Hugging Face request of the app goes to (HF_ENDPOINT): the
+# fixture repositories the specs download, served from the checkout.
+HF_MOCK = pathlib.Path("tools/inference-mock/hf_mock_server.py")
+# How long the Hugging Face mock may take to build its fixtures and listen,
+# and to stop once asked.
+HF_MOCK_START_SECONDS = 60
+HF_MOCK_STOP_SECONDS = 10
 # The launch's own bounds (each one a ceiling, the run returns as soon as the
 # app answers), the suite's, and the close's (every graceful stage waits
 # Electron's grace, then the kill): run_e2e_suite.py adds them up against the
@@ -516,23 +520,81 @@ def _check_shutdown(proc, data_root, args, result) -> None:
     )
 
 
-def e2e_environment(data_root, repo_root=REPO_ROOT, python=sys.executable) -> dict:
+def control_dir(data_root) -> pathlib.Path:
+    """The mocks' control directory (holds, journals), created here so the
+    suite can watch it before a mock first runs."""
+    control = pathlib.Path(data_root) / "mock-control"
+    control.mkdir(parents=True, exist_ok=True)
+    return control
+
+
+def e2e_environment(data_root, hf_endpoint, repo_root=REPO_ROOT, python=sys.executable) -> dict:
     """The end-to-end environment (`--e2e`) for an app under `data_root`.
 
     The chat seam starts the inference mock in llama mode and the embedding
     seam the embedding double, both with `python` (it must import `tokenizers`
-    for the double: the build venv does). The control directory is created
-    here so the suite can watch it before the mock first runs.
+    for the double: the build venv does). `hf_endpoint` is the Hugging Face
+    mock's (`start_hf_mock`).
     """
-    control = pathlib.Path(data_root) / "mock-control"
-    control.mkdir(parents=True, exist_ok=True)
     return {
         MOCK_INFERENCE_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / MOCK_SERVER)]),
         MOCK_EMBEDDER_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / EMBEDDING_DOUBLE)]),
-        "ERUDI_MOCK_CONTROL_DIR": str(control),
-        "HF_ENDPOINT": UNREACHABLE_HF_ENDPOINT,
+        "ERUDI_MOCK_CONTROL_DIR": str(control_dir(data_root)),
+        "HF_ENDPOINT": hf_endpoint,
         "ERUDI_DISABLE_AUTOUPDATE": "1",
     }
+
+
+def start_hf_mock(data_root, repo_root=REPO_ROOT, python=sys.executable) -> tuple:
+    """Start the Hugging Face mock for an app under `data_root`: (process,
+    endpoint). Its fixtures go to `<data root>/hf-mock`; its port file, its
+    output (`hf-mock.log`) and its journal to the control directory.
+    RuntimeError when it is not listening within HF_MOCK_START_SECONDS."""
+    control = control_dir(data_root)
+    port_file = control / "hf-mock.port"
+    with open(control / "hf-mock.log", "wb") as output:
+        proc = subprocess.Popen(
+            [
+                python,
+                str(pathlib.Path(repo_root) / HF_MOCK),
+                "--fixtures-dir",
+                str(pathlib.Path(data_root) / "hf-mock"),
+                "--port",
+                "0",
+                "--port-file",
+                str(port_file),
+            ],
+            env={**os.environ, "ERUDI_MOCK_CONTROL_DIR": str(control)},
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+
+    def read_port():
+        try:
+            return int(port_file.read_text(encoding="ascii"))
+        except (OSError, ValueError):
+            return None
+
+    port = wait_for(read_port, HF_MOCK_START_SECONDS, alive=lambda: proc.poll() is None)
+    if port is None:
+        stop_hf_mock(proc)
+        raise RuntimeError(
+            f"not listening within {HF_MOCK_START_SECONDS:g}s"
+            f" (exit {proc.poll()}; see {control / 'hf-mock.log'})"
+        )
+    return proc, f"http://127.0.0.1:{port}"
+
+
+def stop_hf_mock(proc) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=HF_MOCK_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=KILL_WAIT_SECONDS)
 
 
 def run_command(command, env, cwd, timeout) -> tuple:
@@ -615,6 +677,7 @@ def run(args) -> dict:
         "shutdown_seconds": None,
         "backend_stop_logged": False,
         "leftover_postmasters": [],
+        "hf_endpoint": None,
         "command": args.command or None,
         "command_exit": None,
         "command_seconds": None,
@@ -630,6 +693,26 @@ def run(args) -> dict:
         log(message)
         return result
     data_root.mkdir(parents=True, exist_ok=True)
+    hf_mock = None
+    try:
+        if args.e2e:
+            try:
+                hf_mock, result["hf_endpoint"] = start_hf_mock(data_root)
+            except (RuntimeError, OSError) as error:
+                message = f"Hugging Face mock: {error}"
+                result["errors"].append(message)
+                log(message)
+                return result
+            log(f"Hugging Face mock up on {result['hf_endpoint']}")
+        return _launch(args, data_root, result)
+    finally:
+        if hf_mock is not None:
+            stop_hf_mock(hf_mock)
+
+
+def _launch(args, data_root, result) -> dict:
+    """The app's launch, the command and the close, once the data root (and,
+    with --e2e, the Hugging Face mock) is ready."""
     output_log = data_root / "launch-output.log"
 
     env = dict(os.environ)
@@ -640,7 +723,7 @@ def run(args) -> dict:
         # The run is what the specs assume (mocked, offline, no updater): these
         # values replace the caller's. The log names the variable, never the
         # value it replaced (an endpoint or an argv may carry a token).
-        for name, value in e2e_environment(data_root).items():
+        for name, value in e2e_environment(data_root, result["hf_endpoint"]).items():
             if env.get(name) not in (None, value):
                 log(f"{name} overridden for the end-to-end run")
             env[name] = value

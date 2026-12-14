@@ -55,8 +55,16 @@ end-to-end environment. `--e2e` refuses a data root that is not empty.
 | `ERUDI_MOCK_INFERENCE_ARGV` | `[<python>, <repo>/tools/inference-mock/mock_server.py]`: the chat mock in llama mode            |
 | `ERUDI_MOCK_EMBEDDER_ARGV`  | `[<python>, <repo>/backend/tests/fixtures/fake_llama_embedding_server.py]`: the embedding double |
 | `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                    |
-| `HF_ENDPOINT`               | `http://127.0.0.1:9`, a closed port: nothing reaches the Hugging Face hub, no model downloads    |
+| `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there      |
 | `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                            |
+
+Before the app, `--e2e` starts the Hugging Face mock
+(`tools/inference-mock/hf_mock_server.py`, its README's "The Hugging Face
+mock") on a free loopback port: its fixtures are built under
+`<data root>/hf-mock`, its port file (`hf-mock.port`), output (`hf-mock.log`)
+and journal (`journal-hf-<pid>.ndjson`) go to the control directory, and it is
+stopped once the app's close is checked. The app is not launched when it does
+not listen within 60 s.
 
 These values replace the caller's: the log names each variable it replaced,
 never the value. `<python>` is the interpreter that runs the launcher; the
@@ -190,7 +198,7 @@ local build away from the item; deny the prompt if one is already on screen.
 pull request ready for review and in the merge queue, right after the bare
 launch step and before "Update over v1.1.2". No macOS step runs it there. The
 step is advisory (`continue-on-error`): its outcome never blocks a merge, and no
-check of its own is added. Its timeout, 25 minutes, covers the worst case of
+check of its own is added. Its timeout, 22 minutes, covers the worst case of
 every group with the launcher's bounds (`test_run_e2e_suite.py` adds them up).
 When it fails, the job summary shows each group and test, one warning
 annotation per failed group says what happened (did not run, timed out, failed,
