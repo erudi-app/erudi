@@ -211,8 +211,8 @@ class TestSummarizedZone:
         turn whose answer carries the last marker is frozen -- a deliberate
         consequence of 'frozen above the last compaction separator', taken to
         the product for review; a change later must flip this on purpose. The
-        marker row itself is not below the marker: regenerating that answer
-        (PR-2) stays allowed."""
+        marker row itself is not below the marker; regenerating that answer
+        follows the zone rule of its source message (the question above)."""
         rows = [_Row(1, "user"), _Row(2, "llm", [COMPACTION_MARKER])]
         assert in_summarized_zone(rows, 1) is True
         assert in_summarized_zone(rows, 2) is False

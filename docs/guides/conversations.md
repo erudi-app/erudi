@@ -1909,7 +1909,9 @@ position:
   (`AgentRunner.atruncate_thread`); the compaction pause anchored on a removed message is cleared.
 - **The `messages` table** loses the source message's row and every row after it, and gets the
   message back, word for word with its markers and its record (its star kept), under the new
-  `client_turn_id`, in the same transaction: the conversation never shows a moment without it. An
+  `client_turn_id`, in the same transaction: the conversation never shows a moment without it. A
+  slipped-in message written back is the question of its own turn, as after an edit: its record
+  loses the `mid_turn` flag (`MessageResponse.mid_turn` is `false`). An
   automatic compaction marker a removed answer carried moves to the answer before, as on a
   take-back.
 - **The pasted images** only the removed rows referenced are deleted after the commit; the ones

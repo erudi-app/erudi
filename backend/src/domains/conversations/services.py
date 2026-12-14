@@ -1085,12 +1085,14 @@ class ConversationService:
 
     @staticmethod
     def _regenerated_record(row, stored: StoredQuestion) -> dict:
-        """The record the regenerated row keeps: its own, as it is; a row
+        """The record the regenerated row keeps: its own, word for word,
+        without the slipped-in flag (``"mid_turn"``) -- written back, the
+        message is the question of its own turn, as after an edit; a row
         stored before the record existed gets the record of the message this
         regenerate sends (``regenerate.rebuild``), so the next regenerate
         sends the same."""
         if row.attachments is not None:
-            return row.attachments
+            return {key: value for key, value in row.attachments.items() if key != "mid_turn"}
         return question_record(
             stored.question, len(stored.image_paths), stored.image_paths, stored.attachment_paths
         )
