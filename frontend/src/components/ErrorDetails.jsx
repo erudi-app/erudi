@@ -36,9 +36,13 @@ export default function ErrorDetails({ detail }) {
   };
 
   return (
-    <div className="flex flex-col gap-1 text-xs text-[var(--ink-faint)]">
+    <div
+      data-testid="error-details"
+      className="flex flex-col gap-1 text-xs text-[var(--ink-faint)]"
+    >
       <button
         type="button"
+        data-testid="error-details-toggle"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -56,7 +60,9 @@ export default function ErrorDetails({ detail }) {
           id={panelId}
           className="flex flex-col gap-1 rounded-xl border border-[var(--line-strong)] bg-white/[0.03] px-3 py-2 text-[var(--ink-dim)]"
         >
-          <span className="break-words font-mono">{detail.text}</span>
+          <span data-testid="error-details-text" className="break-words font-mono">
+            {detail.text}
+          </span>
           {requestId && (
             <span className="flex items-center gap-2">
               <span>{t("chat:errorDetails.requestId")}</span>

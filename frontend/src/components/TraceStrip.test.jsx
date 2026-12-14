@@ -130,6 +130,19 @@ describe("TraceStrip rendering", () => {
     expect(screen.queryByText(/I should add the numbers\./)).toBeNull();
   });
 
+  it("exposes its state to the end-to-end suite: expanded or folded, and its steps", () => {
+    const { rerender } = render(<TraceStrip events={TRACE} live={true} />);
+    const strip = screen.getByTestId("trace-strip");
+    expect(strip.getAttribute("data-expanded")).toBe("true");
+    expect(strip.getAttribute("data-steps")).toBe(String(buildRows(TRACE).steps));
+    rerender(<TraceStrip events={TRACE} live={false} />);
+    expect(strip.getAttribute("data-expanded")).toBe("false");
+    fireEvent.click(screen.getByTestId("trace-strip-toggle"));
+    expect(strip.getAttribute("data-expanded")).toBe("true");
+    const kinds = screen.getAllByTestId("trace-row").map((row) => row.getAttribute("data-kind"));
+    expect(kinds).toEqual(buildRows(TRACE).rows.map((row) => row.kind));
+  });
+
   it("stays togglable after collapse (re-expand is not overridden)", () => {
     const { rerender } = render(<TraceStrip events={TRACE} live={true} />);
     rerender(<TraceStrip events={TRACE} live={false} />);

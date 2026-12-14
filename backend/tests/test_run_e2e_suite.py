@@ -10,6 +10,7 @@ import importlib.util
 import json
 import pathlib
 import sys
+import time
 
 import pytest
 import yaml
@@ -44,8 +45,8 @@ def _specs(tmp_path, *names):
     return e2e
 
 
-def _group(*specs, description="d"):
-    return {"description": description, "specs": list(specs)}
+def _group(*specs, description="d", budget=120):
+    return {"description": description, "specs": list(specs), "budget_seconds": budget}
 
 
 # ── The manifest ─────────────────────────────────────────────────────────────
@@ -94,7 +95,11 @@ def test_nested_specs_are_named_by_their_path_under_e2e(tmp_path):
     [
         ({}, "no group"),
         ({"Fresh Install": _group("boot.spec.js")}, "name"),
-        ({"a": {"specs": ["boot.spec.js"]}}, "description"),
+        ({"a": {"specs": ["boot.spec.js"], "budget_seconds": 120}}, "description"),
+        ({"a": {"description": "d", "specs": ["boot.spec.js"]}}, "budget_seconds"),
+        ({"a": _group("boot.spec.js", budget=0)}, "budget_seconds"),
+        ({"a": _group("boot.spec.js", budget=90.5)}, "budget_seconds"),
+        ({"a": _group("boot.spec.js", budget=True)}, "budget_seconds"),
         ({"a": _group()}, "no spec"),
         ({"a": {**_group("boot.spec.js"), "extra": 1}}, "unknown key"),
     ],
@@ -106,23 +111,30 @@ def test_a_malformed_manifest_is_refused(tmp_path, groups, expected):
 
 # ── The run ──────────────────────────────────────────────────────────────────
 
-# Stands in for `playwright test`: records its group and data root, and fails
-# for the group named in FAIL_GROUP.
+# Stands in for `playwright test`: records its group, its data root and the
+# global timeout the runner set, fails for the group named in FAIL_GROUP and
+# outlives any budget for the group named in SLOW_GROUP.
 _SUITE = """
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 group = os.environ["ERUDI_E2E_GROUP"]
 root = os.environ["ERUDI_E2E_DATA_ROOT"]
 with open(sys.argv[1], "a") as handle:
     handle.write(json.dumps({"group": group, "root": root,
-                             "files": sorted(os.listdir(root))}) + "\\n")
+                             "files": sorted(os.listdir(root)),
+                             "global_timeout_ms": os.environ.get("ERUDI_E2E_GLOBAL_TIMEOUT_MS")})
+                 + "\\n")
+if group == os.environ.get("SLOW_GROUP"):
+    time.sleep(120)
 sys.exit(1 if group == os.environ.get("FAIL_GROUP") else 0)
 """
 
 
-def _run(tmp_path, monkeypatch, groups, fail_group=None):
+def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None):
     monkeypatch.setenv("FAKE_MODE", "close")
     if fail_group:
         monkeypatch.setenv("FAIL_GROUP", fail_group)
+    if slow_group:
+        monkeypatch.setenv("SLOW_GROUP", slow_group)
     monkeypatch.setattr(suite.launch, "PLATFORM", "linux")
     app = tmp_path / "fake_app.py"
     app.write_text(_FAKE_APP)
@@ -186,6 +198,58 @@ def test_a_failing_group_fails_the_run_and_the_next_group_still_runs(tmp_path, m
     result = json.loads((root / "e2e-result.json").read_text())
     assert [g["exit"] for g in result["groups"]] == [1, 0]
     assert "End-to-end suite: 2 groups, failed: fresh-install" in summary
+
+
+def test_each_group_runs_within_its_own_budget(tmp_path, monkeypatch):
+    # The suite's global timeout ends before the budget, so Playwright stops
+    # and reports before the launcher has to stop it.
+    groups = {
+        "fresh-install": _group("boot.spec.js", budget=120),
+        "chat": _group("chat.spec.js", budget=300),
+    }
+    code, _, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 0, summary
+    timeouts = {r["group"]: int(r["global_timeout_ms"]) for r in runs}
+    assert timeouts == {
+        "fresh-install": (120 - suite.PLAYWRIGHT_REPORT_SECONDS) * 1000,
+        "chat": (300 - suite.PLAYWRIGHT_REPORT_SECONDS) * 1000,
+    }
+
+
+def test_a_group_past_its_budget_is_stopped_reported_and_the_next_group_runs(tmp_path, monkeypatch):
+    groups = {"slow": _group("slow.spec.js", budget=3), "chat": _group("chat.spec.js")}
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups, slow_group="slow")
+    assert code == 1
+    assert [r["group"] for r in runs] == ["slow", "chat"]
+    result = json.loads((root / "e2e-result.json").read_text())
+    slow, chat = result["groups"]
+    assert slow["exit"] == 1 and chat["exit"] == 0
+    # Stopped at its budget, then the app closed the normal way.
+    assert slow["result"]["command_timed_out"] is True
+    assert slow["result"]["command_seconds"] < 60
+    assert slow["result"]["shutdown_clean"] is True
+    assert suite.describe(slow["result"]).startswith("timed out after")
+
+
+def test_a_group_that_could_outlast_the_step_is_not_started(tmp_path, monkeypatch):
+    # The runner never starts a group that could still be running when the
+    # step's timeout fires (an app cut there would stay up for the update
+    # check): here the first group used the whole step up.
+    groups = {"fresh-install": _group("boot.spec.js"), "chat": _group("chat.spec.js")}
+    start = 1000.0
+    spent = start + suite.run_seconds(groups)
+    # The run's start and the first group's check, then the whole step spent.
+    ticks = iter([start, start])
+    monkeypatch.setattr(suite, "_clock", lambda: next(ticks, spent))
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 1
+    assert [r["group"] for r in runs] == ["fresh-install"]
+    result = json.loads((root / "e2e-result.json").read_text())
+    skipped = result["groups"][1]
+    assert skipped["name"] == "chat" and skipped["exit"] == 1
+    assert skipped["result"]["skipped"] is True
+    assert suite.describe(skipped["result"]).startswith("not run: the step's time ran out")
+    assert "failed: chat" in summary
 
 
 def test_the_run_refuses_a_manifest_that_misses_a_spec(tmp_path):
@@ -252,6 +316,15 @@ def _result(**overrides):
             "did not run: the app did not come up (data root x is not empty)",
         ),
         ({"command_exit": None, "command_timed_out": True}, "timed out after 3.0 s"),
+        (
+            {
+                "launched": False,
+                "command_exit": None,
+                "skipped": True,
+                "errors": ["400 s left, the group may need 900 s"],
+            },
+            "not run: the step's time ran out (400 s left, the group may need 900 s)",
+        ),
         ({"command_exit": 1}, "failed (exit 1)"),
         (
             {"shutdown_clean": False, "errors": ["postmaster.pid left behind"]},
@@ -327,17 +400,103 @@ def test_the_e2e_step_is_advisory_on_windows_and_linux_and_before_the_update():
     assert names.index(_step("launch-app")["name"]) < here < names.index("Update over v1.1.2")
 
 
-def test_the_e2e_step_timeout_covers_the_worst_case_of_every_group():
-    # Each group is a launch (DevTools, then the backend's health), the suite
-    # (--command-timeout) and a close (every graceful stage, then the kill):
-    # the step never cuts the launcher short of its own report.
+def test_the_e2e_step_timeout_is_the_sum_of_the_group_budgets_and_their_overhead():
+    # The step's timeout is computed from groups.json: every group's budget
+    # and its launch and close allowance, one worst-case launch and close kept
+    # in hand, and the step's own setup. Rounded up to the minute and no more:
+    # a step the run cannot fill would hide a hang for nothing.
     groups = suite.load_groups(GROUPS_FILE)
-    worst = suite.worst_case_seconds(len(groups))
-    timeout = _step("e2e")["timeout-minutes"]
-    assert worst <= timeout * 60, worst
-    # And no more than the next whole minute: a step the run cannot fill
-    # would hide a hang for nothing.
-    assert timeout == -(-worst // 60), (timeout, worst)
+    expected = sum(g["budget_seconds"] + suite.GROUP_OVERHEAD_SECONDS for g in groups.values())
+    expected += suite.launch_bound_seconds() + suite.close_bound_seconds()
+    expected -= suite.GROUP_OVERHEAD_SECONDS
+    assert suite.run_seconds(groups) == expected
+    minutes = _step("e2e")["timeout-minutes"]
+    assert minutes == suite.step_timeout_minutes(groups)
+    assert minutes == -(-(suite.STEP_SETUP_SECONDS + expected) // 60)
+
+
+def test_a_group_close_counts_every_wait_the_launcher_can_make():
+    # Each bound the launcher waits on after a group's suite, read from the
+    # launcher itself: the suite's kill, the page-close requests (the list and
+    # two pages), every graceful stage and the app's kill, the backend's port
+    # release and its two probes, the Hugging Face mock's stop and its kill,
+    # Xvfb's stop.
+    launch = suite.launch
+    assert suite.close_bound_seconds() == (
+        launch.KILL_WAIT_SECONDS
+        + 3 * launch.CDP_REQUEST_SECONDS
+        + 2 * launch.default_grace()
+        + launch.KILL_WAIT_SECONDS
+        + launch.BACKEND_GONE_WAIT_SECONDS
+        + 2 * launch.BACKEND_PROBE_SECONDS
+        + launch.HF_MOCK_STOP_SECONDS
+        + launch.KILL_WAIT_SECONDS
+        + launch.XVFB_STOP_SECONDS
+    )
+
+
+def test_the_run_measures_its_time_from_the_step_start(tmp_path, monkeypatch):
+    # Given the step's start (the workflow exports it first thing), the run's
+    # deadline is the step's timeout from then: what the step spent before the
+    # run (Xvfb's install) is counted, and a group that no longer fits in what
+    # is left is not started.
+    groups = {"fresh-install": _group("boot.spec.js")}
+    step_seconds = suite.step_timeout_minutes(groups) * 60
+    started = time.time() - step_seconds + suite.group_worst_seconds(groups["fresh-install"]) - 60
+    monkeypatch.setenv("ERUDI_E2E_STEP_STARTED", f"{started:.0f}")
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 1
+    assert runs == []
+    result = json.loads((root / "e2e-result.json").read_text())
+    assert result["groups"][0]["result"]["skipped"] is True
+    assert "Not run, the step's time ran out" in summary
+
+
+def test_the_run_without_a_step_start_counts_from_its_own_start(tmp_path, monkeypatch):
+    monkeypatch.delenv("ERUDI_E2E_STEP_STARTED", raising=False)
+    groups = {"fresh-install": _group("boot.spec.js")}
+    code, _, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 0, summary
+    assert [r["group"] for r in runs] == ["fresh-install"]
+
+
+def test_the_e2e_step_exports_its_start_before_anything_else():
+    first = _step("e2e")["run"].strip().splitlines()[0]
+    assert first == "export ERUDI_E2E_STEP_STARTED=$(date +%s)"
+
+
+def test_the_e2e_step_stays_well_under_an_hour():
+    # Budgets are measured, not theoretical worst cases: a step drifting
+    # toward an hour on every pull request means a budget to revisit (or
+    # groups to move elsewhere), not a bigger timeout.
+    assert suite.step_timeout_minutes(suite.load_groups(GROUPS_FILE)) <= 45
+
+
+def test_every_group_budget_follows_the_rule():
+    # frontend/e2e/README.md, "Budgets": twice the slowest measured run,
+    # rounded up to the half minute, at least two minutes.
+    for name, group in suite.load_groups(GROUPS_FILE).items():
+        budget = group["budget_seconds"]
+        assert budget >= 120 and budget % 30 == 0, (name, budget)
+
+
+def test_each_launch_is_bounded_tighter_than_the_launcher_defaults():
+    # The launch allowance the runner counts on is what it passes on.
+    assert suite.launch_options(300) == [
+        "--command-timeout",
+        "300",
+        "--cdp-timeout",
+        str(suite.LAUNCH_CDP_TIMEOUT_SECONDS),
+        "--health-timeout",
+        str(suite.LAUNCH_HEALTH_TIMEOUT_SECONDS),
+        "--health-poll-timeout",
+        str(suite.LAUNCH_HEALTH_POLL_TIMEOUT_SECONDS),
+    ]
+    assert suite.LAUNCH_CDP_TIMEOUT_SECONDS < suite.launch.DEFAULT_CDP_TIMEOUT_SECONDS
+    assert suite.LAUNCH_HEALTH_TIMEOUT_SECONDS < suite.launch.DEFAULT_HEALTH_TIMEOUT_SECONDS
+    assert (
+        suite.LAUNCH_HEALTH_POLL_TIMEOUT_SECONDS < suite.launch.DEFAULT_HEALTH_POLL_TIMEOUT_SECONDS
+    )
 
 
 def test_no_step_runs_the_e2e_suite_on_macos():

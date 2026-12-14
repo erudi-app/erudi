@@ -30,6 +30,11 @@ describe("QueueNotice", () => {
     expect(new Set(texts).size).toBe(kinds.length);
   });
 
+  it("names its kind for the end-to-end suite", () => {
+    render(<QueueNotice notice={notice("queuedHere", 1)} />);
+    expect(screen.getByTestId("queue-notice").getAttribute("data-kind")).toBe("queuedHere");
+  });
+
   it("fades after a few seconds", () => {
     render(<QueueNotice notice={notice("queuedHere", 1)} />);
     expect(screen.getByRole("status")).toBeTruthy();

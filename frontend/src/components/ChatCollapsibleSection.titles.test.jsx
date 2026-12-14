@@ -47,4 +47,18 @@ describe("ChatCollapsibleSection — the names it lists", () => {
     );
     expect(conversationName("7")).toBe("Lyon, final plan");
   });
+
+  it("names each row and its title for the end-to-end suite", () => {
+    const { getAllByTestId } = render(
+      <ChatCollapsibleSection
+        title="History"
+        items={[{ id: "7", name: "Trip to Lyon", title: "Trip to Lyon" }]}
+      />
+    );
+    const [row] = getAllByTestId("conversation-row");
+    expect(row.getAttribute("data-conversation-id")).toBe("7");
+    expect(row.querySelector('[data-testid="conversation-row-name"]').textContent).toBe(
+      "Trip to Lyon"
+    );
+  });
 });

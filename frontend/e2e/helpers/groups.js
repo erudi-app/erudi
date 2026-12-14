@@ -8,6 +8,28 @@ import path from "node:path";
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Playwright's global timeout on a run the runner did not start (a local run). */
+export const DEFAULT_GLOBAL_TIMEOUT_MS = 450_000;
+
+/**
+ * Playwright's global timeout for the group: `ERUDI_E2E_GLOBAL_TIMEOUT_MS`,
+ * which run_e2e_suite.py derives from the group's `budget_seconds` so that
+ * Playwright stops and reports before the launcher stops the suite
+ * (frontend/e2e/README.md, "Budgets"); `DEFAULT_GLOBAL_TIMEOUT_MS` without it.
+ * @param {object} env - `process.env`.
+ * @returns {number}
+ */
+export function globalTimeoutFor(env) {
+  const text = env.ERUDI_E2E_GLOBAL_TIMEOUT_MS;
+  if (text === undefined) return DEFAULT_GLOBAL_TIMEOUT_MS;
+  if (!/^[1-9][0-9]*$/.test(text)) {
+    throw new Error(
+      `ERUDI_E2E_GLOBAL_TIMEOUT_MS=${JSON.stringify(text)} is not a number of milliseconds`
+    );
+  }
+  return Number(text);
+}
+
 /**
  * Playwright's `testMatch` for a group: one anchored pattern per spec, a path
  * under the e2e folder. Without a group (a local run), every spec.
