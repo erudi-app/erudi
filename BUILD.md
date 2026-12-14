@@ -668,9 +668,8 @@ Promotion is a separate manual step: `.github/workflows/release-promote.yml`
 (`workflow_dispatch`, takes the tag as input). It refuses to publish unless all
 five platform legs of the tag's `release.yml` run concluded green, which
 prevents a partial release with a missing `latest-*.yml` feed. It also refuses
-while a `Release quality <tag>` run is in progress, and publishes inside the
-stages' annotation concurrency group, so no annotation writes while it
-publishes. It does not read the stages' statuses.
+while a `Release quality <tag>` run is in progress, checked first and again as
+its last step before publishing. It does not read the stages' statuses.
 
 Between the two, once the draft's "Quality" blocks are read, run the manual QA
 pass on the real signed artifact: `docs/dev/release-qa-checklist.md`.

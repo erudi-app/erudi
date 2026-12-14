@@ -150,7 +150,8 @@ jobs:
       stage: cudabundle
 
   # Each stage's verdict on the draft, as soon as its own legs are done. The
-  # two annotations and the promotion of a tag share one concurrency group,
+  # two annotations of a tag share one concurrency group, and only they do
+  # (GitHub keeps one pending job per group: a third member could evict one),
   # so they write one at a time; the script reads the release right before
   # each write and writes nothing more once it finds it published.
   annotate-n1:

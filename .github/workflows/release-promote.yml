@@ -6,9 +6,9 @@ name: Promote release
 # promote, so prod never gets version skew or a missing latest-*.yml auto-update feed.
 # It replaces the raw `gh release edit <tag> --draft=false` with a gated one-click step;
 # the human QA gate stays (you choose when to dispatch), the atomicity is enforced here.
-# It refuses while a quality stage of the tag (release-quality.yml) still runs, and
-# publishes inside the stages' annotation group, so no annotation writes mid-promotion.
-# It does not read the stages' statuses: read the draft's "Quality" blocks first.
+# It refuses while a quality stage of the tag (release-quality.yml) still runs, checked
+# first and again right before it publishes. It does not read the stages' statuses:
+# read the draft's "Quality" blocks first.
 on:
   workflow_dispatch:
     inputs:
@@ -21,10 +21,8 @@ permissions:
 
 jobs:
   # The quality stages of the tag (release-quality.yml) write on the draft
-  # while they run: no promotion while one runs. Checked here before the
-  # promotion queues in the annotation's concurrency group (queuing there
-  # first could push a stage's pending annotation out of the group), and
-  # again inside it, right before the release is published.
+  # while they run: no promotion while one runs. Checked here first, and
+  # again as the last step before the release is published.
   quality-stages:
     name: No quality stage of the tag running
     runs-on: ubuntu-latest
@@ -51,11 +49,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    # One writer at a time on the draft: the quality stages' annotations of
-    # the tag and this promotion share the group.
-    concurrency:
-      group: release-quality-annotate-${{ inputs.tag }}
-      cancel-in-progress: false
+    # No concurrency group: GitHub keeps one pending job per group, so joining
+    # the stages' annotation group could evict a pending annotation. The
+    # `busy` check, the last step before publishing, stands in for it.
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ inputs.tag }}

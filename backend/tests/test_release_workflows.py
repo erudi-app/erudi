@@ -359,20 +359,29 @@ def test_the_rehearsal_skips_the_mac_end_to_end_suite_by_name():
 def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
     data, _ = _workflow("release-promote.yml")
     check, promote = data["jobs"]["quality-stages"], data["jobs"]["promote"]
-    # Refused before it queues behind an annotation, and again once inside
-    # the group, right before the release is published.
-    assert "concurrency" not in check
+    # Refused before anything, and again as the very last step before the
+    # release is published.
     assert "release_quality.py busy" in _step(check, "Refuse while a quality stage runs")["run"]
     assert promote["needs"] == "quality-stages"
-    assert promote["concurrency"] == {
-        "group": "release-quality-annotate-${{ inputs.tag }}",
-        "cancel-in-progress": False,
-    }
     names = [s.get("name") for s in promote["steps"]]
     busy = names.index("Refuse while a quality stage runs")
-    assert busy < names.index("Promote — un-draft the release")
+    assert busy == names.index("Promote — un-draft the release") - 1
+    assert "release_quality.py busy" in promote["steps"][busy]["run"]
     for job in (check, promote):
         assert job["permissions"]["actions"] == "read"
+    # GitHub keeps one pending job per concurrency group: a promotion in the
+    # annotations' group could evict a stage's pending annotation. It joins
+    # no group; the group holds the two annotate jobs alone.
+    assert "concurrency" not in data
+    for name, job in data["jobs"].items():
+        assert "concurrency" not in job, name
+    rq_data, _ = _workflow("release-quality.yml")
+    in_group = [
+        name
+        for name, job in rq_data["jobs"].items()
+        if "release-quality-annotate" in str((job.get("concurrency") or {}).get("group", ""))
+    ]
+    assert sorted(in_group) == ["annotate-cudabundle", "annotate-n1"]
 
 
 @pytest.mark.parametrize(

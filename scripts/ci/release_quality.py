@@ -48,8 +48,8 @@ write (each previous status asset deleted, each status uploaded, the notes
 rewritten) comes right after a read of the release that finds it a draft;
 once a read finds it published, nothing more is written. A release published
 between that read and the write can still take that one write; the promotion
-(`release-promote.yml`) narrows that window: it waits for the annotation's
-concurrency group and refuses while a quality stage of the tag runs (`busy`).
+(`release-promote.yml`) narrows that window: it refuses while a quality stage
+of the tag runs (`busy`), first and again as its last step before publishing.
 Exit 0 when the annotation is written and no status was substituted, 1 when a
 status was substituted (after writing the annotation, which says so), when it
 is refused or fails, 2 on a usage error or the network.

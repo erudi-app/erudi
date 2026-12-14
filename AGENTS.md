@@ -308,9 +308,10 @@ write and writing nothing more once it finds it published; it fails when a
 status was substituted (missing, unreadable, stale). A red leg is a red run and
 a red block, which the maintainer reads before the QA pass and the promotion;
 `release-promote.yml` refuses while a `Release quality <tag>` run is in
-progress and publishes inside the annotations' concurrency group
-(`release-quality-annotate-<tag>`), and does not read the statuses. No job
-takes a `quality-` concurrency group (quality.yml's own).
+progress (checked first and again as its last step before publishing), joins
+no concurrency group (the annotations' group, `release-quality-annotate-<tag>`,
+holds the two annotate jobs alone, so none is evicted), and does not read the
+statuses. No job takes a `quality-` concurrency group (quality.yml's own).
 `release-quality-rehearsal.yml` (`workflow_dispatch`, `tag`) makes the same two
 calls on a published release with read-only tokens only, renders each stage's
 block to its job summary and keeps the statuses in the run's artifacts; it holds
