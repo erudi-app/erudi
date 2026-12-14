@@ -737,7 +737,7 @@ def _break_table_write_once(monkeypatch):
     """The edit's table transaction fails once: the thread is truncated, the
     key is set, the table never written."""
     calls = {"n": 0}
-    original = ConversationService._insert_edited_question
+    original = ConversationService._replace_question_rows
 
     def broken(self, *args, **kwargs):
         calls["n"] += 1
@@ -745,7 +745,7 @@ def _break_table_write_once(monkeypatch):
             raise RuntimeError("the table write broke")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(ConversationService, "_insert_edited_question", broken)
+    monkeypatch.setattr(ConversationService, "_replace_question_rows", broken)
     return calls
 
 

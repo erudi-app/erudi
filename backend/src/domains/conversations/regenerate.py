@@ -1,22 +1,27 @@
-"""Regenerate the answer: which question is answered again, and what it carried.
+"""Regenerate an answer: which message is answered again, and what it carried.
 
-A regenerate names the question it answers again (its user row). Before the
-conversation is rewritten, two things are decided here, from the stored rows
+A regenerate names the message whose answer it replaces (its user row: the
+answer's source message, any user row after the last compaction marker, a
+slipped-in one included). The conversation is truncated there on the edit's
+primitives (``src.domains.conversations.truncation``: the ``summarized_zone``
+rule, ``locate_at``): that row and everything after it leave both stores, and
+the message is sent again word for word. Decided here, from the stored rows
 and from the checkpointer thread -- never by position alone:
 
-* **where the question is in the thread** (``locate``): by its turn name
-  when its row has one (``client_turn_id``, the id of its ``HumanMessage``),
-  else by aligning the thread's questions with the conversation's user rows,
-  by their text. A question that never reached the thread (its turn was
-  stopped before the agent started) is not there, and the thread's last
-  question then belongs to the exchange before -- it must never be removed.
-  Anything that cannot be told apart is refused, never guessed;
-* **what the question carried** (``rebuild``): its words, and the images and
+* **where a row without a turn name is in the thread** (``locate``): a row
+  stored before turn ids existed is regenerated as the conversation's last
+  message only, located by aligning the thread's questions with the
+  conversation's user rows, by their text. A question that never reached the
+  thread (its turn was stopped before the agent started) is not there, and
+  the thread's last question then belongs to the exchange before -- it must
+  never be removed. Anything that cannot be told apart is refused, never
+  guessed. A row with a turn name is located by ``truncation.locate_at``;
+* **what the message carried** (``rebuild``): its words, and the images and
   documents its send attached -- never a marker-like text the user typed.
 
-A user row records what its question carried in ``messages.attachments``
+A user row records what its message carried in ``messages.attachments``
 (``question_record``: the words as typed, the images' paths, the documents'
-paths), written by the query and by the queue settle: the question is sent
+paths), written by the query and by the queue settle: the message is sent
 again from that record. A row stored before the record existed has only its
 content -- the words, then one marker per attachment, which a typed text can
 imitate: its trailing markers are read as attachments only when the thread's
@@ -30,7 +35,7 @@ import dataclasses
 import re
 from typing import Optional, Sequence
 
-from src.agents.runner import NOT_LAST_TURN, ThreadQuestion
+from src.agents.runner import ThreadQuestion
 from src.core.exceptions import StateConflictException
 from src.core.logging import logger
 from src.utils.attachment_utils import is_sent_question
@@ -38,24 +43,27 @@ from src.utils.pasted_images import decode_marker_path
 
 # Why a regenerate is refused (``refused`` on the stream's ``error`` event, or
 # ``detail.reason`` of the endpoint's 409); nothing is written either way.
-# The named question is gone (taken back) or is no user row of the
+# The named message is gone (taken back) or is no user row of the
 # conversation.
 NOTHING_TO_REGENERATE = "nothing_to_regenerate"
-# A question came after the named one, in the table or in the thread.
-# (``NOT_LAST_TURN``, shared with the take-back.)
+# The named message is above the conversation's last compaction marker: the
+# edit's reason (``truncation.SUMMARIZED_ZONE``), decided by the same rule
+# (``truncation.in_summarized_zone``).
+SUMMARIZED_ZONE = "summarized_zone"
 # An earlier turn of the conversation is still open past the bounded waits:
 # its rows could land after the rewrite.
 TURN_IN_PROGRESS = "turn_in_progress"
-# The thread cannot be aligned with the rows for a question without a turn
-# name: removing anything could remove the wrong exchange.
+# The thread cannot be aligned with the rows: a message without a turn name
+# that is not the conversation's last, or one the alignment cannot place.
+# Removing anything could remove the wrong exchange.
 HISTORY_UNCLEAR = "history_unclear"
 
 # The red line of each refusal (English: the interface translates the reason).
 REFUSAL_MESSAGES = {
     NOTHING_TO_REGENERATE: "There is no answer to regenerate here; nothing was changed.",
-    NOT_LAST_TURN: (
-        "This is no longer the last message of the conversation; its answer was not "
-        "regenerated and nothing was changed."
+    SUMMARIZED_ZONE: (
+        "This message is in the summarized part of the conversation; its answer cannot "
+        "be regenerated, and nothing was changed."
     ),
     TURN_IN_PROGRESS: (
         "An answer is still being written in this conversation; nothing was changed."
@@ -71,8 +79,8 @@ REFUSAL_MESSAGES = {
 # repair deleted the stale rows a half-done truncation left: "nothing was
 # changed" would be false there.
 NOTHING_TO_REGENERATE_AFTER_REPAIR_MESSAGE = (
-    "This answer is no longer there: an interrupted edit was finished first; "
-    "nothing else was changed."
+    "This answer is no longer there: an interrupted edit or regenerate was finished "
+    "first; nothing else was changed."
 )
 
 
@@ -207,29 +215,18 @@ def _aligned(thread: Sequence[ThreadQuestion], rows: Sequence[UserRow]) -> bool:
 
 
 def locate(thread: Sequence[ThreadQuestion], rows: Sequence[UserRow]) -> Optional[ThreadQuestion]:
-    """The thread's copy of the question to regenerate -- the last of the
-    conversation's user rows ``rows`` -- or None when it never reached the
-    thread; raises ``regenerate_conflict`` when that cannot be told.
+    """The thread's copy of the message to regenerate -- the last of the
+    conversation's user rows ``rows``, stored without a turn name -- or None
+    when it never reached the thread; raises ``regenerate_conflict`` when
+    that cannot be told.
 
-    * A row with a turn name: the question of that id, which must be the
-      thread's last (``not_last_turn`` otherwise). Absent, the thread's last
-      question must be one of the earlier rows' (``not_last_turn``
-      otherwise: the thread holds a later question the table does not).
-    * A row without one: the thread's questions are aligned with the rows,
-      by their text, once with the question in the thread and once without.
-      Exactly one of the two must hold (``history_unclear`` otherwise: the
-      same words asked twice, a question missing in the middle).
+    The thread's questions are aligned with the rows, by their text, once
+    with the message in the thread and once without. Exactly one of the two
+    must hold (``history_unclear`` otherwise: the same words asked twice, a
+    question missing in the middle). A row with a turn name is located by
+    ``truncation.locate_at`` instead.
     """
-    target, earlier = rows[-1], rows[:-1]
-    if target.client_turn_id is not None:
-        for index, question in enumerate(thread):
-            if question.id == target.client_turn_id:
-                if index != len(thread) - 1:
-                    raise regenerate_conflict(NOT_LAST_TURN)
-                return question
-        if thread and not any(matches(thread[-1], row) for row in earlier):
-            raise regenerate_conflict(NOT_LAST_TURN)
-        return None
+    earlier = rows[:-1]
     reached = bool(thread) and _aligned(thread, rows)
     missing = _aligned(thread, earlier)
     if reached == missing:
@@ -238,8 +235,9 @@ def locate(thread: Sequence[ThreadQuestion], rows: Sequence[UserRow]) -> Optiona
 
 
 def rebuild(row: UserRow, reached: Optional[ThreadQuestion]) -> StoredQuestion:
-    """The question to send again (``locate`` gave ``reached``, its thread
-    copy): only the attachments its send carried are read again.
+    """The message to send again (``reached``: its thread copy, or None when
+    it never reached the thread): only the attachments its send carried are
+    read again.
 
     * A row with a record: the question it holds.
     * A row without one: the reading its thread copy confirms (its trailing

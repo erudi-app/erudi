@@ -1,26 +1,39 @@
-"""Regenerate the answer: ``POST /conversations/{id}/query`` with ``regenerate: true``.
+"""Regenerate an answer: ``POST /conversations/{id}/query`` with ``regenerate: true``.
 
-The request names a NEW turn (``client_turn_id``) and carries no question: the
-server takes the conversation's last user row, removes it and every row after
-it, removes the question and everything after it from the thread, and runs the
-same question again as a fresh turn -- its text, its images read from disk, its
+The request names a NEW turn (``client_turn_id``), the user row whose answer
+is regenerated (``regenerate_user_message_id``: the answer's source message,
+any user row after the last compaction marker, a slipped-in one included),
+and carries no message. The server truncates the conversation there: the row
+and every row after it -- later messages included -- leave the table, the
+matching question and everything after it leave the thread, and the same
+message runs again as a fresh turn -- its text, its images read from disk, its
 documents read again -- under the new name. Found by identity, never by
 position:
 
-* a row that carries a ``client_turn_id`` is removed from the thread by that
-  id, and not at all when its question never reached the thread (a Stop
-  before the agent started);
-* a row written before turn ids existed matches the thread's last question
-  only by its text, and anything else (or a doubt) removes nothing there;
-* the exchange before is always intact, in both stores;
-* the pasted images stay (the question uses them again), the title stays, and
-  an automatic summary marker moves to the previous answer.
+* a row that carries a ``client_turn_id`` anchors the thread truncation on
+  its own question, or on the first later question that reached the thread,
+  or touches the thread not at all (``truncation.locate_at``, the edit's);
+* a row written before turn ids existed can be regenerated as the last
+  message only, matched with the thread's last question by its text;
+  anywhere else it is refused ``history_unclear``;
+* a row above the last compaction marker is refused ``summarized_zone``
+  (``truncation.in_summarized_zone``, the edit's rule);
+* the exchanges before are always intact, in both stores;
+* the regenerated row keeps its star, the title stays, the pasted images only
+  the removed rows referenced go, and a compaction marker a removed answer
+  carried moves to the previous answer.
+
+The thread is written first with ``erudi_pending_truncation`` in the same
+checkpoint, the table next in one transaction, then the key is cleared: a
+failure between the two stores is finished by the next gesture or turn, and
+the same regenerate replayed runs from the repaired state.
 
 The regenerate runs in the conversation's exclusive section while it is
 itself registered work on the conversation: it never waits for itself.
 
-Both stores are re-read after every operation. Run against the real
-throwaway cluster; pk values are never asserted.
+Tests labelled "Guard" held while only the last answer could be regenerated
+and must keep holding. Both stores are re-read after every operation. Run
+against the real throwaway cluster; pk values are never asserted.
 """
 
 from __future__ import annotations
@@ -35,10 +48,18 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 import src.domains.conversations.services as conversation_services
 import src.domains.conversations.turns as turns_module
-from src.agents.runner import ERROR_MESSAGE, ERROR_SENTINEL, INTERRUPTED_ANSWER_MESSAGE
+from src.agents.runner import (
+    ERROR_MESSAGE,
+    ERROR_SENTINEL,
+    INTERRUPTED_ANSWER_MESSAGE,
+    PENDING_TRUNCATION_KEY,
+    AgentRunner,
+)
 from src.core import config
+from src.core.exceptions import StateConflictException
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
+from src.domains.conversations.truncation import in_summarized_zone
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
 from src.engines.base_engine import BaseEngine
 from tests._helpers import ToolableFakeChatModel
@@ -60,6 +81,12 @@ from tests.test_turn_lifecycle import (
 pytestmark = pytest.mark.integration
 
 TURN_4 = "0c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f"
+TURN_5 = "1d0f9e8a-7b6c-4d5e-9f3a-2b1c0d9e8f70"
+# A slipped-in message's name: its queue id, the id of its HumanMessage.
+QUEUE_1 = "2e1a0f9b-8c7d-4e6f-a04b-3c2d1e0f9a81"
+
+# A compaction separator as an answer's trace stores it (the ``done`` event).
+COMPACTION_MARKER = {"t": "compaction", "phase": "done", "summarized": 2, "reason": "window"}
 
 # The smallest file a PNG reader recognizes as one.
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
@@ -188,6 +215,18 @@ def _seed_question(
     service.db.commit()
 
 
+def _user_row_id(service, conversation_id, content) -> int:
+    rows = service.message_repo.get_messages_by_conversation(conversation_id)
+    return next(m.id for m in rows if m.sender == "user" and m.content == content)
+
+
+async def _pending(checkpointer, conversation_id):
+    tup = await checkpointer.aget_tuple({"configurable": {"thread_id": str(conversation_id)}})
+    if tup is None:
+        return None
+    return (tup.checkpoint.get("channel_values") or {}).get(PENDING_TRUNCATION_KEY)
+
+
 def _humans(request) -> list[str]:
     return [m.content for m in request if m.type == "human"]
 
@@ -202,6 +241,8 @@ def _marker(path) -> str:
 
 
 class TestRegenerate:
+    """Guard: the last answer's regenerate, in both stores."""
+
     async def test_a_finished_answer_is_replaced_and_the_exchange_before_stays(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
@@ -608,11 +649,600 @@ class TestRegenerate:
 
 
 # =====================================================================
+# Any answer: the conversation is truncated after its source message
+# =====================================================================
+
+
+class TestRegenerateAnyAnswer:
+    async def test_a_middle_answer_is_replaced_and_everything_after_its_message_leaves(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        seen = _recording(monkeypatch, "A1", "A2", "A3", "A2 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        service._save_title(conversation.id, "Pizza Recipe")
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        await _send(service, conversation.id, "q3", TURN_3)
+        q2 = _user_row_id(service, conversation.id, "q2")
+
+        events = await _regenerate(service, conversation.id, TURN_4, question_id=q2)
+
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content) for m in rows] == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q2"),
+            ("llm", "A2 again"),
+        ]
+        assert rows[2].client_turn_id == TURN_4
+        assert events[0] == {"t": "turn", "user_message_id": rows[2].id, "client_turn_id": TURN_4}
+        assert events[-1] == {
+            "t": "done",
+            "user_message_id": rows[2].id,
+            "assistant_message_id": rows[3].id,
+        }
+        thread = await _thread(checkpointer, conversation.id)
+        assert _shape(thread) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+            ("human", "q2"),
+            ("ai", "A2 again"),
+        ]
+        assert [thread[0].id, thread[2].id] == [TURN_1, TURN_4]
+        # The model was asked q2 after q1's exchange only: the replaced
+        # answer, q3 and its answer are out of its memory.
+        assert _humans(seen[-1]) == ["q1", "q2"]
+        assert all(m.content not in ("A2", "q3", "A3") for m in seen[-1])
+        # The truncation key did not outlive the regenerate.
+        assert await _pending(checkpointer, conversation.id) is None
+        test_db_session.refresh(conversation)
+        assert conversation.name == "Pizza Recipe"
+        assert engine.forgotten == [f"conv:{conversation.id}"]
+
+    async def test_the_star_of_the_regenerated_message_stays(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Regenerating rewrites the same message: its star stays (only an
+        edit drops it)."""
+        _recording(monkeypatch, "A1", "A2", "A1 again")
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        q1 = _user_row_id(service, conversation.id, "q1")
+        service.message_repo.star_message(q1)
+        test_db_session.commit()
+
+        await _regenerate(service, conversation.id, TURN_3, question_id=q1)
+
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content, m.starred) for m in rows] == [
+            ("user", "q1", True),
+            ("llm", "A1 again", False),
+        ]
+
+    async def test_the_answer_after_a_slipped_message_sends_that_message_word_for_word(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A slipped-in row (its record carries ``"mid_turn": true``, its
+        question's id is its queue id) is an ordinary source message: the
+        thread is truncated from its own question -- the tool steps made
+        before it stay, the later exchange goes -- and its record is sent
+        again as it is."""
+        seen = _recording(monkeypatch, "B1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        call = {"name": "calculator", "args": {"expression": "2+2"}, "id": "call_0001"}
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                HumanMessage("q1", id=TURN_1),
+                AIMessage("", id="a1-call", tool_calls=[call]),
+                ToolMessage("4", tool_call_id="call_0001", id="t1"),
+                HumanMessage("and in French?", id=QUEUE_1),
+                AIMessage("A1", id="a1"),
+                HumanMessage("q2", id=TURN_2),
+                AIMessage("A2", id="a2"),
+            ],
+        )
+        _seed_question(service, conversation.id, "q1", turn_id=TURN_1)
+        record = {
+            "question": "and in French?",
+            "image_paths": [],
+            "attachments": [],
+            "mid_turn": True,
+        }
+        service.message_repo.create_message(
+            conversation_id=conversation.id,
+            sender="user",
+            content="and in French?",
+            client_turn_id=QUEUE_1,
+            attachments=record,
+        )
+        service.db.commit()
+        _seed_rows(
+            service,
+            conversation.id,
+            [("llm", "A1", None, None), ("user", "q2", TURN_2, None), ("llm", "A2", None, None)],
+        )
+        slipped = _user_row_id(service, conversation.id, "and in French?")
+
+        await _regenerate(service, conversation.id, TURN_4, question_id=slipped)
+
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content) for m in rows] == [
+            ("user", "q1"),
+            ("user", "and in French?"),
+            ("llm", "B1"),
+        ]
+        assert rows[1].client_turn_id == TURN_4
+        assert rows[1].attachments == record
+        thread = await _thread(checkpointer, conversation.id)
+        assert _shape(thread) == [
+            ("human", "q1"),
+            ("ai", ""),
+            ("tool", "4"),
+            ("human", "and in French?"),
+            ("ai", "B1"),
+        ]
+        assert thread[3].id == TURN_4
+        assert _humans(seen[-1]) == ["q1", "and in French?"]
+        assert any(m.type == "tool" and m.content == "4" for m in seen[-1])
+        assert all(m.content not in ("A1", "q2", "A2") for m in seen[-1])
+
+    async def test_the_pasted_images_of_the_removed_rows_go_and_the_message_keeps_its_own(
+        self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
+    ):
+        _recording(monkeypatch, "A1 again")
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        kept = pasted_dir / "paste-keep.png"
+        kept.write_bytes(PNG_BYTES)
+        dropped = pasted_dir / "paste-drop.png"
+        dropped.write_bytes(PNG_BYTES)
+        _seed_question(service, conversation.id, "Look", [str(kept)], turn_id=TURN_1)
+        _seed_rows(service, conversation.id, [("llm", "A1", None, None)])
+        _seed_question(service, conversation.id, "And this", [str(dropped)], turn_id=TURN_2)
+        _seed_rows(service, conversation.id, [("llm", "A2", None, None)])
+        q1 = _user_row_id(service, conversation.id, f"Look {_marker(kept)}")
+
+        await _regenerate(service, conversation.id, TURN_3, question_id=q1)
+
+        assert kept.exists()
+        assert not dropped.exists()
+        rows = _rows(service, conversation.id)
+        assert rows[0] == ("user", f"Look {_marker(kept)}")
+        # The answer follows the notice of a model that reads no image.
+        assert len(rows) == 2 and rows[1][1].endswith("A1 again")
+
+    async def test_a_later_question_only_the_thread_holds_leaves_with_the_truncation(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The thread holds a question after the named one that the table
+        does not: the truncation from the named question removes it too, and
+        the two stores hold the same exchanges again."""
+        _recording(monkeypatch, "a1 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                HumanMessage("q1", id=TURN_1),
+                AIMessage("a1", id="a1"),
+                HumanMessage("q2", id=TURN_2),
+                AIMessage("a2", id="a2"),
+            ],
+        )
+        _seed_rows(
+            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "a1", None, None)]
+        )
+
+        events = await _regenerate(service, conversation.id, TURN_3)
+
+        assert all(e.get("refused") is None for e in events)
+        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "a1 again")]
+        thread = await _thread(checkpointer, conversation.id)
+        assert _shape(thread) == [("human", "q1"), ("ai", "a1 again")]
+        assert thread[0].id == TURN_3
+
+    async def test_a_message_absent_from_the_thread_leaves_the_thread_untouched(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Neither the named message nor anything after it reached the
+        thread (a Stop while the model loaded): the thread is not written --
+        what it holds is not the regenerate's to remove, as for an edit --
+        and the table alone is truncated."""
+        seen = _recording(monkeypatch, "B1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                HumanMessage("q0", id=TURN_1),
+                AIMessage("a0", id="a0"),
+                HumanMessage("stray", id=TURN_4),
+                AIMessage("stray answer", id="a-stray"),
+            ],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, None),
+                ("user", "q1", TURN_2, None),
+                ("llm", INTERRUPTED_ANSWER_MESSAGE, None, None),
+            ],
+        )
+
+        events = await _regenerate(service, conversation.id, TURN_3)
+
+        assert all(e.get("refused") is None for e in events)
+        assert _rows(service, conversation.id) == [
+            ("user", "q0"),
+            ("llm", "a0"),
+            ("user", "q1"),
+            ("llm", "B1"),
+        ]
+        thread = await _thread(checkpointer, conversation.id)
+        assert [m.id for m in thread[:4]] == [TURN_1, "a0", TURN_4, "a-stray"]
+        assert thread[4].id == TURN_3
+        assert _humans(seen[-1]) == ["q0", "stray", "q1"]
+
+    async def test_a_message_above_the_last_compaction_marker_is_refused(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The summarized zone is the edit's rule (``in_summarized_zone`` on
+        the source message): refused eagerly and again in the section,
+        nothing written."""
+        _recording(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        summary = HumanMessage("Here is a summary of the conversation to date: q1", id="summary")
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                summary,
+                AIMessage("A1", id="a1"),
+                HumanMessage("q2", id=TURN_2),
+                AIMessage("A2", id="a2"),
+                HumanMessage("q3", id=TURN_3),
+                AIMessage("A3", id="a3"),
+            ],
+        )
+        rows = [
+            ("user", "q1", TURN_1, None),
+            ("llm", "A1", None, None),
+            ("user", "q2", TURN_2, None),
+            ("llm", "A2", None, [COMPACTION_MARKER]),
+            ("user", "q3", TURN_3, None),
+            ("llm", "A3", None, None),
+        ]
+        _seed_rows(service, conversation.id, rows)
+        q1 = _user_row_id(service, conversation.id, "q1")
+
+        with pytest.raises(StateConflictException) as err:
+            await service.refuse_stale_regenerate(
+                conversation.id, _query(service, conversation.id, TURN_4, q1)
+            )
+        assert err.value.detail == {"reason": "summarized_zone"}
+
+        events = await _regenerate(service, conversation.id, TURN_4, question_id=q1)
+
+        assert events[0]["refused"] == "summarized_zone"
+        assert events[0]["text"].endswith(
+            "This message is in the summarized part of the conversation; its answer cannot "
+            "be regenerated, and nothing was changed."
+        )
+        assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+        assert _rows(service, conversation.id) == [(r[0], r[1]) for r in rows]
+        assert len(await _thread(checkpointer, conversation.id)) == 6
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_the_answer_of_the_marker_turn_follows_the_zone_rule(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The answer whose own turn compacted the history (its trace holds
+        the last marker): the thread kept its message after the summary.
+        Whether that message may go is the zone rule's call on it, as for an
+        edit: refused while the rule freezes it, nothing written; otherwise
+        the regenerate runs and the marker moves to the previous answer."""
+        _recording(monkeypatch, "a1 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        summary = HumanMessage("Here is a summary of the conversation to date: q0", id="summary")
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [summary, AIMessage("a0", id="a0"), HumanMessage("q1", id=TURN_2), AIMessage("a1")],
+        )
+        compaction = {
+            "t": "compaction",
+            "phase": "done",
+            "summarized": 2,
+            "reason": "length",
+            "summary": "q0",
+        }
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q0", TURN_1, None),
+                ("llm", "a0", None, [{"t": "thinking", "text": "earlier"}]),
+                ("user", "q1", TURN_2, None),
+                ("llm", "a1", None, [compaction]),
+            ],
+        )
+        stored = service.message_repo.get_messages_by_conversation(conversation.id)
+        frozen = in_summarized_zone(stored, stored[2].id)
+
+        events = await _regenerate(service, conversation.id, TURN_3)
+
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        thread = await _thread(checkpointer, conversation.id)
+        if frozen:
+            assert events[0]["refused"] == "summarized_zone"
+            assert [(m.sender, m.content) for m in rows] == [
+                ("user", "q0"),
+                ("llm", "a0"),
+                ("user", "q1"),
+                ("llm", "a1"),
+            ]
+            assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_2]
+            return
+        assert [(m.sender, m.content) for m in rows] == [
+            ("user", "q0"),
+            ("llm", "a0"),
+            ("user", "q1"),
+            ("llm", "a1 again"),
+        ]
+        test_db_session.refresh(rows[1])
+        assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
+        assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_3]
+
+    async def test_an_older_message_without_a_turn_name_is_refused(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """A row stored before turn ids existed is matched with the thread by
+        its text only as the last message; before a later message, nothing
+        ties it to the thread safely: refused eagerly and in the section."""
+        _recording(monkeypatch)
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [
+                HumanMessage("q0", id="h0"),
+                AIMessage("a0", id="a0"),
+                HumanMessage("q1", id="h1"),
+                AIMessage("a1", id="a1"),
+            ],
+        )
+        rows = [
+            ("user", "q0", None, None),
+            ("llm", "a0", None, None),
+            ("user", "q1", None, None),
+            ("llm", "a1", None, None),
+        ]
+        _seed_rows(service, conversation.id, rows)
+        q0 = _user_row_id(service, conversation.id, "q0")
+
+        with pytest.raises(StateConflictException) as err:
+            await service.refuse_stale_regenerate(
+                conversation.id, _query(service, conversation.id, TURN_3, q0)
+            )
+        assert err.value.detail == {"reason": "history_unclear"}
+
+        events = await _regenerate(service, conversation.id, TURN_3, question_id=q0)
+
+        assert events[0]["refused"] == "history_unclear"
+        assert _rows(service, conversation.id) == [(r[0], r[1]) for r in rows]
+        assert len(await _thread(checkpointer, conversation.id)) == 4
+
+    async def test_the_endpoint_lets_a_middle_answer_through(
+        self, test_db_session, mock_llm, engine
+    ):
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "a1", None, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "a2", None, None),
+            ],
+        )
+        q1 = _user_row_id(service, conversation.id, "q1")
+
+        await service.refuse_stale_regenerate(
+            conversation.id, _query(service, conversation.id, TURN_3, q1)
+        )
+
+
+# =====================================================================
+# The pending truncation: a failure between the stores, and its repair
+# =====================================================================
+
+
+def _break_table_write_once(monkeypatch) -> dict:
+    """The rewrite's table transaction fails once: the thread is truncated,
+    the key is set, the table is never written."""
+    calls = {"n": 0}
+    original = ConversationService._replace_question_rows
+
+    def broken(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("the table write broke")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ConversationService, "_replace_question_rows", broken)
+    return calls
+
+
+class TestPendingTruncation:
+    async def _broken_regenerate(self, service, conversation, monkeypatch) -> int:
+        """Three turns, then a regenerate of q2's answer whose table write
+        fails."""
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        await _send(service, conversation.id, "q3", TURN_3)
+        q2 = _user_row_id(service, conversation.id, "q2")
+        _break_table_write_once(monkeypatch)
+        events = await _regenerate(service, conversation.id, TURN_4, question_id=q2)
+        assert any(e["t"] == "error" for e in events)
+        return q2
+
+    async def test_a_failure_between_the_stores_leaves_the_key_and_the_rows(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _recording(monkeypatch, "A1", "A2", "A3")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        q2 = await self._broken_regenerate(service, conversation, monkeypatch)
+
+        # The thread lost the message, the table still shows it, the key names it.
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+        ]
+        assert len(_rows(service, conversation.id)) == 6
+        pending = await _pending(checkpointer, conversation.id)
+        assert pending["message_id"] == q2
+        assert pending["client_turn_id"] == TURN_2
+        assert pending["ceiling"] >= q2
+
+    async def test_a_normal_turn_finishes_the_truncation_first(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        _recording(monkeypatch, "A1", "A2", "A3", "A4")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await self._broken_regenerate(service, conversation, monkeypatch)
+
+        await _send(service, conversation.id, "q4", TURN_5)
+
+        assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q4"),
+            ("llm", "A4"),
+        ]
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+            ("human", "q4"),
+            ("ai", "A4"),
+        ]
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_the_same_regenerate_replayed_succeeds(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The same regenerate sent again finishes the truncation, then
+        writes the message again from the row the repair removed -- its
+        words, its record, its star -- and runs: never a 'row gone'
+        refusal that would lose the user's message."""
+        _recording(monkeypatch, "A1", "A2", "A3", "A2 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        q1 = _user_row_id(service, conversation.id, "q1")
+        await _send(service, conversation.id, "q2", TURN_2)
+        q2 = _user_row_id(service, conversation.id, "q2")
+        service.message_repo.star_message(q2)
+        test_db_session.commit()
+        await _send(service, conversation.id, "q3", TURN_3)
+        _break_table_write_once(monkeypatch)
+        failed = await _regenerate(service, conversation.id, TURN_4, question_id=q2)
+        assert any(e["t"] == "error" for e in failed)
+
+        events = await _regenerate(service, conversation.id, TURN_5, question_id=q2)
+
+        assert all(e.get("refused") is None for e in events)
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content) for m in rows] == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q2"),
+            ("llm", "A2 again"),
+        ]
+        assert rows[0].id == q1
+        assert rows[2].client_turn_id == TURN_5
+        assert rows[2].starred is True
+        assert rows[2].attachments == {"question": "q2", "image_paths": [], "attachments": []}
+        assert _shape(await _thread(checkpointer, conversation.id)) == [
+            ("human", "q1"),
+            ("ai", "A1"),
+            ("human", "q2"),
+            ("ai", "A2 again"),
+        ]
+        assert await _pending(checkpointer, conversation.id) is None
+
+    async def test_a_key_whose_target_is_gone_is_cleared_without_deleting_anything(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """The table was written but the key's clear failed: the next gesture
+        clears the key only -- a regenerate replayed on that key is refused
+        instead of writing the message twice."""
+        _recording(monkeypatch, "A1", "A2", "A1 again")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _send(service, conversation.id, "q1", TURN_1)
+        await _send(service, conversation.id, "q2", TURN_2)
+        q1 = _user_row_id(service, conversation.id, "q1")
+        calls = {"n": 0}
+        original = AgentRunner.aclear_pending_truncation
+
+        async def broken_clear(self, thread_id, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("the clear broke")
+            return await original(self, thread_id, *args, **kwargs)
+
+        monkeypatch.setattr(AgentRunner, "aclear_pending_truncation", broken_clear)
+
+        events = await _regenerate(service, conversation.id, TURN_3, question_id=q1)
+        # The regenerate itself succeeded: the clear's failure is tolerated.
+        assert events[-1]["assistant_message_id"] is not None
+        assert await _pending(checkpointer, conversation.id) is not None
+        rows_after = _rows(service, conversation.id)
+        assert rows_after == [("user", "q1"), ("llm", "A1 again")]
+
+        replayed = await _regenerate(service, conversation.id, TURN_4, question_id=q1)
+
+        assert replayed[0]["refused"] == "nothing_to_regenerate"
+        assert _rows(service, conversation.id) == rows_after
+        assert await _pending(checkpointer, conversation.id) is None
+
+
+# =====================================================================
 # Rows written before turn ids existed
 # =====================================================================
 
 
 class TestRowsWithoutATurnId:
+    """Guard: the last message stored without a turn name."""
+
     async def test_the_last_question_is_matched_by_its_text(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
@@ -811,6 +1441,8 @@ class TestRowsWithoutATurnId:
 
 
 class TestTheQuestionRebuilt:
+    """Guard: what the regenerated message carries, read again."""
+
     async def test_a_send_records_what_its_question_carried(
         self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
     ):
@@ -1150,51 +1782,6 @@ class TestTheQuestionRebuilt:
         assert rows[0].client_turn_id == TURN_2
         assert rows[0].starred is True
 
-    async def test_the_automatic_summary_marker_moves_to_the_previous_answer(
-        self, test_db_session, mock_llm, monkeypatch, engine
-    ):
-        _recording(monkeypatch, "a1 again")
-        checkpointer = InMemorySaver()
-        service = ConversationService(test_db_session, checkpointer)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        summary = HumanMessage("Here is a summary of the conversation to date: q0", id="summary")
-        await _seed_thread(
-            checkpointer,
-            conversation.id,
-            [summary, AIMessage("a0", id="a0"), HumanMessage("q1", id=TURN_2), AIMessage("a1")],
-        )
-        compaction = {
-            "t": "compaction",
-            "phase": "done",
-            "summarized": 2,
-            "reason": "length",
-            "summary": "q0",
-        }
-        _seed_rows(
-            service,
-            conversation.id,
-            [
-                ("user", "q0", TURN_1, None),
-                ("llm", "a0", None, [{"t": "thinking", "text": "earlier"}]),
-                ("user", "q1", TURN_2, None),
-                ("llm", "a1", None, [compaction]),
-            ],
-        )
-
-        await _regenerate(service, conversation.id, TURN_3)
-
-        rows = service.message_repo.get_messages_by_conversation(conversation.id)
-        assert [(m.sender, m.content) for m in rows] == [
-            ("user", "q0"),
-            ("llm", "a0"),
-            ("user", "q1"),
-            ("llm", "a1 again"),
-        ]
-        test_db_session.refresh(rows[1])
-        assert rows[1].trace == [{"t": "thinking", "text": "earlier"}, compaction]
-        thread = await _thread(checkpointer, conversation.id)
-        assert [m.id for m in thread[:3]] == ["summary", "a0", TURN_3]
-
 
 class TestImageFiles:
     def test_an_image_is_read_as_a_data_url_of_its_signature(self, tmp_path):
@@ -1299,6 +1886,8 @@ class TestImageFiles:
 
 
 class TestRefusals:
+    """Guard: the refusals that held for the last answer and still hold."""
+
     async def test_a_conversation_without_a_question_has_nothing_to_regenerate(
         self, test_db_session, mock_llm, engine
     ):
@@ -1311,37 +1900,6 @@ class TestRefusals:
         assert events[0]["refused"] == "nothing_to_regenerate"
         assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
         assert _rows(service, conversation.id) == []
-
-    async def test_a_thread_that_holds_a_later_question_is_refused_and_nothing_changes(
-        self, test_db_session, mock_llm, engine
-    ):
-        checkpointer = InMemorySaver()
-        service = ConversationService(test_db_session, checkpointer)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        await _seed_thread(
-            checkpointer,
-            conversation.id,
-            [
-                HumanMessage("q1", id=TURN_1),
-                AIMessage("a1", id="a1"),
-                HumanMessage("q2", id=TURN_2),
-                AIMessage("a2", id="a2"),
-            ],
-        )
-        _seed_rows(
-            service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "a1", None, None)]
-        )
-
-        events = await _regenerate(service, conversation.id, TURN_3)
-
-        assert events[0]["refused"] == "not_last_turn"
-        assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "a1")]
-        assert [m.id for m in await _thread(checkpointer, conversation.id)] == [
-            TURN_1,
-            "a1",
-            TURN_2,
-            "a2",
-        ]
 
     async def test_a_reused_turn_id_is_refused_before_anything_is_removed(
         self, test_db_session, mock_llm, engine
@@ -1397,35 +1955,6 @@ class TestRefusals:
         assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
         assert _rows(service, conversation.id) == [("user", "q1")]
 
-    async def test_a_question_followed_by_a_queued_one_is_refused(
-        self, test_db_session, mock_llm, monkeypatch, engine
-    ):
-        """The user clicked "Regenerate" on a1 while a queued q2 was sent at
-        the same instant: the regenerate names q1, which is no longer the
-        last question. q2 is never wiped."""
-        _recording(monkeypatch, "A1", "A2")
-        checkpointer = InMemorySaver()
-        service = ConversationService(test_db_session, checkpointer)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        await _send(service, conversation.id, "q1", TURN_1)
-        q1 = _last_question_id(service, conversation.id)
-        await _send(service, conversation.id, "q2", TURN_2)
-
-        events = await _regenerate(service, conversation.id, TURN_3, question_id=q1)
-
-        assert events[0]["refused"] == "not_last_turn"
-        assert events[0]["text"].endswith(
-            "This is no longer the last message of the conversation; its answer was not "
-            "regenerated and nothing was changed."
-        )
-        assert _rows(service, conversation.id) == [
-            ("user", "q1"),
-            ("llm", "A1"),
-            ("user", "q2"),
-            ("llm", "A2"),
-        ]
-        assert len(await _thread(checkpointer, conversation.id)) == 4
-
     async def test_a_question_taken_back_meanwhile_is_refused(
         self, test_db_session, mock_llm, engine
     ):
@@ -1440,42 +1969,6 @@ class TestRefusals:
 
         assert events[0]["refused"] == "nothing_to_regenerate"
         assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "a1")]
-
-    async def test_a_later_question_in_the_thread_is_refused_when_the_named_one_is_absent(
-        self, test_db_session, mock_llm, engine
-    ):
-        """The named question never reached the thread, yet the thread ends
-        on a question the table does not hold before it: the stores disagree,
-        and removing nothing would leave them apart."""
-        checkpointer = InMemorySaver()
-        service = ConversationService(test_db_session, checkpointer)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        await _seed_thread(
-            checkpointer,
-            conversation.id,
-            [
-                HumanMessage("q0", id=TURN_1),
-                AIMessage("a0", id="a0"),
-                HumanMessage("stray", id=TURN_4),
-                AIMessage("stray answer", id="a-stray"),
-            ],
-        )
-        _seed_rows(
-            service,
-            conversation.id,
-            [
-                ("user", "q0", TURN_1, None),
-                ("llm", "a0", None, None),
-                ("user", "q1", TURN_2, None),
-                ("llm", INTERRUPTED_ANSWER_MESSAGE, None, None),
-            ],
-        )
-
-        events = await _regenerate(service, conversation.id, TURN_3)
-
-        assert events[0]["refused"] == "not_last_turn"
-        assert len(_rows(service, conversation.id)) == 4
-        assert len(await _thread(checkpointer, conversation.id)) == 4
 
     @pytest.mark.parametrize("kind", ["turn", "compact", "exclusive"])
     async def test_earlier_work_still_open_past_one_bound_is_refused(
@@ -1539,6 +2032,8 @@ def test_a_regenerate_section_ends_before_the_work_after_it_stops_waiting():
 
 
 class TestTheSection:
+    """Guard: the exclusive section, the same for any answer."""
+
     async def test_a_regenerate_never_waits_for_itself(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
@@ -1689,13 +2184,20 @@ class TestEndpoint:
         assert response.status_code == 409
         assert response.json()["error"]["detail"] == {"reason": "nothing_to_regenerate"}
 
-    def test_a_question_followed_by_another_is_a_409(self, client, mock_llm, test_db_session):
+    def test_a_question_above_the_last_compaction_marker_is_a_409(
+        self, client, mock_llm, test_db_session
+    ):
         conversation = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id}).json()
         service = ConversationService(test_db_session)
         _seed_rows(
             service,
             conversation["id"],
-            [("user", "q1", TURN_1, None), ("llm", "a1", None, None), ("user", "q2", TURN_2, None)],
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "a1", None, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "a2", None, [COMPACTION_MARKER]),
+            ],
         )
         first = service.message_repo.get_messages_by_conversation(conversation["id"])[0]
 
@@ -1704,7 +2206,7 @@ class TestEndpoint:
         )
 
         assert response.status_code == 409
-        assert response.json()["error"]["detail"] == {"reason": "not_last_turn"}
+        assert response.json()["error"]["detail"] == {"reason": "summarized_zone"}
 
     def test_an_unknown_conversation_is_a_404(self, client):
         response = client.post("/erudi/conversations/987654321/query", json=_body(TURN_1, 1))
@@ -1751,3 +2253,12 @@ class TestEndpoint:
         assert events[0]["t"] == "turn"
         assert events[0]["client_turn_id"] == TURN_2
         assert events[-1]["t"] == "done"
+
+
+def test_the_zone_refusal_is_the_edits_reason():
+    """The regenerate says ``summarized_zone`` with its own line, on the
+    reason code the edit uses: the interface translates one reason."""
+    from src.domains.conversations import regenerate, truncation
+
+    assert regenerate.SUMMARIZED_ZONE == truncation.SUMMARIZED_ZONE
+    assert regenerate.SUMMARIZED_ZONE in regenerate.REFUSAL_MESSAGES

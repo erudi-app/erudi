@@ -63,8 +63,8 @@ EDIT_REFUSAL_MESSAGES = {
 # deleted the stale rows a half-done truncation left: "nothing was changed"
 # would be false there.
 NOTHING_TO_EDIT_AFTER_REPAIR_MESSAGE = (
-    "This message is no longer there: an interrupted edit was finished first; "
-    "nothing else was changed."
+    "This message is no longer there: an interrupted edit or regenerate was finished "
+    "first; nothing else was changed."
 )
 
 
