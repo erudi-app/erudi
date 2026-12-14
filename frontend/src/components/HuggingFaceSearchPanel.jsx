@@ -141,7 +141,10 @@ export default function HuggingFaceSearchPanel({
   }, [handoffRequest]);
 
   return (
-    <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5">
+    <section
+      data-testid="hf-search"
+      className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5"
+    >
       <span className="eyebrow !text-[var(--fit-good)]">{t("models:search.title")}</span>
       <p className="text-[13px] text-[var(--ink-dim)] mt-1.5 mb-4 max-w-xl">
         {t("models:search.description")}
@@ -151,6 +154,7 @@ export default function HuggingFaceSearchPanel({
       <div className="flex items-center gap-2 rounded-xl border border-[var(--line-strong)] bg-[var(--canvas)] px-3 py-2.5 focus-within:border-[var(--fit-good)] transition-colors">
         <Search className="w-4 h-4 text-[var(--ink-faint)] flex-shrink-0" />
         <input
+          data-testid="hf-search-input"
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -159,6 +163,7 @@ export default function HuggingFaceSearchPanel({
           className="flex-1 bg-transparent border-0 text-sm text-[var(--ink)] placeholder-[var(--ink-faint)] focus:outline-none focus:ring-0"
         />
         <button
+          data-testid="hf-search-submit"
           onClick={() => runSearch()}
           disabled={!query.trim() || loading}
           className="rounded-lg bg-[var(--fit-good)] text-[#07241d] px-4 py-1.5 text-[13px] font-medium transition-[filter] hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed"
@@ -225,7 +230,10 @@ export default function HuggingFaceSearchPanel({
                 </button>
               </div>
               {!collapsed && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[560px] overflow-y-auto custom-scroll pr-1">
+                <div
+                  data-testid="hf-search-results"
+                  className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[560px] overflow-y-auto custom-scroll pr-1"
+                >
                   {sortedResults.map((model) => (
                     <ExploreModelCard
                       key={`hf-${model.link}`}

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 import pytest
 import yaml
@@ -652,6 +653,10 @@ app_log = (root / "logs" / "erudi-backend.log").read_text()
 seen = {k: v for k, v in os.environ.items() if k.startswith(("ERUDI_", "HF_ENDPOINT"))}
 seen["cwd"] = os.getcwd()
 seen["app_was_stopping"] = "Stopping backend process" in app_log
+if os.environ.get("ERUDI_E2E_DATA_ROOT") and "127.0.0.1:" in os.environ.get("HF_ENDPOINT", ""):
+    import urllib.request
+    with urllib.request.urlopen(os.environ["HF_ENDPOINT"] + "/api/agent-harnesses", timeout=10) as r:
+        seen["hf_answer"] = json.loads(r.read())
 summary = os.environ.get("ERUDI_E2E_SUMMARY_FILE")
 seen["summary_so_far"] = pathlib.Path(summary).read_text() if summary else None
 pathlib.Path(sys.argv[1]).write_text(json.dumps(seen))
@@ -760,7 +765,9 @@ def test_without_a_command_the_launch_alone_decides(tmp_path, monkeypatch):
 def test_the_e2e_environment_arms_the_seams_with_the_checkout_doubles(tmp_path):
     from src.core import build_flags
 
-    env = launch.e2e_environment(tmp_path, launch.REPO_ROOT, "/venv/bin/python")
+    env = launch.e2e_environment(
+        tmp_path, "http://127.0.0.1:4242", launch.REPO_ROOT, "/venv/bin/python"
+    )
     # The names the backend reads (one source: src/core/build_flags.py).
     assert launch.MOCK_INFERENCE_ARGV == build_flags.MOCK_INFERENCE_ARGV
     assert launch.MOCK_EMBEDDER_ARGV == build_flags.MOCK_EMBEDDER_ARGV
@@ -776,8 +783,8 @@ def test_the_e2e_environment_arms_the_seams_with_the_checkout_doubles(tmp_path):
     control = pathlib.Path(env["ERUDI_MOCK_CONTROL_DIR"])
     assert control == tmp_path / "mock-control"
     assert control.is_dir()
-    # Offline: no request can reach the Hugging Face hub, so nothing downloads.
-    assert env["HF_ENDPOINT"].startswith("http://127.0.0.1:")
+    # Every Hugging Face request goes to the mock the launcher started.
+    assert env["HF_ENDPOINT"] == "http://127.0.0.1:4242"
     assert env["ERUDI_DISABLE_AUTOUPDATE"] == "1"
 
 
@@ -791,8 +798,16 @@ def test_the_e2e_flag_puts_the_environment_on_the_app_and_the_suite(tmp_path, mo
     for env in (app_env, seen):
         assert json.loads(env["ERUDI_MOCK_INFERENCE_ARGV"])[0] == sys.executable
         assert env["ERUDI_MOCK_CONTROL_DIR"] == str((tmp_path / "root" / "mock-control").resolve())
-        assert env["HF_ENDPOINT"] == launch.UNREACHABLE_HF_ENDPOINT
+        assert env["HF_ENDPOINT"] == result["hf_endpoint"]
         assert env["ERUDI_DISABLE_AUTOUPDATE"] == "1"
+    # The Hugging Face mock the app was pointed at answered the suite while the
+    # app was up, wrote its journal in the control directory, and is gone.
+    assert seen["hf_answer"] == {"standardEnvVars": [], "harnesses": {}}
+    journal = (tmp_path / "root" / "mock-control").glob("journal-hf-*.ndjson")
+    records = [json.loads(line) for path in journal for line in path.read_text().splitlines()]
+    assert records[0]["event"] == "start"
+    with pytest.raises(OSError):
+        urllib.request.urlopen(result["hf_endpoint"] + "/api/agent-harnesses", timeout=2)
 
 
 def test_the_e2e_values_override_the_callers_and_say_so(tmp_path, monkeypatch, capsys):
@@ -806,7 +821,7 @@ def test_the_e2e_values_override_the_callers_and_say_so(tmp_path, monkeypatch, c
     code, result, _ = _run_main(tmp_path, monkeypatch, "close", extra=["--e2e"], command=command)
     assert code == 0, result
     seen = json.loads(seen_file.read_text())
-    assert seen["HF_ENDPOINT"] == launch.UNREACHABLE_HF_ENDPOINT
+    assert seen["HF_ENDPOINT"] == result["hf_endpoint"] != "http://127.0.0.1:5555/secret-ish"
     assert json.loads(seen["ERUDI_MOCK_INFERENCE_ARGV"])[0] == sys.executable
     out = capsys.readouterr().out
     assert "HF_ENDPOINT overridden" in out
@@ -855,3 +870,20 @@ def test_summary_title_and_suite_line():
     assert launch.render_launch_summary(result, "T") + launch.render_close_summary(result) == (
         launch.render_summary(result, "T")
     )
+
+
+def test_a_hugging_face_mock_that_does_not_start_stops_the_launch(tmp_path, monkeypatch):
+    # No app without the mock: it would reach for the real Hub.
+    monkeypatch.setattr(launch, "HF_MOCK", pathlib.Path("tools/inference-mock/no-such-mock.py"))
+    monkeypatch.setattr(launch, "HF_MOCK_START_SECONDS", 5)
+    command, seen_file = _command(tmp_path)
+    code, result, _ = _run_main(tmp_path, monkeypatch, "close", extra=["--e2e"], command=command)
+    assert code == 1
+    assert result["launched"] is False
+    assert any("Hugging Face mock" in e for e in result["errors"]), result["errors"]
+    assert not (tmp_path / "root" / "app-env.json").exists()
+    assert not seen_file.exists()
+
+
+def test_the_hugging_face_mock_is_the_checkouts():
+    assert (launch.REPO_ROOT / launch.HF_MOCK).is_file()

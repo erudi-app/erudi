@@ -263,7 +263,8 @@ jobs:
       # queue. run_e2e_suite.py starts one app per group of frontend/e2e/groups.json,
       # each on a fresh data root under E2E_ROOT and in the end-to-end
       # environment (launch_packaged_app.py --e2e: the inference-mock seams
-      # armed with the checkout's doubles, offline, no updater), runs the
+      # armed with the checkout's doubles, every Hugging Face request on the
+      # Hugging Face mock, no updater), runs the
       # group's specs while the app is up (Playwright attaches over CDP), then
       # closes the app and checks its shutdown as above. The job summary gets,
       # per group and as the run goes, the launch facts, one row per test and
@@ -274,7 +275,7 @@ jobs:
         id: e2e
         if: runner.os != 'macOS'
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 43
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |
