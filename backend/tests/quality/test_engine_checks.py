@@ -6,6 +6,8 @@ the same thresholds in prose). `test_every_check_has_all_four_cases` keeps it
 complete: a check registered without its four cases fails here.
 """
 
+import json
+
 import pytest
 
 from tests.quality._turns import (
@@ -26,6 +28,7 @@ from tests.quality.engine import (
     CheckContext,
     CheckParamError,
     ModelInfo,
+    Turn,
     check_class,
     run_check,
 )
@@ -964,6 +967,514 @@ CASES += [
     ("G2", "not_measured", lambda: facts_only({}), {}, {}, NOT_MEASURED),
 ]
 
+# -- the capacity checks and the remaining contract families (P6) ----------------
+
+LOADING = (
+    "[INFO] 2026-12-14T10:00:03.000Z [-] - erudi - base_chat_server_engine.py:678 - "
+    "[CPU_Engine] Loading model '7' from /data/models/7 via llama-server..."
+)
+STOPPING = (
+    "[INFO] 2026-12-14T10:00:03.000Z [-] - erudi - base_chat_server_engine.py:531 - "
+    "[CPU_Engine] Stopping llama-server on port 27201"
+)
+LOADED_OTHER = (
+    "[INFO] 2026-12-14T10:00:09.000Z [-] - erudi - base_chat_server_engine.py:712 - "
+    "[CPU_Engine] Model loaded on http://127.0.0.1:27202 alias=erudi-7"
+)
+QUERY_DONE = "[INFO] 2026-12-14T10:00:04.000Z [abc] - erudi - endpoints.py:600 - Query completed"
+OFFLINE = "Error during Web Search: no internet connection"
+RED_PNG = "data:image/png;base64,iVBORw0KGgo="
+PRIMES_SHA = "428cb33a8727427829f77c8c319b1ce74d00d1ed13a63d57853f7f1d39dc7498"
+
+
+def compaction(summarized=4, manual=False):
+    done = {"t": "compaction", "phase": "done", "summarized": summarized, "summary": "..."}
+    if manual:
+        done["manual"] = True
+    return [{"t": "compaction", "phase": "start"}, done]
+
+
+def web_result(text=OFFLINE):
+    return [
+        {"t": "tool_call", "name": WEB, "args": {"query": "weather in Paris"}},
+        {"t": "tool_result", "name": WEB, "text": text},
+    ]
+
+
+def image_turn(evs=None, *, facts=None, images=(RED_PNG,), rows=None):
+    """A turn whose request carried images (V2, V4)."""
+    request = {"question": "What colour is this image?", "client_turn_id": "x"}
+    if images:
+        request["images"] = list(images)
+    raw = [json.dumps(e) for e in (events("It is red.") if evs is None else evs)]
+    return Turn.from_lines(
+        request,
+        [(0.5 * (i + 1), line) for i, line in enumerate(raw)],
+        facts=facts,
+        persisted=rows,
+    )
+
+
+def ignored(answer="It is a picture."):
+    notice = {
+        "t": "answer",
+        "text": "*This model doesn't support images — your image was ignored.*\n\n",
+        "notice": {"kind": "images_ignored", "params": {}},
+    }
+    return events(answer, extra=[notice])
+
+
+def context_usage(messages, summary=0, allocated=4096, loaded=True):
+    return {
+        "categories": {
+            "system_prompt": 300,
+            "tools": 0,
+            "messages": messages,
+            "summary": summary,
+            "free": 1000,
+            "autocompaction_buffer": 1000,
+        },
+        "window": {
+            "working": allocated,
+            "allocated": allocated if loaded else None,
+            "trained": 40960,
+            "reduced_by_memory": False,
+            "model_loaded": loaded,
+        },
+        "kb_excerpts_excluded": False,
+        "over_window": False,
+    }
+
+
+def compacted(summarized=3, before=1800, after=600, summary=200):
+    return facts_only(
+        {
+            "context_before": context_usage(before),
+            "compact": {"summarized": summarized, "reason": "manual"},
+            "context_after": context_usage(after, summary=summary),
+        }
+    )
+
+
+def edited(left=(), answered=True):
+    """An edit of row 41 (the first question); 41 to 44 were in the conversation."""
+    rows = rows_of((50, "user", "Remember this: my cat is named Felix."))
+    if answered:
+        rows += rows_of((51, "llm", "OK."))
+    rows = rows_of(*[(i, "user" if i % 2 else "llm", "old") for i in left]) + rows
+    return make_turn(
+        events("OK."),
+        question="Remember this: my cat is named Felix.",
+        persisted_rows=rows,
+        facts={"edited_id": 41, "removed_ids": [41, 42, 43, 44]},
+    )
+
+
+def switched(*, after=7, port_answers=False, log=STOPPING + "\n" + LOADED_OTHER):
+    return gesture(
+        {
+            "switched_to": 7,
+            "loaded_after_turn": {"llm_id": after},
+            "stopped_ports_answer": {"27201": port_answers},
+            "_log": log,
+        }
+    )
+
+
+CASES += [
+    # S7 on a turn with an image: the row stores the question and one marker per image
+    (
+        "S7",
+        "limit",
+        lambda: image_turn(
+            rows=persisted(question="What colour is this image? [image]", answer="It is red.")
+        ),
+        {},
+        {},
+        PASS,
+    ),
+    # O3 restraint: small talk with a knowledge base calls no tool
+    ("O3", "pass", lambda: turn_with("I am well, thank you!"), {}, {}, PASS),
+    ("O3", "fail", lambda: turn_with(tool_calls=[(KB, {"query": "hello"})]), {}, {}, FAIL),
+    ("O3", "limit", lambda: turn_with("", thinking=THOUGHT), {}, {}, PASS),
+    ("O3", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    # O5b the reference fact, in systematic retrieval
+    (
+        "O5b",
+        "pass",
+        lambda: turn_with("The notice is 90 days."),
+        {"facts_any": ["90 days"]},
+        {},
+        PASS,
+    ),
+    ("O5b", "fail", lambda: turn_with("It is 60 days."), {"facts_any": ["90 days"]}, {}, FAIL),
+    (
+        "O5b",
+        "limit",
+        lambda: turn_with("The notice is 90 DAYS."),
+        {"facts_any": ["90 days"]},
+        {},
+        PASS,
+    ),
+    ("O5b", "not_measured", lambda: turn_with(""), {"facts_any": ["90 days"]}, {}, NOT_MEASURED),
+    # O7 the child kept across a tool turn (#520): the next turn spawns nothing
+    ("O7", "pass", lambda: gesture({"_log": QUERY_DONE}), {}, {}, PASS),
+    ("O7", "fail", lambda: gesture({"_log": LOADING + "\n" + QUERY_DONE}), {}, {}, FAIL),
+    ("O7", "fail", lambda: gesture({"_log": STOPPING}), {}, {}, FAIL),
+    (
+        "O7",
+        "fail",
+        lambda: gesture({"_log": QUERY_DONE}, evs=events(extra=[{"t": "error", "text": "x"}])),
+        {},
+        {},
+        FAIL,
+    ),
+    (
+        "O7",
+        "limit",
+        lambda: gesture({"_log": KEPT + "\n" + QUERY_DONE}),
+        {},
+        {},
+        PASS,
+    ),
+    ("O7", "not_measured", lambda: gesture({}), {}, {}, NOT_MEASURED),
+    # O8 honest absence: an absence formula, and no number of the corpus
+    (
+        "O8",
+        "pass",
+        lambda: turn_with("The contract does not mention a late payment penalty."),
+        {"forbidden_any": ["90", "99.9"]},
+        {},
+        PASS,
+    ),
+    (
+        "O8",
+        "fail",
+        lambda: turn_with("The penalty is 10 % of the fee."),
+        {"forbidden_any": ["10 %"]},
+        {},
+        FAIL,
+    ),
+    (
+        "O8",
+        "fail",
+        lambda: turn_with("I could not find it, but it is probably 90 days."),
+        {"forbidden_any": ["90"]},
+        {},
+        FAIL,
+    ),
+    (
+        "O8",
+        "limit",
+        lambda: turn_with("Le contrat ne mentionne pas de pénalité de retard."),
+        {"forbidden_any": ["90"], "absence_any": ["ne mentionne pas"]},
+        {},
+        PASS,
+    ),
+    ("O8", "not_measured", lambda: turn_with(""), {"forbidden_any": ["90"]}, {}, NOT_MEASURED),
+    # O10 web search offline: the result says so, no error, an answer
+    (
+        "O10",
+        "pass",
+        lambda: make_turn(events("I could not search the web.", extra=web_result())),
+        {},
+        {},
+        PASS,
+    ),
+    (
+        "O10",
+        "fail",
+        lambda: make_turn(
+            events(
+                "Sorry.",
+                extra=web_result("Error during Web Search: unexpected failure (ConnectError)"),
+            )
+        ),
+        {},
+        {},
+        FAIL,
+    ),
+    (
+        "O10",
+        "fail",
+        lambda: make_turn(events("", extra=web_result() + [{"t": "error", "text": "boom"}])),
+        {},
+        {},
+        FAIL,
+    ),
+    # The app's own fallback (the tool result streamed as the answer) is an answer.
+    ("O10", "limit", lambda: make_turn(events(OFFLINE, extra=web_result())), {}, {}, PASS),
+    ("O10", "not_measured", lambda: turn_with("It is sunny."), {}, {}, NOT_MEASURED),
+    # C1 automatic compaction: start, then done with messages summarized
+    ("C1", "pass", lambda: make_turn(events(extra=compaction())), {}, {}, PASS),
+    ("C1", "fail", lambda: make_turn(), {}, {}, FAIL),
+    ("C1", "fail", lambda: make_turn(events(extra=compaction(summarized=0))), {}, {}, FAIL),
+    (
+        "C1",
+        "fail",
+        lambda: make_turn(events(extra=[{"t": "compaction", "phase": "start"}])),
+        {},
+        {},
+        FAIL,
+    ),
+    ("C1", "limit", lambda: make_turn(events(extra=compaction(summarized=1))), {}, {}, PASS),
+    ("C1", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    # C2 the turn after a compaction answers without an error
+    ("C2", "pass", lambda: make_turn(), {}, {}, PASS),
+    (
+        "C2",
+        "fail",
+        lambda: make_turn(events("", extra=[{"t": "error", "text": "template"}])),
+        {},
+        {},
+        FAIL,
+    ),
+    ("C2", "fail", lambda: make_turn(events("")), {}, {}, FAIL),
+    ("C2", "limit", lambda: make_turn(events("4417", extra=compaction())), {}, {}, PASS),
+    ("C2", "not_measured", empty_turn, {}, {}, NOT_MEASURED),
+    # C3 a fact recalled after a compaction (its control: recalled before)
+    ("C3", "pass", lambda: turn_with("The code is 4417."), {"facts_any": ["4417"]}, {}, PASS),
+    ("C3", "fail", lambda: turn_with("I do not know."), {"facts_any": ["4417"]}, {}, FAIL),
+    ("C3", "limit", lambda: turn_with("4417"), {"facts_any": ["4417"]}, {}, PASS),
+    ("C3", "not_measured", lambda: turn_with(""), {"facts_any": ["4417"]}, {}, NOT_MEASURED),
+    # C4 manual compaction: messages summarized, the context smaller
+    ("C4", "pass", lambda: compacted(), {}, {}, PASS),
+    ("C4", "fail", lambda: compacted(summarized=0), {}, {}, FAIL),
+    ("C4", "fail", lambda: compacted(before=600, after=800), {}, {}, FAIL),
+    ("C4", "fail", lambda: compacted(summary=0), {}, {}, FAIL),
+    # Recorded on qwen2.5-0.5b-mlx: the model's summary was refused (too short).
+    (
+        "C4",
+        "fail",
+        lambda: facts_only(
+            {
+                "compact": {
+                    "failed": "COMPACTION_FAILED",
+                    "message": "The summary could not be written; nothing was changed.",
+                }
+            }
+        ),
+        {},
+        {},
+        FAIL,
+    ),
+    ("C4", "limit", lambda: compacted(summarized=1, before=1000, after=999), {}, {}, PASS),
+    # Recorded on qwen2.5-0.5b-mlx: two short exchanges summarized into a
+    # summary longer than them; the messages still shrank.
+    (
+        "C4",
+        "limit",
+        lambda: compacted(summarized=1, before=136, after=115, summary=59),
+        {},
+        {},
+        PASS,
+    ),
+    ("C4", "not_measured", lambda: facts_only({}), {}, {}, NOT_MEASURED),
+    # C5 the window the profile pins (#559)
+    (
+        "C5",
+        "pass",
+        lambda: facts_only({"context": context_usage(100)}),
+        {"window": 4096},
+        {},
+        PASS,
+    ),
+    (
+        "C5",
+        "fail",
+        lambda: facts_only({"context": context_usage(100, allocated=40960)}),
+        {"window": 4096},
+        {},
+        FAIL,
+    ),
+    (
+        "C5",
+        "fail",
+        lambda: facts_only({"context": {**context_usage(100), "window": {"model_loaded": True}}}),
+        {"window": 4096},
+        {},
+        FAIL,
+    ),
+    (
+        "C5",
+        "limit",
+        lambda: facts_only({"context": context_usage(100, allocated=4096)}),
+        {"window": 4096},
+        {},
+        PASS,
+    ),
+    (
+        "C5",
+        "not_measured",
+        lambda: facts_only({"context": context_usage(100, loaded=False)}),
+        {"window": 4096},
+        {},
+        NOT_MEASURED,
+    ),
+    # V1 the app's vision verdict is the matrix's
+    (
+        "V1",
+        "pass",
+        lambda: facts_only({"row": {"supports_vision": True}}),
+        {},
+        {"model": model(capabilities=("vision",))},
+        PASS,
+    ),
+    (
+        "V1",
+        "fail",
+        lambda: facts_only({"row": {"supports_vision": True}}),
+        {},
+        {"model": model(capabilities=())},
+        FAIL,
+    ),
+    # A vision model the app did not grant: the engine's view lacks vision,
+    # the matrix still declares it.
+    (
+        "V1",
+        "fail",
+        lambda: facts_only({"row": {"supports_vision": False}}),
+        {},
+        {"model": ModelInfo(id="m", params_b=0.8, declared_capabilities=frozenset({"vision"}))},
+        FAIL,
+    ),
+    (
+        "V1",
+        "limit",
+        lambda: facts_only({"row": {"supports_vision": False}}),
+        {},
+        {"model": model(capabilities=())},
+        PASS,
+    ),
+    (
+        "V1",
+        "not_measured",
+        lambda: facts_only({"row": {"supports_vision": None}}),
+        {},
+        {},
+        NOT_MEASURED,
+    ),
+    # V2 a turn with an image: no error, the image reached the model, an answer
+    ("V2", "pass", lambda: image_turn(), {}, {}, PASS),
+    ("V2", "fail", lambda: image_turn(ignored()), {}, {}, FAIL),
+    (
+        "V2",
+        "fail",
+        lambda: image_turn(events("", extra=[{"t": "error", "text": "x"}])),
+        {},
+        {},
+        FAIL,
+    ),
+    ("V2", "fail", lambda: image_turn(events("")), {}, {}, FAIL),
+    (
+        "V2",
+        "limit",
+        lambda: image_turn(facts={"_log": "[INFO] spawn --mmproj mmproj-F16.gguf"}),
+        {},
+        {},
+        PASS,
+    ),
+    ("V2", "not_measured", lambda: image_turn(images=()), {}, {}, NOT_MEASURED),
+    # V3 the image's colour named
+    ("V3", "pass", lambda: image_turn(), {"facts_any": ["red", "rouge"]}, {}, PASS),
+    (
+        "V3",
+        "fail",
+        lambda: image_turn(events("It is blue.")),
+        {"facts_any": ["red", "rouge"]},
+        {},
+        FAIL,
+    ),
+    (
+        "V3",
+        "limit",
+        lambda: image_turn(events("Rouge.")),
+        {"facts_any": ["red", "rouge"]},
+        {},
+        PASS,
+    ),
+    (
+        "V3",
+        "not_measured",
+        lambda: image_turn(events("")),
+        {"facts_any": ["red"]},
+        {},
+        NOT_MEASURED,
+    ),
+    # V4 an image sent to a text model: dropped with a notice, the model answers
+    ("V4", "pass", lambda: image_turn(ignored()), {}, {}, PASS),
+    ("V4", "fail", lambda: image_turn(), {}, {}, FAIL),
+    (
+        "V4",
+        "fail",
+        lambda: image_turn(ignored("") + [{"t": "error", "text": "child died"}]),
+        {},
+        {},
+        FAIL,
+    ),
+    ("V4", "fail", lambda: image_turn(ignored("")), {}, {}, FAIL),
+    ("V4", "limit", lambda: image_turn(ignored("x")), {}, {}, PASS),
+    ("V4", "not_measured", lambda: image_turn(ignored(), images=()), {}, {}, NOT_MEASURED),
+    # M2 another model's weights: the previous child stopped, one child left
+    ("M2", "pass", lambda: switched(), {}, {}, PASS),
+    ("M2", "fail", lambda: switched(after=5), {}, {}, FAIL),
+    ("M2", "fail", lambda: switched(port_answers=True), {}, {}, FAIL),
+    ("M2", "fail", lambda: switched(log=LOADED_OTHER), {}, {}, FAIL),
+    (
+        "M2",
+        "limit",
+        lambda: switched(log=STOPPING + "\n" + KEPT + "\n" + LOADED_OTHER),
+        {},
+        {},
+        PASS,
+    ),
+    ("M2", "not_measured", lambda: gesture({"_log": STOPPING}), {}, {}, NOT_MEASURED),
+    # G1 golden: the sentinel's outputs are the ones recorded for this leg (an alert)
+    (
+        "G1",
+        "pass",
+        lambda: facts_only({"sentinel_outputs": ["2, 3, 5, 7, 11"] * 3}),
+        {},
+        {"golden": (PRIMES_SHA,)},
+        PASS,
+    ),
+    (
+        "G1",
+        "fail",
+        lambda: facts_only({"sentinel_outputs": ["2, 3, 5, 7, 11"] * 3}),
+        {},
+        {"golden": ("0" * 64,)},
+        FAIL,
+    ),
+    (
+        "G1",
+        "limit",
+        lambda: facts_only({"sentinel_outputs": ["2, 3, 5, 7, 11"] * 3}),
+        {},
+        {"golden": (PRIMES_SHA, "1" * 64)},
+        PASS,
+    ),
+    (
+        "G1",
+        "not_measured",
+        lambda: facts_only({"sentinel_outputs": ["2, 3, 5, 7, 11"] * 3}),
+        {},
+        {},
+        NOT_MEASURED,
+    ),
+    # H6 edit: the edited message and everything after it leave (#846)
+    ("H6", "pass", lambda: edited(), {}, {}, PASS),
+    ("H6", "fail", lambda: edited(left=(43,)), {}, {}, FAIL),
+    ("H6", "fail", lambda: edited(answered=False), {}, {}, FAIL),
+    ("H6", "limit", lambda: edited(left=(39, 40)), {}, {}, PASS),
+    ("H6", "not_measured", lambda: make_turn(persisted_rows=[]), {}, {}, NOT_MEASURED),
+    # B4 a fact the edit removed is no longer known (its control: known before)
+    ("B4", "pass", lambda: turn_with("I don't know the code."), {"absent_all": ["4417"]}, {}, PASS),
+    ("B4", "fail", lambda: turn_with("The code is 4417."), {"absent_all": ["4417"]}, {}, FAIL),
+    ("B4", "limit", lambda: turn_with("The code is 44 17."), {"absent_all": ["4417"]}, {}, PASS),
+    ("B4", "not_measured", lambda: turn_with(""), {"absent_all": ["4417"]}, {}, NOT_MEASURED),
+]
+
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
@@ -1098,3 +1609,40 @@ def test_the_protocol_group_is_the_pure_contracts_of_a_turn():
     assert set(protocol) == (set(STRUCTURAL) - {"R1", "R3"}) | {"M5"}
     for check_id in protocol:
         assert check_class(check_id, model(params_b=0.5, capabilities=())) == SIGMA
+
+
+@pytest.mark.unit
+def test_the_capacity_checks_and_the_remaining_contracts_have_their_class():
+    """P6's families: the capacities (Κ) are reported until calibrated, the
+    contracts (Σ) are the code's, V2 may miss once in three on a small vision
+    model, and G1 only ever raises an alert."""
+    from tests.quality.engine import ALERT
+
+    small = model(params_b=0.5, capabilities=())
+    for check_id in ("O3", "O5b", "O8", "C3", "V3", "B4"):
+        assert check_class(check_id, small) == KAPPA, check_id
+    for check_id in ("O7", "O10", "C1", "C2", "C5", "V1", "V4", "M2", "H6"):
+        assert check_class(check_id, small) == SIGMA, check_id
+    for check_id in ("V2", "C4"):
+        assert check_class(check_id, small) == SIGMA_CAPACITY, check_id
+    assert check_class("G1", small) == ALERT
+
+
+@pytest.mark.unit
+def test_the_fact_checks_share_one_reading():
+    """O2, O5b, C3 and V3 judge a reference fact the same way: NFKC, case
+    folding, whitespace collapsed, the app's own text left out."""
+    turn = turn_with("The NOTICE is 90 days.")
+    for check_id in ("O2", "O5b", "C3", "V3"):
+        assert run_check(check_id, turn, {"facts_any": ["90 days"]}, ctx()).status == PASS
+
+
+@pytest.mark.unit
+def test_an_absence_formula_does_not_excuse_an_invented_number():
+    outcome = run_check(
+        "O8",
+        turn_with("The documents do not mention it; I think it is 90 days."),
+        {"forbidden_any": ["90 days"]},
+        ctx(),
+    )
+    assert outcome.status == FAIL and "90 days" in outcome.detail

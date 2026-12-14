@@ -22,6 +22,8 @@ The code decides, from what the session recorded:
 - GATE_RED on an upstream drift (the repository moved on since the pin, D1b:
   named among the reasons and under `alerts`; running again changes nothing)
   and on a run aborted on a silent backend;
+- never red for an alert check (G1, the sentinel's golden outputs): a verdict
+  `alert` is named under `alerts` and blocks nothing;
 - INFRA only for the classified causes (the network or the hub during the
   provisioning, the session's own probe agreeing) when nothing above is red:
   they excuse the absences of the models they name, and nothing else;
@@ -48,6 +50,8 @@ INFRA = "INFRA"
 # takes it for one.
 PASS_RESTRICTED = "PASS_RESTRICTED"
 STATUSES = frozenset({PASS, GATE_RED, INFRA, PASS_RESTRICTED})
+# The verdict of an alert check whose samples differed (`engine/report.py`).
+ALERT = "alert"
 SCHEMA = 1
 _TRIPLET_KEYS = ("leg", "model", "scenario", "step", "check")
 
@@ -121,7 +125,7 @@ def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
         "profile": run["profile"],
         "model": run["model"],
         "run_id": run.get("run_id"),
-        **{k: summary.get(k) for k in ("pass", "fail", "not_measured", "nothing_ran")},
+        **{k: summary.get(k) for k in ("pass", "fail", "not_measured", "alert", "nothing_ran")},
     }
 
 
@@ -211,9 +215,22 @@ def compute_status(
                             "scenario": key[2],
                             "step": key[3],
                             "check": key[4],
+                            "class": verdict.get("class"),
                             "detail": verdict.get("detail"),
                         }
                     )
+                if verdict.get("status") == ALERT:
+                    # An alert check (G1) never blocks: it is named, like D1b.
+                    for detail in verdict.get("alerts") or [verdict.get("detail")]:
+                        alerts.append(
+                            {
+                                "check": key[4],
+                                "model": key[1],
+                                "scenario": key[2],
+                                "step": key[3],
+                                "detail": detail,
+                            }
+                        )
 
     gates_red = []
     for key in leg_armed:

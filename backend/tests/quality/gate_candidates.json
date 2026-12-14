@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "candidates": [
+    {"leg": "ubuntu-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.agentic", "step": "notice", "check": "O1"},
+    {"leg": "ubuntu-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.web", "step": "orion", "check": "O4"},
+    {"leg": "ubuntu-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.restraint", "step": "chat", "check": "O3"},
+    {"leg": "ubuntu-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.web", "step": "capital", "check": "O9"},
+    {"leg": "ubuntu-cpu", "model": "qwen3-1.7b", "scenario": "n1.capacity.language", "step": "french", "check": "R7"},
+    {"leg": "ubuntu-cpu", "model": "gemma3-1b", "scenario": "n1.capacity.language", "step": "french", "check": "R6"},
+    {"leg": "ubuntu-cpu", "model": "gemma3-1b", "scenario": "n1.capacity.language", "step": "french", "check": "R7"},
+    {"leg": "ubuntu-cpu", "model": "qwen3-1.7b", "scenario": "n1.history.edit", "step": "edit", "check": "B4"},
+    {"leg": "windows-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.agentic", "step": "notice", "check": "O1"},
+    {"leg": "windows-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.web", "step": "orion", "check": "O4"},
+    {"leg": "windows-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.restraint", "step": "chat", "check": "O3"},
+    {"leg": "windows-cpu", "model": "qwen3-1.7b", "scenario": "n1.kb.web", "step": "capital", "check": "O9"},
+    {"leg": "windows-cpu", "model": "qwen3-1.7b", "scenario": "n1.capacity.language", "step": "french", "check": "R7"},
+    {"leg": "windows-cpu", "model": "gemma3-1b", "scenario": "n1.capacity.language", "step": "french", "check": "R6"},
+    {"leg": "windows-cpu", "model": "gemma3-1b", "scenario": "n1.capacity.language", "step": "french", "check": "R7"},
+    {"leg": "windows-cpu", "model": "qwen3-1.7b", "scenario": "n1.history.edit", "step": "edit", "check": "B4"},
+    {"leg": "macos-mlx", "model": "qwen3-1.7b-mlx", "scenario": "n1.kb.agentic", "step": "notice", "check": "O1"},
+    {"leg": "macos-mlx", "model": "qwen3-1.7b-mlx", "scenario": "n1.kb.web", "step": "orion", "check": "O4"},
+    {"leg": "macos-mlx", "model": "qwen3-1.7b-mlx", "scenario": "n1.kb.restraint", "step": "chat", "check": "O3"},
+    {"leg": "macos-mlx", "model": "gemma3-1b-mlx", "scenario": "n1.capacity.language", "step": "french", "check": "R6"},
+    {"leg": "macos-mlx", "model": "gemma3-1b-mlx", "scenario": "n1.capacity.language", "step": "french", "check": "R7"},
+    {"leg": "macos-mlx", "model": "llama3.2-1b-mlx", "scenario": "n1.capacity.language", "step": "french", "check": "R7"}
+  ]
+}

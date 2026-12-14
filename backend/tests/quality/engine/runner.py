@@ -11,11 +11,14 @@ into one verdict by the check's class:
   fails twice in the run fails every verdict it failed in, across scenarios;
 - `kappa`: passes with at least two measured passes and at most one failing
   sample in three measured; a single measured pass and no failure is
-  `not_measured`.
+  `not_measured`;
+- `alert`: never fails. A measured sample that failed raises an alert: the
+  verdict's status is `alert` and its `alerts` say why (G1); otherwise it
+  passes.
 
 `not_measured` samples are left out of the count. A verdict with no measured
 sample fails for the sigma classes (the scenario never exercised a contract it
-declares) and is `not_measured` for `kappa`.
+declares) and is `not_measured` for `kappa` and `alert`.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from typing import Any
 
 from .actions import ACTIONS
 from .checks import (
+    ALERT,
     FAIL,
     KAPPA,
     NOT_MEASURED,
@@ -37,7 +41,7 @@ from .checks import (
     run_check,
 )
 from .context import CheckContext, RunContext
-from .report import build_result
+from .report import ALERT_STATUS, build_result
 from .scenario import CheckSpec, Scenario, question_for, skip_reason
 from .session_api import Session, SessionAborted, SessionError
 from .turn import Turn
@@ -122,6 +126,7 @@ def _run_sample(
                     known_events=run.known_events,
                     duration_median_s=run.duration_medians.get((scenario.id, step.label)),
                     leg=run.leg,
+                    golden=run.goldens.get((scenario.id, step.label)),
                 )
                 outcomes = [_evaluate(spec, turn, ctx, by_label) for spec in step.checks]
             first_load = False
@@ -145,7 +150,9 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
     failed = [r for r in measured if r[2]["status"] == FAIL]
     if not measured:
         # A sigma contract the scenario never exercised is a failure, not an absence.
-        status = NOT_MEASURED if cls == KAPPA else FAIL
+        status = NOT_MEASURED if cls in (KAPPA, ALERT) else FAIL
+    elif cls == ALERT:
+        status = ALERT_STATUS if failed else PASS
     elif cls == SIGMA:
         status = FAIL if failed else PASS
     elif len(failed) > len(measured) // 3:  # at most one failing sample in three
@@ -175,6 +182,7 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
             for i, step, o in failed
         ],
         "attention": [],
+        "alerts": [o["detail"] for _, _, o in failed] if cls == ALERT else [],
     }
     if cls == SIGMA_CAPACITY and status == PASS:
         verdict["attention"] = [
@@ -210,6 +218,7 @@ def _failed_start(scenario: Scenario, run: RunContext, error: str) -> dict[str, 
             "failures": 0,
             "failed_samples": [],
             "attention": [],
+            "alerts": [],
         }
         for step in scenario.steps
         for spec in step.checks

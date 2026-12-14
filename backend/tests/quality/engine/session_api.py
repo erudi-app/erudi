@@ -104,3 +104,28 @@ class Session(abc.ABC):
         """Ask the model's inference server directly, `runs` times, at
         temperature 0 without the prompt cache; return every answer."""
         self._absent("sentinel")
+
+    def corpus_text(self, name: str) -> str:
+        """The text of a corpus document (`tests/quality/corpus/<name>`)."""
+        self._absent("corpus_text")
+
+    def compact(self, conversation: Any) -> dict[str, Any]:
+        """Compact the conversation now (`POST .../compact`); its answer."""
+        self._absent("compact")
+
+    def context(self, conversation: Any) -> dict[str, Any]:
+        """The conversation's context usage and window (`GET .../context`)."""
+        self._absent("context")
+
+    def model_row(self) -> dict[str, Any]:
+        """The model's row, with the capabilities the app computed."""
+        self._absent("model_row")
+
+    def open_other_conversation(self, models: list[str], setup: dict[str, Any]) -> tuple[Any, Any]:
+        """A conversation on the first of `models` the session provisioned
+        besides its own: `(conversation, its model's row id)`."""
+        self._absent("open_other_conversation")
+
+    def port_answers(self, port: int) -> bool:
+        """Whether something still accepts a connection on a local port."""
+        self._absent("port_answers")

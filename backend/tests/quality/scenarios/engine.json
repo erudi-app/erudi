@@ -48,5 +48,51 @@
         ]
       }
     ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.engine.other_weights",
+    "covers": [
+      "#619",
+      "#755"
+    ],
+    "requires": {
+      "models": [
+        "qwen3-0.6b",
+        "qwen2.5-0.5b-mlx"
+      ]
+    },
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "steps": [
+      {
+        "do": "ask",
+        "label": "loaded",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": [
+          "@protocol"
+        ]
+      },
+      {
+        "do": "switch_ask",
+        "label": "switched",
+        "lang": "en",
+        "question": "Suggest a name for a white dog.",
+        "args": {
+          "to": [
+            "llama3.2-1b",
+            "llama3.2-1b-mlx"
+          ]
+        },
+        "checks": [
+          "@protocol",
+          "M2"
+        ]
+      }
+    ]
   }
 ]

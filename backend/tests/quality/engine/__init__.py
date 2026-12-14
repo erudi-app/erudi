@@ -7,7 +7,9 @@ describes the checks, their classes and how to add one.
 
 from .actions import ACTION_SPECS, ACTIONS
 from .checks import (
+    ALERT,
     CHECKS,
+    CLASSES,
     FAIL,
     GROUPS,
     KAPPA,
@@ -48,7 +50,9 @@ from .turn import ERROR_EVENTS, STREAM_EVENTS, Turn
 __all__ = [
     "ACTION_SPECS",
     "ACTIONS",
+    "ALERT",
     "CHECKS",
+    "CLASSES",
     "ERROR_EVENTS",
     "FAIL",
     "FIXED_SPECIAL_TOKENS",

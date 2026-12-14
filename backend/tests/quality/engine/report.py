@@ -11,9 +11,11 @@
          "samples": [{"index": 0, "steps": [{"label", "question", "turn", "measures",
                                               "session_error"?, "outcomes": [...]}]}],
          "verdicts": [{"step", "check", "class", "status", "detail", "samples",
-                       "measured", "failures", "failed_samples", "attention"}]}
+                       "measured", "failures", "failed_samples", "attention",
+                       "alerts"}]}
       ],
-      "summary": {"pass": n, "fail": n, "not_measured": n, "nothing_ran": bool}
+      "summary": {"pass": n, "fail": n, "not_measured": n, "alert": n,
+                  "nothing_ran": bool}
     }
 
 `summary` counts verdicts; `nothing_ran` is true when no scenario ran (every one
@@ -32,10 +34,12 @@ from .checks import FAIL, NOT_MEASURED, PASS
 from .context import RunContext
 
 RESULT_SCHEMA = 1
+# The verdict of an `alert` check (G1) whose samples differed: never a failure.
+ALERT_STATUS = "alert"
 
 
 def build_result(run: RunContext, entries: list[dict[str, Any]]) -> dict[str, Any]:
-    summary: dict[str, Any] = {PASS: 0, FAIL: 0, NOT_MEASURED: 0}
+    summary: dict[str, Any] = {PASS: 0, FAIL: 0, NOT_MEASURED: 0, ALERT_STATUS: 0}
     for entry in entries:
         for verdict in entry.get("verdicts", []):
             summary[verdict["status"]] += 1

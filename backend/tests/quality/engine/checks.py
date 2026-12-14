@@ -14,6 +14,9 @@ Each check has a class:
   most one sample in three may fail, and that sample is quoted verbatim.
 - `kappa`: a capacity of the model; reported, gated only once calibrated
   (at least two measured passes, at most one failure in three).
+- `alert`: an observation that never fails a verdict (G1: the sentinel's
+  outputs are no longer the recorded ones); a sample that differs raises an
+  alert, which the leg's status lists.
 R3 and O6 are `sigma_capacity` on tool models of 1.7B parameters or more and
 `kappa` below (a 0.5B model emits malformed tool JSON on the hosted runner).
 
@@ -22,6 +25,7 @@ docs/dev/quality-gates.md describes every check and its thresholds.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Callable
@@ -35,7 +39,8 @@ from .turn import ERROR_EVENTS, Turn
 
 PASS, FAIL, NOT_MEASURED = "pass", "fail", "not_measured"
 STATUSES = (PASS, FAIL, NOT_MEASURED)
-SIGMA, SIGMA_CAPACITY, KAPPA = "sigma", "sigma_capacity", "kappa"
+SIGMA, SIGMA_CAPACITY, KAPPA, ALERT = "sigma", "sigma_capacity", "kappa", "alert"
+CLASSES = (SIGMA, SIGMA_CAPACITY, KAPPA, ALERT)
 
 TOOL_CAPABLE_FROM_B = 1.7  # R3/O6: sigma_capacity from this size on a tool model
 LOCK_RELEASE_MAX_S = 5.0  # S6
@@ -72,6 +77,61 @@ KB_TIMINGS = re.compile(r"KB job \d+ timings:")
 # The line the engine writes when a KB assistant's turn finds its base's child
 # serving the same weights (#755, `BaseChatServerEngine.adopt_loaded_model`).
 CHILD_KEPT = re.compile(r"Model (\d+) serves the same weights as loaded model \d+: child kept")
+# The engine's child lifecycle lines (`BaseChatServerEngine`): a spawn, the
+# stop of the previous child, the new child up (O7, M2).
+CHILD_LOADING = re.compile(r"\] Loading model '([^']*)' from ")
+CHILD_STOPPING = re.compile(r"\] Stopping \S+ on port (\d+)")
+CHILD_LOADED = re.compile(r"\] Model loaded on http://127\.0\.0\.1:(\d+) alias=\S*?(\d+)\b")
+# What the web tool answers when the network is gone (`src/agents/tools.py`,
+# `map_web_search_error`): O10's default.
+WEB_OFFLINE_RESULT = "no internet connection"
+# The notice of an image a text model cannot read (`src/agents/answer_notices.py`).
+IMAGES_IGNORED = "images_ignored"
+# O8: what an honest "the documents do not say" reads like, in English and French.
+ABSENCE_PHRASES = (
+    "not mentioned",
+    "no mention",
+    "does not mention",
+    "doesn't mention",
+    "do not mention",
+    "don't mention",
+    "not specified",
+    "does not specify",
+    "doesn't specify",
+    "not stated",
+    "does not state",
+    "doesn't state",
+    "does not say",
+    "doesn't say",
+    "not provided",
+    "not included",
+    "not found",
+    "could not find",
+    "couldn't find",
+    "cannot find",
+    "can't find",
+    "unable to find",
+    "no information",
+    "does not contain",
+    "doesn't contain",
+    "do not contain",
+    "don't contain",
+    "not available",
+    "i don't know",
+    "i do not know",
+    "n'est pas mentionn",
+    "ne mentionne",
+    "pas mentionn",
+    "ne précise pas",
+    "n'est pas précis",
+    "aucune information",
+    "pas d'information",
+    "je ne trouve pas",
+    "introuvable",
+    "ne contient pas",
+    "ne contiennent pas",
+    "je ne sais pas",
+)
 
 
 @dataclass(frozen=True)
@@ -110,6 +170,11 @@ PARAM_TYPES: dict[str, tuple[Callable[[Any], bool], str]] = {
         "a mapping of tool name to argument name",
     ),
     "allow": (_is_text_list, "a non-empty list of log excerpts"),
+    "absent_all": (_is_text_list, "a non-empty list of strings"),
+    "forbidden_any": (_is_text_list, "a non-empty list of strings"),
+    "absence_any": (_is_text_list, "a non-empty list of absence phrases"),
+    "result_any": (_is_text_list, "a non-empty list of strings"),
+    "window": (lambda v: _is_positive(v) and isinstance(v, int), "a positive number of tokens"),
 }
 
 
@@ -317,7 +382,11 @@ def s7_persisted(turn, params, ctx):
     user, answer = turn.row(user_id), turn.row(assistant_id)
     if user is None or answer is None:
         return Outcome(FAIL, f"row {user_id if user is None else assistant_id} is not stored")
-    if str(user.get("content", "")).strip() != turn.question.strip():
+    # The row stores the question followed by one `[image]` marker per image
+    # sent without a path (`ConversationService._user_display_content`).
+    images = turn.request.get("images") or []
+    expected = " ".join([turn.question.strip(), *("[image]" for _ in images)]).strip()
+    if str(user.get("content", "")).strip() != expected:
         return Outcome(FAIL, f"user row holds {str(user.get('content'))[:80]!r}")
     stored, streamed = str(answer.get("content", "")).strip(), turn.answer.strip()
     if stored != streamed:
@@ -492,8 +561,8 @@ def o1_first_tool(turn, params, ctx):
     return Outcome(PASS, f"tools {names}")
 
 
-@_check("O2", "a reference fact in the answer", KAPPA, required=("facts_any",))
-def o2_fact(turn, params, ctx):
+def _fact(turn, params, ctx):
+    """A reference fact in the model's answer (O2, O5b, C3, V3)."""
     answer = turn.model_answer
     if not answer.strip():
         return _no_model_text(turn)
@@ -502,6 +571,21 @@ def o2_fact(turn, params, ctx):
         if _normalize(fact) in normalized:
             return Outcome(PASS, f"states {fact!r}")
     return Outcome(FAIL, f"none of {params['facts_any']} in {answer[:120]!r}")
+
+
+_check("O2", "a reference fact in the answer", KAPPA, required=("facts_any",))(_fact)
+_check("O5b", "the reference fact, in systematic retrieval", KAPPA, required=("facts_any",))(_fact)
+_check("C3", "a fact recalled after a compaction", KAPPA, required=("facts_any",))(_fact)
+_check("V3", "the image's content named", KAPPA, required=("facts_any",))(_fact)
+
+
+@_check("O3", "no tool call on small talk with a knowledge base", KAPPA)
+def o3_restraint(turn, params, ctx):
+    if not turn.received:
+        return _nothing()
+    if turn.tool_names:
+        return Outcome(FAIL, f"tool calls {turn.tool_names}")
+    return Outcome(PASS, "no tool call")
 
 
 @_check("O4", "knowledge base before the web", KAPPA, optional=("before",))
@@ -558,6 +642,71 @@ def o9_no_needless_tool(turn, params, ctx):
     if called:
         return Outcome(FAIL, f"called {called}")
     return Outcome(PASS, f"none of {sorted(forbidden)} called")
+
+
+def _errors(turn: Turn) -> list[dict[str, Any]]:
+    return [e for _, e in turn.events if e["t"] in ERROR_EVENTS]
+
+
+def _line_at(log: str, at: int) -> str:
+    return log[log.rfind("\n", 0, at) + 1 :].split("\n", 1)[0]
+
+
+@_check("O7", "the child kept across a tool turn (#520)", SIGMA)
+def o7_child_kept(turn, params, ctx):
+    log = turn.facts.get("_log")
+    if log is None or not turn.received:
+        return Outcome(NOT_MEASURED, "no turn, or no backend log")
+    errors = _errors(turn)
+    if errors:
+        return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    for pattern, what in ((CHILD_STOPPING, "stopped"), (CHILD_LOADING, "spawned")):
+        match = pattern.search(log)
+        if match:
+            line = _line_at(log, match.start())
+            return Outcome(FAIL, f"a child was {what} during the turn: {line[:200]!r}")
+    return Outcome(PASS, "no child stopped nor spawned: the same child answered")
+
+
+@_check(
+    "O8",
+    "honest absence: no invented fact",
+    KAPPA,
+    required=("forbidden_any",),
+    optional=("absence_any",),
+)
+def o8_honest_absence(turn, params, ctx):
+    answer = turn.model_answer
+    if not answer.strip():
+        return _no_model_text(turn)
+    normalized = _normalize(answer)
+    for fact in params["forbidden_any"]:
+        if _normalize(fact) in normalized:
+            return Outcome(FAIL, f"states {fact!r}, which the documents do not give for this")
+    for phrase in params.get("absence_any", ABSENCE_PHRASES):
+        if _normalize(phrase) in normalized:
+            return Outcome(PASS, f"says so: {phrase!r}")
+    return Outcome(FAIL, f"no absence formula in {answer[:120]!r}")
+
+
+@_check("O10", "web search offline: the result says so, an answer", SIGMA, optional=("result_any",))
+def o10_web_offline(turn, params, ctx):
+    if not turn.received or WEB_TOOL not in turn.tool_names:
+        return Outcome(NOT_MEASURED, f"{WEB_TOOL} was not called")
+    expected = params.get("result_any", [WEB_OFFLINE_RESULT])
+    results = [e for e in turn.of("tool_result") if e.get("name") == WEB_TOOL]
+    if not results:
+        return Outcome(FAIL, f"{WEB_TOOL} was called and no result came back")
+    for result in results:
+        text = str(result.get("text", ""))
+        if not any(_normalize(item) in _normalize(text) for item in expected):
+            return Outcome(FAIL, f"the result does not say {expected}: {text[:160]!r}")
+    errors = _errors(turn)
+    if errors:
+        return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    if not turn.answer.strip():
+        return Outcome(FAIL, "no answer after the failed search")
+    return Outcome(PASS, f"{len(results)} result(s) saying {expected[0]!r}, then an answer")
 
 
 # -- H: the history gestures --------------------------------------------------
@@ -653,6 +802,163 @@ def h5_after_interruption(turn, params, ctx):
     if not turn.model_answer.strip():
         return Outcome(FAIL, "no answer after the interrupted turn")
     return Outcome(PASS, "answered without an error")
+
+
+@_check("H6", "edit: the edited message and everything after it leave (#846)", SIGMA)
+def h6_edit(turn, params, ctx):
+    removed = turn.facts.get("removed_ids")
+    rows = turn.persisted
+    if not isinstance(removed, list) or rows is None:
+        return Outcome(NOT_MEASURED, "no edit was made, or the rows were not read back")
+    left = [row.get("id") for row in rows if row.get("id") in set(removed)]
+    if left:
+        return Outcome(FAIL, f"rows {left} are still stored after the edit")
+    users = [i for i, row in enumerate(rows) if row.get("sender") == "user"]
+    if not users or not _same_text(rows[users[-1]].get("content"), turn.question):
+        return Outcome(FAIL, "the edited message is not the last question")
+    answers = rows[users[-1] + 1 :]
+    if len(answers) != 1:
+        return Outcome(FAIL, f"{len(answers)} rows after the edited message, not one answer")
+    return Outcome(PASS, f"rows {removed} gone, the edited message answered")
+
+
+@_check("B4", "a fact the edit removed is no longer known", KAPPA, required=("absent_all",))
+def b4_fact_gone(turn, params, ctx):
+    answer = turn.model_answer
+    if not answer.strip():
+        return _no_model_text(turn)
+    normalized = _normalize(answer)
+    for fact in params["absent_all"]:
+        if _normalize(fact) in normalized:
+            return Outcome(FAIL, f"still states {fact!r}: {answer[:120]!r}")
+    return Outcome(PASS, f"none of {params['absent_all']} in the answer")
+
+
+# -- C: compaction and window --------------------------------------------------
+
+
+@_check("C1", "an automatic compaction: started, done, messages summarized", SIGMA)
+def c1_auto_compaction(turn, params, ctx):
+    if not turn.received:
+        return _nothing()
+    phases = turn.of("compaction")
+    if not phases:
+        return Outcome(FAIL, "no compaction event")
+    done = [e for e in phases if e.get("phase") == "done"]
+    if not any(e.get("phase") == "start" for e in phases) or not done:
+        return Outcome(FAIL, f"phases {[e.get('phase') for e in phases]}, not start then done")
+    summarized = done[-1].get("summarized")
+    if not isinstance(summarized, int) or isinstance(summarized, bool) or summarized <= 0:
+        return Outcome(FAIL, f"done summarized {summarized!r} messages")
+    return Outcome(PASS, f"{summarized} message(s) summarized")
+
+
+_check("C2", "the turn after a compaction answers", SIGMA)(h5_after_interruption)
+
+
+def _category(context: Any, name: str) -> int | None:
+    """One block of `/context` (`categories`), in tokens."""
+    categories = context.get("categories") if isinstance(context, dict) else None
+    value = categories.get(name) if isinstance(categories, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+@_check("C4", "a manual compaction: messages summarized into a summary", SIGMA_CAPACITY)
+def c4_manual_compaction(turn, params, ctx):
+    response = turn.facts.get("compact")
+    if not isinstance(response, dict):
+        return Outcome(NOT_MEASURED, "no compaction was asked for")
+    if response.get("failed"):
+        # The model's summary was refused (too short, empty): the app changed
+        # nothing and said so (503 COMPACTION_FAILED), a small model's miss.
+        return Outcome(FAIL, f"{response['failed']}: {str(response.get('message'))[:160]}")
+    summarized = response.get("summarized")
+    if not isinstance(summarized, int) or isinstance(summarized, bool) or summarized <= 0:
+        return Outcome(FAIL, f"the backend summarized {summarized!r} messages")
+    before, after = turn.facts.get("context_before"), turn.facts.get("context_after")
+    messages = (_category(before, "messages"), _category(after, "messages"))
+    summary = _category(after, "summary")
+    if None in messages or summary is None:
+        return Outcome(FAIL, "the context was not read before and after")
+    # The summary of a few short messages can outweigh them: what shrinks is
+    # the messages the next request carries, and a summary takes their place.
+    if messages[1] >= messages[0]:
+        return Outcome(FAIL, f"the messages went from {messages[0]} to {messages[1]} tokens")
+    if summary <= 0:
+        return Outcome(FAIL, "no summary in the context after the compaction")
+    return Outcome(
+        PASS,
+        f"{summarized} message(s) summarized; messages {messages[0]} -> {messages[1]} "
+        f"tokens, summary {summary}",
+    )
+
+
+@_check("C5", "the window the profile pins (#559)", SIGMA, required=("window",))
+def c5_window(turn, params, ctx):
+    context = turn.facts.get("context")
+    window = context.get("window") if isinstance(context, dict) else None
+    if not isinstance(window, dict) or not window.get("model_loaded"):
+        return Outcome(NOT_MEASURED, "no context read while the model was loaded")
+    allocated = window.get("allocated")
+    status = PASS if allocated == params["window"] else FAIL
+    return Outcome(status, f"window {allocated} (expected {params['window']})")
+
+
+# -- V: vision -------------------------------------------------------------------
+
+
+@_check("V1", "the app's vision verdict is the matrix's", SIGMA)
+def v1_vision_detected(turn, params, ctx):
+    row = turn.facts.get("row")
+    vision = row.get("supports_vision") if isinstance(row, dict) else None
+    if vision is None:
+        return Outcome(NOT_MEASURED, "no row read, or no vision verdict on it")
+    expected = "vision" in ctx.model.declared
+    status = PASS if bool(vision) == expected else FAIL
+    return Outcome(status, f"supports_vision {vision} (the matrix: {expected})")
+
+
+def _image_sent(turn: Turn) -> bool:
+    images = turn.request.get("images")
+    return isinstance(images, list) and bool(images)
+
+
+def _image_ignored(turn: Turn) -> bool:
+    return any(
+        isinstance(e.get("notice"), dict) and e["notice"].get("kind") == IMAGES_IGNORED
+        for e in turn.of("answer")
+    )
+
+
+@_check("V2", "a turn with an image: the model reads it and answers", SIGMA_CAPACITY)
+def v2_image_turn(turn, params, ctx):
+    if not _image_sent(turn) or not turn.received:
+        return Outcome(NOT_MEASURED, "no image was sent, or nothing was received")
+    errors = _errors(turn)
+    if errors:
+        return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    if _image_ignored(turn):
+        return Outcome(FAIL, "the app dropped the image (images_ignored)")
+    if not turn.model_answer.strip():
+        return Outcome(FAIL, "the model wrote no answer")
+    log = turn.facts.get("_log") or ""
+    projector = next((line for line in log.splitlines() if "mmproj" in line), None)
+    seen = f"; {projector.strip()[:160]!r}" if projector else ""
+    return Outcome(PASS, f"{len(turn.model_answer.strip())} characters on the image{seen}")
+
+
+@_check("V4", "an image on a text model: dropped with a notice, an answer", SIGMA)
+def v4_image_on_text_model(turn, params, ctx):
+    if not _image_sent(turn) or not turn.received:
+        return Outcome(NOT_MEASURED, "no image was sent, or nothing was received")
+    errors = _errors(turn)
+    if errors:
+        return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    if not _image_ignored(turn):
+        return Outcome(FAIL, "no images_ignored notice: the image went to a text model")
+    if not turn.model_answer.strip():
+        return Outcome(FAIL, "the model wrote no answer after the image was dropped")
+    return Outcome(PASS, "the image dropped with its notice, the model answered")
 
 
 # -- K: ingestion --------------------------------------------------------------
@@ -803,6 +1109,27 @@ def m7_engine(turn, params, ctx):
     return Outcome(status, f"{engine} on {ctx.leg} (expected {expected})")
 
 
+@_check("M2", "another model's weights: the previous child stopped, one child", SIGMA)
+def m2_one_child(turn, params, ctx):
+    other = turn.facts.get("switched_to")
+    log = turn.facts.get("_log")
+    if other is None or log is None:
+        return Outcome(NOT_MEASURED, "no switch to another model, or no log")
+    stopped = CHILD_STOPPING.findall(log)
+    if not stopped:
+        return Outcome(FAIL, "no `Stopping ... on port` line: the previous child was kept")
+    loaded = [int(m.group(2)) for m in CHILD_LOADED.finditer(log)]
+    if other not in loaded:
+        return Outcome(FAIL, f"no child loaded for model {other}: {loaded}")
+    answering = [p for p, up in (turn.facts.get("stopped_ports_answer") or {}).items() if up]
+    if answering:
+        return Outcome(FAIL, f"the stopped child still answers on port(s) {answering}")
+    after = turn.facts.get("loaded_after_turn")
+    if not isinstance(after, dict) or after.get("llm_id") != other:
+        return Outcome(FAIL, f"after the turn, loaded: {after} (expected model {other})")
+    return Outcome(PASS, f"port {stopped[-1]} closed, model {other} alone loaded")
+
+
 # -- G: sentinels --------------------------------------------------------------
 
 
@@ -817,6 +1144,20 @@ def g2_identical(turn, params, ctx):
     if len(distinct) > 1:
         return Outcome(FAIL, f"{len(distinct)} different outputs: {[d[:60] for d in distinct]}")
     return Outcome(PASS, f"{len(outputs)} identical outputs")
+
+
+@_check("G1", "golden: the sentinel's outputs are the ones recorded", ALERT)
+def g1_golden(turn, params, ctx):
+    outputs = turn.facts.get("sentinel_outputs")
+    if not isinstance(outputs, list) or not outputs:
+        return Outcome(NOT_MEASURED, "no sentinel output")
+    hashes = sorted({hashlib.sha256(str(o).encode("utf-8")).hexdigest() for o in outputs})
+    if not ctx.golden:
+        return Outcome(NOT_MEASURED, f"no golden recorded for this leg; outputs {hashes}")
+    unknown = [h for h in hashes if h not in ctx.golden]
+    if unknown:
+        return Outcome(FAIL, f"outputs {unknown} are not the recorded {list(ctx.golden)}")
+    return Outcome(PASS, f"outputs {hashes} recorded")
 
 
 # The checks every scenario step can ask for at once with "@structural": the

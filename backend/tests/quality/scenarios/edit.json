@@ -1,0 +1,52 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.history.edit",
+    "covers": [
+      "#846"
+    ],
+    "requires": {
+      "min_params_b": 1.0
+    },
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "plant",
+        "lang": "en",
+        "question": "Remember this for later: the vault code is 4417. Repeat the code to confirm.",
+        "checks": [
+          "@protocol",
+          {
+            "id": "O2",
+            "facts_any": [
+              "4417"
+            ]
+          }
+        ]
+      },
+      {
+        "do": "edit",
+        "label": "edit",
+        "lang": "en",
+        "question": "Remember this for later: my cat is named Felix. What is the vault code? If I never told you one, say so.",
+        "checks": [
+          "@protocol",
+          "H6",
+          {
+            "id": "B4",
+            "absent_all": [
+              "4417"
+            ],
+            "control": "plant:O2"
+          }
+        ]
+      }
+    ]
+  }
+]
