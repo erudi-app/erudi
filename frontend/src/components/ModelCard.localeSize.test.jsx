@@ -28,6 +28,16 @@ describe("ModelCard size line in French (#387)", () => {
     expect(screen.getByText("Taille : ~0,7 Go")).toBeTruthy();
   });
 
+  it("prefers the measured artifact size over the metadata string", () => {
+    render(
+      <ModelCard
+        model={{ id: 1, name: "Gemma 1B", size: "~0.7 GB", artifact_size_bytes: 760_000_000 }}
+        type="local"
+      />
+    );
+    expect(screen.getByText("Taille : 0,8 Go")).toBeTruthy();
+  });
+
   it("falls back to the parameter-count estimate, then to the raw value", () => {
     render(
       <ModelCard model={{ id: 1, name: "Seven", size: "Inconnu", param_size: 7 }} type="local" />

@@ -47,6 +47,11 @@ describe("DeleteModelModal size in French", () => {
     expect(freesLine()).not.toContain("GB");
   });
 
+  it("prefers the measured size", () => {
+    open({ name: "Gemma 1B", size: "~0.7 GB", artifact_size_bytes: 2_279_000_000 });
+    expect(freesLine()).toContain("2,3 Go");
+  });
+
   it("says nothing about the size when the app marks it unknown (translated)", () => {
     open({ name: "Gemma 1B", size: i18n.t("common:status.unknown") });
     expect(document.body.textContent).not.toContain("libère");
