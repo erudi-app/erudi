@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import warnings
 from typing import Any, Dict
 
 import pytest
@@ -87,6 +88,58 @@ def _started(given, contract, server, tmp_path_factory, model: str):
 def chat(given, contract, tmp_path_factory):
     with _started(given, contract, "llama-chat", tmp_path_factory, "model") as base:
         yield base
+
+
+def test_the_vision_argv_starts_the_real_server_and_reads_an_image(
+    given, contract, tmp_path_factory
+):
+    """`cpu-vision` (`--mmproj`) on the pinned vision GGUF and its projector:
+    the server starts, and a turn with an image (the data URL the app sends)
+    is answered."""
+    from tests.quality.engine.actions import IMAGE_COLORS, png_data_url
+
+    spawn = contract["spawn"]["llama-chat"]
+    port = real.port()
+    values = {
+        "<llama-server>": str(given.paths["server"]),
+        "<model>": str(given.paths["vision_model"]),
+        "<mmproj>": str(given.paths["mmproj"]),
+        "<port>": str(port),
+        "<api-key>": KEY,
+        "<alias>": ALIAS,
+        "<ctx>": str(real.REAL_CTX),
+    }
+    argv = real.filled(spawn["argv"]["cpu-vision"], values)
+    log = tmp_path_factory.mktemp("cpu-vision") / "llama-server.log"
+    image = png_data_url(IMAGE_COLORS["red"])
+    turn = {
+        "model": ALIAS,
+        "stream": True,
+        "max_tokens": 16,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What colour is this image?"},
+                    {"type": "image_url", "image_url": {"url": image}},
+                ],
+            }
+        ],
+    }
+    try:
+        with real.llama_server(argv, _env(spawn["env"]["cpu"]), log, port) as base:
+            answer = requests.post(
+                f"{base}/v1/chat/completions",
+                json=turn,
+                headers={"Authorization": f"Bearer {KEY}"},
+                stream=True,
+                timeout=180,
+            )
+            chunks = events(answer)
+    except real.RealServerSetupError as exc:
+        pytest.fail(str(exc), pytrace=False)
+    assert chunks and chunks[-1].get("usage", {}).get("prompt_tokens", 0) > 0
 
 
 @pytest.fixture(scope="module")
@@ -206,12 +259,16 @@ def test_the_reasoning_stays_out_of_the_content(chat, contract):
     assert "<think>" not in content and "</think>" not in content
 
 
-def test_a_tool_call_is_parsed_two_times_in_three(chat):
-    """The model asked to search calls the tool, and the server parses the
-    call into ``tool_calls`` with its required argument."""
+def test_a_tool_call_is_reported(chat, record_property):
+    """Whether the model calls a tool is a capacity (N1's O1 and O6): the
+    suite records how many calls the server parsed, and never fails on it."""
     attempts = [
         real.tool_call(chat, ALIAS, {"chat_template_kwargs": {"enable_thinking": False}})
         for _ in range(real.TOOL_ATTEMPTS)
     ]
-    passed = [a for a in attempts if a.ok]
-    assert len(passed) >= real.TOOL_PASSES, [a.detail for a in attempts]
+    parsed = sum(1 for a in attempts if a.ok)
+    record_property("tool_calls_parsed", f"{parsed}/{real.TOOL_ATTEMPTS}")
+    if parsed < real.TOOL_ATTEMPTS:
+        warnings.warn(
+            f"tool calls parsed {parsed}/{real.TOOL_ATTEMPTS}: {[a.detail for a in attempts]}"
+        )

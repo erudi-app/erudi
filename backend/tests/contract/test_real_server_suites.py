@@ -85,6 +85,32 @@ def test_no_input_is_a_skip_and_some_inputs_are_a_failure(tmp_path):
     assert found.paths == {"model": tmp_path, "embedding": tmp_path}
 
 
+def test_a_run_that_requires_the_suites_fails_without_their_inputs():
+    """A workflow that means to run them sets `ERUDI_REAL_SUITES_REQUIRED=1`:
+    no variable is then a failure, never a silent skip."""
+    with pytest.raises(real.RealServerSetupError, match=real.REQUIRED_ENV):
+        real.inputs({real.REQUIRED_ENV: "1"}, real.MLX_ENV)
+    assert real.inputs({real.REQUIRED_ENV: "0"}, real.MLX_ENV) is None
+
+
+def test_the_llama_suite_starts_the_vision_argv_on_the_pinned_vision_model():
+    assert {"vision_model", "mmproj"} <= set(real.LLAMA_ENV)
+    source = SUITES["llama"].read_text(encoding="utf-8")
+    assert '"cpu-vision"' in source
+    spec = real_servers.vision_model()
+    assert "vision" in spec.capabilities
+    assert any(f.name.startswith("mmproj") for f in spec.files)
+
+
+@pytest.mark.parametrize("server", ["llama", "mlx"])
+def test_a_tool_call_is_reported_never_asserted(server):
+    """Whether a small model calls a tool is a capacity, N1's (Κ): the real
+    suites record it and never fail on it."""
+    tree = ast.parse(SUITES[server].read_text(encoding="utf-8"))
+    (test,) = [n for n in tree.body if isinstance(n, ast.FunctionDef) and "tool_call" in n.name]
+    assert not any(isinstance(node, ast.Assert) for node in ast.walk(test)), test.name
+
+
 def test_the_real_suites_are_neither_quality_nor_mlx_only_tests():
     """backend-ci collects and skips them; the MLX integration job's junit
     guard never sees them as `mlx_only` skips."""

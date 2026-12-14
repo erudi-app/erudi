@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from typing import Any, Dict
 
 import pytest
@@ -157,10 +158,16 @@ def test_a_stream_carries_every_field_the_backend_reads(chat, given, contract, s
 # --------------------------------------------- what only a trained model shows
 
 
-def test_a_tool_call_is_parsed_two_times_in_three(chat, given):
+def test_a_tool_call_is_reported(chat, given, record_property):
+    """Whether the model calls a tool is a capacity (N1's O1 and O6): the
+    suite records how many calls the server parsed, and never fails on it."""
     attempts = [
         real.tool_call(chat, _model_value(given, "mlx-chat"), {"enable_thinking": False})
         for _ in range(real.TOOL_ATTEMPTS)
     ]
-    passed = [a for a in attempts if a.ok]
-    assert len(passed) >= real.TOOL_PASSES, [a.detail for a in attempts]
+    parsed = sum(1 for a in attempts if a.ok)
+    record_property("tool_calls_parsed", f"{parsed}/{real.TOOL_ATTEMPTS}")
+    if parsed < real.TOOL_ATTEMPTS:
+        warnings.warn(
+            f"tool calls parsed {parsed}/{real.TOOL_ATTEMPTS}: {[a.detail for a in attempts]}"
+        )

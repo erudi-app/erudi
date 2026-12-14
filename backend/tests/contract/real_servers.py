@@ -92,6 +92,10 @@ def chat_model(server: str) -> ModelSpec:
     return load_models(MODELS_FILE)[real.CHAT_MODELS[server]]
 
 
+def vision_model() -> ModelSpec:
+    return load_models(MODELS_FILE)[real.VISION_MODEL]
+
+
 def fetch(server: str, folder: Path, llama_server: str | None, e5_gguf: str | None) -> list:
     """Fetch the server's models into `folder`; return its variables."""
     chat = fetch_pinned(chat_model(server), folder)
@@ -99,10 +103,16 @@ def fetch(server: str, folder: Path, llama_server: str | None, e5_gguf: str | No
         e5 = fetch_pinned(E5_SNAPSHOT, folder)
         return [(real.MLX_ENV["model"], chat), (real.MLX_ENV["embedding"], e5)]
     weights = next(f.name for f in chat_model(server).files if f.name.endswith(".gguf"))
+    vision = fetch_pinned(vision_model(), folder)
+    names = [f.name for f in vision_model().files]
+    projector = next(n for n in names if n.startswith("mmproj"))
+    vision_weights = next(n for n in names if n.endswith(".gguf") and n != projector)
     return [
         (real.LLAMA_ENV["server"], llama_server),
         (real.LLAMA_ENV["model"], chat / weights),
         (real.LLAMA_ENV["embedding"], e5_gguf),
+        (real.LLAMA_ENV["vision_model"], vision / vision_weights),
+        (real.LLAMA_ENV["mmproj"], vision / projector),
     ]
 
 

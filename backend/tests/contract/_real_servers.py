@@ -41,7 +41,12 @@ LLAMA_ENV = {
     "server": "ERUDI_REAL_LLAMA_SERVER",
     "model": "ERUDI_REAL_LLAMA_MODEL",
     "embedding": "ERUDI_REAL_LLAMA_EMBEDDING_MODEL",
+    "vision_model": "ERUDI_REAL_LLAMA_VISION_MODEL",
+    "mmproj": "ERUDI_REAL_LLAMA_MMPROJ",
 }
+#: Set to 1 by a workflow that means to run the suites: no variable is then a
+#: failure, never a skip.
+REQUIRED_ENV = "ERUDI_REAL_SUITES_REQUIRED"
 MLX_ENV = {
     "model": "ERUDI_REAL_MLX_MODEL",
     "embedding": "ERUDI_REAL_MLX_EMBEDDING_MODEL",
@@ -49,6 +54,9 @@ MLX_ENV = {
 #: The pinned chat models of the suites, by key of ``tests/quality/models.json``:
 #: small, and reasoning, so the stream shows the reasoning field.
 CHAT_MODELS = {"llama": "qwen3-0.6b", "mlx": "qwen3-0.6b-mlx"}
+#: The vision GGUF and its projector the llama suite starts the `cpu-vision`
+#: argv with (`--mmproj`), by key of the matrix.
+VISION_MODEL = "qwen3.5-0.8b"
 #: The window the real chat servers run with: small, so an over-window prompt
 #: is cheap to send.
 REAL_CTX = 2048
@@ -76,10 +84,9 @@ SHARED_IDS = {
     ],
 }
 
-#: A tool call is a capacity of the model: the suites ask three times and
-#: pass on two (plan #739, 6.16).
+#: A tool call is a capacity of the model, N1's to judge (Κ): the suites ask
+#: three times and report how many calls the server parsed, never failing.
 TOOL_ATTEMPTS = 3
-TOOL_PASSES = 2
 
 
 class RealServerSetupError(Exception):
@@ -96,6 +103,10 @@ def inputs(environ: Mapping[str, str], names: Mapping[str, str]) -> Optional[Inp
     ``RealServerSetupError`` when some are set and one is missing or absent."""
     given = {role: environ.get(var, "") for role, var in names.items()}
     if not any(given.values()):
+        if environ.get(REQUIRED_ENV) == "1":
+            raise RealServerSetupError(
+                f"{REQUIRED_ENV}=1 and none of {', '.join(names.values())} is set"
+            )
         return None
     missing = [names[role] for role, value in given.items() if not value]
     if missing:
