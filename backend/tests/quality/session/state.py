@@ -248,7 +248,10 @@ def run_model(
     if session is None:
         model_entry = state.data["models"][key]
         session = LiveSession(
-            BackendApi(run["url"]), model_entry["row_id"], model_dir=Path(model_entry["link"])
+            BackendApi(run["url"]),
+            model_entry["row_id"],
+            model_dir=Path(model_entry["link"]),
+            log_dir=state.folder,
         )
     context = RunContext(
         leg=state.leg,

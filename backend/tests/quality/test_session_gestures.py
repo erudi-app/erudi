@@ -88,10 +88,13 @@ class Backend:
                 if self.path == "/erudi/conversations/8/generate_title":
                     return self._send(200, None, text="Capital of France")
                 if self.path == "/erudi/knowledge_base/embedding-model/download":
-                    backend.embedding = {"available": True, "downloading": False, "error": None}
+                    if not backend.embedding.get("error"):  # a bundled model: a no-op
+                        backend.embedding = {"available": True, "downloading": False, "error": None}
                     return self._send(200, backend.embedding)
                 if self.path == "/erudi/knowledge_base/create":
                     return self._send(200, {"msg": "ok", "model_id": 31})
+                if self.path == "/erudi/conversations/":
+                    return self._send(201, {"id": 12, "llm_id": body["llm_id"]})
                 return self._send(404, {"detail": "no"})
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -269,3 +272,58 @@ def test_a_capability_counts_only_when_the_app_granted_it(tmp_path):
     pinned = {"supports_tools": None, "supports_tools_wire": None, "supports_vision": None}
     state = _state(tmp_path / "b", ["thinking", "tools"], pinned)
     assert state.model_info("qwen3-1.7b").capabilities == {"thinking"}
+
+
+@pytest.mark.unit
+def test_a_missing_log_is_no_log_rather_than_an_empty_one(live):
+    session, backend = live
+    mark = session.log_mark()
+    backend.log_path.unlink()
+    assert session.log_since(mark) is None
+
+
+@pytest.mark.unit
+def test_a_missing_embedding_model_fails_at_once_by_name(live):
+    """Where the embedding model ships with the installation (Windows, Linux),
+    the download is a no-op and the status names what is missing: the session
+    says so at once instead of waiting for a download that never comes."""
+    session, backend = live
+    backend.embedding = {"available": False, "downloading": False, "error": "e5 GGUF missing"}
+
+    with pytest.raises(SessionError, match="e5 GGUF missing"):
+        session.ingest(["a.md"])
+    assert not any(path == "/erudi/knowledge_base/create" for _, path, _ in backend.requests)
+
+
+@pytest.mark.unit
+def test_the_assistant_conversation_is_on_the_assistant_the_ingestion_built(live):
+    session, backend = live
+    with pytest.raises(SessionError, match="assistant"):
+        session.open_assistant_conversation({})
+    session.ingest(["a.md"])
+    assert session.open_assistant_conversation({}) == 12
+    posted = [body for method, path, body in backend.requests if path == "/erudi/conversations/"]
+    assert posted[-1]["llm_id"] == 31
+
+
+@pytest.mark.unit
+def test_the_sentinel_server_writes_its_output_beside_the_session(tmp_path):
+    model_dir = tmp_path / "w"
+    model_dir.mkdir()
+    (model_dir / "Llama-3.2-1B-Instruct-Q4_K_M.gguf").write_bytes(b"GGUF")
+    logs = tmp_path / "logs"
+    session = LiveSession(
+        BackendApi("http://127.0.0.1:9"),
+        5,
+        model_dir=model_dir,
+        log_dir=logs,
+        llama_server=[
+            sys.executable,
+            "-c",
+            "import sys; sys.stderr.write('no such model'); sys.exit(3)",
+        ],
+    )
+    with pytest.raises(SessionError, match="exited with code 3"):
+        session.sentinel("Q?", 3, 8)
+    (log,) = logs.glob("sentinel-*.log")
+    assert "no such model" in log.read_text(encoding="utf-8")

@@ -457,3 +457,77 @@ def test_a_written_status_reads_back(tmp_path):
     status = _status()
     write_status(status, path)
     assert read_status(path, leg=LEG) == status
+
+
+# ---- the leg's matrix, and an upstream drift -------------------------------------
+
+
+def _matrix_status(state=None, runs=None, matrix=(("qwen3-0.6b", "default"),), restricted=False):
+    return compute_status(
+        _state() if state is None else state,
+        [_run(PASSING)] if runs is None else runs,
+        set(),
+        ledger_applied=True,
+        matrix=list(matrix),
+        restricted=restricted,
+    )
+
+
+@pytest.mark.unit
+def test_a_model_of_the_legs_matrix_never_provisioned_is_red():
+    """The matrix is the leg's (models.json), not what the session happened to
+    provision: a model left out of the provisioning is a red, never a pass."""
+    status = _matrix_status(matrix=[("qwen3-0.6b", "default"), ("gemma3-1b", "default")])
+    assert status["status"] == GATE_RED
+    assert any("gemma3-1b" in r and "default" in r for r in status["reasons"])
+    assert status["matrix"] == {
+        "pairs": [["qwen3-0.6b", "default"], ["gemma3-1b", "default"]],
+        "restricted": False,
+    }
+
+
+@pytest.mark.unit
+def test_a_profile_of_the_matrix_never_started_is_red():
+    status = _matrix_status(matrix=[("qwen3-0.6b", "default"), ("qwen3-0.6b", "ctx4096")])
+    assert status["status"] == GATE_RED
+    assert any("ctx4096" in r for r in status["reasons"])
+
+
+@pytest.mark.unit
+def test_an_absence_the_infra_names_is_excused():
+    state = _state(infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "HTTP 503"}])
+    status = _matrix_status(state, matrix=[("qwen3-0.6b", "default"), ("gemma3-1b", "default")])
+    assert status["status"] == INFRA
+
+
+@pytest.mark.unit
+def test_an_upstream_drift_is_a_named_alert_and_never_a_pass():
+    """D1b: the repository moved on since the pin. Not the code's fault (not
+    GATE_RED), but the gate did not judge that model: never PASS."""
+    drift = [{"model": "gemma3-1b", "files": ["gemma-3-1b-it-Q4_K_M.gguf"], "detail": "moved on"}]
+    state = _state(drift=drift)
+    status = _matrix_status(state, matrix=[("qwen3-0.6b", "default"), ("gemma3-1b", "default")])
+    assert status["status"] == INFRA
+    assert status["alerts"] == [
+        {
+            "check": "D1b",
+            "model": "gemma3-1b",
+            "detail": "moved on",
+            "files": ["gemma-3-1b-it-Q4_K_M.gguf"],
+            "action": "refresh the pin",
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_a_drift_beside_a_red_is_red():
+    drift = [{"model": "gemma3-1b", "files": ["w.gguf"], "detail": "moved on"}]
+    state = _state(drift=drift, defects=[{"stage": "start", "kind": "x", "detail": "y"}])
+    assert _matrix_status(state)["status"] == GATE_RED
+
+
+@pytest.mark.unit
+def test_a_restricted_matrix_says_so():
+    status = _matrix_status(restricted=True)
+    assert status["status"] == PASS
+    assert status["matrix"]["restricted"] is True

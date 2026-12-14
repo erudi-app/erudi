@@ -17,11 +17,13 @@ The code decides, from what the session recorded:
   never a pass: a run started without its result, a result unreadable, whose
   `summary.nothing_ran` is true, whose every verdict is `not_measured`, or
   whose every scenario ended in a session error; and coverage, checked as a
-  matrix: every provisioned model must have a result under every profile the
-  session started;
+  matrix: every (model, profile) pair of the leg's matrix (its models.json
+  entries, `matrix`) must have a result, a model never provisioned included;
 - INFRA only for the classified causes (the network or the hub during the
-  pinned download) when nothing above is red: an infra cause excuses the
-  absences of the models it names, and nothing else;
+  provisioning, the session's own probe agreeing) and an upstream drift (the
+  repository moved on since the pin, named under `alerts` as D1b) when nothing
+  above is red: they excuse the absences of the models they name, and nothing
+  else;
 - PASS otherwise.
 
 `read_status` is how a reader (the release annotation, the promotion) takes
@@ -123,7 +125,12 @@ def compute_status(
     armed: set[GateKey],
     *,
     ledger_applied: bool,
+    matrix: list[tuple[str, str]] | None = None,
+    restricted: bool = False,
 ) -> dict[str, Any]:
+    """`matrix`: the (model, profile) pairs the leg must cover (its models.json
+    entries; `restricted` when a local run named only some of them). Without
+    one, every provisioned model under every profile started."""
     runs = list(runs)
     leg = state["leg"] if state else None
     leg_armed = sorted(key for key in armed if key[0] == leg)
@@ -131,7 +138,21 @@ def compute_status(
     if state is None:
         return _red(None, "no quality session was started", ledger)
     infra = list(state.get("infra") or [])
+    drift = list(state.get("drift") or [])
     infra_models = {cause["model"] for cause in infra if cause.get("model")}
+    # An upstream drift (D1b): the model was kept out, its absence is excused
+    # like the infra's, and the leg is never PASS.
+    infra_models |= {entry["model"] for entry in drift}
+    alerts = [
+        {
+            "check": "D1b",
+            "model": entry["model"],
+            "detail": entry.get("detail"),
+            "files": entry.get("files"),
+            "action": "refresh the pin",
+        }
+        for entry in drift
+    ]
     reasons: list[str] = []
     for defect in state.get("defects") or []:
         reasons.append(
@@ -202,20 +223,21 @@ def compute_status(
         )
 
     models = sorted(state.get("models") or {})
-    profiles: list[str] = []
-    for start in state.get("runs") or []:
-        if start.get("state") != "failed" and start.get("profile") not in profiles:
-            profiles.append(start["profile"])
-    for model in models:
-        for profile in profiles:
-            if (model, profile) not in covered:
-                reasons.append(f"no run of the model {model} under the profile {profile}")
-    if not runs and not models and not infra:
+    if matrix is None:
+        profiles: list[str] = []
+        for start in state.get("runs") or []:
+            if start.get("state") != "failed" and start.get("profile") not in profiles:
+                profiles.append(start["profile"])
+        matrix = [(model, profile) for model in models for profile in profiles]
+    for model, profile in matrix:
+        if (model, profile) not in covered and model not in infra_models:
+            reasons.append(f"no run of the model {model} under the profile {profile}")
+    if not runs and not models and not infra and not drift:
         reasons.append("no run was recorded")
 
     if gates_red or reasons:
         status = GATE_RED
-    elif infra:
+    elif infra or drift:
         status = INFRA
     else:
         status = PASS
@@ -227,7 +249,9 @@ def compute_status(
         "gates_red": gates_red,
         "probation_red": probation_red,
         "infra": infra,
+        "alerts": alerts,
         "ledger": ledger,
+        "matrix": {"pairs": [list(pair) for pair in matrix], "restricted": restricted},
         "runs": [_run_summary(run) for run in runs],
     }
 
@@ -248,6 +272,7 @@ def _red(leg: str | None, reason: str, ledger: dict[str, Any] | None = None) -> 
         "gates_red": [],
         "probation_red": [],
         "infra": [],
+        "alerts": [],
         "ledger": ledger or {"applied": False, "armed": 0},
         "runs": [],
     }

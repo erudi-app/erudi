@@ -1,16 +1,21 @@
 """Provisioning: the gate's weights, exactly the bytes calibrated, on a row in
 a real user's state.
 
-Two ways, `--via download` (the default) and `--via pin`:
+Two modes, `--mode download` (the default) and `--mode pin`:
 
-- download: the catalog row is downloaded through the app's own path (`POST
-  /erudi/llms/<id>/download`, the job polled to its end), which creates the
-  row, finalizes it and computes its capabilities (`supports_tools`,
-  `supports_tools_wire`, `supports_vision`): a user's state. The downloaded
-  files are then checked against the pins; files that moved on since the pin
-  (the repository was updated) are recorded as an upstream drift, and the row
-  is pointed at the pinned files, fetched as below, keeping the capabilities
-  the app computed;
+- download: the app downloads the model the way a user does, as the entry
+  says (`via`): its catalog row (`POST /erudi/llms/<id>/download`) or a
+  search hit by its repository (`POST /erudi/llms/download/huggingface`).
+  The app creates the row, finalizes it and computes its capabilities
+  (`supports_tools`, `supports_tools_wire`, `supports_vision`): a user's
+  state. The downloaded files are then held to the pins. A file unlike the
+  pin is compared with what the Hub serves now: unlike it too, the app's
+  download is wrong (D1, a defect); like it, the repository moved on since the
+  pin (D1b, an upstream drift): the model is not played, since its row was
+  finalized on bytes the gate never calibrated. A network failure the app
+  reports is checked by the session's own probe of the Hub: a Hub that
+  answers makes it a defect; otherwise the download is started again, twice,
+  then it is INFRA. The app under test never decides INFRA by itself;
 - pin: the files are fetched as below and a catalog row is switched to ready
   on them by a PUT. The PUT computes no capability: `supports_tools` stays
   NULL (only a download's finalization computes it) and `supports_tools_wire`
@@ -19,8 +24,10 @@ Two ways, `--via download` (the default) and `--via pin`:
   without `tools` (`SessionState.model_info`). It is the local way, on weights
   already on the disk, never a gate's.
 
-Each file is downloaded from `<hub>/<repo>/resolve/<revision>/<name>` at a
-pinned commit and checked against its sha256 before it is kept, into
+The pinned fetch: each file is downloaded from
+`<hub>/<repo>/resolve/<revision>/<name>` at a pinned commit and checked against
+its pin (sha256, or git blob id for a small file kept in git) before it is
+kept, into
 `<root>/pinned/<key>/`: OUTSIDE the backend's models folder
 (`<root>/data/models`), which the backend empties at each start of every
 folder that is not the id of a ready row (`_cleanup_orphaned_models`). A
@@ -34,7 +41,10 @@ Failures are classified by the code, for the leg's status:
   cut short, after the retries;
 - `PinnedWeightsInvalid`: a sha256 or a size that does not match, or a file
   the hub does not have at that revision (a wrong pin is a defect);
-- `CatalogRowMissing`: no catalog row to switch.
+- `CatalogRowMissing`: no catalog row to switch;
+- `AppDownloadFailed`: the app's download failed for another cause than the
+  network, reported a network failure the Hub contradicts, never ended, or
+  brought bytes unlike what the Hub serves (a defect).
 
 Never with a token: the gate's models are public, and the run is anonymous.
 """
@@ -43,6 +53,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import json
 import re
 import time
 import urllib.error
@@ -74,6 +85,7 @@ _ENTRY_KEYS = {
     "family",
     "legs",
     "profiles",
+    "via",
 }
 _FILE_KEYS = {"name", "sha256", "git_blob", "size"}
 
@@ -127,6 +139,7 @@ class ModelSpec:
     family: str | None = None
     legs: frozenset[str] = LEGS
     profiles: tuple[str, ...] = ("default",)
+    via: str = "catalog"  # how the app downloads it: its catalog row, or a search hit
 
 
 def _file_spec(raw: Any, key: str) -> FileSpec:
@@ -199,6 +212,9 @@ def _model_spec(raw: Any) -> ModelSpec:
         or len(set(profiles)) != len(profiles)
     ):
         raise ModelSpecError(f"{key}: profiles must be a list among {sorted(PROFILES)}")
+    via = raw.get("via", "catalog")
+    if via not in ("catalog", "link"):
+        raise ModelSpecError(f"{key}: via must be 'catalog' or 'link'")
     return ModelSpec(
         key,
         repo,
@@ -210,6 +226,7 @@ def _model_spec(raw: Any) -> ModelSpec:
         family,
         frozenset(legs),
         tuple(profiles),
+        via,
     )
 
 
@@ -406,6 +423,83 @@ def _catalog_row(rows: list[dict[str, Any]], spec: ModelSpec) -> dict[str, Any]:
     return min(candidates, key=lambda r: r["id"])
 
 
+def _start_download(api: BackendApi, spec: ModelSpec) -> Any:
+    """Start the app's download the way a user does: the catalog row's
+    download, or a search hit's by its repository (`via: link`)."""
+    if spec.via == "link":
+        body = {"link": spec.repo, "param_size": spec.params_b}
+        job = api.post_json("/erudi/llms/download/huggingface", body, expect=(200,))
+    else:
+        row = _catalog_row(api.get_json("/erudi/llms/"), spec)
+        job = api.post_json(f"/erudi/llms/{row['id']}/download", None, expect=(200,))
+    return job.get("id", job.get("job_id"))
+
+
+def _app_job(api: BackendApi, spec: ModelSpec, job_id: Any, sleep, clock) -> dict[str, Any]:
+    """The job's final state; AppDownloadFailed when it never ends."""
+    started = clock()
+    while True:
+        job = api.get_json(f"/erudi/llms/downloads/{job_id}/status")
+        if job.get("status") in ("completed", "failed", "cancelled"):
+            return job
+        if clock() - started >= DOWNLOAD_LIMIT_S:
+            raise AppDownloadFailed(
+                f"{spec.key}: the app's download did not end within {DOWNLOAD_LIMIT_S:g} s"
+            )
+        sleep(DOWNLOAD_POLL_S)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is an answer: the Hub is reachable
+
+
+def hub_answers(spec: ModelSpec, hub_url: str, timeout: float = 30.0) -> bool:
+    """The session's own probe of the Hub: an anonymous HEAD of the first
+    pinned file at its revision. Any answer but a 5xx or a 429 is the Hub
+    answering; no answer is the network."""
+    quoted = urllib.parse.quote(spec.files[0].name)
+    url = f"{hub_url.rstrip('/')}/{spec.repo}/resolve/{spec.revision}/{quoted}"
+    request = urllib.request.Request(
+        url, method="HEAD", headers={"User-Agent": "erudi-quality-session"}
+    )
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout):
+            return True
+    except urllib.error.HTTPError as exc:
+        return not (exc.code == 429 or exc.code >= 500)
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def _hub_head(spec: ModelSpec, hub_url: str, retries: int, sleep, timeout: float) -> dict:
+    """What the Hub serves now on the repository's main branch: file name ->
+    its digest in the kind of its pin (LFS sha256, or git blob id)."""
+    url = f"{hub_url.rstrip('/')}/api/models/{spec.repo}/revision/main?blobs=true"
+    request = urllib.request.Request(url, headers={"User-Agent": "erudi-quality-session"})
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                info = json.loads(response.read())
+            break
+        except urllib.error.HTTPError as exc:
+            if not (exc.code == 429 or exc.code >= 500) or attempt == retries:
+                raise InfraError(f"{spec.key}: the Hub's metadata: HTTP {exc.code}") from exc
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            if attempt == retries:
+                raise InfraError(f"{spec.key}: the Hub's metadata: {exc}") from exc
+        sleep(5.0 * (attempt + 1))
+    head = {}
+    for sibling in info.get("siblings") or []:
+        lfs = sibling.get("lfs") or {}
+        head[sibling.get("rfilename")] = {
+            "sha256": lfs.get("sha256"),
+            "git_blob": sibling.get("blobId"),
+        }
+    return head
+
+
 def download_through_app(
     api: BackendApi,
     spec: ModelSpec,
@@ -417,28 +511,27 @@ def download_through_app(
     clock: Callable[[], float] = time.monotonic,
     timeout: float = 60.0,
 ) -> DownloadOutcome:
-    """Download the catalog row of `spec.catalog_link` the way a user does,
-    then hold its files to the pins (module docstring)."""
-    row = _catalog_row(api.get_json("/erudi/llms/"), spec)
-    job = api.post_json(f"/erudi/llms/{row['id']}/download", None, expect=(200,))
-    job_id = job.get("id", job.get("job_id"))
-    started = clock()
-    while True:
-        job = api.get_json(f"/erudi/llms/downloads/{job_id}/status")
-        state = job.get("status")
-        if state == "completed":
+    """Download the model the way a user does, then hold its files to the pins
+    (module docstring). `drift` lists the files the Hub now serves otherwise
+    than the pin: the caller keeps such a model out of the run."""
+    for attempt in range(retries + 1):
+        job = _app_job(api, spec, _start_download(api, spec), sleep, clock)
+        if job.get("status") == "completed":
             break
-        if state in ("failed", "cancelled"):
-            code = job.get("error_code")
-            detail = f"{spec.key}: the app's download {state} ({code}): {job.get('error_message')}"
-            if code in NETWORK_ERROR_CODES:
-                raise InfraError(detail)
+        code = job.get("error_code")
+        detail = (
+            f"{spec.key}: the app's download {job.get('status')} ({code}): "
+            f"{job.get('error_message')}"
+        )
+        if code not in NETWORK_ERROR_CODES:
             raise AppDownloadFailed(detail)
-        if clock() - started >= DOWNLOAD_LIMIT_S:
-            raise AppDownloadFailed(
-                f"{spec.key}: the app's download did not end within {DOWNLOAD_LIMIT_S:g} s"
-            )
-        sleep(DOWNLOAD_POLL_S)
+        # The app under test never decides INFRA by itself: the session asks
+        # the Hub, and a Hub that answers makes the app's report a defect.
+        if hub_answers(spec, hub_url):
+            raise AppDownloadFailed(f"{detail}; the Hub answers the session")
+        if attempt == retries:
+            raise InfraError(f"{detail} (after {attempt + 1} tries; the Hub does not answer)")
+        sleep(5.0 * (attempt + 1))
     row_id = job["local_model_id"]
     waited = clock()
     while True:
@@ -448,15 +541,24 @@ def download_through_app(
             break
         sleep(DOWNLOAD_POLL_S)
     folder = Path(downloaded["link"])
-    drift = [f.name for f in spec.files if not matches_pin(folder / f.name, f)]
-    if not drift:
+    off_pin = [f for f in spec.files if not matches_pin(folder / f.name, f)]
+    if not off_pin:
         return DownloadOutcome(downloaded, folder, [])
-    pinned = fetch_pinned(spec, root, hub_url, retries=retries, sleep=sleep, timeout=timeout)
-    pointed = api.put_json(
-        f"/erudi/llms/{row_id}",
-        {"name": downloaded["name"], "local": 1, "link": str(pinned)},
-    )
-    return DownloadOutcome(pointed, pinned, drift)
+    head = _hub_head(spec, hub_url, retries, sleep, timeout)
+    unlike_hub = []
+    for file in off_pin:
+        served = head.get(file.name) or {}
+        path = folder / file.name
+        kind = "sha256" if file.sha256 is not None else "git_blob"
+        if not path.is_file() or served.get(kind) is None:
+            unlike_hub.append(file.name)
+        elif _digests(path, file) != served[kind]:
+            unlike_hub.append(file.name)
+    if unlike_hub:
+        raise AppDownloadFailed(
+            f"{spec.key}: the app downloaded {unlike_hub} unlike what the Hub serves (D1)"
+        )
+    return DownloadOutcome(downloaded, folder, [f.name for f in off_pin])
 
 
 def capability_problems(spec: ModelSpec, row: dict[str, Any]) -> list[str]:

@@ -29,12 +29,12 @@ CORPUS_DIR = QUALITY / "corpus"
 # The argv the llama.cpp engines spawn their child with, recorded by the wire
 # contract (`docs/dev/contracts.md`): the sentinel's own server runs with it.
 WIRE_CONTRACT = BACKEND / "tests" / "fixtures" / "wire_contract.json"
-# The sentinel's server binary: the CPU build the source backend runs, unless
-# the variable names another (a frozen backend's, extracted from a draft).
-LLAMA_SERVER_VARIABLE = "ERUDI_QUALITY_LLAMA_SERVER"
 SENTINEL_CTX = 4096
 SENTINEL_READY_S = 120.0
 SENTINEL_STOP_S = 10.0
+SENTINEL_REQUEST_S = 300.0
+# A title is one short generation; the model may have to load first.
+TITLE_TIMEOUT_S = 600.0
 # Ingestion: the embedding model may have to be downloaded first (macOS, a
 # fresh data root), then the job reads, chunks and embeds the corpus.
 EMBEDDING_LIMIT_S = 1200.0
@@ -152,7 +152,9 @@ class BackendApi:
 def default_llama_server() -> list[str]:
     """The sentinel's server command: `ERUDI_QUALITY_LLAMA_SERVER`, else the
     CPU build of a source checkout."""
-    named = os.environ.get(LLAMA_SERVER_VARIABLE)
+    # The CPU build the source backend runs, unless the variable names another
+    # (a frozen backend's, extracted from a draft).
+    named = os.environ.get("ERUDI_QUALITY_LLAMA_SERVER")
     if named:
         return [named]
     exe = "llama-server.exe" if os.name == "nt" else "llama-server"
@@ -206,7 +208,8 @@ class LiveSession(Session):
 
     `model_dir` holds the model's files (the sentinel's server loads its GGUF);
     `llama_server` is the sentinel's server command; `corpus_dir` the documents
-    an ingestion step names."""
+    an ingestion step names; `log_dir` where the sentinel's server writes its
+    output (the session folder)."""
 
     SETUP_KEYS = frozenset({"conversation"})
 
@@ -220,6 +223,7 @@ class LiveSession(Session):
         model_dir: Path | None = None,
         llama_server: list[str] | None = None,
         corpus_dir: Path = CORPUS_DIR,
+        log_dir: Path | None = None,
     ):
         self.api = api
         self.llm_id = llm_id
@@ -229,6 +233,8 @@ class LiveSession(Session):
         self.llama_server = llama_server or default_llama_server()
         self.corpus_dir = Path(corpus_dir)
         self._log_path: Path | None = None
+        self.log_dir = Path(log_dir) if log_dir is not None else None
+        self.assistant_id: int | None = None
         self._sentinel_proc: subprocess.Popen | None = None
 
     def cold_start(self) -> None:
@@ -317,26 +323,32 @@ class LiveSession(Session):
             self._log_path = Path(environment["backend_log_path"])
         return self._log_path
 
-    def log_mark(self) -> tuple[int, int]:
-        """The log file's identity and size: a rotation (the file renamed
-        aside, a new one begun) is read from the new file's start."""
+    def _log_identity(self) -> tuple[int, int] | None:
+        """The log file's identity and size, from one call (`Path.stat`) both
+        for the mark and the read: a rotation (the file renamed aside, a new
+        one begun) is then read from the new file's start."""
         try:
             stat = self._log_file().stat()
         except FileNotFoundError:
-            return (0, 0)
+            return None
         return (stat.st_ino, stat.st_size)
 
+    def log_mark(self) -> tuple[int, int] | None:
+        return self._log_identity()
+
     def log_since(self, mark: Any) -> str | None:
-        path = self._log_file()
+        """What the log gained since `mark`; None when there is no log to
+        read, which leaves the checks that read it `not_measured`."""
+        now = self._log_identity()
+        if now is None:
+            return None
+        same = mark is not None and mark[0] == now[0] and mark[1] <= now[1]
         try:
-            with path.open("rb") as handle:
-                stat = os.fstat(handle.fileno())
-                inode, size = mark
-                same = stat.st_ino == inode and size <= stat.st_size
-                handle.seek(size if same else 0)
+            with self._log_file().open("rb") as handle:
+                handle.seek(mark[1] if same else 0)
                 return handle.read().decode("utf-8", "replace")
         except FileNotFoundError:
-            return ""
+            return None
 
     def retract(self, conversation: Any, client_turn_id: str) -> dict[str, Any]:
         path = f"/erudi/conversations/{conversation}/turns/{client_turn_id}/retract"
@@ -354,7 +366,7 @@ class LiveSession(Session):
 
     def generate_title(self, conversation: Any, question: str) -> str:
         path = f"/erudi/conversations/{conversation}/generate_title"
-        return self.api.post_text(path, {"question": question}, timeout=600.0)
+        return self.api.post_text(path, {"question": question}, timeout=TITLE_TIMEOUT_S)
 
     def conversation_title(self, conversation: Any) -> str:
         return self.api.get_json(f"/erudi/conversations/{conversation}").get("name")
@@ -383,13 +395,18 @@ class LiveSession(Session):
         status = self.api.get_json(status_path)
         if not status.get("available"):
             if not status.get("downloading"):
-                self.api.post_json("/erudi/knowledge_base/embedding-model/download", None)
-            self._poll(
-                status_path,
-                lambda s: bool(s.get("available")) or bool(s.get("error")),
-                EMBEDDING_LIMIT_S,
-                "the embedding model's download",
-            )
+                # A no-op where the model ships with the installation (the e5
+                # GGUF of Windows and Linux): the answer then names what is missing.
+                status = self.api.post_json("/erudi/knowledge_base/embedding-model/download", None)
+            if not status.get("available") and not status.get("error"):
+                status = self._poll(
+                    status_path,
+                    lambda s: bool(s.get("available")) or bool(s.get("error")),
+                    EMBEDDING_LIMIT_S,
+                    "the embedding model's download",
+                )
+            if not status.get("available"):
+                raise SessionError(f"no embedding model: {status.get('error')}")
         created = self.api.post_json(
             "/erudi/knowledge_base/create",
             {
@@ -400,12 +417,21 @@ class LiveSession(Session):
             },
             expect=(200,),
         )
+        self.assistant_id = created["model_id"]
         return self._poll(
             f"/erudi/knowledge_base/{created['model_id']}/status",
             lambda s: s.get("status") in ("completed", "failed"),
             INGEST_LIMIT_S,
             "the ingestion job",
         )
+
+    def open_assistant_conversation(self, setup: dict[str, Any]) -> Any:
+        if self.assistant_id is None:
+            raise SessionError("no knowledge-base assistant was built in this sample")
+        created = self.api.post_json(
+            "/erudi/conversations/", {"llm_id": self.assistant_id, **setup}, expect=(201,)
+        )
+        return created["id"]
 
     def _sentinel_model(self) -> Path:
         if self.model_dir is None:
@@ -425,13 +451,19 @@ class LiveSession(Session):
         model = self._sentinel_model()
         port, key, alias = _free_port(), secrets.token_hex(16), "erudi-sentinel"
         argv = sentinel_argv(self.llama_server, model, port, key, alias)
+        log_dir = self.log_dir or Path(self.model_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / f"sentinel-{port}.log"
+        self._sentinel_log = log_path
         try:
-            self._sentinel_proc = subprocess.Popen(
-                argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
+            with log_path.open("wb") as log:
+                # Its output goes to a file: a server that fails says why there.
+                self._sentinel_proc = subprocess.Popen(
+                    argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
+                )
         except OSError as exc:
             raise SessionError(f"the sentinel's server did not start: {exc}") from exc
-        server = BackendApi(f"http://127.0.0.1:{port}", timeout=300.0)
+        server = BackendApi(f"http://127.0.0.1:{port}", timeout=SENTINEL_REQUEST_S)
         try:
             self._wait_sentinel(server)
             return [self._ask_sentinel(server, key, prompt, alias, max_tokens) for _ in range(runs)]
@@ -448,7 +480,8 @@ class LiveSession(Session):
         while True:
             if self._sentinel_proc.poll() is not None:
                 raise SessionError(
-                    f"the sentinel's server exited with code {self._sentinel_proc.returncode}"
+                    f"the sentinel's server exited with code {self._sentinel_proc.returncode} "
+                    f"(its output: {self._sentinel_log})"
                 )
             try:
                 server.request("GET", "/health")

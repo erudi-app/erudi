@@ -5,14 +5,21 @@ The catalog row is downloaded the way a user downloads it (`POST
 finalizes it and computes its capabilities (`supports_tools`,
 `supports_tools_wire`, `supports_vision`), which no other path does (the PUT
 of the pinned path computes none, and the startup backfill only the wire
-column). The bytes it downloaded are then checked against the pins:
+column). A by-link entry (`"via": "link"`) is downloaded the way a user downloads a
+search hit (`POST /erudi/llms/download/huggingface`). The bytes it downloaded
+are then checked against the pins:
 
-- the same bytes: the row stays as the app made it, a user's state exactly;
-- other bytes (the repository moved on since the pin): the drift is recorded,
-  the pinned files are fetched and the row is pointed at them, keeping the
-  capabilities the app computed;
-- a failed download is INFRA for the network classes the app reports
-  (`offline`, `rate_limited`, `hub_unavailable`), a defect otherwise.
+- the pinned bytes: the row stays as the app made it, a user's state exactly;
+- other bytes that are what the Hub serves now (the repository moved on since
+  the pin): an upstream drift, recorded; the model is not played, since its row
+  was finalized on bytes the gate never calibrated (no row mixes the app's
+  verdicts on some bytes with other bytes);
+- other bytes that are not what the Hub serves: the app's download is wrong,
+  a defect;
+- a failed download the app reports as the network's (`offline`,
+  `rate_limited`, `hub_unavailable`) is asked again, twice; INFRA only when
+  the session's own probe of the Hub fails too: the app under test never
+  decides INFRA by itself. Any other failure is a defect.
 """
 
 import hashlib
@@ -45,6 +52,32 @@ def git_blob(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+def hub_metadata(files):
+    """`api/models/<repo>/revision/main?blobs=true`: what the Hub serves now."""
+    siblings = []
+    for name, data in files.items():
+        if name.endswith(".json"):
+            siblings.append({"rfilename": name, "blobId": git_blob(data), "size": len(data)})
+        else:
+            siblings.append({"rfilename": name, "size": len(data), "lfs": {"sha256": sha256(data)}})
+    return json.dumps({"sha": "f" * 40, "siblings": siblings}).encode()
+
+
+def hub(*, head=None, reachable=True):
+    """A Hub serving the pinned files, and `head` as what its main branch holds."""
+    files = {
+        f"{REPO}/resolve/{REVISION}/Qwen3-1.7B-Q8_0.gguf": WEIGHTS,
+        f"{REPO}/resolve/{REVISION}/config.json": CONFIG,
+        f"api/models/{REPO}/revision/main?blobs=true": hub_metadata(
+            head or {"Qwen3-1.7B-Q8_0.gguf": WEIGHTS, "config.json": CONFIG}
+        ),
+    }
+    fake = FakeHub(files)
+    if not reachable:
+        fake.failures, fake.status = 10**6, 503
+    return fake
+
+
 def spec(**changes):
     entry = {
         "key": "qwen3-1.7b",
@@ -60,6 +93,7 @@ def spec(**changes):
         "family": "qwen3",
         "legs": ["ubuntu-cpu"],
         "profiles": ["default"],
+        "via": "catalog",
     }
     entry.update(changes)
     return load_model_specs({"schema": 1, "models": [entry]})[entry["key"]]
@@ -74,6 +108,8 @@ class FakeApp:
         self.files.update(files or {})
         self.fail = fail  # an error_code: the job fails with it
         self.polls_left = polls
+        self.polls = polls
+        self.downloads = 0
         self.capability_polls = capability_polls
         self.rows = [
             {"id": 3, "name": "Qwen3 1.7B", "local": 0, "link": REPO, "is_attached_to_kb": False},
@@ -127,8 +163,12 @@ class FakeApp:
                 return self._send(200, row)
 
             def do_POST(self):
-                app.requests.append(("POST", self.path))
-                if self.path == "/erudi/llms/3/download":
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else None
+                app.requests.append(("POST", self.path, body))
+                app.polls_left = app.polls if app.downloads else app.polls_left
+                app.downloads += 1
+                if self.path in ("/erudi/llms/3/download", "/erudi/llms/download/huggingface"):
                     return self._send(200, {"id": 77, "status": "pending", "local_model_id": 20})
                 return self._send(404, {"detail": "not found"})
 
@@ -180,7 +220,7 @@ class Clock:
 def run(app, root, hub_url="http://127.0.0.1:9", **kw):
     clock = Clock()
     return download_through_app(
-        app.api, spec(**kw), root, hub_url, sleep=clock.sleep, clock=clock, retries=0
+        app.api, spec(**kw), root, hub_url, sleep=clock.sleep, clock=clock, retries=2
     )
 
 
@@ -196,7 +236,7 @@ def test_the_app_downloads_the_catalog_row_and_the_bytes_are_the_pinned_ones(roo
         outcome = run(app, root)
     finally:
         app.close()
-    assert ("POST", "/erudi/llms/3/download") in app.requests
+    assert ("POST", "/erudi/llms/3/download", None) in app.requests
     assert outcome.row["id"] == 20
     assert outcome.folder == root / "data" / "models" / "20"
     assert outcome.drift == []
@@ -216,37 +256,58 @@ def test_the_capabilities_are_read_once_the_app_has_computed_them(root):
 
 
 @pytest.mark.unit
-def test_bytes_that_moved_on_are_replaced_by_the_pinned_ones(root):
+def test_bytes_the_hub_serves_now_but_not_the_pinned_ones_are_an_upstream_drift(root):
     newer = b"GGUF newer upload"
     app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": newer})
-    hub = FakeHub(
-        {
-            f"{REPO}/resolve/{REVISION}/Qwen3-1.7B-Q8_0.gguf": WEIGHTS,
-            f"{REPO}/resolve/{REVISION}/config.json": CONFIG,
-        }
-    )
     try:
-        with hub:
-            outcome = run(app, root, hub.url)
+        with hub(head={"Qwen3-1.7B-Q8_0.gguf": newer, "config.json": CONFIG}) as fake:
+            outcome = run(app, root, fake.url)
     finally:
         app.close()
     assert outcome.drift == ["Qwen3-1.7B-Q8_0.gguf"]
-    folder = pinned_dir(root, "qwen3-1.7b")
-    assert outcome.folder == folder
-    assert (folder / "Qwen3-1.7B-Q8_0.gguf").read_bytes() == WEIGHTS
-    (put,) = [r for r in app.requests if r[0] == "PUT"]
-    assert put[1] == "/erudi/llms/20"
-    assert put[2] == {"name": "Qwen3 1.7B", "local": 1, "link": str(folder)}
-    assert outcome.row["supports_tools_wire"] is True, "the app's verdicts are kept"
+    assert not any(r[0] == "PUT" for r in app.requests), "never a row on bytes it was not made on"
+    assert not pinned_dir(root, "qwen3-1.7b").exists(), "the drifted model is not played"
+
+
+@pytest.mark.unit
+def test_bytes_the_hub_does_not_serve_are_the_apps_defect(root):
+    app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": b"GGUF corrupted by the app"})
+    try:
+        with hub() as fake, pytest.raises(AppDownloadFailed, match="the Hub serves"):
+            run(app, root, fake.url)
+    finally:
+        app.close()
+
+
+@pytest.mark.unit
+def test_a_hub_unreachable_for_its_metadata_is_infra(root):
+    app = FakeApp(root, files={"Qwen3-1.7B-Q8_0.gguf": b"GGUF newer upload"})
+    try:
+        with pytest.raises(InfraError):
+            run(app, root, "http://127.0.0.1:9")
+    finally:
+        app.close()
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("code", ["offline", "rate_limited", "hub_unavailable"])
-def test_a_download_the_network_failed_is_infra(root, code):
+def test_a_network_failure_the_session_confirms_is_infra_after_two_retries(root, code):
     app = FakeApp(root, fail=code)
     try:
-        with pytest.raises(InfraError, match=code):
-            run(app, root)
+        with hub(reachable=False) as fake, pytest.raises(InfraError, match=code):
+            run(app, root, fake.url)
+    finally:
+        app.close()
+    posts = [r for r in app.requests if r[0] == "POST"]
+    assert len(posts) == 3, "the first download and two retries"
+
+
+@pytest.mark.unit
+def test_a_network_failure_the_hub_contradicts_is_the_apps_defect(root):
+    app = FakeApp(root, fail="offline")
+    try:
+        with hub() as fake, pytest.raises(AppDownloadFailed, match="the Hub answers"):
+            run(app, root, fake.url)
     finally:
         app.close()
 
@@ -260,6 +321,19 @@ def test_any_other_failed_download_is_a_defect(root, code):
             run(app, root)
     finally:
         app.close()
+
+
+@pytest.mark.unit
+def test_a_link_entry_is_downloaded_as_a_search_hit(root):
+    app = FakeApp(root)
+    try:
+        outcome = run(app, root, via="link", catalog_link="org/Some-Base-GGUF")
+    finally:
+        app.close()
+    (post,) = [r for r in app.requests if r[0] == "POST"]
+    assert post[1] == "/erudi/llms/download/huggingface"
+    assert post[2]["link"] == REPO
+    assert outcome.row["id"] == 20
 
 
 @pytest.mark.unit
@@ -345,6 +419,7 @@ def test_a_file_names_exactly_one_content_pin(file, fault):
         ({"legs": []}, "legs"),
         ({"profiles": ["fast"]}, "profiles"),
         ({"family": ""}, "family"),
+        ({"via": "search"}, "via"),
     ],
 )
 def test_the_matrix_keys_are_validated(changes, fault):

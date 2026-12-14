@@ -1,5 +1,6 @@
 """A local stand-in for the Hugging Face file endpoint the pinned download reads
-(`<hub>/<repo>/resolve/<revision>/<file>`), for the session's unit tests: no
+(`<hub>/<repo>/resolve/<revision>/<file>`, and the metadata `api/models/...`
+answered as a file), for the session's unit tests: no
 test ever reaches the network.
 
 `failures` makes the next N requests answer `status` (503 by default);
@@ -30,7 +31,10 @@ class FakeHub:
             def log_message(self, *args):
                 pass
 
-            def do_GET(self):
+            def do_HEAD(self):
+                self.do_GET(head=True)
+
+            def do_GET(self, head=False):
                 path = self.path.lstrip("/")
                 hub.requests.append(path)
                 if hub.failures:
@@ -48,7 +52,8 @@ class FakeHub:
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(data[: len(data) // 2] if hub.truncate else data)
+                if not head:
+                    self.wfile.write(data[: len(data) // 2] if hub.truncate else data)
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
