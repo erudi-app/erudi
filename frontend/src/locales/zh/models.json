@@ -82,7 +82,6 @@
     "namePlaceholder": "输入模型名称...",
     "selectFirst": "请先选择一个模型"
   },
-  "attachKnowledgeBase": "附加知识库",
   "machine": {
     "readingHardware": "正在读取硬件…",
     "yourMachine": "您的机器",
