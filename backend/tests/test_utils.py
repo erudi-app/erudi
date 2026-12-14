@@ -494,11 +494,11 @@ class TestMeasureDirSize:
     """
 
     def test_sums_nested_files(self, tmp_path):
-        (tmp_path / "a.bin").write_bytes(b"\x00" * 500_000_000)  # 0.5 GB
+        (tmp_path / "a.bin").write_bytes(b"\x00" * 500_000)  # 0.0005 GB
         sub = tmp_path / "sub"
         sub.mkdir()
-        (sub / "b.bin").write_bytes(b"\x00" * 250_000_000)  # 0.25 GB
-        assert abs(measure_dir_size_gb(tmp_path) - 0.75) < 1e-6
+        (sub / "b.bin").write_bytes(b"\x00" * 250_000)  # 0.00025 GB
+        assert abs(measure_dir_size_gb(tmp_path) - 0.00075) < 1e-9
 
     def test_missing_dir_returns_zero(self, tmp_path):
         assert measure_dir_size_gb(tmp_path / "does-not-exist") == 0.0
@@ -508,8 +508,8 @@ class TestMeasureDirSize:
 
     def test_single_file_path(self, tmp_path):
         f = tmp_path / "w.bin"
-        f.write_bytes(b"\x00" * 500_000_000)  # 0.5 GB
-        assert abs(measure_dir_size_gb(f) - 0.5) < 1e-6
+        f.write_bytes(b"\x00" * 500_000)  # 0.0005 GB
+        assert abs(measure_dir_size_gb(f) - 0.0005) < 1e-9
 
     def test_measures_in_decimal_gb_not_gibibytes(self, tmp_path):
         """The #316 regression itself, on the real artifact from the QA pass.

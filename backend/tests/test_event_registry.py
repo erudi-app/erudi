@@ -310,9 +310,15 @@ def _planned_capabilities() -> set[str]:
 # ------------------------------------------------------------- the real code
 
 
-def test_every_event_type_is_registered():
+@pytest.fixture(scope="module")
+def real_scan() -> Scan:
+    """One read-only scan of ``backend/src``, shared by the real-code tests."""
+    return scan_event_sites(BACKEND_DIR)
+
+
+def test_every_event_type_is_registered(real_scan):
     problems = registry_problems(
-        scan_event_sites(BACKEND_DIR),
+        real_scan,
         EVENT_CAPABILITIES,
         DYNAMIC_EVENT_SITES,
         _planned_capabilities(),
@@ -320,12 +326,11 @@ def test_every_event_type_is_registered():
     assert problems == [], "\n".join(problems)
 
 
-def test_module_constants_are_resolved_in_the_real_code():
-    scan = scan_event_sites(BACKEND_DIR)
+def test_module_constants_are_resolved_in_the_real_code(real_scan):
     # runner.COMPACTION_EVENT, used in runner.py and imported by services.py.
-    sites = {site.path for site in scan.literal["compaction"]}
+    sites = {site.path for site in real_scan.literal["compaction"]}
     assert "src/agents/runner.py" in sites
-    assert "src/domains/conversations/services.py" not in {s.path for s in scan.dynamic}
+    assert "src/domains/conversations/services.py" not in {s.path for s in real_scan.dynamic}
 
 
 # ------------------------------------------------- the guard on synthetic code
@@ -479,7 +484,6 @@ def test_the_real_code_has_no_dynamic_event_site():
     assert DYNAMIC_EVENT_SITES == {}
 
 
-def test_think_splitter_types_are_resolved_statically():
-    scan = scan_event_sites(BACKEND_DIR)
+def test_think_splitter_types_are_resolved_statically(real_scan):
     for event in ("answer", "thinking"):
-        assert "src/agents/think_splitter.py" in {site.path for site in scan.literal[event]}
+        assert "src/agents/think_splitter.py" in {site.path for site in real_scan.literal[event]}

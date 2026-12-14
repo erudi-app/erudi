@@ -44,7 +44,9 @@ print({_MARKER!r} + json.dumps(sorted(sys.modules)))
 """
 
 
-def _boot_modules() -> list[str]:
+@pytest.fixture(scope="module")
+def boot_modules() -> list[str]:
+    """The modules ``import src.main`` loads, read once from one subprocess."""
     proc = subprocess.run(
         [sys.executable, "-c", _PROBE],
         capture_output=True,
@@ -62,16 +64,16 @@ def _offenders(modules: list[str], packages: tuple[str, ...]) -> list[str]:
     return [m for m in modules if any(m == p or m.startswith(p + ".") for p in packages)]
 
 
-def test_import_src_main_does_not_load_agent_langchain_stack():
-    offenders = _offenders(_boot_modules(), ("langchain", "langchain_openai"))
+def test_import_src_main_does_not_load_agent_langchain_stack(boot_modules):
+    offenders = _offenders(boot_modules, ("langchain", "langchain_openai"))
     assert offenders == [], (
         "boot (import src.main) must not load the agent LangChain stack; " f"loaded: {offenders}"
     )
 
 
-def test_import_src_main_does_not_load_the_ingestion_stack():
+def test_import_src_main_does_not_load_the_ingestion_stack(boot_modules):
     offenders = _offenders(
-        _boot_modules(),
+        boot_modules,
         (
             "langchain_text_splitters",
             "transformers",
