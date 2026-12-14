@@ -158,8 +158,8 @@ jobs:
       # that depend on the platform skip themselves. The step runs even when the
       # backend tests failed, so both suites report; the timeout (pytest-timeout,
       # from meta/dev.txt) is the harness's own, since it does not read
-      # backend/pytest.ini. It runs without -x: the suite
-      # is short, and one run then reports every failure of a leg at once.
+      # backend/pytest.ini. It runs without -x: the suite is short, and one run
+      # then reports every failure of a leg at once.
       # The step is advisory: the harness is the team's measurement tool, not the
       # product. A failure is annotated on the run and read, never a blocked merge;
       # the lint of tools/ above stays a gate.

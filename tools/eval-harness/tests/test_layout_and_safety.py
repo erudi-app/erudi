@@ -39,16 +39,11 @@ def test_layouts_per_os(tmp_path):
     assert lin.resources_dir == mount / "resources" and str(mount) in lin.install_dirs
 
 
-def test_quit_command_never_targets_a_foreign_app():
-    mac = resolve_layout(os_name="darwin")
-    assert quit_command(mac, 42, "/Applications/Erudi.app/Contents/MacOS/Erudi") == [
-        "osascript",
-        "-e",
-        'quit app "Erudi"',
-    ]
-    assert quit_command(mac, 42, "/usr/bin/python3") is None  # falls back to SIGTERM on the PID
+def test_only_windows_quits_through_a_command_and_it_is_pid_addressed():
+    assert quit_command(resolve_layout(os_name="darwin"), 42) is None
+    assert quit_command(resolve_layout(os_name="linux", env={}), 42) is None
     win = resolve_layout(os_name="windows", env={})
-    assert quit_command(win, 42, "C:/x/Erudi.exe") == ["taskkill", "/PID", "42"]
+    assert quit_command(win, 42) == ["taskkill", "/PID", "42"]
 
 
 def test_disk_gate():

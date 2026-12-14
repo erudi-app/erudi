@@ -1,6 +1,7 @@
 """The harness signals only the process it elected as Erudi's main: checked again right before every
 signal, and for an explicit --main-pid before anything runs. Stubbed process info, no real process."""
 
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -41,64 +42,96 @@ def foreign(pid=99, created=T0):
     )
 
 
-def lookup_of(*procs):
-    table = {p.pid: p for p in procs}
+class Sent:
+    """What a quit did: the signals sent to the verified process, the commands run."""
+
+    def __init__(self):
+        self.signals, self.cmds = [], []
+
+
+def lookup_of(sent, *procs):
+    """pid -> a live process whose send_signal is recorded in `sent`."""
+    table = {
+        p.pid: app_control.LiveProcess(p, lambda sig, pid=p.pid: sent.signals.append((pid, sig)))
+        for p in procs
+    }
     return table.get
 
 
-def quit_with(layout, pid, created, lookup):
-    kills = []
-    cmds = []
-    out = app_control.graceful_quit(
+def quit_with(layout, pid, created, *procs):
+    sent = Sent()
+    app_control.graceful_quit(
         layout,
         pid,
         ctx(layout),
         created,
-        lookup=lookup,
-        kill=lambda p, s: kills.append((p, s)),
-        run_cmd=lambda cmd, **kw: cmds.append(cmd),
+        lookup=lookup_of(sent, *procs),
+        run_cmd=lambda cmd, **kw: sent.cmds.append(cmd),
     )
-    return out, kills, cmds
+    return sent
+
+
+def linux_layout():
+    layout = resolve_layout(os_name="linux", env={})
+    layout.extra_install_dirs = [Path("/opt/Erudi")]
+    return layout
+
+
+LINUX_MAIN = ProcInfo(10, 1, "erudi", "/opt/Erudi/erudi", ("/opt/Erudi/erudi",), T0)
 
 
 def test_quit_refuses_a_foreign_process():
-    layout = resolve_layout(os_name="linux", env={})
-    layout.extra_install_dirs = [Path("/opt/Erudi")]
-    kills = []
     with pytest.raises(app_control.QuitRefused, match="not this installation"):
-        app_control.graceful_quit(
-            layout,
-            99,
-            ctx(layout),
-            T0,
-            lookup=lookup_of(foreign()),
-            kill=lambda p, s: kills.append(p),
-            run_cmd=lambda *a, **k: None,
-        )
-    assert kills == []
+        quit_with(linux_layout(), 99, T0, foreign())
 
 
 def test_quit_refuses_a_reused_pid_and_a_vanished_pid():
     layout = mac_layout()
-    for lookup in (lookup_of(erudi_main(created=T0 + 500)), lookup_of()):
-        with pytest.raises(app_control.QuitRefused):
-            quit_with(layout, 10, T0, lookup)
+    with pytest.raises(app_control.QuitRefused, match="reused"):
+        quit_with(layout, 10, T0, erudi_main(created=T0 + 500))
+    with pytest.raises(app_control.QuitRefused, match="gone"):
+        quit_with(layout, 10, T0)
 
 
-def test_quit_proceeds_for_the_elected_main():
+def test_quit_refuses_when_a_start_time_is_unknown_or_unreadable():
     layout = mac_layout()
-    out, kills, cmds = quit_with(layout, 10, T0, lookup_of(erudi_main()))
-    assert cmds == [["osascript", "-e", 'quit app "Erudi"']] and kills == []
-    layout = resolve_layout(os_name="linux", env={})
-    layout.extra_install_dirs = [Path("/opt/Erudi")]
-    main = ProcInfo(10, 1, "erudi", "/opt/Erudi/erudi", ("/opt/Erudi/erudi",), T0)
-    _, kills, _ = quit_with(layout, 10, T0, lookup_of(main))
-    assert [p for p, _ in kills] == [10]
+    with pytest.raises(app_control.QuitRefused, match="no recorded start time"):
+        quit_with(layout, 10, None, erudi_main())
+    with pytest.raises(app_control.QuitRefused, match="no recorded start time"):
+        quit_with(layout, 10, 0.0, erudi_main(created=0.0))
+    with pytest.raises(app_control.QuitRefused, match="start time is unreadable"):
+        quit_with(layout, 10, T0, erudi_main(created=0.0))
 
 
-def test_quit_refuses_without_the_elected_create_time():
-    with pytest.raises(app_control.QuitRefused):
-        quit_with(mac_layout(), 10, None, lookup_of(erudi_main()))
+def test_quit_on_posix_signals_the_verified_process_never_an_app_name():
+    for layout, main in ((mac_layout(), erudi_main()), (linux_layout(), LINUX_MAIN)):
+        sent = quit_with(layout, 10, T0, main)
+        assert sent.signals == [(10, signal.SIGTERM)] and sent.cmds == []
+
+
+def test_quit_on_windows_is_a_pid_addressed_non_forced_taskkill():
+    layout = resolve_layout(os_name="windows", env={})
+    main = ProcInfo(10, 1, "Erudi.exe", "C:/x/Erudi.exe", ("C:/x/Erudi.exe",), T0)
+    layout.extra_install_dirs = [Path("C:/x")]
+    sent = quit_with(layout, 10, T0, main)
+    assert sent.cmds == [["taskkill", "/PID", "10"]] and sent.signals == []
+
+
+class _Launched:
+    def __init__(self, pid, running=True):
+        self.pid, self.running = pid, running
+
+    def poll(self):
+        return None if self.running else 0
+
+
+def test_the_app_the_harness_launched_is_its_own_identity_before_the_first_sample():
+    sent = Sent()
+    lookup = lookup_of(sent, erudi_main())
+    assert app_control.launched_identity(_Launched(10), 10, lookup) == T0
+    assert app_control.launched_identity(_Launched(10, running=False), 10, lookup) is None
+    assert app_control.launched_identity(_Launched(11), 10, lookup) is None
+    assert app_control.launched_identity(None, 10, lookup) is None
 
 
 def _preflight_run(main_pid, attach, procs_running):
@@ -147,3 +180,11 @@ def test_preflight_refuses_an_explicit_main_pid_that_is_not_erudi(stubbed_prefli
         phases.phase_preflight(_preflight_run(99, True, {}))
     with pytest.raises(Abort, match="--main-pid 12345"):
         phases.phase_preflight(_preflight_run(12345, True, {}))
+
+
+def test_preflight_accepts_an_explicit_main_pid_that_is_the_erudi_main(stubbed_preflight):
+    stubbed_preflight([erudi_main(), foreign()], {})
+    run = _preflight_run(10, True, {})
+    run.api.health_ok.return_value = True
+    run.check_flavour.return_value = (True, "")
+    assert phases.phase_preflight(run)["app"]["installed"] is True

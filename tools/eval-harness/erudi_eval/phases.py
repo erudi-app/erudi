@@ -84,7 +84,7 @@ def phase_preflight(run: Run) -> dict:
                 run.cfg.main_pid,
                 None,
                 run.state.context(),
-                lookup={q.pid: q for q in procs}.get,
+                lookup={q.pid: app_control.LiveProcess(q) for q in procs}.get,
             )
         except app_control.QuitRefused as e:
             raise Abort(f"--main-pid {run.cfg.main_pid} refused: {e}") from e
@@ -766,7 +766,11 @@ def phase_quit(run: Run) -> dict:
     run.cdp.close()
     try:
         command = app_control.graceful_quit(
-            run.layout, run.state.main_pid, run.state.context(), run.state.main_create_time
+            run.layout,
+            run.state.main_pid,
+            run.state.context(),
+            run.state.main_create_time
+            or app_control.launched_identity(run.launched_proc, run.state.main_pid),
         )
     except app_control.QuitRefused as e:
         run.event("quit_refused", reason=str(e))

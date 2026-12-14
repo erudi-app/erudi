@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -62,18 +63,13 @@ def launch(layout: AppLayout, cdp_port: int, console_log: Path) -> subprocess.Po
     return subprocess.Popen([str(layout.main_exe), f"--remote-debugging-port={cdp_port}"], **kwargs)
 
 
-def quit_command(layout: AppLayout, main_pid: int, main_exe: str) -> list[str] | None:
-    """Graceful quit command, or None when a signal to main_pid is the graceful path.
+def quit_command(layout: AppLayout, main_pid: int) -> list[str] | None:
+    """The quit command, or None when a signal to the process is the graceful path.
 
-    macOS: AppleScript quit, but only when the running main binary is the bundle's
-    (otherwise `quit app` could target, or prompt for, a different app).
-    Windows: taskkill without /F on the PID. Linux: SIGTERM to the PID (equivalent to
-    `pkill -TERM -f Erudi` without matching unrelated command lines).
+    Windows: taskkill without /F on the PID. macOS and Linux: SIGTERM, which Electron handles as a
+    graceful quit. Every path is addressed by PID, never by application name: with two installs
+    running, a name could resolve to the other one.
     """
-    if layout.os_name == "darwin" and layout.app_path and layout.app_path.suffix == ".app":
-        bundle_exe = (layout.app_path / "Contents" / "MacOS").as_posix() + "/"
-        if main_exe.startswith(bundle_exe):
-            return ["osascript", "-e", f'quit app "{layout.app_path.stem}"']
     if layout.os_name == "windows":
         return ["taskkill", "/PID", str(main_pid)]
     return None
@@ -83,13 +79,22 @@ class QuitRefused(Exception):
     """The process about to be signalled is not the Erudi main the harness elected."""
 
 
-def process_info(pid: int) -> ProcInfo | None:
-    """The live record of `pid`, or None when it is gone or unreadable."""
+@dataclass
+class LiveProcess:
+    """A process read just now, and the way to signal that very process (psutil re-checks that the
+    pid still names it)."""
+
+    info: ProcInfo
+    send_signal: Callable[[int], None] | None = None
+
+
+def process_info(pid: int) -> LiveProcess | None:
+    """The live process `pid`, or None when it is gone or unreadable."""
     import psutil
 
     try:
         proc = psutil.Process(pid)
-        return ProcInfo(
+        info = ProcInfo(
             pid=pid,
             ppid=proc.ppid(),
             name=proc.name(),
@@ -97,28 +102,46 @@ def process_info(pid: int) -> ProcInfo | None:
             cmdline=tuple(proc.cmdline()),
             create_time=proc.create_time(),
         )
+        return LiveProcess(info, proc.send_signal)
     except (psutil.Error, OSError):
         return None
+
+
+def launched_identity(
+    launched, main_pid: int, lookup: Callable[[int], LiveProcess | None] = process_info
+) -> float | None:
+    """Start time of the app the harness itself launched, while it is not reaped (its pid cannot be
+    reused), for a quit that comes before the sampler has read the main process."""
+    if launched is None or launched.pid != main_pid or launched.poll() is not None:
+        return None
+    live = lookup(main_pid)
+    return live.info.create_time if live is not None and live.info.create_time > 0 else None
 
 
 def verify_main(
     pid: int,
     created: float | None,
     ctx: DiscoveryContext,
-    lookup: Callable[[int], ProcInfo | None] = process_info,
-) -> ProcInfo:
+    lookup: Callable[[int], LiveProcess | None] = process_info,
+) -> LiveProcess:
     """The live process `pid`, once it is checked to be this installation's Erudi main binary and,
     when `created` is given, the very process that was elected (PIDs are reused). Raises QuitRefused."""
-    proc = lookup(pid)
-    if proc is None:
+    live = lookup(pid)
+    if live is None:
         raise QuitRefused(f"pid {pid} is gone")
+    proc = live.info
     if not is_main_binary(proc, ctx):
         raise QuitRefused(
             f"pid {pid} ({proc.exe or proc.name}) is not this installation's Erudi main"
         )
-    if created is not None and abs(proc.create_time - created) >= 1.0:
-        raise QuitRefused(f"pid {pid} started at another time than the elected main (pid reused)")
-    return proc
+    if created is not None:
+        if proc.create_time <= 0:
+            raise QuitRefused(f"pid {pid} start time is unreadable, its identity cannot be checked")
+        if abs(proc.create_time - created) >= 1.0:
+            raise QuitRefused(
+                f"pid {pid} started at another time than the elected main (pid reused)"
+            )
+    return live
 
 
 def graceful_quit(
@@ -126,19 +149,20 @@ def graceful_quit(
     main_pid: int,
     ctx: DiscoveryContext,
     created: float | None,
-    lookup: Callable[[int], ProcInfo | None] = process_info,
-    kill: Callable[[int, int], None] = os.kill,
+    lookup: Callable[[int], LiveProcess | None] = process_info,
     run_cmd: Callable[..., object] = subprocess.run,
 ) -> str:
     """Quit the elected main. The target is verified again right before anything is sent: the same
     process (create time) and still this installation's Erudi binary, else QuitRefused and nothing
-    is sent. `created` is required: a main whose start time was never read is not signalled."""
-    if created is None:
+    is sent. `created` is required: a main whose start time was never read is not signalled.
+    On macOS and Linux the SIGTERM goes to the verified process object, on Windows a taskkill
+    by PID."""
+    if created is None or created <= 0:
         raise QuitRefused(f"pid {main_pid} has no recorded start time")
-    proc = verify_main(main_pid, created, ctx, lookup)
-    cmd = quit_command(layout, main_pid, proc.exe)
+    live = verify_main(main_pid, created, ctx, lookup)
+    cmd = quit_command(layout, main_pid)
     if cmd:
         run_cmd(cmd, capture_output=True, timeout=30)
         return " ".join(cmd)
-    kill(main_pid, signal.SIGTERM)
+    live.send_signal(signal.SIGTERM)
     return f"SIGTERM {main_pid}"
