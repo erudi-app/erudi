@@ -159,16 +159,24 @@ test.describe("one conversation edited and regenerated", () => {
     await input.fill(BRAVO_AGAIN);
     await input.press("Enter");
 
-    const after = await storedRows(api, id, 4);
-    await pollUntil(
-      async () => ((await rows(api, id)).at(-2).content === BRAVO_AGAIN ? true : null),
-      { timeoutMs: 30_000, what: "the edited last message" }
+    // The state after the edit, waited for explicitly: the edited message
+    // under a new row, answered. A confirmation would have held the edit
+    // back, so reaching this state proves none was asked.
+    const stored = await pollUntil(
+      async () => {
+        const all = await rows(api, id);
+        return all.length === 4 &&
+          all[2].content === BRAVO_AGAIN &&
+          all[2].id > before.at(-1).id &&
+          all[3].sender === "llm" &&
+          all[3].content === tokens(3)
+          ? all
+          : null;
+      },
+      { timeoutMs: 30_000, what: "the edited last message and its answer" }
     );
-    const stored = await storedRows(api, id, 4);
-    expect(stored.at(-1).content).toBe(tokens(3));
-    expect(after.length).toBe(4);
+    expect(stored.slice(0, 2).map((r) => r.id)).toEqual(before.slice(0, 2).map((r) => r.id));
     await expectWindowRows(appPage, stored);
-    // No confirmation was asked at any point.
     await expect(dialog(appPage)).toHaveCount(0);
   });
 
