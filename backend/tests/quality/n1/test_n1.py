@@ -21,11 +21,10 @@ import pytest
 from tests.quality.engine import load_scenarios
 from tests.quality.n1.plan import (
     MODELS_FILE,
-    RUN,
     SCENARIOS_DIR,
     PlannedModel,
-    build_plan,
     load_models,
+    n1_cases,
 )
 from tests.quality.session.state import SessionState, run_model
 
@@ -39,33 +38,22 @@ def _cases():
     state = SessionState.load(Path(folder))
     run = state.current_run()
     profile = run["profile"] if run else "default"
-    declared = load_models(MODELS_FILE) if MODELS_FILE.is_file() else {}
-    planned = []
-    for key in sorted(state.data["models"]):
-        profiles = declared[key].profiles if key in declared else (profile,)
-        planned.append(PlannedModel(key, state.model_info(key), profiles))
-    cells = build_plan(state.leg, planned, load_scenarios(SCENARIOS_DIR))
-    cases = []
-    for model in planned:
-        if profile not in model.profiles:
-            reason = f"not_measured: {model.key} does not run under the profile {profile}"
-            cases.append(
-                pytest.param(
-                    model.key, None, id=f"{model.key}", marks=pytest.mark.skip(reason=reason)
-                )
-            )
-            continue
-        mine = [c for c in cells if c.model == model.key and c.profile == profile]
-        for source in sorted({c.source for c in mine}):
-            in_file = [c for c in mine if c.source == source]
-            case_id = f"{model.key}-{Path(source).stem}"
-            if any(c.status == RUN for c in in_file):
-                cases.append(pytest.param(model.key, source, id=case_id))
-                continue
-            reasons = "; ".join(f"{c.scenario}: {c.reason}" for c in in_file)
-            marks = pytest.mark.skip(reason=f"not_measured: {reasons}")
-            cases.append(pytest.param(model.key, source, id=case_id, marks=marks))
-    return cases
+    declared = load_models(MODELS_FILE)
+    planned = [
+        PlannedModel(key, state.model_info(key), declared[key].profiles)
+        for key in sorted(state.data["models"])
+    ]
+    params = []
+    for case in n1_cases(state.leg, planned, load_scenarios(SCENARIOS_DIR), profile):
+        case_id = case.model if case.source is None else f"{case.model}-{Path(case.source).stem}"
+        if case.runs:
+            # Each test plays a whole file: its own timeout, the sum of its steps'
+            # bounds (plan.time_budget), not pytest.ini's 600 s.
+            marks = pytest.mark.timeout(case.timeout_s)
+        else:
+            marks = pytest.mark.skip(reason=case.reason)
+        params.append(pytest.param(case.model, case.source, id=case_id, marks=marks))
+    return params
 
 
 @pytest.mark.parametrize("model,source", _cases())

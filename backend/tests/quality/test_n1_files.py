@@ -18,6 +18,7 @@ import pytest
 from tests.quality.engine import CHECKS, KAPPA, SIGMA, SIGMA_CAPACITY, ModelInfo, check_class
 from tests.quality.engine.scenario import LEGS, PROFILES, load_scenarios
 from tests.quality.n1 import plan as n1_plan
+from tests.quality.session.api import CORPUS_DIR
 from tests.quality.session.provision import load_model_specs
 from tests.quality.session.status import armed_gates
 
@@ -25,6 +26,7 @@ QUALITY = Path(__file__).resolve().parent
 DATABASE = QUALITY.parents[1] / "src" / "database"
 SNAPSHOTS = {"gguf": "catalog_snapshot_gguf.json", "mlx": "catalog_snapshot_mlx.json"}
 LEG_FORMAT = {"ubuntu-cpu": "gguf", "windows-cpu": "gguf", "macos-mlx": "mlx"}
+LISTINGS = QUALITY / "fixtures" / "hub_listings.json"
 # The families of checks P5 owns (Σ): stream, form, reasoning, ingestion,
 # title, lifecycle, history, sentinel.
 N1_FAMILIES = {"S", "R", "T", "K", "L", "M", "H", "G"}
@@ -64,35 +66,71 @@ def test_every_leg_has_its_models_and_no_cuda_leg_exists(specs):
     assert not any("cuda" in leg for spec in specs.values() for leg in spec.legs)
 
 
+def _format(spec):
+    """The artefact format of a model's legs: one format for all of them."""
+    formats = {LEG_FORMAT[leg] for leg in spec.legs}
+    assert len(formats) == 1, f"{spec.key}: legs {sorted(spec.legs)} run different formats"
+    return formats.pop()
+
+
 @pytest.mark.unit
-def test_each_model_is_its_catalog_row_in_the_snapshot_of_its_legs(specs):
-    """The app's real download path downloads the catalog row's repository: the
-    pin is that repository, and the row exists in the catalog the leg's engine
-    reads (GGUF on the CPU legs, MLX on macOS)."""
+def test_each_model_is_downloaded_by_a_real_user_path(specs):
+    """A `catalog` entry is its catalog row's repository, a row of the snapshot
+    its legs' engine reads (GGUF on the CPU legs, MLX on macOS): the app's
+    catalog download fetches what the pin names. A `link` entry is downloaded
+    as a search hit, by its repository; its `catalog_link` is still a catalog
+    row of the same base (the `pin` mode switches that row)."""
     links = {
         fmt: {row["link"] for row in json.loads((DATABASE / name).read_text(encoding="utf-8"))}
         for fmt, name in SNAPSHOTS.items()
     }
     for spec in specs.values():
-        assert spec.catalog_link == spec.repo, spec.key
-        for leg in spec.legs:
-            assert spec.catalog_link in links[LEG_FORMAT[leg]], (spec.key, leg)
+        snapshot = links[_format(spec)]
+        assert spec.via in ("catalog", "link"), spec.key
+        assert spec.catalog_link in snapshot, spec.key
+        if spec.via == "catalog":
+            assert spec.catalog_link == spec.repo, spec.key
+        else:
+            assert spec.repo != spec.catalog_link, f"{spec.key}: a link entry names its repository"
 
 
 @pytest.mark.unit
-def test_a_gguf_entry_pins_the_file_the_app_picks(specs):
+def test_every_entry_has_its_full_hub_listing_recorded(specs):
+    """The listing of each repository at its revision (`fixtures/hub_listings.json`,
+    compared with the Hub by the network test below): what the app picks from."""
+    listings = json.loads(LISTINGS.read_text(encoding="utf-8"))
+    assert set(listings) == set(specs)
+    for spec in specs.values():
+        listing = listings[spec.key]
+        assert (listing["repo"], listing["revision"]) == (spec.repo, spec.revision), spec.key
+        assert {f.name for f in spec.files} <= set(listing["files"]), spec.key
+
+
+@pytest.mark.unit
+def test_a_gguf_entry_pins_the_file_the_app_picks_from_the_whole_repository(specs):
     from src.domains.llms.services import pick_best_gguf
 
+    listings = json.loads(LISTINGS.read_text(encoding="utf-8"))
     for spec in specs.values():
         names = [f.name for f in spec.files]
         ggufs = [n for n in names if n.endswith(".gguf") and not n.startswith("mmproj")]
-        if LEG_FORMAT[next(iter(spec.legs))] != "gguf":
+        if _format(spec) != "gguf":
             assert not ggufs, spec.key
             assert {"config.json", "model.safetensors"} <= set(names), spec.key
             assert any(n.startswith("tokenizer") for n in names), spec.key
             continue
         assert len(ggufs) == 1, spec.key
-        assert pick_best_gguf(names, log=False) == ggufs[0], spec.key
+        assert pick_best_gguf(listings[spec.key]["files"], log=False) == ggufs[0], spec.key
+
+
+@pytest.mark.unit
+def test_the_app_pick_is_read_over_the_whole_listing():
+    """The guard can fail: over a listing with a preferred quant the pin does
+    not name, the app's pick is not the pinned file."""
+    from src.domains.llms.services import pick_best_gguf
+
+    listing = ["Qwen3-1.7B-Q8_0.gguf", "Qwen3-1.7B-Q4_K_M.gguf"]
+    assert pick_best_gguf(listing, log=False) != "Qwen3-1.7B-Q8_0.gguf"
 
 
 @pytest.mark.unit
@@ -111,7 +149,9 @@ def test_every_file_is_pinned_by_content_and_size(specs):
 )
 def test_every_pin_exists_on_the_hub(specs):
     """Metadata only: the revision is a commit of the repository, which is
-    public and ungated, and every pinned file has that content and size there."""
+    public and ungated, its files are the recorded listing, and every pinned
+    file has that content and size there."""
+    listings = json.loads(LISTINGS.read_text(encoding="utf-8"))
     for spec in specs.values():
         url = f"https://huggingface.co/api/models/{spec.repo}/revision/{spec.revision}?blobs=true"
         request = urllib.request.Request(url, headers={"User-Agent": "erudi-quality-pin-check"})
@@ -120,6 +160,9 @@ def test_every_pin_exists_on_the_hub(specs):
         assert info["sha"] == spec.revision, spec.key
         assert info.get("gated") is False and info.get("private") is False, spec.key
         siblings = {s["rfilename"]: s for s in info["siblings"]}
+        assert sorted(siblings) == sorted(
+            listings[spec.key]["files"]
+        ), f"{spec.key}: the recorded listing is stale; refresh fixtures/hub_listings.json"
         for file in spec.files:
             hub = siblings[file.name]
             assert hub["size"] == file.size, (spec.key, file.name)
@@ -172,7 +215,7 @@ def test_a_ledger_triplet_must_name_a_cell_of_the_plan(specs, scenarios):
 def test_the_scenarios_cover_the_structural_families(scenarios):
     used = {spec.id for s in scenarios for step in s.steps for spec in step.checks}
     assert {check_id[0] for check_id in used} >= N1_FAMILIES
-    assert {"T1", "T2", "T3", "T4", "K1", "K2", "L1", "L3", "M1", "M5", "M7", "G2"} <= used
+    assert {"T1", "T2", "T3", "T4", "K1", "K2", "L1", "L3", "M1", "M3", "M5", "M7", "G2"} <= used
     assert {"H1", "H2", "H3", "H4", "H5"} <= used
 
 
@@ -213,11 +256,29 @@ def test_a_sentinel_runs_on_the_model_without_reasoning_at_temperature_zero(scen
 
 
 @pytest.mark.unit
+def test_every_scenario_names_the_issues_it_protects(scenarios):
+    for scenario in scenarios:
+        assert scenario.covers, scenario.id
+
+
+@pytest.mark.unit
+def test_ingestion_runs_on_one_model_per_leg(specs, scenarios):
+    """Ingestion does not depend on the chat model: one model per leg is enough."""
+    ingest = [s for s in scenarios if any(step.do == "ingest" for step in s.steps)]
+    assert ingest
+    for leg in LEGS:
+        cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), ingest)
+        for scenario in ingest:
+            ran = {c.model for c in cells if c.scenario == scenario.id and c.status == "run"}
+            assert len(ran) == 1, (leg, scenario.id, ran)
+
+
+@pytest.mark.unit
 def test_the_ingest_documents_exist(scenarios):
     for scenario in scenarios:
         for step in scenario.steps:
             for name in step.args.get("documents", []):
-                assert (n1_plan.CORPUS_DIR / name).is_file(), name
+                assert (CORPUS_DIR / name).is_file(), name
 
 
 # ---- the plan ------------------------------------------------------------------
@@ -263,6 +324,25 @@ def test_the_sentinel_is_not_measured_on_the_mlx_leg_and_says_why(specs, scenari
     sentinel = [c for c in cells if c.scenario.startswith("n1.sentinel")]
     assert sentinel and all(c.status == "not_measured" for c in sentinel)
     assert all("leg" in c.reason for c in sentinel)
+
+
+@pytest.mark.unit
+def test_every_n1_test_carries_a_timeout_from_its_scenarios(specs, scenarios):
+    """pytest's default timeout (600 s) would cut one N1 test, which plays a
+    whole file; each test carries the sum of its steps' own bounds instead."""
+    for leg in LEGS:
+        planned = n1_plan.static_models(specs, leg)
+        cases = n1_plan.n1_cases(leg, planned, scenarios, "default")
+        assert cases
+        for case in cases:
+            if not case.runs:
+                assert case.reason.startswith("not_measured: "), case
+                continue
+            played = [s for s in case.scenarios]
+            assert case.timeout_s == n1_plan.time_budget(played) > 600, case
+    format_file = [s for s in scenarios if s.source == "format.json"]
+    # A turn is bounded by the stream's read timeout; nine samples of a turn or two.
+    assert n1_plan.time_budget(format_file) >= 12 * n1_plan.TURN_BOUND_S
 
 
 @pytest.mark.unit

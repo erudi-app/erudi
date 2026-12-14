@@ -2,26 +2,50 @@
   {
     "schema": 1,
     "id": "n1.engine.selected",
-    "steps": [{"do": "diagnose", "label": "engine", "checks": ["M7", "M5"]}]
+    "covers": [
+      "#739"
+    ],
+    "steps": [
+      {
+        "do": "diagnose",
+        "label": "engine",
+        "checks": [
+          "M7",
+          "M5"
+        ]
+      }
+    ]
   },
   {
     "schema": 1,
     "id": "n1.engine.unload_reload",
-    "setup": {"conversation": {"reasoning_effort": "none"}},
+    "covers": [
+      "#619"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
     "steps": [
       {
         "do": "ask",
         "label": "loaded",
         "lang": "en",
         "question": "Suggest a name for a black cat.",
-        "checks": ["@protocol"]
+        "checks": [
+          "@protocol"
+        ]
       },
       {
         "do": "unload_ask",
         "label": "reloaded",
         "lang": "en",
         "question": "Suggest a name for a white dog.",
-        "checks": ["@protocol", "M1"]
+        "checks": [
+          "@protocol",
+          "M1"
+        ]
       }
     ]
   }

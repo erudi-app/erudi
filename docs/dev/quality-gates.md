@@ -36,6 +36,8 @@ backend/tests/quality/
   conftest.py             the quality tests' fixture; a quality test without a session is skipped
   fixtures/fake_backend.py  a stand-in for run.py, for the session's unit tests
   fixtures/fake_llama_server.py  a stand-in for llama-server, for the sentinel's unit test
+  fixtures/hub_listings.json  each N1 repository's file listing at its pinned revision
+  fixtures/one_model_matrix.json  a one-model matrix, for the session's status tests
   test_engine_*.py        the engine's unit tests, over a fake session
   test_session_*.py       the session's tests (a stand-in backend, a stand-in hub, and run.py itself)
   test_n1_files.py        models.json, calibration.json, the scenarios and the plan, offline
@@ -72,8 +74,11 @@ ERUDI_QUALITY_SESSION=<folder> python -m pytest tests/quality/n1 --confcutdir=te
 python -m tests.quality.session profile --dir <folder> ctx4096                  # restart, same root
 ERUDI_QUALITY_SESSION=<folder> python -m pytest tests/quality/n1 --confcutdir=tests/quality -m quality
 python -m tests.quality.session stop --dir <folder>                             # always
-python -m tests.quality.session status --dir <folder> --out n1-status-ubuntu-cpu.json --ledger <calibration.json>  # always, after stop
+python -m tests.quality.session status --dir <folder> --models tests/quality/models.json \
+  --out n1-status-ubuntu-cpu.json --ledger <calibration.json>                    # always, after stop
 ```
+
+Each N1 test plays a whole scenario file on one model, so it carries its own pytest timeout (`pytest.mark.timeout`, from `n1/plan.py`'s `time_budget`): the sum of the bounds of every step it plays (a turn: the stream's read timeout and the lock wait; a stop: its wait for a load; an ingestion: the embedding model's download and the job; the sentinel: its server), plus a margin. `pytest.ini`'s 600 s would cut a file short, and on Windows pytest-timeout ends the whole run when it fires. The timeout is a hang guard, far above what S5 judges; the command above needs no `-o timeout=`.
 
 In a workflow, `stop` and `status` are steps that always run (`if: always()`), `stop` first: a backend never stopped is red at the status, and the status written before the stop would not know how the stop went. Every command exits 0 when done, 1 on a defect, 2 on an infra failure, and `status` exits with the leg's status the same way (0 `PASS`, 1 `GATE_RED`, 2 `INFRA`); the leg's verdict is the status, read through `read_status`, never pytest's own exit.
 
@@ -94,14 +99,20 @@ Nothing else is ever touched: a user's `tail -f <root>/logs/... | grep` or edito
 
 Start times come from `ps -o lstart` (asked in UTC and the C locale, whole seconds) or from Windows' creation date. A process of rule 2 started in the backend's own second cannot be told older or younger: it is reported, not killed, and the stop is not clean. A clock step (NTP) between two starts can still misorder them.
 
-**Provision.** A model is provisioned one of two ways (`--via`), and either way its weights are exactly the pinned bytes:
+**Provision.** A model is provisioned one of two ways (`--mode`); its weights are exactly the pinned bytes, or it is not played. Only a model of the session's leg is provisioned: another is a defect (`model_not_on_leg`).
 
-- `download` (the default, every gate run): the catalog row of the entry's `catalog_link` is downloaded the way a user downloads it, `POST /erudi/llms/<id>/download`, the job polled to its end (30 minutes at most). The app creates the row, finalizes it and computes its capabilities (`supports_tools`, `supports_tools_wire`, `supports_vision`); the session waits for them (3 minutes at most), then checks every pinned file in the row's folder. When they are all the pinned bytes, the row stays as the app made it: a user's state exactly. When one is not (the repository moved on since the pin), the files the download did not reproduce are recorded (`upstream_drift`, said on the command's output, not red), the pinned files are fetched as below, and the row is pointed at them by a PUT, keeping the capabilities the app computed. A download the app reports failed for the network (`offline`, `rate_limited`, `hub_unavailable`) is INFRA; any other failure, or a download that never ends, is a defect (`app_download_failed`). Every capability the matrix declares (`tools`: `supports_tools` and a verified `supports_tools_wire`, the app's gate for a tool turn; `vision`: `supports_vision`) must be the app's verdict on the row, or it is a defect (`capability_mismatch`); one the app grants and the matrix does not declare is no fault.
-- `pin` (a local run on weights already on the disk): each file is fetched as below and the catalog row is switched to ready on it by `PUT /erudi/llms/<id>` `{name, local: 1, link}`. That PUT computes no capability: a catalog row carries `supports_tools` NULL (it is computed by a download's finalization only, never at boot) and `supports_tools_wire` NULL (the boot backfill, `backfill_wire_tools_startup`, verifies the wire column alone, in the background after `ready`), so the row routes every knowledge-base turn systematic and gets no web search. That is not a user's state, which is why the gate downloads.
+- `download` (the default, every gate run): the app downloads the model the way a user does, as its entry says (`via`): `catalog`, the catalog row of `catalog_link` (`POST /erudi/llms/<id>/download`); `link`, a search hit by its repository (`POST /erudi/llms/download/huggingface` `{link, param_size}`). The job is polled to its end (30 minutes at most). The app creates the row, finalizes it and computes its capabilities (`supports_tools`, `supports_tools_wire`, `supports_vision`); the session waits for them (3 minutes at most), then checks every pinned file in the row's folder.
+  - All of them the pinned bytes: the row stays as the app made it, a user's state exactly.
+  - One that is not: the session reads what the Hub serves now on the repository's main branch (`api/models/<repo>/revision/main?blobs=true`). The downloaded file unlike the Hub's is the app's download gone wrong (D1): a defect (`app_download_failed`). Like the Hub's but unlike the pin, the repository moved on since the pin (D1b): an upstream drift, recorded (`drift` in `session.json`); the model is not played, since its row was finalized, its capabilities computed, on bytes the gate never calibrated, and pointing that row at the pinned files would leave the app's verdicts on other bytes. The status names it as an alert and is never `PASS` (below); the remedy is to refresh the pin. A Hub that does not answer for its metadata is INFRA.
+  - A download the app reports failed for the network (`offline`, `rate_limited`, `hub_unavailable`) is not taken on the app's word: the session probes the Hub itself (an anonymous `HEAD` of the first pinned file at its revision). A Hub that answers makes the app's report a defect; one that does not, the download is started again, twice, and then it is INFRA. Any other failure, or a download that never ends, is a defect.
+  - Every capability the matrix declares (`tools`: `supports_tools` and a verified `supports_tools_wire`, the app's gate for a tool turn; `vision`: `supports_vision`) must be the app's verdict on the row, or it is a defect (`capability_mismatch`, D2); one the app grants and the matrix does not declare is no fault.
+- `pin` (a local run on weights already on the disk): each file is fetched as below and the catalog row of `catalog_link` is switched to ready on it by `PUT /erudi/llms/<id>` `{name, local: 1, link}`. That PUT computes no capability: a catalog row carries `supports_tools` NULL (it is computed by a download's finalization only, never at boot) and `supports_tools_wire` NULL (the boot backfill, `backfill_wire_tools_startup`, verifies the wire column alone, in the background after `ready`), so the row routes every knowledge-base turn systematic and gets no web search. That is not a user's state, which is why the gate downloads.
 
 The pinned fetch: each file is downloaded from `<hub>/<repo>/resolve/<revision>/<file>` at a pinned commit and kept only when its content (sha256 for a file the Hub keeps in LFS, the weights always; git blob id for a small file kept in git, a config) and its size match the pin, into `<folder>/root/pinned/<model>/`. Never under `root/data/models`: the backend deletes, at each start, every folder there that is not the id of a ready row. Files already in place with the right content are not downloaded again. Every failure is recorded before the command exits: INFRA for the network classes, a defect for anything else.
 
-The session records, for each model, its row, its folder, how it came (`via`), the drift, and the row's capability columns (`row_capabilities`). The engine is told the matrix's capabilities, `tools` and `vision` only when the app granted them to the row (`SessionState.model_info`): on a `pin` row the scenarios that need tools are skipped with "model lacks ['tools']", never run against a row the app routes without tools. The models file is `tests/quality/models.json` (below, "The N1 matrix"); its schema:
+The session clears `HF_HUB_OFFLINE` and `HF_ENDPOINT` from the backend's environment with the hub tokens: the app downloads from the Hub, online, never offline nor from elsewhere on the runner's say-so.
+
+The session records, for each model, its row, its folder, how it came (`mode`) and the row's capability columns (`row_capabilities`). The engine is told the matrix's capabilities, `tools` and `vision` only when the app granted them to the row (`SessionState.model_info`): on a `pin` row the scenarios that need tools are skipped with "model lacks ['tools']", never run against a row the app routes without tools. The models file is `tests/quality/models.json` (below, "The N1 matrix"); its schema:
 
 ```json
 {"schema": 1, "models": [
@@ -109,11 +120,12 @@ The session records, for each model, its row, its folder, how it came (`via`), t
    "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
    "files": [{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": "<64 hex>", "size": 639446688}],
    "params_b": 0.6, "capabilities": ["thinking"], "catalog_link": "Qwen/Qwen3-0.6B-GGUF",
-   "family": "qwen3", "legs": ["ubuntu-cpu", "windows-cpu"], "profiles": ["default"]}
+   "via": "catalog", "family": "qwen3", "legs": ["ubuntu-cpu", "windows-cpu"],
+   "profiles": ["default"]}
 ]}
 ```
 
-`revision` is a full commit hash (40 hex), never a branch nor a short hash; a file names exactly one of `sha256` and `git_blob`; `catalog_link` is required; `capabilities` are among the scenario file's model capabilities; `legs` (default: every leg) and `profiles` (default: `default`) say where and under what the model plays.
+`revision` is a full commit hash (40 hex), never a branch nor a short hash; a file names exactly one of `sha256` and `git_blob`; `catalog_link` is required (the row the `pin` mode switches); `via` (`catalog`, the default, or `link`) is how the app downloads it; `capabilities` are among the scenario file's model capabilities; `legs` (default: every leg) and `profiles` (default: `default`) say where and under what the model plays.
 
 **Profiles.** `profile <name>` stops the backend and starts it again on the same root with the profile's environment (`PROFILE_ENV` in `engine/scenario.py`, the one declaration of the profiles). After the restart it checks every provisioned model: its files still in place, its row still ready on them; a model lost is red.
 
@@ -126,12 +138,12 @@ The session records, for each model, its row, its folder, how it came (`via`), t
 
 **Running the scenarios.** A quality test takes the `quality_session` fixture and calls `run_model(session, <model>, scenarios)` (`session/state.py`): it records the run as started under `results/<profile>/<model>/<run id>.started`, plays the scenarios through the live session, and writes the result beside it; every run keeps its own files. A run that dies in between leaves its start without a result. The live session's cold start reads the model actually loaded (`GET /erudi/llms/loaded`, which may be the leg's previous model) and unloads it: a `409 LOADED_MODEL_CHANGED` reads it again, a `409 ENGINE_BUSY` (or a lock held with nothing loaded yet) is asked again every 2 s, and so is a model loaded again right after its unload; one minute bounds the whole cold start.
 
-**Status.** `status` writes `n1-status-<leg>.json`, decided by the code. It takes the calibration ledger (`--ledger`, `{"schema": 1, "triplets": [{"leg", "model", "scenario", "step", "check", "gate"}, ...]}`), or `--no-ledger` for a run that gates nothing; the status says which (`"ledger": {"applied", "armed"}`, the number of armed triplets of the leg).
+**Status.** `status` writes `n1-status-<leg>.json`, decided by the code. It covers the leg's matrix, read from the models file (`--models`): every (model, profile) pair of a model whose `legs` hold the session's leg; `--model <key>` (repeatable) restricts it to those models, for a local run, and the status says so (`"matrix": {"pairs", "restricted"}`); a gate never restricts. It takes the calibration ledger (`--ledger`, `{"schema": 1, "triplets": [{"leg", "model", "scenario", "step", "check", "gate"}, ...]}`), or `--no-ledger` for a run that gates nothing; the status says which (`"ledger": {"applied", "armed"}`, the number of armed triplets of the leg).
 
 | Status | When |
 |---|---|
-| `GATE_RED` | an armed gate did not pass: a triplet (leg, model, scenario step, check) marked `"gate": true` whose verdict is `fail` in any run, or `not_measured`, or that no run produced; or the session went wrong: a start that failed, pinned weights that do not match their pin, a catalog row missing, an app download that failed for another cause than the network or never ended, a capability the matrix declares that the app did not grant the row, an invalid models file, a provisioning that failed otherwise, a model lost across a restart, a stop that was not clean, an orphan, a backend never stopped, an unreadable ledger; or nothing was judged: a run started without its result, a result unreadable, whose `summary.nothing_ran` is true, whose every verdict is `not_measured` or whose every scenario ended in a session error, a (model, profile) pair of the matrix (every provisioned model under every profile started) that no run covered, no run at all |
-| `INFRA` | only the classified causes, and nothing red: the network, the hub answering 429 or 5xx, or a transfer cut short during the pinned download, after two retries; an app download the app reports failed for the network (`offline`, `rate_limited`, `hub_unavailable`). They excuse the absences of the models they name, and nothing else |
+| `GATE_RED` | an armed gate did not pass: a triplet (leg, model, scenario step, check) marked `"gate": true` whose verdict is `fail` in any run, or `not_measured`, or that no run produced; or the session went wrong: a start that failed, pinned weights that do not match their pin, a catalog row missing, an app download that failed for another cause than the network or never ended, a capability the matrix declares that the app did not grant the row, an invalid models file, a model off the session's leg, a provisioning that failed otherwise, a model lost across a restart, a stop that was not clean, an orphan, a backend never stopped, an unreadable ledger; or nothing was judged: a run started without its result, a result unreadable, whose `summary.nothing_ran` is true, whose every verdict is `not_measured` or whose every scenario ended in a session error, a (model, profile) pair of the leg's matrix that no run covered and no infra cause excuses (a model never provisioned included), an unreadable models file, no run at all |
+| `INFRA` | only the classified causes, and nothing red: the network, the hub answering 429 or 5xx, or a transfer cut short during the pinned download, after two retries; an app download failed for the network, the session's own probe of the Hub failing too, after two retries; the Hub's metadata unreachable; and an upstream drift (D1b, the repository moved on since the pin), named under `alerts` with the action "refresh the pin". They excuse the absences of the models they name, and nothing else |
 | `PASS` | otherwise; a failing verdict that is not armed is listed under `probation_red` and does not block |
 
 A reader of the statuses takes them through `read_status`: a missing or unreadable status is `GATE_RED` (a timeout, a crashed runner), never dispensable, unless the reader knows the runner was explicitly lost (`INFRA`). The commands exit 0 when done, 1 on a defect (`GATE_RED`), 2 on an infra failure (`INFRA`); `status` exits with its status the same way.
@@ -187,10 +199,11 @@ The actions (`engine/actions.py`, `ACTIONS` and their `ACTION_SPECS`). Every one
 | `retract` | no | — | takes back the last turn ("take back my message") and reads the rows back |
 | `stop` | yes | `after`: `turn` (before any word: on a cold start, while the model loads, #812), `thinking` or `answer` (default) | sends the question and closes the stream once that event arrives, as the Stop button does; waits for the turn to end (the lock, 10 minutes at most: a load goes on) and for the answer row (30 s) |
 | `queue` | yes | — | queues the question, then sends it by its `queue_id`, as the app sends a queued message |
-| `title` | yes | — | asks for the title of the conversation's first question (`generate_title`) and reads the stored name |
+| `title` | yes | — | reads the conversation's name, asks for the title of its first question (`generate_title`), and reads the stored name |
 | `unload_ask` | yes | — | unloads the model, reads what is loaded, asks; reads what is loaded after the turn |
+| `assistant_ask` | yes | — | asks the knowledge-base assistant an earlier `ingest` step of the sample built, in a conversation of its own, and reads what is loaded after the turn |
 | `diagnose` | no | — | reads the engine the backend selected (`GET /erudi/diagnostics/`) |
-| `ingest` | no | `documents`: corpus file names (`tests/quality/corpus/`) | builds a knowledge-base assistant of the model from them (the embedding model is fetched first when the data root has none, as the app does) and waits for the job (15 minutes at most) |
+| `ingest` | no | `documents`: corpus file names (`tests/quality/corpus/`) | builds a knowledge-base assistant of the model from them and waits for the job (15 minutes at most). The embedding model is fetched first when the data root has none (macOS, as the app does); where it ships with the installation (the e5 GGUF of Windows and Linux) a missing one fails the step at once, naming what is missing |
 | `sentinel` | yes | `runs` (at least 2, default 3), `max_tokens` (default 64) | starts the model's own `llama-server` and asks it the question `runs` times (below, "Sentinels") |
 
 Each sample takes the next paraphrase (sample `i` asks `paraphrases[i % n]`). The model's recommended sampling settings apply: a scenario sets neither temperature nor `top_p`, and the backend resolves the model's own.
@@ -265,10 +278,11 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 | H5 | the turn after an interrupted one has no error and an answer the model wrote (strict role alternation: Gemma) | Σ | nothing received | paired with its stop's H3 as control |
 | K1 | the ingestion job is `completed`, no file failed, none kept out | Σ | no ingestion job | — |
 | K2 | the job's `KB job N timings:` line is in the log, with no ERROR record | Σ | no log | — |
-| L1 | the title is non-empty, one line, without `<`, at most 80 characters | Σ | no title asked for | — |
-| L3 | the stored name is the streamed title | Σ | no title, or the name not read | compared after stripping surrounding whitespace |
+| L1 | the title is non-empty, one line, without `<`, at most 80 characters | Σ | no title asked for; the app rejected the model's title (nothing streamed) and kept the name it had before: its deliberate fallback | — |
+| L3 | the stored name is the streamed title, or, on the app's fallback, the name it had before | Σ | no title, or the name not read | compared after stripping surrounding whitespace |
 | M1 | nothing loaded after the unload; the next turn's model loaded after it | Σ | no unload made | — |
-| M5 | no ERROR or CRITICAL record and no traceback in the backend log while the step ran | Σ | no log | `allow`: excerpts of lines that do not count |
+| M3 | a turn of the knowledge-base assistant the ingestion built, on its base's weights, keeps the base's child: the engine logs `Model <assistant> serves the same weights as loaded model <base>: child kept` (#755) and the assistant is the model loaded after the turn | Σ | no assistant turn, or no log | — |
+| M5 | no ERROR or CRITICAL record and no traceback in the backend log while the step ran; a step whose turn streamed and whose log gained no line fails (a turn always writes its `Query completed` line: that log is not the backend's) | Σ | no log (a missing log file is no log, never an empty one) | `allow`: excerpts of lines that do not count |
 | M7 | the engine the leg expects (`LEG_ENGINES`: `CPU_Engine` on the CPU legs, `MLX_Engine` on macOS) | Σ | no engine read | — |
 | G2 | the sentinel's outputs are all identical and none is empty | Σ | no output | — |
 
@@ -312,12 +326,12 @@ N1 plays small real models through the backend the session starts, on the hosted
 
 ### The N1 matrix (`models.json`)
 
-Each model is its catalog row's repository (`repo` = `catalog_link`, a row of the snapshot its legs' engine reads: `catalog_snapshot_gguf.json` or `catalog_snapshot_mlx.json`), so the app's own download fetches what the pin names; a GGUF entry pins the one file the app picks (`pick_best_gguf`), an MLX entry every file of the snapshot but the README, the license and `.gitattributes`.
+A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a row of the snapshot its legs' engine reads: `catalog_snapshot_gguf.json` or `catalog_snapshot_mlx.json`), so the app's catalog download fetches what the pin names. A `link` entry is downloaded as a search hit, by its repository, where the catalog's own repository only offers a heavy quant: `qwen3-1.7b` (the catalog's `Qwen/Qwen3-1.7B-GGUF` ships its Q8_0 alone, 1.83 GB); its `catalog_link` is the catalog row of the same base. A GGUF entry pins the one file the app picks (`pick_best_gguf`) over the repository's whole listing, recorded in `fixtures/hub_listings.json`; an MLX entry pins every file of the snapshot but the README, the license and `.gitattributes`.
 
 | Key | Repository | Weights | Legs | Capabilities | Family |
 |---|---|---|---|---|---|
 | `qwen3-0.6b` | `Qwen/Qwen3-0.6B-GGUF` | `Qwen3-0.6B-Q8_0.gguf`, 0.64 GB | CPU | thinking | qwen3 |
-| `qwen3-1.7b` | `Qwen/Qwen3-1.7B-GGUF` | `Qwen3-1.7B-Q8_0.gguf`, 1.83 GB | CPU | thinking, tools | qwen3 |
+| `qwen3-1.7b` | `unsloth/Qwen3-1.7B-GGUF` (by link) | `Qwen3-1.7B-Q4_K_M.gguf`, 1.11 GB | CPU | thinking, tools | qwen3 |
 | `gemma3-1b` | `lmstudio-community/gemma-3-1b-it-GGUF` | `gemma-3-1b-it-Q4_K_M.gguf`, 0.81 GB | CPU | — | gemma3 |
 | `llama3.2-1b` | `lmstudio-community/Llama-3.2-1B-Instruct-GGUF` | `Llama-3.2-1B-Instruct-Q4_K_M.gguf`, 0.81 GB | CPU | — | llama3 |
 | `qwen2.5-0.5b-mlx` | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | 0.29 GB | macOS | — | qwen2.5 |
@@ -326,7 +340,7 @@ Each model is its catalog row's repository (`repo` = `catalog_link`, a row of th
 | `gemma3-1b-mlx` | `mlx-community/gemma-3-1b-it-qat-4bit` | 0.77 GB | macOS | — | gemma3 |
 | `llama3.2-1b-mlx` | `mlx-community/Llama-3.2-1B-Instruct-4bit` | 0.71 GB | macOS | — | llama3 |
 
-About 4.1 GB per CPU leg and 3.0 GB on macOS. Every model plays under `default`. `test_n1_files.py` holds the file to its schema, the 40-hex revisions, the catalog and the app's pick, offline; one opt-in test (`ERUDI_TEST_NETWORK=1`) asks the Hub for each revision's metadata, never a weight, and checks it is public, ungated, and holds every pinned file with that content and size.
+About 3.4 GB per CPU leg and 3.0 GB on macOS. Every model plays under `default`. `test_n1_files.py` holds the file to its schema, the 40-hex revisions, the catalog, the recorded listings and the app's pick over them, offline; one opt-in test (`ERUDI_TEST_NETWORK=1`) asks the Hub for each revision's metadata, never a weight, and checks it is public, ungated, lists exactly the recorded files, and holds every pinned file with that content and size (a stale listing fails it: refresh `fixtures/hub_listings.json`).
 
 ### The N1 scenarios (`scenarios/*.json`)
 
@@ -339,10 +353,10 @@ They are contracts (Σ), each a family of checks; the capacity checks (Κ), with
 | `history.json` | regenerate, take back my message, stop while the model loads (#812), stop mid-answer then ask again, queue | `@protocol`, H1 to H5 |
 | `title.json` | the title of the first question | L1, L3 |
 | `engine.json` | the engine selected; unload, then a turn loads the model again | M7, M1 |
-| `ingest.json` | a knowledge base of two small documents (`corpus/`) | K1, K2 |
+| `ingest.json` | on one model per leg (ingestion does not depend on the chat model): a turn on the base, a knowledge base of two small documents (`corpus/`), a turn of the assistant it built on the same weights | K1, K2, M3 |
 | `sentinels.json` | `llama3.2-1b`, CPU legs only | G2 |
 
-Every step but the sentinel's (which never reaches the backend) carries M5. A step with R1 or R3 (a contract a small model can miss now and then) runs three samples on three paraphrases; the others run one sample.
+Every scenario names the issues it protects (`covers`). Every step but the sentinel's (which never reaches the backend) carries M5. M2 (another model's weights: one child at a time) needs two models in one run, which a run on one model does not hold: it comes with P6's scenarios across models. A step with R1 or R3 (a contract a small model can miss now and then) runs three samples on three paraphrases; the others run one sample.
 
 ### The plan (`n1/plan.py`)
 
@@ -359,7 +373,7 @@ python -m tests.quality.n1.plan --leg ubuntu-cpu --json
 
 ### Sentinels
 
-G2 asks the model's inference server directly, outside the backend: the session starts `llama-server` on the pinned GGUF with the CPU engine's argv (the `cpu` template of the wire contract, `backend/tests/fixtures/wire_contract.json`, a 4096-token window and a fresh API key), sends the same question three times at temperature 0 with `cache_prompt: false`, and stops it. Without that flag a run reuses the previous run's cached prompt, whose arithmetic differs from a whole recomputation, and the runs are no longer comparable. The server is `ERUDI_QUALITY_LLAMA_SERVER` when set (a frozen backend's, extracted from the draft), else the CPU build of the checkout (`backend/artifacts/llama-cpp/cpu/bin`). The sentinel model, `llama3.2-1b`, does not reason; the MLX leg has no sentinel (`not_measured`).
+G2 asks the model's inference server directly, outside the backend: the session starts `llama-server` on the pinned GGUF with the CPU engine's argv (the `cpu` template of the wire contract, `backend/tests/fixtures/wire_contract.json`, a 4096-token window and a fresh API key), sends the same question three times at temperature 0 with `cache_prompt: false`, and stops it. Its output goes to `sentinel-<port>.log` in the session folder. Without that flag a run reuses the previous run's cached prompt, whose arithmetic differs from a whole recomputation, and the runs are no longer comparable. The server is `ERUDI_QUALITY_LLAMA_SERVER` when set (a frozen backend's, extracted from the draft), else the CPU build of the checkout (`backend/artifacts/llama-cpp/cpu/bin`). The sentinel model, `llama3.2-1b`, does not reason; the MLX leg has no sentinel (`not_measured`).
 
 ### The calibration ledger (`calibration.json`)
 
@@ -375,14 +389,17 @@ python -m tests.quality.session start --dir $S --leg macos-mlx
 mkdir -p $S/root/pinned/qwen2.5-0.5b-mlx
 cp <installed model folder>/* $S/root/pinned/qwen2.5-0.5b-mlx/
 python -m tests.quality.session provision --dir $S --models tests/quality/models.json \
-  --model qwen2.5-0.5b-mlx --via pin --hub-url http://127.0.0.1:9   # a closed port: nothing is downloaded
+  --model qwen2.5-0.5b-mlx --mode pin --hub-url http://127.0.0.1:9  # a closed port: nothing is downloaded
 ERUDI_QUALITY_SESSION=$S python -m pytest tests/quality/n1 --confcutdir=tests/quality -m quality -rs -s
 python -m tests.quality.session stop --dir $S
-python -m tests.quality.session status --dir $S --out $S/n1-status-macos-mlx.json \
+python -m tests.quality.session status --dir $S --models tests/quality/models.json \
+  --model qwen2.5-0.5b-mlx --out $S/n1-status-macos-mlx.json \
   --ledger tests/quality/calibration.json
 ```
 
-Add `-k "not ingest"` when the data root has no embedding model and none may be downloaded. A gate run provisions `--via download` (the default) every model `python -m tests.quality.n1.plan --leg <leg> --models` lists.
+Add `-k "not ingest"` when the data root has no embedding model and none may be downloaded. `--model` restricts the status to the model provisioned, and the status says it is restricted. A gate run provisions `--mode download` (the default) every model `python -m tests.quality.n1.plan --leg <leg> --models` lists, and its status covers the whole matrix.
+
+On the CPU legs the ingestion needs the e5 GGUF the installers ship, which a source checkout holds at `backend/artifacts/kb-embedder/multilingual-e5-small-q8_0.gguf` (a frozen backend in its bundle): a leg without it fails the ingestion step at once, by name.
 
 ## Adding a check
 

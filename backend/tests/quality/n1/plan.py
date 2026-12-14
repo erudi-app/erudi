@@ -25,15 +25,75 @@ from pathlib import Path
 from typing import Any
 
 from ..engine import ModelInfo, RunContext, Scenario, load_scenarios, skip_reason
+from ..engine.actions import LOCK_POLL_LIMIT_S, STOP_LOCK_LIMIT_S, STOP_ROW_LIMIT_S
 from ..engine.scenario import LEGS
+from ..session.api import (
+    EMBEDDING_LIMIT_S,
+    INGEST_LIMIT_S,
+    SENTINEL_READY_S,
+    SENTINEL_REQUEST_S,
+    SENTINEL_STOP_S,
+    STREAM_TIMEOUT_S,
+    TITLE_TIMEOUT_S,
+    UNLOAD_LIMIT_S,
+)
 from ..session.provision import ModelSpec, load_model_specs
 
 QUALITY = Path(__file__).resolve().parents[1]
 MODELS_FILE = QUALITY / "models.json"
 SCENARIOS_DIR = QUALITY / "scenarios"
 CALIBRATION_FILE = QUALITY / "calibration.json"
-CORPUS_DIR = QUALITY / "corpus"
 RUN, NOT_MEASURED = "run", "not_measured"
+
+# The longest each step may take before its own bound ends it: a turn's
+# stream read timeout and the lock wait, a stop's wait for a load, an
+# ingestion's (the embedding model's download and the job), the sentinel's
+# server. One N1 test plays a whole file (every sample of every scenario):
+# its pytest timeout is the sum, a hang guard far above the durations S5
+# judges, never a judge itself (pytest.ini's 600 s would cut a file short).
+TURN_BOUND_S = STREAM_TIMEOUT_S + LOCK_POLL_LIMIT_S
+COLD_START_BOUND_S = UNLOAD_LIMIT_S
+TEST_MARGIN_S = 120.0
+
+
+def _step_bound(step) -> float:
+    if step.do in ("ask", "regenerate", "queue", "assistant_ask"):
+        return TURN_BOUND_S
+    if step.do == "unload_ask":
+        return UNLOAD_LIMIT_S + TURN_BOUND_S
+    if step.do == "stop":
+        return TURN_BOUND_S + STOP_LOCK_LIMIT_S + STOP_ROW_LIMIT_S
+    if step.do == "title":
+        return TITLE_TIMEOUT_S + LOCK_POLL_LIMIT_S
+    if step.do == "ingest":
+        return EMBEDDING_LIMIT_S + INGEST_LIMIT_S + 60.0
+    if step.do == "sentinel":
+        runs = step.args.get("runs", 3)
+        return SENTINEL_READY_S + runs * SENTINEL_REQUEST_S + SENTINEL_STOP_S
+    return 60.0  # retract, diagnose: one request or two
+
+
+def time_budget(scenarios: Iterable[Scenario]) -> int:
+    """The pytest timeout of a test playing these scenarios (seconds)."""
+    total = TEST_MARGIN_S
+    for scenario in scenarios:
+        per_sample = sum(_step_bound(step) for step in scenario.steps)
+        total += COLD_START_BOUND_S + scenario.samples * per_sample
+    return int(total)
+
+
+@dataclass(frozen=True)
+class Case:
+    """One N1 test: a model and a scenario file. `runs`: the plan runs at least
+    one of its scenarios (`scenarios`, in file order) under the profile; else
+    `reason` says why every one is `not_measured`."""
+
+    model: str
+    source: str | None
+    runs: bool
+    reason: str | None
+    timeout_s: int | None
+    scenarios: tuple[Scenario, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -101,6 +161,31 @@ def runnable_files(cells: Iterable[Cell]) -> dict[tuple[str, str], list[str]]:
         if cell.status == RUN:
             files[(cell.model, cell.profile)].add(cell.source)
     return {key: sorted(sources) for key, sources in files.items()}
+
+
+def n1_cases(
+    leg: str, models: list[PlannedModel], scenarios: list[Scenario], profile: str
+) -> list[Case]:
+    """The N1 tests of a session under `profile`: one per (model, scenario file)."""
+    cells = build_plan(leg, models, scenarios)
+    runnable = runnable_files(cells)
+    by_id = {s.id: s for s in scenarios}
+    cases = []
+    for model in models:
+        if profile not in model.profiles:
+            why = f"not_measured: {model.key} does not run under the profile {profile}"
+            cases.append(Case(model.key, None, False, why, None))
+            continue
+        mine = [c for c in cells if c.model == model.key and c.profile == profile]
+        for source in sorted({c.source for c in mine}):
+            in_file = [c for c in mine if c.source == source]
+            if source in runnable.get((model.key, profile), []):
+                played = tuple(by_id[c.scenario] for c in in_file if c.status == RUN)
+                cases.append(Case(model.key, source, True, None, time_budget(played), played))
+                continue
+            reasons = "; ".join(f"{c.scenario}: {c.reason}" for c in in_file)
+            cases.append(Case(model.key, source, False, f"not_measured: {reasons}", None))
+    return cases
 
 
 def leg_profiles(specs: dict[str, ModelSpec], leg: str) -> list[str]:

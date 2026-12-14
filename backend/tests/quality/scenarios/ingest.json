@@ -2,12 +2,56 @@
   {
     "schema": 1,
     "id": "n1.ingest.small_corpus",
+    "covers": [
+      "#731",
+      "#735",
+      "#755"
+    ],
+    "requires": {
+      "models": [
+        "qwen3-0.6b",
+        "qwen2.5-0.5b-mlx"
+      ]
+    },
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
     "steps": [
+      {
+        "do": "ask",
+        "label": "base",
+        "lang": "en",
+        "question": "Suggest a name for a black cat.",
+        "checks": [
+          "@protocol"
+        ]
+      },
       {
         "do": "ingest",
         "label": "job",
-        "args": {"documents": ["nimbus-contract.md", "orion-contract.txt"]},
-        "checks": ["K1", "K2", "M5"]
+        "args": {
+          "documents": [
+            "nimbus-contract.md",
+            "orion-contract.txt"
+          ]
+        },
+        "checks": [
+          "K1",
+          "K2",
+          "M5"
+        ]
+      },
+      {
+        "do": "assistant_ask",
+        "label": "assistant",
+        "lang": "en",
+        "question": "What notice period ends the Nimbus contract?",
+        "checks": [
+          "@protocol",
+          "M3"
+        ]
       }
     ]
   }

@@ -2,7 +2,10 @@
   {
     "schema": 1,
     "id": "n1.format.plain",
-    "covers": ["#249", "#266"],
+    "covers": [
+      "#249",
+      "#266"
+    ],
     "samples": 3,
     "steps": [
       {
@@ -14,13 +17,20 @@
           "In two sentences, why does the sky look blue?",
           "Why is the sky blue? Answer in two sentences."
         ],
-        "checks": ["@structural", "S5", "M5"]
+        "checks": [
+          "@structural",
+          "S5",
+          "M5"
+        ]
       }
     ]
   },
   {
     "schema": 1,
     "id": "n1.format.french",
+    "covers": [
+      "#266"
+    ],
     "samples": 3,
     "steps": [
       {
@@ -32,14 +42,20 @@
           "Quels sont trois conseils pour mieux dormir ?",
           "Cite trois habitudes qui aident à bien dormir."
         ],
-        "checks": ["@structural", "S5", "M5"]
+        "checks": [
+          "@structural",
+          "S5",
+          "M5"
+        ]
       }
     ]
   },
   {
     "schema": 1,
     "id": "n1.format.follow_up",
-    "covers": ["#249"],
+    "covers": [
+      "#249"
+    ],
     "samples": 3,
     "steps": [
       {
@@ -51,7 +67,10 @@
           "Which fruit is yellow? Name one.",
           "Give me the name of one yellow fruit."
         ],
-        "checks": ["@structural", "M5"]
+        "checks": [
+          "@structural",
+          "M5"
+        ]
       },
       {
         "do": "ask",
@@ -62,7 +81,11 @@
           "And a red one?",
           "Now give me a red fruit."
         ],
-        "checks": ["@structural", "S5", "M5"]
+        "checks": [
+          "@structural",
+          "S5",
+          "M5"
+        ]
       }
     ]
   }

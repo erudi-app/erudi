@@ -2,15 +2,30 @@
   {
     "schema": 1,
     "id": "n1.sentinel.temperature_zero",
-    "requires": {"models": ["llama3.2-1b"]},
-    "legs": ["ubuntu-cpu", "windows-cpu"],
+    "covers": [
+      "#739"
+    ],
+    "requires": {
+      "models": [
+        "llama3.2-1b"
+      ]
+    },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu"
+    ],
     "steps": [
       {
         "do": "sentinel",
         "label": "direct",
         "question": "List the first five prime numbers, separated by commas.",
-        "args": {"runs": 3, "max_tokens": 48},
-        "checks": ["G2"]
+        "args": {
+          "runs": 3,
+          "max_tokens": 48
+        },
+        "checks": [
+          "G2"
+        ]
       }
     ]
   }
