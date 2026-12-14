@@ -113,11 +113,16 @@ def _mlx_engine_state_reset():
     terminated before the next test runs. Without this, an exception in
     `get_model_and_tokenizer` between spawn and the test's own `finally:
     cleanup()` would leak the child process.
+
+    That ``cleanup()`` skips its ``gc.collect()``: on the whole suite's heap
+    a full collection costs about 0.2 s per test, and no test here asserts
+    what it frees. The child is still terminated.
     """
     _reset_mlx_engine_class_state()
     yield
     try:
-        MLX_Engine.cleanup()
+        with patch("gc.collect"):
+            MLX_Engine.cleanup()
     except Exception:
         # cleanup() failures during teardown must not mask the real test
         # error — best-effort only.

@@ -668,6 +668,9 @@ class TestCancelRacingTheDownloadTask:
         """The transfer finished; the user cancels while the integrity gate
         runs: the gate's failure is the cancel's doing, not a failed job."""
         monkeypatch.setattr(llm_endpoints, "download_llm", _transferred)
+        # The fake transfer never marks its tracker stopped: the cancel's
+        # wait for it would run its full length.
+        monkeypatch.setattr(llm_services, "CANCEL_STOP_WAIT_SECONDS", 0.2)
 
         def gate_racing_a_cancel(path):
             real_download.cancel_now()
@@ -737,6 +740,9 @@ class TestCancelRacingTheDownloadTask:
         """The integrity gate passed while the user's cancel ran to its
         commit: the job stays cancelled, and nothing says it completed."""
         monkeypatch.setattr(llm_endpoints, "download_llm", _transferred)
+        # The fake transfer never marks its tracker stopped: the cancel's
+        # wait for it would run its full length.
+        monkeypatch.setattr(llm_services, "CANCEL_STOP_WAIT_SECONDS", 0.2)
 
         def gate_passes_while_a_cancel_commits(path):
             real_download.cancel_now()

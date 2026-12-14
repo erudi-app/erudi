@@ -1194,6 +1194,9 @@ class TestRunnerTurn:
             param_size = 7.0
 
         monkeypatch.setattr(config, "LLM_Engine", _NoChild)
+        # No child to wait for: the runner's look for its death is cut short.
+        monkeypatch.setattr(runner_module, "CHILD_DEATH_GRACE_S", 0.01)
+        monkeypatch.setattr(runner_module, "CHILD_DEATH_POLL_S", 0.001)
         args = _llama_args(gguf_model, "--mock-hold-timeout-s", "0.5")
         caplog.set_level(logging.INFO, logger="erudi")
         with running(args) as (_s, url):
