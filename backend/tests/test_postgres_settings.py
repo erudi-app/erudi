@@ -86,7 +86,7 @@ class TestConnectionBudget:
         try:
             assert engine.pool.size() == BUSINESS_POOL_SIZE
             assert engine.pool._max_overflow == BUSINESS_POOL_MAX_OVERFLOW
-            assert engine.pool._timeout == POOL_TIMEOUT_SECONDS
+            assert engine.pool.timeout() == POOL_TIMEOUT_SECONDS
         finally:
             engine.dispose()
 

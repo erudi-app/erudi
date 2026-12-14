@@ -69,7 +69,7 @@ class TestAssistantLifecycle:
         mock_llm.supports_tools_wire = True
         mock_llm.type = "qwen"
         mock_llm.param_size = 14.0
-        mock_llm.quantized = False
+        mock_llm.quantized = True
         test_db_session.flush()
 
         service = KB_Service()
@@ -85,6 +85,18 @@ class TestAssistantLifecycle:
         # Every descriptive column mirrors the base, whatever the list grows to.
         for field in COPIED_FIELDS:
             assert getattr(specialized, field) == getattr(mock_llm, field), field
+        # The loop follows COPIED_FIELDS, so a field dropped from the list would
+        # drop out of it too: the values set above are pinned by name, each one
+        # different from its Llm column default.
+        assert (
+            specialized.category,
+            specialized.model_metadata,
+            specialized.supports_tools,
+            specialized.supports_tools_wire,
+            specialized.type,
+            specialized.param_size,
+            specialized.quantized,
+        ) == ("code", '{"context_length": 32768}', True, True, "qwen", 14.0, True)
 
         # Identity/state stays assistant-specific, never copied from the base.
         assert specialized.id != mock_llm.id
