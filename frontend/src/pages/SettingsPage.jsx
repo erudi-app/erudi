@@ -180,7 +180,10 @@ export default function SettingsPage() {
         <div className="mx-auto max-w-3xl px-8 py-10 space-y-9">
           <header className="rise">
             <span className="eyebrow">{t("settings:eyebrow")}</span>
-            <h1 className="text-2xl font-semibold text-[var(--ink)] tracking-tight mt-1.5">
+            <h1
+              data-testid="settings-title"
+              className="text-2xl font-semibold text-[var(--ink)] tracking-tight mt-1.5"
+            >
               {t("settings:title")}
             </h1>
             <p className="text-[13px] text-[var(--ink-dim)] mt-1.5">{t("settings:subtitle")}</p>
@@ -252,6 +255,7 @@ export default function SettingsPage() {
             note={t("settings:idleUnload.note")}
             control={
               <select
+                data-testid="settings-idle-unload"
                 aria-label={t("settings:idleUnload.selectLabel")}
                 value={idleUnloadMinutes}
                 onChange={handleIdleUnloadChange}
@@ -300,6 +304,7 @@ export default function SettingsPage() {
               note={t("settings:inferenceBackend.note")}
               control={
                 <select
+                  data-testid="settings-inference-backend"
                   aria-label={t("settings:inferenceBackend.selectLabel")}
                   value={inferenceBackend}
                   onChange={handleInferenceBackendChange}
@@ -332,6 +337,7 @@ export default function SettingsPage() {
             note={t("settings:language.note")}
             control={
               <select
+                data-testid="settings-language"
                 aria-label={t("settings:language.selectLabel")}
                 value={i18n.language}
                 onChange={handleLanguageChange}

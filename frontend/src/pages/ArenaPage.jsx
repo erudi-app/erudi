@@ -195,9 +195,14 @@ export default function ArenaPage() {
     return (
       <div
         key={msg.key ?? idx}
+        data-testid="arena-message"
+        data-role={isUser ? "user" : "assistant"}
+        data-error={isError}
+        data-interrupted={msg.interrupted === true}
         className={`group flex flex-col max-w-[90%] ${isUser ? "self-end items-end" : "self-start"}`}
       >
         <div
+          data-testid="arena-message-bubble"
           className={`rounded-xl px-4 py-2 my-1 ${
             isUser ? "bg-emerald-900/40 text-white" : isError ? "text-red-400" : "text-white"
           }`}
@@ -272,6 +277,8 @@ export default function ArenaPage() {
   const renderChatPanel = (panel) => (
     <GradientBox
       key={panel.id}
+      data-testid="arena-panel"
+      data-model={panel.selectedModel || ""}
       className={`flex flex-col mx-2 min-w-[320px] h-[80vh] transition-all duration-300 ease-in-out ${
         appearingIds.has(panel.id) || removingIds.has(panel.id)
           ? "opacity-0 transform scale-95 translate-y-4"

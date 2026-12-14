@@ -201,6 +201,7 @@ describe("KnowledgeBaseContext confirmation wording (#317)", () => {
 
     expect(screen.getByText(/Are you sure you want to create/)).toBeTruthy();
     expect(screen.getByText("Create Assistant")).toBeTruthy();
+    expect(screen.getByTestId("kb-confirm").textContent).toBe("Create Assistant");
     expect(screen.queryByText(/knowledge base with/)).toBeNull();
   });
 

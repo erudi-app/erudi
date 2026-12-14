@@ -157,6 +157,30 @@ describe("an Arena panel", () => {
     await waitFor(() => expect(getArenaSnapshot().running).toBe(false), { timeout: 400 });
   });
 
+  it("names each message, its role and its failure for the end-to-end suite", async () => {
+    await sendWith({ t: "answer", text: "Fine answer" });
+    await waitFor(() => expect(getArenaSnapshot().running).toBe(false));
+    const messages = screen.getAllByTestId("arena-message");
+    // Both panels: the prompt, then the answer.
+    expect(messages.map((m) => m.dataset.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    expect(messages.map((m) => m.dataset.error)).toEqual(["false", "false", "false", "false"]);
+    expect(messages[1].querySelector('[data-testid="arena-message-bubble"]').textContent).toBe(
+      "Fine answer"
+    );
+    cleanup();
+    resetArenaStore();
+
+    await sendWith({ t: "error", text: GENERIC_ERROR_LINE, detail: "boom", request_id: "be-2" });
+    await waitFor(() => expect(getArenaSnapshot().running).toBe(false));
+    const failed = screen.getAllByTestId("arena-message").filter((m) => m.dataset.role !== "user");
+    expect(failed.map((m) => m.dataset.error)).toEqual(["true", "true"]);
+  });
+
   it("shows a generic failure with its translated headline", async () => {
     await i18n.changeLanguage("fr");
     await sendWith({ t: "error", text: GENERIC_ERROR_LINE, detail: "boom", request_id: "be-1" });

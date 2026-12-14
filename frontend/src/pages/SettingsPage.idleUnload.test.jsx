@@ -83,6 +83,16 @@ describe("SettingsPage — Unload the model when idle (#619)", () => {
     await waitFor(() => expect(select.value).toBe("5"));
   });
 
+  it("names the title and the selects the end-to-end suite reads", async () => {
+    renderPage();
+    expect(await screen.findByText(TITLE)).toBeTruthy();
+    expect(screen.getByTestId("settings-title").textContent).toBe("Settings");
+    expect(screen.getByTestId("settings-idle-unload")).toBe(screen.getByLabelText(TITLE));
+    expect(screen.getByTestId("settings-language").value).toBe("en");
+    // No Inference engine card on the Apple silicon engine.
+    expect(screen.queryByTestId("settings-inference-backend")).toBeNull();
+  });
+
   it("shows Never for a stored 0", async () => {
     mockSettings({ ...SETTINGS, idle_unload_minutes: 0 });
     renderPage();

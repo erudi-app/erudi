@@ -63,6 +63,9 @@ export default function ModelLibrary({
             {models.map((model) => (
               <div
                 key={model.id}
+                data-testid="kb-model"
+                data-model-id={model.id}
+                data-selected={selectedModel === model.id}
                 onClick={() => onModelSelect(model.id)}
                 className={`
                   relative px-3 py-2 rounded-lg border transition-all duration-200 cursor-pointer
@@ -103,6 +106,7 @@ export default function ModelLibrary({
         </div>
         <div className="flex gap-2">
           <input
+            data-testid="kb-assistant-name"
             className="flex-1 border rounded-lg px-3 py-2 text-sm placeholder-white/40 focus:ring-0 focus:outline-none transition-colors bg-[#3A3A3A] border-gray-600/50 text-white focus:border-emerald-400/50 focus:bg-[#404040]"
             placeholder={
               selectedModel ? t("models:library.namePlaceholder") : t("models:library.selectFirst")
