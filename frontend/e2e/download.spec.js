@@ -144,10 +144,9 @@ test("a download from the search installs the model with the fixture's capabilit
   expect(fs.statSync(path.join(folder, slow.weights[0])).size).toBe(slow.size);
   expect(fs.existsSync(path.join(modelsDir(e2e), `temp_${row.id}`))).toBe(false);
   expect((await api.get("/llms/local")).map((m) => m.id)).toContain(row.id);
-  // The search card now says the model is installed.
-  const card = appPage.getByTestId("hf-search-results").locator(`[data-link="${slow.link}"]`);
-  await expect(card.getByTestId("catalog-model-download")).toBeDisabled();
+  // The Models page lists it among the installed models.
   await expect(appPage.getByTestId("installed-models-list")).toBeVisible();
+  await expect(appPage.getByTestId("installed-models-list")).toContainText(row.name);
 });
 
 test("a transfer the Hub rate-limits waits and completes", async ({ api, controlDir }) => {
