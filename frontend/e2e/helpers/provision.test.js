@@ -1,0 +1,154 @@
+import { afterEach, describe, expect, it } from "vitest";
+import http from "node:http";
+import { createBackendApi } from "./backendApi";
+import { HF_FIXTURES, hfRequests } from "./hfFixtures";
+import {
+  DownloadFailedError,
+  provisionModel,
+  waitForDownload,
+  waitForFinalModel,
+} from "./provision";
+
+let servers = [];
+
+function serve(handler) {
+  return new Promise((resolve) => {
+    const server = http.createServer(handler);
+    servers.push(server);
+    server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${server.address().port}`));
+  });
+}
+
+afterEach(async () => {
+  await Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
+  servers = [];
+});
+
+function json(res, status, payload) {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(payload));
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => resolve(body ? JSON.parse(body) : null));
+  });
+}
+
+/**
+ * A backend whose download job goes pending -> running -> completed, and
+ * whose row gets its capabilities one poll after the job completed (the
+ * backend probes them after it commits `completed`).
+ */
+function fakeBackend({
+  terminal = "completed",
+  capabilities = HF_FIXTURES.reference.capabilities,
+} = {}) {
+  const state = { statusPolls: 0, rowPolls: 0, posted: null };
+  const handler = async (req, res) => {
+    if (req.method === "POST" && req.url === "/erudi/llms/download/huggingface") {
+      state.posted = await readBody(req);
+      return json(res, 200, { id: 7, local_model_id: 42, status: "pending", progress: 0 });
+    }
+    if (req.url === "/erudi/llms/downloads/7/status") {
+      state.statusPolls += 1;
+      const status = state.statusPolls < 3 ? "running" : terminal;
+      return json(res, 200, {
+        id: 7,
+        local_model_id: terminal === "completed" ? 42 : null,
+        status,
+        progress: status === "running" ? 50 : 100,
+        error_message: terminal === "failed" ? "boom" : null,
+        error_code: terminal === "failed" ? "network" : null,
+      });
+    }
+    if (req.url === "/erudi/llms/42") {
+      state.rowPolls += 1;
+      const probed = state.rowPolls > 1;
+      return json(res, 200, {
+        id: 42,
+        local: 1,
+        link: "/root/data/models/42",
+        supports_tools: probed ? capabilities.supports_tools : null,
+        supports_tools_wire: probed ? capabilities.supports_tools_wire : null,
+        supports_vision: probed ? capabilities.supports_vision : null,
+      });
+    }
+    return json(res, 404, { detail: "no" });
+  };
+  return { state, handler };
+}
+
+describe("provisionModel", () => {
+  it("downloads by link and answers the final row once its capabilities are computed", async () => {
+    const backend = fakeBackend();
+    const api = createBackendApi(await serve(backend.handler));
+    const row = await provisionModel(api, { intervalMs: 5 });
+    expect(backend.state.posted).toMatchObject({
+      link: HF_FIXTURES.reference.link,
+      quantized: true,
+    });
+    expect(row).toMatchObject({ id: 42, local: 1, ...HF_FIXTURES.reference.capabilities });
+    expect(backend.state.rowPolls).toBe(2);
+  });
+
+  it("fails at once on a failed job, with its code", async () => {
+    const backend = fakeBackend({ terminal: "failed" });
+    const api = createBackendApi(await serve(backend.handler));
+    const error = await provisionModel(api, { intervalMs: 5 }).catch((e) => e);
+    expect(error).toBeInstanceOf(DownloadFailedError);
+    expect(error.status).toBe("failed");
+    expect(error.message).toContain("network");
+    expect(backend.state.statusPolls).toBe(3);
+  });
+
+  it("fails on capabilities that differ from the fixture's", async () => {
+    const backend = fakeBackend({
+      capabilities: { ...HF_FIXTURES.reference.capabilities, supports_vision: true },
+    });
+    const api = createBackendApi(await serve(backend.handler));
+    await expect(provisionModel(api, { intervalMs: 5 })).rejects.toThrow(/supports_vision/);
+  });
+});
+
+describe("waitForDownload", () => {
+  it("answers a cancelled job instead of throwing when asked to", async () => {
+    const backend = fakeBackend({ terminal: "cancelled" });
+    const api = createBackendApi(await serve(backend.handler));
+    const job = await waitForDownload(api, 7, { intervalMs: 5, accept: ["cancelled"] });
+    expect(job.status).toBe("cancelled");
+  });
+
+  it("gives up after its timeout, naming the job", async () => {
+    const api = createBackendApi(
+      await serve((req, res) => json(res, 200, { id: 9, status: "running", progress: 1 }))
+    );
+    await expect(waitForDownload(api, 9, { timeoutMs: 50, intervalMs: 5 })).rejects.toThrow(
+      /download job 9/
+    );
+  });
+});
+
+describe("waitForFinalModel", () => {
+  it("waits for local 1 and the three capabilities", async () => {
+    const backend = fakeBackend();
+    const api = createBackendApi(await serve(backend.handler));
+    const row = await waitForFinalModel(api, 42, { intervalMs: 5 });
+    expect(row.supports_tools_wire).toBe(true);
+  });
+});
+
+describe("hfRequests", () => {
+  it("keeps the Hugging Face mock's requests under a path", () => {
+    const journal = [
+      { mock: "hf", event: "request", path: "/api/models", status: 200 },
+      { mock: "hf", event: "request", path: "/a/b/resolve/main/x.gguf", status: 429 },
+      { mock: "hf", event: "start", port: 1 },
+      { event: "request", path: "/a/b/resolve/main/x.gguf", plan: "text" },
+    ];
+    expect(hfRequests(journal).map((r) => r.status)).toEqual([200, 429]);
+    expect(hfRequests(journal, "/a/b/resolve/")).toHaveLength(1);
+  });
+});

@@ -11,6 +11,7 @@ import {
   recordAllowedErrors,
   unattributedErrors,
   unexpectedErrors,
+  hubUrls,
 } from "./backendLog";
 
 // The file format of backend/src/core/logging.py (FILE_LOG_FORMAT).
@@ -215,5 +216,20 @@ describe("the whole-run scan", () => {
 
   it("reads an absent registry as nothing allowed", () => {
     expect(readAllowedErrors(path.join(dir, "missing.ndjson")).size).toBe(0);
+  });
+});
+
+describe("hubUrls", () => {
+  it("finds the URLs of a Hugging Face host, never the mock's", () => {
+    const text = [
+      "GET https://huggingface.co/api/models?search=x failed",
+      "see http://hf.co/a and https://us.aws.cdn.hf.co/xet-bridge-us/1?sig=2,",
+      "the mock: http://127.0.0.1:5000/api/models; the word huggingface.co alone",
+    ].join("\n");
+    expect(hubUrls(text)).toEqual([
+      "https://huggingface.co/api/models?search=x",
+      "http://hf.co/a",
+      "https://us.aws.cdn.hf.co/xet-bridge-us/1?sig=2",
+    ]);
   });
 });

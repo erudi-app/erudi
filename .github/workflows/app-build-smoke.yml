@@ -275,7 +275,7 @@ jobs:
         id: e2e
         if: runner.os != 'macOS'
         continue-on-error: true
-        timeout-minutes: 22
+        timeout-minutes: 43
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |

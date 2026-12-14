@@ -47,6 +47,29 @@ describe("checkWholeRun", () => {
     expect(fs.readFileSync(summary, "utf8")).toBe("");
   });
 
+  it("fails the run on a request that went to the real Hugging Face Hub", () => {
+    fs.writeFileSync(
+      path.join(root, "logs", "backend.log"),
+      [
+        line("INFO", "HF search sizes: enriched=1/1"),
+        line(
+          "WARNING",
+          "HTTP Error 429 thrown while requesting GET http://127.0.0.1:5123/x/resolve/main/a"
+        ),
+        line(
+          "WARNING",
+          "HTTP Error 503 thrown while requesting GET https://huggingface.co/api/models/a/b"
+        ),
+        line("INFO", "redirected to https://cas-bridge.xethub.hf.co/xet-bridge-us/abc"),
+      ].join("\n") + "\n"
+    );
+    expect(() => checkWholeRun(env())).toThrow(/huggingface\.co\/api\/models\/a\/b/);
+    const text = fs.readFileSync(summary, "utf8");
+    expect(text).toContain("https://huggingface.co/api/models/a/b");
+    expect(text).toContain("cas-bridge.xethub.hf.co");
+    expect(text).not.toContain("127.0.0.1");
+  });
+
   it("does nothing outside the launcher (a listing, a local dry run)", () => {
     expect(() => checkWholeRun({})).not.toThrow();
   });
