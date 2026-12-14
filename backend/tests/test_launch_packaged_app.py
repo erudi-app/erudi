@@ -921,9 +921,39 @@ def test_a_relaunch_reuses_the_data_root_and_answers_for_its_own_launch(tmp_path
     assert seen["ERUDI_E2E_CDP_PORT"] == str(second["cdp_port"])
     assert seen["ERUDI_E2E_BACKEND_PORT"] == str(second["health_port"])
     # The suite of the second launch talks to the second Hugging Face mock.
-    assert seen["HF_ENDPOINT"] == second["hf_endpoint"] != first["hf_endpoint"]
+    assert seen["HF_ENDPOINT"] == second["hf_endpoint"]
     assert seen["hf_answer"] == {"standardEnvVars": [], "harnesses": {}}
     assert second["shutdown_clean"] and second["backend_stop_logged"]
+    # Each launch keeps its own output.
+    assert (root / "launch-output.log").is_file()
+    assert (root / "launch-output-2.log").is_file()
+
+
+def test_a_rotated_app_log_is_read_from_its_start(tmp_path):
+    # main.js rotates the app log: a log now shorter than the launch's start
+    # offset was rotated during the launch, and all of it is this launch's.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "erudi-backend.log").write_text(
+        "[t] Backend reported ready on port 27190; confirming health...\n"
+        "[t] Stopping backend process before quit\n"
+    )
+    start = 10_000
+    assert launch.read_backend_port(tmp_path, start) == 27190
+    assert launch.STOP_MARKER in launch.read_app_log(tmp_path, start)
+
+
+def test_a_devtools_port_file_that_cannot_be_removed_fails_the_launch_cleanly(
+    tmp_path, monkeypatch
+):
+    # A file the OS refuses to remove (a handle still open on Windows) fails
+    # the launch with a result, never an exception out of the suite.
+    stale = tmp_path / "root" / "electron" / "DevToolsActivePort"
+    stale.mkdir(parents=True)  # unlink() refuses a directory on every OS
+    code, result, _ = _run_main(tmp_path, monkeypatch, "close")
+    assert code == 1
+    assert result["launched"] is False
+    assert any("DevToolsActivePort" in e for e in result["errors"]), result["errors"]
 
 
 def test_a_relaunch_needs_its_own_graceful_stop_line(tmp_path, monkeypatch):

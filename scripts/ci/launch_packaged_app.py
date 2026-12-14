@@ -209,6 +209,19 @@ def read_devtools_port(data_root) -> int | None:
         return None
 
 
+def launch_output_path(data_root, relaunch: bool = False) -> pathlib.Path:
+    """The app's own output: `launch-output.log`, then `launch-output-N.log`
+    for each relaunch on the same data root, so no launch overwrites
+    another's."""
+    root = pathlib.Path(data_root)
+    if not relaunch:
+        return root / "launch-output.log"
+    number = 2
+    while (root / f"launch-output-{number}.log").exists():
+        number += 1
+    return root / f"launch-output-{number}.log"
+
+
 def app_log_path(data_root) -> pathlib.Path:
     return pathlib.Path(data_root) / "logs" / "erudi-backend.log"
 
@@ -222,9 +235,13 @@ def app_log_size(data_root) -> int:
 
 
 def read_app_log(data_root, start: int = 0) -> str:
-    """The app log from byte `start` (an earlier launch's lines come before it)."""
+    """The app log from byte `start` (an earlier launch's lines come before it).
+    A log now shorter than `start` was rotated (main.js) since: all of it is
+    newer than `start`, and it is read whole."""
     try:
         with open(app_log_path(data_root), "rb") as handle:
+            if start > os.fstat(handle.fileno()).st_size:
+                start = 0
             handle.seek(start)
             return handle.read().decode("utf-8", errors="replace")
     except OSError:
@@ -763,7 +780,7 @@ def run(args) -> dict:
 def _launch(args, data_root, result) -> dict:
     """The app's launch, the command and the close, once the data root (and,
     with --e2e, the Hugging Face mock) is ready."""
-    output_log = data_root / "launch-output.log"
+    output_log = launch_output_path(data_root, args.relaunch)
 
     env = dict(os.environ)
     env["ERUDI_DATA_ROOT"] = str(data_root)
@@ -789,14 +806,21 @@ def _launch(args, data_root, result) -> dict:
             return result
 
     command = [args.exe, *args.arg, "--remote-debugging-port=0"]
-    # Only this launch's files and lines count: Chromium writes its port file
-    # anew, and an earlier launch's lines stay before `app_log_start`.
-    devtools_port_file(data_root).unlink(missing_ok=True)
-    result["app_log_start"] = app_log_size(data_root)
-    log(f"launching: {' '.join(command)}")
-    log(f"ERUDI_DATA_ROOT={data_root}")
     proc = None
     try:
+        # Only this launch's files and lines count: Chromium writes its port
+        # file anew, and an earlier launch's lines stay before `app_log_start`.
+        # A port file the OS will not remove fails the launch, with a result.
+        try:
+            devtools_port_file(data_root).unlink(missing_ok=True)
+        except OSError as error:
+            message = f"{devtools_port_file(data_root)} could not be removed: {error}"
+            result["errors"].append(message)
+            log(message)
+            return result
+        result["app_log_start"] = app_log_size(data_root)
+        log(f"launching: {' '.join(command)}")
+        log(f"ERUDI_DATA_ROOT={data_root}")
         with open(output_log, "wb") as sink:
             try:
                 started = time.monotonic()
