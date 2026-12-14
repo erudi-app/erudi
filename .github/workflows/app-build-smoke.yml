@@ -268,14 +268,17 @@ jobs:
       # group's specs while the app is up (Playwright attaches over CDP), then
       # closes the app and checks its shutdown as above. The job summary gets,
       # per group and as the run goes, the launch facts, one row per test and
-      # the close facts. The timeout covers the worst case of every group
-      # (test_run_e2e_suite.py). Before "Update over v1.1.2" for the same reason
-      # as the launch step.
+      # the close facts. The timeout is computed from the groups' budgets
+      # (run_e2e_suite.py step_timeout_minutes, held by test_run_e2e_suite.py;
+      # frontend/e2e/README.md, "Budgets"): a group past its budget is stopped
+      # and reported, and the runner never starts a group that could outlast
+      # the step. Before "Update over v1.1.2" for the same reason as the launch
+      # step.
       - name: End-to-end suite (advisory)
         id: e2e
         if: runner.os != 'macOS'
         continue-on-error: true
-        timeout-minutes: 43
+        timeout-minutes: 17
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |

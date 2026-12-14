@@ -28,7 +28,7 @@ substitute: the specs test what ships.
 | `boot.spec.js`           | the app boots on a fresh data root and shows the Models page from what it ships  |
 | `download.spec.js`       | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
 | `helpers/environment.js` | the app under test, from the launcher's environment                              |
-| `helpers/groups.js`      | the group's specs as Playwright's `testMatch`                                    |
+| `helpers/groups.js`      | the group's specs as Playwright's `testMatch`, its global timeout                |
 | `helpers/cdp.js`         | the DevTools endpoint, the CDP connection, the app window                        |
 | `helpers/backendApi.js`  | a small client for the backend the app spawned                                   |
 | `helpers/backendLog.js`  | the backend log's records, the ERROR checks and their allowlist                  |
@@ -40,16 +40,19 @@ substitute: the specs test what ships.
 
 ## Groups
 
-`groups.json` maps each group to its spec files (paths under `e2e/`). Every
-`*.spec.js` belongs to exactly one group: `run_e2e_suite.py` refuses to launch
-anything otherwise, and `backend/tests/test_run_e2e_suite.py` fails on a spec in
-no group or in two. A group's specs share one app, one at a time, in file
-order; the next group starts a new app on a new data root. `fresh-install`
-holds `boot.spec.js` alone: it asserts a first launch (the welcome dialog, no
-model installed, a clean boot log), which any spec that installs a model or
-writes a conversation would spoil. `downloads` holds `download.spec.js`: it
-installs models and checks the models folder. A new spec joins the group whose
-starting state it needs, or a new group.
+`groups.json` maps each group to its spec files (paths under `e2e/`) and its
+time budget (`budget_seconds`, [below](#budgets)). Every `*.spec.js` belongs to
+exactly one group: `run_e2e_suite.py` refuses to launch anything otherwise, and
+`backend/tests/test_run_e2e_suite.py` fails on a spec in no group or in two. A
+group's specs share one app, one at a time, in file order; the next group
+starts a new app on a new data root.
+
+| Group           | Specs              | Why together, or alone                                                                                                                                       |
+| --------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fresh-install` | `boot.spec.js`     | asserts a first launch (the welcome dialog, no model installed, a clean boot log), which any spec that installs a model or writes a conversation would spoil |
+| `downloads`     | `download.spec.js` | installs models and checks the models folder, which another spec's downloads would change                                                                    |
+
+A new spec joins the group whose starting state it needs, or a new group.
 
 ## What the launcher hands the suite
 
@@ -90,19 +93,20 @@ from a frozen parent) is first exercised by the chat specs, which load a model.
 The command after `--` runs once the app is up, with the app's environment
 plus:
 
-| Variable                 | Value                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| `ERUDI_E2E_CDP_PORT`     | the DevTools port the app bound                                                      |
-| `ERUDI_E2E_BACKEND_PORT` | the backend's port, from the app log                                                 |
-| `ERUDI_E2E_DATA_ROOT`    | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)  |
-| `ERUDI_E2E_SUMMARY_FILE` | the job summary (when the launcher has one), which `reporters/summary.js` appends to |
-| `ERUDI_E2E_GROUP`        | the group, set by `run_e2e_suite.py`                                                 |
+| Variable                      | Value                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ERUDI_E2E_CDP_PORT`          | the DevTools port the app bound                                                                       |
+| `ERUDI_E2E_BACKEND_PORT`      | the backend's port, from the app log                                                                  |
+| `ERUDI_E2E_DATA_ROOT`         | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)                   |
+| `ERUDI_E2E_SUMMARY_FILE`      | the job summary (when the launcher has one), which `reporters/summary.js` appends to                  |
+| `ERUDI_E2E_GROUP`             | the group, set by `run_e2e_suite.py`                                                                  |
+| `ERUDI_E2E_GLOBAL_TIMEOUT_MS` | Playwright's `globalTimeout`, set by `run_e2e_suite.py` from the group's budget ([Budgets](#budgets)) |
 
 The command is not run when the app did not come up, and is stopped after
-`--command-timeout` (480 s; Playwright's own `globalTimeout` is 450 s). Its exit
-code decides the launcher's. The job summary is written as the run goes: the
-launch facts before the command, a row per test as it ends, the close facts
-last.
+`--command-timeout` (`run_e2e_suite.py` passes the group's budget; 480 s for a
+launch of its own, where Playwright's `globalTimeout` is 450 s). Its exit code
+decides the launcher's. The job summary is written as the run goes: the launch
+facts before the command, a row per test as it ends, the close facts last.
 
 ## Writing a spec
 
@@ -162,6 +166,35 @@ Rules the specs follow:
   `test.describe.configure({ mode: "serial" })`.
 - The run fails when the backend log names a Hugging Face host
   (`globalTeardown.js`, `hubUrls`): every Hub request must go to the mock.
+
+## Budgets
+
+Each group has a time budget (`budget_seconds` in `groups.json`): the time its
+specs may take, set to twice the slowest run measured on the hosted runners
+(the job summary's `Suite: passed in N s` line of each group, Windows being the
+slowest), rounded up to the half minute, at least two minutes; a new group
+starts from its run on a development machine and is revisited from its first
+job summaries. `test_run_e2e_suite.py` holds every budget to that shape.
+
+- **Per group**: `run_e2e_suite.py` gives the group's launch the budget as
+  `--command-timeout`, and Playwright's `globalTimeout` (in
+  `ERUDI_E2E_GLOBAL_TIMEOUT_MS`) ends 30 s before it, so Playwright reports
+  first. Past its budget, the suite's process tree is stopped, the app closes
+  the normal way and its close is checked; the group is reported as timed out
+  and the next group runs. Each launch also gets bounds tighter than the
+  launcher's own (DevTools 60 s, the backend's port 120 s, its health 30 s).
+- **Per run**: the run's bound is every group's budget, plus 2 minutes per
+  group for its launch and close (measured under 25 s), plus one worst-case
+  launch and close (every launch bound, every close stage) kept in hand. The
+  runner never starts a group whose worst case no longer fits in what is left:
+  that group is reported as not run, so the step's timeout never cuts a launch
+  and never leaves an app running before the next step.
+- **The workflow step**: its `timeout-minutes` is the run's bound plus 2
+  minutes of setup (Xvfb's install), rounded up to the minute
+  (`step_timeout_minutes`); `test_run_e2e_suite.py` fails when the workflow
+  holds another value, and when the step would pass 45 minutes. A group that
+  needs more time is a budget to revisit from its measured runs, never a
+  timeout raised by hand.
 
 ## Installing a model
 
@@ -250,10 +283,9 @@ local build away from the item; deny the prompt if one is already on screen.
 pull request ready for review and in the merge queue, right after the bare
 launch step and before "Update over v1.1.2". No macOS step runs it there. The
 step is advisory (`continue-on-error`): its outcome never blocks a merge, and no
-check of its own is added. Its timeout, 43 minutes, covers the worst case of
-every group with the launcher's bounds (`test_run_e2e_suite.py` adds them up).
-When it fails, the job summary shows each group and test, one warning
-annotation per failed group says what happened (did not run, timed out, failed,
-closed badly), and the `e2e-failure-<OS>` artifact keeps each group's app and
-backend logs, the mock journal, the results and the Playwright traces for 7
-days.
+check of its own is added. Its timeout is computed from the groups' budgets
+([Budgets](#budgets)). When it fails, the job summary shows each group and
+test, one warning annotation per failed group says what happened (not run for
+lack of time, did not come up, timed out, failed, closed badly), and the
+`e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
+journal, the results and the Playwright traces for 7 days.
