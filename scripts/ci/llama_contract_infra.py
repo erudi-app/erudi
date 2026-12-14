@@ -1,127 +1,97 @@
-"""The real-server contract's infrastructure rules on backend-ci's ubuntu leg.
+"""The real-server contract's rules on backend-ci's ubuntu leg.
 
-    python scripts/ci/llama_contract_infra.py classify --head <pin> --base <pin>
-    python scripts/ci/llama_contract_infra.py bound --reason "<why>" [--max-age-days 7]
+    python scripts/ci/llama_contract_infra.py inputs-changed [--base <sha>] [--tag]
     python scripts/ci/llama_contract_infra.py digest write|verify <binary>
 
 backend-ci's ubuntu leg runs the minimal real-server contract
-(``backend/tests/contract/test_real_llama_contract.py``) in its own step,
-``STEP_NAME``, which needs the llama.cpp submodule.
+(``backend/tests/contract/test_real_llama_contract.py``), which needs the
+llama.cpp submodule and a compiled ``llama-server``. It matters when llama.cpp
+is bumped or when the exchange code changes (``wire_contract.json`` is then
+regenerated), so it runs only when a change touches one of ``INPUT_PATHS``,
+and on a release tag.
 
-``classify`` decides what a submodule that could not be fetched means. When
-the change keeps the pin its base has (``--base``, read from the base commit),
-the failure is the network's: it prints ``infra=<reason>`` for
-``$GITHUB_OUTPUT`` and exits 0. When the change moves the pin, or when the
-base's pin cannot be read, it is a failure (exit 1): a pin nobody can fetch
-is a defect of the change, never an outage.
-
-``bound`` runs in place of the skipped step. It writes a
-``::warning title=INFRA::`` annotation and a summary line naming the cause,
-then reads the Actions API (``actions: read``), page by page, for the newest
-run of ``backend-ci.yml`` whose ``JOB_NAME`` job passed ``STEP_NAME``
-(cancelled runs are skipped), and fails the job (exit 1) when that run is
-older than ``--max-age-days`` or when none is found: the guard fails closed
-on the required leg. A failure to reach the API fails it too.
+``inputs-changed`` prints ``run=true`` or ``run=false`` for ``$GITHUB_OUTPUT``
+(then ``reason=<why>``) and exits 0. ``--tag`` means a release
+tag: it runs. Otherwise the paths that differ between ``--base`` and ``HEAD``
+decide; the base commit is fetched (``--depth 1``) when the checkout lacks it.
+A base that is missing, all zeros (the first push of a branch) or cannot be
+read means nothing shows the inputs are untouched: it runs. When it does not
+run, a line in ``$GITHUB_STEP_SUMMARY`` says so.
 
 ``digest write`` stores the sha256 of the compiled server beside it
 (``<binary>.sha256``), cached with it; ``digest verify`` fails when a
 restored binary does not match it, or has none.
 
-Reads ``GITHUB_REPOSITORY``, ``GITHUB_API_URL``, ``GH_TOKEN`` (or
-``GITHUB_TOKEN``) and ``GITHUB_STEP_SUMMARY``. Standard library only.
+Reads ``GITHUB_STEP_SUMMARY``. Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
+import subprocess
 import sys
-import urllib.request
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, List, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
-WORKFLOW = "backend-ci.yml"
-JOB_NAME = "backend-ci (ubuntu-latest)"
-STEP_NAME = "Real llama-server contract"
-MAX_AGE_DAYS = 7
-PER_PAGE = 100
+# What the contract depends on: the submodule pin (a gitlink), the recorded
+# wire contract, the real-server test and its helper, the script that compiles
+# the server, and this script.
+INPUT_PATHS = (
+    "backend/forks/llama-cpp",
+    "backend/tests/fixtures/wire_contract.json",
+    "backend/tests/contract/test_real_llama_contract.py",
+    "backend/tests/contract/_real_llama.py",
+    "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
+    "scripts/ci/llama_contract_infra.py",
+)
 
-Green = Tuple[datetime, str]
-
-
-# ------------------------------------------------------------ classification
-
-
-def classify(head_pin: str, base_pin: str) -> Tuple[str, str]:
-    """``("infra", reason)`` or ``("failure", reason)`` for a submodule
-    that could not be fetched at ``head_pin``."""
-    if not base_pin:
-        return "failure", (
-            f"the llama.cpp submodule could not be fetched at {head_pin}, and the base "
-            f"commit's pin could not be read: nothing shows the pin is unchanged"
-        )
-    if head_pin != base_pin:
-        return "failure", (
-            f"the llama.cpp submodule could not be fetched at {head_pin}: this change "
-            f"moves the pin from {base_pin}, so the commit it names must be fetchable"
-        )
-    return "infra", f"the llama.cpp submodule could not be fetched at {head_pin}"
+Git = Callable[[Sequence[str]], Tuple[int, str]]
 
 
-# ------------------------------------------------------------------ the bound
+# ------------------------------------------------------------- the decision
 
 
-def _when(stamp: str) -> datetime:
-    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+def touches_inputs(paths: Sequence[str]) -> bool:
+    """Whether one of ``paths`` is an input of the contract, or under one."""
+    return any(
+        path == known or path.startswith(known + "/") for path in paths for known in INPUT_PATHS
+    )
 
 
-def paginated(page_of: Callable[[int], List[dict]], per_page: int = PER_PAGE) -> Iterator[dict]:
-    """Every run ``page_of(1)``, ``page_of(2)``... return, until a short page."""
-    number = 1
-    while True:
-        page = page_of(number)
-        yield from page
-        if len(page) < per_page:
-            return
-        number += 1
+def _git(args: Sequence[str]) -> Tuple[int, str]:
+    done = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    return done.returncode, done.stdout
 
 
-def last_green(runs: Iterable[dict], jobs_of: Callable[[int], List[dict]]) -> Optional[Green]:
-    """The first run of ``runs`` (newest first) whose ``JOB_NAME`` job passed
-    ``STEP_NAME``: its start and its page, or ``None``. Cancelled runs are
-    skipped without reading their jobs."""
-    for run in runs:
-        if run.get("conclusion") == "cancelled":
-            continue
-        for job in jobs_of(run["id"]):
-            if job.get("name") != JOB_NAME:
-                continue
-            for step in job.get("steps") or []:
-                if step.get("name") == STEP_NAME and step.get("conclusion") == "success":
-                    return _when(run["created_at"]), run["html_url"]
-    return None
+def changed_paths(base: str, git: Git) -> Optional[List[str]]:
+    """The paths that differ between ``base`` and ``HEAD``, or ``None`` when
+    that cannot be known (no base, the base cannot be fetched or compared)."""
+    if not base or set(base) == {"0"}:
+        return None
+    if git(["cat-file", "-e", f"{base}^{{commit}}"])[0] != 0:
+        if git(["fetch", "--quiet", "--depth", "1", "origin", base])[0] != 0:
+            return None
+    code, out = git(["diff", "--name-only", base, "HEAD"])
+    if code != 0:
+        return None
+    return [line for line in out.splitlines() if line]
 
 
-def verdict(
-    green: Optional[Green], now: datetime, reason: str, max_age_days: int
-) -> Tuple[bool, str]:
-    bound = timedelta(days=max_age_days)
-    if green is None:
-        return False, (
-            f"{STEP_NAME} skipped: {reason}. No run of {WORKFLOW} passed it within the "
-            f"{max_age_days} days searched, so the skip has no recent green run to stand on"
-        )
-    when, url = green
-    age = now - when
-    hours = age.total_seconds() / 3600
-    within = age <= bound
-    return within, (
-        f"{STEP_NAME} skipped: {reason}. The last run that passed it started "
-        f"{hours:.1f} h ago ({url}), {'within' if within else 'beyond'} the "
-        f"{max_age_days} days bound"
+def decide(base: str, tag: bool, git: Git) -> Tuple[bool, str]:
+    """``(run, reason)``: whether the real-server contract runs."""
+    if tag:
+        return True, "a release tag always runs the real llama-server contract"
+    paths = changed_paths(base, git)
+    if paths is None:
+        return True, "the base commit could not be read, so the inputs may have changed"
+    if touches_inputs(paths):
+        return True, "the change touches an input of the real llama-server contract"
+    return False, (
+        "the real llama-server contract was not needed: the change touches none of its "
+        "inputs (the llama.cpp pin, the wire contract, the real-server test, the "
+        "server build script)"
     )
 
 
@@ -130,69 +100,6 @@ def _summary(line: str) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as summary:
             summary.write(line + "\n")
-
-
-def report(
-    reason: str,
-    *,
-    runs: Iterable[dict],
-    jobs_of: Callable[[int], List[dict]],
-    now: datetime,
-    max_age_days: int,
-) -> int:
-    """Annotate the skip and apply the bound; the exit code."""
-    print(f"::warning title=INFRA::{STEP_NAME} skipped: {reason}")
-    ok, message = verdict(last_green(runs, jobs_of), now, reason, max_age_days)
-    if ok:
-        print(f"INFRA skip within its bound: {message}")
-        _summary(f"**INFRA**: {message}.")
-        return 0
-    print(f"::error title=INFRA bound passed::{message}")
-    _summary(f"**INFRA bound passed**: {message}.")
-    return 1
-
-
-def _api(path: str) -> dict:
-    base = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
-    request = urllib.request.Request(
-        f"{base}{path}",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=30) as answer:
-        return json.load(answer)
-
-
-def _bound(reason: str, max_age_days: int) -> int:
-    repo = os.environ["GITHUB_REPOSITORY"]
-    now = datetime.now(timezone.utc)
-    since = (now - timedelta(days=max_age_days, hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    def page_of(number: int) -> List[dict]:
-        return _api(
-            f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?status=completed"
-            f"&created=%3E%3D{since}&per_page={PER_PAGE}&page={number}"
-        )["workflow_runs"]
-
-    def jobs_of(run_id: int) -> List[dict]:
-        return _api(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
-
-    try:
-        return report(
-            reason, runs=paginated(page_of), jobs_of=jobs_of, now=now, max_age_days=max_age_days
-        )
-    except OSError as exc:
-        # The API is unreachable too: the bound cannot be checked, which is
-        # not a pass on a required leg.
-        print(
-            f"::error title=INFRA::{STEP_NAME} skipped ({reason}) and its bound could not "
-            f"be checked: {exc}"
-        )
-        return 1
 
 
 # -------------------------------------------------------------------- digest
@@ -235,26 +142,21 @@ def _digest(action: str, binary: Path) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    classify_parser = commands.add_parser("classify")
-    classify_parser.add_argument("--head", required=True)
-    classify_parser.add_argument("--base", default="")
-    bound_parser = commands.add_parser("bound")
-    bound_parser.add_argument("--reason", required=True)
-    bound_parser.add_argument("--max-age-days", type=int, default=MAX_AGE_DAYS)
+    inputs_parser = commands.add_parser("inputs-changed")
+    inputs_parser.add_argument("--base", default="")
+    inputs_parser.add_argument("--tag", action="store_true")
     digest_parser = commands.add_parser("digest")
     digest_parser.add_argument("action", choices=("write", "verify"))
     digest_parser.add_argument("binary", type=Path)
     args = parser.parse_args(argv)
 
-    if args.command == "classify":
-        kind, reason = classify(args.head, args.base)
-        if kind == "infra":
-            print(f"infra={reason}")
-            return 0
-        print(f"::error title=llama.cpp submodule::{reason}")
-        return 1
-    if args.command == "bound":
-        return _bound(args.reason, args.max_age_days)
+    if args.command == "inputs-changed":
+        run, reason = decide(args.base, args.tag, _git)
+        print(f"run={'true' if run else 'false'}")
+        print(f"reason={reason}")
+        if not run:
+            _summary(reason[0].upper() + reason[1:] + ".")
+        return 0
     return _digest(args.action, args.binary)
 
 

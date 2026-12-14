@@ -1,14 +1,13 @@
-"""The real-server contract on backend-ci: its INFRA skip, its bound, its cache.
+"""The real-server contract on backend-ci: when it runs, and its cache.
 
 On backend-ci's ubuntu leg the minimal real-server contract
-(``test_real_llama_contract.py``) needs the llama.cpp submodule.
+(``test_real_llama_contract.py``) needs the llama.cpp submodule and a compiled
+``llama-server``. It runs only when the change touches one of its inputs
+(``INPUT_PATHS``), and always on a release tag; a base commit that cannot be
+read means the inputs may have changed, so it runs
+(``scripts/ci/llama_contract_infra.py inputs-changed``). When it runs, a
+failure is a failure.
 
-- A submodule that cannot be fetched is an infrastructure failure only when
-  the change leaves the submodule's pin as its base has it; a change that
-  moves the pin to a commit nobody can fetch is a failure
-  (``scripts/ci/llama_contract_infra.py classify``).
-- An INFRA skip is annotated, and fails the job once no run has passed the
-  contract step for seven days (``bound``): the guard fails closed.
 - The compiled server is restored from the Actions cache everywhere, written
   on pushes to ``main`` only, with its sha256 beside it; a restored binary
   that does not match its digest fails the job (``digest``).
@@ -18,7 +17,6 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -29,6 +27,7 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "llama_contract_infra.py"
 BACKEND_CI = REPO_ROOT / ".github" / "workflows" / "backend-ci.yml"
+BASE = "a" * 40
 
 
 @pytest.fixture(scope="module")
@@ -40,141 +39,144 @@ def infra():
     return module
 
 
-NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+class FakeGit:
+    """``git`` answering from a table: ``(returncode, stdout)`` per subcommand."""
+
+    def __init__(self, *, have_base=True, fetch=True, diff=(0, "")):
+        self.answers = {
+            "cat-file": (0 if have_base else 1, ""),
+            "fetch": (0 if fetch else 1, ""),
+            "diff": diff,
+        }
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        return self.answers[args[0]]
 
 
-def _run(run_id: int, ago: timedelta, conclusion: str = "success") -> dict:
-    return {
-        "id": run_id,
-        "created_at": (NOW - ago).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "html_url": f"https://github.com/o/r/actions/runs/{run_id}",
-        "conclusion": conclusion,
-    }
+# ----------------------------------------------------------- the input paths
 
 
-def _jobs(infra, conclusion: str | None, job: str | None = None) -> list:
-    steps = [{"name": "Tests", "conclusion": "success"}]
-    if conclusion is not None:
-        steps.append({"name": infra.STEP_NAME, "conclusion": conclusion})
-    return [{"name": job or infra.JOB_NAME, "steps": steps}]
+@pytest.mark.parametrize(
+    "path",
+    [
+        "backend/forks/llama-cpp",
+        "backend/tests/fixtures/wire_contract.json",
+        "backend/tests/contract/test_real_llama_contract.py",
+        "backend/tests/contract/_real_llama.py",
+        "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
+        "scripts/ci/llama_contract_infra.py",
+    ],
+)
+def test_each_input_path_makes_the_contract_run(infra, path):
+    assert infra.touches_inputs([path])
+    assert infra.touches_inputs(["README.md", path])
 
 
-# ------------------------------------------------------------ classification
+@pytest.mark.parametrize(
+    "path",
+    [
+        "README.md",
+        "backend/src/engines/base_engine.py",
+        "backend/tests/contract/test_wire_contract.py",
+        "backend/tests/fixtures/db_schema.json",
+        "backend/forks/llama-cpp-other",
+        "scripts/dev/backend/build-llamacpp-cpu-macos-silicon.sh",
+    ],
+)
+def test_an_unrelated_path_does_not(infra, path):
+    assert not infra.touches_inputs([path])
 
 
-def test_an_unchanged_pin_that_cannot_be_fetched_is_infra(infra):
-    kind, message = infra.classify(head_pin="abc", base_pin="abc")
-    assert kind == "infra" and "could not be fetched" in message
+def test_a_path_under_the_submodule_counts(infra):
+    assert infra.touches_inputs(["backend/forks/llama-cpp/src/llama.cpp"])
 
 
-def test_a_moved_pin_that_cannot_be_fetched_is_a_failure(infra):
-    kind, message = infra.classify(head_pin="def", base_pin="abc")
-    assert kind == "failure" and "abc" in message and "def" in message
+def test_no_changed_path_is_no_input(infra):
+    assert not infra.touches_inputs([])
 
 
-def test_an_unknown_base_pin_is_a_failure(infra):
-    kind, message = infra.classify(head_pin="def", base_pin="")
-    assert kind == "failure" and "base" in message
+def test_every_input_path_exists_in_the_repository(infra):
+    for path in infra.INPUT_PATHS:
+        assert (REPO_ROOT / path).exists(), path
 
 
-def test_classify_exits_on_a_failure(infra, capsys):
-    assert infra.main(["classify", "--head", "def", "--base", "abc"]) == 1
-    assert "::error" in capsys.readouterr().out
-    assert infra.main(["classify", "--head", "abc", "--base", "abc"]) == 0
-    assert capsys.readouterr().out.startswith("infra=")
+# ------------------------------------------------------------------ the base
 
 
-# ------------------------------------------------------------------ the bound
+def test_changed_paths_are_read_from_the_base(infra):
+    git = FakeGit(diff=(0, "README.md\nbackend/forks/llama-cpp\n"))
+    assert infra.changed_paths(BASE, git) == ["README.md", "backend/forks/llama-cpp"]
+    assert ["diff", "--name-only", BASE, "HEAD"] in git.calls
 
 
-def test_the_last_green_contract_run_is_found(infra):
-    runs = [_run(3, timedelta(hours=12)), _run(2, timedelta(days=2)), _run(1, timedelta(days=9))]
-    jobs = {3: _jobs(infra, "skipped"), 2: _jobs(infra, "success"), 1: _jobs(infra, "success")}
-    found = infra.last_green(iter(runs), jobs.__getitem__)
-    assert found is not None
-    when, url = found
-    assert url.endswith("/runs/2") and NOW - when == timedelta(days=2)
+def test_a_base_that_is_not_local_is_fetched(infra):
+    git = FakeGit(have_base=False, fetch=True, diff=(0, "README.md\n"))
+    assert infra.changed_paths(BASE, git) == ["README.md"]
+    assert ["fetch", "--quiet", "--depth", "1", "origin", BASE] in git.calls
 
 
-def test_cancelled_runs_are_skipped_without_reading_their_jobs(infra):
-    runs = [_run(2, timedelta(hours=1), conclusion="cancelled"), _run(1, timedelta(days=1))]
-    seen = []
-
-    def jobs_of(run_id):
-        seen.append(run_id)
-        return _jobs(infra, "success")
-
-    found = infra.last_green(iter(runs), jobs_of)
-    assert found is not None and found[1].endswith("/runs/1") and seen == [1]
+def test_a_base_that_cannot_be_fetched_is_unknown(infra):
+    assert infra.changed_paths(BASE, FakeGit(have_base=False, fetch=False)) is None
 
 
-def test_a_skipped_or_failed_contract_step_is_not_green(infra):
-    runs = [_run(2, timedelta(days=1)), _run(1, timedelta(days=3))]
-    jobs = {2: _jobs(infra, "skipped"), 1: _jobs(infra, "failure")}
-    assert infra.last_green(iter(runs), jobs.__getitem__) is None
+def test_a_diff_that_fails_is_unknown(infra):
+    assert infra.changed_paths(BASE, FakeGit(diff=(128, ""))) is None
 
 
-def test_another_job_of_the_run_does_not_count(infra):
-    runs = [_run(1, timedelta(days=1))]
-    jobs = {1: _jobs(infra, "success", job="backend-ci (windows-latest)")}
-    assert infra.last_green(iter(runs), jobs.__getitem__) is None
+@pytest.mark.parametrize("base", ["", "0" * 40])
+def test_a_missing_or_all_zero_base_is_unknown(infra, base):
+    git = FakeGit()
+    assert infra.changed_paths(base, git) is None
+    assert git.calls == []
 
 
-def test_the_runs_are_read_page_by_page_until_the_bound(infra):
-    pages = {
-        1: [_run(i, timedelta(hours=i)) for i in range(100)],
-        2: [_run(200, timedelta(days=1))],
-    }
-    asked = []
-
-    def page(number):
-        asked.append(number)
-        return pages.get(number, [])
-
-    runs = list(infra.paginated(page, per_page=100))
-    assert len(runs) == 101 and asked == [1, 2]
+# ------------------------------------------------------------------ decision
 
 
-def test_the_bound_compares_exact_durations(infra):
-    within = (NOW - timedelta(days=7, hours=-1), "url")
-    beyond = (NOW - timedelta(days=7, hours=1), "url")
-    assert infra.verdict(within, NOW, "the submodule could not be fetched", max_age_days=7)[0]
-    ok, message = infra.verdict(beyond, NOW, "the submodule could not be fetched", 7)
-    assert not ok and "the submodule could not be fetched" in message
+def test_an_unrelated_change_does_not_run_the_contract(infra):
+    run, reason = infra.decide(BASE, tag=False, git=FakeGit(diff=(0, "README.md\n")))
+    assert not run and "not needed" in reason
 
 
-def test_without_any_green_run_the_skip_fails_and_says_why(infra):
-    ok, message = infra.verdict(None, NOW, "the submodule could not be fetched", 7)
-    assert not ok
-    assert "the submodule could not be fetched" in message and "7 days" in message
+def test_a_moved_pin_runs_the_contract(infra):
+    run, _ = infra.decide(BASE, tag=False, git=FakeGit(diff=(0, "backend/forks/llama-cpp\n")))
+    assert run
 
 
-def test_the_annotation_names_the_skip_and_its_cause(infra, capsys, monkeypatch, tmp_path):
+def test_an_unfetchable_base_runs_the_contract(infra):
+    run, reason = infra.decide(BASE, tag=False, git=FakeGit(have_base=False, fetch=False))
+    assert run and "base" in reason
+
+
+def test_a_tag_runs_the_contract_without_reading_the_base(infra):
+    git = FakeGit()
+    run, reason = infra.decide(BASE, tag=True, git=git)
+    assert run and "tag" in reason and git.calls == []
+
+
+def test_inputs_changed_prints_the_output_and_notes_a_skip(infra, monkeypatch, tmp_path, capsys):
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    code = infra.report(
-        "the llama.cpp submodule could not be fetched",
-        runs=iter([_run(5, timedelta(days=1))]),
-        jobs_of=lambda _id: _jobs(infra, "success"),
-        now=NOW,
-        max_age_days=7,
-    )
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "::warning title=INFRA" in out and "could not be fetched" in out
-    assert "INFRA" in summary.read_text(encoding="utf-8")
+    monkeypatch.setattr(infra, "_git", FakeGit(diff=(0, "README.md\n")))
+    assert infra.main(["inputs-changed", "--base", BASE]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "run=false"
+    assert "not needed" in summary.read_text(encoding="utf-8")
 
 
-def test_an_expired_bound_fails_the_job(infra, capsys):
-    code = infra.report(
-        "the llama.cpp submodule could not be fetched",
-        runs=iter([_run(5, timedelta(days=10))]),
-        jobs_of=lambda _id: _jobs(infra, "success"),
-        now=NOW,
-        max_age_days=7,
-    )
-    assert code == 1
-    assert "::error" in capsys.readouterr().out
+def test_inputs_changed_writes_no_note_when_it_runs(infra, monkeypatch, tmp_path, capsys):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(infra, "_git", FakeGit(diff=(0, "backend/forks/llama-cpp\n")))
+    assert infra.main(["inputs-changed", "--base", BASE]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "run=true"
+    assert not summary.exists()
+
+
+def test_the_tag_flag_runs_the_contract(infra, capsys):
+    assert infra.main(["inputs-changed", "--tag"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "run=true"
 
 
 # -------------------------------------------------------------------- digest
@@ -206,8 +208,12 @@ def test_a_binary_without_its_digest_fails(infra, tmp_path):
 
 
 @pytest.fixture(scope="module")
-def job():
-    workflow = yaml.safe_load(BACKEND_CI.read_text(encoding="utf-8"))
+def workflow():
+    return yaml.safe_load(BACKEND_CI.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def job(workflow):
     return workflow["jobs"]["backend-ci"]
 
 
@@ -215,13 +221,53 @@ def _steps(job) -> dict:
     return {step.get("name"): step for step in job["steps"]}
 
 
-def test_backend_ci_carries_the_names_the_bound_looks_for(infra, job):
-    """The bound finds the contract step by its job and step names: renaming
-    either in the workflow without the script would never find a green run."""
-    assert infra.STEP_NAME in _steps(job)
-    assert job["name"] == "backend-ci (${{ matrix.os }})"
-    assert infra.JOB_NAME == "backend-ci (ubuntu-latest)"
-    assert job["permissions"]["actions"] == "read"
+def _contract_steps(job) -> list:
+    """The steps of the real-server contract: everything after its decision."""
+    steps = job["steps"]
+    start = next(i for i, step in enumerate(steps) if step.get("id") == "llama-inputs")
+    return steps[start + 1 :]
+
+
+GATE = "steps.llama-inputs.outputs.run == 'true'"
+
+
+def test_the_decision_step_reads_the_base_and_the_ref_type(job):
+    (decide,) = [step for step in job["steps"] if step.get("id") == "llama-inputs"]
+    assert "runner.os == 'Linux'" in decide["if"]
+    assert "inputs-changed" in decide["run"] and "--base" in decide["run"]
+    base = decide["env"]["BASE_SHA"]
+    assert "github.event.pull_request.base.sha" in base
+    assert "github.event.merge_group.base_sha" in base
+    assert "github.event.before" in base
+    assert "github.ref_type" in str(decide["env"])
+
+
+def test_every_contract_step_is_gated_on_the_decision(job):
+    steps = _contract_steps(job)
+    assert len(steps) >= 6
+    for step in steps:
+        assert GATE in step["if"], step["name"]
+
+
+def test_a_failed_fetch_fails_the_job_after_three_attempts(job):
+    fetch = _steps(job)["Fetch the llama.cpp submodule (real-server contract)"]
+    assert "for attempt in 1 2 3" in fetch["run"]
+    assert "exit 1" in fetch["run"]
+    assert "infra" not in fetch["run"].lower()
+
+
+def test_no_step_skips_the_contract_for_infrastructure(job):
+    assert not [name for name in _steps(job) if "INFRA" in (name or "")]
+
+
+def test_the_job_asks_for_no_actions_scope(job):
+    assert job["permissions"] == {"contents": "read"}
+
+
+def test_backend_ci_runs_on_release_tags(workflow):
+    triggers = workflow.get("on") or workflow[True]
+    assert triggers["push"]["tags"] == ["v*"]
+    assert triggers["push"]["branches"] == ["main"]
 
 
 def test_the_server_cache_is_written_on_main_pushes_only(job):
@@ -245,11 +291,5 @@ def test_a_restored_server_is_verified_against_its_digest(job):
 
 def test_the_contract_steps_and_the_job_are_bounded_in_time(job):
     assert isinstance(job.get("timeout-minutes"), int)
-    contract_steps = [
-        step
-        for step in job["steps"]
-        if "llama" in (step.get("name") or "").lower() or "contract" in (step.get("name") or "")
-    ]
-    assert len(contract_steps) >= 6
-    for step in contract_steps:
+    for step in _contract_steps(job):
         assert isinstance(step.get("timeout-minutes"), int), step["name"]
