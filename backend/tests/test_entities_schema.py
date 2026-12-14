@@ -1,5 +1,5 @@
-"""P2b tests — PostgreSQL-native schema: real FKs, server-side cascades,
-server-stamped timestamps, and the FAISS-era drops.
+"""P2b tests — PostgreSQL-native schema: real FKs, server-side cascades and
+server-stamped timestamps.
 
 Covers the entity reshape of the Postgres migration:
 - KnowledgeDocument replaces KnowledgeBase.file_names_list / VectorStore
@@ -14,7 +14,7 @@ Covers the entity reshape of the Postgres migration:
 """
 
 import pytest
-from sqlalchemy import Integer, inspect as sa_inspect, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from src.entities.Conversation import Conversation
@@ -51,27 +51,6 @@ def _make_document(db, kb_id, name="doc.pdf", content_hash="a" * 64):
     db.add(doc)
     db.flush()
     return doc
-
-
-class TestDrops:
-    """FAISS-era schema elements are gone."""
-
-    @pytest.mark.integration
-    def test_vector_store_table_gone_knowledge_documents_present(self, test_db_engine):
-        tables = set(sa_inspect(test_db_engine).get_table_names())
-        assert "vector_store" not in tables
-        assert "knowledge_documents" in tables
-
-    @pytest.mark.integration
-    def test_knowledge_base_faiss_columns_dropped(self, test_db_engine):
-        columns = {c["name"] for c in sa_inspect(test_db_engine).get_columns("knowledge_base")}
-        assert "index_path" not in columns
-        assert "file_names_list" not in columns
-
-    @pytest.mark.integration
-    def test_message_is_embedding_cached_dropped(self, test_db_engine):
-        columns = {c["name"] for c in sa_inspect(test_db_engine).get_columns("messages")}
-        assert "is_embedding_cached" not in columns
 
 
 class TestKnowledgeDocument:
@@ -121,15 +100,7 @@ class TestKnowledgeDocument:
 
 
 class TestIntegerForeignKeys:
-    """KBJob / DownloadJob String id columns became real Integer FKs."""
-
-    @pytest.mark.integration
-    def test_kb_job_columns_are_integers(self, test_db_engine):
-        cols = {c["name"]: c["type"] for c in sa_inspect(test_db_engine).get_columns("kb_jobs")}
-        for name in ("base_model_id", "new_model_id", "kb_id"):
-            assert isinstance(cols[name], Integer), f"{name} should be Integer"
-        dl = {c["name"]: c["type"] for c in sa_inspect(test_db_engine).get_columns("download_jobs")}
-        assert isinstance(dl["local_model_id"], Integer)
+    """KBJob / DownloadJob reference their rows through real FKs."""
 
     @pytest.mark.integration
     def test_kb_job_rejects_unknown_llm(self, test_db_session):

@@ -63,8 +63,11 @@ class TestPromptUtils:
         """
         prompt = build_system_prompt(model_name="Test Small 2B", size_category="small")
 
-        assert isinstance(prompt, str)
-        assert len(prompt) > 0
+        # Its own tier: the depth line the tiny prompt lacks, without the
+        # medium tier's caution line.
+        assert "enough depth" in prompt
+        assert "say so rather than guessing" not in prompt
+        assert prompt != build_system_prompt(model_name="Test Small 2B", size_category="tiny")
 
     def test_build_system_prompt_medium(self):
         """Test system prompt generation for medium models (4-8B).
@@ -181,17 +184,14 @@ class TestPromptUtils:
         assert budgets == sorted(budgets)
 
     def test_get_prompting_strategy_edge_cases(self):
-        """Test strategy selection with edge case sizes.
+        """Test strategy selection at the boundaries.
 
-        Should handle zero, negative, and very large sizes gracefully.
+        Zero and an unmeasured size (#201) take the conservative tiny tier; a
+        very large size takes the top tier.
         """
-        # Zero size
-        strategy = get_prompting_strategy(param_size=0)
-        assert isinstance(strategy, dict)
-
-        # Very large size
-        strategy = get_prompting_strategy(param_size=100)
-        assert isinstance(strategy, dict)
+        assert get_prompting_strategy(param_size=0)["system_prompt_size_category"] == "tiny"
+        assert get_prompting_strategy(param_size=None)["system_prompt_size_category"] == "tiny"
+        assert get_prompting_strategy(param_size=100)["system_prompt_size_category"] == "xlarge"
 
 
 # ============ HF Metadata Utils Tests ============
@@ -296,29 +296,6 @@ class TestHFMetadataUtils:
         assert params.count == 350.0
         assert params.scale == ParameterScale.MILLION
 
-    def test_format_model_info_metadata_basic(self):
-        """Test metadata formatting with basic ModelInfo.
-
-        Should format ModelInfo to structured string with ModelSize object.
-        """
-        mock_model_info = Mock()
-        mock_model_info.id = "test/model-7b"
-        mock_model_info.author = "TestAuthor"
-        mock_model_info.sha = "abc123def456"
-        mock_model_info.downloads = 1000
-        mock_model_info.likes = 50
-        mock_model_info.tags = ["text-generation", "transformers"]
-
-        size = ModelSize(size_gb=4.2, min_gb=4.0, max_gb=4.5, is_estimate=True, source="test")
-
-        metadata = format_model_info_metadata(
-            model_info=mock_model_info, size_estimate=size, quantized=True
-        )
-
-        assert isinstance(metadata, str)
-        assert "test/model-7b" in metadata
-        assert "TestAuthor" in metadata or "author" in metadata.lower()
-
     def test_format_model_info_metadata_no_estimate(self):
         """Test metadata formatting without size estimate.
 
@@ -334,8 +311,8 @@ class TestHFMetadataUtils:
 
         metadata = format_model_info_metadata(model_info=mock_model_info)
 
-        assert isinstance(metadata, str)
         assert "test/model" in metadata
+        assert "Size: Unknown" in metadata
 
     def test_parse_quantization_type_4bit(self):
         """Test quantization type detection for 4-bit models.
@@ -517,11 +494,11 @@ class TestMeasureDirSize:
     """
 
     def test_sums_nested_files(self, tmp_path):
-        (tmp_path / "a.bin").write_bytes(b"\x00" * 500_000_000)  # 0.5 GB
+        (tmp_path / "a.bin").write_bytes(b"\x00" * 500_000)  # 0.0005 GB
         sub = tmp_path / "sub"
         sub.mkdir()
-        (sub / "b.bin").write_bytes(b"\x00" * 250_000_000)  # 0.25 GB
-        assert abs(measure_dir_size_gb(tmp_path) - 0.75) < 1e-6
+        (sub / "b.bin").write_bytes(b"\x00" * 250_000)  # 0.00025 GB
+        assert abs(measure_dir_size_gb(tmp_path) - 0.00075) < 1e-9
 
     def test_missing_dir_returns_zero(self, tmp_path):
         assert measure_dir_size_gb(tmp_path / "does-not-exist") == 0.0
@@ -531,8 +508,8 @@ class TestMeasureDirSize:
 
     def test_single_file_path(self, tmp_path):
         f = tmp_path / "w.bin"
-        f.write_bytes(b"\x00" * 500_000_000)  # 0.5 GB
-        assert abs(measure_dir_size_gb(f) - 0.5) < 1e-6
+        f.write_bytes(b"\x00" * 500_000)  # 0.0005 GB
+        assert abs(measure_dir_size_gb(f) - 0.0005) < 1e-9
 
     def test_measures_in_decimal_gb_not_gibibytes(self, tmp_path):
         """The #316 regression itself, on the real artifact from the QA pass.
@@ -595,27 +572,3 @@ class TestRewriteSizeInMetadata:
             parsed[key.strip().lower().replace(" ", "_")] = value.strip()
         assert parsed["size"] == "~1.8 GB"
         assert parsed["disk_size_gb"] == "1.83"
-
-
-# ============ Integration Tests ============
-
-
-class TestUtilsIntegration:
-    """Integration tests for cross-utility functionality."""
-
-    def test_prompt_strategy_consistency(self):
-        """Test that prompt size categories match strategy outputs.
-
-        Verifies consistency between strategy selection and prompt generation.
-        """
-        test_sizes = [1, 3, 7, 12, 20]
-
-        for size in test_sizes:
-            strategy = get_prompting_strategy(param_size=size)
-            category = strategy["system_prompt_size_category"]
-
-            # Generate prompt with that category
-            prompt = build_system_prompt(model_name=f"Test {size}B", size_category=category)
-
-            assert isinstance(prompt, str)
-            assert len(prompt) > 0

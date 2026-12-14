@@ -26,26 +26,14 @@ def test_importing_src_silences_transformers_advisories():
     assert os.environ.get("TRANSFORMERS_NO_ADVISORY_WARNINGS") == "1"
 
 
-def test_a_process_importing_transformers_through_src_prints_no_advisory():
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TRANSFORMERS_")}
-    result = subprocess.run(
-        [sys.executable, "-c", "import src; import transformers"],
-        cwd=_BACKEND,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "PyTorch was not found" not in result.stderr
-
-
-def test_real_transformers_warnings_still_print():
-    # Only the advisory channel is muted: transformers' own logger keeps its
-    # WARNING level.
+@pytest.fixture(scope="module")
+def child_stderr() -> str:
+    """The stderr of one process that imports transformers through ``src``,
+    then writes a real warning through transformers' own logger."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRANSFORMERS_")}
     code = (
         "import src\n"
+        "import transformers\n"
         "from transformers.utils import logging\n"
         "logging.get_logger('transformers').warning('a real warning')\n"
     )
@@ -58,4 +46,14 @@ def test_real_transformers_warnings_still_print():
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    assert "a real warning" in result.stderr
+    return result.stderr
+
+
+def test_a_process_importing_transformers_through_src_prints_no_advisory(child_stderr):
+    assert "PyTorch was not found" not in child_stderr, "the torch advisory reached stderr"
+
+
+def test_real_transformers_warnings_still_print(child_stderr):
+    # Only the advisory channel is muted: transformers' own logger keeps its
+    # WARNING level.
+    assert "a real warning" in child_stderr, "transformers' own warning was muted"
