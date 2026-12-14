@@ -1263,8 +1263,8 @@ COMPACTION_EVENT = "compaction"
 # are still in the thread, so the server's zone rule
 # (``src.domains.conversations.truncation.in_summarized_zone``) keeps the
 # gestures (edit, regenerate, take back) allowed on them, and the
-# conversation read exposes the resulting zone per message
-# (``MessageResponse.summarized``), which the interface's masking follows. A
+# conversation reads expose the resulting zone per message
+# (``MessageResponse.summarized``), what an interface masks them by. A
 # marker without it reads conservatively -- everything above the marker row
 # (or above the deletion point a moved marker remembers,
 # ``COMPACTION_REMOVED_FROM``) is refused: one stored by 1.4.x, one moved by

@@ -1456,10 +1456,13 @@ turn's name, on its user row), `attachments` (what the question carried, as sent
 paths; what an [edit](#edit-a-message) prefills from and what a take-back puts back in the input;
 `null` on assistant rows and on rows stored before 1.4.0), `mid_turn` (whether the message
 slipped into an answer at a tool boundary, read from that record; an ordinary message everywhere
-else) and `summarized` (whether the row sits above the conversation's
-[summarized-zone boundary](#edit-a-message), answers included: the gestures are refused there, so
-the interface hides Edit, Regenerate and the take-back on those rows without re-reading the
-compaction markers; evaluated once per read, from the same rule the gestures apply).
+else) and `summarized` (whether the row is in the conversation's
+[summarized zone](#edit-a-message): the gestures are refused there, and the field is what an
+interface hides Edit, Regenerate and the take-back by, without re-reading the compaction markers.
+An answer takes its question's value — the gesture an answer offers, regenerating it, is decided
+on its question — so the answer carrying a `/compact` or 1.4.x separator says `summarized` like
+its frozen question. Evaluated once per read, from the same rule the gestures apply; the same
+flags ride the messages of `GET /erudi/conversations/{id}`).
 
 The fetch is read only. When the thread carries a truncation an [edit](#edit-a-message) left
 half-done (its key still set, its target row still there), the fetch says so — one `WARNING` per
@@ -1993,11 +1996,11 @@ lock; a refusal is a 409 (`STATE_CONFLICT`, `detail.reason` below) from the endp
   until the next automatic compaction writes a fresh `kept_from`. Three markers read that way: a
   marker stored by 1.4.x and a `/compact` separator carry none and bound the zone at their own
   row (the manual compaction keeps the last exchange, but its separator sits under the last
-  answer, so everything above it is frozen, that exchange included); a marker whose named row a
-  truncation deleted was moved by that truncation — to the answer before, or to the last
-  remaining row when no answer remains — and bounds the zone at the deletion point stamped on the
-  moved copy (`removed_from`): a question the summary absorbed can survive AFTER the marker's new
-  row when it never got an answer row, and must stay frozen. The rule
+  answer, so everything above it is frozen, that exchange included); a marker a truncation moved
+  — to the answer before, or to the last remaining row when no answer remains — bounds the zone
+  at the deletion point stamped on the moved copy (`removed_from`; every moved copy takes the
+  stamp, moved `/compact` and 1.4.x markers included): a question the summary absorbed can
+  survive AFTER the marker's new row when it never got an answer row, and must stay frozen. The rule
   reads the table alone, by position against the boundary, never "absent from the thread while a
   summary exists": a question that never reached the thread (stopped while the model loaded) but
   sits below the boundary stays editable;

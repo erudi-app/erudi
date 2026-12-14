@@ -848,12 +848,13 @@ class ConversationService:
         if previous is not None:
             previous.trace = [*(previous.trace or []), *markers]
         else:
-            # The conversation is emptied: no row remains for a gesture to
-            # target, so no boundary is needed; the thread's summary, when
-            # one survives above the removed question, stays its context.
+            # Nothing precedes the deleted rows: no surviving row can be in
+            # the zone, so there is nothing for the markers to bound and
+            # they go -- whatever is written next (a rewritten question, a
+            # new turn) gets a higher id and was never absorbed.
             logger.info(
-                f"Conversation {conversation_id}: no row remains to hold its "
-                f"{len(markers)} compaction marker(s); they go with it"
+                f"Conversation {conversation_id}: no row precedes the removed rows to "
+                f"hold its {len(markers)} compaction marker(s); they go with it"
             )
 
     # ============ Regenerate the answer (both stores, before the turn runs) ============

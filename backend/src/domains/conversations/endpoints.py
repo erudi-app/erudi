@@ -95,7 +95,7 @@ Warning:
     Long generations (>60s) may cause connection timeouts.
 """
 
-from typing import Annotated, List
+from typing import Annotated, List, Optional
 
 from fastapi import Depends, APIRouter, Path, Query, Response
 from fastapi.concurrency import run_in_threadpool
@@ -282,9 +282,8 @@ async def get_messages_by_conversation(
 
     Each message says whether it sits above the conversation's
     summarized-zone boundary (``summarized``: the gestures are refused
-    there), from the same rule the gestures apply
-    (``truncation.summarized_zone_boundary_row_id``), evaluated once per
-    read.
+    there), from the same rule the gestures apply (``_message_responses``),
+    evaluated once per read.
 
     Read only: a truncation an edit left half-done is detected (one WARNING
     per key) and never repaired here -- a GET deletes no rows and never races
@@ -298,13 +297,34 @@ async def get_messages_by_conversation(
         service.message_repo.get_messages_by_conversation,
         conversation_id,
     )
+    return _message_responses(rows)
+
+
+def _message_responses(rows) -> List[MessageResponse]:
+    """``rows`` (a conversation's messages, in insertion order) as
+    ``MessageResponse``s, each saying whether it sits in the summarized zone
+    (``summarized``) -- the boundary
+    (``truncation.summarized_zone_boundary_row_id``) evaluated once for the
+    whole read. A user row carries its own position against the boundary; an
+    answer takes its question's value, since the gesture an answer offers
+    (regenerating it) is decided on its question -- the answer carrying an
+    unresolved marker (a ``/compact`` separator, a 1.4.x one) sits at the
+    boundary itself while its question is frozen. An answer with no question
+    before it falls back to its own position."""
     boundary_row_id = summarized_zone_boundary_row_id(rows)
-    messages = []
+    responses = []
+    question_in_zone: Optional[bool] = None
     for row in rows:
+        in_zone = boundary_row_id is not None and row.id < boundary_row_id
+        if row.sender == "user":
+            question_in_zone = in_zone
+            summarized = in_zone
+        else:
+            summarized = in_zone if question_in_zone is None else question_in_zone
         message = MessageResponse.model_validate(row)
-        message.summarized = boundary_row_id is not None and row.id < boundary_row_id
-        messages.append(message)
-    return messages
+        message.summarized = summarized
+        responses.append(message)
+    return responses
 
 
 @router.get("/", response_model=List[ConversationResponse])
@@ -519,7 +539,13 @@ async def get_conversation_by_id(
     # Opening a conversation whose assistant has a Knowledge Base pre-starts
     # the embedding child (#594), so the first KB use does not pay the spawn.
     await run_in_threadpool(_prewarm_kb_embedder, db, getattr(conversation, "llm_id", None))
-    return conversation
+    # The same per-message ``summarized`` flags as ``fetch_messages``, from
+    # one boundary evaluation (the relationship is ordered by id).
+    response = await run_in_threadpool(
+        lambda: ConversationWithMessagesResponse.model_validate(conversation, from_attributes=True)
+    )
+    response.messages = await run_in_threadpool(_message_responses, conversation.messages)
+    return response
 
 
 @router.post("/", response_model=ConversationResponse, status_code=201)

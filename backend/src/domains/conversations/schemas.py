@@ -139,11 +139,12 @@ class MessageResponse(MessageBase):
         mid_turn: Whether the row is a message that slipped into an answer
             at a tool boundary (its record carries ``"mid_turn": true``); an
             ordinary message everywhere, told apart for display only.
-        summarized: Whether the row sits above the conversation's
-            summarized-zone boundary (``truncation.in_summarized_zone``, the
-            rule the edit, the regenerate and the take-back refusals apply):
-            the interface hides those gestures on it. Computed once per
-            conversation read (``fetch_messages``); False elsewhere.
+        summarized: Whether the row is in the conversation's summarized
+            zone (``truncation.in_summarized_zone``, the rule the edit, the
+            regenerate and the take-back refusals apply): what an interface
+            hides those gestures by. An answer takes its question's value.
+            Computed once per conversation read (``fetch_messages``, the
+            conversation with its messages); False elsewhere.
     """
 
     """Schema for message responses."""
@@ -180,12 +181,15 @@ class MessageResponse(MessageBase):
     summarized: bool = Field(
         default=False,
         description=(
-            "Whether the row sits above the conversation's summarized-zone "
-            "boundary: only a summary of that part remains in the model's "
-            "memory, so it cannot be edited, regenerated or taken back "
-            "(the gestures answer 409 summarized_zone there). True on answers "
-            "of that part too. Computed on the conversation read "
-            "(fetch_messages), from the same rule the gestures apply"
+            "Whether the row is in the conversation's summarized zone: only "
+            "a summary of that part remains in the model's memory, so it "
+            "cannot be edited, regenerated or taken back (the gestures "
+            "answer 409 summarized_zone there) -- what an interface hides "
+            "those gestures by. An answer takes its question's value: the "
+            "gesture an answer offers (regenerating it) is decided on its "
+            "question. Computed on the conversation reads (fetch_messages "
+            "and the conversation with its messages), from the same rule "
+            "the gestures apply"
         ),
     )
 

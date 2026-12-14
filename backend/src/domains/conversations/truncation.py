@@ -24,10 +24,10 @@ identity, never by position:
   bound the zone at their own row (the ``/compact`` separator sits under
   the last answer and deliberately freezes everything above it, the kept
   last exchange included: only an automatic compaction leaves its own
-  message editable); a marker whose named row a truncation deleted was
-  moved by that truncation, and bounds the zone at the deletion point it
-  remembers (``removed_from``) -- the marker row alone would unfreeze an
-  absorbed question that survived after it without an answer row. The rule
+  message editable); a marker a truncation moved -- every moved copy,
+  those included -- bounds the zone at the deletion point it remembers
+  (``removed_from``): the marker row alone would unfreeze an absorbed
+  question that survived after it without an answer row. The rule
   never reads the thread: a question that never reached it (its turn was
   stopped while the model loaded) sits below the boundary and stays
   editable, even though it is absent from the thread;
@@ -120,11 +120,11 @@ def summarized_zone_boundary_row_id(rows: Sequence) -> Optional[int]:
     row: the first user message the compaction kept, everything before it
     absorbed. When it resolves to nothing (a 1.4.x marker or a ``/compact``
     separator, which never carry one; a marker whose named row a truncation
-    deleted), the boundary is where the deleting truncation started, which
-    the moved marker remembers (``removed_from``: an absorbed question that
-    never got an answer row can survive AFTER the marker's new row, so the
-    marker row alone would unfreeze it) -- and the marker row itself for a
-    marker that never moved. Both fallbacks are conservative: they may
+    deleted), the boundary is where the last truncation that moved the
+    marker started, which every moved copy remembers (``removed_from``: an
+    absorbed question that never got an answer row can survive AFTER the
+    marker's new row, so the marker row alone would unfreeze it) -- and the
+    marker row itself for a marker that never moved. Both fallbacks are conservative: they may
     refuse rows the thread still holds, never allow a row whose question a
     summary absorbed. A moved marker with no answer left to carry it is
     parked on the last remaining row whatever its sender
