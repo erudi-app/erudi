@@ -9,6 +9,16 @@
       "description": "Models downloaded from the Hugging Face mock through the app's real path: the search, a cancel, an install, a rate-limited transfer, the provisioning helper, the embedding model.",
       "specs": ["download.spec.js"],
       "budget_seconds": 120
+    },
+    "conversations": {
+      "description": "Conversations with a model installed through the download path: an answer streamed, stopped, reloaded and titled, its reasoning folded; messages queued behind an answer, removed, and handed back by a Stop.",
+      "specs": ["chat.spec.js", "queue.spec.js"],
+      "budget_seconds": 120
+    },
+    "errors": {
+      "description": "Turns that fail on purpose: the child's out-of-memory answer and a clean retry, a context-window overflow with its numbers, a hold that times out. Alone, so the ERROR records it allows answer to no other spec.",
+      "specs": ["errors.spec.js"],
+      "budget_seconds": 210
     }
   }
 }

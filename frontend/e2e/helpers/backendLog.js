@@ -22,7 +22,7 @@ import path from "node:path";
 const RECORD_START = /^\[(DEBUG|INFO|WARNING|ERROR|CRITICAL)\] /;
 // `[LEVEL] <time> [<request id>] - <logger> - <file>:<line> - <message>`
 const MESSAGE = /^\[[A-Z]+\] \S+ \[[^\]]*\] - \S+ - \S+ - (.*)$/;
-const HOLD_TIMEOUT_MESSAGE = /^Agent streaming failed: llm=\S+ \(.*\), thread_id=(\S+)$/;
+const TURN_FAILURE_MESSAGE = /^Agent streaming failed: llm=\S+ \(.*\), thread_id=(\S+)$/;
 
 /**
  * The allowlist entry for the one ERROR a hold that is never released leaves:
@@ -37,12 +37,39 @@ const HOLD_TIMEOUT_MESSAGE = /^Agent streaming failed: llm=\S+ \(.*\), thread_id
  * @returns {(record: {message: string, text: string}) => boolean}
  */
 export function holdTimeoutError({ threadId } = {}) {
+  return turnFailure("holdTimeoutError", threadId, [/httpx\.ReadError/]);
+}
+
+/**
+ * The allowlist entry for the one ERROR `[MOCK:error=oom]` leaves: the child
+ * answers HTTP 500 `out of memory` before any stream (the real servers have
+ * no such answer), the turn ends in error, and the backend logs
+ * `Agent streaming failed: llm=<id> (<name>), thread_id=<id>` with an
+ * `openai.InternalServerError` traceback naming that answer. It matches that
+ * record for the given conversation only: a cut connection, another 500 or a
+ * child that died stays an error.
+ * @param {{threadId: string | number}} args - the failed turn's conversation id.
+ * @returns {(record: {message: string, text: string}) => boolean}
+ */
+export function childOutOfMemoryError({ threadId } = {}) {
+  return turnFailure("childOutOfMemoryError", threadId, [
+    /openai\.InternalServerError/,
+    /out of memory/,
+  ]);
+}
+
+/** A failed turn's record for one conversation, its traceback matching every pattern. */
+function turnFailure(name, threadId, tracebackPatterns) {
   if (threadId === undefined || threadId === null || threadId === "") {
-    throw new Error("holdTimeoutError needs the threadId (conversation id) of the held turn");
+    throw new Error(`${name} needs the threadId (conversation id) of the failed turn`);
   }
   return (record) => {
-    const match = HOLD_TIMEOUT_MESSAGE.exec(record.message);
-    return Boolean(match) && match[1] === String(threadId) && /httpx\.ReadError/.test(record.text);
+    const match = TURN_FAILURE_MESSAGE.exec(record.message);
+    return (
+      Boolean(match) &&
+      match[1] === String(threadId) &&
+      tracebackPatterns.every((pattern) => pattern.test(record.text))
+    );
   };
 }
 

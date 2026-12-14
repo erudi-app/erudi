@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   BackendLog,
   LogCursor,
+  childOutOfMemoryError,
   holdTimeoutError,
   parseLogRecords,
   readAllowedErrors,
@@ -78,6 +79,40 @@ describe("holdTimeoutError", () => {
 
   it("needs the conversation", () => {
     expect(() => holdTimeoutError({})).toThrow(/threadId/);
+  });
+});
+
+describe("childOutOfMemoryError", () => {
+  const records = (text) => parseLogRecords(text);
+  // What `[MOCK:error=oom]` leaves: the child answers HTTP 500 `out of memory`
+  // before any stream, and the client raises it.
+  const oom = (threadId, exception = OOM_EXCEPTION) => holdExpired(threadId, exception);
+  const OOM_EXCEPTION =
+    "openai.InternalServerError: Error code: 500 - {'error': {'code': 500, " +
+    "'message': 'out of memory', 'type': 'server_error'}}";
+
+  it("allows the line the child's out-of-memory answer leaves, for its own conversation only", () => {
+    const allow = childOutOfMemoryError({ threadId: 12 });
+    expect(unexpectedErrors(records(oom(12)), [allow])).toEqual([]);
+    expect(unexpectedErrors(records(oom(13)), [allow])).toHaveLength(1);
+  });
+
+  it("needs that answer in the traceback: a cut connection or another 500 stays an error", () => {
+    const allow = childOutOfMemoryError({ threadId: 12 });
+    expect(unexpectedErrors(records(oom(12, "httpx.ReadError")), [allow])).toHaveLength(1);
+    const other = OOM_EXCEPTION.replace("out of memory", "slot unavailable");
+    expect(unexpectedErrors(records(oom(12, other)), [allow])).toHaveLength(1);
+  });
+
+  it("does not cover a child that died", () => {
+    const died = oom(12).replace("thread_id=12", "thread_id=12; inference child exited 9");
+    expect(unexpectedErrors(records(died), [childOutOfMemoryError({ threadId: 12 })])).toHaveLength(
+      1
+    );
+  });
+
+  it("needs the conversation", () => {
+    expect(() => childOutOfMemoryError({})).toThrow(/threadId/);
   });
 });
 
