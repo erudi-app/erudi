@@ -228,7 +228,7 @@ def _contract_steps(job) -> list:
     return steps[start + 1 :]
 
 
-GATE = "steps.llama-inputs.outputs.run == 'true'"
+GATE = "steps.llama-inputs.outputs.run != 'false'"
 
 
 def test_the_decision_step_reads_the_base_and_the_ref_type(job):
@@ -240,6 +240,20 @@ def test_the_decision_step_reads_the_base_and_the_ref_type(job):
     assert "github.event.merge_group.base_sha" in base
     assert "github.event.before" in base
     assert "github.ref_type" in str(decide["env"])
+
+
+def test_the_decision_step_cannot_mask_a_script_failure(job):
+    (decide,) = [step for step in job["steps"] if step.get("id") == "llama-inputs"]
+    assert "|" not in decide["run"].replace("||", "")
+
+
+def test_the_gates_fail_closed(job):
+    """A decision that wrote no output runs the contract: only an explicit
+    ``false`` skips it."""
+    assert GATE.endswith("!= 'false'")
+    assert "llama-inputs.outputs.run == 'true'" not in "".join(
+        step["if"] for step in _contract_steps(job)
+    )
 
 
 def test_every_contract_step_is_gated_on_the_decision(job):

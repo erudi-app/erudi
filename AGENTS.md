@@ -172,7 +172,8 @@ frontend/src/
 
 These four workflows run on `pull_request` and again in the merge queue, on the
 candidate merged with `main` — so every change is validated twice, the second
-time against the code it will actually land beside. None of them filters on
+time against the code it will actually land beside (backend-ci also runs on `v*`
+tags, where it always runs the real-server contract). None of them filters on
 paths: a required check that a path filter skips never reports at all, which
 blocks the pull request forever.
 

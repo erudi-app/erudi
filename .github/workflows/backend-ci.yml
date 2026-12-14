@@ -212,11 +212,16 @@ jobs:
         run: |
           tag=""
           if [ "$REF_TYPE" = "tag" ]; then tag="--tag"; fi
-          python scripts/ci/llama_contract_infra.py inputs-changed --base "$BASE_SHA" $tag | tee -a "$GITHUB_OUTPUT"
+          # No pipe: a crash of the script fails the step instead of being
+          # masked by `tee`. The gates below are `run != 'false'`, so a step
+          # that wrote no output runs the contract too.
+          python scripts/ci/llama_contract_infra.py inputs-changed --base "$BASE_SHA" $tag > llama-inputs.out
+          cat llama-inputs.out
+          cat llama-inputs.out >> "$GITHUB_OUTPUT"
 
       - name: Fetch the llama.cpp submodule (real-server contract)
         id: llama-source
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run == 'true' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' }}
         timeout-minutes: 10
         run: |
           for attempt in 1 2 3; do
@@ -231,13 +236,13 @@ jobs:
 
       - name: Cache key of the contract's llama-server
         id: llama-key
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run == 'true' && steps.llama-source.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' }}
         timeout-minutes: 2
         run: echo "commit=$(git ls-tree HEAD backend/forks/llama-cpp | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Restore the contract's llama-server (cache)
         id: llama-cache
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run == 'true' && steps.llama-source.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' }}
         timeout-minutes: 10
         uses: actions/cache/restore@v6
         with:
@@ -247,26 +252,26 @@ jobs:
           key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
 
       - name: Verify the restored llama-server against its digest
-        if: ${{ !cancelled() && steps.llama-inputs.outputs.run == 'true' && steps.llama-cache.outputs.cache-hit == 'true' }}
+        if: ${{ !cancelled() && steps.llama-inputs.outputs.run != 'false' && steps.llama-cache.outputs.cache-hit == 'true' }}
         timeout-minutes: 2
         run: python scripts/ci/llama_contract_infra.py digest verify backend/artifacts/llama-cpp/cpu/bin/llama-server
 
       - name: Compile the contract's llama-server (cache miss)
         id: llama-compile
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run == 'true' && steps.llama-source.outcome == 'success' && steps.llama-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' && steps.llama-cache.outputs.cache-hit != 'true' }}
         timeout-minutes: 30
         run: bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
 
       - name: Record the compiled llama-server's digest
         id: llama-digest
-        if: ${{ !cancelled() && steps.llama-inputs.outputs.run == 'true' && steps.llama-compile.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && steps.llama-inputs.outputs.run != 'false' && steps.llama-compile.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         timeout-minutes: 2
         run: python scripts/ci/llama_contract_infra.py digest write backend/artifacts/llama-cpp/cpu/bin/llama-server
 
       # Written by pushes to main only (restored everywhere): a pull request
       # or a tag never writes a cache entry another run would trust.
       - name: Save the contract's llama-server (cache)
-        if: ${{ !cancelled() && steps.llama-inputs.outputs.run == 'true' && steps.llama-digest.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && steps.llama-inputs.outputs.run != 'false' && steps.llama-digest.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         timeout-minutes: 10
         uses: actions/cache/save@v6
         with:
@@ -276,7 +281,7 @@ jobs:
           key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
 
       - name: Real llama-server contract
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run == 'true' && steps.llama-source.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' }}
         timeout-minutes: 10
         env:
           ERUDI_LLAMA_CONTRACT_SERVER: ${{ github.workspace }}/backend/artifacts/llama-cpp/cpu/bin/llama-server
