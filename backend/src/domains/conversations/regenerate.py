@@ -1,7 +1,7 @@
 """Regenerate an answer: which message is answered again, and what it carried.
 
 A regenerate names the message whose answer it replaces (its user row: the
-answer's source message, any user row after the last compaction marker, a
+answer's source message, any user row below the summarized-zone boundary, a
 slipped-in one included). The conversation is truncated there on the edit's
 primitives (``src.domains.conversations.truncation``: the ``summarized_zone``
 rule, ``locate_at``): that row and everything after it leave both stores, and
@@ -46,7 +46,7 @@ from src.utils.pasted_images import decode_marker_path
 # The named message is gone (taken back) or is no user row of the
 # conversation.
 NOTHING_TO_REGENERATE = "nothing_to_regenerate"
-# The named message is above the conversation's last compaction marker: the
+# The named message is above the conversation's summarized-zone boundary: the
 # edit's reason (``truncation.SUMMARIZED_ZONE``), decided by the same rule
 # (``truncation.in_summarized_zone``).
 SUMMARIZED_ZONE = "summarized_zone"
