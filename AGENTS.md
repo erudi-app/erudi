@@ -224,30 +224,44 @@ the macOS runners, and is covered at the tag and on dispatch. The `paths` job
 skips the suite otherwise, which is why this workflow may filter. Its `n1` jobs
 play the N1 gate (`docs/dev/quality-gates.md`, "N1 in CI") on a backend started
 from the sources, one leg per job: `ubuntu-cpu` and `windows-cpu` on pull
-requests that touch the engine surface (`scripts/ci/n1_surface.py`, the
-calibration ledger excluded), `macos-mlx` when the MLX surface is touched too,
-every leg on dispatch. A leg starts the session, provisions its models through
-the app's own download (`--mode download`), runs `pytest tests/quality/n1` under
-each profile, then always stops and writes `n1-status-<leg>.json`; the status
-alone is its verdict (`scripts/ci/n1_leg.py verdict`: the job summary, an
-annotation, a failed job unless `PASS`), advisory on a pull request. The ledger
-it applies is the pull request's own, else `main`'s (the `ledger` job). It
-restores backend-ci's pip cache and the real-server contract's `llama-server`
-(verified against its digest; compiled on a miss, and always on Windows) and the
-smoke gate's e5 GGUF, read-only; the weights are downloaded by the app on every
-run, never cached. Dispatch inputs: `purpose` `run` runs every N1 leg, the
-suite and the mock contract; `calibrate` runs every N1 leg, records each leg's verdicts
+requests that touch the engine surface (`scripts/ci/n1_surface.py`: narrow on
+purpose, the inference binary and its build, the locks, the engines, the model
+factory and chat model, the embedder children, the wire contract and the
+quality gate itself; anything else, this workflow included, runs N1 by a
+dispatch on its branch, `gh workflow run quality.yml --ref <branch> -f
+purpose=run`), `macos-mlx` when the MLX surface is touched too, every leg on
+dispatch. A leg starts the session, provisions its models through the app's own
+download (`--mode download`), runs `pytest tests/quality/n1` under each profile,
+then always stops and writes `n1-status-<leg>.json`; the status alone is its
+verdict (`scripts/ci/n1_leg.py verdict`: the job summary, an annotation, a
+failed job unless `PASS`; `INFRA` when the requirements, the submodule, the
+compile or the e5 conversion failed before any session), advisory on a pull
+request. The job is bounded at 240 minutes, every step too, and the tests' bound
+is a deadline (`n1_leg.py budget`: the time left minus the reserve the steps
+after them need, at most 170) so the stop, the status and the uploads always
+run. The ledger it applies is the pull request's own, else `main`'s (the
+`ledger` job). It restores backend-ci's pip cache (by prefix) and the
+real-server contract's `llama-server` (verified against its digest; compiled on
+a miss, and always on Windows) read-only, and converts the e5 GGUF while the
+smoke gate's cache cannot be read from it; the weights are downloaded by the app
+on every run, never cached. Dispatch inputs: `purpose` `run` runs every N1 leg,
+the suite and the mock contract; `calibrate` runs every N1 leg, records each leg's verdicts
 (`scripts/ci/fold_calibration.py record`, the artifact `n1-calibration-<leg>`,
 kept 90 days), and the `calibration` job folds the last ten calibration and tag
 runs per leg into what may be armed, what to disarm and the risk bounds (it
-arms nothing); `frozen_from` is read by no job, so any non-empty value fails the
-run. `workflow_call` (inputs `frozen_from`, `stage`) is reserved for the release
-stages and refused while no job tests a frozen backend. A tag push runs the
-suite, not N1. Never in the merge queue, never at night (no `schedule`), nothing
-on a draft pull request. A new push cancels the pull request's own run; across
-pull requests at most one of its macOS jobs (mlx-integration, the macOS N1 leg)
-runs at a time (`concurrency: quality-macos`), and GitHub cancels a pending one
-when another queues: a cancelled job did not run, re-run it by hand. The MLX
+arms nothing), reading the records only through the runs the Actions API lists
+(dispatches on `main`, release runs on `v*` tags, of this repository) and
+stamping each with its run's metadata; `frozen_from` is read by no job, so any
+non-empty value fails the run. `workflow_call` (inputs `frozen_from`, `stage`)
+is reserved for the release stages and refused while no job tests a frozen
+backend; its groups carry the stage. A tag push runs the suite, not N1. Never in
+the merge queue, never at night (no `schedule`), nothing on a draft pull
+request. A new push cancels the pull request's own run; across pull requests
+each N1 leg runs one job at a time (`concurrency: quality-n1-<leg>`, one running
+and one pending, so the legs hold at most three of the organisation's 20 hosted
+runners), and at most one of its macOS jobs (mlx-integration, the macOS N1 leg)
+runs at a time (`quality-macos`); GitHub cancels a pending job when another
+queues: a cancelled job did not run, re-run it by hand. The MLX
 fixture skips instead of failing when it cannot run,
 so `scripts/ci/check_mlx_junit.py` reads the junit report and fails the job
 unless the sentinel test passed, none failed and every skip is one of the

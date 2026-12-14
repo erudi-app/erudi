@@ -291,7 +291,9 @@ def test_draft_pull_requests_run_nothing():
 def test_a_new_push_cancels_only_the_pull_requests_own_stale_run():
     data, _ = _workflow()
     assert data["concurrency"] == {
-        "group": "quality-${{ github.event.pull_request.number || github.run_id }}",
+        # A release stage's name keeps two stages of one release run apart.
+        "group": "quality-${{ github.event.pull_request.number || github.run_id }}"
+        "${{ inputs.stage && format('-{0}', inputs.stage) || '' }}",
         "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     }
     job = data["jobs"]["mlx-integration"]["concurrency"]
@@ -368,10 +370,28 @@ def test_a_release_stage_is_checked_then_refused(tmp_path):
         assert bad.returncode != 0 and "frozen_from must be" in bad.stdout, frozen
 
 
-def test_the_input_check_also_runs_on_a_release_stage():
+def test_the_input_check_runs_whenever_a_frozen_backend_is_asked_for():
+    # Either input alone is enough to run the refusal: a call that named only
+    # one of them must not slip past to the legs.
     (step,) = [s for s in _steps("paths") if s.get("name") == "Check the dispatch inputs"]
-    assert step["if"] == "github.event_name == 'workflow_dispatch' || inputs.stage != ''"
+    assert step["if"] == (
+        "github.event_name == 'workflow_dispatch' || inputs.frozen_from != ''"
+        " || inputs.stage != ''"
+    )
     assert step["env"]["STAGE"] == "${{ inputs.stage }}"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None, reason="runs the step under bash"
+)
+def test_a_frozen_source_without_a_stage_off_a_dispatch_is_refused(tmp_path):
+    result = _dispatch_check(tmp_path, STAGE="", FROZEN_FROM="release:v1.5.0", PURPOSE="")
+    assert result.returncode != 0
+
+
+def test_the_decision_has_no_release_stage_branch_yet():
+    (step,) = [s for s in _steps("paths") if s.get("name") == "Decide which jobs run"]
+    assert "CALLED" not in step.get("env", {}) and "workflow_call" not in step["run"]
 
 
 def test_mlx_integration_runs_the_marked_suite_and_guards_its_report():

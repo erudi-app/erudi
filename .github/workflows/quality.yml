@@ -59,9 +59,10 @@ permissions: {}
 
 # One run per pull request: a new push cancels the pull request's own run in
 # progress, never another pull request's. Tags and dispatches each get their
-# own group and are never cancelled.
+# own group and are never cancelled. A release stage's name is part of its
+# groups: two stages called from one release run share its run id.
 concurrency:
-  group: quality-${{ github.event.pull_request.number || github.run_id }}
+  group: quality-${{ github.event.pull_request.number || github.run_id }}${{ inputs.stage && format('-{0}', inputs.stage) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -89,10 +90,11 @@ jobs:
       # The inputs reach the shell through `env:` only, and are checked
       # before anything uses them. `frozen_from` fails closed: no job tests a
       # frozen backend, so a run that asks for one must not pass as if it had.
-      # A release stage (`stage` is set only by `workflow_call`) is checked,
-      # then refused for the same reason.
+      # A release stage (`workflow_call` sets `frozen_from` and `stage`) is
+      # checked, then refused for the same reason; either input alone runs
+      # the check.
       - name: Check the dispatch inputs
-        if: github.event_name == 'workflow_dispatch' || inputs.stage != ''
+        if: github.event_name == 'workflow_dispatch' || inputs.frozen_from != '' || inputs.stage != ''
         env:
           PURPOSE: ${{ inputs.purpose }}
           FROZEN_FROM: ${{ inputs.frozen_from }}
@@ -131,16 +133,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           PURPOSE: ${{ inputs.purpose }}
-          CALLED: ${{ inputs.stage != '' }}
         run: |
-          event="$EVENT"
-          if [ "$CALLED" = true ]; then
-            # A release stage: the tag's own push runs the integration suite
-            # and the mock contract.
-            event=workflow_call
-            echo "mlx=false" >> "$GITHUB_OUTPUT"
-            echo "hf=false" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > changed.txt
             git diff HEAD^1 HEAD -- backend/requirements > requirements.diff
             python3 scripts/ci/mlx_surface.py < changed.txt >> "$GITHUB_OUTPUT"
@@ -152,7 +146,7 @@ jobs:
             echo "mlx=true" >> "$GITHUB_OUTPUT"
             echo "hf=true" >> "$GITHUB_OUTPUT"
           fi
-          python3 scripts/ci/n1_leg.py legs --event "$event" --purpose "$PURPOSE" --changed changed.txt >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/n1_leg.py legs --event "$EVENT" --purpose "$PURPOSE" --changed changed.txt >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   # `pytest -m mlx_only` on Apple Silicon: the real mlx_vlm child, a real small
@@ -174,7 +168,7 @@ jobs:
     # by hand from the pull request's checks ("Re-run jobs"). A tag or a
     # dispatch gets a group of its own, so a pull request never cancels it.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}{1}', github.run_id, inputs.stage && format('-{0}', inputs.stage) || '') }}
       cancel-in-progress: false
     env:
       PYTHONUNBUFFERED: 1
@@ -418,19 +412,23 @@ jobs:
     # Runs when the ledger job failed too: its status is then GATE_RED.
     if: ${{ !cancelled() && needs.paths.result == 'success' && needs.paths.outputs.n1_legs != '[]' }}
     runs-on: ${{ matrix.os }}
-    # The longest step bounds below, and room for the rest. A hosted job
-    # cannot run past 360 minutes.
-    timeout-minutes: 355
+    # Every step is bounded. The tests step's bound is what the job has left
+    # before this one, minus the reserve the steps after it need (`Budget the
+    # tests`), so the stop, the status, the verdict and the uploads always
+    # run before the job ends. N1_JOB_MINUTES repeats this value.
+    timeout-minutes: 240
     continue-on-error: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    # The macOS leg shares mlx-integration's group: at most one macOS job of
-    # this workflow at a time across pull requests (the five macOS runners of
-    # the organisation are shared with the required checks); a cancelled job
-    # did not run, re-run it by hand. A tag or a dispatch gets a group of its
-    # own. The CPU legs are not limited.
+    # On pull requests, one running and one pending job per leg across every
+    # pull request (a third cancels the pending one: re-run it by hand), so
+    # the legs never hold more than three of the organisation's 20 hosted
+    # runners, shared with the required checks and the merge queue. The macOS
+    # leg shares mlx-integration's group: at most one macOS job of this
+    # workflow at a time. A dispatch gets groups of its own, per release
+    # stage when it is one.
     concurrency:
-      group: ${{ matrix.leg == 'macos-mlx' && (github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}', github.run_id)) || format('quality-n1-{0}-{1}', matrix.leg, github.run_id) }}
+      group: ${{ matrix.leg == 'macos-mlx' && (github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}{1}', github.run_id, inputs.stage && format('-{0}', inputs.stage) || '')) || (github.event_name == 'pull_request' && format('quality-n1-{0}', matrix.leg) || format('quality-n1-{0}-{1}{2}', matrix.leg, github.run_id, inputs.stage && format('-{0}', inputs.stage) || '')) }}
       cancel-in-progress: false
     strategy:
       fail-fast: false
@@ -440,30 +438,44 @@ jobs:
       PYTHONUNBUFFERED: 1
       N1_LEG: ${{ matrix.leg }}
       VENV_BIN: ${{ matrix.venv_bin }}
+      # The job's bound (timeout-minutes above), the minutes the steps after
+      # the tests need (their bounds and a margin for the job's own setup),
+      # and the most the tests may take.
+      N1_JOB_MINUTES: 240
+      N1_RESERVE_MINUTES: 36
+      N1_TESTS_MAX_MINUTES: 170
     defaults:
       run:
         shell: bash # git-bash on Windows
     steps:
+      - name: Start the clock
+        timeout-minutes: 1
+        run: echo "N1_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout code
+        timeout-minutes: 5
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
         id: python
+        timeout-minutes: 5
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
       - name: Find the pip cache folder
         id: pip-cache
+        timeout-minutes: 2
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
-      # Restore only: no job of this workflow writes a cache entry. The key
-      # is the one actions/setup-python gives backend-ci's leg of this OS
-      # (same Python, same requirement files); the prefix restores the
-      # nearest entry when the exact one is gone.
+      # Restore only: no job of this workflow writes a cache entry. The
+      # prefix restores the newest entry backend-ci wrote for this OS; the key
+      # is not expected to match exactly (actions/setup-python's own key names
+      # the OS version on Linux).
       - name: Restore backend-ci's pip cache
+        timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}
@@ -473,14 +485,29 @@ jobs:
       # The session folder: never at the top of a disk (the orphan sweep
       # looks for its data root in command lines).
       - name: Prepare the session folder
+        timeout-minutes: 1
         run: |
           session="$RUNNER_TEMP/n1-session"
           mkdir -p "$session"
           echo "ERUDI_QUALITY_SESSION=$session" >> "$GITHUB_ENV"
 
+      # As release.yml: drop preinstalled bloat the leg never uses (about
+      # 20 GB) so the models, the venv and the compile fit.
+      - name: Free disk space (ubuntu)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                      /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
       # As backend-ci: the dev entrypoint, within the versions of the leg's
       # prod lock, so the backend runs on what a release ships.
       - name: Create venv & install requirements
+        id: install
+        timeout-minutes: 20
         env:
           N1_LOCK: ${{ matrix.lock }}
           N1_REQS: ${{ matrix.reqs }}
@@ -499,11 +526,13 @@ jobs:
       - name: Cache key of the contract's llama-server
         id: llama-key
         if: matrix.cpu && runner.os == 'Linux'
+        timeout-minutes: 1
         run: echo "commit=$(git ls-tree HEAD backend/forks/llama-cpp | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Restore the contract's llama-server (cache)
         id: llama-cache
         if: matrix.cpu && runner.os == 'Linux'
+        timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -513,18 +542,24 @@ jobs:
 
       - name: Verify the restored llama-server against its digest
         if: steps.llama-cache.outputs.cache-hit == 'true'
+        timeout-minutes: 2
         run: python scripts/ci/llama_contract_infra.py digest verify backend/artifacts/llama-cpp/cpu/bin/llama-server
 
-      # The smoke gate's key: written there, read here.
+      # The smoke gate's key. That cache is written on pull request and
+      # merge-queue refs only, which neither a dispatch nor another pull
+      # request can read: it misses until a writer on main exists, and the
+      # leg then converts the GGUF itself (bounded below).
       - name: Restore the KB embedding GGUF (cache)
         id: e5-cache
         if: matrix.cpu
+        timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: backend/artifacts/kb-embedder
           key: e5-gguf-${{ runner.os }}-${{ hashFiles('scripts/dev/backend/build_e5_gguf.py', 'scripts/dev/backend/e5-conversion.patch') }}
 
       - name: Fetch the llama.cpp submodule
+        id: submodule
         if: matrix.cpu && (steps.llama-cache.outputs.cache-hit != 'true' || steps.e5-cache.outputs.cache-hit != 'true')
         timeout-minutes: 10
         run: |
@@ -539,6 +574,7 @@ jobs:
           exit 1
 
       - name: Compile llama-server (cache miss)
+        id: compile
         if: matrix.cpu && steps.llama-cache.outputs.cache-hit != 'true'
         timeout-minutes: 45
         run: |
@@ -555,11 +591,13 @@ jobs:
       # binary loads and its libraries resolve.
       - name: Check llama-server starts
         if: matrix.cpu
+        timeout-minutes: 2
         run: backend/artifacts/llama-cpp/cpu/bin/llama-server --version
 
       # As the smoke gate: the conversion runs in its own venv from the OS's
       # build lock, hash-checked, never on PATH.
       - name: Produce the KB embedding GGUF (cache miss)
+        id: e5
         if: matrix.cpu && steps.e5-cache.outputs.cache-hit != 'true'
         timeout-minutes: 30
         run: |
@@ -577,6 +615,7 @@ jobs:
 
       - name: Download the ledger
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/download-artifact@v8
         with:
           name: n1-ledger
@@ -585,6 +624,7 @@ jobs:
       # The leg's models and profiles, from the matrix (models.json); the
       # plan's table goes to the log.
       - name: Plan the leg
+        timeout-minutes: 5
         run: |
           cd backend
           py=venv/$VENV_BIN/python
@@ -624,13 +664,22 @@ jobs:
           echo "provision $SECONDS" >> "$ERUDI_QUALITY_SESSION/timings.txt"
           exit "$rc"
 
+      # What the job has left for the tests: its bound, minus the time spent,
+      # minus the reserve; at most N1_TESTS_MAX_MINUTES, 0 when too little
+      # remains for a scenario (the tests then do not start).
+      - name: Budget the tests
+        id: budget
+        if: steps.start.outcome == 'success'
+        timeout-minutes: 1
+        run: python scripts/ci/n1_leg.py budget --started "$N1_JOB_START" --job-minutes "$N1_JOB_MINUTES" --reserve-minutes "$N1_RESERVE_MINUTES" --max-minutes "$N1_TESTS_MAX_MINUTES" >> "$GITHUB_OUTPUT"
+
       # One pytest per profile, the backend restarted on the same root
       # between them. Each test carries its own timeout (n1/plan.py); this
-      # step's bounds the whole.
+      # step's bound is the budget.
       - name: Run the N1 scenarios
-        if: steps.start.outcome == 'success'
+        if: steps.start.outcome == 'success' && steps.budget.outputs.minutes != '0'
         continue-on-error: true
-        timeout-minutes: 240
+        timeout-minutes: ${{ fromJSON(steps.budget.outputs.minutes || '1') }}
         run: |
           cd backend
           py=venv/$VENV_BIN/python
@@ -671,20 +720,38 @@ jobs:
           python -m tests.quality.session status --models tests/quality/models.json --out "$ERUDI_QUALITY_SESSION/n1-status-$N1_LEG.json" --ledger ../n1-ledger/calibration.json
 
       # The leg's verdict: PASS or the job fails. The job summary shows the
-      # status, its reasons, the gates red, the alerts and the timings.
+      # status, its reasons, the gates red, the alerts and the timings. A
+      # failure of the network or the toolchain before any session started
+      # (requirements, submodule, compile, e5 conversion) is INFRA.
       - name: Verdict
         if: always()
+        timeout-minutes: 2
         env:
           ADVISORY: ${{ github.event_name == 'pull_request' }}
+          BEFORE_SESSION: install=${{ steps.install.outcome }} submodule=${{ steps.submodule.outcome }} compile=${{ steps.compile.outcome }} e5=${{ steps.e5.outcome }}
         run: |
-          advisory=()
-          if [ "$ADVISORY" = true ]; then advisory=(--advisory); fi
-          python scripts/ci/n1_leg.py verdict --status "$ERUDI_QUALITY_SESSION/n1-status-$N1_LEG.json" --leg "$N1_LEG" --ledger-source n1-ledger/ledger-source.json --timings "$ERUDI_QUALITY_SESSION/timings.txt" --session "$ERUDI_QUALITY_SESSION" "${advisory[@]}"
+          options=()
+          if [ "$ADVISORY" = true ]; then options+=(--advisory); fi
+          for step in $BEFORE_SESSION; do options+=(--before-session "$step"); done
+          python scripts/ci/n1_leg.py verdict --status "$ERUDI_QUALITY_SESSION/n1-status-$N1_LEG.json" --leg "$N1_LEG" --ledger-source n1-ledger/ledger-source.json --timings "$ERUDI_QUALITY_SESSION/timings.txt" --session "$ERUDI_QUALITY_SESSION" "${options[@]}"
 
-      # A calibration run (a `calibrate` dispatch, a release stage) keeps its
-      # results for the fold: the record of every verdict, kept 90 days.
+      - name: Report the free disk
+        if: always()
+        timeout-minutes: 1
+        run: |
+          {
+            echo ""
+            echo "Free disk at the end of the leg:"
+            echo '```'
+            df -h "$RUNNER_TEMP"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # A calibration run (a `calibrate` dispatch) keeps its results for the
+      # fold: the record of every verdict, kept 90 days.
       - name: Record the calibration run
         if: always() && needs.paths.outputs.calibration != ''
+        timeout-minutes: 2
         env:
           KIND: ${{ needs.paths.outputs.calibration }}
         run: |
@@ -692,6 +759,7 @@ jobs:
 
       - name: Upload the status
         if: always()
+        timeout-minutes: 3
         uses: actions/upload-artifact@v7
         with:
           name: n1-status-${{ matrix.leg }}
@@ -702,6 +770,7 @@ jobs:
 
       - name: Upload the calibration record
         if: always() && needs.paths.outputs.calibration != ''
+        timeout-minutes: 3
         uses: actions/upload-artifact@v7
         with:
           name: n1-calibration-${{ matrix.leg }}
@@ -715,6 +784,7 @@ jobs:
       # results, the junit reports and the backend's own logs.
       - name: Upload the session
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: n1-session-${{ matrix.leg }}
@@ -729,12 +799,14 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  # A calibration run's fold: the records of this run and of the last
-  # calibration and tag runs before it (their `n1-calibration-<leg>`
-  # artifacts, read through the Actions API), against main's ledger, models
-  # and scenarios. It publishes what may be armed, what to disarm and the
-  # risk bounds (the job summary, the `n1-fold` artifact); it
-  # arms nothing: arming is a pull request on main's calibration.json.
+  # A calibration run's fold: the records of the last calibration and tag
+  # runs, this one included, against main's ledger, models and scenarios.
+  # Every record comes through the runs the Actions API lists (a calibration
+  # dispatch on main, a release run on a v* tag, of this repository) and is
+  # stamped with its run's metadata, never taken on its own word. It
+  # publishes what may be armed, what to disarm and the risk bounds (the job
+  # summary, the `n1-fold` artifact); it arms nothing: arming is a pull
+  # request on main's calibration.json.
   calibration:
     name: calibration fold
     needs: [paths, n1]
@@ -764,20 +836,12 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Download this run's records
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          pattern: n1-calibration-*
-          path: records/current
-          merge-multiple: true
-
-      - name: Fetch the earlier runs' records
+      - name: Fetch the calibration records
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/ci/fold_calibration.py fetch --repo "$GITHUB_REPOSITORY" --leg ubuntu-cpu --leg windows-cpu --leg macos-mlx --limit "$WINDOW" --exclude-run "$GITHUB_RUN_ID" --out records/previous
+          python3 scripts/ci/fold_calibration.py fetch --repo "$GITHUB_REPOSITORY" --repository-id "$GITHUB_REPOSITORY_ID" --leg ubuntu-cpu --leg windows-cpu --leg macos-mlx --limit "$WINDOW" --out records
 
       - name: Fold the calibration runs
         run: |
