@@ -1,0 +1,182 @@
+"""The GitHub release API, as the release's quality stages use it.
+
+    from release_api import ReleaseApi
+    api = ReleaseApi("erudi-app/erudi", token=os.environ["GH_TOKEN"])
+    release = api.find("v1.5.0")       # exactly one release with that tag
+
+A release is found by listing the repository's releases, never through
+`releases/tags/<tag>`, which ignores drafts: a draft is listed only to a token
+that may write the repository's contents, so the same lookup finds a draft at
+a release run (`contents: write`) and only published releases elsewhere
+(`contents: read`). Two releases on one tag are refused, never chosen between.
+
+The token goes on each request as an unredirected header: an asset download
+answers with a redirect to storage, which never receives it.
+
+Every failure is an `ApiError`; `infra` is true for the network (no answer, a
+reset, a timeout, a transfer cut short) and for a 429 or a 5xx, the classes a
+retry may clear, false for any other answer (a 403, a 404, a 422).
+
+Standard library only (`scripts/ci/fetch_draft_backend.py` and
+`scripts/ci/release_quality.py` load it by path).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable
+
+API_URL = "https://api.github.com"
+PER_PAGE = 100
+MAX_PAGES = 10  # a thousand releases: far beyond this repository's
+TIMEOUT_S = 60
+CHUNK = 1 << 20
+
+
+class ApiError(Exception):
+    def __init__(self, detail: str, infra: bool):
+        super().__init__(detail)
+        self.detail = detail
+        self.infra = infra
+
+
+class ReleaseApi:
+    def __init__(
+        self,
+        repo: str,
+        token: str | None = None,
+        api_url: str = API_URL,
+        opener: Callable[..., Any] | None = None,
+    ):
+        self.repo = repo
+        self.token = token
+        self.api_url = api_url.rstrip("/")
+        self._open = opener or urllib.request.urlopen
+
+    # ---------------------------------------------------------- transport
+
+    def _request(
+        self,
+        method: str,
+        url: str,
+        data: bytes | None = None,
+        accept: str = "application/vnd.github+json",
+        content_type: str | None = None,
+    ) -> urllib.request.Request:
+        if not url.startswith("https://") and not url.startswith(self.api_url):
+            url = f"{self.api_url}{url}"
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header("Accept", accept)
+        request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        if content_type:
+            request.add_header("Content-Type", content_type)
+        if self.token:
+            # Unredirected: a download redirects to storage, which must never
+            # receive the token.
+            request.add_unredirected_header("Authorization", f"Bearer {self.token}")
+        return request
+
+    def _call(self, request: urllib.request.Request, sink: Callable[[Any], Any] | None = None):
+        what = f"{request.get_method()} {request.full_url.split('?')[0]}"
+        try:
+            with self._open(request, timeout=TIMEOUT_S) as response:
+                return sink(response) if sink else response.read()
+        except urllib.error.HTTPError as exc:
+            infra = exc.code == 429 or exc.code >= 500
+            raise ApiError(f"{what}: HTTP {exc.code} {exc.reason}", infra=infra) from exc
+        except (
+            urllib.error.URLError,
+            ConnectionError,
+            TimeoutError,
+            http.client.HTTPException,
+        ) as exc:
+            raise ApiError(f"{what}: {exc}", infra=True) from exc
+
+    def _json(self, method: str, path: str, body: Any = None) -> Any:
+        data = json.dumps(body).encode() if body is not None else None
+        raw = self._call(
+            self._request(method, path, data, content_type="application/json" if data else None)
+        )
+        try:
+            return json.loads(raw) if raw else None
+        except ValueError as exc:
+            raise ApiError(f"{method} {path}: not JSON: {exc}", infra=False) from exc
+
+    # ---------------------------------------------------------------- read
+
+    def releases(self) -> list[dict]:
+        """Every release the token may see, newest first."""
+        found: list[dict] = []
+        for page in range(1, MAX_PAGES + 1):
+            batch = self._json(
+                "GET", f"/repos/{self.repo}/releases?per_page={PER_PAGE}&page={page}"
+            )
+            if not isinstance(batch, list):
+                raise ApiError("the release listing is not a list", infra=False)
+            found.extend(batch)
+            if len(batch) < PER_PAGE:
+                break
+        return found
+
+    @staticmethod
+    def pick(releases: list[dict], tag: str) -> dict:
+        """The one release of the tag: none or several is a LookupError."""
+        matches = [r for r in releases if r.get("tag_name") == tag]
+        if len(matches) != 1:
+            raise LookupError(f"{len(matches)} releases carry the tag {tag}, not one")
+        return matches[0]
+
+    def find(self, tag: str) -> dict:
+        return self.pick(self.releases(), tag)
+
+    def release(self, release_id: int) -> dict:
+        return self._json("GET", f"/repos/{self.repo}/releases/{int(release_id)}")
+
+    def download_asset(self, asset_id: int, dest: Path) -> tuple[int, str]:
+        """The asset's bytes into `dest`: (their size, their sha256)."""
+        request = self._request(
+            "GET",
+            f"/repos/{self.repo}/releases/assets/{int(asset_id)}",
+            accept="application/octet-stream",
+        )
+
+        def sink(response):
+            digest = hashlib.sha256()
+            size = 0
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = response.read(CHUNK)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+            return size, digest.hexdigest()
+
+        return self._call(request, sink)
+
+    # --------------------------------------------------------------- write
+
+    def delete_asset(self, asset_id: int) -> None:
+        self._call(self._request("DELETE", f"/repos/{self.repo}/releases/assets/{int(asset_id)}"))
+
+    def upload_asset(self, release: dict, name: str, data: bytes, content_type: str) -> None:
+        base = str(release["upload_url"]).split("{", 1)[0]
+        url = f"{base}?{urllib.parse.urlencode({'name': name})}"
+        self._call(self._request("POST", url, data, content_type=content_type))
+
+    def update_body(self, release_id: int, body: str) -> None:
+        self._json("PATCH", f"/repos/{self.repo}/releases/{int(release_id)}", {"body": body})
+
+
+def from_environment(repo: str) -> ReleaseApi:
+    """The API with the run's token (`GH_TOKEN`, else `GITHUB_TOKEN`)."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    return ReleaseApi(repo, token=token, api_url=os.environ.get("GITHUB_API_URL", API_URL))

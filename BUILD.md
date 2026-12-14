@@ -616,16 +616,49 @@ electron-builder. From PowerShell every `-c.` argument needs quotes (see
 [Windows (CUDA)](#windows-cuda)). macOS signing and notarization happen
 on the `mac-arm` leg only.
 
+### The quality stages
+
+Once the five build legs are done (`needs: build`, whatever they concluded),
+`release.yml` runs two quality stages on the draft they published, each a call of
+`.github/workflows/release-quality.yml` (details: `docs/dev/quality-gates.md`,
+"The release stages"):
+
+| Job | Stage | Installers | Legs |
+|---|---|---|---|
+| `Quality (n1)` | `n1` | `Erudi-<version>.AppImage`, `Erudi-Setup-<version>.exe`, `Erudi-<version>-arm64-mac.zip` | `ubuntu-cpu`, `windows-cpu`, `macos-mlx` |
+| `Quality (cudabundle)` | `cudabundle` | `Erudi-<version>-cuda.AppImage`, `Erudi-Setup-<version>-cuda.exe` | `cudabundle-linux`, `cudabundle-win` |
+
+Each stage fetches every leg's installer from the draft
+(`scripts/ci/fetch_draft_backend.py fetch --source draft`, checked against the
+size and sha256 digest the API gives), unpacks the frozen backend from it on the
+leg's own OS (`extract`: the AppImage's `--appimage-extract`, 7-Zip for the
+NSIS setup and its `app-64.7z`, `ditto` for the macOS zip), and plays N1 on it
+with small real models downloaded by the app itself (`quality.yml`, `frozen_from:
+release:<tag>`). The CUDA installers run on runners without a GPU: their backend
+selects the CPU engine and the CPU `llama-server` they ship beside the CUDA one,
+on a subset of the scenarios. The stage then annotates the **draft**, and only a
+draft: each leg's `n1-status-<leg>.json` among its assets, and the stage's
+"Quality" block in its notes (`scripts/ci/release_quality.py annotate`). A
+missing status is `GATE_RED`. A stage never stops the draft from existing; a
+red stage is a red run and a red block. Re-running a failed leg re-runs its
+stage's annotation.
+
+Before a release, `release-quality-rehearsal.yml` (`workflow_dispatch`, input
+`tag`) plays the same two stages on a release already published, with read-only
+tokens: nothing is written to that release, the statuses stay in the run's
+artifacts and each stage's block goes to its job summary.
+
 ### Draft, QA, promote
 
 A tag publishes a **draft** GitHub Release (`releaseType: draft` in
 `electron-builder.yml`). electron-updater's feed 404s while a release is
-drafted, so no installed client is touched.
+drafted, so no installed client is touched. The quality stages above annotate
+it once the build legs are done.
 
 Promotion is a separate manual step: `.github/workflows/release-promote.yml`
 (`workflow_dispatch`, takes the tag as input). It refuses to publish unless all
 five platform legs of the tag's `release.yml` run concluded green, which
 prevents a partial release with a missing `latest-*.yml` feed.
 
-Between the two, run the manual QA pass on the real signed artifact:
-`docs/dev/release-qa-checklist.md`.
+Between the two, once the draft's "Quality" blocks are read, run the manual QA
+pass on the real signed artifact: `docs/dev/release-qa-checklist.md`.

@@ -200,7 +200,8 @@ and must not carry the CUDA runtime. Neither runs
 inference: no CI job runs a llama.cpp model, only the release QA pass on real
 hardware does. The exceptions are in `quality.yml`, below: it runs the MLX engine
 on a real model, and its N1 legs run small real models on the CPU engine and the
-MLX engine from the sources.
+MLX engine, from the sources or, at a release, on the frozen backend of the
+draft's installers.
 
 Not a gate either, and it must never become a required check:
 **`quality.yml`**, the tests on real models and against the real Hub. Its
@@ -222,21 +223,28 @@ collaborators; the agent layer the end-to-end tests also go through
 (`runner.py`, `chat_model.py`) is left off it, because it changes too often for
 the macOS runners, and is covered at the tag and on dispatch. The `paths` job
 skips the suite otherwise, which is why this workflow may filter. Its `n1` jobs
-play the N1 gate (`docs/dev/quality-gates.md`, "N1 in CI") on a backend started
-from the sources, one leg per job: `ubuntu-cpu` and `windows-cpu` on pull
+play the N1 gate (`docs/dev/quality-gates.md`, "N1 in CI"), one leg per job, on
+a backend started from the sources: `ubuntu-cpu` and `windows-cpu` on pull
 requests that touch the engine surface (`scripts/ci/n1_surface.py`: narrow on
 purpose, the inference binary and its build, the locks, the engines, the model
 factory and chat model, the embedder children, the wire contract and the
 quality gate itself; anything else, this workflow included, runs N1 by a
 dispatch on its branch, `gh workflow run quality.yml --ref <branch> -f
-purpose=run`), `macos-mlx` when the MLX surface is touched too, every leg on
-dispatch. A leg starts the session, provisions its models through the app's own
+purpose=run`), `macos-mlx` when the MLX surface is touched too, the three on
+dispatch. With `frozen_from: release:vX.Y.Z` (a release stage, a frozen
+dispatch) the legs of a stage play instead the frozen backend unpacked from
+that release's installers (`scripts/ci/fetch_draft_backend.py`: `n1`, the
+three legs on the Linux AppImage, the Windows CPU setup and the macOS zip;
+`cudabundle`, `cudabundle-win` and `cudabundle-linux` on the two CUDA
+installers, without a GPU, so `CPU_Engine` and the CPU `llama-server` they
+ship, on a subset of the scenarios); a frozen leg builds nothing, restores no
+cache, installs the test tools alone and never runs the suite. A leg starts the session, provisions its models through the app's own
 download (`--mode download`), runs `pytest tests/quality/n1` under each profile,
 then always stops and writes `n1-status-<leg>.json`; the status alone is its
 verdict (`scripts/ci/n1_leg.py verdict`: the job summary, an annotation, a
 failed job unless `PASS`; `INFRA` when the requirements, the submodule, the
-compile or the e5 conversion failed before any session), advisory on a pull
-request. The job is bounded at 240 minutes, every step too, and the tests' bound
+compile, the e5 conversion or, on a frozen leg, the installer's fetch failed for
+the network before any session), advisory on a pull request. The job is bounded at 240 minutes, every step too, and the tests' bound
 is a deadline (`n1_leg.py budget`: the time left minus the reserve the steps
 after them need, at most 170) so the stop, the status and the uploads always
 run. The ledger it applies is the pull request's own, else `main`'s (the
@@ -244,17 +252,22 @@ run. The ledger it applies is the pull request's own, else `main`'s (the
 real-server contract's `llama-server` (verified against its digest; compiled on
 a miss, and always on Windows) read-only, and converts the e5 GGUF while the
 smoke gate's cache cannot be read from it; the weights are downloaded by the app
-on every run, never cached. Dispatch inputs: `purpose` `run` runs every N1 leg,
-the suite and the mock contract; `calibrate` runs every N1 leg, records each leg's verdicts
+on every run, never cached. Dispatch inputs: `purpose` `run` runs the three N1
+legs, the suite and the mock contract; `calibrate` runs them and records each
+leg's verdicts
 (`scripts/ci/fold_calibration.py record`, the artifact `n1-calibration-<leg>`,
 kept 90 days), and the `calibration` job folds the last ten calibration and tag
 runs per leg into what may be armed, what to disarm and the risk bounds (it
 arms nothing), reading the records only through the runs the Actions API lists
 (dispatches on `main`, release runs on `v*` tags, of this repository) and
-stamping each with its run's metadata; `frozen_from` is read by no job, so any
-non-empty value fails the run. `workflow_call` (inputs `frozen_from`, `stage`)
-is reserved for the release stages and refused while no job tests a frozen
-backend; its groups carry the stage. A tag push runs the suite, not N1. Never in
+stamping each with its run's metadata; `frozen_from` (`release:vX.Y.Z`, a
+published release) and `stage` (`n1` or `cudabundle`) replay a release stage,
+its installers fetched by the workflow's own `fetch` job with its read-only
+token. `workflow_call` (inputs `frozen_from`, `stage`, no purpose) is the
+release stages' entry: `release-quality.yml` at a release run, which records
+each leg as a tag calibration run, and `release-quality-rehearsal.yml`; a call
+without its frozen source is refused, and its groups and ledger artifact carry
+the stage. A tag push runs the suite, not N1. Never in
 the merge queue, never at night (no `schedule`), nothing on a draft pull
 request. A new push cancels the pull request's own run; across pull requests
 each N1 leg runs one job at a time (`concurrency: quality-n1-<leg>`, one running
@@ -271,6 +284,30 @@ separate step that reports without gating: it failed once on the runner and
 passes on a Mac, and the cause is not established; it stays advisory until it
 is. On a failure the step keeps the whole response in the assertion and the
 child's log (`ERUDI_TEST_ARTIFACTS_DIR`), and the job uploads both.
+
+**The release's quality stages** (`docs/dev/quality-gates.md`, "The release
+stages"). Once `release.yml`'s five build legs have published the draft, two
+jobs call `release-quality.yml` (`needs: build`, `if: !cancelled()`, granting
+`contents: write` and `actions: read`, no secret): `Quality (n1)` and
+`Quality (cudabundle)`. Each names its stage's legs, fetches each leg's
+installer from the draft (`fetch-draft`, `contents: write`: a draft is listed
+only to a token that may write), calls `quality.yml` with `frozen_from:
+release:<tag>` and `stage`, then `annotate` (`contents: write`,
+`scripts/ci/release_quality.py`) refuses any release that is not a draft before
+writing, puts each leg's `n1-status-<leg>.json` among the draft's assets (a
+missing status as `GATE_RED`) and rewrites the stage's "Quality" block between
+its own markers in the draft's notes. A stage never stops the draft from
+existing; a red leg is a red run and a red block, which the maintainer reads
+before the QA pass and the promotion (`release-promote.yml` counts the build
+legs only). No caller takes a `quality-` concurrency group (quality.yml's own).
+`release-quality-rehearsal.yml` (`workflow_dispatch`, `tag`) makes the same two
+calls on a published release with read-only tokens only, renders each stage's
+block to its job summary and keeps the statuses in the run's artifacts; it holds
+the place of the macOS end-to-end suite at a tag (`e2e-mac`), skipped by name
+for a tag older than `frontend/e2e`. `backend/tests/test_release_workflows.py`
+holds the permissions (each caller grants what its callee declares), the two
+stages, the draft-only annotation, the rehearsal's read-only tokens and the
+triggers (no `schedule`, no `pull_request_target`).
 
 ## Logs
 

@@ -11,6 +11,11 @@ git tag vX.Y.Z && git push --tags
 CI (release.yml): build backend + app, sign + notarize (mac) → publish DRAFT
         │
         ▼
+CI (release-quality.yml, two stages): N1 on the draft's frozen backend, small
+real models, no GPU → statuses as draft assets + a "Quality" block per stage
+in the draft's notes
+        │
+        ▼
 QA tester downloads the DRAFT artifact for their platform, runs the scenarios
 below on the EXACT signed bits (same appId, same data dir — no modifications)
         │
@@ -21,6 +26,20 @@ OK → promote: un-draft + write changelog → latest*.yml goes live → clients
 
 A draft is **never** offered by electron-updater (its feed 404s while drafted), so
 clients are untouched until the maintainer promotes it.
+
+## Read the draft's Quality blocks first
+
+Before downloading anything, read the draft's notes: the release run writes one
+"Quality" block per stage (`n1`: the Linux, Windows CPU and macOS installers;
+`cudabundle`: the two CUDA installers, run without a GPU), each between its own
+markers, with one row per leg, its status and its first reason; each leg's
+`n1-status-<leg>.json` is among the draft's assets. Start the QA pass once the
+`n1` block reads `PASS`. A red block points at its run: read each red leg's job
+summary (`docs/dev/quality-gates.md`, "Reading a run"). `GATE_RED` on a contract
+is a defect: fix it on `main`, delete the draft and the tag, and tag again.
+`INFRA` is the network: re-run the failed leg from the release run, which also
+rewrites the block. A stage whose block is missing did not run its annotation:
+read the release run.
 
 ## Why we test the draft as-is (no isolation tooling)
 
@@ -225,6 +244,9 @@ When all assigned artifacts pass:
    `llama-server` contract (the `Real llama-server contract` step of the ubuntu
    leg), and `release.yml` does not wait on it, so a red step there blocks the
    promotion by hand.
+5. Read both "Quality" blocks of the draft's notes once more: the promote
+   workflow counts the build legs only, so a stage that is not `PASS` blocks
+   the promotion by hand.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the
 > artifacts built + published, never that inference works on real GPU hardware —

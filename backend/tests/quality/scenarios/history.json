@@ -6,6 +6,11 @@
       "#809",
       "#810"
     ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "conversation": {
         "reasoning_effort": "none"
@@ -36,6 +41,11 @@
     "id": "n1.history.retract",
     "covers": [
       "#814"
+    ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
     ],
     "setup": {
       "conversation": {
@@ -78,6 +88,11 @@
       "#812",
       "#825"
     ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "conversation": {
         "reasoning_effort": "none"
@@ -116,6 +131,11 @@
     "id": "n1.history.stop_mid_answer",
     "covers": [
       "#249"
+    ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
     ],
     "setup": {
       "conversation": {
@@ -164,6 +184,11 @@
     "id": "n1.history.queue",
     "covers": [
       "#808"
+    ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
     ],
     "setup": {
       "conversation": {

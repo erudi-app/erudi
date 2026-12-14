@@ -96,7 +96,9 @@ from typing import Any, Callable, Iterable
 
 SCHEMA = 1
 KINDS = ("calibrate", "tag")
-LEGS = ("ubuntu-cpu", "windows-cpu", "macos-mlx")
+# Every N1 leg (scripts/ci/n1_leg.py): the source legs, and the CUDA
+# installers' legs, which record at release tags only.
+LEGS = ("ubuntu-cpu", "windows-cpu", "macos-mlx", "cudabundle-win", "cudabundle-linux")
 REFS = ("refs/heads/main", "refs/tags/v*")
 WINDOW = 10
 MIN_RUNS = 5

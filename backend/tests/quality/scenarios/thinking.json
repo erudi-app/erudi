@@ -11,6 +11,11 @@
         "thinking"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "conversation": {
         "reasoning_effort": "low"

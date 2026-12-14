@@ -4,6 +4,7 @@ ledger a leg applies, and the leg's verdict.
     python scripts/ci/n1_leg.py legs --event pull_request --changed changed.txt
     python scripts/ci/n1_leg.py legs --event workflow_dispatch --purpose run|calibrate
     python scripts/ci/n1_leg.py legs --event push
+    python scripts/ci/n1_leg.py legs --event push|workflow_dispatch [--purpose ...] --stage n1|cudabundle
     python scripts/ci/n1_leg.py ledger --event <event> --tree <calibration.json> \\
         --tree-commit <sha> --main <calibration.json of main> --main-commit <sha> --out <dir>
     python scripts/ci/n1_leg.py budget --started <epoch s> --job-minutes 240 \\
@@ -16,11 +17,17 @@ ledger a leg applies, and the leg's verdict.
 matrix of the legs the run plays (each entry: the leg, its runner, its venv
 folder, its requirements, the OS part of backend-ci's pip cache key, whether
 it runs the CPU engine), and ``calibration=<calibrate|>``, the kind of
-calibration run this is (empty when it is none). A pull request plays the CPU
-legs when it touches the engine surface (`n1_surface.py`), and the macOS leg
-when it touches the MLX surface (`mlx_surface.py`) as well; a dispatch plays
-every leg; a tag push none (the tag's N1 is the release stage, on the frozen
-backend, which no job runs yet: the workflow refuses a call before it asks).
+calibration run this is (empty when it is none). From the sources, a pull
+request plays the CPU legs when it touches the engine surface
+(`n1_surface.py`), and the macOS leg when it touches the MLX surface
+(`mlx_surface.py`) as well; a dispatch plays the three source legs; a tag
+push none. ``--stage`` asks for a release stage on a frozen backend (a run
+with `frozen_from`): the stage's legs (`STAGES`: `n1`, the three legs on each
+installer's backend; `cudabundle`, the two CUDA installers' backend on a
+runner without a GPU), recorded as a `tag` calibration run at a release run
+(a tag push), as a `calibrate` one on a `calibrate` dispatch, and not at all
+otherwise (a `run` dispatch, the rehearsal). A pull request never asks for a
+stage.
 
 ``budget`` prints ``minutes=<N>`` for the tests step's bound: what the job has
 left before its own bound (``--job-minutes`` since ``--started``) minus the
@@ -96,9 +103,37 @@ LEGS: dict[str, dict] = {
         "pip_os": "macOS-arm64",
         "cpu": False,
     },
+    # The CUDA installers' frozen backend, at a release only: a runner has no
+    # GPU, so the backend selects the CPU engine and runs the CPU
+    # llama-server the CUDA installers ship beside the CUDA one. `reqs` and
+    # `lock` name the CUDA entrypoints; a frozen leg installs no backend.
+    "cudabundle-win": {
+        "leg": "cudabundle-win",
+        "os": "windows-2022",
+        "venv_bin": "Scripts",
+        "reqs": "win-cuda.txt",
+        "lock": "win-cuda-prod.txt",
+        "pip_os": "Windows-x64",
+        "cpu": True,
+    },
+    "cudabundle-linux": {
+        "leg": "cudabundle-linux",
+        "os": "ubuntu-latest",
+        "venv_bin": "bin",
+        "reqs": "linux-cuda.txt",
+        "lock": "linux-cuda-prod.txt",
+        "pip_os": "Linux-x64",
+        "cpu": True,
+    },
 }
 CPU_LEGS = ("ubuntu-cpu", "windows-cpu")
-EVERY_LEG = ("ubuntu-cpu", "windows-cpu", "macos-mlx")
+# The legs a run from the sources plays (a pull request, a dispatch).
+SOURCE_LEGS = ("ubuntu-cpu", "windows-cpu", "macos-mlx")
+# The release stages, on a frozen backend (`frozen_from`).
+STAGES = {
+    "n1": SOURCE_LEGS,
+    "cudabundle": ("cudabundle-win", "cudabundle-linux"),
+}
 PURPOSES = ("run", "calibrate")
 # Under this, no N1 scenario can finish: the tests are not started.
 MIN_TEST_MINUTES = 10
@@ -119,15 +154,23 @@ def _say(message: str) -> None:
 # ------------------------------------------------------------------ legs
 
 
-def decide(event: str, purpose: str = "", changed: list[str] | None = None) -> tuple:
+def decide(
+    event: str, purpose: str = "", changed: list[str] | None = None, stage: str = ""
+) -> tuple:
     """(the legs a run plays, its calibration kind)."""
+    if stage:
+        # A release stage on a frozen backend: a release run (a tag push) is a
+        # tag calibration run, a `calibrate` dispatch a calibration run.
+        if event == "push":
+            return STAGES[stage], "tag"
+        return STAGES[stage], "calibrate" if purpose == "calibrate" else ""
     if event == "pull_request":
         n1 = _load(HERE / "n1_surface.py", "n1_surface").touches_n1(changed or [])
         mlx = _load(HERE / "mlx_surface.py", "mlx_surface").touches_mlx(changed or [])
         legs = (CPU_LEGS + (("macos-mlx",) if mlx else ())) if n1 else ()
         return legs, ""
     if event == "workflow_dispatch":
-        return EVERY_LEG, "calibrate" if purpose == "calibrate" else ""
+        return SOURCE_LEGS, "calibrate" if purpose == "calibrate" else ""
     return (), ""
 
 
@@ -171,10 +214,15 @@ def cmd_legs(args) -> int:
         except OSError as exc:
             _say(f"cannot read {args.changed}: {exc}")
             return USAGE
-    if args.event == "workflow_dispatch" and args.purpose not in PURPOSES:
+    if args.stage and args.event == "pull_request":
+        _say("a pull request plays the sources, never a release stage")
+        return USAGE
+    # A release stage called from a dispatch (the rehearsal) has no purpose.
+    allowed = PURPOSES + (("",) if args.stage else ())
+    if args.event == "workflow_dispatch" and args.purpose not in allowed:
         _say(f"purpose must be one of {PURPOSES}")
         return USAGE
-    legs, calibration = decide(args.event, args.purpose, changed)
+    legs, calibration = decide(args.event, args.purpose, changed, args.stage)
     print("n1_legs=" + json.dumps([LEGS[leg] for leg in legs], separators=(",", ":")))
     print(f"calibration={calibration}")
     return DONE
@@ -415,6 +463,12 @@ def _parser() -> argparse.ArgumentParser:
         choices=("pull_request", "workflow_dispatch", "push"),
     )
     legs.add_argument("--purpose", default="")
+    legs.add_argument(
+        "--stage",
+        default="",
+        choices=("", *STAGES),
+        help="a release stage on a frozen backend (frozen_from)",
+    )
     legs.add_argument("--changed", help="the changed paths, one per line (pull request)")
     legs.set_defaults(handler=cmd_legs)
 

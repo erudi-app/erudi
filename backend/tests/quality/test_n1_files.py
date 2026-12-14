@@ -33,7 +33,29 @@ from tests.quality.session.status import armed_gates
 QUALITY = Path(__file__).resolve().parent
 DATABASE = QUALITY.parents[1] / "src" / "database"
 SNAPSHOTS = {"gguf": "catalog_snapshot_gguf.json", "mlx": "catalog_snapshot_mlx.json"}
-LEG_FORMAT = {"ubuntu-cpu": "gguf", "windows-cpu": "gguf", "macos-mlx": "mlx"}
+LEG_FORMAT = {
+    "ubuntu-cpu": "gguf",
+    "windows-cpu": "gguf",
+    "macos-mlx": "mlx",
+    "cudabundle-win": "gguf",
+    "cudabundle-linux": "gguf",
+}
+# The CUDA installers' frozen backend, played at a release tag on a runner
+# without a GPU: two small models through the CPU engine, and the scenarios
+# of the stream, the answer's form, reasoning effort none, the download, the
+# ingestion and the engine's lifecycle (no history gesture, no title, no
+# sentinel, no reasoning effort low).
+CUDA_BUNDLE_LEGS = ("cudabundle-win", "cudabundle-linux")
+CUDA_BUNDLE_MODELS = {"qwen3-0.6b", "qwen3-1.7b"}
+CUDA_BUNDLE_SCENARIOS = {
+    "n1.format.plain",
+    "n1.format.french",
+    "n1.format.follow_up",
+    "n1.thinking.none",
+    "n1.engine.selected",
+    "n1.engine.unload_reload",
+    "n1.ingest.small_corpus",
+}
 LISTINGS = QUALITY / "fixtures" / "hub_listings.json"
 # The families of checks: stream, form, reasoning, ingestion, title, lifecycle,
 # history, sentinel; tools and knowledge base, compaction, vision, edit.
@@ -103,10 +125,29 @@ def test_the_models_file_follows_the_schema(specs):
 
 
 @pytest.mark.unit
-def test_every_leg_has_its_models_and_no_cuda_leg_exists(specs):
+def test_every_leg_has_its_models_and_none_runs_a_cuda_engine(specs):
+    from tests.quality.engine.checks import LEG_ENGINES
+
     for leg in LEGS:
         assert n1_plan.leg_models(specs, leg), f"no model on {leg}"
-    assert not any("cuda" in leg for spec in specs.values() for leg in spec.legs)
+    # No runner has a GPU: the CUDA installers' legs run their CPU engine.
+    assert set(LEG_ENGINES) == set(LEG_FORMAT)
+    assert "CUDA_Engine" not in LEG_ENGINES.values()
+    for leg in CUDA_BUNDLE_LEGS:
+        assert LEG_ENGINES[leg] == "CPU_Engine"
+
+
+@pytest.mark.unit
+def test_the_cuda_bundles_play_the_release_subset(specs, scenarios):
+    for leg in CUDA_BUNDLE_LEGS:
+        assert {m.key for m in n1_plan.leg_models(specs, leg)} == CUDA_BUNDLE_MODELS
+        cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
+        ran = {c.scenario for c in cells if c.status == "run"}
+        assert ran == CUDA_BUNDLE_SCENARIOS, (leg, sorted(ran ^ CUDA_BUNDLE_SCENARIOS))
+    # Every other leg keeps every scenario it played before the subset.
+    for scenario in scenarios:
+        if scenario.legs is not None and scenario.id not in CUDA_BUNDLE_SCENARIOS:
+            assert not scenario.legs & set(CUDA_BUNDLE_LEGS), scenario.id
 
 
 def _format(spec):

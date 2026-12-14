@@ -357,7 +357,7 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 
 ## The N1 gate
 
-N1 plays small real models through the backend the session starts, on the hosted runners: two CPU legs (`ubuntu-cpu`, `windows-cpu`, `CPU_Engine`, GGUF) and one macOS leg (`macos-mlx`, `MLX_Engine` on Apple Silicon). There is no CUDA leg.
+N1 plays small real models through the backend the session starts, on the hosted runners: two CPU legs (`ubuntu-cpu`, `windows-cpu`, `CPU_Engine`, GGUF) and one macOS leg (`macos-mlx`, `MLX_Engine` on Apple Silicon), from the sources or from a release's frozen backend. At a release, two more legs play the frozen backend of the CUDA installers (`cudabundle-win`, `cudabundle-linux`): no runner has a GPU, so that backend finds no NVIDIA driver and selects `CPU_Engine`, which runs the CPU `llama-server` the CUDA installers ship beside the CUDA one. No leg runs `CUDA_Engine`.
 
 ### The N1 matrix (`models.json`)
 
@@ -365,8 +365,8 @@ A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a ro
 
 | Key | Repository | Weights | Legs | Capabilities | Family |
 |---|---|---|---|---|---|
-| `qwen3-0.6b` | `Qwen/Qwen3-0.6B-GGUF` | `Qwen3-0.6B-Q8_0.gguf`, 0.64 GB | CPU | thinking | qwen3 |
-| `qwen3-1.7b` | `unsloth/Qwen3-1.7B-GGUF` (by link) | `Qwen3-1.7B-Q4_K_M.gguf`, 1.11 GB | CPU | thinking, tools | qwen3 |
+| `qwen3-0.6b` | `Qwen/Qwen3-0.6B-GGUF` | `Qwen3-0.6B-Q8_0.gguf`, 0.64 GB | CPU, CUDA installers | thinking | qwen3 |
+| `qwen3-1.7b` | `unsloth/Qwen3-1.7B-GGUF` (by link) | `Qwen3-1.7B-Q4_K_M.gguf`, 1.11 GB | CPU, CUDA installers | thinking, tools | qwen3 |
 | `gemma3-1b` | `lmstudio-community/gemma-3-1b-it-GGUF` | `gemma-3-1b-it-Q4_K_M.gguf`, 0.81 GB | CPU | — | gemma3 |
 | `llama3.2-1b` | `lmstudio-community/Llama-3.2-1B-Instruct-GGUF` | `Llama-3.2-1B-Instruct-Q4_K_M.gguf`, 0.81 GB | CPU | — | llama3 |
 | `qwen3.5-0.8b` | `lmstudio-community/Qwen3.5-0.8B-GGUF` | `Qwen3.5-0.8B-Q4_K_M.gguf`, 0.53 GB, and its projector `mmproj-Qwen3.5-0.8B-BF16.gguf`, 0.21 GB | CPU | thinking, vision | qwen3.5 |
@@ -377,7 +377,7 @@ A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a ro
 | `llama3.2-1b-mlx` | `mlx-community/Llama-3.2-1B-Instruct-4bit` | 0.71 GB | macOS | — | llama3 |
 | `qwen3.5-0.8b-mlx` | `mlx-community/Qwen3.5-0.8B-4bit` | 0.66 GB | macOS | thinking, vision | qwen3.5 |
 
-About 4.1 GB per CPU leg and 3.7 GB on macOS. The vision model of each leg plays only the vision scenarios (`"scenarios": ["n1.vision."]`, prefixes of the scenario ids a model plays; absent, every scenario that applies), and it is the smallest vision model of the catalog that runs on its engine (Qwen3.5 0.8B: `qwen35` in the pinned llama.cpp, `qwen3_5` in the pinned mlx-vlm). Every model plays under `default`; `qwen3-1.7b` also under `ctx4096`, `kb_systematic` and `web_offline`, `qwen3-1.7b-mlx` under `kb_systematic` and `web_offline` (the MLX engine does not read `ERUDI_CTX`). `test_n1_files.py` holds the file to its schema, the 40-hex revisions, the catalog, the recorded listings and the app's pick over them, offline; one opt-in test (`ERUDI_TEST_NETWORK=1`) asks the Hub for each revision's metadata, never a weight, and checks it is public, ungated, lists exactly the recorded files, and holds every pinned file with that content and size (a stale listing fails it: refresh `fixtures/hub_listings.json`).
+About 4.1 GB per CPU leg, 3.7 GB on macOS and 1.75 GB per CUDA installer leg. The vision model of each leg plays only the vision scenarios (`"scenarios": ["n1.vision."]`, prefixes of the scenario ids a model plays; absent, every scenario that applies), and it is the smallest vision model of the catalog that runs on its engine (Qwen3.5 0.8B: `qwen35` in the pinned llama.cpp, `qwen3_5` in the pinned mlx-vlm). Every model plays under `default`; `qwen3-1.7b` also under `ctx4096`, `kb_systematic` and `web_offline`, `qwen3-1.7b-mlx` under `kb_systematic` and `web_offline` (the MLX engine does not read `ERUDI_CTX`). `test_n1_files.py` holds the file to its schema, the 40-hex revisions, the catalog, the recorded listings and the app's pick over them, offline; one opt-in test (`ERUDI_TEST_NETWORK=1`) asks the Hub for each revision's metadata, never a weight, and checks it is public, ungated, lists exactly the recorded files, and holds every pinned file with that content and size (a stale listing fails it: refresh `fixtures/hub_listings.json`).
 
 ### The N1 scenarios (`scenarios/*.json`)
 
@@ -398,6 +398,8 @@ The structural files hold contracts (Σ) only; the capacity checks (Κ) live in 
 | `vision.json` | every model's vision verdict; on the vision models a red square, its colour asked; on one text model per leg, a red square sent anyway, then a turn | V1; V2, V3; V4 |
 | `capacity.json` | every model: three sentences in French, then in Spanish | R5 (at most 150 words), R6, R7 |
 | `edit.json` | from 1B parameters, once the app has `edit_message` (`requires.app_capabilities`; the backend is there, the capability is `planned` until PR-5 makes it `active` in `coverage.json`, so N1 plans it `not_measured` until then): a fact stated and repeated, then that message edited into another (#846), asking for the fact | O2 (the control), H6, B4 |
+
+The CUDA installers' legs play a subset, on `qwen3-0.6b` and `qwen3-1.7b`: the stream and the answer's form (`format.json`), reasoning effort `none` (`thinking.json`: T2; T3 needs a model without reasoning, which these two are not), the engine and its lifecycle (`engine.json`), the ingestion (`ingest.json`), and the download that provisions them. The history gestures, the title, reasoning effort `low` and the sentinel list the legs they play on (`legs`), never a CUDA installer's (`test_n1_files.py` holds the subset).
 
 Every scenario names the issues it protects (`covers`). Every step but the sentinel's (which never reaches the backend) carries M5, or the `@protocol` group that holds it. A step with R1, R3 or V2 (a contract a small model can miss now and then) runs three samples on three paraphrases, and C4's compaction three samples; a scenario with a capacity check runs three samples; the others run one sample.
 
@@ -471,7 +473,7 @@ On the CPU legs the ingestion needs the e5 GGUF the installers ship, which a sou
 
 ### N1 in CI (`quality.yml`)
 
-The `n1` jobs of `.github/workflows/quality.yml` play N1 on the hosted runners, on a backend started from the sources of the commit under test, one job per leg: `n1 (ubuntu-cpu)` on `ubuntu-latest`, `n1 (windows-cpu)` on `windows-2022`, `n1 (macos-mlx)` on `macos-15`. None is a required check.
+The `n1` jobs of `.github/workflows/quality.yml` play N1 on the hosted runners, one job per leg: `n1 (ubuntu-cpu)` on `ubuntu-latest`, `n1 (windows-cpu)` on `windows-2022`, `n1 (macos-mlx)` on `macos-15`, and at a release `n1 (cudabundle-win)` on `windows-2022` and `n1 (cudabundle-linux)` on `ubuntu-latest`. The backend is started from the sources of the commit under test (a source run), or, with `frozen_from: release:vX.Y.Z` (a frozen run), it is the frozen backend unpacked from that release's installers (below, "A frozen leg"). None is a required check.
 
 **When.** `scripts/ci/n1_leg.py legs` decides, in the `paths` job:
 
@@ -479,12 +481,14 @@ The `n1` jobs of `.github/workflows/quality.yml` play N1 on the hosted runners, 
 |---|---|---|
 | pull request (ready, not a draft) touching the engine surface (`scripts/ci/n1_surface.py`) | `ubuntu-cpu`, `windows-cpu`; `macos-mlx` too when it also touches the MLX surface (`scripts/ci/mlx_surface.py`) | no |
 | pull request off the engine surface (a change to `calibration.json` alone included) | none | — |
-| `workflow_dispatch`, `purpose: run` | every leg (and `mlx-integration`, `hf-mock-contract`) | no |
-| `workflow_dispatch`, `purpose: calibrate` | every leg (no `mlx-integration`, no `hf-mock-contract`) | yes |
+| `workflow_dispatch`, `purpose: run` | the three source legs (and `mlx-integration`, `hf-mock-contract`) | no |
+| `workflow_dispatch`, `purpose: calibrate` | the three source legs (no `mlx-integration`, no `hf-mock-contract`) | yes (`calibrate`) |
+| `workflow_dispatch` with `frozen_from` (and `stage`, `n1` by default) | the stage's legs on that published release's frozen backend (no `mlx-integration`, no `hf-mock-contract`) | only with `purpose: calibrate` |
 | `push` of a `v*` tag | none (the tag's N1 is the release stage) | — |
-| `workflow_call` (inputs `frozen_from: release:vX.Y.Z`, `stage: n1` or `cudabundle`) | refused (below) | — |
+| `workflow_call` from a release run (`release-quality.yml`: `frozen_from: release:<tag>`, `stage: n1` or `cudabundle`) | the stage's legs on the draft's frozen backend | yes (`tag`) |
+| `workflow_call` from the rehearsal (`release-quality-rehearsal.yml`) | the stage's legs on a published release's frozen backend | no |
 
-`workflow_call` is the release stages' entry, on the frozen backend of the draft. No job tests a frozen backend yet: the `paths` job checks the inputs, then refuses every call (either input alone runs the check), so a stage never passes on the sources; a dispatch's `frozen_from` is refused the same way. No `schedule` (nothing runs at night) and no `merge_group`. On a pull request the legs are advisory (`continue-on-error`): a red leg is a warning annotation and a red job, never a blocked merge. On a dispatch a leg that is not `PASS` fails the run.
+The stages are `scripts/ci/n1_leg.py`'s `STAGES`: `n1` holds `ubuntu-cpu`, `windows-cpu` and `macos-mlx`, `cudabundle` holds `cudabundle-win` and `cudabundle-linux`. A run from the sources never plays a CUDA installer's leg. The `paths` job checks the inputs first, through `env:`: a dispatch carries `purpose: run` or `calibrate`; a call carries none, and must name its frozen source (`frozen_from: release:vX.Y.Z`, `^release:v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$`) and its stage, so a stage never runs on the sources instead; either input alone runs the check. A frozen run never runs `mlx-integration` nor `hf-mock-contract` (the tag push runs them on its own). No `schedule` (nothing runs at night) and no `merge_group`. On a pull request the legs are advisory (`continue-on-error`): a red leg is a warning annotation and a red job, never a blocked merge. On a dispatch or a release stage a leg that is not `PASS` fails the run.
 
 The engine surface is narrow on purpose: what decides how a model is served and read. It holds the llama.cpp submodule and the CPU build scripts, the e5 GGUF conversion, the locks (every requirement change regenerates them), the engines, the model factory and the chat model, the embedder children (`embedder_child.py`, `llama_embedder.py`, `mlx_embedder.py`), the wire contract, the quality engine, session, plan, scenarios, corpus and model matrix, and the N1 tooling (`n1_leg.py`, `n1_surface.py`, `fold_calibration.py`). The rest of the backend (the agent runner, the domains, the core, persistence, the launcher) and this workflow are off it; so is the calibration ledger (arming a gate is a policy change). Any change runs N1 on demand, on its own branch:
 
@@ -492,7 +496,11 @@ The engine surface is narrow on purpose: what decides how a model is served and 
 gh workflow run quality.yml --ref <branch> -f purpose=run
 ```
 
-The dispatch runs the branch's workflow file and sources on every leg (and `mlx-integration`), applying `main`'s ledger; read it as you would the pull request's own legs. A change to `quality.yml` is validated that way.
+The dispatch runs the branch's workflow file and sources on the three source legs (and `mlx-integration`), applying `main`'s ledger; read it as you would the pull request's own legs. A change to `quality.yml` is validated that way. A frozen dispatch replays a release stage on a published release's backend, the workflow and the quality engine of the branch driving it:
+
+```bash
+gh workflow run quality.yml -f purpose=run -f frozen_from=release:v1.4.2 -f stage=n1
+```
 
 **Cost.** A leg holds a hosted runner up to four hours (its bound) and downloads its models every run (about 3.4 GB per CPU leg, 3 GB on macOS, plus the e5 conversion while its cache misses). Measured on the 30 pull requests before the filter was set: a filter over the whole backend ran N1 on 21 of them, about 50 runs in 8 days, some 9,500 CPU-leg minutes and 390 GB downloaded; the narrow surface runs it on 10 of 30, about half of that. The organisation (GitHub Free) has 20 hosted runners at once, 5 of them macOS, shared with the required checks and the merge queue; on pull requests the legs take at most three of them (below, "Concurrency").
 
@@ -500,20 +508,21 @@ The dispatch runs the branch's workflow file and sources on every leg (and `mlx-
 
 | Job | Needs | What it does | Permissions |
 |---|---|---|---|
-| `paths` | — | checks the inputs, decides the legs (`n1_legs`, a matrix) and whether the run is a calibration run (`calibration`: `calibrate` or empty) | `contents: read` |
-| `ledger` | `paths` | picks the ledger the legs apply (`n1_leg.py ledger`): the pull request's own tree, else `main`'s (a sparse checkout of `main`); uploads it with where it came from as the artifact `n1-ledger`; a ledger that cannot be read is not uploaded | `contents: read` |
-| `n1` | `paths`, `ledger` | one leg per matrix entry, below; runs even when `ledger` failed (its status is then `GATE_RED`) | `contents: read` |
-| `calibration` | `paths`, `n1` | on a calibration run only: the fold, below | `contents: read`, `actions: read` |
+| `paths` | — | checks the inputs, decides the legs (`n1_legs`, a matrix), whether the run is a calibration run (`calibration`: `calibrate`, `tag` or empty) and the frozen release's tag (`frozen_tag`, empty on a source run) | `contents: read` |
+| `fetch` | `paths` | a frozen run that is not a release run (a frozen dispatch, the rehearsal): one job per leg, `fetch_draft_backend.py fetch --source published`, the installer and its manifest handed on as the artifact `n1-frozen-<leg>` (below, "A frozen leg"). A release run's draft is fetched by `release-quality.yml` | `contents: read` |
+| `ledger` | `paths` | picks the ledger the legs apply (`n1_leg.py ledger`): the pull request's own tree, else `main`'s (a sparse checkout of `main`); uploads it with where it came from as the artifact `n1-ledger` (`n1-ledger-<stage>` in a frozen run: the two stages of a release run share its artifacts); a ledger that cannot be read is not uploaded | `contents: read` |
+| `n1` | `paths`, `ledger`, `fetch` | one leg per matrix entry, below; runs even when `ledger` failed (its status is then `GATE_RED`), and when `fetch` was skipped | `contents: read` |
+| `calibration` | `paths`, `n1` | on a `calibrate` dispatch only: the fold, below | `contents: read`, `actions: read` |
 
 **A leg.** Each step runs from the repository root under bash (git-bash on Windows); the session folder is `$RUNNER_TEMP/n1-session` (`ERUDI_QUALITY_SESSION`).
 
 1. The clock: the first step records when the job started (`N1_JOB_START`), for the tests' budget. On ubuntu, as `release.yml` does, the leg frees about 20 GB of preinstalled tools it never uses, with `df -h /` before and after.
-2. The venv: backend-ci's dev entrypoint within the leg's prod lock (`scripts/ci/check_backend_lock.py constraints`).
-3. On the CPU legs, what `CPU_Engine`, the embedder and the sentinel run: `backend/artifacts/llama-cpp/cpu/bin/llama-server` and the e5 GGUF. On ubuntu the server is backend-ci's real-server contract build, restored with its exact key (`llama-server-contract-<OS>-<submodule commit>-<build script hash>`, written by backend-ci on `main`) and verified against its digest (`llama_contract_infra.py digest verify`: a mismatch fails the leg); a miss compiles it (`build-llamacpp-cpu-linux.sh`). Windows has no cached build: the leg compiles it with the release's script (`build-llamacpp-cpu-win.ps1`). Either way `llama-server --version` must start. The e5 GGUF is looked up under the smoke gate's key (`e5-gguf-<OS>-<hash>`), but that cache is written on pull request and merge-queue refs only, which neither a dispatch nor another pull request can read: it misses until a writer on `main` exists, and the leg converts the GGUF itself as the smoke gate does, in its own venv from the build lock (bounded at 30 minutes).
+2. The venv: backend-ci's dev entrypoint within the leg's prod lock (`scripts/ci/check_backend_lock.py constraints`). A frozen leg runs the release's own backend: its venv holds the test tools alone (`pytest`, `pytest-asyncio`, `pytest-timeout`, at the pins of `backend/requirements/meta/dev.txt`).
+3. On a source run's CPU legs, what `CPU_Engine`, the embedder and the sentinel run: `backend/artifacts/llama-cpp/cpu/bin/llama-server` and the e5 GGUF. On ubuntu the server is backend-ci's real-server contract build, restored with its exact key (`llama-server-contract-<OS>-<submodule commit>-<build script hash>`, written by backend-ci on `main`) and verified against its digest (`llama_contract_infra.py digest verify`: a mismatch fails the leg); a miss compiles it (`build-llamacpp-cpu-linux.sh`). Windows has no cached build: the leg compiles it with the release's script (`build-llamacpp-cpu-win.ps1`). Either way `llama-server --version` must start. The e5 GGUF is looked up under the smoke gate's key (`e5-gguf-<OS>-<hash>`), but that cache is written on pull request and merge-queue refs only, which neither a dispatch nor another pull request can read: it misses until a writer on `main` exists, and the leg converts the GGUF itself as the smoke gate does, in its own venv from the build lock (bounded at 30 minutes). A frozen leg builds, converts and restores nothing: it unpacks its installer (below, "A frozen leg"), and `--version` starts the installer's CPU `llama-server`.
 4. `python -m tests.quality.n1.plan --leg <leg>` prints the plan to the log and gives the models (`--models`) and the profiles (`--profiles`).
 5. The session, from `backend/`, with the venv's Python:
    ```bash
-   python -m tests.quality.session start --leg <leg> --profile <first profile>
+   python -m tests.quality.session start --leg <leg> --profile <first profile> [--backend-exe <frozen backend>]
    python -m tests.quality.session provision --models tests/quality/models.json --mode download --model <key> ...
    # for each profile, the backend restarted between them (`profile <name>`):
    python -m pytest tests/quality/n1 --confcutdir=tests/quality -m quality -rs -p no:cacheprovider --junitxml=<session>/junit-<profile>.xml
@@ -525,33 +534,52 @@ The dispatch runs the branch's workflow file and sources on every leg (and `mlx-
    python -m tests.quality.session status --models tests/quality/models.json --out <session>/n1-status-<leg>.json --ledger ../n1-ledger/calibration.json
    ```
    `stop` first; the status covers the leg's whole matrix, never `--model`, and always applies a ledger (a missing one is `GATE_RED`).
-7. Always: `python scripts/ci/n1_leg.py verdict` reads the status through `read_status` (missing or unreadable: `GATE_RED`), writes the job summary (the status; the ledger applied, where from and how many triplets it arms; the reasons; the infra causes; the alerts, D1b among them; the gates red; the probation count; each run's verdict counts; the bytes provisioned; the seconds each step took) and prints the annotation: an error, or a warning on a pull request, carrying the status and its first reason, plus one warning per alert. It exits 0 for `PASS` only, which is what fails or passes the job. It is told the outcome of the steps before the session (`--before-session`: the requirements, the submodule, the compile, the e5 conversion): when no session started and one of them failed, the network or the toolchain stopped the leg, and the verdict writes an `INFRA` status naming the step over the session's `GATE_RED` ("no quality session was started"). Then `df -h` of the runner's work disk goes to the summary.
-8. On a calibration run: `python scripts/ci/fold_calibration.py record` (below).
+7. Always: `python scripts/ci/n1_leg.py verdict` reads the status through `read_status` (missing or unreadable: `GATE_RED`), writes the job summary (the status; the ledger applied, where from and how many triplets it arms; the reasons; the infra causes; the alerts, D1b among them; the gates red; the probation count; each run's verdict counts; the bytes provisioned; the seconds each step took) and prints the annotation: an error, or a warning on a pull request, carrying the status and its first reason, plus one warning per alert. It exits 0 for `PASS` only, which is what fails or passes the job. It is told the outcome of the steps before the session (`--before-session`: the requirements, the submodule, the compile, the e5 conversion, and on a frozen leg `fetch`, `failure` only when the network stopped the installer's fetch): when no session started and one of them failed, the network or the toolchain stopped the leg, and the verdict writes an `INFRA` status naming the step over the session's `GATE_RED` ("no quality session was started"). Then `df -h` of the runner's work disk goes to the summary.
+8. On a calibration run (a `calibrate` dispatch, a release run's stage): `python scripts/ci/fold_calibration.py record` (below).
 9. Always, the artifacts.
 
 | Artifact | Holds | Kept |
 |---|---|---|
-| `n1-ledger` | the ledger applied (`calibration.json`) and `ledger-source.json` (`source`, `commit`, `armed`) | 14 days |
+| `n1-frozen-<leg>` | a frozen run's installer for the leg and its `manifest.json` (or the manifest alone, saying why the fetch failed), uploaded by the fetch | 3 days |
+| `n1-ledger` (`n1-ledger-<stage>` in a frozen run) | the ledger applied (`calibration.json`) and `ledger-source.json` (`source`, `commit`, `armed`) | 14 days |
 | `n1-status-<leg>` | `n1-status-<leg>.json` | 30 days |
 | `n1-session-<leg>` | the session's records (`session.json`, `run-*.json`, `stop-*.json`), the backend's and the sentinel's output, the results, the junit reports, `timings.txt` and `root/logs/`; never the weights nor the database | 14 days |
 | `n1-calibration-<leg>` | the run's calibration record (calibration runs only) | 90 days |
-| `n1-fold` | the fold (calibration runs only) | 90 days |
+| `n1-fold` | the fold (`calibrate` dispatches only) | 90 days |
 
 A re-run attempt replaces each artifact of its leg.
 
+**A frozen leg.** With `frozen_from`, the leg tests the backend a release froze, inside the installer a user downloads (`scripts/ci/fetch_draft_backend.py`, standard library only):
+
+| Leg | Installer | The backend inside it |
+|---|---|---|
+| `ubuntu-cpu` | `Erudi-<version>.AppImage` | `squashfs-root/resources/backend/backend` (`--appimage-extract`, no FUSE) |
+| `windows-cpu` | `Erudi-Setup-<version>.exe` | `resources/backend/backend.exe`, in the NSIS installer's application archive (`$PLUGINSDIR/app-64.7z`), both opened with 7-Zip |
+| `macos-mlx` | `Erudi-<version>-arm64-mac.zip` | `Erudi.app/Contents/Resources/backend/backend` (`ditto -x -k`, which keeps the modes, the links and the signatures) |
+| `cudabundle-linux` | `Erudi-<version>-cuda.AppImage` | as `ubuntu-cpu` |
+| `cudabundle-win` | `Erudi-Setup-<version>-cuda.exe` | as `windows-cpu` |
+
+The fetch (`fetch_draft_backend.py fetch`, in the `fetch` job or in `release-quality.yml`) finds the release of the tag by listing the repository's releases (`scripts/ci/release_api.py`; `releases/tags/<tag>` ignores drafts, and a draft is listed only to a token that may write the contents), requires it to be a draft at a release run (`--source draft`) and published otherwise (`--source published`), downloads the leg's installer (the token never goes to the storage the download redirects to) and checks its size and the sha256 digest the API gives. It writes `manifest.json` (the leg, the tag, the release, the asset and the sha256 of the bytes written, `error`) and hands the folder on as `n1-frozen-<leg>`, the installer with it when the fetch succeeded. The network is tried three times; then the error is `infra`. No single release on the tag, a release of the other kind, an installer missing (its build leg did not publish it) or bytes unlike their digest: `defect`.
+
+On the leg, `fetch_draft_backend.py extract` checks the installer against the manifest (leg, tag, size, sha256), unpacks it into `$RUNNER_TEMP/n1-frozen/app`, requires the backend executable and, except on macOS, exactly one CPU `llama-server` under its `artifacts/llama-cpp/cpu/bin` (the CUDA installers ship it beside the CUDA one), and writes `N1_BACKEND_EXE` and `ERUDI_QUALITY_LLAMA_SERVER` (the sentinel's server) to `$GITHUB_ENV`. The session then starts that backend (`--backend-exe`). A manifest whose fetch failed, or any check that does not hold, fails the step: no session starts and the status is `GATE_RED`, the cause in the step's annotation and the job summary; only a fetch the network stopped makes it `INFRA` (`before_session=failure`, read by the verdict). The frozen bench reads no cache: the frozen backend, its `llama-server` and its e5 GGUF are the installer's.
+
+The frozen leg runs the quality engine, the scenarios and the model matrix of the run's checkout (a release run's tag, a dispatch's branch), and the ledger of `main`.
+
 **Bounds.** The job is bounded at 240 minutes and every step has its own bound. The tests step's bound is a deadline: `n1_leg.py budget` gives it what the job has left since the first step, minus `N1_RESERVE_MINUTES` (36: the bounds of every step after the tests, 31, and a margin for the job's own setup), at most `N1_TESTS_MAX_MINUTES` (170), and 0 under 10 minutes (the tests then do not start, and the status names the missing runs). Whatever the steps before took, the stop, the status, the verdict and the uploads run before the job ends. `test_n1_ci.py` computes the reserve from the steps' bounds and holds it. A step that runs out is a red status: its run started without a result, or the model was never provisioned (provisioning is bounded at 60 minutes).
 
-**Caches.** Restore only: no job of the workflow writes a cache entry. A leg restores the newest pip entry backend-ci wrote for its OS, by prefix (`setup-python-<OS>-<arch>-`: `actions/setup-python`'s own key names the OS version on Linux, so no exact match is assumed), the contract's `llama-server` and, once a writer on `main` exists, the e5 GGUF. The N1 weights are not cached: the gate's provisioning *is* the app's download (`--mode download`, a user's row, with its capabilities computed by the app), which a cache cannot feed without testing something else (`--mode pin` switches a catalog row to files on disk, which is not a user's state), and the Actions cache budget goes to `main`'s entries. The leg's job summary shows the seconds the provisioning took and the bytes it brought.
+**Caches.** Restore only: no job of the workflow writes a cache entry, and a frozen leg restores none. A source leg restores the newest pip entry backend-ci wrote for its OS, by prefix (`setup-python-<OS>-<arch>-`: `actions/setup-python`'s own key names the OS version on Linux, so no exact match is assumed), the contract's `llama-server` and, once a writer on `main` exists, the e5 GGUF. The N1 weights are not cached: the gate's provisioning *is* the app's download (`--mode download`, a user's row, with its capabilities computed by the app), which a cache cannot feed without testing something else (`--mode pin` switches a catalog row to files on disk, which is not a user's state), and the Actions cache budget goes to `main`'s entries. The leg's job summary shows the seconds the provisioning took and the bytes it brought.
 
-**Concurrency.** A new push to a pull request cancels its previous run. On pull requests each leg has one group across all pull requests (`quality-n1-ubuntu-cpu`, `quality-n1-windows-cpu`; `n1 (macos-mlx)` shares `quality-macos` with `mlx-integration`): one job runs and one waits, and GitHub cancels the waiting one when a third queues. A cancelled job did not run: re-run it by hand, or dispatch on the branch. A dispatch gets groups of its own (and a release stage, once it runs, groups named after its stage, since two stages of one release share its run id), so each dispatch takes one macOS runner for its leg: run calibration dispatches one after the other, not side by side.
+**Concurrency.** A new push to a pull request cancels its previous run. On pull requests each leg has one group across all pull requests (`quality-n1-ubuntu-cpu`, `quality-n1-windows-cpu`; `n1 (macos-mlx)` shares `quality-macos` with `mlx-integration`): one job runs and one waits, and GitHub cancels the waiting one when a third queues. A cancelled job did not run: re-run it by hand, or dispatch on the branch. A dispatch gets groups of its own (and a release stage groups named after its stage, `quality-<run id>-<stage>`, since two stages of one release share its run id; a caller never takes one of these groups, or it would wait on its own callee), so each dispatch takes one macOS runner for its leg: run calibration dispatches one after the other, not side by side.
 
-**Calibration.** A `calibrate` dispatch on `main` (and, once the release stages run, every tag run) is a calibration run. Each leg records it:
+**Calibration.** A `calibrate` dispatch on `main` and every release run's stages (kind `tag`) are calibration runs. Each leg records it:
 
 ```bash
 python scripts/ci/fold_calibration.py record --session <session> --status <session>/n1-status-<leg>.json \
-  --leg <leg> --kind calibrate --models backend/tests/quality/models.json \
+  --leg <leg> --kind calibrate|tag --models backend/tests/quality/models.json \
   --scenarios backend/tests/quality/scenarios --out <session>/n1-calibration-<leg>.json
 ```
+
+A release run records without folding; the `calibration` job of the next `calibrate` dispatch folds its records. The CUDA installers' legs record at release runs only, so their gates arm after five tags at the earliest.
 
 The record (schema 1) carries the run (kind, leg, run id and attempt, commit, ref, time), the runner's stack (reported, never compared), the leg's status, the pin of each of the leg's models and the hash of each scenario as they were, and one entry per verdict of each result: its status, its measured samples and failures, and per paraphrase the samples measured and failed. A run aborted on a silent backend, or started without its result, is left out and named under `excluded`.
 
@@ -559,7 +587,8 @@ The `calibration` job then fetches the records and folds them against `main`'s l
 
 ```bash
 python scripts/ci/fold_calibration.py fetch --repo <owner/name> --repository-id <id> \
-  --leg ubuntu-cpu --leg windows-cpu --leg macos-mlx --limit 10 --out records
+  --leg ubuntu-cpu --leg windows-cpu --leg macos-mlx --leg cudabundle-win --leg cudabundle-linux \
+  --limit 10 --out records
 python scripts/ci/fold_calibration.py fold --records records --ledger <main>/backend/tests/quality/calibration.json \
   --models <main>/backend/tests/quality/models.json --scenarios <main>/backend/tests/quality/scenarios \
   --window 10 --ledger-commit <main commit> --out calibration-fold.json
@@ -577,7 +606,41 @@ The window is, per leg, the last 10 calibration and tag runs of `main` or a `v*`
 
 The fold arms nothing: arming and disarming are pull requests on `main`'s `calibration.json`, which reruns no leg. It exits 2 when the ledger, the models file or the scenarios cannot be read; a record that cannot be read is ignored and named. To fold by hand, run the same two commands with `GH_TOKEN` set (a token that may read the repository's Actions).
 
-**Reading a run.** Start with each leg's job summary: the status and its first reasons. `GATE_RED` names its causes: an armed gate red (the table), a session that went wrong (start, provision, a capability the app did not grant, a stop not clean, an orphan), nothing judged (a run without its result: the tests step ran out, or pytest-timeout ended the run on Windows; or no budget was left for the tests), a D1b drift (refresh the pin), the ledger not read. `INFRA` names the network causes, after the session's retries and its own probe of the Hub, or the step before the session that failed (the requirements, the submodule, the compile, the e5 conversion). Then the `n1-session-<leg>` artifact: `session.json` (defects, infra, drift), `backend-<n>.log`, the results, and `root/logs/backend.log`.
+**Reading a run.** Start with each leg's job summary: the status and its first reasons. `GATE_RED` names its causes: an armed gate red (the table), a session that went wrong (start, provision, a capability the app did not grant, a stop not clean, an orphan), nothing judged (a run without its result: the tests step ran out, or pytest-timeout ended the run on Windows; or no budget was left for the tests), a D1b drift (refresh the pin), the ledger not read. `INFRA` names the network causes, after the session's retries and its own probe of the Hub, or the step before the session that failed (the requirements, the submodule, the compile, the e5 conversion, a frozen installer's fetch). On a frozen leg whose status says "no quality session was started", the `Extract the frozen backend` step's annotation says why (the installer missing from the release, unlike its digest, or without its backend). Then the `n1-session-<leg>` artifact: `session.json` (defects, infra, drift), `backend-<n>.log`, the results, and `root/logs/backend.log`.
+
+### The release stages (`release-quality.yml`)
+
+A release run (`release.yml`, on a `v*` tag) calls `.github/workflows/release-quality.yml` twice once its five build legs are done, whatever they concluded (`needs: build`, `if: !cancelled()`), with `tag` and `stage`:
+
+| Stage | Legs | What it tests |
+|---|---|---|
+| `n1` (`Quality (n1)`) | `ubuntu-cpu`, `windows-cpu`, `macos-mlx` | the frozen backend of the Linux AppImage, the Windows CPU setup and the macOS zip, each on its own OS: the whole N1 plan |
+| `cudabundle` (`Quality (cudabundle)`) | `cudabundle-win`, `cudabundle-linux` | the frozen backend of the two CUDA installers, on runners without a GPU: the release subset ("The N1 scenarios") through the CPU engine and the CPU `llama-server` they ship |
+
+| Job | Needs | What it does | Permissions |
+|---|---|---|---|
+| `legs` | — | checks `tag` (`vX.Y.Z`) and `stage` through `env:`, names the stage's legs (`n1_leg.py legs --event push --stage <stage>`) | `contents: read` |
+| `fetch-draft` | `legs` | one job per leg: `fetch_draft_backend.py fetch --source draft` (a draft is listed only to a token that may write the contents), the folder handed on as `n1-frozen-<leg>`, even when the fetch failed | `contents: write` |
+| `n1` | `fetch-draft` | calls `quality.yml` with `frozen_from: release:<tag>` and `stage` (its own `fetch` job is skipped: the event is a tag push) | `contents: read`, `actions: read` |
+| `annotate` | `legs`, `n1` | downloads every `n1-status-*` artifact and `n1-ledger-<stage>`, then `release_quality.py annotate` | `contents: write` |
+
+`scripts/ci/release_quality.py annotate` reads each leg's status through `read_status` (a missing one is `GATE_RED`), finds the release of the tag (exactly one) and refuses unless it is a draft before any write: a published release is never written to. It replaces each leg's `n1-status-<leg>.json` among the draft's assets (a missing status goes up as the `GATE_RED` it stands for), reads the release again, refuses unless it is still a draft, and rewrites the stage's block in the notes, between `<!-- erudi-quality:<stage>:start -->` and `<!-- erudi-quality:<stage>:end -->`: the stage's verdict (`PASS` when every leg passed, `INFRA` when the others are `INFRA` alone, `GATE_RED` otherwise), one row per leg with its status and first reason, the ledger applied and the run. The rest of the notes is left as it was. The two stages' `annotate` jobs share a concurrency group per tag (`release-quality-annotate-<tag>`), so they write one after the other, each on notes it has just read.
+
+A stage never stops the release: the draft exists before it starts. A red leg fails its job and the run, and the block says red; the maintainer reads the blocks before the QA pass and the promotion (`release-promote.yml` counts the build legs only; the statuses are among the draft's assets for a reader of their own). Re-running a failed leg ("Re-run failed jobs") re-runs the stage's `annotate` too, which replaces the leg's status and the block. The caller jobs of `release.yml` grant the union of what `release-quality.yml`'s jobs declare (`contents: write`, `actions: read`), pass no secret, and never take a `quality-` concurrency group (`backend/tests/test_release_workflows.py` holds the permissions, the stages, the draft-only annotation and the triggers).
+
+Reading the stages: the draft's notes carry one block per stage; then each leg's job summary in the release run, as "Reading a run" above.
+
+### The rehearsal (`release-quality-rehearsal.yml`)
+
+`release-quality-rehearsal.yml` plays both stages on a release already published, and never writes to it:
+
+```bash
+gh workflow run release-quality-rehearsal.yml -f tag=v1.4.2
+```
+
+It calls `quality.yml` exactly as `release-quality.yml` does (`frozen_from: release:<tag>`, `stage` `n1` then `cudabundle`, the same permissions); `quality.yml`'s own `fetch` job reads the published release's installers with the run's read-only token. Every job of the rehearsal holds a read-only token, so none can write to a release. Each leg's status stays among the run's artifacts (`n1-status-<leg>`), and the `report` job, one per stage, writes the block the stage would write to its job summary (`release_quality.py render`) and keeps every leg's status as read (a missing one as `GATE_RED`) in the artifact `release-quality-<stage>`; it fails unless every leg of the stage passed. What the rehearsal does not exercise is what only a draft allows: the draft's fetch (`--source draft`) and the annotation's writes.
+
+The `check` job holds the place of the macOS end-to-end suite at a tag (`e2e-mac`), which no job runs yet: its summary says the suite was skipped when the tag predates it (no `frontend/e2e` in the tag's tree), and that it was not run otherwise.
 
 ## Adding a check
 

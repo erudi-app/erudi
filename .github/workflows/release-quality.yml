@@ -1,0 +1,181 @@
+name: Release quality
+
+# One quality stage of a release run, called by release.yml after its build
+# legs have published the draft (docs/dev/quality-gates.md, "The release
+# stages"):
+#
+#   stage n1          the frozen backend of each installer (Linux AppImage,
+#                     Windows CPU setup, macOS zip) plays N1 on its own OS;
+#   stage cudabundle  the frozen backend of the two CUDA installers plays the
+#                     release subset of N1 on a runner without a GPU (it
+#                     selects the CPU engine and the CPU llama-server the
+#                     CUDA installers ship).
+#
+# `legs` names the stage's legs (scripts/ci/n1_leg.py), `fetch-draft` takes
+# each leg's installer from the draft (a draft is visible only to a token
+# that may write the contents) and hands it on as the artifact
+# `n1-frozen-<leg>`, `n1` calls quality.yml on it (`frozen_from`, `stage`),
+# and `annotate` writes the stage's verdict on the draft: each leg's
+# `n1-status-<leg>.json` among its assets, and the stage's "Quality" block in
+# its notes (scripts/ci/release_quality.py), on a draft only. A missing
+# status is GATE_RED. A stage never stops the release: the draft is already
+# published; a red stage is a red run and a red block, read before the QA
+# pass and the promotion.
+#
+# release-quality-rehearsal.yml plays the same quality.yml calls on a
+# published release, and never writes to it.
+#
+# No concurrency group at the workflow level: quality.yml groups its own runs
+# (quality-<run id>-<stage>), and a caller in the same group would wait on its
+# callee forever.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'The release tag (vX.Y.Z): its draft holds the installers.'
+        type: string
+        required: true
+      stage:
+        description: 'n1 or cudabundle.'
+        type: string
+        required: true
+
+# Each job grants itself what it needs; the caller grants their union.
+permissions: {}
+
+jobs:
+  legs:
+    name: legs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      n1_legs: ${{ steps.legs.outputs.n1_legs }}
+    steps:
+      # The inputs reach the shell through `env:` only, and are checked
+      # before anything uses them.
+      - name: Check the inputs
+        env:
+          TAG: ${{ inputs.tag }}
+          STAGE: ${{ inputs.stage }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "::error::tag must be vX.Y.Z"
+            exit 1
+          fi
+          case "$STAGE" in
+            n1|cudabundle) ;;
+            *) echo "::error::stage must be n1 or cudabundle"; exit 1 ;;
+          esac
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: The stage's legs
+        id: legs
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: python3 scripts/ci/n1_leg.py legs --event push --stage "$STAGE" >> "$GITHUB_OUTPUT"
+
+  # Each leg's installer, from the draft. The manifest goes on even when the
+  # fetch failed (a build leg that did not publish its installer, bytes unlike
+  # their digest, the network): the leg reads why from it.
+  fetch-draft:
+    name: fetch (${{ matrix.leg }})
+    needs: legs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A draft is listed only to a token that may write the contents. The job
+    # reads: it runs the fetch script and uploads an artifact, nothing else.
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.legs.outputs.n1_legs) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          LEG: ${{ matrix.leg }}
+        run: python3 scripts/ci/fetch_draft_backend.py fetch --repo "$GITHUB_REPOSITORY" --tag "$TAG" --leg "$LEG" --source draft --out frozen
+
+      - name: Hand the installer to the leg
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: n1-frozen-${{ matrix.leg }}
+          path: frozen/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+  # The stage's legs on the frozen backend. A leg whose installer could not be
+  # fetched starts no session and writes a GATE_RED status (INFRA when the
+  # network stopped the fetch).
+  n1:
+    name: n1
+    needs: fetch-draft
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/quality.yml
+    with:
+      frozen_from: release:${{ inputs.tag }}
+      stage: ${{ inputs.stage }}
+
+  # The stage's verdict on the draft. The two stages of a release annotate
+  # one draft one at a time, each reading the notes again right before it
+  # rewrites its own block. The script refuses a release that is not a draft
+  # before any write, and checks again before the notes.
+  annotate:
+    name: annotate
+    needs: [legs, n1]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-quality-annotate-${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # A leg that wrote no status uploaded none: its absence is GATE_RED.
+      - name: Download the statuses
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: n1-status-*
+          merge-multiple: true
+          path: statuses
+
+      - name: Download the ledger the legs applied
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: n1-ledger-${{ inputs.stage }}
+          path: ledger
+
+      - name: Annotate the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          STAGE: ${{ inputs.stage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/ci/release_quality.py annotate --repo "$GITHUB_REPOSITORY" --tag "$TAG" --stage "$STAGE" --statuses statuses --ledger-source ledger/ledger-source.json --run-url "$RUN_URL"

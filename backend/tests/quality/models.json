@@ -21,7 +21,9 @@
       "family": "qwen3",
       "legs": [
         "ubuntu-cpu",
-        "windows-cpu"
+        "windows-cpu",
+        "cudabundle-win",
+        "cudabundle-linux"
       ],
       "profiles": [
         "default"
@@ -48,7 +50,9 @@
       "family": "qwen3",
       "legs": [
         "ubuntu-cpu",
-        "windows-cpu"
+        "windows-cpu",
+        "cudabundle-win",
+        "cudabundle-linux"
       ],
       "profiles": [
         "default",
