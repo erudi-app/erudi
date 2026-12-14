@@ -19,7 +19,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.agents.tools import KB_SEARCH_FAILED_TEXT, TurnToolContext, run_kb_search
+from src.agents.tools import (
+    KB_SEARCH_FAILED_TEXT,
+    TurnToolContext,
+    run_kb_search,
+    search_knowledge_base,
+)
 from src.core.exceptions import EmbeddingModelMissingException
 from src.ingestion import embedder_child, embeddings
 
@@ -35,8 +40,7 @@ class TestAgenticTool:
         monkeypatch.setattr("src.agents.tools.retrieve_kb_excerpts", _raise_missing)
         with caplog.at_level(logging.INFO):
             excerpts = await run_kb_search("q", TurnToolContext(kb_id=3, kb_token_budget=100))
-        assert excerpts is None  # the tool then answers KB_SEARCH_FAILED_TEXT
-        assert KB_SEARCH_FAILED_TEXT  # the contract the caller serves
+        assert excerpts is None
         errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
         assert errors == []
         infos = [
@@ -45,6 +49,9 @@ class TestAgenticTool:
             if r.levelno == logging.INFO and "embedding model" in r.getMessage()
         ]
         assert len(infos) == 1
+        # The tool the model calls answers the curated text, not an empty result.
+        runtime = SimpleNamespace(context=TurnToolContext(kb_id=3, kb_token_budget=100))
+        assert await search_knowledge_base.coroutine("q", runtime) == KB_SEARCH_FAILED_TEXT
 
 
 class TestConversationRetrieval:

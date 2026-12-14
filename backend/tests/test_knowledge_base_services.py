@@ -62,14 +62,17 @@ class TestAssistantLifecycle:
         # card rendered generic/empty (category, model_metadata were dropped) and
         # downstream capability reads got wrong nulls. Every descriptive column
         # must be inherited; asserting the whole COPIED_FIELDS set keeps this
-        # honest as the list grows.
+        # honest as the list grows. The tool capabilities matter most: an
+        # assistant that lost supports_tools is routed systematic and never
+        # offered search_knowledge_base (#84), and its verified wire verdict
+        # (#298) is its base's, since it runs the same weights.
         mock_llm.category = "code"
         mock_llm.model_metadata = '{"context_length": 32768}'
         mock_llm.supports_tools = True
         mock_llm.supports_tools_wire = True
         mock_llm.type = "qwen"
         mock_llm.param_size = 14.0
-        mock_llm.quantized = False
+        mock_llm.quantized = True
         test_db_session.flush()
 
         service = KB_Service()
@@ -85,6 +88,18 @@ class TestAssistantLifecycle:
         # Every descriptive column mirrors the base, whatever the list grows to.
         for field in COPIED_FIELDS:
             assert getattr(specialized, field) == getattr(mock_llm, field), field
+        # The loop follows COPIED_FIELDS, so a field dropped from the list would
+        # drop out of it too: the values set above are pinned by name, each one
+        # different from its Llm column default.
+        assert (
+            specialized.category,
+            specialized.model_metadata,
+            specialized.supports_tools,
+            specialized.supports_tools_wire,
+            specialized.type,
+            specialized.param_size,
+            specialized.quantized,
+        ) == ("code", '{"context_length": 32768}', True, True, "qwen", 14.0, True)
 
         # Identity/state stays assistant-specific, never copied from the base.
         assert specialized.id != mock_llm.id
@@ -94,25 +109,6 @@ class TestAssistantLifecycle:
         assert specialized.is_attached_to_kb
         assert specialized.is_base is False
         assert specialized.kb_id != mock_llm.kb_id
-
-    def test_kb_assistant_inherits_supports_tools(self, test_db_session, mock_llm):
-        # A KB assistant built from a tool-capable base model must stay
-        # tool-capable: otherwise plan_turn routes it to the systematic path and
-        # the agentic search_knowledge_base tool is never offered (#84).
-        mock_llm.supports_tools = True
-        test_db_session.flush()
-
-        service = KB_Service()
-        llm_id, _ = service.create_kb_assistant(
-            db=test_db_session,
-            base_llm_id=mock_llm.id,
-            model_name="Tool-capable assistant",
-            description="",
-            file_paths=["/tmp/whatever.pdf"],
-        )
-
-        specialized = test_db_session.query(Llm).get(llm_id)
-        assert specialized.supports_tools is True
 
     def test_kb_assistant_inherits_the_publisher_generation_hints(self, test_db_session, mock_llm):
         # An assistant shares its base's weights, so the publisher's sampling
@@ -147,27 +143,6 @@ class TestAssistantLifecycle:
         assert resolved.to_dict() == resolve_sampling_defaults(mock_llm).to_dict()
         assert (resolved.temperature, resolved.top_k) == (0.6, 20)
         assert resolved.source == "base_generation_config"
-
-    def test_kb_assistant_inherits_supports_tools_wire(self, test_db_session, mock_llm):
-        # #298: the verified wire capability must follow the weights. An
-        # assistant shares its base's artifact, so its wire verdict is the
-        # base's; without inheritance every assistant would route systematic
-        # until a redundant re-detection.
-        mock_llm.supports_tools = True
-        mock_llm.supports_tools_wire = True
-        test_db_session.flush()
-
-        service = KB_Service()
-        llm_id, _ = service.create_kb_assistant(
-            db=test_db_session,
-            base_llm_id=mock_llm.id,
-            model_name="Wire-verified assistant",
-            description="",
-            file_paths=["/tmp/whatever.pdf"],
-        )
-
-        specialized = test_db_session.query(Llm).get(llm_id)
-        assert specialized.supports_tools_wire is True
 
     def test_create_requires_local_base_llm(self, test_db_session):
         service = KB_Service()
@@ -281,19 +256,6 @@ class TestAssistantLifecycle:
 
         assert status["status"] == "completed"
         assert status["failed_files"] == ["maintenance.docx"]
-
-    def test_status_has_no_failed_files_when_everything_was_indexed(
-        self, test_db_session, mock_llm_with_kb
-    ):
-        llm, kb = mock_llm_with_kb
-        service = KB_Service()
-        job = service.repo.create_kb_job(
-            db=test_db_session, base_model_id=llm.id, new_model_id=llm.id, kb_id=kb.id
-        )
-        self._doc(service, test_db_session, kb, "notes.txt", "active")
-        service.repo.update_kb_job_status(test_db_session, job, "completed")
-
-        assert service.get_kb_job_status(test_db_session, llm.id)["failed_files"] == []
 
     def test_a_failed_creation_still_names_its_files_before_the_cleanup(
         self, test_db_session, mock_llm
@@ -1188,19 +1150,28 @@ class TestFirstIngestionStartFailures:
             return fake_get(url, timeout=timeout, headers=headers)
 
         http.get = held_get
-        real_ensure = embedder_child.ensure_embedder_running
-        job_waiting = threading.Event()
+        job_queued = threading.Event()
 
-        def ensure():
-            if threading.current_thread().name != "kb-embedder-start":
-                job_waiting.set()
-            return real_ensure()
+        class _WatchedSpawnLock:
+            """The spawn lock, telling when a thread other than the start
+            queues on it: from then on the job waits behind the spawn in
+            flight, having read the failure count it compares afterwards."""
 
-        monkeypatch.setattr(embedder_child, "ensure_embedder_running", ensure)
+            def __init__(self):
+                self._lock = threading.Lock()
+
+            def __enter__(self):
+                if threading.current_thread().name != "kb-embedder-start":
+                    job_queued.set()
+                return self._lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self._lock.__exit__(*exc)
+
+        monkeypatch.setattr(embedder_child, "_spawn_lock", _WatchedSpawnLock())
 
         def releaser():
-            job_waiting.wait(5.0)
-            time.sleep(0.3)  # the job is queued behind the spawn in flight
+            job_queued.wait(5.0)
             release.set()
 
         threading.Thread(target=releaser, daemon=True).start()

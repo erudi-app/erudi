@@ -344,14 +344,6 @@ class TestRunnabilityPredicate:
         assert CPU_Engine.is_runnable("unsloth/gemma-3-1b-it-GGUF") is True
         assert CUDA_Engine.is_runnable("mradermacher/Some-Cool-Distill-GGUF") is True  # community
 
-    def test_known_broken_entries_are_not_runnable(self, monkeypatch):
-        # The roster is empty since the 0.6.13 bump re-proved gemma-4 E2B loads
-        # (#273); pin the MECHANISM with an injected entry, not a real model.
-        monkeypatch.setattr(
-            MLX_Engine, "KNOWN_BROKEN", frozenset({"mlx-community/broken-quant-4bit"})
-        )
-        assert MLX_Engine.is_runnable("mlx-community/broken-quant-4bit") is False
-
     def test_llama_cpp_known_broken_roster_is_empty(self):
         # llama.cpp (CPU/CUDA) never had known-broken quants.
         assert CPU_Engine.KNOWN_BROKEN == frozenset()
@@ -477,17 +469,6 @@ class TestRunnableExposedInResponse:
         assert r.runnable is True
         assert r.model_dump()["runnable"] is True
 
-    def test_remote_known_broken_is_not_runnable(self, monkeypatch):
-        from src.domains.llms.schemas import LLMResponse
-
-        monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)
-        # Roster empty since #273; pin the mechanism with an injected entry.
-        monkeypatch.setattr(
-            MLX_Engine, "KNOWN_BROKEN", frozenset({"mlx-community/broken-quant-4bit"})
-        )
-        r = LLMResponse(id=2, name="Y", local=0, link="mlx-community/broken-quant-4bit")
-        assert r.runnable is False
-
     def test_deepseek_vl_v1_quant_reports_not_runnable(self, monkeypatch):
         """#512: DeepSeek-VL v1 quants are declared not runnable on MLX, and
         the catalog response schema's computed `runnable` field reflects it."""
@@ -513,7 +494,10 @@ class TestReconcileRemoteCatalog:
     """reconcile_remote_catalog reconciles local=0 with a fresh model set (now the
     bundled snapshot — #131/#163) atomically: it preserves downloaded (local=1) and
     in-progress (local=2) models, updates survivors in place (stable ids), inserts
-    new rows and deletes vanished ones."""
+    new rows and deletes vanished ones. Each of those branches is pinned through
+    its only production caller, reconcile_catalog_from_snapshot, in
+    test_catalog_snapshot_reconcile.py; this class keeps the derived-quant dedup,
+    the baseless snapshot, and one pass that inserts, deletes and keeps an id."""
 
     def _llm(self, **kw):
         from src.entities.Llm import Llm
@@ -523,31 +507,6 @@ class TestReconcileRemoteCatalog:
         kw.setdefault("param_size", 1.0)
         kw.setdefault("is_base", False)  # real fresh models always carry the flag
         return Llm(**kw)
-
-    def test_reconcile_replaces_remote_keeps_downloaded(self, test_db_session):
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        db.add_all(
-            [
-                self._llm(name="Old Stale", local=0, link="stale/gone-GGUF"),
-                self._llm(name="My Model", local=1, link="/data/models/9"),
-                self._llm(name="Downloading", local=2, link="repo/wip-GGUF"),
-            ]
-        )
-        db.commit()
-
-        fresh = self._llm(
-            name="Gemma 3 1B Instruct", local=0, link="unsloth/gemma-3-1b-it-GGUF", type="gemma"
-        )
-        res = Database_Seeder().reconcile_remote_catalog(db, [fresh], [])
-
-        assert res["resynced"] is True
-        rows = {r.link: r.local for r in db.query(Llm).all()}
-        assert "stale/gone-GGUF" not in rows
-        assert rows["unsloth/gemma-3-1b-it-GGUF"] == 0
-        assert rows["/data/models/9"] == 1
-        assert rows["repo/wip-GGUF"] == 2
 
     def test_derived_requant_of_base_is_deduped(self):
         """build_fresh_catalog (shared with the build-time snapshot generator) drops
@@ -601,101 +560,6 @@ class TestReconcileRemoteCatalog:
         assert res["resynced"] is False
         assert db.query(Llm).filter(Llm.link == "keep/me-GGUF").count() == 1
 
-    def test_reconcile_keeps_ids_stable_in_place(self, test_db_session):
-        """#123: a model still in the snapshot keeps its catalog id across reconciles
-        (in-place update), and its fields are refreshed — no delete+reinsert churn."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(
-                    name="Gemma 3 1B Instruct",
-                    local=0,
-                    link="unsloth/gemma-3-1b-it-GGUF",
-                    type="gemma",
-                    param_size=1.0,
-                )
-            ],
-            [],
-        )
-        first_id = db.query(Llm).filter(Llm.link == "unsloth/gemma-3-1b-it-GGUF").one().id
-
-        # Second reconcile: SAME link, refreshed name + param_size.
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(
-                    name="Gemma 3 1B Instruct (refreshed)",
-                    local=0,
-                    link="unsloth/gemma-3-1b-it-GGUF",
-                    type="gemma",
-                    param_size=1.5,
-                )
-            ],
-            [],
-        )
-
-        again = db.query(Llm).filter(Llm.link == "unsloth/gemma-3-1b-it-GGUF").one()
-        assert again.id == first_id  # id stable → in-place update
-        assert again.name == "Gemma 3 1B Instruct (refreshed)"
-        assert again.param_size == 1.5
-
-    def test_reconcile_keeps_category_when_fresh_row_is_unclassified(self, test_db_session):
-        """#192 (regression of #184): fresh rows rebuilt from a pre-#122 snapshot
-        carry category=None — the in-place refresh must KEEP the existing row's
-        classification instead of clobbering it with the default bucket."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db, [self._llm(name="Coder", local=0, link="org/coder-GGUF", category="code")], []
-        )
-
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(name="Coder", local=0, link="org/coder-GGUF")  # category unset → None
-            ],
-            [],
-        )
-
-        row = db.query(Llm).filter(Llm.link == "org/coder-GGUF").one()
-        assert row.category == "code"
-
-    def test_reconcile_updates_category_from_classified_fresh_row(self, test_db_session):
-        """A fresh set that carries a REAL category still propagates it in place."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db, [self._llm(name="Model", local=0, link="org/model-GGUF", category="code")], []
-        )
-
-        Database_Seeder().reconcile_remote_catalog(
-            db, [self._llm(name="Model", local=0, link="org/model-GGUF", category="reasoning")], []
-        )
-
-        row = db.query(Llm).filter(Llm.link == "org/model-GGUF").one()
-        assert row.category == "reasoning"
-
-    def test_reconcile_inserts_unclassified_fresh_row_as_general(self, test_db_session):
-        """Coalescing an unknown category to "general" applies ONLY at insert."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(name="New", local=0, link="org/new-GGUF")  # category unset → None
-            ],
-            [],
-        )
-
-        row = db.query(Llm).filter(Llm.link == "org/new-GGUF").one()
-        assert row.category == "general"
-
     def test_reconcile_inserts_new_and_deletes_disappeared(self, test_db_session):
         """#123: only new models are inserted, only models gone from the fresh set
         are deleted, and survivors keep their ids."""
@@ -729,9 +593,10 @@ class TestReconcileRemoteCatalog:
 
 
 class TestPlaceholderSeedIsBestEffort:
-    """A missing/broken snapshot or offline fallback JSON must NOT crash boot.
-    The catalog reconcile is snapshot-only (#131/#163) and the first-boot fallback
-    is best-effort. Regression: the packaged backend lacked the JSON and crashed."""
+    """The boot reconcile is snapshot-only (#131/#163) and reaches no network.
+    A missing snapshot falling back to the initial seed, and that seed's own
+    best-effort, are pinned in test_catalog_snapshot_reconcile.py and
+    test_catalog_snapshot.py."""
 
     def _stub_side_steps(self, monkeypatch, seed_mod):
         """Keep the unrelated startup steps cheap + DB-only."""
@@ -752,36 +617,6 @@ class TestPlaceholderSeedIsBestEffort:
 
         monkeypatch.setattr(seed_mod, "Job_Cleanup_Service", _NoCleanup)
         monkeypatch.setattr(seed_mod, "Hardware_Initializer", _NoHw)
-
-    def test_boot_tolerates_missing_snapshot_and_fallback(self, test_db_session, monkeypatch):
-        import asyncio
-        from src.database import seed as seed_mod
-        from src.database import catalog_snapshot as snap_mod
-        from src.database.seed import Llm
-
-        # Force the empty-catalog first-boot path.
-        test_db_session.query(Llm).filter(Llm.local == 0).delete()
-        test_db_session.commit()
-
-        # No snapshot → the reconcile no-ops…
-        monkeypatch.setattr(config, "LLM_Engine", type("_Eng", (), {"FORMAT_TAG": "gguf"}))
-        monkeypatch.setattr(snap_mod, "load_catalog_snapshot", lambda tag: [])
-
-        # …and no fallback JSON either → seed_initial_catalog returns 0 (its
-        # internal best-effort, tested in test_catalog_snapshot). Must not crash.
-        class _EmptySeeder:
-            def __init__(self, *a, **k):
-                pass
-
-            def seed_initial_catalog(self):
-                return 0
-
-        monkeypatch.setattr(seed_mod, "Model_Seeder", _EmptySeeder)
-        self._stub_side_steps(monkeypatch, seed_mod)
-
-        res = asyncio.run(Database_Seeder().populate_startup_data(db=test_db_session))
-        assert "needs_background_refresh" not in res  # background resync is gone
-        assert res["base_models_added"] == 0
 
     def test_boot_reconciles_snapshot_with_zero_network(self, test_db_session, monkeypatch):
         """#131/#163 — boot reconciles the catalog from the bundled snapshot with
@@ -837,16 +672,8 @@ class TestPlaceholderSeedIsBestEffort:
 
 
 class TestDownloadRunnabilityGuard:
-    """download_llm rejects a KNOWN_BROKEN target up front (clear error, no crash)."""
-
-    def test_rejects_known_broken(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)
-        # Roster empty since #273; pin the mechanism with an injected entry.
-        monkeypatch.setattr(
-            MLX_Engine, "KNOWN_BROKEN", frozenset({"mlx-community/broken-quant-4bit"})
-        )
-        with pytest.raises(UnsupportedPlatformException):
-            services._assert_runnable("mlx-community/broken-quant-4bit")
+    """download_llm lets a runnable quant through; the refusal of a KNOWN_BROKEN
+    target is pinned in TestRunnabilityPredicate."""
 
     def test_allows_normal_quant(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)

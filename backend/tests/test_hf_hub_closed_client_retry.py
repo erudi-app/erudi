@@ -199,7 +199,10 @@ def test_unreadable_hub_settings_keep_huggingface_hub_client(monkeypatch, caplog
         ({"RateLimit": '"resolvers";r=0;t=3600'}, {"ratelimit": '"resolvers";r=0;t=330'}),
         ({"RateLimit": '"api";r=0;t=300'}, {"ratelimit": '"api";r=0;t=300'}),
         ({"RateLimit": '"api";r=0;t=7'}, {"ratelimit": '"api";r=0;t=7'}),
-        ({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, {}),
+        (
+            {"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"},
+            {"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"},
+        ),
     ],
 )
 def test_server_wait_is_capped(headers, expected):

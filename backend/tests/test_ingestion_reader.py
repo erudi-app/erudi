@@ -13,7 +13,7 @@ retrieval).
 
 import pytest
 
-from src.core.exceptions import InvalidInputException
+from src.core.exceptions import InvalidInputException, UnreadableDocumentException
 from src.ingestion.cleaning import clean_extracted_text
 from src.ingestion.reader import DocumentReader
 
@@ -207,10 +207,11 @@ class TestPdf:
         # A header and an xref pointing past the end of the file.
         path.write_bytes(b"%PDF-1.4\ntrailer<</Root 1 0 R>>\nstartxref\n999999\n%%EOF\n")
 
-        with pytest.raises(Exception) as caught:
+        # pypdf's verdict on the file reaches the job as the user's file being
+        # unreadable, not as a timeout, a recursion blow-up or a defect.
+        with pytest.raises(UnreadableDocumentException) as caught:
             DocumentReader().read(path)
-        # Whatever pypdf raises must not be a timeout or a recursion blow-up.
-        assert not isinstance(caught.value, RecursionError)
+        assert "PdfReadError" in caught.value.reason
 
 
 class TestDocx:

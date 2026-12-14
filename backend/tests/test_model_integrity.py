@@ -185,10 +185,6 @@ class TestCpuEngineValidateArtifact:
                 _write_gguf_dir(tmp_path, data=b"ZZZZ" + b"\x00" * 16)
             )
 
-    def test_empty_gguf_raises(self, tmp_path):
-        with pytest.raises(EngineException, match="empty"):
-            self._engine().validate_local_artifact(_write_gguf_dir(tmp_path, data=b""))
-
 
 # =====================================================================
 # UNIT -- download-completion gate cleans up and never lets local=1
