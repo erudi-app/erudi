@@ -63,6 +63,10 @@ def test_fresh_db_upgrades_to_head_and_matches_models(fresh_cluster):
 
     run_migrations(fresh_cluster)
 
+    # Nothing to lose on a fresh install: run_migrations takes no snapshot.
+    backups = backups_dir_for(fresh_cluster.data_dir)
+    assert not backups.exists() or not list(backups.glob("*.dump"))
+
     engine = create_engine(url)
     try:
         tables = set(inspect(engine).get_table_names())
@@ -997,15 +1001,6 @@ def test_alembic_config_survives_a_percent_sign_in_the_url():
     # password must round-trip unchanged (Alembic documents the %% escape).
     url = "postgresql+psycopg://postgres:a%2Fb@127.0.0.1:1/erudi"
     assert _alembic_config(url).get_main_option("sqlalchemy.url") == url
-
-
-@pytest.mark.integration
-def test_fresh_db_migration_takes_no_backup(fresh_cluster):
-    # Nothing to lose on a fresh install -> run_migrations must not snapshot.
-    run_migrations(fresh_cluster)
-
-    backups = backups_dir_for(fresh_cluster.data_dir)
-    assert not backups.exists() or not list(backups.glob("*.dump"))
 
 
 @pytest.mark.unit

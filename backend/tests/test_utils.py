@@ -296,29 +296,6 @@ class TestHFMetadataUtils:
         assert params.count == 350.0
         assert params.scale == ParameterScale.MILLION
 
-    def test_format_model_info_metadata_basic(self):
-        """Test metadata formatting with basic ModelInfo.
-
-        Should format ModelInfo to structured string with ModelSize object.
-        """
-        mock_model_info = Mock()
-        mock_model_info.id = "test/model-7b"
-        mock_model_info.author = "TestAuthor"
-        mock_model_info.sha = "abc123def456"
-        mock_model_info.downloads = 1000
-        mock_model_info.likes = 50
-        mock_model_info.tags = ["text-generation", "transformers"]
-
-        size = ModelSize(size_gb=4.2, min_gb=4.0, max_gb=4.5, is_estimate=True, source="test")
-
-        metadata = format_model_info_metadata(
-            model_info=mock_model_info, size_estimate=size, quantized=True
-        )
-
-        assert isinstance(metadata, str)
-        assert "test/model-7b" in metadata
-        assert "TestAuthor" in metadata or "author" in metadata.lower()
-
     def test_format_model_info_metadata_no_estimate(self):
         """Test metadata formatting without size estimate.
 
@@ -595,27 +572,3 @@ class TestRewriteSizeInMetadata:
             parsed[key.strip().lower().replace(" ", "_")] = value.strip()
         assert parsed["size"] == "~1.8 GB"
         assert parsed["disk_size_gb"] == "1.83"
-
-
-# ============ Integration Tests ============
-
-
-class TestUtilsIntegration:
-    """Integration tests for cross-utility functionality."""
-
-    def test_prompt_strategy_consistency(self):
-        """Test that prompt size categories match strategy outputs.
-
-        Verifies consistency between strategy selection and prompt generation.
-        """
-        test_sizes = [1, 3, 7, 12, 20]
-
-        for size in test_sizes:
-            strategy = get_prompting_strategy(param_size=size)
-            category = strategy["system_prompt_size_category"]
-
-            # Generate prompt with that category
-            prompt = build_system_prompt(model_name=f"Test {size}B", size_category=category)
-
-            assert isinstance(prompt, str)
-            assert len(prompt) > 0

@@ -93,6 +93,7 @@ def test_formatter_propagates_instead_of_returning_an_error_string():
 def test_formatter_healthy_payload_is_unchanged():
     out = format_model_info_metadata(_healthy_info("org/test-7b"), _Size(), True)
     assert out.startswith("Model ID: org/test-7b")
+    assert "Author: org" in out
     assert "Size: 1 GB" in out
     assert ERROR_PREFIX not in out
 

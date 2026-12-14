@@ -1,9 +1,11 @@
-"""The FastAPI lifespan emits startup-progress phases in order.
+"""The FastAPI lifespan's failure paths and its ephemeral sweeps.
 
 Fully mocked: every heavy startup dependency is stubbed, so this never touches
-a real Postgres cluster. It verifies only that the lifespan surfaces the
-`preparing_database → running_migrations → loading_catalog` phases (via the
-`app.state.emit_phase` hook run.py injects) in the right order.
+a real Postgres cluster. It verifies that a failed startup is logged with its
+traceback, that a background task's death is logged and its cancellation is
+not, and that the ephemeral sweeps run while the checkpointer is open. The
+order of the startup phases is held by ``test_engine_preference.py``. The
+stubs here are shared with ``test_conversation_queue.py``.
 """
 
 from types import SimpleNamespace
@@ -45,73 +47,6 @@ class _FakeCheckpointerCM:
 
     async def __aexit__(self, *exc):
         return False
-
-
-@pytest.mark.unit
-async def test_lifespan_emits_phases_in_order(monkeypatch):
-    handle = SimpleNamespace(
-        sqlalchemy_url="postgresql+psycopg://x/erudi",
-        psycopg_url="postgresql://x/erudi",
-    )
-
-    monkeypatch.setattr(api, "start_postgres", lambda *_: handle)
-    monkeypatch.setattr(api, "stop_postgres", lambda *_: None)
-    monkeypatch.setattr(api, "init_database", lambda *_: None)
-    monkeypatch.setattr(api, "run_migrations", lambda *_: None)
-    monkeypatch.setattr(api, "init_kb_store", lambda *_: None)
-    monkeypatch.setattr(api, "close_kb_store", lambda *_a, **_k: None)
-    monkeypatch.setattr(api, "open_checkpointer", lambda *_: _FakeCheckpointerCM())
-    # The ephemeral sweeps (#428) need a database; not under test here.
-    monkeypatch.setattr(api, "sweep_at_start", _no_sweep)
-    monkeypatch.setattr(api, "purge_at_shutdown", _no_sweep)
-
-    async def _fake_populate():
-        return {}  # catalog reconcile happens inside; nothing else is scheduled
-
-    monkeypatch.setattr(api, "startup_populate_database", _fake_populate)
-
-    fake_base = SimpleNamespace(get_engine=lambda: _FakeEngine())
-    monkeypatch.setattr(api, "BaseEngine", fake_base)
-    monkeypatch.setattr(config, "LLM_Engine", None, raising=False)
-
-    phases: list[str] = []
-    app = FastAPI()
-    app.state.emit_phase = phases.append
-
-    async with api.lifespan(app):
-        pass
-
-    assert phases == ["preparing_database", "running_migrations", "loading_catalog"]
-
-
-@pytest.mark.unit
-async def test_lifespan_without_emitter_does_not_crash(monkeypatch):
-    """No emit_phase on app.state (e.g. plain uvicorn in dev) -> phases skipped."""
-    handle = SimpleNamespace(
-        sqlalchemy_url="postgresql+psycopg://x/erudi",
-        psycopg_url="postgresql://x/erudi",
-    )
-    monkeypatch.setattr(api, "start_postgres", lambda *_: handle)
-    monkeypatch.setattr(api, "stop_postgres", lambda *_: None)
-    monkeypatch.setattr(api, "init_database", lambda *_: None)
-    monkeypatch.setattr(api, "run_migrations", lambda *_: None)
-    monkeypatch.setattr(api, "init_kb_store", lambda *_: None)
-    monkeypatch.setattr(api, "close_kb_store", lambda *_a, **_k: None)
-    monkeypatch.setattr(api, "open_checkpointer", lambda *_: _FakeCheckpointerCM())
-    # The ephemeral sweeps (#428) need a database; not under test here.
-    monkeypatch.setattr(api, "sweep_at_start", _no_sweep)
-    monkeypatch.setattr(api, "purge_at_shutdown", _no_sweep)
-
-    async def _fake_populate():
-        return {}
-
-    monkeypatch.setattr(api, "startup_populate_database", _fake_populate)
-    monkeypatch.setattr(api, "BaseEngine", SimpleNamespace(get_engine=lambda: _FakeEngine()))
-    monkeypatch.setattr(config, "LLM_Engine", None, raising=False)
-
-    app = FastAPI()  # no app.state.emit_phase
-    async with api.lifespan(app):
-        pass  # must not raise
 
 
 @pytest.mark.unit

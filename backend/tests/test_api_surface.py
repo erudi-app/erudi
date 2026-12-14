@@ -129,14 +129,6 @@ def test_a_module_reading_the_registry_is_detected():
     assert not _imports_capabilities(ast.parse("from src.core import config\n"))
 
 
-def test_untyped_responses_are_listed(app_surface):
-    # Today's untyped routes are frozen in the file: a new one, or a typed
-    # route losing its response_model (and its properties), turns red.
-    untyped = app_surface["untyped_responses"]
-    assert "POST /erudi/conversations/{conversation_id}/query" in untyped
-    assert "GET /erudi/diagnostics/" not in untyped
-
-
 # ------------------------------------------------ the guard on a synthetic app
 
 

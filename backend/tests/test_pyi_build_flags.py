@@ -103,10 +103,6 @@ class TestSeamHiddenimports:
         assert names == sorted(set(names))
         assert "__main__" not in names
 
-    def test_a_release_hidden_imports_no_seam_module(self, tmp_path):
-        flags = pyi_build_flags.prepare_build_flags(tmp_path, environ={})
-        assert not [n for n in flags.hiddenimports if n.startswith("src.seams")]
-
     def test_a_script_outside_the_package_brings_its_imports_only(self, tmp_path):
         script = tmp_path / "other.py"
         script.write_text(

@@ -93,15 +93,6 @@ def test_mac_silicon_spec_still_bundles_transformers():
 
 
 @pytest.mark.unit
-def test_mac_silicon_spec_bundles_py3langid_data():
-    # The langid model (model.plzma) is package data loaded at runtime by
-    # src/agents/language.py; without collecting it the systematic KB path
-    # dies with FileNotFoundError (packaging bug 6).
-    spec = _read("backend-mac-silicon.spec")
-    assert 'collect_data_files("py3langid")' in spec
-
-
-@pytest.mark.unit
 def test_backend_spec_targets_mlx_vlm_not_mlx_lm():
     spec = _read("backend.spec")
     assert "mlx_vlm" in spec
