@@ -452,8 +452,12 @@ def test_the_module_imports_no_native_library_at_import():
     import subprocess
     from pathlib import Path
 
+    # The module's own imports load first, unrefused: only its own top-level
+    # code runs under the refusal (a dependency may open a library itself).
     probe = (
         "import ctypes\n"
+        "import psutil\n"
+        "import src.core.logging, src.engines.cuda_memory, src.engines.memory_brake\n"
         "def _refuse(*args, **kwargs):\n"
         "    raise AssertionError('native library opened at import time')\n"
         "class _Refused:\n"
