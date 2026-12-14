@@ -80,21 +80,6 @@ class TestPlanTurn:
         assert "You are Erudi" in plan.system_prompt
         assert "call search_knowledge_base before answering" in plan.system_prompt
 
-    def test_tool_capable_but_unverified_wire_defaults_to_systematic(self):
-        # #298: with the flag unset (per-model routing), a model that declares
-        # tools but whose wire capability is unverified (NULL) does NOT get the
-        # search tool; it takes the systematic context-injection path.
-        excerpts = [KbExcerpt(source_file="d.pdf", text="Le preavis est de 90 jours.")]
-        plan = plan_turn(
-            _llm(is_attached_to_kb=True, kb_id=5, supports_tools=True),
-            question="preavis ?",
-            retrieve=lambda: excerpts,
-        )
-        assert plan.tools == []  # #288: systematic path is zero-tool
-        assert search_knowledge_base not in plan.tools
-        assert plan.context is None
-        assert plan.kb_context_block and "[Document: d.pdf]" in plan.kb_context_block
-
     def test_systematic_mode_when_not_tool_capable(self):
         excerpts = [KbExcerpt(source_file="d.pdf", text="Le préavis est de 90 jours.")]
         plan = plan_turn(
@@ -106,6 +91,7 @@ class TestPlanTurn:
         # leaks on some models and added nothing for document Q&A).
         assert plan.tools == []
         assert plan.context is None
+        assert plan.systematic_kb is True
         assert plan.kb_context_block and "[Document: d.pdf]" in plan.kb_context_block
         # Composed prompt (#129): tier persona base + systematic KB section.
         assert "You are Erudi" in plan.system_prompt
@@ -177,7 +163,8 @@ class TestPerModelWireRouting:
         # Unverified (pre-#298 rows before the backfill lands) -> systematic.
         plan = self._plan(monkeypatch, flag=None, tools=True, wire=None)
         assert not self._is_agentic(plan)
-        assert plan.kb_context_block is not None
+        assert plan.tools == []  # #288: the systematic path is zero-tool
+        assert plan.kb_context_block and "[Document: d.pdf]" in plan.kb_context_block
 
     def test_flag_none_no_tool_support_is_systematic_even_with_wire(self, monkeypatch):
         # Wire True cannot outrank the template gate: no declared tools, no agent.
@@ -441,15 +428,6 @@ class TestContextCount:
         )
         assert plan.systematic_kb is False
         assert plan.tools == []
-
-    def test_a_turn_with_excerpts_is_systematic(self):
-        excerpts = [KbExcerpt(source_file="d.pdf", text="x")]
-        plan = plan_turn(
-            _llm(is_attached_to_kb=True, kb_id=5, supports_tools=False),
-            question="q",
-            retrieve=lambda: excerpts,
-        )
-        assert plan.systematic_kb is True
 
     def test_counting_logs_no_turn_mode(self, caplog):
         import logging
