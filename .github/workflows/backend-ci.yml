@@ -155,9 +155,10 @@ jobs:
       # requirements, websocket-client from meta/dev.txt) in a second invocation, in
       # the same job, so no new required check exists. Its tests are deterministic
       # unit tests (no sleep, no sampling, no model, no network, no GPU); the ones
-      # that depend on the platform skip themselves. The step runs even when the backend tests failed, so both
-      # suites report; the timeout (pytest-timeout, from meta/dev.txt) is the harness's
-      # own, since it does not read backend/pytest.ini. It runs without -x: the suite
+      # that depend on the platform skip themselves. The step runs even when the
+      # backend tests failed, so both suites report; the timeout (pytest-timeout,
+      # from meta/dev.txt) is the harness's own, since it does not read
+      # backend/pytest.ini. It runs without -x: the suite
       # is short, and one run then reports every failure of a leg at once.
       # The step is advisory: the harness is the team's measurement tool, not the
       # product. A failure is annotated on the run and read, never a blocked merge;

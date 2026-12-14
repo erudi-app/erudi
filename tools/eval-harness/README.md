@@ -68,7 +68,7 @@ Useful options (all in `uv run erudi_eval.py run --help`):
 | `--leave-running` | do not quit the app at the end |
 | `--results-dir`, `--sample-interval` | output location, sampling period (default 1 s) |
 
-Advanced options exist for tests and unusual installs (`--api-port`, `--cdp-port`, `--main-pid`, `--data-root`, `--backend-log-dir`, `--capture-log`, `--settle-seconds`, timeouts). `--settle-seconds` replaces every settle duration and makes the run incomparable with a normal one; it exists for the test suite.
+Advanced options exist for tests and unusual installs (`--api-port`, `--cdp-port`, `--main-pid`, `--data-root`, `--backend-log-dir`, `--capture-log`, `--settle-seconds`, timeouts). `--settle-seconds` replaces every settle duration and makes the run incomparable with a normal one; it is for a quick pass over the phases where only the sequence matters, such as trying a new workload or flavour file.
 
 ## Flavours (platform + inference backend)
 
@@ -248,7 +248,7 @@ Prints a **Conditions** section first (profile, uptime, swap at start, memory pr
 
 ## Safety rules the harness enforces
 
-- Refuses to run on top of a running Erudi (unless `--attach`); never touches another app's processes. Quit targets only the Electron main process: AppleScript `quit app "Erudi"` when the main binary is the bundle's, `taskkill /PID <pid>` (no `/F`) on Windows, `SIGTERM` to the main PID otherwise. An explicit `--main-pid` is honoured only when that process is this installation's Erudi binary; otherwise the harness discovers the main process itself.
+- Refuses to run on top of a running Erudi (unless `--attach`); never touches another app's processes. Quit targets only the Electron main process: AppleScript `quit app "Erudi"` when the main binary is the bundle's, `taskkill /PID <pid>` (no `/F`) on Windows, `SIGTERM` to the main PID otherwise. An explicit `--main-pid` that is not this installation's Erudi binary is refused at preflight (the run aborts before anything is measured). Right before it quits, the harness checks again that the main process is the one it elected (same start time, still this installation's Erudi binary); if not, nothing is signalled, the quit phase fails and the reason is recorded.
 - Checks free disk before every download (size + headroom); unknown sizes are refused.
 - Deletes only what it created, and only with `--cleanup`; never uses `orphan_dependents=true`. The embedding model cannot be deleted through the API and stays in `data/models_cache` if the harness downloaded it.
 - Sets `auto_update_enabled=false` for the run and restores it at the end.
@@ -271,7 +271,7 @@ uv run --with pytest pytest tests/
 
 backend-ci runs this suite on every pull request, on macOS, Windows and Linux: from this folder, with the backend's dev venv, after the backend tests.
 
-The suite is a few dozen deterministic unit tests: no sleep, no real sampling, no app, no model, no network. It guards what a report states: process classification over fixtures (one recorded from a real Erudi 1.1.2 on macOS, modelled ones for macOS, Windows and Linux) including the redaction of the API key in command lines and the rules that discovery never elects a process that is not Erudi's (a reused PID, `launchd`, a developer's own PostgreSQL cluster, an explicit main PID that is not an Erudi binary) and that the quit command never targets another app; the NDJSON parser and turn metrics; the `vm_stat`, `/proc/meminfo`, `pmset` and `nvidia-smi` parsers and the counter rates; storage walking (symlinks, hard links, snapshot delta); the report and compare; the layouts per OS and the shipped flavour and workload files. macOS-only tests skip elsewhere.
+The suite is a few dozen deterministic unit tests: no sleep, no real sampling, no app, no model, no network. It guards what a report states: process classification over fixtures (one recorded from a real Erudi 1.1.2 on macOS, modelled ones for macOS, Windows and Linux) including the redaction of the API key in command lines and the rules that discovery never elects a process that is not Erudi's (a reused PID, `launchd`, a developer's own PostgreSQL cluster, an explicit main PID that is not an Erudi binary) and that the quit command never targets another app; the NDJSON parser and turn metrics; the `vm_stat`, `/proc/meminfo`, `pmset` and `nvidia-smi` parsers and the counter rates; storage walking (symlinks, hard links, snapshot delta); the report and compare; the layouts per OS and the shipped flavour and workload files. The one symlink test skips on Windows.
 
 ## Known limitations
 

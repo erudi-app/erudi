@@ -2,6 +2,8 @@ import json
 
 import pytest
 
+from erudi_eval import lifecycle
+from erudi_eval.util import parse_iso
 from erudi_eval.api import parse_ndjson, summarize_turn
 
 
@@ -70,3 +72,36 @@ def test_throughput_is_unavailable_rather_than_absurd_when_everything_arrives_at
         and m.wall_s == 30.62
         and m.tool_time_s == pytest.approx(0.005, abs=1e-6)
     )
+
+
+CAPTURE = """\
+[2026-09-15T09:59:59.000Z] Backend stdout: {"event": "shutdown", "ts": "2026-09-15T09:59:59.000Z"}
+[2026-09-15T10:00:01.000Z] Starting backend at /Applications/Erudi.app/Contents/Resources/backend/backend
+[2026-09-15T10:00:01.500Z] Backend stdout: {"event": "starting", "arch": "arm64", "mode": "prod", "port": 27182, "first_run": false, "ts": "2026-09-15T10:00:01.400Z"}
+[2026-09-15T10:00:02.000Z] Backend stdout: {"event": "phase", "phase": "preparing_database", "ts": "2026-09-15T10:00:01.900Z"}
+[2026-09-15T10:00:02.100Z] Backend stdout: INFO:     Uvicorn running on http://127.0.0.1:27182
+[2026-09-15T10:00:04.000Z] Backend stdout: {"event": "phase", "phase": "running_migrations", "ts": "2026-09-15T10:00:03.900Z"}
+[2026-09-15T10:00:05.000Z] Backend stdout: {"event": "phase", "phase": "loading_catalog", "ts": "2026-09-15T10:00:04.900Z"}
+[2026-09-15T10:00:06.000Z] Backend stdout: {"event": "ready", "port": 27182, "ts": "2026-09-15T10:00:05.950Z"}
+"""
+
+
+def test_capture_log_events_after_t0_only():
+    t0 = parse_iso("2026-09-15T10:00:00.000Z")
+    events = lifecycle.parse_capture_log(CAPTURE, t0)
+    assert [e["event"] for e in events] == ["starting", "phase", "phase", "phase", "ready"]
+    rows = lifecycle.boot_timeline(
+        t0, events, {"cdp_answering": t0 + 1.0, "health_200": t0 + 6.2, "renderer_load": None}
+    )
+    labels = [r["label"] for r in rows]
+    assert labels == [
+        "harness_launch",
+        "cdp_answering",
+        "starting",
+        "phase:preparing_database",
+        "phase:running_migrations",
+        "phase:loading_catalog",
+        "ready",
+        "health_200",
+    ]
+    assert rows[-2]["since_t0_s"] == 5.95

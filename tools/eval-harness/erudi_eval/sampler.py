@@ -44,6 +44,7 @@ class DiscoveryState:
     api_port: int
     main_pid: int | None = None
     main_exe: str = ""
+    main_create_time: float | None = None
     exclude_pids: set[int] = field(default_factory=lambda: {os.getpid()})
 
     def context(self) -> DiscoveryContext:
@@ -125,9 +126,10 @@ class Sampler(threading.Thread):
     def discover(self, with_procs: bool = False):
         procs, snap_errors = take_snapshot()
         main_pid, classified = classify_snapshot(procs, self.state.context())
-        if main_pid is not None and main_pid != self.state.main_pid:
+        if main_pid is not None and (main_pid != self.state.main_pid or not self.state.main_exe):
             self.state.main_pid = main_pid
             self.state.main_exe = classified[main_pid].proc.exe
+            self.state.main_create_time = classified[main_pid].proc.create_time
             self.state.layout.learn_main_exe(self.state.main_exe)
         return (classified, snap_errors, procs) if with_procs else (classified, snap_errors)
 

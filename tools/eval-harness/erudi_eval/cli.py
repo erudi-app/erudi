@@ -133,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     adv.add_argument(
         "--settle-seconds",
         type=float,
-        help="replace every settle duration (tests only; breaks comparability)",
+        help="replace every settle duration (a quick pass; breaks comparability)",
     )
     adv.add_argument("--unload-timeout", type=float, default=660)
     adv.add_argument("--download-timeout", type=float, default=7200)
