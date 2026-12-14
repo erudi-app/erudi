@@ -606,6 +606,7 @@ function QuestionInputBody({
               {images.map((src, idx) => (
                 <div key={idx} className="relative">
                   <img
+                    data-testid="composer-image"
                     src={src}
                     alt={t("chat:composer.attachmentAlt", { index: idx + 1 })}
                     className="h-20 w-20 object-cover rounded-xl border border-white/10"
@@ -642,6 +643,7 @@ function QuestionInputBody({
               {attachments.map((attachment, idx) => (
                 <span
                   key={`${attachment.path}-${idx}`}
+                  data-testid="composer-attachment"
                   className="inline-flex items-center gap-1.5 max-w-full rounded-xl border border-white/10 bg-black/20 px-2 py-1 text-xs text-white/85"
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0 text-white/60" />

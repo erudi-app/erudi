@@ -19,6 +19,11 @@
       "description": "Turns that fail on purpose: the child's out-of-memory answer and a clean retry, a context-window overflow with its numbers, a hold that times out. Alone, so the ERROR records it allows answer to no other spec.",
       "specs": ["errors.spec.js"],
       "budget_seconds": 210
+    },
+    "gestures": {
+      "description": "Edit, regenerate and take back anywhere, on the vision fixture: the generic confirmation, Delete after the turn with an image and a document, and the summarized part after a compaction the spec forces with a 50 % threshold.",
+      "specs": ["gestures.spec.js"],
+      "budget_seconds": 120
     }
   }
 }
