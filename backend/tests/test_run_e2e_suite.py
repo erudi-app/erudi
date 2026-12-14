@@ -45,8 +45,11 @@ def _specs(tmp_path, *names):
     return e2e
 
 
-def _group(*specs, description="d", budget=120):
-    return {"description": description, "specs": list(specs), "budget_seconds": budget}
+def _group(*specs, description="d", budget=120, launches=None):
+    group = {"description": description, "specs": list(specs), "budget_seconds": budget}
+    if launches is not None:
+        group["launches"] = launches
+    return group
 
 
 # ── The manifest ─────────────────────────────────────────────────────────────
@@ -102,6 +105,10 @@ def test_nested_specs_are_named_by_their_path_under_e2e(tmp_path):
         ({"a": _group("boot.spec.js", budget=True)}, "budget_seconds"),
         ({"a": _group()}, "no spec"),
         ({"a": {**_group("boot.spec.js"), "extra": 1}}, "unknown key"),
+        ({"a": _group("boot.spec.js", launches=0)}, "launches"),
+        ({"a": _group("boot.spec.js", launches=True)}, "launches"),
+        ({"a": _group("boot.spec.js", launches="2")}, "launches"),
+        ({"a": _group("boot.spec.js", launches=1.5)}, "launches"),
     ],
 )
 def test_a_malformed_manifest_is_refused(tmp_path, groups, expected):
@@ -111,28 +118,36 @@ def test_a_malformed_manifest_is_refused(tmp_path, groups, expected):
 
 # ── The run ──────────────────────────────────────────────────────────────────
 
-# Stands in for `playwright test`: records its group, its data root and the
-# global timeout the runner set, fails for the group named in FAIL_GROUP and
-# outlives any budget for the group named in SLOW_GROUP.
+# Stands in for `playwright test`: records its group, its launch, its data
+# root and the global timeout the runner set, leaves a file of its launch in
+# the data root, fails for the group named in FAIL_GROUP (or the
+# `<group>:<launch>` named in FAIL_AT) and outlives any budget for the group
+# named in SLOW_GROUP.
 _SUITE = """
 import json, os, pathlib, sys, time
 group = os.environ["ERUDI_E2E_GROUP"]
+launch = os.environ.get("ERUDI_E2E_LAUNCH")
 root = os.environ["ERUDI_E2E_DATA_ROOT"]
 with open(sys.argv[1], "a") as handle:
-    handle.write(json.dumps({"group": group, "root": root,
+    handle.write(json.dumps({"group": group, "root": root, "launch": launch,
+                             "launches": os.environ.get("ERUDI_E2E_LAUNCHES"),
                              "files": sorted(os.listdir(root)),
                              "global_timeout_ms": os.environ.get("ERUDI_E2E_GLOBAL_TIMEOUT_MS")})
                  + "\\n")
+pathlib.Path(root, f"suite-launch-{launch}").write_text("ran")
 if group == os.environ.get("SLOW_GROUP"):
     time.sleep(120)
-sys.exit(1 if group == os.environ.get("FAIL_GROUP") else 0)
+failing = group == os.environ.get("FAIL_GROUP") or f"{group}:{launch}" == os.environ.get("FAIL_AT")
+sys.exit(1 if failing else 0)
 """
 
 
-def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None):
+def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None, fail_at=None):
     monkeypatch.setenv("FAKE_MODE", "close")
     if fail_group:
         monkeypatch.setenv("FAIL_GROUP", fail_group)
+    if fail_at:
+        monkeypatch.setenv("FAIL_AT", fail_at)
     if slow_group:
         monkeypatch.setenv("SLOW_GROUP", slow_group)
     monkeypatch.setattr(suite.launch, "PLATFORM", "linux")
@@ -250,6 +265,55 @@ def test_a_group_that_could_outlast_the_step_is_not_started(tmp_path, monkeypatc
     assert skipped["result"]["skipped"] is True
     assert suite.describe(skipped["result"]).startswith("not run: the step's time ran out")
     assert "failed: chat" in summary
+
+
+def test_a_group_of_two_launches_runs_twice_on_one_data_root(tmp_path, monkeypatch):
+    # A relaunch group: its specs run on a first launch, the app quits, then
+    # they run again on a second launch of the app on the same data root.
+    groups = {
+        "relaunch": _group("persistence.spec.js", launches=2),
+        "chat": _group("chat.spec.js"),
+    }
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 0, summary
+    assert [(r["group"], r["launch"], r["launches"]) for r in runs] == [
+        ("relaunch", "1", "2"),
+        ("relaunch", "2", "2"),
+        ("chat", "1", "1"),
+    ]
+    assert runs[0]["root"] == runs[1]["root"] == str((root / "relaunch").resolve())
+    # The second launch finds what the first one left.
+    assert "suite-launch-1" not in runs[0]["files"]
+    assert "suite-launch-1" in runs[1]["files"]
+    result = json.loads((root / "e2e-result.json").read_text())
+    relaunch = result["groups"][0]
+    assert relaunch["name"] == "relaunch" and relaunch["exit"] == 0
+    assert [r["launch"] for r in relaunch["launches"]] == [1, 2]
+    assert all(r["shutdown_clean"] for r in relaunch["launches"])
+    assert summary.index("### End-to-end: relaunch (launch 1 of 2)") < summary.index(
+        "### End-to-end: relaunch (launch 2 of 2)"
+    )
+    assert "End-to-end suite: 2 groups, all passed" in summary
+
+
+def test_the_second_launch_does_not_run_when_the_first_failed(tmp_path, monkeypatch):
+    groups = {"relaunch": _group("persistence.spec.js", launches=2)}
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups, fail_at="relaunch:1")
+    assert code == 1
+    assert [r["launch"] for r in runs] == ["1"]
+    (outcome,) = json.loads((root / "e2e-result.json").read_text())["groups"]
+    assert outcome["exit"] == 1
+    assert suite.describe(outcome["result"]) == "launch 1 of 2: failed (exit 1)"
+    assert "Launch 2 of 2 not run: launch 1 failed." in summary
+
+
+def test_a_failed_second_launch_is_named(tmp_path, monkeypatch):
+    groups = {"relaunch": _group("persistence.spec.js", launches=2)}
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups, fail_at="relaunch:2")
+    assert code == 1
+    assert [r["launch"] for r in runs] == ["1", "2"]
+    (outcome,) = json.loads((root / "e2e-result.json").read_text())["groups"]
+    assert suite.describe(outcome["result"]) == "launch 2 of 2: failed (exit 1)"
 
 
 def test_the_run_refuses_a_manifest_that_misses_a_spec(tmp_path):
@@ -406,13 +470,37 @@ def test_the_e2e_step_timeout_is_the_sum_of_the_group_budgets_and_their_overhead
     # in hand, and the step's own setup. Rounded up to the minute and no more:
     # a step the run cannot fill would hide a hang for nothing.
     groups = suite.load_groups(GROUPS_FILE)
-    expected = sum(g["budget_seconds"] + suite.GROUP_OVERHEAD_SECONDS for g in groups.values())
+    expected = sum(
+        suite.launches_of(g) * (g["budget_seconds"] + suite.GROUP_OVERHEAD_SECONDS)
+        for g in groups.values()
+    )
     expected += suite.launch_bound_seconds() + suite.close_bound_seconds()
     expected -= suite.GROUP_OVERHEAD_SECONDS
     assert suite.run_seconds(groups) == expected
     minutes = _step("e2e")["timeout-minutes"]
     assert minutes == suite.step_timeout_minutes(groups)
     assert minutes == -(-(suite.STEP_SETUP_SECONDS + expected) // 60)
+
+
+def test_a_group_of_two_launches_counts_both_in_its_worst_case():
+    one = _group("a.spec.js", budget=120)
+    two = _group("a.spec.js", budget=120, launches=2)
+    assert suite.group_worst_seconds(two) == 2 * suite.group_worst_seconds(one)
+    spare = suite.launch_bound_seconds() + suite.close_bound_seconds()
+    spare -= suite.GROUP_OVERHEAD_SECONDS
+    # Alone, the group's second launch has no group after it to carry its
+    # worst case: the reserve grows by one more launch and close.
+    assert suite.run_seconds({"a": two}) - suite.run_seconds({"a": one}) == (
+        120 + suite.GROUP_OVERHEAD_SECONDS + spare
+    )
+    # Before a group whose allowance carries it, the reserve stays one spare.
+    big = _group("b.spec.js", budget=600)
+    assert suite.run_seconds({"a": two, "b": big}) == (
+        2 * (120 + suite.GROUP_OVERHEAD_SECONDS)
+        + 600
+        + suite.GROUP_OVERHEAD_SECONDS
+        + spare
+    )
 
 
 def test_a_group_close_counts_every_wait_the_launcher_can_make():
