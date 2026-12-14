@@ -272,16 +272,18 @@ jobs:
       # (run_e2e_suite.py step_timeout_minutes, held by test_run_e2e_suite.py;
       # frontend/e2e/README.md, "Budgets"): a group past its budget is stopped
       # and reported, and the runner never starts a group that could outlast
-      # the step. Before "Update over v1.1.2" for the same reason as the launch
-      # step.
+      # the step, counted from the step's start (ERUDI_E2E_STEP_STARTED,
+      # exported first). Before "Update over v1.1.2" for the same reason as the
+      # launch step.
       - name: End-to-end suite (advisory)
         id: e2e
         if: runner.os != 'macOS'
         continue-on-error: true
-        timeout-minutes: 27
+        timeout-minutes: 28
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |
+          export ERUDI_E2E_STEP_STARTED=$(date +%s)
           if [ "${{ runner.os }}" = "Linux" ]; then
             APP=squashfs-root/AppRun
             command -v Xvfb >/dev/null || {

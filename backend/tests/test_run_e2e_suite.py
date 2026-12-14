@@ -10,6 +10,7 @@ import importlib.util
 import json
 import pathlib
 import sys
+import time
 
 import pytest
 import yaml
@@ -414,14 +415,54 @@ def test_the_e2e_step_timeout_is_the_sum_of_the_group_budgets_and_their_overhead
     assert minutes == -(-(suite.STEP_SETUP_SECONDS + expected) // 60)
 
 
-def test_the_run_keeps_a_whole_group_in_hand_for_its_last_group():
-    # When every group ends within its budget and its overhead, the last one
-    # still has its worst case left (its launch bounds, its budget, every
-    # close stage): the step's timeout never cuts a launcher.
-    groups = suite.load_groups(GROUPS_FILE)
-    *first, last = groups.values()
-    used = sum(g["budget_seconds"] + suite.GROUP_OVERHEAD_SECONDS for g in first)
-    assert suite.run_seconds(groups) - used >= suite.group_worst_seconds(last)
+def test_a_group_close_counts_every_wait_the_launcher_can_make():
+    # Each bound the launcher waits on after a group's suite, read from the
+    # launcher itself: the suite's kill, the page-close requests (the list and
+    # two pages), every graceful stage and the app's kill, the backend's port
+    # release and its two probes, the Hugging Face mock's stop and its kill,
+    # Xvfb's stop.
+    launch = suite.launch
+    assert suite.close_bound_seconds() == (
+        launch.KILL_WAIT_SECONDS
+        + 3 * launch.CDP_REQUEST_SECONDS
+        + 2 * launch.default_grace()
+        + launch.KILL_WAIT_SECONDS
+        + launch.BACKEND_GONE_WAIT_SECONDS
+        + 2 * launch.BACKEND_PROBE_SECONDS
+        + launch.HF_MOCK_STOP_SECONDS
+        + launch.KILL_WAIT_SECONDS
+        + launch.XVFB_STOP_SECONDS
+    )
+
+
+def test_the_run_measures_its_time_from_the_step_start(tmp_path, monkeypatch):
+    # Given the step's start (the workflow exports it first thing), the run's
+    # deadline is the step's timeout from then: what the step spent before the
+    # run (Xvfb's install) is counted, and a group that no longer fits in what
+    # is left is not started.
+    groups = {"fresh-install": _group("boot.spec.js")}
+    step_seconds = suite.step_timeout_minutes(groups) * 60
+    started = time.time() - step_seconds + suite.group_worst_seconds(groups["fresh-install"]) - 60
+    monkeypatch.setenv("ERUDI_E2E_STEP_STARTED", f"{started:.0f}")
+    code, root, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 1
+    assert runs == []
+    result = json.loads((root / "e2e-result.json").read_text())
+    assert result["groups"][0]["result"]["skipped"] is True
+    assert "Not run, the step's time ran out" in summary
+
+
+def test_the_run_without_a_step_start_counts_from_its_own_start(tmp_path, monkeypatch):
+    monkeypatch.delenv("ERUDI_E2E_STEP_STARTED", raising=False)
+    groups = {"fresh-install": _group("boot.spec.js")}
+    code, _, runs, summary = _run(tmp_path, monkeypatch, groups)
+    assert code == 0, summary
+    assert [r["group"] for r in runs] == ["fresh-install"]
+
+
+def test_the_e2e_step_exports_its_start_before_anything_else():
+    first = _step("e2e")["run"].strip().splitlines()[0]
+    assert first == "export ERUDI_E2E_STEP_STARTED=$(date +%s)"
 
 
 def test_the_e2e_step_stays_well_under_an_hour():

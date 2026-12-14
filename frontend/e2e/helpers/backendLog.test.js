@@ -65,6 +65,22 @@ describe("holdTimeoutError", () => {
     expect(unexpectedErrors(records(holdExpired(13)), [allow])).toHaveLength(1);
   });
 
+  it("allows the cut whether the client read a reset or an early end of the stream", () => {
+    // A reset gives httpx.ReadError; a connection closed before the chunked
+    // body's last chunk gives httpx.RemoteProtocolError (the mock's own tests
+    // accept both).
+    const allow = holdTimeoutError({ threadId: 12 });
+    for (const exception of [
+      "httpx.ReadError",
+      "httpx.RemoteProtocolError: peer closed connection without sending complete message body",
+    ]) {
+      expect(unexpectedErrors(records(holdExpired(12, exception)), [allow])).toEqual([]);
+    }
+    expect(
+      unexpectedErrors(records(holdExpired(13, "httpx.RemoteProtocolError")), [allow])
+    ).toHaveLength(1);
+  });
+
   it("needs the cut connection's traceback: another stream failure stays an error", () => {
     const allow = holdTimeoutError({ threadId: 12 });
     expect(

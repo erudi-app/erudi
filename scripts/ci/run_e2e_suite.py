@@ -24,8 +24,10 @@ bounds tighter than the launcher's defaults (`launch_options`). The workflow
 step's timeout is `step_timeout_minutes`: every budget, plus
 `GROUP_OVERHEAD_SECONDS` per group for its launch and close, plus one
 worst-case launch and close kept in hand, plus the step's own setup. The run
-never starts a group whose worst case (its launch bounds, its budget, every
-close stage) no longer fits in what is left of `run_seconds`: that group is
+counts that timeout from the step's start (`--step-started`, which the
+workflow exports before anything else; from the run's own start without it)
+and never starts a group whose worst case (its launch bounds, its budget,
+every wait of its close) no longer fits in what is left: that group is
 reported as not run, so the step's timeout never cuts a launcher and leaves
 an app running.
 
@@ -79,8 +81,10 @@ GROUP_OVERHEAD_SECONDS = 120
 PLAYWRIGHT_REPORT_SECONDS = 30
 # What the workflow step does before the run: Xvfb's install on Linux.
 STEP_SETUP_SECONDS = 120
-# The run's clock (the tests replace it).
+# The run's clock and the wall clock the step's start is read against (the
+# tests replace them).
 _clock = time.monotonic
+_wall = time.time
 
 
 def default_command() -> list:
@@ -176,15 +180,20 @@ def launch_bound_seconds() -> float:
 
 def close_bound_seconds() -> float:
     """The longest a group's end can take: the suite's kill at its budget,
-    every graceful close stage (two on Windows and Linux, each waiting
-    Electron's grace), the app's kill, the port release and the Hugging Face
-    mock's stop."""
+    the page-close requests (the page list and two pages), every graceful
+    close stage (two on Windows and Linux, each waiting Electron's grace), the
+    app's kill, the port release and its two last probes, the Hugging Face
+    mock's stop and its kill, Xvfb's stop."""
     return (
         launch.KILL_WAIT_SECONDS
+        + 3 * launch.CDP_REQUEST_SECONDS
         + 2 * launch.default_grace()
         + launch.KILL_WAIT_SECONDS
         + launch.BACKEND_GONE_WAIT_SECONDS
+        + 2 * launch.BACKEND_PROBE_SECONDS
         + launch.HF_MOCK_STOP_SECONDS
+        + launch.KILL_WAIT_SECONDS
+        + launch.XVFB_STOP_SECONDS
     )
 
 
@@ -210,6 +219,15 @@ def step_timeout_minutes(groups: dict) -> int:
     setup, rounded up to the minute (test_run_e2e_suite.py holds the
     workflow to it)."""
     return -(-int(STEP_SETUP_SECONDS + run_seconds(groups)) // 60)
+
+
+def step_deadline(groups: dict, step_started) -> float:
+    """When the step's timeout fires, on `_clock`: `step_timeout_minutes`
+    from the step's start (`--step-started`, the epoch the workflow exports
+    first thing, so its setup counts), or from now without it."""
+    step = step_timeout_minutes(groups) * 60
+    spent = 0.0 if step_started is None else max(0.0, _wall() - step_started)
+    return _clock() + step - spent
 
 
 def global_timeout_ms(budget_seconds: int) -> int:
@@ -260,8 +278,9 @@ def run(args, launcher_options, command) -> int:
         _append(args.summary_file, text)
         return 1
     root = pathlib.Path(args.root)
+    root.mkdir(parents=True, exist_ok=True)
     outcomes = []
-    deadline = _clock() + run_seconds(groups)
+    deadline = step_deadline(groups, args.step_started)
     for name, group in groups.items():
         left = deadline - _clock()
         worst = group_worst_seconds(group)
@@ -360,6 +379,12 @@ def main(argv=None) -> int:
     run_parser.add_argument("--e2e-dir", default=str(E2E_DIR))
     run_parser.add_argument("--command-cwd", default=str(FRONTEND))
     run_parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
+    run_parser.add_argument(
+        "--step-started",
+        type=float,
+        default=os.environ.get("ERUDI_E2E_STEP_STARTED"),
+        help="the workflow step's start, in seconds since the epoch (ERUDI_E2E_STEP_STARTED)",
+    )
     annotate_parser = sub.add_parser("annotate")
     annotate_parser.add_argument("--root", required=True)
     annotate_parser.add_argument("--os", default=os.environ.get("RUNNER_OS", "?"))

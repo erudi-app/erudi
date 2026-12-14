@@ -28,9 +28,9 @@ const MOCK_REASONING = "Mock reasoning before the answer.";
 // The mock's title.
 const MOCK_TITLE = "Mock Title";
 
-const FIRST = "Count with me, slowly [MOCK:tokens=20][MOCK:delay=150ms]";
+const FIRST = "Count with me, slowly [MOCK:tokens=40][MOCK:delay=200ms]";
 const LONG = "Tell me a long story [MOCK:tokens=300][MOCK:delay=100ms]";
-const THINK = "Think it over first [MOCK:think][MOCK:delay=200ms][MOCK:tokens=3]";
+const THINK = "Think it over first [MOCK:think][MOCK:delay=500ms][MOCK:tokens=3]";
 
 let model = null;
 let conversationId = null;
@@ -63,33 +63,37 @@ test("a first message streams its answer into the window token by token", async 
   controlDir,
 }) => {
   conversationId = await startConversation(appPage, model.id, FIRST);
-  // Caught while it streams: some tokens are on screen, not all of them, and
-  // the message says it is still being written. One read of the window, so
-  // the three facts are of the same moment.
+  // Caught while it streams (40 tokens, 200 ms apart): some tokens are on
+  // screen, not all of them, the message says it is still being written and
+  // the composer offers Stop. One read of the window, so the four facts are
+  // of the same moment; polled on a timer, never on animation frames (they
+  // stop when the window is hidden or occluded).
   const midway = await appPage.waitForFunction(
     () => {
       const all = document.querySelectorAll('[data-testid="message"][data-sender="assistant"]');
       const last = all[all.length - 1];
       const text = last?.querySelector('[data-testid="message-bubble"]')?.textContent || "";
-      return /\btok3\b/.test(text) ? { streaming: last.dataset.streaming, text } : null;
+      if (!/\btok3\b/.test(text)) return null;
+      const stop = Boolean(document.querySelector('[data-testid="composer-stop"]'));
+      return { streaming: last.dataset.streaming, text, stop };
     },
     null,
-    { timeout: 30_000 }
+    { timeout: 30_000, polling: 100 }
   );
   const seen = await midway.jsonValue();
   expect(seen.streaming).toBe("true");
-  expect(seen.text).not.toContain("tok20");
-  await expect(appPage.getByTestId("composer-stop")).toBeVisible();
+  expect(seen.text).not.toContain("tok40");
+  expect(seen.stop).toBe(true);
 
   const answer = answers(appPage).last();
   await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });
-  await expect(bubbleOf(answer)).toHaveText(tokens(20));
+  await expect(bubbleOf(answer)).toHaveText(tokens(40));
   await expect(appPage.getByTestId("composer-send")).toBeVisible();
 
   const stored = await rowsAnswering(api, FIRST);
   expect(stored.map((r) => [r.sender, r.content])).toEqual([
     ["user", FIRST],
-    ["llm", tokens(20)],
+    ["llm", tokens(40)],
   ]);
   // The window shows the stored rows once its turn settles.
   await expect(answer).toHaveAttribute("data-row-id", String(stored[1].id));
@@ -184,7 +188,8 @@ test("a reasoning streams into a strip that folds once the answer starts, and st
   api,
 }) => {
   await sendFromComposer(appPage, THINK);
-  // While the model reasons, before any answer: the strip is open on it.
+  // While the model reasons (5 chunks, 500 ms apart), before any answer: the
+  // strip is open on it. Polled on a timer, like the read above.
   await appPage.waitForFunction(
     () => {
       const all = document.querySelectorAll('[data-testid="message"][data-sender="assistant"]');
@@ -193,7 +198,7 @@ test("a reasoning streams into a strip that folds once the answer starts, and st
       return last?.dataset.streaming === "true" && strip?.dataset.expanded === "true";
     },
     null,
-    { timeout: 30_000 }
+    { timeout: 30_000, polling: 100 }
   );
   const answer = answers(appPage).last();
   await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });

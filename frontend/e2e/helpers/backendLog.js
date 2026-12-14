@@ -28,16 +28,18 @@ const TURN_FAILURE_MESSAGE = /^Agent streaming failed: llm=\S+ \(.*\), thread_id
  * The allowlist entry for the one ERROR a hold that is never released leaves:
  * the mock cuts the connection after 90 s, the turn ends in error, and the
  * backend logs `Agent streaming failed: llm=<id> (<name>), thread_id=<id>` with
- * an `httpx.ReadError` traceback (tools/inference-mock/README.md, "Holds and
- * the control directory"). It matches that record for the held conversation
- * only, and only with that traceback: a stream that fails another way, or a
- * child that died (its record carries the crash after the thread id), stays
- * an error.
+ * the cut's traceback (tools/inference-mock/README.md, "Holds and the control
+ * directory"): `httpx.ReadError` when the client reads the reset,
+ * `httpx.RemoteProtocolError` when it reads the stream ended before its last
+ * chunk (which of the two depends on the OS and the moment). It matches that
+ * record for the held conversation only, and only with one of those
+ * tracebacks: a stream that fails another way, or a child that died (its
+ * record carries the crash after the thread id), stays an error.
  * @param {{threadId: string | number}} args - the held turn's conversation id.
  * @returns {(record: {message: string, text: string}) => boolean}
  */
 export function holdTimeoutError({ threadId } = {}) {
-  return turnFailure("holdTimeoutError", threadId, [/httpx\.ReadError/]);
+  return turnFailure("holdTimeoutError", threadId, [/httpx\.(ReadError|RemoteProtocolError)\b/]);
 }
 
 /**

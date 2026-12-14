@@ -163,8 +163,9 @@ Rules the specs follow:
   backend logs one ERROR. A spec that lets a hold expire allows exactly that
   record, for its conversation, with `holdTimeoutError({ threadId })`
   (`helpers/backendLog.js`): the message, that conversation and the
-  `httpx.ReadError` traceback must all match, so another stream failure stays an
-  error. `[MOCK:error=oom]` leaves one ERROR too, which
+  cut's traceback (`httpx.ReadError` for a reset, `httpx.RemoteProtocolError`
+  for a stream ended before its last chunk) must all match, so another stream
+  failure stays an error. `[MOCK:error=oom]` leaves one ERROR too, which
   `childOutOfMemoryError({ threadId })` allows (an `openai.InternalServerError`
   naming `out of memory`). The conversation is known once the test has started
   it, so the entry is built when the record is checked, in the test's own
@@ -215,10 +216,11 @@ own by their carriers, never by their position.
 The directives the conversation specs use: `tokens=N` and `delay=Nms` (an
 answer slow enough to be seen streaming, and stopped mid-way), `think` (the
 reasoning strip), `answer-hold=<token>` (an answer held while messages queue
-behind it, or never released), `error=oom` and `error=overflow`. A plain
-conversation offers the model no tool (web search apart, which would reach the
-internet), so `tool=` belongs to the knowledge-base spec, whose agentic turns
-carry `calculator` and `search_knowledge_base`.
+behind it, or never released), `error=oom` and `error=overflow`. No spec
+covers a tool round yet: a plain conversation offers the model no tool
+(`backend/src/agents/kb_mode.py`, zero tools in plain mode; the web search
+apart, which would reach the internet), and `calculator` and
+`search_knowledge_base` ride the knowledge base's agentic turns only.
 
 ### The mirror wait
 
@@ -245,7 +247,10 @@ specs may take, set to twice the slowest run measured on the hosted runners
 (the job summary's `Suite: passed in N s` line of each group, Windows being the
 slowest), rounded up to the half minute, at least two minutes; a new group
 starts from its run on a development machine and is revisited from its first
-job summaries. `test_run_e2e_suite.py` holds every budget to that shape.
+job summaries. Today `fresh-install` and `downloads` come from the hosted
+runners (10.5 s and 20.2 s on Windows); `conversations` and `errors` from a
+development machine (about 21 s and 95 s), to revisit from their first job
+summaries. `test_run_e2e_suite.py` holds every budget to that shape.
 
 - **Per group**: `run_e2e_suite.py` gives the group's launch the budget as
   `--command-timeout`, and Playwright's `globalTimeout` (in
@@ -256,10 +261,15 @@ job summaries. `test_run_e2e_suite.py` holds every budget to that shape.
   launcher's own (DevTools 60 s, the backend's port 120 s, its health 30 s).
 - **Per run**: the run's bound is every group's budget, plus 2 minutes per
   group for its launch and close (measured under 25 s), plus one worst-case
-  launch and close (every launch bound, every close stage) kept in hand. The
-  runner never starts a group whose worst case no longer fits in what is left:
-  that group is reported as not run, so the step's timeout never cuts a launch
-  and never leaves an app running before the next step.
+  launch and close (every launch bound, and every wait of the close: the
+  suite's kill, the page-close requests, each graceful stage, the app's kill,
+  the port release and its probes, the Hugging Face mock's stop and kill,
+  Xvfb's stop) kept in hand. The run counts the step's timeout from the step's
+  start, which the workflow exports first (`ERUDI_E2E_STEP_STARTED`, read as
+  `--step-started`; without it, from the run's own start), so the setup before
+  the run is counted, and never starts a group whose worst case no longer fits
+  in what is left: that group is reported as not run, so the step's timeout
+  never cuts a launch and never leaves an app running before the next step.
 - **The workflow step**: its `timeout-minutes` is the run's bound plus 2
   minutes of setup (Xvfb's install), rounded up to the minute
   (`step_timeout_minutes`); `test_run_e2e_suite.py` fails when the workflow

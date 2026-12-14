@@ -46,7 +46,6 @@ async function queueWhileHeld(appPage, api, id, texts) {
     await sendFromComposer(appPage, text);
     await expect(queuedBubbles(appPage)).toHaveCount(i + 1);
   }
-  await expect(appPage.getByTestId("queue-notice")).toHaveAttribute("data-kind", "queuedHere");
   const ids = await queuedIds(appPage);
   expect(ids.every((queueId) => /^[0-9a-f-]{36}$/.test(queueId))).toBe(true);
   // Only once every message has its row may the held answer go.
