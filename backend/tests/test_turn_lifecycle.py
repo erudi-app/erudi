@@ -1057,7 +1057,10 @@ class TestWaitForOpen:
             await turns.wait_for_open(7, exclude=mine, timeout=0.1)
             elapsed = time.perf_counter() - started
 
-        assert 0.09 <= elapsed < 1
+        # The wait ends on the event loop's clock, whose step is about 16 ms
+        # on Windows: measured with perf_counter it can read a little under
+        # the timeout, never far under it.
+        assert 0.06 <= elapsed < 1
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "conversation 7" in warnings[0].getMessage().lower()
