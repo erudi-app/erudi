@@ -44,9 +44,9 @@ print({_MARKER!r} + json.dumps(sorted(sys.modules)))
 """
 
 
-@pytest.fixture(scope="module")
-def boot_modules() -> list[str]:
-    """The modules ``import src.main`` loads, read once from one subprocess."""
+def _boot_modules() -> list[str]:
+    """The modules ``import src.main`` loads, read from a fresh subprocess
+    (also imported by ``test_model_images``)."""
     proc = subprocess.run(
         [sys.executable, "-c", _PROBE],
         capture_output=True,
@@ -58,6 +58,12 @@ def boot_modules() -> list[str]:
     payload = [ln for ln in proc.stdout.splitlines() if ln.startswith(_MARKER)]
     assert payload, f"probe marker line missing in stdout:\n{proc.stdout}"
     return json.loads(payload[-1][len(_MARKER) :])
+
+
+@pytest.fixture(scope="module")
+def boot_modules() -> list[str]:
+    """One probe subprocess shared by this module's cases."""
+    return _boot_modules()
 
 
 def _offenders(modules: list[str], packages: tuple[str, ...]) -> list[str]:
