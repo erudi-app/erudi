@@ -1178,13 +1178,14 @@ export function send(
 }
 
 /**
- * "Regenerate the answer": answers the conversation's last question again.
- * A turn like `send` (it takes the engine slot, and waits behind other
- * conversations' turns the same way), whose request names the question's row
- * instead of carrying it. `question`, `images` and `attachmentNames` are that
- * row's, for the bubble the tail shows; `baselineRowId` is the newest row the
- * caller saw: the rows from `userMessageId` up to it are the old exchange,
- * hidden from the thread until the new one is in.
+ * "Regenerate the answer": answers a message of the conversation again, the
+ * last one or any earlier one (everything after it leaves). A turn like
+ * `send` (it takes the engine slot, and waits behind other conversations'
+ * turns the same way), whose request names the message's row instead of
+ * carrying it. `question`, `images` and `attachmentNames` are that row's, for
+ * the bubble the tail shows; `baselineRowId` is the newest row the caller
+ * saw: the rows from `userMessageId` up to it are the old exchanges, hidden
+ * from the thread until the new one is in.
  */
 export function regenerate(
   id,
