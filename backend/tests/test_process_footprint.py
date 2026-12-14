@@ -14,6 +14,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -157,11 +158,22 @@ def test_importing_the_module_loads_no_native_library():
     assert out.stdout.strip() == "ok"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS system counters")
 def test_the_host_port_is_taken_once(monkeypatch):
     """``mach_host_self()`` returns a send right each call; it is taken once
-    and reused, never leaked per turn."""
-    first = process_footprint._host_port()
-    assert first is not None
-    assert process_footprint._host_port() == first
-    assert process_footprint.swapouts() >= 0
+    and reused, never leaked per turn. The real call answers the same name
+    every time, so only a count of the calls can tell."""
+    import ctypes
+
+    calls = []
+
+    def _mach_host_self():
+        calls.append(1)
+        return 42
+
+    libc = SimpleNamespace(mach_host_self=_mach_host_self)
+    monkeypatch.setattr(process_footprint, "_HOST_PORT", None)
+    monkeypatch.setattr(process_footprint, "_on_macos", lambda: True)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: libc)
+    assert process_footprint._host_port() == 42
+    assert process_footprint._host_port() == 42
+    assert len(calls) == 1

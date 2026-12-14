@@ -397,10 +397,18 @@ def test_an_invalid_seam_value_is_one_warning_and_ignored(monkeypatch, caplog):
 
 
 def test_the_seam_does_not_reach_the_mlx_sensors(monkeypatch):
-    # MLX reads process_footprint directly: the seam acts inside this module.
+    # MLX reads process_footprint directly: the seam acts inside this module
+    # only, so on a (faked) calm macOS the MLX sensor still reads the kernel.
+    class _Libc:
+        def sysctlbyname(self, name, value, size, new, new_size):
+            assert name == b"kern.memorystatus_vm_pressure_level"
+            value._obj.value = 1
+            return 0
+
     monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "critical")
-    monkeypatch.setattr(process_footprint, "_on_macos", lambda: False)
-    assert process_footprint.pressure_level() is None
+    monkeypatch.setattr(process_footprint, "_on_macos", lambda: True)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: _Libc())
+    assert process_footprint.pressure_level() == 1
 
 
 # ===================== the module surface =====================
@@ -439,10 +447,32 @@ def test_a_failing_counter_reads_as_none(monkeypatch):
 
 
 def test_the_module_imports_no_native_library_at_import():
-    source = mp.__file__
-    with open(source, encoding="utf-8") as handle:
-        top = handle.read().split("\nclass ", 1)[0]
-    assert "windll" not in top
+    """Every CI leg imports this module: a native library opened at import
+    (``ctypes.CDLL``, ``WinDLL``, ``windll``) would fail on the others."""
+    import subprocess
+    from pathlib import Path
+
+    probe = (
+        "import ctypes\n"
+        "def _refuse(*args, **kwargs):\n"
+        "    raise AssertionError('native library opened at import time')\n"
+        "class _Refused:\n"
+        "    def __getattr__(self, name):\n"
+        "        _refuse()\n"
+        "ctypes.CDLL = ctypes.WinDLL = _refuse\n"
+        "ctypes.windll = _Refused()\n"
+        "import src.engines.memory_pressure\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        cwd=str(Path(__file__).resolve().parents[1]),
+        timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "ok"
 
 
 # ===================== the VRAM half: spill (Windows) and per-pid VRAM =====================

@@ -16,6 +16,9 @@ tested here:
 NVML is fully mocked: none of this needs an NVIDIA GPU.
 """
 
+import re
+from pathlib import Path
+
 import pytest
 
 from src.engines import cuda_compatibility as cc
@@ -237,9 +240,45 @@ def test_the_known_codes_are_the_ones_the_frontend_maps():
     )
 
 
+_BUILD_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "dev" / "backend"
+
+
+def _cuda_architectures(script: str, base: str, added: str) -> tuple:
+    """The PTX and the native architectures a build script compiles for: its
+    ``CMAKE_CUDA_ARCHITECTURES`` list (``base``) plus the entries it appends
+    when the toolkit can emit them (``added``), as compute capabilities."""
+    text = (_BUILD_SCRIPTS / script).read_text(encoding="utf-8")
+    (listed,) = re.findall(base, text, re.MULTILINE)
+    entries = listed.split(";")
+    for extra in re.findall(added, text, re.MULTILINE):
+        entries += [e for e in extra.split(";") if e]
+
+    def capability(entry):
+        number = int(entry.split("-")[0])
+        return number // 10, number % 10
+
+    ptx = {capability(e) for e in entries if e.endswith("-virtual")}
+    native = {capability(e) for e in entries if e.endswith("-real")}
+    return min(ptx), frozenset(native)
+
+
 @pytest.mark.unit
 def test_ptx_and_native_architectures_match_the_build_scripts():
-    """The floors are derived from CMAKE_CUDA_ARCHITECTURES, not invented."""
+    """The floors are derived from CMAKE_CUDA_ARCHITECTURES, not invented:
+    the lowest PTX target is the compute-capability floor, the native targets
+    are the cards that skip the JIT pass, and both CUDA builds agree."""
+    linux = _cuda_architectures(
+        "build-llamacpp-cuda-linux.sh",
+        r'^CUDA_ARCHS="([^"$]+)"$',
+        r'^\s*CUDA_ARCHS="\$\{CUDA_ARCHS\}([^"]+)"$',
+    )
+    windows = _cuda_architectures(
+        "build-llamacpp-cuda-win.ps1",
+        r'^\$CudaArchs = "([^"]+)"$',
+        r'^\s*\$CudaArchs \+= "([^"]+)"$',
+    )
+    assert linux == windows
+    assert (cc.MIN_COMPUTE_CAPABILITY, cc.NATIVE_SASS_ARCHITECTURES) == linux
     assert cc.MIN_COMPUTE_CAPABILITY == (5, 0)
     assert cc.NATIVE_SASS_ARCHITECTURES == frozenset({(8, 6), (8, 9), (12, 0)})
     assert cc.CUDA_RUNTIME_BASELINE == 12000

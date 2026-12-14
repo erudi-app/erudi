@@ -26,7 +26,6 @@ from src.engines import memory_budget
 from src.engines import mlx_engine as mlx_engine_module
 from src.engines import process_footprint
 from src.engines.base_engine import BaseEngine
-from src.engines.cuda_engine import CUDA_Engine
 from src.engines.memory_brake import BrakeOutcome, BrakeState
 from src.engines.memory_budget import MemoryBudget
 from src.engines.mlx_engine import MLX_Engine
@@ -1238,10 +1237,17 @@ async def test_stopping_the_monitor_awaits_the_sample_in_flight(monkeypatch):
     assert BaseEngine._pending_reset is None
 
 
-async def test_the_base_engine_pressure_task_is_a_no_op():
-    CUDA_Engine.start_pressure_task()
-    await CUDA_Engine.stop_pressure_task()
-    assert getattr(CUDA_Engine, "_pressure_task", None) is None
+async def test_an_engine_without_a_bound_brake_starts_no_monitor():
+    from src.engines.base_chat_server_engine import BaseChatServerEngine
+
+    class _NoBrake(BaseChatServerEngine):
+        pass
+
+    _NoBrake.start_pressure_task()
+    try:
+        assert _NoBrake._pressure_task is None
+    finally:
+        await _NoBrake.stop_pressure_task()
 
 
 # ===================== the lifespan =====================

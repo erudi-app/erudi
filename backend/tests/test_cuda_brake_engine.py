@@ -713,10 +713,16 @@ def test_the_offloaded_line_decides_when_present(windows, caplog):
     assert handle["window_sized"] is False
     (info,) = _records(caplog, "partly on the GPU", logging.INFO)
     assert "20/29" in info.getMessage()
-    reads = windows.reads
-    assert CUDA_Engine.brake_point("turn_start", llm_id=7) == BrakeOutcome()
-    assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
-    assert windows.reads == reads
+    # A critical spill would shrink and respawn a sized child at once: a
+    # partly placed child runs brake-off, so nothing acts on it.
+    windows.spill = 2 * GIB
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="erudi"):
+        assert CUDA_Engine.brake_point("turn_start", llm_id=7) == BrakeOutcome()
+        assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
+    assert len(windows.spawns) == 1
+    assert CUDA_Engine._model is handle
+    assert not _records(caplog, "Memory brake")
 
 
 def test_a_full_line_wins_over_the_bytes(windows):
@@ -985,19 +991,6 @@ def test_an_unreadable_spill_gauge_is_one_warning_and_the_brake_off(windows, mon
     assert "RAM" not in message
     assert CUDA_Engine._model is handle
     assert windows.ram_sensor_reads() == 0
-
-
-def test_the_forced_pressure_seam_drives_nothing_on_a_fallback_child(windows, monkeypatch):
-    windows.inputs = None  # shape unreadable: the fallback shape, brake off
-    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "critical")
-    handle = _load(windows)
-    assert handle["window_sized"] is False
-    reads = windows.reads
-    CUDA_Engine._last_used = datetime.now() - timedelta(seconds=600)
-    for point in ("turn_start", "turn_end", "idle", "idle"):
-        assert CUDA_Engine.brake_point(point, llm_id=7) == BrakeOutcome()
-    assert windows.reads == reads
-    assert CUDA_Engine._model is handle
 
 
 # ===================== the QA seam on the VRAM (Windows) =====================

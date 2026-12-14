@@ -53,19 +53,12 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from src.engines.mlx_engine import MLX_Engine
-from tests._helpers import is_mlx_platform
+from tests._helpers import is_mlx_platform, isolate_mlx_runner
 
 
 # =====================================================================
 # Helpers shared by unit tests
 # =====================================================================
-
-
-def _stub_in_child_patches(monkeypatch, runner):
-    """Stub every in-child patch as applied, so a runner test never imports the
-    real mlx-vlm (absent on Linux CI, mutated-in-pytest-process on Mac)."""
-    for name in runner._IN_CHILD_PATCHES:
-        monkeypatch.setattr(runner, name, lambda: True)
 
 
 def _sse_bytes(payloads: List[dict | str]) -> Iterator[bytes]:
@@ -462,6 +455,7 @@ class TestMlxVlmServerRunnerHelper:
         import sys
         from src.engines import _mlx_vlm_server_runner as runner
 
+        isolate_mlx_runner(monkeypatch)
         argv = ["mlx_vlm.server", "--model", "/x", "--host", "127.0.0.1", "--port", "9080"]
         captured: dict = {}
         fake_main = MagicMock(side_effect=lambda: captured.update(argv=list(sys.argv)))
@@ -485,7 +479,7 @@ class TestMlxVlmServerRunnerHelper:
         from src.engines import _mlx_vlm_server_runner as runner
 
         order: list[str] = []
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(
             runner,
             "_patch_gemma3_tied_lm_head_quant",
@@ -615,7 +609,7 @@ class TestChildRuntimeEnv:
 
         order: list[str] = []
         monkeypatch.setattr(runner, "_apply_child_runtime_env", lambda *a, **k: order.append("env"))
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         fake_main = MagicMock(side_effect=lambda: order.append("main"))
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
         monkeypatch.setattr(sys, "argv", ["pytest"])
@@ -635,7 +629,7 @@ class TestChildRuntimeEnv:
             "_apply_child_runtime_env",
             lambda nb, to: captured.update(num_blocks=nb, timeout=to),
         )
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: MagicMock())
         monkeypatch.setattr(sys, "argv", ["pytest"])
 
@@ -666,7 +660,7 @@ class TestBufferCacheBound:
     def _stub_runner(monkeypatch, runner, fake_main):
         import sys
 
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch, real_buffer_cache=True)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
         monkeypatch.setattr(sys, "argv", ["pytest"])
 
@@ -958,7 +952,7 @@ class TestTurnEndStopTokensPatch:
         from src.engines import _mlx_vlm_server_runner as runner
 
         order: list[str] = []
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(
             runner,
             "_patch_turn_end_stop_tokens",

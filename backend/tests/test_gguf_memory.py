@@ -336,12 +336,44 @@ def test_an_unreadable_gguf_is_one_warning_and_no_window(tmp_path, caplog):
     assert "llama-server sizes the window itself" in warnings[0].getMessage()
 
 
-def test_without_the_gguf_package_the_spawn_falls_back(tmp_path, monkeypatch, caplog):
-    # The macOS build does not ship gguf: nothing may raise ImportError.
+def _header_only_gguf(path):
+    """A valid GGUF v3 header with the shape's keys and no tensor, written
+    with ``struct`` alone: no ``gguf`` package needed to build it."""
+    import struct
+
+    def key(name):
+        raw = name.encode()
+        return struct.pack("<Q", len(raw)) + raw
+
+    def u32(name, value):
+        return key(name) + struct.pack("<II", 4, value)
+
+    arch = b"qwen3"
+    kvs = [
+        key("general.architecture") + struct.pack("<IQ", 8, len(arch)) + arch,
+        u32("qwen3.block_count", 2),
+        u32("qwen3.context_length", 4096),
+        u32("qwen3.embedding_length", 64),
+        u32("qwen3.attention.head_count", 4),
+        u32("qwen3.attention.head_count_kv", 2),
+        u32("qwen3.attention.key_length", 16),
+        u32("qwen3.attention.value_length", 16),
+    ]
+    path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kvs)) + b"".join(kvs))
+    return path
+
+
+def test_the_header_reads_and_sizes_without_the_gguf_package(tmp_path, monkeypatch, caplog):
+    # The macOS build does not ship gguf: the shape and the window come from
+    # Erudi's own header reader.
+    path = _header_only_gguf(tmp_path / "m.gguf")
     monkeypatch.setitem(sys.modules, "gguf", None)
     with caplog.at_level(logging.WARNING, logger="erudi"):
-        assert gguf_memory.spawn_window(tmp_path / "m.gguf", total_ram_bytes=16 * GIB) is None
-    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+        shape = gguf_memory.read_shape(path)
+        window = gguf_memory.spawn_window(path, total_ram_bytes=16 * GIB)
+    assert shape.architecture == "qwen3" and shape.block_count == 2
+    assert isinstance(window, gguf_memory.SpawnWindow)
+    assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
 
 
 def test_no_total_ram_means_no_window(tmp_path, caplog):
@@ -380,8 +412,7 @@ def test_the_sizing_inputs_are_the_shape_and_the_weights(tmp_path):
     assert with_vision == weights + 4096
 
 
-def test_unreadable_sizing_inputs_are_one_warning(tmp_path, monkeypatch, caplog):
-    monkeypatch.setitem(sys.modules, "gguf", None)
+def test_unreadable_sizing_inputs_are_one_warning(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="erudi"):
         assert gguf_memory.read_sizing_inputs(tmp_path / "m.gguf") is None
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1

@@ -715,7 +715,16 @@ def test_cuda_with_nothing_loaded_answers_the_base_values():
 
 def test_a_cuda_child_whose_window_was_not_sized_is_inert(monkeypatch):
     """The fallback shape (fit chose the window) and a partial offload run
-    brake-off: no sample, no notice, no unload, whatever the pressure."""
+    brake-off: no sample, no notice, no unload, whatever the pressure. On
+    Windows, the only OS where the CUDA brake samples at all: the
+    ``window_sized`` gate is what keeps the sample away (``pytest.fail``
+    escapes the brake's ``except Exception``)."""
+    monkeypatch.setattr(CUDA_Engine, "_host_is_windows", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        CUDA_Engine,
+        "_llama_brake_point",
+        classmethod(lambda cls, point, llm_id: pytest.fail("sampled")),
+    )
     monkeypatch.setattr(memory_pressure, "read_pressure", lambda: pytest.fail("sampled"))
     CUDA_Engine._model = {"proc": SimpleNamespace(poll=lambda: None), "window_sized": False}
     CUDA_Engine._model_id = 7
