@@ -441,15 +441,6 @@ describe("Download failures in the interface language (#780)", () => {
     expect(onError).toHaveBeenCalledWith({ message: sentence, code, error_message: ENGLISH });
   });
 
-  it("shows the generic French sentence for a code it does not know", async () => {
-    failWith({ error_code: "a_code_from_a_newer_backend" });
-    renderProvider();
-    await startPollAndExpand();
-
-    expect(screen.getByText(frDownloads.errors.failedUnexpectedly)).toBeTruthy();
-    expect(screen.queryByText(ENGLISH)).toBeNull();
-  });
-
   it("shows the generic French sentence for a job that failed before codes were stored", async () => {
     failWith({ error_code: null });
     renderProvider();

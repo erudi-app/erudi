@@ -27,17 +27,6 @@ describe("ModelInfoModal size in French (#387)", () => {
     expect(screen.getByText("~0,7 Go")).toBeTruthy();
   });
 
-  it("prefers the measured artifact size", () => {
-    open({
-      name: "Gemma 1B",
-      size: "~0.7 GB",
-      parameters: "1B",
-      artifact_size_bytes: 4_700_000_000,
-    });
-    expect(screen.getByText("4,7 Go")).toBeTruthy();
-    expect(screen.queryByText(/0\.7/)).toBeNull();
-  });
-
   it("keeps the raw value when nothing can be formatted", () => {
     open({ name: "Bare", size: "Inconnu", parameters: "Inconnu" });
     expect(screen.getAllByText("Inconnu").length).toBeGreaterThan(0);

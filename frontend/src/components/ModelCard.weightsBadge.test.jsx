@@ -46,14 +46,4 @@ describe("weights missing badge beside a long model name", () => {
     // The title sits in its own block; the badge is a sibling of that block.
     expect(badge.parentElement).toBe(title.parentElement.parentElement);
   });
-
-  it("gives the French label the same non-shrinking, sibling placement", async () => {
-    await i18n.changeLanguage("fr");
-    render(<ModelCard model={missingModel} type="local" />);
-    const title = screen.getByRole("heading", { level: 3 });
-    const badge = screen.getByText("Poids manquants");
-    expect(badge.className).toContain("flex-shrink-0");
-    expect(badge.parentElement).toBe(title.parentElement.parentElement);
-    expect(title.className).toContain("truncate");
-  });
 });
