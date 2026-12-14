@@ -6,13 +6,23 @@ two stores. This module decides, from the table and the thread, where that
 removal is anchored and when it must be refused instead -- always by
 identity, never by position:
 
-* **the summarized zone** (``last_compaction_marker_row_id``): a row above
-  the row that carries the conversation's last compaction marker is part of
-  the summarized history -- the thread only holds its summary -- and the
-  conversation cannot go back before a summary. The rule reads the table
-  alone: a question that never reached the thread (its turn was stopped
-  while the model loaded) sits below the marker and stays editable, even
-  though it is absent from the thread;
+* **the summarized zone** (``summarized_zone_boundary_row_id``): a row above
+  the conversation's summarized-zone boundary is part of the summarized
+  history -- the thread only holds its summary -- and the conversation
+  cannot go back before a summary. The boundary is read from the last
+  compaction marker (a ``compaction`` event in an answer's trace), from the
+  table alone: the marker's ``kept_from`` names the first user message the
+  compaction KEPT (``src.agents.runner.COMPACTION_KEPT_FROM``), and the
+  boundary is that row -- the message of the turn the compaction fired in
+  stays editable, regenerable and retractable (P1 = B), and so does every
+  row after it, slipped-in rows of the same turn included. A marker without
+  ``kept_from`` (stored by 1.4.x), or whose named row a truncation deleted
+  (the marker was moved to the answer before), reads conservatively: the
+  boundary is the marker row itself, so rows the thread may still hold can
+  be refused, but a row whose question the summary absorbed is NEVER
+  allowed. The rule never reads the thread: a question that never reached
+  it (its turn was stopped while the model loaded) sits below the boundary
+  and stays editable, even though it is absent from the thread (N4);
 * **the thread anchor** (``locate_at``): the edited row's own question when
   it reached the thread, else the first later question that did (the rows
   between them never entered the thread, there is nothing of them to
@@ -30,16 +40,16 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from src.agents.runner import COMPACTION_EVENT, ThreadQuestion
+from src.agents.runner import COMPACTION_EVENT, COMPACTION_KEPT_FROM, ThreadQuestion
 from src.core.exceptions import StateConflictException
 from src.domains.conversations.regenerate import HISTORY_UNCLEAR, TURN_IN_PROGRESS
 
 # The named message is gone, is no user row of the conversation, or was
 # removed by a truncation that finished at this gesture's entry.
 NOTHING_TO_EDIT = "nothing_to_edit"
-# The named message is above the conversation's last compaction marker: the
-# thread only holds its summary, and the conversation cannot go back before
-# a summary.
+# The named message is above the conversation's summarized-zone boundary
+# (``summarized_zone_boundary_row_id``): the thread only holds its summary,
+# and the conversation cannot go back before a summary.
 SUMMARIZED_ZONE = "summarized_zone"
 
 # The red line of each refusal (English: the interface translates the reason).
@@ -76,26 +86,47 @@ def edit_conflict(reason: str, message: Optional[str] = None) -> StateConflictEx
     )
 
 
-def last_compaction_marker_row_id(rows: Sequence) -> Optional[int]:
-    """The id of the conversation's row carrying the last compaction marker
-    (a ``compaction`` event in an answer's trace: an automatic separator, a
-    ``/compact`` run, or a marker a take-back moved there), or None when no
-    row does. ``rows`` are the conversation's messages in insertion order."""
+def summarized_zone_boundary_row_id(rows: Sequence) -> Optional[int]:
+    """The id of the first row of ``rows`` (the conversation's messages in
+    insertion order) that is NOT in the summarized zone, or ``None`` when no
+    row carries a compaction marker (no zone at all).
+
+    The last compaction marker decides -- the last ``compaction`` event, in
+    trace order, of the last answer whose trace holds one: an automatic
+    separator, a ``/compact`` run, or a marker a truncation moved there (a
+    moved marker is appended after the events its new row already carried,
+    so the latest compaction's event always reads last). When that event's
+    ``kept_from`` names a user row still in ``rows``, the boundary is that
+    row: the first user message the compaction kept, everything before it
+    absorbed. Otherwise (a 1.4.x marker, or the named row deleted by the
+    very truncation that moved the marker) the boundary is the marker row
+    itself -- conservative: it may refuse rows the thread still holds, never
+    the other way around."""
     marker_row_id = None
+    marker_event = None
     for row in rows:
         if row.sender == "user":
             continue
-        if any(event.get("t") == COMPACTION_EVENT for event in (row.trace or [])):
-            marker_row_id = row.id
+        for event in row.trace or []:
+            if event.get("t") == COMPACTION_EVENT:
+                marker_row_id, marker_event = row.id, event
+    if marker_row_id is None:
+        return None
+    kept_from = marker_event.get(COMPACTION_KEPT_FROM)
+    if kept_from is not None:
+        for row in rows:
+            if row.sender == "user" and row.client_turn_id == kept_from:
+                return row.id
     return marker_row_id
 
 
 def in_summarized_zone(rows: Sequence, target_row_id: int) -> bool:
-    """Whether the user row ``target_row_id`` sits above the row carrying the
-    conversation's last compaction marker -- the position rule of the
-    ``summarized_zone`` refusal, read from the table alone."""
-    marker_row_id = last_compaction_marker_row_id(rows)
-    return marker_row_id is not None and target_row_id < marker_row_id
+    """Whether the row ``target_row_id`` sits above the conversation's
+    summarized-zone boundary (``summarized_zone_boundary_row_id``) -- the
+    position rule of the ``summarized_zone`` refusal, shared by the edit,
+    the regenerate and the take-back, read from the table alone."""
+    boundary_row_id = summarized_zone_boundary_row_id(rows)
+    return boundary_row_id is not None and target_row_id < boundary_row_id
 
 
 def locate_at(

@@ -1256,6 +1256,16 @@ class TurnRefused(Exception):
 # history is rewritten -- the conversation service keeps that one in the
 # turn's trace, so the thread marks where the summary took over.
 COMPACTION_EVENT = "compaction"
+# On the ``done`` event: the id of the first user message the compaction KEPT
+# (its ``HumanMessage`` id = the user row's ``client_turn_id``) -- the
+# summarized-zone boundary. Everything before that message was absorbed by the
+# summary; that message and everything after it are still in the thread, so
+# the gestures (edit, regenerate, take back) stay allowed on them
+# (``src.domains.conversations.truncation.in_summarized_zone``) and the
+# interface draws the "Summary" separator above that message. A marker without
+# it (stored by 1.4.x, or moved by a truncation that deleted the named row)
+# reads conservatively: everything above the marker row is refused.
+COMPACTION_KEPT_FROM = "kept_from"
 # Trace event of a turn that failed unexpectedly (#615): the cleaned cause and the
 # request id of the failing request, persisted with the failed message.
 ERROR_DETAIL_EVENT = "error_detail"
@@ -1264,6 +1274,21 @@ _COMPACTION_PHASES = frozenset({"start", "done"})
 # the working window, or the conversation outgrew the model's own window.
 COMPACTION_REASON_MEMORY = "memory"
 COMPACTION_REASON_LENGTH = "length"
+
+
+def first_kept_turn_id(preserved: list) -> Optional[str]:
+    """The id of the first user message a compaction kept (``preserved``: the
+    tail the rewrite leaves after the summary), what the ``done`` event
+    carries as ``COMPACTION_KEPT_FROM``; ``None`` when no user message was
+    kept or the first one has no id (the event then omits the key and the
+    zone rule reads the marker conservatively). The cutoff never passes the
+    current question (``compaction_cutoff``, rules 2-3), so with the thread
+    shapes a turn writes this is the question of the turn the compaction
+    fired in; recorded from what was REALLY kept, never assumed."""
+    for message in preserved:
+        if getattr(message, "type", None) == "human" and not _is_previous_summary(message):
+            return getattr(message, "id", None)
+    return None
 
 
 def summarized_message_count(messages: list) -> int:
@@ -1779,6 +1804,7 @@ def _summarization_middleware_class():
                 )
                 self._refuse_unless_it_fits(messages, state_update=pause)
                 return pause
+            self._record_kept_from(preserved)
             await reset_prefix_after_rewrite(self.engine)
             self._announce_done()
             result = {
@@ -1846,12 +1872,22 @@ def _summarization_middleware_class():
             self._freeze(messages)
             messages_to_summarize, preserved = self._partition_messages(messages, cutoff)
             summary = await self._acreate_summary(messages_to_summarize)
+            self._record_kept_from(preserved)
             update = [
                 RemoveMessage(id=REMOVE_ALL_MESSAGES),
                 *self._build_new_messages(summary),
                 *preserved,
             ]
             return update, dict(self._last_compaction)
+
+        def _record_kept_from(self, preserved) -> None:
+            """Put the summarized-zone boundary (``first_kept_turn_id``) on
+            the compaction's facts, for its ``done`` event; omitted when no
+            kept user message has an id (the marker then reads
+            conservatively)."""
+            kept_from = first_kept_turn_id(preserved)
+            if kept_from is not None and self._last_compaction is not None:
+                self._last_compaction[COMPACTION_KEPT_FROM] = kept_from
 
         def _announce(self, build) -> None:
             """Write the event ``build()`` returns on the turn's stream. The

@@ -12,9 +12,13 @@ conversation goes on from it. Found by identity, never by position
 * a row whose question never reached the thread (a Stop while the model
   loaded) anchors it on the first later question that did, or touches the
   thread not at all when none did;
-* a row above the last compaction marker is refused ``summarized_zone``,
+* a row above the summarized-zone boundary is refused ``summarized_zone``,
   decided on the row's position in the table, never on its absence from the
-  thread (a stopped question after the marker stays editable);
+  thread (a stopped question after the boundary stays editable). The boundary
+  is the row the last compaction marker's ``kept_from`` names -- the first
+  user message the compaction kept, which stays editable (P1 = B) -- or,
+  when the marker carries none (1.4.x) or the named row is gone (the marker
+  was moved), the marker row itself, conservatively;
 * a row without a turn name (pre-1.4.0) is refused ``history_unclear``.
 
 The thread is written first, with ``erudi_pending_truncation`` set in the
@@ -56,8 +60,8 @@ from src.domains.conversations.truncation import (
     SUMMARIZED_ZONE,
     edit_conflict,
     in_summarized_zone,
-    last_compaction_marker_row_id,
     locate_at,
+    summarized_zone_boundary_row_id,
 )
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
 from src.engines.base_engine import BaseEngine
@@ -183,10 +187,17 @@ class TestLocateAt:
 
 
 class _Row:
-    def __init__(self, id, sender, trace=None):
+    def __init__(self, id, sender, trace=None, turn=None):
         self.id = id
         self.sender = sender
         self.trace = trace
+        self.client_turn_id = turn
+
+
+def _kept(turn_id) -> dict:
+    """A compaction separator whose ``kept_from`` names the first user
+    message the compaction kept."""
+    return {**COMPACTION_MARKER, "kept_from": turn_id}
 
 
 class TestSummarizedZone:
@@ -197,25 +208,94 @@ class TestSummarizedZone:
             _Row(3, "user"),
             _Row(4, "llm", [{"t": "thinking"}, COMPACTION_MARKER]),
         ]
-        assert last_compaction_marker_row_id(rows) == 4
+        assert summarized_zone_boundary_row_id(rows) == 4
 
     def test_no_marker_means_no_zone(self):
-        assert last_compaction_marker_row_id([_Row(1, "user"), _Row(2, "llm")]) is None
+        assert summarized_zone_boundary_row_id([_Row(1, "user"), _Row(2, "llm")]) is None
 
     def test_a_marker_in_a_user_row_content_is_never_one(self):
         # Markers live in answer traces only; a user row never carries one.
-        assert last_compaction_marker_row_id([_Row(1, "user", [COMPACTION_MARKER])]) is None
+        assert summarized_zone_boundary_row_id([_Row(1, "user", [COMPACTION_MARKER])]) is None
 
     def test_the_marker_turn_is_frozen_but_its_answer_row_is_not(self):
-        """Pins the positional rule at the marker itself. The question of the
-        turn whose answer carries the last marker is frozen -- a deliberate
-        consequence of 'frozen above the last compaction separator', taken to
-        the product for review; a change later must flip this on purpose. The
-        marker row itself is not below the marker: regenerating that answer
-        (PR-2) stays allowed."""
+        """Pins the conservative reading of a 1.4.x marker (no ``kept_from``):
+        the question of the turn whose answer carries the last marker is
+        frozen -- whether the marker was written by the compaction (its turn
+        kept) or moved there by a take-back (its turn absorbed) cannot be
+        told from the table. The marker row itself is not below the marker:
+        regenerating that answer (PR-2) stays allowed."""
         rows = [_Row(1, "user"), _Row(2, "llm", [COMPACTION_MARKER])]
         assert in_summarized_zone(rows, 1) is True
         assert in_summarized_zone(rows, 2) is False
+
+    def test_the_row_kept_from_names_stays_editable_and_what_came_before_is_frozen(self):
+        """P1 = B: the message of the turn during which the compaction fired
+        is what the compaction kept (``kept_from``); the boundary sits above
+        it, not above the marker row."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm"),
+            _Row(3, "user", turn=TURN_2),
+            _Row(4, "llm", [_kept(TURN_2)]),
+        ]
+        assert in_summarized_zone(rows, 3) is False
+        assert in_summarized_zone(rows, 1) is True
+
+    def test_a_kept_row_the_summary_absorbed_at_a_later_hop_is_refused(self):
+        """Had a compaction at a later hop of the turn absorbed the turn's
+        own question, ``kept_from`` would name a later message (it records
+        what was REALLY kept): every row before it is refused, the absorbed
+        question included."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm"),
+            _Row(3, "user", turn=TURN_2),
+            _Row(4, "llm"),
+            _Row(5, "user", turn=TURN_3),
+            _Row(6, "llm", [_kept(TURN_3)]),
+        ]
+        assert in_summarized_zone(rows, 3) is True
+        assert in_summarized_zone(rows, 5) is False
+
+    def test_a_marker_whose_kept_row_is_gone_reads_conservatively(self):
+        """A take-back or an edit of the kept row moved the marker and
+        deleted the row ``kept_from`` names: everything above the marker row
+        is frozen, like a 1.4.x marker."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm", [_kept(TURN_3)]),
+            _Row(3, "user", turn=TURN_2),
+        ]
+        assert in_summarized_zone(rows, 1) is True
+        assert in_summarized_zone(rows, 3) is False
+
+    def test_the_last_marker_event_of_the_last_marker_row_decides(self):
+        """A moved marker is appended after the events the answer already
+        carried: the LAST compaction event is the latest compaction's, and
+        its ``kept_from`` alone places the boundary."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm", [_kept(TURN_1), _kept(TURN_2)]),
+            _Row(3, "user", turn=TURN_2),
+            _Row(4, "llm"),
+        ]
+        assert in_summarized_zone(rows, 1) is True
+        assert in_summarized_zone(rows, 3) is False
+
+    def test_rows_slipped_in_after_the_kept_row_stay_out_of_the_zone(self):
+        """A turn may hold several user rows (a slipped-in message, PR-7):
+        the boundary is the kept row's identity, so the rows after it stay
+        editable whatever the marker row's position."""
+        rows = [
+            _Row(1, "user", turn=TURN_1),
+            _Row(2, "llm"),
+            _Row(3, "user", turn=TURN_2),
+            _Row(4, "user", turn=TURN_3),
+            _Row(5, "llm", [_kept(TURN_2)]),
+        ]
+        assert in_summarized_zone(rows, 3) is False
+        assert in_summarized_zone(rows, 4) is False
+        assert in_summarized_zone(rows, 1) is True
 
 
 # =====================================================================
@@ -541,13 +621,92 @@ class TestEditRefusals:
         ]
         assert len(await _thread(checkpointer, conversation.id)) == 2
 
+    async def test_the_question_of_the_marker_turn_is_editable_when_kept_from_names_it(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """P1 = B (14/12): the message of the turn during which an automatic
+        compaction fired stays editable -- the compaction kept it
+        (``kept_from`` names it), the separator sits above it."""
+        _recording(monkeypatch, "B1")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [HumanMessage("q1", id=TURN_1), AIMessage("A1", id="a1")],
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            [("user", "q1", TURN_1, None), ("llm", "A1", None, [_kept(TURN_1)])],
+        )
+        target_id = _user_row_id(service, conversation.id, "q1")
+
+        events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
+
+        assert all(e.get("refused") is None for e in events)
+        assert _rows(service, conversation.id) == [("user", "q1 edited"), ("llm", "B1")]
+
+    async def test_editing_the_kept_question_moves_the_marker_and_freezes_what_came_before(
+        self, test_db_session, mock_llm, monkeypatch, engine
+    ):
+        """Editing the row ``kept_from`` names deletes it: the marker moves to
+        the answer before, its ``kept_from`` resolves to nothing any more,
+        and the boundary falls back to the marker row -- the new row (below
+        it) is editable, every row above it is frozen."""
+        _recording(monkeypatch, "B2")
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        summary = HumanMessage(
+            "Here is a summary of the conversation to date:\n\nq0.",
+            id="summary",
+            additional_kwargs={"lc_source": "summarization"},
+        )
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            [summary, AIMessage("A1", id="a1"), HumanMessage("q2", id=TURN_2)],
+        )
+        marker = _kept(TURN_2)
+        _seed_rows(
+            service,
+            conversation.id,
+            [
+                ("user", "q1", TURN_1, None),
+                ("llm", "A1", None, None),
+                ("user", "q2", TURN_2, None),
+                ("llm", "A2", None, [marker]),
+            ],
+        )
+        target_id = _user_row_id(service, conversation.id, "q2")
+
+        events = await _edit(service, conversation.id, target_id, TURN_4, "q2 edited")
+
+        assert all(e.get("refused") is None for e in events)
+        rows = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert [(m.sender, m.content) for m in rows] == [
+            ("user", "q1"),
+            ("llm", "A1"),
+            ("user", "q2 edited"),
+            ("llm", "B2"),
+        ]
+        test_db_session.refresh(rows[1])
+        assert rows[1].trace == [marker]
+        # The moved marker's kept row is gone: the fallback freezes q1, and
+        # the edited row below the marker stays editable.
+        assert in_summarized_zone(rows, rows[0].id) is True
+        assert in_summarized_zone(rows, rows[2].id) is False
+
     async def test_the_question_of_the_marker_turn_is_refused(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """Pins I-4 (product question open with Rayan): after an automatic
-        compaction, the question whose own answer carries the marker sits
-        above the separator and is refused, although the thread preserves
-        it. A later change must be deliberate."""
+        """A 1.4.x marker (no ``kept_from``): the question whose own answer
+        carries the last marker is refused, although the thread preserves it
+        -- the conservative reading of a marker that does not say what the
+        compaction kept (a moved one reads the same). The next compaction
+        writes ``kept_from`` and P1 = B applies again."""
         _answers(monkeypatch)
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)

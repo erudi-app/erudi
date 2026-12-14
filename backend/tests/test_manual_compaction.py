@@ -216,6 +216,10 @@ async def test_a_manual_compaction_summarizes_everything_before_the_previous_ans
         "reason": COMPACTION_REASON_LENGTH,
         "summarized": 1,
         "summary": "Ada lives in Lyon.",
+        # The first user message the compaction kept: the summarized-zone
+        # boundary -- a /compact keeps the last exchange, so its own question
+        # stays editable and retractable.
+        "kept_from": "h2",
     }
     assert marker.events == [event]
 

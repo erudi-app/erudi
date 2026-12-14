@@ -663,7 +663,14 @@ class ConversationService:
         Only the conversation's last question can be taken back: a turn
         followed by another question, in either store, is a 409
         (``reason: not_last_turn``) and nothing is written, so the two
-        stores never lose different exchanges.
+        stores never lose different exchanges. A turn above the
+        summarized-zone boundary -- its question absorbed by a summary, or a
+        marker that cannot say (``truncation.in_summarized_zone``) -- is a
+        409 (``reason: summarized_zone``) and nothing is written: the thread
+        only holds the summary, and removing the rows would make the screen
+        forget what the model still remembers. The first take-back after a
+        compaction targets the question the compaction kept and runs; the
+        next one targets an absorbed question and is refused.
 
         A stopped turn may outlive the section's wait (a model load is not
         cancellable): its late answer is written only while its question
@@ -754,11 +761,20 @@ class ConversationService:
     def _lock_turn_tail(self, conversation_id: int, client_turn_id: str) -> tuple[list, bool]:
         """The turn's rows (``get_turn_tail``, its user row locked) and
         whether removing them leaves the conversation empty; a turn followed
-        by another question is ``not_last_turn_conflict`` (lock released)."""
+        by another question is ``not_last_turn_conflict``, one above the
+        summarized-zone boundary a 409 ``summarized_zone``
+        (``in_summarized_zone``, the rule the edit and the regenerate share,
+        on the row's position in the table: the summary holds the question,
+        so taking it back would make the screen forget what the model still
+        remembers; nothing is written) -- the lock released either way."""
         try:
             tail = self.message_repo.get_turn_tail(conversation_id, client_turn_id)
             if any(row.sender == "user" for row in tail[1:]):
                 raise not_last_turn_conflict()
+            if tail and in_summarized_zone(
+                self.message_repo.get_messages_by_conversation(conversation_id), tail[0].id
+            ):
+                raise edit_conflict(SUMMARIZED_ZONE)
             if tail:
                 empties = (
                     self.message_repo.get_last_message(conversation_id, before_id=tail[0].id)
@@ -795,7 +811,12 @@ class ConversationService:
         rows, about to be removed) carry to the trace of the answer before
         the turn's question, where ``/compact`` saves its separator: the
         thread keeps the summary, which never holds the removed question.
-        Flushed with the session, no commit."""
+        Appended AFTER the events that answer already carries, so the latest
+        compaction's event stays the one the zone rule reads
+        (``truncation.summarized_zone_boundary_row_id``); its ``kept_from``
+        is left as it is -- when the truncation deletes the named row, the
+        marker reads conservatively from its new position. Flushed with the
+        session, no commit."""
         markers = [
             event
             for row in tail
@@ -1040,10 +1061,10 @@ class ConversationService:
     async def refuse_stale_edit(self, conversation_id: int, payload: ConversationQuery) -> None:
         """Before an edit's stream starts: an unknown conversation is
         ``ConversationNotFoundException`` (404); a named message that is no
-        user row of it a 409 ``nothing_to_edit``, one above the last
-        compaction marker a 409 ``summarized_zone``, one without a turn name
-        a 409 ``history_unclear``; nothing is written. The section re-checks
-        under the lock. Any other query passes."""
+        user row of it a 409 ``nothing_to_edit``, one above the
+        summarized-zone boundary a 409 ``summarized_zone``, one without a
+        turn name a 409 ``history_unclear``; nothing is written. The section
+        re-checks under the lock. Any other query passes."""
         if payload.edit_of_message_id is None:
             return
         await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
@@ -1085,9 +1106,9 @@ class ConversationService:
         shielded writes, same deletion of the older checkpoints once the
         section is over). Refused with ``StateConflictException``
         (``truncation.edit_conflict``), nothing written: the message gone or
-        no user row (``nothing_to_edit``); above the last compaction marker
+        no user row (``nothing_to_edit``); above the summarized-zone boundary
         (``summarized_zone``, decided on the row's position in the table: a
-        question that never reached the thread but sits below the marker
+        question that never reached the thread but sits below the boundary
         stays editable); without a turn name, or unalignable with the thread
         (``history_unclear``).
 
@@ -1251,7 +1272,7 @@ class ConversationService:
         """The edited message's rows (``get_question_tail``, its user row
         locked until the table's commit) and whether any row precedes it.
         Refused (lock released): a message that is gone or no user row
-        (``nothing_to_edit``), one above the last compaction marker
+        (``nothing_to_edit``), one above the summarized-zone boundary
         (``summarized_zone``), one without a turn name (``history_unclear``)."""
         try:
             tail = self.message_repo.get_question_tail(conversation_id, message_id)

@@ -102,6 +102,8 @@ async def test_a_compaction_saves_its_separator_on_the_last_answer(setup, test_d
             "reason": "length",
             "summarized": 1,
             "summary": "Ada lives in Lyon.",
+            # The summarized-zone boundary: the kept question stays editable.
+            "kept_from": "h2",
         }
     ]
     state = await _state(cp, str(conversation.id))

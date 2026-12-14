@@ -784,7 +784,7 @@ async def query_and_respond(
             another question follows it; for an edit, 409 (``reason:
             nothing_to_edit``) when the named message is no user row of the
             conversation, 409 (``reason: summarized_zone``) when its row is
-            above the last compaction marker, 409 (``reason:
+            above the summarized-zone boundary, 409 (``reason:
             history_unclear``) when it cannot be matched with the thread;
             nothing is written.
         ConversationNotFoundException: 404 for a regenerate or an edit in an
@@ -892,9 +892,11 @@ async def retract_turn(
     neither store held the turn, nothing removed; ``title_reset``: no message
     is left, the name is the default one). Errors: 404 unknown conversation,
     or one being deleted; 409 ``STATE_CONFLICT`` (``detail.reason:
-    "not_last_turn"``) when another question follows the turn, nothing
-    written; 422 when ``client_turn_id`` is not a UUID in its canonical
-    8-4-4-4-12 form (either case: one UUID is one name); 500
+    "not_last_turn"``) when another question follows the turn, or
+    (``detail.reason: "summarized_zone"``) when the turn sits above the
+    summarized-zone boundary -- a summary holds its question -- either way
+    nothing written; 422 when ``client_turn_id`` is not a UUID in its
+    canonical 8-4-4-4-12 form (either case: one UUID is one name); 500
     ``DATABASE_ERROR`` when the thread write runs past its bound (the table
     is untouched).
     """

@@ -424,7 +424,7 @@ class ConversationQuery(BaseModel):
             question whose answer the user asked to regenerate; refused when
             another question came after it meanwhile.
         edit_of_message_id: Edit the user row of this id (any of the user's
-            messages after the last compaction marker, a slipped-in one
+            messages after the summarized-zone boundary, a slipped-in one
             included): the row and everything after it leave both stores, and
             this request's content -- question, images, documents, like a
             normal send -- takes its place as the new turn named by
