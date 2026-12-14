@@ -11,10 +11,12 @@ No real model downloads or network calls occur during tests.
 
 import pytest
 import asyncio
+import itertools
 import shutil
 import contextlib
 from pathlib import Path
-from unittest.mock import patch, AsyncMock
+from types import SimpleNamespace
+from unittest.mock import patch
 from fastapi import status
 from datetime import datetime, timedelta, timezone
 
@@ -376,31 +378,33 @@ class TestDownloadTracker:
         assert tracker.percent == 0.0
 
     @pytest.mark.asyncio
-    async def test_monitor_eta(self):
-        """Test ETA monitoring updates eta_seconds.
+    async def test_monitor_eta(self, monkeypatch):
+        """The ETA is the remaining bytes over the sampled rate, and the
+        monitor returns once the download reaches its total.
 
-        Note: This is a simplified test - real ETA would require time progression.
+        The clock advances 10 s per reading and each sleep is one sample, so
+        no real time passes: 500 bytes in 10 s leave 500 bytes for 10 s.
         """
+        from src.domains.llms import services as llm_services
+
         tracker = DownloadTracker()
         tracker.total_bytes = 1000
-        tracker.downloaded_bytes = 500
+        samples = [500, 1000]
+        real_sleep = asyncio.sleep
 
-        # Start monitoring in background
-        monitor_task = asyncio.create_task(tracker.monitor_eta(interval=0.1))
+        async def one_sample(_interval):
+            tracker.downloaded_bytes = samples.pop(0)
+            await real_sleep(0)
 
-        # Simulate download completion
-        await asyncio.sleep(0.15)
-        tracker.downloaded_bytes = 1000
+        monkeypatch.setattr(
+            llm_services, "time", SimpleNamespace(time=itertools.count(0, 10).__next__)
+        )
+        monkeypatch.setattr(llm_services, "asyncio", SimpleNamespace(sleep=one_sample))
 
-        # Wait for monitor to detect completion
-        await asyncio.sleep(0.15)
+        await asyncio.wait_for(tracker.monitor_eta(interval=20), 1)
 
-        # Cleanup
-        monitor_task.cancel()
-        try:
-            await monitor_task
-        except asyncio.CancelledError:
-            pass
+        assert tracker.eta_seconds == pytest.approx(10.0)
+        assert samples == []
 
 
 # ============ Service Tests - Callback & Utilities ============
@@ -427,13 +431,18 @@ class TestDownloadCallbacks:
         callback = make_callback(tracker)
 
         # Simulate fsspec calling the callback hook
-        if "transfer-chunk" in callback.hooks:
-            hook = callback.hooks["transfer-chunk"]
-            hook(size=100, value=100)
-            assert tracker.downloaded_bytes == 100
+        assert "transfer-chunk" in callback.hooks
+        hook = callback.hooks["transfer-chunk"]
+        hook(size=100, value=100)
+        assert tracker.downloaded_bytes == 100
 
-            hook(size=100, value=300)
-            assert tracker.downloaded_bytes == 300
+        hook(size=100, value=300)
+        assert tracker.downloaded_bytes == 300
+
+        # A value below the previous one is the next file starting from 0:
+        # its whole value is new bytes.
+        hook(size=100, value=50)
+        assert tracker.downloaded_bytes == 350
 
 
 # ============ Endpoint Tests - LLM CRUD ============
@@ -565,28 +574,30 @@ class TestLLM_Endpoints:
         assert data["name"] == "Updated"
         assert data["link"] == "new"
 
-    @patch("os.path.exists")
-    @patch("shutil.rmtree")
-    def test_delete_llm(self, mock_rmtree, mock_exists, client, test_db_session):
-        """Test DELETE /llms/{id} removes LLM and files.
+    def test_delete_llm(self, client, test_db_session, tmp_path, monkeypatch):
+        """DELETE /llms/{id} removes the model's folder, the residual
+        ``temp_<id>`` folder beside it, and the row."""
+        from src.core import config
 
-        Args:
-            mock_rmtree: Mock for shutil.rmtree.
-            mock_exists: Mock for os.path.exists.
-            client: FastAPI test client.
-            test_db_session: Database session fixture.
-        """
-        mock_exists.return_value = True
-
+        monkeypatch.setattr(config, "LLM_DIR", tmp_path)
         llm = Llm(name="To Delete", local=1, type="qwen", link="/models/1", param_size=4.0)
         test_db_session.add(llm)
-        test_db_session.commit()
+        test_db_session.flush()
         llm_id = llm.id
+        weights = tmp_path / str(llm_id)
+        weights.mkdir()
+        (weights / "w.gguf").write_bytes(b"fake weights")
+        residual = tmp_path / f"temp_{llm_id}"
+        residual.mkdir()
+        llm.link = str(weights)
+        test_db_session.commit()
 
         response = client.delete(f"/erudi/llms/{llm_id}")
 
         assert response.status_code == status.HTTP_200_OK
-        assert mock_rmtree.call_count >= 1
+        assert not weights.exists()
+        assert not residual.exists()
+        assert client.get(f"/erudi/llms/{llm_id}").status_code == status.HTTP_404_NOT_FOUND
 
     @patch("os.path.exists")
     @patch("shutil.rmtree")
@@ -917,19 +928,21 @@ class TestLLM_Endpoints:
 class TestDownloadJob_Endpoints:
     """Test suite for download job management endpoints."""
 
-    @patch("src.domains.llms.endpoints.download_llm")
-    @patch("pathlib.Path.exists")
-    def test_start_download(self, mock_exists, mock_download, client, test_db_session):
-        """Test POST /erudi/llms/{id}/download starts download job.
+    def test_start_download(self, client, test_db_session, tmp_path, monkeypatch):
+        """POST /erudi/llms/{id}/download creates the downloading placeholder
+        and the pending job, and enqueues the transfer between their folders.
 
-        Args:
-            mock_exists: Mock for pathlib.Path.exists (temp/final paths).
-            mock_download: Mock for download_llm service.
-            client: FastAPI test client.
-            test_db_session: Database session fixture.
+        The task is recorded, not run: the transfer itself is covered by the
+        download tests.
         """
-        mock_exists.return_value = False
-        mock_download.return_value = AsyncMock()
+        from src.core import config
+        from src.domains.llms import endpoints as llm_endpoints
+
+        monkeypatch.setattr(config, "LLM_DIR", tmp_path)
+        enqueued = []
+        monkeypatch.setattr(
+            llm_endpoints, "_run_download_task", lambda *args: enqueued.append(args)
+        )
 
         # Create remote LLM
         llm = Llm(name="Remote Model", local=0, type="qwen", link="hf/model", param_size=4.0)
@@ -940,8 +953,15 @@ class TestDownloadJob_Endpoints:
 
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert "id" in data  # Job ID returned in response
         assert data["status"] == "pending"
+        job = test_db_session.query(DownloadJobModel).filter_by(id=data["id"]).one()
+        placeholder = test_db_session.query(Llm).filter_by(id=job.local_model_id).one()
+        final = tmp_path / str(placeholder.id)
+        assert placeholder.local == 2
+        assert placeholder.link == str(final)
+        assert enqueued == [
+            ("hf/model", placeholder.id, tmp_path / f"temp_{placeholder.id}", final, job.id)
+        ]
 
     def test_start_download_not_found(self, client):
         """Test POST /erudi/llms/{id}/download returns 404 for missing LLM.
@@ -970,6 +990,9 @@ class TestDownloadJob_Endpoints:
         response = client.post(f"/erudi/llms/{llm.id}/download")
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.json()["error"]["type"] == "FILESYSTEM_ERROR"
+        # The placeholder created for the download does not survive the refusal.
+        assert test_db_session.query(Llm).filter(Llm.local == 2).count() == 0
 
     def test_get_download_status(self, client, test_db_session):
         """Test GET /erudi/llms/downloads/{job_id}/status returns job state.

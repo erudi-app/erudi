@@ -97,8 +97,8 @@ class TestDownloadJobUpdatedAtUTC:
         the choice of a western offset here.)
 
         `updated_at` is stamped here via raw SQL `now()`, not through the
-        repository, so this only exercises the cutoff computation -- the
-        write-path bug that stamps `updated_at` itself is covered above.
+        repository, so this only exercises the cutoff computation, not the
+        write path that stamps `updated_at` itself.
         """
         test_db_session.execute(text("SET TIME ZONE -8"))  # UTC-8
         repo = Download_Job_Repository(test_db_session)
@@ -207,10 +207,22 @@ class TestRunDownloadTaskFailure:
 @pytest.mark.integration
 class TestEndpointGaps:
     def test_hf_search_route_proxies_results(self, client, monkeypatch):
-        monkeypatch.setattr(llm_endpoints, "search_huggingface", lambda q, limit=30: [])
-        resp = client.get("/erudi/llms/search/huggingface", params={"q": "gemma"})
+        calls = []
+
+        def fake_search(q, limit=30):
+            calls.append((q, limit))
+            return [{"link": "org/m-GGUF", "name": "M", "param_size": 7.0}]
+
+        monkeypatch.setattr(llm_endpoints, "search_huggingface", fake_search)
+        resp = client.get("/erudi/llms/search/huggingface", params={"q": "gemma", "limit": 5})
         assert resp.status_code == 200
-        assert resp.json() == []
+        assert calls == [("gemma", 5)]
+        body = resp.json()
+        assert len(body) == 1
+        assert body[0]["link"] == "org/m-GGUF"
+        assert body[0]["param_size"] == 7.0
+        # Serialised through HFSearchResult, which fills the defaults.
+        assert body[0]["category"] == "general"
 
     def test_dependents_unknown_model_404(self, client):
         assert client.get("/erudi/llms/987654/dependents").status_code == 404
@@ -243,6 +255,7 @@ class TestEndpointGaps:
         with patch.object(Llm_Repository, "update", side_effect=RuntimeError("constraint")):
             resp = client.put(f"/erudi/llms/{llm.id}", json={"name": "X", "local": 0, "link": "y"})
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     def test_delete_base_with_dependents_conflicts_without_optin(self, client, test_db_session):
         base = _add_llm(test_db_session, name="Base", link="/models/base")
@@ -280,6 +293,7 @@ class TestEndpointGaps:
         with patch.object(Llm_Repository, "delete", side_effect=RuntimeError("locked")):
             resp = client.delete(f"/erudi/llms/{llm.id}")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -332,21 +346,28 @@ class TestRebind:
         resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": 987654})
         assert resp.status_code == 404
 
+    # The two targets below point at weights that exist, so the weights
+    # guard cannot answer in place of the guard each case is about.
+
     def test_rebind_onto_assistant_conflicts(self, client, test_db_session, tmp_path):
-        assistant, _ = self._assistant_and_base(test_db_session, tmp_path)
-        other = _add_llm(test_db_session, name="OtherAssistant", is_attached_to_kb=True)
+        assistant, base = self._assistant_and_base(test_db_session, tmp_path)
+        other = _add_llm(
+            test_db_session, name="OtherAssistant", link=base.link, is_attached_to_kb=True
+        )
         test_db_session.commit()
         resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": other.id})
         assert resp.status_code == 409
+        assert "itself a KB assistant" in resp.json()["error"]["message"]
 
     def test_rebind_onto_undownloaded_conflicts(self, client, test_db_session, tmp_path):
-        assistant, _ = self._assistant_and_base(test_db_session, tmp_path)
-        remote = _add_llm(test_db_session, name="Remote", local=0)
+        assistant, base = self._assistant_and_base(test_db_session, tmp_path)
+        remote = _add_llm(test_db_session, name="Remote", local=0, link=base.link)
         test_db_session.commit()
         resp = client.post(
             f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": remote.id}
         )
         assert resp.status_code == 409
+        assert "not downloaded" in resp.json()["error"]["message"]
 
     def test_rebind_onto_missing_weights_conflicts(self, client, test_db_session, tmp_path):
         assistant, _ = self._assistant_and_base(test_db_session, tmp_path)
@@ -366,6 +387,7 @@ class TestRebind:
                 json={"new_base_llm_id": base.id},
             )
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -381,16 +403,19 @@ class TestDownloadRouteErrors:
         with patch.object(llm_endpoints, "_start_download", side_effect=RuntimeError("disk full")):
             resp = client.post(f"/erudi/llms/{remote.id}/download")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     def test_hf_download_generic_failure_maps_to_500(self, client):
         with patch.object(llm_endpoints, "_start_download", side_effect=RuntimeError("disk full")):
             resp = client.post("/erudi/llms/download/huggingface", json={"link": "org/model"})
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     def test_cancel_generic_failure_maps_to_500(self, client):
         with patch.object(llm_endpoints, "cancel_download_job", side_effect=RuntimeError("boom")):
             resp = client.post("/erudi/llms/downloads/1/cancel")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -494,6 +519,7 @@ class TestDownloadStatusCleanup:
         with patch.object(Download_Job_Repository, "get_by_id", side_effect=RuntimeError("boom")):
             resp = client.get("/erudi/llms/downloads/1/status")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     # ---- polling without a job id ----
 
@@ -559,6 +585,7 @@ class TestDownloadStatusCleanup:
         ):
             resp = client.get("/erudi/llms/downloads/status")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
