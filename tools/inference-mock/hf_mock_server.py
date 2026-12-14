@@ -30,15 +30,19 @@ Hub's own shapes (held to the real Hub by
 Two repositories script a behaviour: the rate-limited one answers 429 to the
 first ``--rate-limited-requests`` GETs of its weights, then serves them; the
 slow one (the template model padded to 12 MiB, so a download counts its
-progress in blocks) holds every range of its weights that does not start at
-byte 0 on the token ``hf-slow``, through the control directory the inference
-mock uses (``held-<token>`` written, ``release-<token>`` consumed).
+progress in blocks) holds the first range of a transfer of its weights that
+does not start at byte 0 (and that range's retries) on the token ``hf-slow``,
+through the control directory the inference mock uses (``held-<token>``
+written, ``release-<token>`` consumed). While held, the answer's headers are
+sent and one byte of the range goes out every ``TRICKLE_INTERVAL_S``, so the
+client's read timeout never fires; the rest follows the release.
 
 An unknown route answers 404 and is journaled as ``unknown_route``: a request
 the mock does not know is a gap the end-to-end run must show. With
 ``ERUDI_MOCK_CONTROL_DIR`` set, every request is one NDJSON record of
-``journal-hf-<pid>.ndjson``; no header value is ever written, and a query
-value named like a credential is redacted.
+``journal-hf-<pid>.ndjson``. Of the request headers only ``Range`` is
+recorded; a query value named like a credential is redacted, in the journal
+and in the request lines the server prints.
 
 Standard library only. Usage:
 
@@ -110,6 +114,9 @@ SLOW_SIZE = 12 * 1024 * 1024
 DEFAULT_PAGE_SIZE = 50
 #: How long an unreleased hold waits before it cuts the connection.
 HOLD_TIMEOUT_S = 90.0
+#: While a transfer is held, one byte of its range goes out this often, so a
+#: client's read timeout (huggingface_hub's: 10 s) never fires during a hold.
+TRICKLE_INTERVAL_S = 2.0
 #: The wait a 429 announces (``Retry-After`` and the ``RateLimit`` reset).
 RATE_LIMIT_RESET_S = 1
 
@@ -597,6 +604,12 @@ class HfMockServer(ThreadingHTTPServer):
         self.repos = build_repos(config.fixtures_dir)
         self._rate_lock = threading.Lock()
         self._rate_counts: Dict[Tuple[str, str], int] = {}
+        # Per held file: the start of the range a transfer holds, and whether
+        # that hold was released (``should_hold``).
+        self._transfer_lock = threading.Lock()
+        self._transfers: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        # How the last hold of each token ended (``Handler._hold``).
+        self.last_hold_outcome: Dict[str, str] = {}
         super().__init__(("127.0.0.1", config.port), Handler)
         self.base_url = f"http://127.0.0.1:{self.server_address[1]}"
 
@@ -609,6 +622,27 @@ class HfMockServer(ThreadingHTTPServer):
                 return False
             self._rate_counts[key] = served + 1
             return True
+
+    def should_hold(self, repo: Repo, f: RepoFile, start: int) -> bool:
+        """Whether the range starting at ``start`` holds: the first range past
+        byte 0 of a transfer (a range from 0 starts a new one), and its
+        retries, until that hold is released. Any other range of the transfer
+        is served at once."""
+        with self._transfer_lock:
+            key = (repo.id, f.path)
+            if start == 0:
+                self._transfers[key] = {"held_start": None, "released": False}
+                return False
+            state = self._transfers.setdefault(key, {"held_start": None, "released": False})
+            if state["released"]:
+                return False
+            if state["held_start"] is None:
+                state["held_start"] = start
+            return state["held_start"] == start
+
+    def transfer_released(self, repo: Repo, f: RepoFile) -> None:
+        with self._transfer_lock:
+            self._transfers.setdefault((repo.id, f.path), {"held_start": None})["released"] = True
 
     def handle_error(self, request, client_address):  # noqa: D401 - socketserver contract
         mock = _sibling("mock_server")
@@ -629,7 +663,13 @@ class Handler(BaseHTTPRequestHandler):
     # ---- plumbing -------------------------------------------------------
 
     def log_message(self, fmt, *args):  # noqa: D401 - http.server contract
-        print(f"hf mock: {fmt % args}", file=sys.stderr, flush=True)
+        # The request line carries the query: its credential-like values are
+        # redacted here as in the journal.
+        line = fmt % args
+        parts = urlsplit(self.path)
+        if parts.query:
+            line = line.replace(self.path, f"{parts.path}?{redact_query(parts.query)}")
+        print(f"hf mock: {line}", file=sys.stderr, flush=True)
 
     def _split(self) -> Tuple[str, str]:
         parts = urlsplit(self.path)
@@ -919,27 +959,60 @@ class Handler(BaseHTTPRequestHandler):
         if f is None:
             return self._unknown_route()
         span = parse_range(self.headers.get("Range"), f.size)
+        # The Hub's CDN is another host, where huggingface_hub's HEAD stops and
+        # reads the 302's headers; this one is the mock's own host, so the
+        # HEAD follows the redirect here and reads the same headers here.
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "ETag": f'"{f.sha256}"',
+            "X-Repo-Commit": repo.sha,
+            "X-Linked-Etag": f'"{f.sha256}"',
+            "X-Linked-Size": str(f.size),
+        }
         if (
             repo.hold_token
             and self.command == "GET"
             and isinstance(span, tuple)
-            and span[0] > 0
-            and self._hold(repo.hold_token) != "released"
+            and self.server.should_hold(repo, f, span[0])
         ):
+            return self._serve_held(repo, f, headers, span)
+        self._serve(f, headers)
+
+    def _serve_held(self, repo: Repo, f: RepoFile, headers, span) -> None:
+        """A range answered while its transfer is held: the headers at once,
+        one byte every ``TRICKLE_INTERVAL_S`` while held, the rest once
+        released. A hold that ends otherwise leaves the body short."""
+        if self.server.control_dir is None:
+            return self._json(500, {"error": f"a hold needs {CONTROL_DIR_ENV}"})
+        start, end = span
+        headers = {
+            **headers,
+            "Accept-Ranges": "bytes",
+            "Content-Range": f"bytes {start}-{end}/{f.size}",
+        }
+        self._send(206, headers, b"", length=end - start + 1)
+        position = start
+
+        def trickle() -> None:
+            nonlocal position
+            if position < end:  # the last byte waits for the release
+                self.wfile.write(f.read(position, position))
+                self.wfile.flush()
+                position += 1
+
+        if self._hold(repo.hold_token, trickle) != "released":
+            self.close_connection = True
             return
-        # The Hub's CDN is another host, where huggingface_hub's HEAD stops and
-        # reads the 302's headers; this one is the mock's own host, so the
-        # HEAD follows the redirect here and reads the same headers here.
-        self._serve(
-            f,
-            {
-                "Content-Type": "application/octet-stream",
-                "ETag": f'"{f.sha256}"',
-                "X-Repo-Commit": repo.sha,
-                "X-Linked-Etag": f'"{f.sha256}"',
-                "X-Linked-Size": str(f.size),
-            },
-        )
+        self.server.transfer_released(repo, f)
+        with open(f.local_path, "rb") as handle:
+            handle.seek(position)
+            left = end - position + 1
+            while left:
+                data = handle.read(min(_CHUNK, left))
+                if not data:
+                    break
+                self.wfile.write(data)
+                left -= len(data)
 
     def _serve(self, f: RepoFile, headers: Dict[str, str]) -> None:
         span = parse_range(self.headers.get("Range"), f.size)
@@ -967,20 +1040,21 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- holds ----------------------------------------------------------
 
-    def _hold(self, token: str) -> str:
+    def _hold(self, token: str, tick) -> str:
         """Hold the transfer on ``token`` (``held-<token>`` written, then
-        ``release-<token>`` consumed): ``released``, ``closed`` (the client
-        went away), ``timeout`` (``--hold-timeout-s``: the connection is cut)
-        or ``no-control-dir`` (answered 500)."""
+        ``release-<token>`` consumed), calling ``tick`` every
+        ``TRICKLE_INTERVAL_S``: ``released``, ``closed`` (the client went
+        away) or ``timeout`` (``--hold-timeout-s``)."""
         mock = _sibling("mock_server")
         directory = self.server.control_dir
-        if directory is None:
-            self._json(500, {"error": f"a hold needs {CONTROL_DIR_ENV}"})
-            return "no-control-dir"
         directory.mkdir(parents=True, exist_ok=True)
         held, release = directory / f"held-{token}", directory / f"release-{token}"
-        # A release written for an earlier hold of this token never frees this one.
-        mock._unlink(release)
+        # A release left from an earlier hold of this token never frees this
+        # one, unless that hold ended because its client left: this is then
+        # the client's retry of the same range, and a release written in
+        # between was meant for it.
+        if self.server.last_hold_outcome.get(token) != "closed":
+            mock._unlink(release)
         request = uuid.uuid4().hex
         partial = directory / f".held-{token}.{os.getpid()}.{threading.get_ident()}"
         partial.write_text(
@@ -990,6 +1064,7 @@ class Handler(BaseHTTPRequestHandler):
         journal = self.server.journal
         journal.write("hold", token=token, state="held", request=request)
         deadline = time.monotonic() + self.server.config.hold_timeout_s
+        next_tick = time.monotonic() + TRICKLE_INTERVAL_S
         outcome = "timeout"
         while time.monotonic() < deadline:
             if mock._unlink(release):
@@ -998,7 +1073,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.client_closed():
                 outcome = "closed"
                 break
+            if time.monotonic() >= next_tick:
+                next_tick += TRICKLE_INTERVAL_S
+                try:
+                    tick()
+                except OSError as exc:
+                    if not mock.is_disconnect(exc):
+                        raise
+                    outcome = "closed"
+                    break
             time.sleep(0.05)
+        self.server.last_hold_outcome[token] = outcome
         # Only this hold's file: a later hold of the token may have replaced it.
         try:
             if json.loads(held.read_text(encoding="utf-8")).get("request") == request:
@@ -1006,8 +1091,6 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             pass  # Already gone, or being replaced by the next hold.
         journal.write("hold", token=token, state=outcome, request=request)
-        if outcome != "released":
-            self.close_connection = True
         return outcome
 
 

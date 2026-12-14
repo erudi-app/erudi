@@ -195,8 +195,8 @@ fixture's and answers the row: its `id` to chat with, its `link`
 
 The slow model is the one for a download in progress: `waitForHold(controlDir,
 SLOW_HOLD_TOKEN)` answers once the first blocks are counted, and
-`releaseHold` lets it finish. `huggingface_hub` reads with a 10 s timeout and
-retries a range that times out, so release a hold within seconds. The mock's
+`releaseHold` lets it finish. While held, the mock trickles the range so the
+client's read timeout never fires; the hold still ends at 90 s. The mock's
 requests are in `readJournal(controlDir)`; `hfRequests(journal, prefix)` keeps
 them (`method`, `path`, `query`, `range`, `status`).
 

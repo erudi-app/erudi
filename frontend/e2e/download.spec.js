@@ -45,8 +45,8 @@ async function downloadFromSearch(appPage, link) {
 /**
  * The mock holds the second range of the slow weights: by then the first
  * blocks are counted, so the job and the widget show a download under way.
- * The hold is released within seconds (huggingface_hub reads with a 10 s
- * timeout).
+ * The mock trickles the held range, so huggingface_hub's 10 s read timeout
+ * never fires however long these checks take.
  */
 async function expectProgressWhileHeld(appPage, api, controlDir) {
   await waitForHold(controlDir, SLOW_HOLD_TOKEN);

@@ -488,6 +488,7 @@ def test_a_held_transfer_whose_client_leaves_is_closed(server, hf, control):
     _, headers, _ = _get(f"{server.base_url}/{repo.id}/resolve/main/{weights.path}", method="HEAD")
     path = headers["Location"][len(server.base_url) :]
     held = Path(control) / f"held-{hf.SLOW_HOLD_TOKEN}"
+    _get(headers["Location"], headers={"Range": "bytes=0-99"})  # a transfer starts
     with socket.create_connection(("127.0.0.1", server.server_address[1])) as sock:
         sock.sendall(
             f"GET {path} HTTP/1.1\r\nHost: x\r\nRange: bytes=100-200\r\n\r\n".encode("ascii")
@@ -502,6 +503,98 @@ def test_a_held_transfer_whose_client_leaves_is_closed(server, hf, control):
     assert not held.exists()
     states = [r["state"] for r in _journal(control) if r.get("request") == request]
     assert states == ["held", "closed"]
+
+
+def _slow_location(server, hf):
+    repo = server.repos[hf.SLOW_REPO]
+    weights = next(f for f in repo.files.values() if f.lfs)
+    _, headers, _ = _get(f"{server.base_url}/{repo.id}/resolve/main/{weights.path}", method="HEAD")
+    return headers["Location"], weights
+
+
+def _wait_for(predicate, timeout=15):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+
+
+def test_a_hold_longer_than_the_clients_read_timeout_completes_after_release(server, hf, control):
+    # huggingface_hub reads with a 10 s timeout: a hold that sent nothing for
+    # that long would make it give up and retry. While held, the mock trickles
+    # the range's bytes, so a client with a 3 s read timeout held for 10 s
+    # still gets the whole range once released.
+    import httpx
+
+    location, weights = _slow_location(server, hf)
+    _get(location, headers={"Range": "bytes=0-1023"})  # a transfer starts
+    held = Path(control) / f"held-{hf.SLOW_HOLD_TOKEN}"
+    release = Path(control) / f"release-{hf.SLOW_HOLD_TOKEN}"
+    answer = {}
+
+    def fetch():
+        with httpx.Client(timeout=httpx.Timeout(3.0)) as client:
+            response = client.get(location, headers={"Range": "bytes=1024-9999"})
+            answer.update(status=response.status_code, body=response.content)
+
+    thread = threading.Thread(target=fetch)
+    thread.start()
+    _wait_for(held.exists)
+    time.sleep(10)
+    assert not answer  # still held, and the client has not timed out
+    release.write_text("go")
+    thread.join(timeout=15)
+    assert answer["status"] == 206 and answer["body"] == weights.data()[1024:10000]
+
+
+def test_a_release_written_between_a_closed_hold_and_its_retry_is_honoured(server, hf, control):
+    import socket
+
+    location, weights = _slow_location(server, hf)
+    path = location[len(server.base_url) :]
+    _get(location, headers={"Range": "bytes=0-99"})
+    held = Path(control) / f"held-{hf.SLOW_HOLD_TOKEN}"
+    with socket.create_connection(("127.0.0.1", server.server_address[1])) as sock:
+        sock.sendall(
+            f"GET {path} HTTP/1.1\r\nHost: x\r\nRange: bytes=100-199\r\n\r\n".encode("ascii")
+        )
+        _wait_for(held.exists)
+        request = json.loads(held.read_text())["request"]
+    _wait_for(lambda: not held.exists())
+    _wait_for(
+        lambda: [r["state"] for r in _journal(control) if r.get("request") == request]
+        == ["held", "closed"]
+    )
+    # The test released the transfer while the client was reconnecting: the
+    # retry of the same range takes that release instead of erasing it.
+    (Path(control) / f"release-{hf.SLOW_HOLD_TOKEN}").write_text("go")
+    started = time.monotonic()
+    status, _, body = _get(location, headers={"Range": "bytes=100-199"})
+    assert status == 206 and body == weights.data()[100:200]
+    assert time.monotonic() - started < 5
+
+
+def test_only_the_first_range_past_zero_of_a_transfer_holds(server, hf, control):
+    location, weights = _slow_location(server, hf)
+    _get(location, headers={"Range": "bytes=0-99"})
+    held = Path(control) / f"held-{hf.SLOW_HOLD_TOKEN}"
+    answer = {}
+    thread = threading.Thread(
+        target=lambda: answer.update(
+            zip(("status", "headers", "body"), _get(location, headers={"Range": "bytes=100-199"}))
+        )
+    )
+    thread.start()
+    _wait_for(held.exists)
+    # Another range of the same transfer (a third read) is served at once.
+    status, _, body = _get(location, headers={"Range": "bytes=5000-5099"})
+    assert status == 206 and body == weights.data()[5000:5100]
+    (Path(control) / f"release-{hf.SLOW_HOLD_TOKEN}").write_text("go")
+    thread.join(timeout=15)
+    assert answer["status"] == 206
+    # Once released, the transfer holds nothing more.
+    status, _, _ = _get(location, headers={"Range": "bytes=100-199"})
+    assert status == 206
 
 
 def test_the_journal_is_ndjson_of_the_hf_mock_and_holds_no_credential(server, hf, control):
@@ -599,3 +692,9 @@ def test_the_commit_ids_are_stable_across_builds(hf, tmp_path):
     second = {r.id: r.sha for r in hf.build_repos(tmp_path / "b").values()}
     assert first == second
     assert hashlib.sha1(b"").hexdigest() not in first.values()
+
+
+def test_the_printed_request_line_redacts_credentials(server, capsys):
+    _get(f"{server.base_url}/api/models?search=fixture&token=abc123secret")
+    err = capsys.readouterr().err
+    assert "search=fixture" in err and "abc123secret" not in err

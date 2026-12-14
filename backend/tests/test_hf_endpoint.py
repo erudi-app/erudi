@@ -101,7 +101,7 @@ result["search"] = {h["link"]: h["artifact_size_bytes"] for h in hits}
 result["reference"] = download(repos["reference"], "reference")
 result["vision"] = download(repos["vision"], "vision")
 result["rate_limited"] = download(repos["rate_limited"], "rate_limited")
-result["hints"] = repr(endpoints._capture_hints_for_download(repos["reference"], work / "reference"))
+result["hints"] = endpoints._capture_hints_for_download(repos["reference"], work / "reference")
 
 # A cancel while the transfer is held mid-file (the second range of the
 # padded fixture): the tracker has counted the first blocks, not all of them.
@@ -128,9 +128,11 @@ outcome["percent_at_hold"] = tracker.percent
 tracker.cancel()
 (control / f"release-{os.environ['PROBE_HOLD_TOKEN']}").write_text("go")
 thread.join(timeout=60)
-outcome["left_over"] = sorted(
-    str(p.relative_to(work)) for p in work.glob("*slow*/**/*") if p.is_file()
-)
+# What the stopped transfer left on disk: download_llm promotes nothing
+# (the cancel endpoint deletes the rest, end-to-end).
+outcome["left_over"] = {
+    str(p.relative_to(work)): p.stat().st_size for p in work.glob("*slow*/**/*") if p.is_file()
+}
 result["cancel"] = outcome
 
 embedding_model._fetch()
@@ -246,17 +248,32 @@ def test_a_429_is_retried_and_the_download_completes(probe, hf):
     assert statuses[0] == 429 and 302 in statuses[1:]
 
 
-def test_a_cancel_while_the_transfer_is_held_leaves_nothing(probe):
+def test_a_cancel_while_the_transfer_is_held_promotes_nothing(probe, hf):
     result, _, _ = probe
     cancel = result["cancel"]
     assert cancel["held"] is True
     assert 0 < cancel["percent_at_hold"] < 100
     assert cancel["raised"] == "DownloadCancelled"
+    # The held range is the file's last: the transfer sees the cancel once it
+    # has written it, so the temporary folder holds the weights, and nothing
+    # reaches the final folder. Deleting the temporary folder is the cancel
+    # endpoint's (download.spec.js checks it end to end).
+    assert cancel["left_over"] == {"temp_slow/erudi-fixture-slow-f16.gguf": hf.SLOW_SIZE}
+    assert not any(path.startswith("slow/") for path in cancel["left_over"])
 
 
-def test_the_sampling_hints_are_read_without_an_error(probe):
-    result, _, _ = probe
-    assert result["hints"] is not None
+def test_the_sampling_hints_are_read_from_the_mock(probe, hf):
+    # A GGUF folder carries no generation_config.json: the hints come from the
+    # Hub, the repository's GGUF metadata (its trained window) and its files.
+    result, journal, _ = probe
+    assert result["hints"]["context_length"] == 4096
+    asked = [
+        (r["method"], r["path"], r.get("query", ""))
+        for r in journal
+        if r["event"] == "request" and hf.REFERENCE_REPO in r["path"]
+    ]
+    assert ("GET", f"/api/models/{hf.REFERENCE_REPO}", "expand=gguf") in asked
+    assert ("HEAD", f"/{hf.REFERENCE_REPO}/resolve/main/generation_config.json", "") in asked
 
 
 def test_the_e5_snapshot_is_downloaded_from_the_endpoint(probe, hf):

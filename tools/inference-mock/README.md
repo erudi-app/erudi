@@ -386,7 +386,7 @@ do.
 | `erudi-e2e/Erudi-Fixture-Vision-GGUF` | the `vision` GGUF and its projector | |
 | `erudi-e2e/Erudi-Fixture-NoTemplate-GGUF`, `-Mistral-GGUF` | the `no-template` and `mistral` GGUFs | |
 | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF` | the `template` model | the first `--rate-limited-requests` GETs of its weights on `/resolve` answer 429 (`Retry-After: 1`, `RateLimit: "resolvers";r=0;t=1`), then they are served |
-| `erudi-e2e/Erudi-Fixture-Slow-GGUF` | the `template` model padded with zeros to 12 MiB | every range of its weights that does not start at byte 0 holds on the token `hf-slow` |
+| `erudi-e2e/Erudi-Fixture-Slow-GGUF` | the `template` model padded with zeros to 12 MiB | the first range of a transfer of its weights that does not start at byte 0 holds on the token `hf-slow` |
 | `erudi-e2e/Erudi-Fixture-MLX` | the MLX snapshot | |
 | `intfloat/multilingual-e5-small` | a fake e5 snapshot: the seven files `embedding_model.REQUIRED_FILES` lists, small and recognisably fake | |
 
@@ -396,9 +396,18 @@ sees a download in progress with a percentage between 0 and 100 and can
 cancel it there. Its hold is the inference mock's protocol
 ([Holds and the control directory](#holds-and-the-control-directory)):
 `held-hf-slow` written, `release-hf-slow` consumed; a client that leaves ends
-the hold (`closed`), and the timeout cuts the connection. `huggingface_hub`
-reads with a 10 s timeout and retries a range that times out, so a spec
-releases a hold within seconds; a retry holds again under a new request id.
+the hold (`closed`), and the timeout cuts the connection.
+
+* A transfer holds once: a range from byte 0 starts a transfer, its first
+  range past byte 0 holds, any other range of it is served at once, and
+  nothing holds after the release until the next transfer starts.
+* While held, the answer's headers go out at once and one byte of the range
+  every 2 s (`TRICKLE_INTERVAL_S`), the last byte waiting for the release:
+  `huggingface_hub`'s 10 s read timeout never fires during a hold, however
+  long a spec takes to release it.
+* A hold that ends because its client left (a retry is coming) leaves a
+  release written meanwhile in place: the retry of that range takes it. Any
+  other hold deletes a release left from an earlier one on entry.
 
 ### Routes
 
@@ -436,9 +445,11 @@ record per event, each with `t`, `mock: "hf"` and `event`: `start` (`pid`,
 `port`, each repository's commit), `request` (`method`, `path`, `query`,
 `range`, `status`), `hold` (`token`, `request`, `state`: `held`, `released`,
 `closed`, `timeout`), `unknown_route`, `client_disconnected`,
-`handler_error`. No header value is written, and a query value whose name
-looks like a credential (`token`, `key`, `secret`, `signature`, `auth`,
-`password`) is written `<redacted>`. `readJournal` reads it with the
+`handler_error`. Of the request headers only `Range` is recorded (never
+`Authorization`), and a query value whose name looks like a credential
+(`token`, `key`, `secret`, `signature`, `auth`, `password`) is written
+`<redacted>`, in the journal and in the request lines the server prints to
+`hf-mock.log`. `readJournal` reads it with the
 inference mock's records; `hfRequests` (`frontend/e2e/helpers/hfFixtures.js`)
 keeps its requests.
 
