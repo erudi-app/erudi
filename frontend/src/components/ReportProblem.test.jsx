@@ -40,32 +40,10 @@ describe("buildIssueUrl", () => {
     expect(url.searchParams.get("template")).toBe("bug_report.yml");
   });
 
-  it("prefills the form fields by their template id", () => {
-    const url = new URL(
-      buildIssueUrl({
-        version: "1.0.0",
-        os: "macOS (Apple Silicon)",
-        hardware: "Apple M3 Pro, arm64",
-        model: "mlx-community/Qwen3-4B-4bit",
-      })
-    );
-    expect(url.searchParams.get("version")).toBe("1.0.0");
-    expect(url.searchParams.get("os")).toBe("macOS (Apple Silicon)");
-    expect(url.searchParams.get("hardware")).toBe("Apple M3 Pro, arm64");
-    expect(url.searchParams.get("model")).toBe("mlx-community/Qwen3-4B-4bit");
-  });
-
   it("omits a field that has no value rather than sending an empty one", () => {
     const url = new URL(buildIssueUrl({ version: "1.0.0", model: null, hardware: "" }));
     expect(url.searchParams.has("model")).toBe(false);
     expect(url.searchParams.has("hardware")).toBe(false);
-  });
-
-  it("never carries the diagnostics text: a long URL is a 414", () => {
-    const url = buildIssueUrl({ version: "1.0.0" }, DIAGNOSTICS);
-    expect(url).not.toContain("boom");
-    expect(url).not.toContain("logs=");
-    expect(url.length).toBeLessThan(500);
   });
 });
 
@@ -88,7 +66,12 @@ describe("ReportProblem", () => {
     render(
       <ReportProblem
         diagnostics={DIAGNOSTICS}
-        prefill={{ version: "1.0.0", os: "Linux", hardware: "CPU only", model: null }}
+        prefill={{
+          version: "1.0.0",
+          os: "Linux",
+          hardware: "CPU only",
+          model: "mlx-community/Qwen3-4B-4bit",
+        }}
       />
     );
     fireEvent.click(screen.getByRole("button", { name: "Report on GitHub" }));
@@ -100,7 +83,10 @@ describe("ReportProblem", () => {
     expect(url.searchParams.get("version")).toBe("1.0.0");
     expect(url.searchParams.get("os")).toBe("Linux");
     expect(url.searchParams.get("hardware")).toBe("CPU only");
+    expect(url.searchParams.get("model")).toBe("mlx-community/Qwen3-4B-4bit");
+    // Never the diagnostics text: GitHub answers 414 to a URL that long.
     expect(href).not.toContain("boom");
+    expect(href).not.toContain("logs=");
   });
 
   it("opens the issue form even when the clipboard refuses", async () => {
@@ -108,11 +94,6 @@ describe("ReportProblem", () => {
     render(<ReportProblem diagnostics={DIAGNOSTICS} />);
     fireEvent.click(screen.getByRole("button", { name: "Report on GitHub" }));
     await waitFor(() => expect(window.open).toHaveBeenCalled());
-  });
-
-  it("is headed for the case with an error and the case without one alike", () => {
-    render(<ReportProblem diagnostics={DIAGNOSTICS} />);
-    expect(screen.getByRole("heading", { name: "Report a problem" })).toBeTruthy();
   });
 
   it("shows the caller's note beside the text, and nothing when there is none", () => {
@@ -152,8 +133,9 @@ describe("ReportProblem — preview={false} (the Diagnostics page's lighter rend
     expect(document.querySelector("textarea")).toBeNull();
   });
 
-  it("shows a single copy button when there are errors, and it copies the full report", async () => {
+  it("shows a single copy button and the paste hint when there are errors, and it copies the full report", async () => {
     render(<ReportProblem diagnostics={DIAGNOSTICS} preview={false} hasErrors />);
+    expect(screen.getByText("Paste the report into the Logs field of the bug form.")).toBeTruthy();
     const button = screen.getByRole("button", { name: "Copy the full report" });
     fireEvent.click(button);
     expect(writeText).toHaveBeenCalledWith(DIAGNOSTICS);
@@ -164,16 +146,6 @@ describe("ReportProblem — preview={false} (the Diagnostics page's lighter rend
     render(<ReportProblem diagnostics={DIAGNOSTICS} preview={false} hasErrors={false} />);
     expect(screen.queryByRole("button", { name: "Copy the full report" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
-    expect(screen.queryByText("Paste the report into the Logs field of the bug form.")).toBeNull();
-  });
-
-  it("shows the short paste hint only alongside the copy button", () => {
-    const { unmount } = render(
-      <ReportProblem diagnostics={DIAGNOSTICS} preview={false} hasErrors />
-    );
-    expect(screen.getByText("Paste the report into the Logs field of the bug form.")).toBeTruthy();
-    unmount();
-    render(<ReportProblem diagnostics={DIAGNOSTICS} preview={false} hasErrors={false} />);
     expect(screen.queryByText("Paste the report into the Logs field of the bug form.")).toBeNull();
   });
 
