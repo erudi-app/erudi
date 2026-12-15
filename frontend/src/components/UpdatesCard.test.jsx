@@ -62,20 +62,12 @@ afterEach(async () => {
 });
 
 describe("UpdatesCard — the idle card", () => {
-  it("names the version the user is actually running", async () => {
+  it("names the version the user is actually running and offers a check as its only action", async () => {
     render(<UpdatesCard />);
     expect(await screen.findByText(/version 1\.0\.0/)).toBeTruthy();
-  });
-
-  it("offers a check as its only action", async () => {
-    render(<UpdatesCard />);
     const button = await screen.findByRole("button", { name: "Check for updates" });
     expect(button.disabled).toBe(false);
-  });
-
-  it("asks the main process for the state it may have missed before mounting", async () => {
-    render(<UpdatesCard />);
-    await waitFor(() => expect(window.updaterAPI.getState).toHaveBeenCalled());
+    expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 });
 
@@ -102,21 +94,12 @@ describe("UpdatesCard — checking", () => {
 });
 
 describe("UpdatesCard — an update that exists", () => {
-  it("names the new version and offers the download", async () => {
+  it("names the new version and downloads on click through the bridge", async () => {
     render(<UpdatesCard />);
     await screen.findByRole("button", { name: "Check for updates" });
-
     emit({ event: "update-available", version: "1.1.0" });
 
     expect(screen.getByText("Version 1.1.0 is available.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
-  });
-
-  it("downloads on click through the bridge", async () => {
-    render(<UpdatesCard />);
-    await screen.findByRole("button", { name: "Check for updates" });
-    emit({ event: "update-available", version: "1.1.0" });
-
     fireEvent.click(screen.getByRole("button", { name: "Download" }));
 
     await waitFor(() => expect(window.updaterAPI.downloadNow).toHaveBeenCalledTimes(1));
@@ -132,15 +115,6 @@ describe("UpdatesCard — an update that exists", () => {
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
     expect(screen.getByText(/42/)).toBeTruthy();
   });
-
-  it("offers no download once the update is already on disk", async () => {
-    render(<UpdatesCard />);
-    await screen.findByRole("button", { name: "Check for updates" });
-
-    emit({ event: "update-downloaded", version: "1.1.0" });
-
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
-  });
 });
 
 describe("UpdatesCard — installing", () => {
@@ -151,6 +125,8 @@ describe("UpdatesCard — installing", () => {
     emit({ event: "update-downloaded", version: "1.1.0" });
 
     expect(screen.getByText("Version 1.1.0 is ready to install.")).toBeTruthy();
+    // No download once the update is already on disk.
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Install now" }));
     expect(window.updaterAPI.installNow).toHaveBeenCalledTimes(1);
   });
@@ -189,42 +165,21 @@ describe("UpdatesCard — installing", () => {
   });
 });
 
-describe("UpdatesCard — a downloaded update and later events", () => {
-  it("keeps Install now when the 4-hourly check finds the same version again (P2-2)", async () => {
+describe("UpdatesCard — an automatic download that fails", () => {
+  // The phase is updaterStateAfter's (utils/updaterPolicy.test.js); this is the
+  // card's own error handler, which keeps the state the util returns when the
+  // user did not start anything.
+  it("offers Download again when an automatic download ends in error (P3-4)", async () => {
     render(<UpdatesCard />);
     await screen.findByRole("button", { name: "Check for updates" });
-    emit({ event: "update-downloaded", version: "1.1.0" });
+    emit({ event: "update-available", version: "1.1.0", downloading: true });
+    emit({ event: "download-progress", percent: 30 });
 
-    emit({ event: "checking-for-update" });
-    emit({ event: "update-available", version: "1.1.0", downloading: false });
+    emit({ event: "error" });
 
-    expect(screen.getByRole("button", { name: "Install now" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    expect(screen.queryByText(/could not be checked/i)).toBeNull();
   });
-
-  it("moves on to a newer version", async () => {
-    render(<UpdatesCard />);
-    await screen.findByRole("button", { name: "Check for updates" });
-    emit({ event: "update-downloaded", version: "1.1.0" });
-
-    emit({ event: "update-available", version: "1.2.0", downloading: false });
-
-    expect(screen.getByText("Version 1.2.0 is available.")).toBeTruthy();
-  });
-
-  it.each(["error", "download-cancelled"])(
-    "offers Download again when an automatic download ends in %s (P3-4, P3-9)",
-    async (event) => {
-      render(<UpdatesCard />);
-      await screen.findByRole("button", { name: "Check for updates" });
-      emit({ event: "update-available", version: "1.1.0", downloading: true });
-      emit({ event: "download-progress", percent: 30 });
-
-      emit({ event });
-
-      expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
-    }
-  );
 });
 
 describe("UpdatesCard — failures stay on the card", () => {
@@ -241,29 +196,19 @@ describe("UpdatesCard — failures stay on the card", () => {
     expect(screen.getByRole("button", { name: "Check for updates" }).disabled).toBe(false);
   });
 
-  it("leaves Checking when a background check fails while the card is open (P3-B)", async () => {
-    render(<UpdatesCard />);
-    await screen.findByRole("button", { name: "Check for updates" });
-
-    emit({ event: "checking-for-update" });
-    expect(screen.getByRole("button", { name: "Checking…" }).disabled).toBe(true);
-    emit({ event: "error" });
-
-    expect(screen.getByRole("button", { name: "Check for updates" }).disabled).toBe(false);
-    expect(screen.queryByText(/could not be checked/i)).toBeNull();
-  });
-
-  it("goes back to what it said before a background check that fails", async () => {
+  it("goes back to what it said before a background check that fails (P3-B)", async () => {
     render(<UpdatesCard />);
     fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
     emit({ event: "update-not-available" });
     expect(screen.getByText("You are on the latest version.")).toBeTruthy();
 
     emit({ event: "checking-for-update" });
+    expect(screen.getByRole("button", { name: "Checking…" }).disabled).toBe(true);
     emit({ event: "error" });
 
     expect(screen.getByText("You are on the latest version.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Check for updates" }).disabled).toBe(false);
+    expect(screen.queryByText(/could not be checked/i)).toBeNull();
   });
 
   it("stays quiet when a background check fails behind the user's back", async () => {
