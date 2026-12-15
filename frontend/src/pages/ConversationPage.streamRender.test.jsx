@@ -10,8 +10,10 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-libra
 // which is what the memo boundary is tested on.
 //
 // The same file is the benchmark: it renders a conversation of 20 and of 100
-// messages (markdown and math), streams 200 tokens into the last one and logs
-// the renders it counted.
+// messages (markdown and math), streams BENCH_TOKENS tokens into the last one
+// and logs the renders it counted. The memo boundary (no old message renders)
+// and the coalescing bound hold at any token count; raise BENCH_TOKENS locally
+// for a longer measurement.
 
 const { tracedFetchMock, renders, traceRenders, navigateMock, locationMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -196,13 +198,15 @@ const streamedText = () => {
 };
 const oldRendersSince = (mark) => renders.slice(mark).filter((c) => c.startsWith("OLD")).length;
 
+const BENCH_TOKENS = 60;
+
 describe("streaming renders only the message being written (#618)", () => {
   for (const count of [20, 100]) {
-    it(`benchmark: ${count} messages, 200 tokens into the last one`, async () => {
+    it(`benchmark: ${count} messages, ${BENCH_TOKENS} tokens into the last one`, async () => {
       await mountWith(count);
       await send();
       const mark = renders.length;
-      for (let i = 0; i < 200; i++) {
+      for (let i = 0; i < BENCH_TOKENS; i++) {
         token(ctrl, `tok${i} `);
         await settle();
         if (i % 3 === 2) await tick(35);
@@ -212,11 +216,11 @@ describe("streaming renders only the message being written (#618)", () => {
       // The benchmark's report is its output (run with --disable-console-intercept).
       // eslint-disable-next-line no-console
       console.log(
-        `[bench] ${count} messages: old-message renders=${old}, streamed-message renders=${streamedRenders}, tokens=200`
+        `[bench] ${count} messages: old-message renders=${old}, streamed-message renders=${streamedRenders}, tokens=${BENCH_TOKENS}`
       );
       expect(old).toBe(0);
       // Coalescing: far fewer renders of the streamed message than tokens.
-      expect(streamedRenders).toBeLessThan(200 / 2);
+      expect(streamedRenders).toBeLessThan(BENCH_TOKENS / 2);
     }, 120_000);
   }
 

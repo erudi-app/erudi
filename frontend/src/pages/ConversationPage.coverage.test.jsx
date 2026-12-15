@@ -206,7 +206,7 @@ describe("tail coverage against old identical rows", () => {
     expect(answers().filter((t) => t === "going on")).toHaveLength(1);
   });
 
-  it("shows a second image-only message although an old image-only row exists", async () => {
+  it("shows a second image-only message, then decorates only the newest matching row with the session's image bytes", async () => {
     rows = [{ id: 1, sender: "user", content: "[image_path:%2Ftmp%2Fold.png]" }];
     askPayload.current = ["", ["data:image/png;base64,NEW"], ["/tmp/new.png"]];
     await renderAndSettle();
@@ -221,22 +221,6 @@ describe("tail coverage against old identical rows", () => {
     expect(
       Array.from(document.querySelectorAll("img")).filter((img) => img.src.includes("base64,NEW"))
     ).toHaveLength(1);
-    await act(async () => {
-      queryStreams[0].push('{"t":"done"}');
-      queryStreams[0].end();
-    });
-  });
-
-  it("decorates only the newest matching row with the session's image bytes", async () => {
-    rows = [{ id: 1, sender: "user", content: "[image_path:%2Ftmp%2Fold.png]" }];
-    askPayload.current = ["", ["data:image/png;base64,NEW"], ["/tmp/new.png"]];
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await act(async () => {
-      queryStreams[0].push('{"t":"answer","text":"nice picture"}');
-    });
-    await waitFor(() => expect(answers()).toContain("nice picture"));
 
     rows = [
       ...rows,

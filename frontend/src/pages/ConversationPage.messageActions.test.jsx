@@ -116,7 +116,7 @@ describe("copy button (#136 D)", () => {
 });
 
 describe("star toggle (#136 F)", () => {
-  it("flips the star immediately, before the request resolves", async () => {
+  it("flips the star immediately, before the POST star_message resolves", async () => {
     let resolveStar;
     const pending = new Promise((resolve) => {
       resolveStar = resolve;
@@ -130,6 +130,14 @@ describe("star toggle (#136 F)", () => {
 
     // Optimistic: the UI flips before the server has answered.
     expect(isStarredInUI()).toBe(true);
+    // The request the backend reads: POST star_message naming the message.
+    const starCalls = tracedFetchMock.mock.calls.filter(([u]) =>
+      String(u).includes("star_message")
+    );
+    expect(starCalls).toHaveLength(1);
+    expect(String(starCalls[0][0])).toMatch(/\/conversations\/star_message$/);
+    expect(starCalls[0][1].method).toBe("POST");
+    expect(JSON.parse(starCalls[0][1].body)).toEqual({ message_id: 101 });
 
     resolveStar({ ok: true });
     await act(async () => {});
