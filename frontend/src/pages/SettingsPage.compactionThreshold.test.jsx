@@ -49,7 +49,8 @@ const SETTINGS = {
   auto_update_enabled: true,
   inference_backend: "auto",
   default_reasoning_effort: "medium",
-  default_compaction_threshold: 80,
+  // Not the 80 % default: the card must show what the backend stored.
+  default_compaction_threshold: 65,
 };
 
 beforeEach(() => {
@@ -63,13 +64,17 @@ afterEach(() => {
 });
 
 describe("SettingsPage — Default compaction threshold (#607)", () => {
-  it("renders the card with 50 % to 90 % in steps of 5 and the current value", async () => {
+  it("renders the card with 50 % to 90 % in steps of 5, the stored value and what it does", async () => {
     renderPage();
     expect(await screen.findByText("Default compaction threshold")).toBeTruthy();
     const select = screen.getByLabelText("Default compaction threshold");
     const values = Array.from(select.querySelectorAll("option")).map((o) => o.value);
     expect(values).toEqual(["50", "55", "60", "65", "70", "75", "80", "85", "90"]);
-    await waitFor(() => expect(select.value).toBe("80"));
+    await waitFor(() => expect(select.value).toBe("65"));
+    // Only new conversations inherit it.
+    const page = document.body.textContent;
+    expect(page).toMatch(/summarized/i);
+    expect(page).toMatch(/never affects a conversation that already exists/i);
   });
 
   it("defaults to 80 % when the field is absent", async () => {
@@ -92,13 +97,5 @@ describe("SettingsPage — Default compaction threshold (#607)", () => {
       expect(putMock).toHaveBeenCalledWith("/user_settings/", { default_compaction_threshold: 70 })
     );
     await waitFor(() => expect(select.value).toBe("70"));
-  });
-
-  it("explains what the threshold does and that only new conversations inherit it", async () => {
-    renderPage();
-    await screen.findByText("Default compaction threshold");
-    const page = document.body.textContent;
-    expect(page).toMatch(/summarized/i);
-    expect(page).toMatch(/never affects a conversation that already exists/i);
   });
 });

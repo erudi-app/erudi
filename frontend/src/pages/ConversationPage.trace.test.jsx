@@ -3,14 +3,13 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
-// #90 — NDJSON streaming + live/persisted reasoning trace panel:
-//  - the /query reader parses NDJSON (one JSON event per line) with partial-line
-//    carry across reads; answer events stream into the bubble as before;
-//  - a turn with no thinking/tool events mounts NO trace strip;
+// #90 — the live/persisted reasoning trace panel on the conversation page:
 //  - a thinking+tool turn shows the strip live (expanded) then auto-collapses on
 //    the first answer event;
 //  - a persisted message with a `trace` array replays the collapsed strip;
 //  - an `error` event renders the SAME red error bubble the sentinel produces.
+// (Line splitting: shared/turns/readNdjson.test.js. The strip itself, its
+// empty and truncated states: components/TraceStrip.test.jsx.)
 
 const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -119,13 +118,6 @@ const renderAndSettle = async () => {
 };
 
 // Resolve a queued read and let the reader loop drain + re-render.
-// Answer text that follows within ~33 ms of the previous chunk is painted when
-// that window ends (#618).
-const answerWindow = () =>
-  act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  });
-
 const settle = async () => {
   await act(async () => {
     await Promise.resolve();
@@ -150,36 +142,6 @@ afterEach(() => {
 });
 
 describe("NDJSON reader (#90)", () => {
-  it("streams answer text (partial line carried across reads) with no strip for answer-only turns", async () => {
-    const ctrl = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute({ queryResponse: ctrl.response }));
-
-    await renderAndSettle();
-    fireEvent.click(screen.getByText("SEND"));
-    await settle();
-
-    // A single answer line delivered as two reads (split mid-JSON).
-    await pushAndSettle(ctrl, '{"t":"ans');
-    expect(screen.queryByText(/Hello/)).toBeNull(); // incomplete line: nothing yet
-
-    await pushAndSettle(ctrl, 'wer","text":"Hello "}\n{"t":"ans');
-    expect(screen.getByTestId("answer").textContent).toBe("Hello ");
-
-    await pushAndSettle(ctrl, 'wer","text":"world"}\n');
-    await answerWindow();
-    expect(screen.getByTestId("answer").textContent).toBe("Hello world");
-
-    // Answer-only turn: no reasoning strip is ever mounted.
-    expect(screen.queryByText(/Reasoning/)).toBeNull();
-
-    await act(async () => {
-      ctrl.push('{"t":"done"}\n');
-      ctrl.end();
-      await Promise.resolve();
-    });
-    await settle();
-  });
-
   it("shows the trace strip live (expanded) then auto-collapses on the first answer event", async () => {
     const ctrl = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute({ queryResponse: ctrl.response }));
@@ -285,21 +247,5 @@ describe("persisted trace replay (#90)", () => {
     fireEvent.click(strip);
     expect(screen.getByText(/I should add the numbers\./)).toBeTruthy();
     expect(screen.getByText(/calculator\(2 \+ 2\)/)).toBeTruthy();
-  });
-
-  it("shows the (earlier steps elided) note when the trace begins with a truncated marker", async () => {
-    const truncated = [
-      persisted[0],
-      { ...persisted[1], trace: [{ t: "truncated" }, ...persisted[1].trace] },
-    ];
-    tracedFetchMock.mockImplementation(makeRoute({ messages: truncated }));
-    apiClient.get.mockImplementation(async () => truncated);
-
-    render(<ConversationPage />);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
-    await act(async () => {});
-
-    fireEvent.click(await screen.findByRole("button", { name: /Reasoning/ }));
-    expect(screen.getByText(/earlier steps elided/)).toBeTruthy();
   });
 });

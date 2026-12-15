@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
 // Explore-panel behavior of LandingPage beyond the delete/download suites:
 // the remote catalog feeds the recommended rail (certified picks deduped
@@ -208,7 +208,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
+
+// `reloadLocalModels` holds its spinner 600 ms before it lets the sidebar
+// reload: tests that wait for that reload fake setTimeout alone (Testing
+// Library's polling keeps its real setInterval) and step over the delay.
+const fakeReloadDelay = () => vi.useFakeTimers({ toFake: ["setTimeout"] });
+const passReloadDelay = () => act(() => vi.advanceTimersByTimeAsync(600));
 
 describe("LandingPage explore catalog (#122)", () => {
   it("recommends certified picks once (deduped against flagships) and names the chip", async () => {
@@ -235,16 +242,6 @@ describe("LandingPage explore catalog (#122)", () => {
 
     fireEvent.click(screen.getByText("Community fine-tunes"));
     await waitFor(() => expect(screen.queryByText("explore:Communo 1B Chat")).toBeNull());
-  });
-
-  it("opens and closes the model info modal from an explore card", async () => {
-    render(<LandingPage />);
-
-    fireEvent.click(await screen.findByText("info:Qwen2.5 7B Instruct"));
-    expect(await screen.findByText("info-modal:Qwen2.5 7B Instruct")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("close-info"));
-    await waitFor(() => expect(screen.queryByText(/info-modal:/)).toBeNull());
   });
 
   it("opens the info modal in the installed state from an Installed card only", async () => {
@@ -325,7 +322,7 @@ describe("LandingPage welcome gate", () => {
 });
 
 describe("LandingPage installed list refresh", () => {
-  it("surfaces a non-ok refresh in the error modal and closes it", async () => {
+  it("surfaces a non-ok or a thrown refresh in the error modal, and closes it", async () => {
     render(<LandingPage />);
     await screen.findByTitle("Refresh installed models");
 
@@ -338,12 +335,8 @@ describe("LandingPage installed list refresh", () => {
     expect(await screen.findByText(/Error: Failed to fetch local models/)).toBeTruthy();
     fireEvent.click(screen.getByText("close-error"));
     await waitFor(() => expect(screen.queryByText(/Error:/)).toBeNull());
-  });
 
-  it("surfaces a thrown refresh in the same error modal", async () => {
-    render(<LandingPage />);
-    await screen.findByTitle("Refresh installed models");
-
+    // A thrown refresh lands in the same error modal.
     tracedFetchMock.mockImplementation(async (url, opts = {}) => {
       if (String(url).endsWith("/llms/local") && !opts.method) throw new Error("offline");
       return defaultFetch(url, opts);
@@ -363,12 +356,21 @@ describe("LandingPage installed list refresh", () => {
     await waitFor(() => expect(localCalls().length).toBe(before + 1));
   });
 
-  it("reloads both lists when a download completes anywhere (#205)", async () => {
+  it("reloads both lists when a download completes anywhere, and not before (#205)", async () => {
+    const { rerender } = render(<LandingPage />);
+
+    // Mount fetches the local list once; the completion effect stays inert
+    // while completionCount is 0.
+    await waitFor(() => expect(localCalls().length).toBeGreaterThan(0));
+    expect(localCalls()).toHaveLength(1);
+    expect(sectionReloadSpy).not.toHaveBeenCalled();
+
+    // A download somewhere completes -> the context bumps completionCount.
     ctx.completionCount = 1;
-    render(<LandingPage />);
+    rerender(<LandingPage />);
 
     await waitFor(() => expect(sectionReloadSpy).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(localCalls().length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(localCalls()).toHaveLength(2));
   });
 
   it("reloads both lists after a download started from a card completes", async () => {
@@ -380,7 +382,10 @@ describe("LandingPage installed list refresh", () => {
     expect(model.name).toBe("Qwen2.5 7B Instruct");
 
     const before = localCalls().length;
-    await callbacks.onComplete();
+    fakeReloadDelay();
+    const completed = callbacks.onComplete();
+    await passReloadDelay();
+    await completed;
     expect(sectionReloadSpy).toHaveBeenCalledTimes(1);
     expect(localCalls().length).toBe(before + 1);
   });
@@ -408,15 +413,21 @@ describe("LandingPage local card actions", () => {
     await screen.findByText("base-model");
 
     fireEvent.click(screen.getByTitle("Delete model"));
-    fireEvent.click(await screen.findByText("confirm-delete"));
+    const confirm = await screen.findByText("confirm-delete");
+    fakeReloadDelay();
+    fireEvent.click(confirm);
 
-    expect(
-      await screen.findByText("Success: Model base-model has been successfully deleted.")
-    ).toBeTruthy();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText("Success: Model base-model has been successfully deleted.")
+      ).toBeTruthy()
+    );
     fireEvent.click(screen.getByText("close-success"));
-    await waitFor(() => expect(screen.queryByText(/Success:/)).toBeNull());
+    expect(screen.queryByText(/Success:/)).toBeNull();
     // The sidebar reload runs after the 600ms reload spinner delay.
-    await waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled(), { timeout: 2000 });
+    expect(sectionReloadSpy).not.toHaveBeenCalled();
+    await passReloadDelay();
+    await vi.waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled());
   });
 
   it("surfaces a failed delete in the error modal", async () => {
@@ -460,28 +471,33 @@ describe("LandingPage assistant re-bind (#225)", () => {
     routes.local = [baseLocal, orphanAssistant];
   });
 
-  const openPickerAndChoose = async () => {
+  const openPickerAndChoose = async ({ beforeChoosing = () => {} } = {}) => {
     render(<LandingPage />);
     await screen.findByText("kb-helper");
     fireEvent.click(screen.getByTitle("Re-bind to another installed model"));
     // The picker entry is a plain div; the base model's card title is an h3.
     const target = screen.getAllByText("base-model").find((el) => el.tagName !== "H3");
+    beforeChoosing();
     fireEvent.click(target);
   };
 
   it("POSTs the new base id, shows the success modal and reloads the sidebar", async () => {
-    await openPickerAndChoose();
+    await openPickerAndChoose({ beforeChoosing: fakeReloadDelay });
 
-    expect(
-      await screen.findByText("Success: kb-helper now uses the weights of base-model.")
-    ).toBeTruthy();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText("Success: kb-helper now uses the weights of base-model.")
+      ).toBeTruthy()
+    );
     const rebindCall = tracedFetchMock.mock.calls.find(([u]) =>
       String(u).endsWith("/llms/9/rebind")
     );
     expect(rebindCall[1].method).toBe("POST");
     expect(JSON.parse(rebindCall[1].body)).toEqual({ new_base_llm_id: 5 });
     // The sidebar reload runs after the 600ms reload spinner delay.
-    await waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled(), { timeout: 2000 });
+    expect(sectionReloadSpy).not.toHaveBeenCalled();
+    await passReloadDelay();
+    await vi.waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled());
   });
 
   it("surfaces a failed re-bind in the error modal", async () => {

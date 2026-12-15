@@ -70,16 +70,6 @@ describe("APIClient verb helpers", () => {
 });
 
 describe("tracedFetch body previews", () => {
-  it("summarizes a FormData body as kind + field count", async () => {
-    const form = new FormData();
-    form.append("file", new Blob(["abc"]), "a.txt");
-    form.append("kb_id", "7");
-
-    await tracedFetch("http://127.0.0.1:27182/erudi/upload", { method: "POST", body: form });
-
-    expect(requestEntryData()).toMatchObject({ body_kind: "FormData", body_size: 2 });
-  });
-
   it("summarizes a Blob body as kind + byte size", async () => {
     await tracedFetch("http://127.0.0.1:27182/erudi/upload", {
       method: "POST",

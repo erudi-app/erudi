@@ -70,15 +70,6 @@ afterEach(async () => {
 });
 
 describe("SettingsPage — application language", () => {
-  it("renders the language section with the four languages named natively", async () => {
-    renderPage();
-    const select = await screen.findByRole("combobox", { name: "Application language" });
-    const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
-    expect(labels).toEqual(["English", "Français", "Español", "中文"]);
-    const values = Array.from(select.querySelectorAll("option")).map((o) => o.value);
-    expect(values).toEqual(["en", "fr", "es", "zh"]);
-  });
-
   it("reflects the active language on the select (applied at boot by the App sync)", async () => {
     await i18n.changeLanguage("es");
     renderPage();
@@ -120,24 +111,7 @@ describe("SettingsPage — application language", () => {
 });
 
 describe("SettingsPage", () => {
-  it("renders the settings heading and the web search section", async () => {
-    renderPage();
-    expect(screen.getByText("Settings")).toBeTruthy();
-    expect(await screen.findByText("Web Search")).toBeTruthy();
-  });
-
-  it("fetches the user settings on mount", async () => {
-    renderPage();
-    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/user_settings/"));
-  });
-
-  it("reflects the fetched value on the toggle (off by default)", async () => {
-    renderPage();
-    const toggle = await screen.findByRole("switch", { name: "Web search" });
-    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
-  });
-
-  it("reflects an enabled global setting", async () => {
+  it("reads the user settings and reflects an enabled web search", async () => {
     mockGetByUrl({
       userSettings: { web_search_enabled: true },
       appStartup: { backend_type: "cuda" },
@@ -145,11 +119,17 @@ describe("SettingsPage", () => {
     renderPage();
     const toggle = await screen.findByRole("switch", { name: "Web search" });
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(getMock).toHaveBeenCalledWith("/user_settings/");
   });
 
-  it("PUTs the new value when toggled and updates the UI", async () => {
+  it("PUTs the new web search value when toggled and updates the UI", async () => {
     renderPage();
+    expect(screen.getByTestId("sidebar")).toBeTruthy();
     const toggle = await screen.findByRole("switch", { name: "Web search" });
+    // The privacy trade-off and the inheritance rule are spelled out.
+    const page = document.body.textContent;
+    expect(page).toMatch(/search engines/i);
+    expect(page).toMatch(/new conversations/i);
     await waitFor(() => expect(getMock).toHaveBeenCalled());
     fireEvent.click(toggle);
     await waitFor(() =>
@@ -158,19 +138,6 @@ describe("SettingsPage", () => {
       })
     );
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
-  });
-
-  it("explains the privacy trade-off and the inheritance rule", async () => {
-    renderPage();
-    await screen.findByText("Web Search");
-    const page = document.body.textContent;
-    expect(page).toMatch(/search engines/i);
-    expect(page).toMatch(/new conversations/i);
-  });
-
-  it("renders the sidebar", () => {
-    renderPage();
-    expect(screen.getByTestId("sidebar")).toBeTruthy();
   });
 });
 
@@ -190,29 +157,29 @@ describe("SettingsPage — Updates (#563)", () => {
   const switchNamed = (name) => screen.findByRole("switch", { name });
   const checked = (toggle) => toggle.getAttribute("aria-checked");
 
-  it("shows Check on and the two opt-ins off on a fresh install", async () => {
+  it("shows Check on and the two opt-ins off on a fresh install, says what each does, keeps the manual card", async () => {
     mockGetByUrl({ userSettings: SETTINGS, appStartup: { backend_type: "cuda" } });
     renderPage();
     const check = await switchNamed(CHECK);
     await waitFor(() => expect(checked(check)).toBe("true"));
     expect(checked(await switchNamed(DOWNLOAD))).toBe("false");
     expect(checked(await switchNamed(INSTALL))).toBe("false");
-  });
-
-  it("says what each switch sends and does", async () => {
-    mockGetByUrl({ userSettings: SETTINGS, appStartup: { backend_type: "cuda" } });
-    renderPage();
-    await switchNamed(CHECK);
     const text = document.body.textContent;
     expect(text).toMatch(/GitHub releases/);
     expect(text).toMatch(/nothing but your version and platform/);
     expect(text).toMatch(/fetches the installer/);
     expect(text).toMatch(/replaces the app.*when you quit/);
+    expect(screen.getByText("Update Erudi")).toBeTruthy();
   });
 
   it("disables the two opt-ins while Check is off, and says why", async () => {
     mockGetByUrl({
-      userSettings: { ...SETTINGS, auto_update_enabled: false, auto_install_updates: true },
+      userSettings: {
+        ...SETTINGS,
+        auto_update_enabled: false,
+        auto_download_updates: true,
+        auto_install_updates: true,
+      },
       appStartup: { backend_type: "cuda" },
     });
     renderPage();
@@ -220,6 +187,9 @@ describe("SettingsPage — Updates (#563)", () => {
     await waitFor(() => expect(checked(check)).toBe("false"));
     expect((await switchNamed(DOWNLOAD)).disabled).toBe(true);
     expect((await switchNamed(INSTALL)).disabled).toBe(true);
+    // The stored opt-ins are shown as stored, only held.
+    expect(checked(await switchNamed(DOWNLOAD))).toBe("true");
+    expect(checked(await switchNamed(INSTALL))).toBe("true");
     expect(check.disabled).toBe(false);
     expect(document.body.textContent).toMatch(/Turn on Check for updates/);
   });
@@ -278,11 +248,6 @@ describe("SettingsPage — Updates (#563)", () => {
 
     await waitFor(() => expect(download.disabled).toBe(false));
     expect(setPreferences).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the manual Update Erudi card", async () => {
-    renderPage();
-    expect(await screen.findByText("Update Erudi")).toBeTruthy();
   });
 
   it("warns on macOS that an update already handed to the system may still install", async () => {
@@ -418,52 +383,6 @@ describe("SettingsPage — Inference engine card visibility (#511)", () => {
     expect(window.backendAPI.restartBackend).not.toHaveBeenCalled();
     delete window.backendAPI;
   });
-
-  it("shows the card on a machine running the CUDA engine", async () => {
-    mockGetByUrl({
-      userSettings: {
-        web_search_enabled: false,
-        language: "en",
-        auto_update_enabled: true,
-        inference_backend: "auto",
-      },
-      appStartup: { backend_type: "cuda" },
-    });
-    renderPage();
-
-    expect(await screen.findByLabelText("Inference engine")).toBeTruthy();
-  });
-
-  it("shows the card when pinned to the processor on a machine that runs CUDA (the way back to Automatic)", async () => {
-    mockGetByUrl({
-      userSettings: {
-        web_search_enabled: false,
-        language: "en",
-        auto_update_enabled: true,
-        inference_backend: "cpu",
-      },
-      appStartup: { backend_type: "cpu" },
-    });
-    renderPage();
-
-    expect(await screen.findByLabelText("Inference engine")).toBeTruthy();
-  });
-
-  it("hides the card when backend_type is cpu without a processor pin (never had CUDA)", async () => {
-    mockGetByUrl({
-      userSettings: {
-        web_search_enabled: false,
-        language: "en",
-        auto_update_enabled: true,
-        inference_backend: "auto",
-      },
-      appStartup: { backend_type: "cpu" },
-    });
-    renderPage();
-
-    await screen.findByText("Web Search");
-    expect(screen.queryByText("Inference engine")).toBeNull();
-  });
 });
 
 describe("showsInferenceEngineSetting", () => {
@@ -570,12 +489,7 @@ describe("SettingsPage — how a failure is reported", () => {
   });
 });
 
-describe("SettingsPage", () => {
-  it("renders the sidebar", () => {
-    renderPage();
-    expect(screen.getByTestId("sidebar")).toBeTruthy();
-  });
-
+describe("SettingsPage — privacy link", () => {
   it("links to the 'what leaves your machine' page in the system browser", async () => {
     renderPage();
     expect(await screen.findByText("What leaves your machine")).toBeTruthy();

@@ -66,10 +66,12 @@ afterEach(() => {
 });
 
 describe("SettingsPage — System notifications", () => {
-  it("shows the switch on, with what it announces and that the badges stay", async () => {
+  it("shows the stored state, with what it announces and that the badges stay", async () => {
+    // Stored off (the default is on): the switch follows what the backend says.
+    mockSettings({ ...SETTINGS, system_notifications_enabled: false });
     renderPage();
     const toggle = await screen.findByRole("switch", { name: "System notifications" });
-    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
     expect(screen.getByText(/conversation you are not looking at/)).toBeTruthy();
     expect(screen.getByText(/beginning of the answer/)).toBeTruthy();
     expect(screen.getByText(/badges/)).toBeTruthy();
