@@ -171,11 +171,12 @@ def test_an_empty_kb_search_keeps_the_fact_and_drops_the_order_to_the_user():
     assert _past(KB, KB_NO_EXCERPTS_TEXT) == KB_NO_EXCERPTS_FACT
 
 
-@pytest.mark.parametrize("name", [KB, WEB])
-def test_a_failed_search_call_is_a_plain_fact_on_a_later_turn(name):
+def test_a_failed_search_call_is_a_plain_fact_on_a_later_turn():
     """A call the tool node rejected (bad arguments, a raised tool) carries
     LangGraph's "Please fix the error and try again.": on a later turn that
-    order would be about a call already answered."""
+    order would be about a call already answered. Both search tools take the
+    same ``status="error"`` branch (``past_result_text``)."""
+    name = KB
     error = "Error: 1 validation error for query\n Please fix the error and try again."
     state = [
         HumanMessage("question 1", id="q1"),

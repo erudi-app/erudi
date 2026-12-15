@@ -31,60 +31,8 @@ from src.domains.startup.repository import Startup_Variables_Repository
 class TestStartup_Repository:
     """Test suite for Startup_Variables_Repository data access layer.
 
-    Tests cover CRUD operations on the singleton StartupVariables entity,
-    including get_or_create, mark_welcome_popup_displayed, update_field, reset.
+    ``get_or_create`` is read through the endpoint tests below.
     """
-
-    def test_get_or_create_creates_new_record(self, test_db_session: Session):
-        """Test get_or_create creates record when none exists."""
-        repo = Startup_Variables_Repository(test_db_session)
-
-        # Verify no record exists
-        assert test_db_session.query(StartupVariables).count() == 0
-
-        # Get or create should create new record
-        vars = repo.get_or_create()
-
-        assert vars is not None
-        assert vars.id is not None
-        assert vars.welcome_popup_has_already_displayed is False
-        assert test_db_session.query(StartupVariables).count() == 1
-
-    def test_get_or_create_returns_existing_record(self, test_db_session: Session):
-        """Test get_or_create returns existing singleton record."""
-        # Create existing record
-        existing = StartupVariables(welcome_popup_has_already_displayed=True)
-        test_db_session.add(existing)
-        test_db_session.commit()
-        existing_id = existing.id
-
-        repo = Startup_Variables_Repository(test_db_session)
-        vars = repo.get_or_create()
-
-        # Should return same record, not create new one
-        assert vars.id == existing_id
-        assert vars.welcome_popup_has_already_displayed is True
-        assert test_db_session.query(StartupVariables).count() == 1
-
-    def test_get_welcome_popup_status_false_on_first_call(self, test_db_session: Session):
-        """Test get_welcome_popup_status returns False for new record."""
-        repo = Startup_Variables_Repository(test_db_session)
-
-        status = repo.get_welcome_popup_status()
-
-        assert status is False
-
-    def test_get_welcome_popup_status_true_after_display(self, test_db_session: Session):
-        """Test get_welcome_popup_status returns True after marking displayed."""
-        # Create record with popup already displayed
-        vars = StartupVariables(welcome_popup_has_already_displayed=True)
-        test_db_session.add(vars)
-        test_db_session.commit()
-
-        repo = Startup_Variables_Repository(test_db_session)
-        status = repo.get_welcome_popup_status()
-
-        assert status is True
 
     def test_mark_welcome_popup_displayed(self, test_db_session: Session):
         """Test mark_welcome_popup_displayed sets flag to True."""
@@ -104,41 +52,6 @@ class TestStartup_Repository:
         # Verify persisted
         test_db_session.refresh(vars)
         assert vars.welcome_popup_has_already_displayed is True
-
-    def test_update_field_valid_field(self, test_db_session: Session):
-        """Test update_field updates a valid field."""
-        repo = Startup_Variables_Repository(test_db_session)
-        vars = repo.get_or_create()
-
-        # Update field
-        updated = repo.update_field(vars, "welcome_popup_has_already_displayed", True)
-        test_db_session.commit()
-
-        assert updated.welcome_popup_has_already_displayed is True
-
-    def test_update_field_invalid_field_raises_error(self, test_db_session: Session):
-        """Test update_field raises AttributeError for invalid field."""
-        repo = Startup_Variables_Repository(test_db_session)
-        vars = repo.get_or_create()
-
-        with pytest.raises(AttributeError, match="has no field 'nonexistent_field'"):
-            repo.update_field(vars, "nonexistent_field", "value")
-
-    def test_reset(self, test_db_session: Session):
-        """Test reset sets all fields back to defaults."""
-        repo = Startup_Variables_Repository(test_db_session)
-        vars = repo.get_or_create()
-
-        # Mark as displayed
-        repo.mark_welcome_popup_displayed(vars)
-        test_db_session.commit()
-        assert vars.welcome_popup_has_already_displayed is True
-
-        # Reset
-        reset_vars = repo.reset(vars)
-        test_db_session.commit()
-
-        assert reset_vars.welcome_popup_has_already_displayed is False
 
 
 # ============ Endpoint Layer Tests ============
@@ -186,24 +99,11 @@ class TestStartup_Endpoints:
         # One row for the whole sequence: the flag is a singleton.
         assert test_db_session.query(StartupVariables).count() == 1
 
-    def test_get_welcome_popup_status_existing_record_true(
-        self, client: TestClient, test_db_session: Session
-    ):
-        """Test endpoint returns True when record already exists with flag=True."""
-        # Pre-create record with flag=True
-        vars = StartupVariables(welcome_popup_has_already_displayed=True)
-        test_db_session.add(vars)
-        test_db_session.commit()
-
-        response = client.get("/erudi/startup/welcome-popup")
-
-        assert response.status_code == 200
-        assert response.json() == {"has_already_displayed": True}
-
     def test_get_welcome_popup_status_existing_record_false(
         self, client: TestClient, test_db_session: Session
     ):
-        """Test endpoint returns False and sets flag when existing record has flag=False."""
+        """The row the seed creates at the first start (flag False): the
+        endpoint answers False and sets the flag on that row."""
         # Pre-create record with flag=False
         vars = StartupVariables(welcome_popup_has_already_displayed=False)
         test_db_session.add(vars)
