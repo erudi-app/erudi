@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import en from "../locales/en/errors.json";
 import { describeEngineFailure, isEngineNotice } from "./engineNotice";
 
 describe("isEngineNotice", () => {
@@ -65,12 +66,18 @@ describe("describeEngineFailure", () => {
     expect(described.requiredCudaVersion).toBe(null);
   });
 
-  it("keeps VRAM exhaustion out of the generic bucket", () => {
-    const outOfMemory = describeEngineFailure({ code: "CUDA_OUT_OF_MEMORY" });
-    const generic = describeEngineFailure({ code: "CUDA_ERROR" });
+  // Written out rather than read from the module's table: a code mapped to
+  // another code's copy fails its own row.
+  it.each([
+    ["CUDA_COMPUTE_CAPABILITY_TOO_LOW", en.engine.codes.computeCapabilityTooLow],
+    ["CUDA_DRIVER_TOO_OLD", en.engine.codes.driverTooOld],
+    ["CUDA_OUT_OF_MEMORY", en.engine.codes.outOfMemory],
+    ["CUDA_ERROR", en.engine.codes.cudaError],
+  ])("gives %s its own title and hint", (code, copy) => {
+    const described = describeEngineFailure({ code });
 
-    expect(outOfMemory.title).not.toBe(generic.title);
-    expect(outOfMemory.hint).not.toBe(generic.hint);
+    expect(described.title).toBe(copy.title);
+    expect(described.hint).toBe(copy.hint);
   });
 
   it("falls back to the generic description for an unknown code", () => {

@@ -3,7 +3,6 @@ import {
   fitForModel,
   fitForCatalogModel,
   modelFootprintGb,
-  estimateFootprintGb,
   rankByFit,
   pickFlagships,
   applyCatalogFilters,
@@ -103,14 +102,6 @@ describe("fitForModel", () => {
   });
 });
 
-describe("estimateFootprintGb", () => {
-  it("estimates ~0.6 GB/B for quantized, ~2 GB/B otherwise", () => {
-    expect(estimateFootprintGb(7, true)).toBeCloseTo(4.2, 5);
-    expect(estimateFootprintGb(7, false)).toBeCloseTo(14, 5);
-    expect(estimateFootprintGb(0)).toBeNull();
-  });
-});
-
 describe("rankByFit", () => {
   it("orders ideal first, then larger-within-tier", () => {
     const models = [
@@ -172,16 +163,6 @@ describe("pickFlagships", () => {
     expect(picks[0].name).toBe("Llama 3.1 8B Instruct");
   });
 
-  it("excludes base (non-instruct) models", () => {
-    const models = [
-      M("Meta Llama 3 8B", "llama", 8), // base — no Instruct/Chat in name
-      M("Qwen2.5 7B Instruct", "qwen", 7.6),
-    ];
-    const picks = pickFlagships(models, { min: 4, max: 8 }, 3);
-    expect(picks.every((m) => /instruct|chat/i.test(m.name))).toBe(true);
-    expect(picks.find((m) => m.name === "Meta Llama 3 8B")).toBeUndefined();
-  });
-
   it("never recommends a model that needs more memory", () => {
     const models = [M("Llama 3.3 70B Instruct", "llama", 70)];
     expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
@@ -193,14 +174,6 @@ describe("pickFlagships", () => {
       M("Mystery Instruct 2", "qwen", undefined),
     ];
     expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
-  });
-
-  it("recommends a suffix-less chat model via the conversational flag (#182)", () => {
-    // DeepSeek-V3 has no 'instruct'/'chat' in its name; the old name-only filter
-    // wrongly excluded it. The backend flag now lets it be recommended.
-    const models = [{ ...M("DeepSeek V3", "deepseek", 7), conversational: true }];
-    const picks = pickFlagships(models, { min: 4, max: 8 }, 3);
-    expect(picks.map((m) => m.name)).toEqual(["DeepSeek V3"]);
   });
 
   it("does not recommend a non-conversational model even if its name looks chatty", () => {

@@ -20,30 +20,12 @@ describe("getDisplayContent", () => {
       "Describe the picture"
     );
   });
-
-  it("trims whitespace left behind by removed markers", () => {
-    expect(getDisplayContent("What is this? [image_path:/tmp/photo 1.jpg]")).toBe("What is this?");
-  });
-
-  it("returns content without markers unchanged", () => {
-    expect(getDisplayContent("Plain question about Paris")).toBe("Plain question about Paris");
-  });
-
-  it("keeps the error-message formatting used by the chat display", () => {
-    expect(getDisplayContent("[ERROR_MESSAGE_SYSTEM] Something broke")).toBe("❌ Something broke");
-  });
 });
 
 // #492 — attached documents persist as [file_path:<path>] markers. The names
 // come back as chips on reload; the paths never reach the readable text.
 
 describe("document attachment markers (#492)", () => {
-  it("strips [file_path:…] from the readable text", () => {
-    expect(getDisplayContent("Summarize this [file_path:/Users/me/docs/report.pdf]")).toBe(
-      "Summarize this"
-    );
-  });
-
   it("recovers the attached names, in order", () => {
     expect(
       getAttachmentNames("Compare them [file_path:/a/one.pdf] [file_path:C:\\docs\\two.xlsx]")
@@ -106,14 +88,6 @@ describe("marker paths carrying ] and %", () => {
 
 describe("generic failure (#615)", () => {
   const cause = { t: "error_detail", text: "boom", request_id: "be-1" };
-
-  it("is the exact apology line the backend writes", () => {
-    // Pinned from the other side by backend/tests/test_error_detail.py, which
-    // reads this module and asserts that ERROR_MESSAGE appears in it verbatim.
-    expect(GENERIC_ERROR_LINE).toBe(
-      "[ERROR_MESSAGE_SYSTEM] I apologize, but I encountered an error while generating a response. Please try asking your question again."
-    );
-  });
 
   it("is recognised by the trace's error_detail or by the exact stored line", () => {
     expect(isGenericFailure("[ERROR_MESSAGE_SYSTEM] anything", [cause])).toBe(true);

@@ -112,6 +112,8 @@ describe("buildConversationMarkdown", () => {
     expect(md).toContain(
       "## You\n\nq\n\n---\n\n*4 earlier messages were summarized here.*\n\n---\n\n## Assistant\n\nanswer\n"
     );
+    // Never the summary the model keeps as its working memory.
+    expect(md).not.toContain("THE SUMMARY TEXT");
   });
 
   it("marks a /compact run after the answer it was saved on", () => {
@@ -125,14 +127,6 @@ describe("buildConversationMarkdown", () => {
     expect(md).toContain(
       "## Assistant\n\nanswer\n\n---\n\n*Earlier messages were summarized here.*\n\n---\n"
     );
-  });
-
-  it("never writes the summary the model keeps as its working memory", () => {
-    const md = buildConversationMarkdown(
-      { name: "T", messages: [msg("llm", "answer", [compactionDone()])] },
-      labels
-    );
-    expect(md).not.toContain("THE SUMMARY TEXT");
   });
 
   it("still marks a compaction that a failed turn carries, without the failed turn", () => {
