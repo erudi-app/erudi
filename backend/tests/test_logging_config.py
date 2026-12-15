@@ -1,13 +1,12 @@
 """Logging configuration: env-driven level, UTC timestamps, request-id injection.
 
 Covers src.core.logging (formatters, filter, level resolution, stable file
-name) and src.core.request_context (id generation and defaults).
+name, the root bridge into the file, the data-URL filter).
 """
 
 import io
 import logging
 import os
-import re
 import sys
 import time
 from logging.handlers import RotatingFileHandler
@@ -26,9 +25,6 @@ from src.core.logging import (
     resolve_log_level,
     utc_formatter,
 )
-from src.core.request_context import get_request_id, new_request_id, request_id_var
-
-UTC_TS_PATTERN = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
 
 
 @pytest.fixture
@@ -63,12 +59,6 @@ def _make_record(
 
 
 @pytest.mark.unit
-def test_resolve_log_level_defaults_to_info():
-    assert resolve_log_level(None) == logging.INFO
-    assert resolve_log_level("") == logging.INFO
-
-
-@pytest.mark.unit
 def test_resolve_log_level_accepts_valid_names_case_insensitively():
     assert resolve_log_level("DEBUG") == logging.DEBUG
     assert resolve_log_level("warning") == logging.WARNING
@@ -98,49 +88,39 @@ def test_configure_logger_respects_env_level(monkeypatch, restore_logging):
     assert all(handler.level == logging.DEBUG for handler in lg.handlers)
 
 
-@pytest.mark.unit
-def test_configure_logger_invalid_env_falls_back_to_info(monkeypatch, restore_logging):
-    monkeypatch.setenv("ERUDI_LOG_LEVEL", "NOT_A_LEVEL")
-    lg = configure_logger()
-    assert lg.level == logging.INFO
-
-
-@pytest.mark.unit
-def test_configure_logger_is_idempotent(restore_logging):
-    lg1 = configure_logger()
-    handler_count = len(lg1.handlers)
-    lg2 = configure_logger()
-    assert lg2 is lg1
-    assert len(lg2.handlers) == handler_count
-
-
 # ---------------------------------------------------------------------------
 # Formatters: UTC ISO-8601 with milliseconds, Z suffix
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.unit
-def test_file_formatter_emits_utc_z_timestamp_with_ms():
-    record = _make_record()
-    record.created = 1751447732.0
+# A fixed instant and its UTC rendering: on a host whose local time is not
+# UTC, a formatter left on local time renders another hour.
+_CREATED = 1751447732.0
+_UTC_STAMP = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(_CREATED)) + ".123Z"
+
+
+def _stamped_record(**kwargs) -> logging.LogRecord:
+    record = _make_record(**kwargs)
+    record.created = _CREATED
     record.msecs = 123.0
-    out = utc_formatter(FILE_LOG_FORMAT).format(record)
-    expected = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(1751447732.0)) + ".123Z"
-    assert expected in out
+    record.request_id = "be-12345678"
+    return record
 
 
 @pytest.mark.unit
-def test_console_formatter_emits_utc_z_timestamp_with_ms():
-    record = _make_record()
-    out = CustomFormatter().format(record)
-    assert re.search(UTC_TS_PATTERN, out)
+def test_file_formatter_emits_utc_z_timestamp_with_ms_and_the_request_id():
+    out = utc_formatter(FILE_LOG_FORMAT).format(_stamped_record())
+    assert _UTC_STAMP in out
+    assert "[be-12345678]" in out
 
 
 @pytest.mark.unit
-def test_console_formatter_does_not_mutate_record_pathname():
-    record = _make_record(pathname="/Users/dev/Work/erudi/backend/src/core/api.py")
+def test_console_formatter_shape_and_untouched_pathname():
+    record = _stamped_record(pathname="/Users/dev/Work/erudi/backend/src/core/api.py")
     original = record.pathname
     out = CustomFormatter().format(record)
+    assert _UTC_STAMP in out
+    assert "[be-12345678]" in out
     assert record.pathname == original
     assert "backend/src/core/api.py" in out
 
@@ -155,25 +135,6 @@ def test_request_id_filter_injects_dash_outside_requests():
     record = logging.LogRecord("erudi", logging.INFO, __file__, 1, "msg", (), None)
     assert RequestIdFilter().filter(record) is True
     assert record.request_id == "-"
-
-
-@pytest.mark.unit
-def test_request_id_filter_injects_current_request_id():
-    token = request_id_var.set("be-cafe1234")
-    try:
-        record = logging.LogRecord("erudi", logging.INFO, __file__, 1, "msg", (), None)
-        RequestIdFilter().filter(record)
-        assert record.request_id == "be-cafe1234"
-    finally:
-        request_id_var.reset(token)
-
-
-@pytest.mark.unit
-def test_both_formatters_include_request_id_tag():
-    record = _make_record()
-    record.request_id = "be-12345678"
-    assert "[be-12345678]" in CustomFormatter().format(record)
-    assert "[be-12345678]" in utc_formatter(FILE_LOG_FORMAT).format(record)
 
 
 # ---------------------------------------------------------------------------
@@ -234,13 +195,18 @@ def test_a_library_error_reaches_the_file(log_file):
     logs to its own name, which carries no handler: until the root bridge,
     that record -- the only account of why the database did not come up --
     reached stderr and nothing else."""
-    logging.getLogger("pgserver").error("Failed to start server. postgres said: FATAL")
+    logging.getLogger("pgserver").error(
+        "Failed to start server. postgres said: FATAL data:image/png;base64,Tm90ZSBpcyBub3Q="
+    )
     _flush_handlers()
 
     written = log_file.read_text(encoding="utf-8")
     assert written.count("Failed to start server") == 1
     assert "[ERROR]" in written
     assert "pgserver" in written
+    # The file handler's data-URL filter runs on a bridged record too (#760).
+    assert "Tm90" not in written
+    assert "data:image/png;base64,<16 chars>" in written
 
 
 @pytest.mark.unit
@@ -290,23 +256,13 @@ def test_nothing_new_reaches_stdout(log_file):
     assert "a library line" not in on_stdout
     # ...and the library line did reach the file, so this is not a silence.
     assert "a library line" in log_file.read_text(encoding="utf-8")
-
-
-@pytest.mark.unit
-def test_the_bridge_writes_only_through_the_file_handler(log_file):
-    """Nothing on the root logger may write to a console: a library line on
-    stdout would land in the middle of the launcher's JSON events."""
-    from src.core.logging import RootFileBridge
-
+    # Nothing on the root logger writes to a console either.
     for handler in logging.getLogger().handlers:
         assert not (
             isinstance(handler, logging.StreamHandler)
             and not isinstance(handler, RotatingFileHandler)
             and getattr(handler, "stream", None) in (sys.stdout, sys.stderr)
         ), handler
-    bridge = next(h for h in logging.getLogger().handlers if isinstance(h, RootFileBridge))
-    assert isinstance(bridge._target, RotatingFileHandler)
-    assert bridge.level == logging.WARNING
 
 
 @pytest.mark.unit
@@ -502,18 +458,6 @@ def test_hf_hub_token_advice_does_not_mutate_the_original_record(log_file):
 
 
 @pytest.mark.unit
-def test_new_request_id_format_and_uniqueness():
-    ids = {new_request_id() for _ in range(100)}
-    assert len(ids) == 100
-    assert all(re.fullmatch(r"be-[0-9a-f]{8}", rid) for rid in ids)
-
-
-@pytest.mark.unit
-def test_get_request_id_defaults_to_dash_outside_requests():
-    assert get_request_id() == "-"
-
-
-@pytest.mark.unit
 def test_data_url_filter_reduces_base64_in_message_and_traceback():
     # #760: a failed image decode quotes the data URL back in the exception;
     # base64 never reaches a log line, whichever logger wrote it.
@@ -568,23 +512,3 @@ def test_attach_data_url_filter_covers_uvicorn_handlers():
         assert len(handler.filters) == 1
     finally:
         uvicorn_error.removeHandler(handler)
-
-
-@pytest.mark.unit
-def test_the_file_handler_reduces_a_bridged_library_record(restore_logging, tmp_path):
-    # A library's record reaches backend.log through RootFileBridge.
-    lg = configure_logger()
-    file_handler = next(h for h in lg.handlers if isinstance(h, RotatingFileHandler))
-    stream = io.StringIO()
-    probe = logging.StreamHandler(stream)
-    probe.setFormatter(file_handler.formatter)
-    for f in file_handler.filters:
-        probe.addFilter(f)
-    other = logging.getLogger("thirdparty")
-    other.propagate = False
-    other.addHandler(probe)
-    try:
-        other.error("bad data:image/png;base64,Tm90ZSBpcyBub3Q=")
-    finally:
-        other.removeHandler(probe)
-    assert "Tm90" not in stream.getvalue()

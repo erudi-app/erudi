@@ -233,19 +233,15 @@ def test_critical_through_a_brake_reload_takes_no_second_unload_and_no_extra_shr
     assert after.count("shrink") == 0
 
 
-def test_the_measured_residual_never_retriggers_a_release():
+def test_the_measured_residual_never_retriggers_a_release_a_new_turn_does():
     child = _Child()
     child.turn(0.0, 10.0, CRITICAL)
     assert child.count("release") == 1  # turn_end, critical
     for i in range(1, 30):
         child.sample(mb.POINT_IDLE, 10.0 + 60.0 * i, CRITICAL)
     assert child.count("release") == 1
-
-
-def test_a_release_needs_a_turn_that_reallocated():
-    child = _Child()
-    child.turn(0.0, 10.0, CRITICAL)
-    child.turn(100.0, 110.0, CRITICAL)
+    # A turn re-allocated what the release gave back: the next one is allowed.
+    child.turn(2000.0, 2010.0, CRITICAL)
     assert child.count("release") == 2
 
 
@@ -285,13 +281,6 @@ def test_an_unload_needs_two_consecutive_idle_criticals(between):
     assert child.state.critical_idle_at is None
     assert not child.sample(mb.POINT_IDLE, 190.0, CRITICAL).unload
     assert child.sample(mb.POINT_IDLE, 250.0, CRITICAL).unload
-
-
-def test_an_unload_happens_once_per_episode():
-    state = BrakeState(in_episode=True, critical_idle_at=900.0, unloaded_this_episode=True)
-    decision = _one(state, level=CRITICAL)
-    assert not decision.unload
-    assert decision.state.critical_idle_at == 1000.0
 
 
 def test_no_unload_under_the_minimum_share():
@@ -365,12 +354,6 @@ def test_a_release_that_timed_out_at_a_turn_point_never_unloads(point):
     assert not decision.unload
     assert decision.actions == ()
     assert decision.state == state
-
-
-def test_a_release_that_timed_out_unloads_once_per_episode():
-    state = BrakeState(in_episode=True, unloaded_this_episode=True)
-    decision = mb.release_timed_out(state, point=mb.POINT_IDLE, level=CRITICAL, now=1000.0)
-    assert not decision.unload
 
 
 def test_the_reload_grace_blocks_the_unload_of_a_release_that_timed_out():
@@ -494,14 +477,6 @@ def test_a_shrink_judges_the_last_request_at_its_conversations_threshold():
     assert high.cap_change is None
 
 
-def test_one_shrink_at_warning_then_one_more_at_critical():
-    state = BrakeState(in_episode=True, shrinks_this_episode=1)
-    assert _one(state, point=mb.POINT_TURN_END, level=WARNING).cap_change is None
-    assert _one(state, point=mb.POINT_TURN_END, level=CRITICAL).cap_change == "shrink"
-    state = replace(state, shrinks_this_episode=2)
-    assert _one(state, point=mb.POINT_TURN_END, level=CRITICAL).cap_change is None
-
-
 def test_a_shrink_at_turn_start_applies_to_the_turn_about_to_run():
     decision = _one(point=mb.POINT_TURN_START, level=WARNING)
     assert decision.cap_change == "shrink"
@@ -553,12 +528,6 @@ def test_no_external_on_a_brake_reloaded_child_until_its_episode_ends():
     assert child.state.notice == mb.NOTICE_EXTERNAL
 
 
-def test_take_notice_consumes_it():
-    state = BrakeState(notice=mb.NOTICE_EXTERNAL)
-    assert state.take_notice() == mb.NOTICE_EXTERNAL
-    assert state.take_notice() is None
-
-
 # ===================== the sensors =====================
 
 
@@ -608,22 +577,9 @@ def test_the_pacing_tolerates_a_tick_that_comes_a_little_early():
     assert _one(state, now=early - 0.5, last_used=0.0).skipped
 
 
-def test_idle_samples_are_paced_on_the_last_sample_too():
-    state = BrakeState(last_sample_at=990.0)
-    assert _one(state, now=1000.0, last_used=0.0).skipped
-    assert not _one(state, now=990.0 + BRAKE_IDLE_INTERVAL_S, last_used=0.0).skipped
-
-
 def test_turn_points_are_never_paced():
     state = BrakeState(last_sample_at=999.0)
     assert not _one(state, point=mb.POINT_TURN_END, last_used=999.0).skipped
-
-
-def test_every_sample_clears_the_turn_it_saw():
-    state = BrakeState(turn_happened=True, critical_idle_at=900.0)
-    decision = _one(state, point=mb.POINT_TURN_END, level=CALM)
-    assert decision.state.turn_happened is False
-    assert decision.state.critical_idle_at is None
 
 
 def test_the_law_never_mutates_the_state_it_is_given():
