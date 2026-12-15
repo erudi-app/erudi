@@ -93,24 +93,17 @@ def test_every_name_in_the_snapshot_is_schema_qualified():
     assert kb_chunks["columns"]["embedding"] == "public.vector(384) not null"
 
 
-def test_a_schema_change_on_the_cluster_is_reported(built_cluster):
+def test_a_schema_change_is_reported(built_cluster):
     # DDL is transactional in PostgreSQL: the change is read, then rolled back.
     with psycopg.connect(built_cluster.psycopg_url) as conn:
         conn.execute("ALTER TABLE rag.kb_chunks ADD COLUMN probe INTEGER")
         conn.execute("DROP INDEX public.checkpoint_blobs_thread_id_idx")
         live = snapshots.db_schema(conn)
         conn.rollback()
-    differences = snapshots.schema_differences(_stored(), live)
+    # A definition that changed, on the snapshot's side.
+    stored = copy.deepcopy(_stored())
+    stored["tables"]["public.messages"]["columns"]["content"] = "text"
+    differences = snapshots.schema_differences(stored, live)
     assert any("rag.kb_chunks" in d and "probe" in d for d in differences), differences
     assert any("checkpoint_blobs_thread_id_idx" in d for d in differences), differences
-
-
-def test_a_mutated_snapshot_is_reported(built_cluster):
-    with psycopg.connect(built_cluster.psycopg_url) as conn:
-        live = snapshots.db_schema(conn)
-    mutated = copy.deepcopy(_stored())
-    del mutated["tables"]["public.checkpoint_writes"]["columns"]["task_path"]
-    mutated["tables"]["public.messages"]["columns"]["content"] = "text"
-    differences = snapshots.schema_differences(mutated, live)
-    assert any("public.checkpoint_writes" in d and "task_path" in d for d in differences)
-    assert any("public.messages" in d and "content" in d for d in differences)
+    assert any("public.messages" in d and "content" in d for d in differences), differences
