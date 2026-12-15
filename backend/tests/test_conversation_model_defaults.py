@@ -409,9 +409,9 @@ class TestValueBounds:
 
     @pytest.mark.parametrize(
         "values",
-        # The upper bounds, which test_a_patch_at_the_bounds_is_accepted pins
-        # from the other side.
-        [{"temperature": 5.0}, {"top_p": 1.5}],
+        # Both ends of both scales are ours (Conversation.TEMPERATURE_MIN/MAX,
+        # TOP_P_MIN/MAX): each is refused just past it.
+        [{"temperature": -0.1}, {"temperature": 5.0}, {"top_p": -0.1}, {"top_p": 1.5}],
     )
     def test_a_patch_off_the_bounds_is_422_and_changes_nothing(self, client, model_a, values):
         conversation = _create(client, model_a.id, custom_prompt="Mine.", temperature=0.3)

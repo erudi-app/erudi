@@ -145,11 +145,17 @@ def _fake_api(files):
 
 @pytest.mark.unit
 class TestDownloadLlmFailsFastOnHostileListing:
-    async def test_nothing_is_fetched_and_the_job_fails(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize(
+        "hostile",
+        # A weight shard and an auxiliary file: the check covers the whole
+        # selection, not only the weights. Every escaping form is
+        # TestResolveMemberPath's.
+        ["../../evil.safetensors", "../evil.json"],
+        ids=["shard-escapes", "misc-escapes"],
+    )
+    async def test_nothing_is_fetched_and_the_job_fails(self, monkeypatch, tmp_path, hostile):
         """One escaping name, listed last, refuses the whole selection before
-        the legitimate files are fetched. Every escaping form is
-        TestResolveMemberPath's."""
-        hostile = "../../evil.safetensors"
+        the legitimate files are fetched."""
         monkeypatch.setattr(
             config,
             "LLM_Engine",
@@ -183,4 +189,4 @@ class TestDownloadLlmFailsFastOnHostileListing:
         assert requested == []
         # The temp dir is still empty and nothing landed outside it.
         assert list(temp_dir.iterdir()) == []
-        assert not (tmp_path / "evil.safetensors").exists()
+        assert not (tmp_path / hostile.split("/")[-1]).exists()

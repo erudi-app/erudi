@@ -53,13 +53,18 @@ def test_linux_prefers_first_existing_system_bundle():
 
 
 @pytest.mark.unit
-def test_linux_reads_the_whole_system_bundle_list():
-    # The first-existing order is the test above; the last entry alone shows
-    # the search reaches the end of the list.
-    bundle = run.LINUX_SYSTEM_CA_BUNDLES[-1]
-    env: dict[str, str] = {}
-    _call(env, platform_name="linux", existing=(bundle, CERTIFI))
-    assert env["SSL_CERT_FILE"] == bundle
+def test_linux_finds_each_distribution_bundle():
+    # Written out, not read from run.py: dropping a distribution's path there
+    # must fail here. The first-existing order is the test above.
+    for bundle in (
+        "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu
+        "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, RHEL
+        "/etc/ssl/cert.pem",  # Alpine, Arch
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # RHEL extracted
+    ):
+        env: dict[str, str] = {}
+        _call(env, platform_name="linux", existing=(bundle, CERTIFI))
+        assert env["SSL_CERT_FILE"] == bundle, bundle
 
 
 @pytest.mark.unit

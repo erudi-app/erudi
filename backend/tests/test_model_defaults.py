@@ -222,6 +222,7 @@ class TestTheRoutes:
             {"reasoning_effort": "max"},
             {"temperature": 2.5},
             {"top_p": 1.01},
+            {"top_p": -0.1},
             # The scale itself is test_compaction_threshold.py's: one value off
             # it proves the field carries it.
             {"compaction_threshold": 82},

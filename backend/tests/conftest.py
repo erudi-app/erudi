@@ -85,16 +85,19 @@ _LOCAL_HOSTS = frozenset({"localhost", "0.0.0.0", "::1", "", None})
 
 
 @pytest.fixture(autouse=True)
-def _no_remote_network(request, monkeypatch):
+def _no_remote_network(request):
     """A test resolves no host but this machine unless it is marked
     ``network`` (the live Hugging Face API, opt-in) or ``mlx_only`` (the real
-    MLX fixture model). Any other lookup is refused, so nothing leaves the
-    machine, and the test fails at teardown naming the host: a test that
-    reaches huggingface.co by accident turns every CI leg red the day the
-    Hub is slow (#457).
+    MLX fixture model). Any other lookup through Python's resolver is refused
+    and the test fails at teardown naming the host: a test that reaches
+    huggingface.co by accident turns every CI leg red the day the Hub is slow
+    (#457).
 
-    Loopback stays open (the test's own servers, the throwaway Postgres).
-    Child processes are not covered: this guards the pytest process only.
+    Loopback stays open (the test's own servers, the throwaway Postgres). What
+    this cannot see: child processes, and clients that resolve names in native
+    code (ddgs's Rust HTTP client, hf_xet); those are stubbed by the tests that
+    reach them. It holds its own MonkeyPatch, so a test calling
+    ``monkeypatch.undo()`` does not lift it.
     """
     import socket
 
@@ -111,8 +114,12 @@ def _no_remote_network(request, monkeypatch):
         reached.append(name)
         raise socket.gaierror(socket.EAI_NONAME, f"test resolved a remote host: {name}")
 
-    monkeypatch.setattr(socket, "getaddrinfo", _local_only)
-    yield
+    guard = pytest.MonkeyPatch()
+    guard.setattr(socket, "getaddrinfo", _local_only)
+    try:
+        yield
+    finally:
+        guard.undo()
     if reached:
         pytest.fail(
             f"the test tried to reach {sorted(set(reached))}: stub the call, "
