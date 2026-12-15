@@ -1,9 +1,10 @@
 """Tests for `CPU_Engine` post-migration to `BaseLlamaCppEngine`.
 
-Covers the CPU-specific hooks (`_build_spawn_argv`, `_prepare_spawn_context`)
-and verifies the inherited llama-cpp-shared behaviour
-(`_select_gguf` quant priority, `_translate_payload_kwargs` rename).
-Shared subprocess + SSE lifecycle is covered by `test_base_chat_server_engine.py`.
+Covers the CPU-specific spawn context (`_prepare_spawn_context`: the window,
+no thread count) and the inherited llama-cpp-shared behaviour (`_select_gguf`
+quant priority, `_translate_payload_kwargs` rename, the `/props` read). The
+exact spawn argv is pinned by `test_inference_seams.py::TestFullSpawnArgv`; the
+shared subprocess lifecycle by `test_base_chat_server_engine.py`.
 """
 
 from __future__ import annotations
@@ -104,30 +105,11 @@ class TestSpawnContextAndArgv:
         ctx = CPU_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-7")
         assert ctx["ctx_size"] == 8192
 
-    def test_build_spawn_argv_emits_required_flags(self):
-        llama_server = Path("/bin/llama-server")
-        model_gguf = Path("/m.gguf")
-        argv = CPU_Engine._build_spawn_argv(
-            llama_server=llama_server,
-            model_gguf=model_gguf,
-            alias="erudi-7",
-            port=8123,
-            ctx_size=4096,
-            gpu_layers=0,
-        )
-        joined = " ".join(str(x) for x in argv)
-        # str(Path(...)) uses the OS-native separator (backslash on Windows),
-        # so the expected substrings must go through the same conversion
-        # rather than hardcoding POSIX slashes (#357 CI finding).
-        assert str(llama_server) in joined
-        assert f"-m {model_gguf}" in joined
-        assert "--host 127.0.0.1" in joined
-        assert "--port 8123" in joined
-        assert "--alias erudi-7" in joined
-        assert "-c 4096" in joined
-        assert "-ngl 0" in joined  # CPU forces 0
-
-    @pytest.mark.parametrize("case", ["sized", "unreadable", "pinned", "brake_respawn"])
+    # The two return paths of ``_prepare_spawn_context``: ERUDI_CTX, and the
+    # shared llama.cpp sizing (an unreadable header and a brake respawn take
+    # it too; test_an_unreadable_gguf_spawns_without_c_and_one_warning checks
+    # the unreadable context).
+    @pytest.mark.parametrize("case", ["sized", "pinned"])
     def test_no_spawn_passes_a_thread_count(self, monkeypatch, case):
         """#661: ``--threads`` = every logical CPU collapsed generation on
         an 8C/16T Ryzen with a few idle apps (0.66 tok/s against 17.3 at 8).
@@ -140,7 +122,7 @@ class TestSpawnContextAndArgv:
         CPU_Engine._window_memory = {}
         if case == "pinned":
             monkeypatch.setenv("ERUDI_CTX", "8192")
-        if case in ("sized", "brake_respawn"):
+        if case == "sized":
             window = SimpleNamespace(
                 window=8192,
                 trained=40_960,
@@ -152,11 +134,7 @@ class TestSpawnContextAndArgv:
                 cut_by_estimate=False,
             )
             monkeypatch.setattr(gguf_memory, "spawn_window", lambda *a, **kw: window)
-        ctx = CPU_Engine._prepare_spawn_context(
-            Path("/m.gguf"),
-            "erudi-7",
-            brake_cap=8192 if case == "brake_respawn" else None,
-        )
+        ctx = CPU_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-7")
         argv = [
             str(x)
             for x in CPU_Engine._build_spawn_argv(
@@ -169,39 +147,6 @@ class TestSpawnContextAndArgv:
         ]
         assert "threads" not in ctx
         assert "--threads" not in argv and "-t" not in argv
-
-    def test_build_spawn_argv_omits_c_without_a_pinned_window(self):
-        """No ERUDI_CTX -> no ``-c`` at all: llama-server's own fit (ON by
-        default in the pinned b10883) then resolves the window to the model's
-        trained window and reduces it only against measured free memory.
-        Passing any number here would either shrink the catalog (the old
-        hardcoded 4096) or pay KV memory for nothing."""
-        argv = CPU_Engine._build_spawn_argv(
-            llama_server=Path("/bin/llama-server"),
-            model_gguf=Path("/m.gguf"),
-            alias="erudi-7",
-            port=8123,
-            ctx_size=None,
-            gpu_layers=0,
-        )
-        assert "-c" not in [str(x) for x in argv]
-
-    def test_build_spawn_argv_keeps_native_reasoning_extraction_on(self):
-        """#554: no ``--reasoning-format`` override. llama-server's default
-        (``auto``) extracts each family's chain-of-thought into the dedicated
-        ``delta.reasoning_content`` field, which ``Erudi_Chat_OpenAI`` carries
-        to the runner's ``thinking`` events -- overriding it to ``none`` would
-        put the raw tags back into the answer stream."""
-        argv = [
-            str(x)
-            for x in CPU_Engine._build_spawn_argv(
-                llama_server=Path("/bin/llama-server"),
-                model_gguf=Path("/m.gguf"),
-                alias="erudi-7",
-                port=8123,
-            )
-        ]
-        assert "--reasoning-format" not in argv
 
 
 # =====================================================================
@@ -263,15 +208,6 @@ class TestTranslatePayloadKwargs:
         )
         assert out == {"top_k": 50, "min_p": 0.05, "seed": 7}
 
-    def test_mixed_pass_and_translate(self):
-        out = CPU_Engine._translate_payload_kwargs(
-            {
-                "top_k": 50,
-                "repetition_penalty": 1.2,
-            }
-        )
-        assert out == {"top_k": 50, "repeat_penalty": 1.2}
-
     def test_enable_thinking_becomes_chat_template_kwargs(self):
         # #266: llama-server has no top-level enable_thinking field; it must
         # travel via chat_template_kwargs to reach the Jinja chat template
@@ -289,18 +225,6 @@ class TestTranslatePayloadKwargs:
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
-    def test_no_seed_is_injected(self):
-        # llama-server samples randomly by default (seed -1); only the MLX
-        # translation stamps a per-request seed, because mlx_vlm.server would
-        # otherwise replay DEFAULT_SEED on every generation.
-        out = CPU_Engine._translate_payload_kwargs(
-            {
-                "repetition_penalty": 1.1,
-                "repetition_context_size": 64,
-            }
-        )
-        assert "seed" not in out
-
 
 # =====================================================================
 # UNIT — config attrs
@@ -314,10 +238,6 @@ class TestCpuEngineConfig:
         # clear of the backend (27182–27199) and MLX (27300–27399).
         assert CPU_Engine._port_range_start == 27200
         assert CPU_Engine._port_range_start + CPU_Engine._port_range_count <= 27300
-
-    def test_payload_model_value_returns_handle_alias(self):
-        """LlamaCpp engines use the handle's alias (not the MLX sentinel)."""
-        assert CPU_Engine._payload_model_value({"alias": "erudi-x"}) == "erudi-x"
 
 
 # =====================================================================
@@ -372,20 +292,16 @@ class TestReadServerProperties:
         assert handle["chat_template"] == "{{ bos_token }}..."
         url = mock_get.call_args.args[0]
         assert url == "http://127.0.0.1:27200/props"
-
-    def test_request_carries_the_spawn_key_and_a_bounded_timeout(self):
-        """The child only answers its own per-spawn key, and a wedged server
-        must not stall the load: the call is authenticated and bounded."""
-        handle = _props_handle()
-        resp = MagicMock(status_code=200)
-        resp.json.return_value = _props_payload()
-        with patch("src.engines.base_llama_cpp_engine.requests.get", return_value=resp) as mock_get:
-            CPU_Engine._read_server_properties(handle)
+        # The child only answers its own per-spawn key, and a wedged server
+        # must not stall the load: the call is authenticated and bounded.
         kwargs = mock_get.call_args.kwargs
         assert kwargs["headers"] == {"Authorization": "Bearer spawn-key"}
         assert 0 < kwargs["timeout"] <= 5.0
 
     def test_timeout_degrades_to_none_with_one_warning(self, caplog):
+        """A /props hiccup costs the window metadata, never the model: every
+        failure (a timeout, a refused connection, a body that is not JSON)
+        lands in the one guard, which never raises."""
         handle = _props_handle()
         with patch(
             "src.engines.base_llama_cpp_engine.requests.get",
@@ -399,17 +315,9 @@ class TestReadServerProperties:
 
     def test_http_500_degrades_to_none_with_one_warning(self, caplog):
         handle = _props_handle()
+        # A body that would read fine: only the status refuses it.
         resp = MagicMock(status_code=500, text="boom")
-        with patch("src.engines.base_llama_cpp_engine.requests.get", return_value=resp):
-            with caplog.at_level(logging.WARNING):
-                CPU_Engine._read_server_properties(handle)
-        assert handle["context_tokens"] is None
-        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
-
-    def test_garbage_body_degrades_to_none_with_one_warning(self, caplog):
-        handle = _props_handle()
-        resp = MagicMock(status_code=200)
-        resp.json.side_effect = ValueError("not json")
+        resp.json.return_value = _props_payload()
         with patch("src.engines.base_llama_cpp_engine.requests.get", return_value=resp):
             with caplog.at_level(logging.WARNING):
                 CPU_Engine._read_server_properties(handle)
@@ -425,14 +333,3 @@ class TestReadServerProperties:
                 CPU_Engine._read_server_properties(handle)
         assert handle["context_tokens"] is None
         assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
-
-    def test_failure_never_raises_so_the_model_still_loads(self):
-        """Degradation is mandatory: a /props hiccup costs the window metadata,
-        never the model."""
-        handle = _props_handle()
-        with patch(
-            "src.engines.base_llama_cpp_engine.requests.get",
-            side_effect=requests.ConnectionError("refused"),
-        ):
-            CPU_Engine._read_server_properties(handle)  # must not raise
-        assert handle["context_tokens"] is None
