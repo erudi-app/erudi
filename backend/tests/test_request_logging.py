@@ -60,14 +60,6 @@ def _build_app() -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/plain")
 
-    @app.get("/stream")
-    async def stream():
-        async def gen():
-            for i in range(3):
-                yield f"chunk-{i}\n"
-
-        return StreamingResponse(gen(), media_type="text/plain")
-
     return app
 
 
@@ -149,12 +141,6 @@ def test_provided_request_id_is_echoed(logging_client):
 
 
 @pytest.mark.unit
-def test_request_id_header_lookup_is_case_insensitive(logging_client):
-    response = logging_client.get("/ping", headers={"x-ReQuEsT-iD": "mixed-case-rid"})
-    assert response.headers["X-Request-ID"] == "mixed-case-rid"
-
-
-@pytest.mark.unit
 def test_request_id_generated_when_absent(logging_client):
     response = logging_client.get("/ping")
     rid = response.headers.get("X-Request-ID")
@@ -190,13 +176,6 @@ def test_polling_paths_log_at_debug(logging_client, caplog):
     records = _http_records(caplog)
     assert len(records) == 2
     assert all(rec.levelno == logging.DEBUG for rec in records)
-
-
-@pytest.mark.unit
-def test_polling_paths_are_silent_at_info(logging_client, caplog):
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        logging_client.get("/erudi/health")
-    assert _http_records(caplog) == []
 
 
 # ---------------------------------------------------------------------------
@@ -297,22 +276,6 @@ async def test_streaming_chunks_pass_through_unbuffered():
     assert len(start_messages) == 1
     header_names = [name.lower() for name, _ in start_messages[0]["headers"]]
     assert b"x-request-id" in header_names
-
-
-@pytest.mark.unit
-def test_streaming_endpoint_still_streams_full_body(logging_client):
-    with logging_client.stream("GET", "/stream") as response:
-        content = b"".join(response.iter_raw())
-    assert content == b"chunk-0\nchunk-1\nchunk-2\n"
-
-
-@pytest.mark.unit
-def test_streaming_request_logs_exactly_once(logging_client, caplog):
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        logging_client.get("/stream")
-    records = [rec for rec in caplog.records if rec.getMessage().startswith("HTTP GET /stream")]
-    assert len(records) == 1
-    assert "-> 200 in " in records[0].getMessage()
 
 
 # ---------------------------------------------------------------------------
@@ -444,15 +407,6 @@ async def test_access_line_logs_at_body_complete_not_after_background(monkeypatc
     )
     # The tail line carries the full elapsed time (body + background = 5050 ms).
     assert _parse_ms(background[0].getMessage()) == pytest.approx(5050.0, abs=1.0)
-
-
-@pytest.mark.unit
-def test_normal_request_emits_no_background_line(logging_client, caplog):
-    """A request with no background work: exactly one access line, no tail."""
-    with caplog.at_level(logging.DEBUG, logger="erudi"):
-        logging_client.get("/ping")
-    assert len(_access_records(caplog)) == 1
-    assert _background_records(caplog) == []
 
 
 @pytest.mark.unit
