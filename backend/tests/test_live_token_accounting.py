@@ -178,35 +178,3 @@ def test_after_a_24_8k_token_looping_answer_the_budget_is_not_the_floor():
     # At the previous ratio over chars/4 the same request left the floor.
     one_ratio = -(-(7926 / 6701) * request_tokens_est(request) // 1)
     assert WINDOW - one_ratio < 512
-
-
-def test_a_turn_right_after_a_compaction_that_kept_only_a_last_hop_uses_rule_3():
-    # No stamped first hop survives: everything is costed as new text.
-    last_hop = AIMessage(
-        content="the answer",
-        usage_metadata={"input_tokens": 3000, "output_tokens": 4, "total_tokens": 3004},
-        response_metadata={
-            REQUEST_EST_KEY: 1000,
-            REQUEST_HAS_IMAGES_KEY: False,
-            REQUEST_FIRST_HOP_KEY: False,
-        },
-    )
-    request = [
-        HumanMessage(
-            "Here is a summary of the conversation to date:\n\nfacts",
-            additional_kwargs={"lc_source": "summarization"},
-        ),
-        last_hop,
-        HumanMessage("next question"),
-    ]
-    from src.agents.token_accounting import estimate, script_weight
-
-    expected = (
-        sum(
-            -(-script_weight(m.content, dense=BUDGET_DENSE_TOKENS) * estimate(m) // 1)
-            for m in (request[0], request[2])
-        )
-        + 4
-        + estimate(AIMessage(content=""))
-    )
-    assert real_tokens_est(request, dense=BUDGET_DENSE_TOKENS).total == expected

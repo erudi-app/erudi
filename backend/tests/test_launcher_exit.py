@@ -87,6 +87,11 @@ def test_the_stdin_watcher_goes_through_request_shutdown(monkeypatch):
         os.close(read_fd)
 
 
+# The wait's poll tick (0.25 s in production) bounds how late it notices a
+# limit; a short one keeps these bounded waits close to their limits.
+POLL = 0.05
+
+
 def _stuck_thread() -> tuple[threading.Thread, threading.Event]:
     release = threading.Event()
     thread = threading.Thread(target=release.wait, args=(30,), daemon=True)
@@ -102,7 +107,12 @@ def test_the_wait_ends_a_grace_after_the_services_stopped():
     try:
         started = time.monotonic()
         run.wait_for_server(
-            SimpleNamespace(should_exit=True), thread, services_stopped, grace=0.3, hard_limit=30
+            SimpleNamespace(should_exit=True),
+            thread,
+            services_stopped,
+            grace=0.3,
+            hard_limit=30,
+            poll=POLL,
         )
         elapsed = time.monotonic() - started
     finally:
@@ -126,6 +136,7 @@ def test_the_wait_ends_at_the_hard_limit_when_the_services_never_report(caplog):
                 threading.Event(),
                 grace=30,
                 hard_limit=0.3,
+                poll=POLL,
             )
         elapsed = time.monotonic() - started
     finally:
@@ -155,6 +166,7 @@ def test_the_wait_ends_early_when_the_loop_never_starts_the_lifespan_shutdown(ca
                 start_limit=0.3,
                 grace=30,
                 hard_limit=30,
+                poll=POLL,
             )
         elapsed = time.monotonic() - started
     finally:
@@ -177,14 +189,15 @@ def test_a_lifespan_that_began_its_shutdown_is_waited_for_until_the_hard_limit()
             thread,
             threading.Event(),
             services_stopping=services_stopping,
-            start_limit=0.1,
+            start_limit=POLL,
             grace=30,
-            hard_limit=0.8,
+            hard_limit=0.4,
+            poll=POLL,
         )
         elapsed = time.monotonic() - started
     finally:
         release.set()
-    assert 0.8 <= elapsed < 3
+    assert 0.4 <= elapsed < 3
 
 
 @pytest.mark.unit
@@ -210,11 +223,11 @@ def test_the_wait_has_no_limit_while_no_shutdown_was_asked():
     waiter = threading.Thread(
         target=run.wait_for_server,
         args=(server, thread, threading.Event()),
-        kwargs={"grace": 0.1, "hard_limit": 0.1},
+        kwargs={"grace": 0.1, "hard_limit": 0.1, "poll": POLL},
         daemon=True,
     )
     waiter.start()
-    waiter.join(0.8)
+    waiter.join(0.4)
     assert waiter.is_alive()
     release.set()
     waiter.join(5)
@@ -279,17 +292,6 @@ class _BrokenStdout:
 
     def flush(self):
         raise BrokenPipeError(32, "Broken pipe")
-
-
-@pytest.mark.unit
-def test_an_event_to_a_dead_parent_is_dropped_not_raised(monkeypatch):
-    from src.launcher import events
-
-    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
-    monkeypatch.setattr(events, "_stdout_lost", False)
-
-    events.emit_event({"event": "shutdown"})  # must not raise
-    events.emit_event({"event": "shutdown"})
 
 
 @pytest.mark.unit

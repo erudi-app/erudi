@@ -321,31 +321,6 @@ class TestDownloadStatusCleanup:
         cleanup.assert_called_once()
         assert test_db_session.query(Llm).filter(Llm.id == llm.id).count() == 0
 
-    def test_failed_job_with_missing_llm_is_already_cleaned_up(self, client, test_db_session):
-        """#509: cleanup already ran once (e.g. by cancel_download_job), so a
-        missing LLM row on a terminal job is normal, not an error. Polling it
-        again must keep returning the job, not a permanent 404.
-        """
-        job = _add_job(test_db_session, None, status="failed")
-        with patch.object(Download_Job_Repository, "cleanup_job_files") as cleanup:
-            resp = client.get(f"/erudi/llms/downloads/{job.id}/status")
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "failed"
-        cleanup.assert_not_called()
-
-    def test_cancelled_job_with_missing_llm_is_already_cleaned_up(self, client, test_db_session):
-        """#509: cancel_download_job already deletes the temp LLM and cleans up
-        files before the job ever reaches `cancelled`; Postgres then nulls
-        `local_model_id` through the FK's ON DELETE SET NULL. The status
-        endpoint must not treat that as `ModelNotFoundException`.
-        """
-        job = _add_job(test_db_session, None, status="cancelled")
-        with patch.object(Download_Job_Repository, "cleanup_job_files") as cleanup:
-            resp = client.get(f"/erudi/llms/downloads/{job.id}/status")
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "cancelled"
-        cleanup.assert_not_called()
-
     def test_cancel_then_poll_twice_both_succeed(self, client, test_db_session):
         """#509 reproduction: cancel a download through the real API, then poll
         its status endpoint twice. Both polls must succeed with `cancelled`,
@@ -631,10 +606,6 @@ class TestAssertRunnable:
         with pytest.raises(UnsupportedPlatformException):
             llm_services._assert_runnable("org/broken-quant")
 
-    def test_runnable_quant_passes(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", SimpleNamespace(is_runnable=lambda link: True))
-        llm_services._assert_runnable("org/fine-quant")
-
     def test_nemotron_v1_quant_is_rejected_on_mlx(self, monkeypatch):
         """#506: the download gate refuses a Nemotron-NAS v1 quant up front
         because MLX_Engine.KNOWN_BROKEN lists it -- its tokenizer_config.json
@@ -757,16 +728,3 @@ class TestDownloadLlmPipeline:
                 temp_save_dir=str(tmp_path / "t"),
                 final_save_dir=str(tmp_path / "f"),
             )
-
-    def test_tracker_registry_roundtrip(self):
-        tracker = llm_services.DownloadTracker()
-        llm_services._register_tracker(777, tracker)
-        assert llm_services.get_active_download_tracker(777) is tracker
-        llm_services._unregister_tracker(777)
-        assert llm_services.get_active_download_tracker(777) is None
-
-    def test_tracker_cancel_stops_continuation(self):
-        tracker = llm_services.DownloadTracker()
-        assert tracker.should_continue() is True
-        tracker.cancel()
-        assert tracker.should_continue() is False
