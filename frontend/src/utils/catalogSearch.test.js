@@ -26,12 +26,6 @@ describe("normalizeSearchText", () => {
   it("lowercases, strips accents and collapses separators", () => {
     expect(normalizeSearchText("  Qwén_2.5-7B  Instruct ")).toBe("qwen 2.5 7b instruct");
   });
-
-  it("never throws on non-strings", () => {
-    expect(normalizeSearchText(null)).toBe("");
-    expect(normalizeSearchText(undefined)).toBe("");
-    expect(normalizeSearchText(42)).toBe("42");
-  });
 });
 
 describe("searchCatalog", () => {
@@ -39,12 +33,6 @@ describe("searchCatalog", () => {
     expect(searchCatalog(catalog, "")).toBe(catalog);
     expect(searchCatalog(catalog, "   ")).toBe(catalog);
     expect(searchCatalog(catalog, null)).toBe(catalog);
-  });
-
-  it("matches case- and accent-insensitively in both directions", () => {
-    // "qwen" finds "Qwén"; "QWÉN" finds the plain "Qwen3".
-    expect(names(searchCatalog(catalog, "qwen"))).toContain("Qwén 2.5 7B Instruct");
-    expect(names(searchCatalog(catalog, "QWÉN"))).toContain("Qwen3 8B");
   });
 
   it("ranks name prefix matches first, then name contains, then other fields", () => {

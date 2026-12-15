@@ -16,11 +16,13 @@ describe("sniffImageType", () => {
     expect(sniffImageType(data)).toBe(mime);
   });
 
-  it("returns null for text, HTML, a truncated PNG header and empty input", () => {
+  it("returns null for text, HTML, a truncated PNG header, a WAV and empty input", () => {
     expect(sniffImageType(bytes(ascii("Note is not an image")))).toBeNull();
     expect(sniffImageType(bytes(ascii("<html><body>")))).toBeNull();
     expect(sniffImageType(bytes([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
     expect(sniffImageType(new Uint8Array())).toBeNull();
+    // A RIFF file that is not WebP (a WAV).
+    expect(sniffImageType(bytes(ascii("RIFF"), [0, 0, 0, 0], ascii("WAVE")))).toBeNull();
   });
 
   it("reads no more than SIGNATURE_BYTES, enough for WebP", () => {
