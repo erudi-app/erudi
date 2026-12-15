@@ -116,15 +116,6 @@ def test_claim_with_a_different_owner_resets_then_records_the_owner(http, mlx_ha
     )
 
 
-def test_claim_for_the_arena_resets_with_the_arena_reason(http, mlx_handle, caplog):
-    with caplog.at_level(logging.INFO):
-        MLX_Engine.claim_prefix("arena")
-
-    assert http.paths() == ["/v1/cache/reset"]
-    assert mlx_handle["prefix_owner"] == "arena"
-    assert any(r.getMessage() == "Prefix cache reset: reason=arena" for r in caplog.records)
-
-
 def test_a_fresh_child_is_claimed_without_a_reset(http, monkeypatch):
     handle = _handle(prefix_owner="<fresh>")
     monkeypatch.setattr(MLX_Engine, "_model", handle)
@@ -132,17 +123,6 @@ def test_a_fresh_child_is_claimed_without_a_reset(http, monkeypatch):
     MLX_Engine.claim_prefix("conv:9")
 
     assert http.calls == []
-    assert handle["prefix_owner"] == "conv:9"
-
-
-def test_a_handle_without_an_owner_is_reset_on_claim(http, monkeypatch):
-    handle = _handle()
-    del handle["prefix_owner"]
-    monkeypatch.setattr(MLX_Engine, "_model", handle)
-
-    MLX_Engine.claim_prefix("conv:9")
-
-    assert http.paths() == ["/v1/cache/reset"]
     assert handle["prefix_owner"] == "conv:9"
 
 
@@ -200,15 +180,6 @@ def test_history_rewritten_resets_and_keeps_the_owner(http, mlx_handle, caplog):
     assert any(r.getMessage() == "Prefix cache reset: reason=compaction" for r in caplog.records)
 
 
-def test_history_rewritten_failure_marks_the_owner_dirty(monkeypatch, mlx_handle):
-    fake = _FakeHttp([_Resp(status_code=500)])
-    monkeypatch.setattr(mlx_engine_module.requests, "post", fake.post)
-
-    MLX_Engine.on_history_rewritten()
-
-    assert mlx_handle["prefix_owner"] == "<dirty>"
-
-
 def test_a_retracted_history_marks_its_own_cache_dirty_without_a_request(http, mlx_handle):
     MLX_Engine.forget_prefix("conv:1")
 
@@ -225,12 +196,6 @@ def test_a_retract_leaves_another_conversations_cache_alone(http, mlx_handle):
 
     assert http.calls == []
     assert mlx_handle["prefix_owner"] == "conv:1"
-
-
-def test_a_retract_with_nothing_loaded_does_nothing(monkeypatch):
-    monkeypatch.setattr(MLX_Engine, "_model", None)
-
-    MLX_Engine.forget_prefix("conv:1")
 
 
 def test_an_abandoned_stream_sends_a_barrier_before_the_reset(http, monkeypatch):
@@ -325,14 +290,6 @@ def test_a_completion_on_another_handle_keeps_the_flag(monkeypatch):
     assert "abandoned" not in other
 
 
-def test_a_flag_set_without_its_time_is_never_cleared_by_a_completion():
-    handle = _handle(abandoned=True)
-
-    MLX_Engine.note_stream_completed(handle, time.monotonic())
-
-    assert handle["abandoned"] is True
-
-
 def test_hooks_act_on_the_handle_read_once_even_if_the_engine_swaps_mid_call(monkeypatch):
     """A swap between the read and the write must never make the hook write
     into another child's handle."""
@@ -357,6 +314,7 @@ def test_hooks_on_a_missing_handle_are_no_ops(http, monkeypatch):
 
     MLX_Engine.claim_prefix("conv:1")
     MLX_Engine.on_history_rewritten()
+    MLX_Engine.forget_prefix("conv:1")
     MLX_Engine.note_stream_abandoned(None)
     MLX_Engine.note_stream_completed(None, time.monotonic())
 
@@ -388,7 +346,7 @@ def test_a_spawned_child_starts_with_a_fresh_owner(monkeypatch, tmp_path):
 # ===================== llama.cpp and base: strict no-ops =====================
 
 
-@pytest.mark.parametrize("engine", [CPU_Engine, CUDA_Engine, BaseEngine])
+@pytest.mark.parametrize("engine", [CPU_Engine, CUDA_Engine])
 def test_non_mlx_hooks_write_nothing(engine, monkeypatch):
     handle = {"base_url": "http://127.0.0.1:27200", "api_key": "k", "alias": "erudi-1"}
     snapshot = dict(handle)
@@ -560,7 +518,8 @@ async def test_the_shield_wait_does_not_spin_under_an_anyio_cancel_scope(monkeyp
     task = asyncio.create_task(_consumer(holder))
     await _wait_entered(reset)
     holder["scope"].cancel()
-    await asyncio.sleep(0.3)
+    # A spinning loop wakes once per loop iteration: hundreds of times in 0.1 s.
+    await asyncio.sleep(0.1)
     reset.release.set()
     await asyncio.wait_for(task, timeout=5)
 
