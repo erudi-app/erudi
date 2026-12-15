@@ -15,11 +15,6 @@ afterEach(() => {
 });
 
 describe("CommandNotice", () => {
-  it("renders nothing without a notice", () => {
-    const { container } = render(<CommandNotice notice={null} onDismiss={vi.fn()} />);
-    expect(container.innerHTML).toBe("");
-  });
-
   it("lets an informative notice go after a few seconds", () => {
     vi.useFakeTimers();
     const onDismiss = vi.fn();

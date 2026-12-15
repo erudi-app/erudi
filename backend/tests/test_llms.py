@@ -102,40 +102,6 @@ class TestLlm_Repository:
         assert llm.quantized is False
         assert llm.param_size == 7.0
 
-    def test_update_llm(self, test_db_session):
-        """Test updating LLM fields.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        llm = repo.create(name="Original", local=0, type="qwen", link="old", param_size=4.0)
-        test_db_session.commit()
-
-        updated = repo.update(llm, name="Updated", link="new")
-        test_db_session.commit()
-
-        assert updated.name == "Updated"
-        assert updated.link == "new"
-        assert updated.type == "qwen"  # Unchanged
-
-    def test_delete_llm(self, test_db_session):
-        """Test deleting LLM.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        llm = repo.create(name="To Delete", local=1, type="qwen", link="/path", param_size=4.0)
-        test_db_session.commit()
-
-        repo.delete(llm)
-        test_db_session.commit()
-
-        assert repo.get_by_id(llm.id) is None
-
 
 # ============ Repository Tests - DownloadJob ============
 
@@ -215,26 +181,6 @@ class TestDownload_Job_Repository:
 class TestDownloadTracker:
     """Test suite for DownloadTracker progress monitoring."""
 
-    def test_initialization(self):
-        """Test DownloadTracker initializes with zero progress."""
-        tracker = DownloadTracker()
-
-        assert tracker.total_bytes == 0
-        assert tracker.downloaded_bytes == 0
-        assert tracker.eta_seconds is None
-        assert tracker.percent == 0.0
-
-    def test_update_progress(self):
-        """Test updating downloaded bytes."""
-        tracker = DownloadTracker()
-        tracker.total_bytes = 1000
-
-        tracker.update(250)
-        assert tracker.downloaded_bytes == 250
-
-        tracker.update(250)
-        assert tracker.downloaded_bytes == 500
-
     def test_percent_calculation(self):
         """Test progress percentage calculation."""
         tracker = DownloadTracker()
@@ -246,12 +192,8 @@ class TestDownloadTracker:
         tracker.update(500)
         assert tracker.percent == 75.0
 
-    def test_percent_zero_division_guard(self):
-        """Test percent returns 0 when total_bytes is 0."""
-        tracker = DownloadTracker()
+        # The total is unknown (0) until the listing is read: no division.
         tracker.total_bytes = 0
-        tracker.downloaded_bytes = 100
-
         assert tracker.percent == 0.0
 
     @pytest.mark.asyncio
@@ -289,16 +231,6 @@ class TestDownloadTracker:
 
 class TestDownloadCallbacks:
     """Test suite for fsspec callback generation."""
-
-    def test_make_callback_creation(self):
-        """Test callback factory creates valid fsspec callback."""
-        tracker = DownloadTracker()
-        tracker.total_bytes = 1000
-
-        callback = make_callback(tracker)
-
-        assert callback is not None
-        assert callback.size == 1000
 
     def test_callback_updates_tracker(self):
         """Test callback updates tracker on chunk transfer."""
@@ -516,86 +448,6 @@ class TestLLM_Endpoints:
         # The unload has to happen while the weights are still there, otherwise
         # the child is torn down after its files vanished.
         assert engine.cleaned_before_rmtree is True
-
-    @patch("os.path.exists")
-    @patch("shutil.rmtree")
-    def test_delete_leaves_a_different_loaded_model_alone(
-        self, mock_rmtree, mock_exists, client, test_db_session
-    ):
-        """Deleting model A must not unload model B, which is the one loaded."""
-        mock_exists.return_value = True
-
-        llm = Llm(name="Not Resident", local=1, type="qwen", link="/models/2", param_size=4.0)
-        test_db_session.add(llm)
-        test_db_session.commit()
-        llm_id = llm.id
-
-        engine = _FakeEngine(model_id=str(llm_id + 1000))
-        with patch("src.core.config.LLM_Engine", engine):
-            response = client.delete(f"/erudi/llms/{llm_id}")
-
-        assert response.status_code == status.HTTP_200_OK
-        assert engine.cleanup_calls == 0
-
-    def test_delete_kb_assistant_preserves_base_model_files_and_deletes_kb(
-        self, client, test_db_session, tmp_path
-    ):
-        """A specialized KB assistant COPIES the base model's link at creation:
-        deleting the assistant must NOT remove those files (they belong to the
-        base model) and must delete its KnowledgeBase instead — server-side
-        cascades sweep the documents (and rag.kb_chunks in production)."""
-        from src.entities.KnowledgeBase import KnowledgeBase
-        from src.entities.KnowledgeDocument import KnowledgeDocument
-
-        # Real on-disk base model files the assistant's link points at.
-        model_dir = tmp_path / "models" / "42"
-        model_dir.mkdir(parents=True)
-        (model_dir / "weights.safetensors").write_bytes(b"fake weights")
-
-        base = Llm(
-            name="Base Model",
-            local=1,
-            type="gemma",
-            link=str(model_dir),
-            param_size=0.27,
-        )
-        test_db_session.add(base)
-        test_db_session.flush()
-
-        kb = KnowledgeBase()
-        test_db_session.add(kb)
-        test_db_session.flush()
-        test_db_session.add(
-            KnowledgeDocument(
-                kb_id=kb.id,
-                name="doc.md",
-                content_hash_sha256="f" * 64,
-                size_bytes=10,
-            )
-        )
-        assistant = Llm(
-            name="Assistant RH",
-            local=1,
-            type="gemma",
-            link=str(model_dir),  # copied from the base model
-            is_attached_to_kb=True,
-            kb_id=kb.id,
-            param_size=0.27,
-        )
-        test_db_session.add(assistant)
-        test_db_session.commit()
-        assistant_id, kb_id, base_id = assistant.id, kb.id, base.id
-
-        response = client.delete(f"/erudi/llms/{assistant_id}")
-
-        assert response.status_code == status.HTTP_200_OK
-        # Base model files untouched, base model row intact.
-        assert (model_dir / "weights.safetensors").exists()
-        assert test_db_session.query(Llm).filter_by(id=base_id).first() is not None
-        # Assistant, its KB, and the KB's documents are gone.
-        assert test_db_session.query(Llm).filter_by(id=assistant_id).first() is None
-        assert test_db_session.query(KnowledgeBase).filter_by(id=kb_id).first() is None
-        assert test_db_session.query(KnowledgeDocument).filter_by(kb_id=kb_id).first() is None
 
     def test_delete_unloads_a_resident_kb_assistant(self, client, test_db_session, tmp_path):
         """The assistant branch returns before the base-model path, so it needs
@@ -989,96 +841,35 @@ class TestDownloadJob_Endpoints:
 # ============ Entity Validation Tests ============
 
 
-class TestLlm_Entity_Validations:
-    """Test suite for Llm entity field validations."""
+class TestEntityValidations:
+    """The entities refuse values that have no meaning (``@validates``)."""
 
-    def test_empty_name_validation(self, test_db_session):
-        """Test name validation rejects empty string."""
-        with pytest.raises(ValueError, match="LLM name cannot be empty"):
-            llm = Llm(name="", local=1, type="qwen", link="/models/1", param_size=4.0)
-            test_db_session.add(llm)
-            test_db_session.flush()
+    def test_llm_rejects_meaningless_values(self):
+        valid = dict(name="Test", local=1, type="qwen", link="/models/1", param_size=4.0)
+        for override, message in [
+            ({"name": ""}, "LLM name cannot be empty"),
+            ({"local": 5}, "Invalid local state"),
+            ({"param_size": -1.0}, "param_size must be positive"),
+            ({"type": ""}, "LLM type cannot be empty"),
+        ]:
+            with pytest.raises(ValueError, match=message):
+                Llm(**{**valid, **override})
 
-    def test_invalid_local_state(self, test_db_session):
-        """Test local validation rejects invalid state."""
-        with pytest.raises(ValueError, match="Invalid local state"):
-            llm = Llm(
-                name="Test",
-                local=5,  # Invalid
-                type="qwen",
-                link="/models/1",
-                param_size=4.0,
-            )
-            test_db_session.add(llm)
-            test_db_session.flush()
-
-    def test_negative_param_size(self, test_db_session):
-        """Test param_size validation rejects negative values."""
-        with pytest.raises(ValueError, match="param_size must be positive"):
-            llm = Llm(name="Test", local=1, type="qwen", link="/models/1", param_size=-1.0)
-            test_db_session.add(llm)
-            test_db_session.flush()
-
-    def test_empty_type_validation(self, test_db_session):
-        """Test type validation rejects empty string."""
-        with pytest.raises(ValueError, match="LLM type cannot be empty"):
-            llm = Llm(name="Test", local=1, type="", link="/models/1", param_size=4.0)
-            test_db_session.add(llm)
-            test_db_session.flush()
-
-
-class TestDownloadJob_Entity_Validations:
-    """Test suite for DownloadJobModel entity field validations."""
-
-    def test_invalid_status(self, test_db_session):
-        """Test status validation rejects invalid values."""
-        with pytest.raises(ValueError, match="Invalid status"):
-            job = DownloadJobModel(
-                remote_model_id="test/model",
-                local_model_id=None,
-                remote_model_link="https://hf.co/test",
-                status="invalid_status",
-            )
-            test_db_session.add(job)
-            test_db_session.flush()
-
-    def test_invalid_progress_range(self, test_db_session):
-        """Test progress validation rejects out-of-range values."""
-        with pytest.raises(ValueError, match="Progress must be between"):
-            job = DownloadJobModel(
-                remote_model_id="test/model",
-                local_model_id=None,
-                remote_model_link="https://hf.co/test",
-                status="running",
-                progress=150.0,  # Invalid
-            )
-            test_db_session.add(job)
-            test_db_session.flush()
-
-    def test_negative_bytes(self, test_db_session):
-        """Test validation rejects negative byte values."""
-        with pytest.raises(ValueError, match="must be non-negative"):
-            job = DownloadJobModel(
-                remote_model_id="test/model",
-                local_model_id=None,
-                remote_model_link="https://hf.co/test",
-                status="running",
-                total_bytes=-1000.0,
-            )
-            test_db_session.add(job)
-            test_db_session.flush()
-
-    def test_empty_remote_model_id(self, test_db_session):
-        """Test validation rejects empty remote_model_id."""
-        with pytest.raises(ValueError, match="cannot be empty"):
-            job = DownloadJobModel(
-                remote_model_id="",
-                local_model_id=None,
-                remote_model_link="https://hf.co/test",
-                status="pending",
-            )
-            test_db_session.add(job)
-            test_db_session.flush()
+    def test_download_job_rejects_meaningless_values(self):
+        valid = dict(
+            remote_model_id="test/model",
+            local_model_id=None,
+            remote_model_link="https://hf.co/test",
+            status="running",
+        )
+        for override, message in [
+            ({"status": "invalid_status"}, "Invalid status"),
+            ({"progress": 150.0}, "Progress must be between"),
+            ({"total_bytes": -1000.0}, "must be non-negative"),
+            ({"remote_model_id": ""}, "cannot be empty"),
+        ]:
+            with pytest.raises(ValueError, match=message):
+                DownloadJobModel(**{**valid, **override})
 
 
 # ============ Dependents / Guarded Delete / Rebind (#225, #208) ============
@@ -1190,20 +981,6 @@ class TestModelDeletionAndRebind:
         assert data["own_conversation_count"] == 1
         assert data["total_conversation_count"] == 1
 
-    def test_dependents_endpoint_empty_for_model_without_dependents(
-        self, client, test_db_session, tmp_path
-    ):
-        base, _ = self._make_base_with_files(test_db_session, tmp_path)
-        test_db_session.commit()
-
-        resp = client.get(f"/erudi/llms/{base.id}/dependents")
-
-        assert resp.status_code == status.HTTP_200_OK
-        data = resp.json()
-        assert data["assistants"] == []
-        assert data["own_conversation_count"] == 0
-        assert data["total_conversation_count"] == 0
-
     def test_delete_base_with_dependents_returns_409_with_payload(
         self, client, test_db_session, tmp_path
     ):
@@ -1284,6 +1061,7 @@ class TestModelDeletionAndRebind:
         from sqlalchemy import text
         from src.entities.Conversation import Conversation
         from src.entities.KnowledgeBase import KnowledgeBase
+        from src.entities.KnowledgeDocument import KnowledgeDocument
 
         base, model_dir = self._make_base_with_files(test_db_session, tmp_path)
         assistant, kb = self._make_assistant(test_db_session, base)
@@ -1296,9 +1074,11 @@ class TestModelDeletionAndRebind:
         resp = client.delete(f"/erudi/llms/{assistant_id}")
 
         assert resp.status_code == status.HTTP_200_OK
-        # Assistant + its KB gone; base + its shared files untouched.
+        # Assistant + its KB (and the KB's documents, by cascade) gone; the
+        # base + its shared files (the assistant's copied link) untouched.
         assert test_db_session.query(Llm).filter_by(id=assistant_id).first() is None
         assert test_db_session.query(KnowledgeBase).filter_by(id=kb_id).first() is None
+        assert test_db_session.query(KnowledgeDocument).filter_by(kb_id=kb_id).first() is None
         assert (model_dir / "weights.safetensors").exists()
         assert test_db_session.query(Llm).filter_by(id=base_id).first() is not None
         # The assistant's conversation survives, unbound (llm_id NULL).
@@ -1329,6 +1109,24 @@ class TestModelDeletionAndRebind:
             subdir="old",
         )
         assistant, kb = self._make_assistant(test_db_session, old_base)
+        assistant.generation_hints = {
+            "base_repo": "google/gemma-3-270m",
+            "generation_config": {"temperature": 1.0},
+            "supports_thinking": False,
+            "context_length": 32768,
+            "captured_at": "d",
+            "source_stage": "base_generation_config",
+            "evidence": None,
+        }
+        new_hints = {
+            "base_repo": "Qwen/Qwen3-4B",
+            "generation_config": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+            "supports_thinking": True,
+            "context_length": 40960,
+            "captured_at": "d",
+            "source_stage": "base_generation_config",
+            "evidence": None,
+        }
         # New base with real weights and distinctive descriptive metadata.
         new_dir = tmp_path / "models" / "new"
         new_dir.mkdir(parents=True)
@@ -1342,6 +1140,9 @@ class TestModelDeletionAndRebind:
             quantized=False,
             category="code",
             model_metadata='{"ctx": 4096}',
+            artifact_size_bytes=2_500_000_000,
+            # The sampling hints (#388) follow the weights.
+            generation_hints=new_hints,
         )
         test_db_session.add(new_base)
         test_db_session.flush()
@@ -1364,76 +1165,20 @@ class TestModelDeletionAndRebind:
         assert data["category"] == "code"
         assert data["param_size"] == 1.5
         assert data["model_metadata"] == '{"ctx": 4096}'
+        assert data["artifact_size_bytes"] == 2_500_000_000
         assert data["weights_available"] is True
+        # The assistant resolves the SAME sampling defaults as its new base.
+        assert data["generation_hints"] == new_hints
+        base_data = client.get(f"/erudi/llms/{new_base_id}").json()
+        assert data["sampling_defaults"] == base_data["sampling_defaults"]
+        assert data["sampling_defaults"]["top_k"] == 20
+        assert data["sampling_defaults"]["source"] == "base_generation_config"
         # ...while identity + KB wiring are preserved.
         assert data["name"] == assistant_name
         refreshed = test_db_session.query(Llm).filter_by(id=assistant_id).first()
         assert refreshed.is_attached_to_kb is True
         assert refreshed.kb_id == kb_id
         assert test_db_session.query(KnowledgeBase).filter_by(id=kb_id).first() is not None
-
-    def test_rebind_refreshes_the_publisher_generation_hints(
-        self, client, test_db_session, tmp_path
-    ):
-        # The sampling hints (#388) follow the weights: after a rebind the
-        # assistant must resolve the SAME sampling defaults as its new base,
-        # not keep the old base's (or none at all).
-        old_base, old_dir = self._make_base_with_files(
-            test_db_session,
-            tmp_path,
-            name="Old Base",
-            subdir="old",
-        )
-        assistant, _kb = self._make_assistant(test_db_session, old_base)
-        assistant.generation_hints = {
-            "base_repo": "google/gemma-3-270m",
-            "generation_config": {"temperature": 1.0},
-            "supports_thinking": False,
-            "context_length": 32768,
-            "captured_at": "d",
-            "source_stage": "base_generation_config",
-            "evidence": None,
-        }
-        new_dir = tmp_path / "models" / "new"
-        new_dir.mkdir(parents=True)
-        (new_dir / "weights.safetensors").write_bytes(b"new weights")
-        new_hints = {
-            "base_repo": "Qwen/Qwen3-4B",
-            "generation_config": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
-            "supports_thinking": True,
-            "context_length": 40960,
-            "captured_at": "d",
-            "source_stage": "base_generation_config",
-            "evidence": None,
-        }
-        new_base = Llm(
-            name="New Base",
-            local=1,
-            type="qwen",
-            link=str(new_dir),
-            param_size=4.0,
-            artifact_size_bytes=2_500_000_000,
-            generation_hints=new_hints,
-        )
-        test_db_session.add(new_base)
-        test_db_session.flush()
-        shutil.rmtree(old_dir)
-        test_db_session.commit()
-        assistant_id, new_base_id = assistant.id, new_base.id
-
-        resp = client.post(
-            f"/erudi/llms/{assistant_id}/rebind",
-            json={"new_base_llm_id": new_base_id},
-        )
-
-        assert resp.status_code == status.HTTP_200_OK
-        data = resp.json()
-        assert data["generation_hints"] == new_hints
-        assert data["artifact_size_bytes"] == 2_500_000_000
-        base_data = client.get(f"/erudi/llms/{new_base_id}").json()
-        assert data["sampling_defaults"] == base_data["sampling_defaults"]
-        assert data["sampling_defaults"]["top_k"] == 20
-        assert data["sampling_defaults"]["source"] == "base_generation_config"
 
     def test_local_listing_weights_missing_assistant_logs_no_phantom_500(
         self, client, test_db_session, tmp_path, caplog

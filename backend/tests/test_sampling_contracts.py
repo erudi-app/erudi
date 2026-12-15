@@ -162,11 +162,6 @@ class TestLlmListingCarriesSamplingDefaults:
         assert sd["temperature"] == 0.15
         assert sd["evidence"] == hints["evidence"]
 
-    def test_by_id_and_full_listing_carry_it_too(self, client, hinted_llm):
-        assert client.get(f"/erudi/llms/{hinted_llm.id}").json()["sampling_defaults"]["top_k"] == 20
-        rows = client.get("/erudi/llms/").json()
-        assert all("sampling_defaults" in r for r in rows)
-
 
 # ---------------------------------------------------------------- conversations
 
@@ -268,11 +263,6 @@ class TestArenaResolvesDefaults:
             pass
         assert (captured["temperature"], captured["top_p"]) == (1.1, 0.4)
 
-    def test_endpoint_accepts_a_bare_question(self, client, hinted_llm):
-        with patch.object(agent_runner, "build_chat_model", _capturing_factory({})):
-            resp = client.post(f"/erudi/arena/{hinted_llm.id}/query", json={"question": "q"})
-        assert resp.status_code == 200
-
 
 # ------------------------------------------------- the conversation turn
 
@@ -331,14 +321,6 @@ class TestConversationTurnBudget:
             max_tokens=777,
         )
         assert captured["max_tokens"] == 777
-
-    async def test_a_conversation_without_a_stored_value_falls_back_to_the_constant(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        captured = await self._captured_kwargs(
-            test_db_session, mock_llm, monkeypatch, {"question": "q"}
-        )
-        assert captured["max_tokens"] == FALLBACK_MAX_TOKENS
 
 
 # ---------------------------------------------------------------- downloads

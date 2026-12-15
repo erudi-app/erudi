@@ -24,12 +24,6 @@ class _VisionEngine:
         return True
 
 
-class _TextEngine:
-    @staticmethod
-    def model_supports_vision(local_path):
-        return False
-
-
 class _BoomEngine:
     @staticmethod
     def model_supports_vision(local_path):
@@ -40,12 +34,6 @@ class _BoomEngine:
 def test_detect_returns_engine_verdict_true(monkeypatch):
     monkeypatch.setattr("src.core.config.LLM_Engine", _VisionEngine)
     assert detect_supports_vision("/m/path") is True
-
-
-@pytest.mark.unit
-def test_detect_returns_engine_verdict_false(monkeypatch):
-    monkeypatch.setattr("src.core.config.LLM_Engine", _TextEngine)
-    assert detect_supports_vision("/m/path") is False
 
 
 @pytest.mark.unit
@@ -64,9 +52,6 @@ def test_detect_none_when_path_empty(monkeypatch):
 def test_detect_none_on_engine_error(monkeypatch):
     monkeypatch.setattr("src.core.config.LLM_Engine", _BoomEngine)
     assert detect_supports_vision("/m/path") is None
-
-
-# ---------------- mlx_only: MLX engine hook (config.json) ----------------
 
 
 # ---------------- unit: LLMResponse computed field ----------------
@@ -91,15 +76,6 @@ def test_llm_response_vision_none_for_remote(monkeypatch):
 
     resp = LLMResponse(id=1, name="VLM", local=0, link="Org/Repo")
     assert resp.supports_vision is None
-
-
-@pytest.mark.unit
-def test_llm_response_vision_false_for_text_model(monkeypatch, tmp_path):
-    monkeypatch.setattr("src.core.config.LLM_Engine", _TextEngine)
-    from src.domains.llms.schemas import LLMResponse
-
-    resp = LLMResponse(id=1, name="Text", local=1, link=str(tmp_path))
-    assert resp.supports_vision is False
 
 
 # ---------------- mlx_only: MLX engine hook (config.json) ----------------

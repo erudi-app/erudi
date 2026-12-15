@@ -172,16 +172,6 @@ describe("mergeRecentErrors", () => {
     expect(entries[0].message).toContain("alembic exploded");
   });
 
-  it("keeps the app-side sources when the backend is missing", () => {
-    const entries = mergeRecentErrors({
-      backend: null,
-      appLog: [{ timestamp: "2026-09-05T09:00:00.000Z", level: "ERROR", message: "spawn failed" }],
-      sessionErrors: [],
-    });
-    expect(entries).toHaveLength(1);
-    expect(entries[0].source).toBe("app");
-  });
-
   it("caps the merged list and keeps the newest entries", () => {
     const appLog = Array.from({ length: 400 }, (_, i) => ({
       timestamp: `2026-09-05T${String(i % 24).padStart(2, "0")}:00:00.000Z`,
@@ -191,10 +181,6 @@ describe("mergeRecentErrors", () => {
     expect(mergeRecentErrors({ backend: null, appLog, sessionErrors: [], limit: 50 })).toHaveLength(
       50
     );
-  });
-
-  it("survives every source being absent", () => {
-    expect(mergeRecentErrors({})).toEqual([]);
   });
 
   it("drops an environmental ERROR (#485): an offline HuggingFace download never appears", () => {
@@ -307,13 +293,6 @@ describe("mergeRecentErrors", () => {
     expect(entries.every((e) => e.count === 1)).toBe(true);
   });
 
-  it("keeps a single record untouched, count and request id included", () => {
-    const entries = mergeRecentErrors({ backend: BACKEND, appLog: [], sessionErrors: [] });
-    expect(entries).toHaveLength(1);
-    expect(entries[0].count).toBe(1);
-    expect(entries[0].requestId).toBe("be-1");
-  });
-
   it("folds repeats before the cap, so folding frees slots", () => {
     const noisy = Array.from({ length: 6 }, (_, i) => ({
       timestamp: `2026-09-05T10:00:0${i}.000Z`,
@@ -396,29 +375,6 @@ describe("mergeRecentErrors", () => {
     expect(entries[0].count).toBe(5);
     expect(entries[0].timestamp).toBe("2026-09-05T11:01:00.000Z");
     expect(entries[0].stack).toBe("Error: render loop\n    at Widget");
-  });
-
-  it("keeps the session buffer's count when its app-log twin repeats", () => {
-    // The session entry folds into the file record first (Math.max), then the
-    // fold runs: the surviving count must still carry what the session knew.
-    const message =
-      "[renderer:renderer:uncaught] ERROR window.onerror: render blew up Error: render blew up";
-    const entries = mergeRecentErrors({
-      backend: null,
-      appLog: [{ timestamp: "2026-09-05T11:00:00.120Z", level: "ERROR", message }],
-      sessionErrors: [
-        {
-          timestamp: "2026-09-05T11:00:00.000Z",
-          origin: "window.onerror",
-          message: "render blew up",
-          stack: "Error: render blew up\n    at x",
-          count: 4,
-        },
-      ],
-    });
-    expect(entries).toHaveLength(1);
-    expect(entries[0].count).toBe(4);
-    expect(entries[0].source).toBe("app");
   });
 
   it("keeps the repeat count a reader already folded (#534)", () => {

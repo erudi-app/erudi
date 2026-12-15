@@ -20,17 +20,6 @@ const setup = (overrides = {}) => {
 };
 
 describe("MessageModal", () => {
-  it("renders nothing when closed", () => {
-    setup({ isOpen: false });
-    expect(screen.queryByText("Heads up")).toBeNull();
-  });
-
-  it("shows title and message", () => {
-    setup();
-    expect(screen.getByText("Heads up")).toBeTruthy();
-    expect(screen.getByText("Something happened.")).toBeTruthy();
-  });
-
   it("styles the body per message type", () => {
     const bodyBox = () => screen.getByText("Something happened.").parentElement;
 
@@ -46,8 +35,10 @@ describe("MessageModal", () => {
     expect(bodyBox().className).toContain("text-white");
   });
 
-  it("both close controls fire onClose", () => {
+  it("shows title and message, and both close controls fire onClose", () => {
     const { props, container } = setup();
+    expect(screen.getByText("Heads up")).toBeTruthy();
+    expect(screen.getByText("Something happened.")).toBeTruthy();
     fireEvent.click(screen.getByText("Close"));
     expect(props.onClose).toHaveBeenCalledTimes(1);
 

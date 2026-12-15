@@ -83,12 +83,6 @@ describe("QuestionInput drafts", () => {
     fireEvent.click(screen.getByLabelText("Send"));
     expect(getDraft("7")).toEqual({ text: "", images: [], imagePaths: [], attachments: [] });
   });
-
-  it("keeps nothing without a draftKey", () => {
-    render(<QuestionInput onSend={vi.fn()} />);
-    type("x");
-    expect(getDraft(undefined).text).toBe("");
-  });
 });
 
 describe("QuestionInput messages put back", () => {
@@ -198,11 +192,15 @@ describe("QuestionInput messages put back", () => {
 
     fireEvent.click(screen.getByLabelText("Send"));
     expect(onSend).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toMatch(/1/);
+    // The image budget binds first, then the document one.
+    expect(screen.getByRole("alert").textContent).toBe(
+      "You can attach up to 1 image with this model."
+    );
 
-    fireEvent.click(screen.getAllByLabelText(/remove/i)[0]);
+    fireEvent.click(screen.getAllByLabelText("Remove image")[0]);
     fireEvent.click(screen.getByLabelText("Send"));
     expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("You can attach up to 1 file at a time.");
   });
 
   it("waits for the original conversation's composer when it ends after the switch", async () => {

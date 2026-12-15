@@ -201,13 +201,6 @@ class TestSpawnAndProbe:
         assert len(adapter.spawns) == 1
         assert second["port"] == first["port"]
 
-    def test_dead_child_is_respawned(self, adapter, http):
-        first = embedder_child.ensure_embedder_running()
-        first["proc"].alive = False
-        second = embedder_child.ensure_embedder_running()
-        assert len(adapter.spawns) == 2
-        assert second["proc"] is not first["proc"]
-
     def test_child_dying_during_probe_reports_the_tail(self, adapter, http, monkeypatch):
         def get_and_kill(url, timeout=None, headers=None):
             adapter_proc.alive = False
@@ -361,17 +354,6 @@ class TestPrewarm:
             time.sleep(0.01)
         assert embedder_child._handle is not None
         assert len(adapter.spawns) == 1
-
-    def test_prewarm_missing_model_is_one_info_not_an_error(self, adapter, http, caplog):
-        def resolve_model():
-            raise EmbeddingModelMissingException()
-
-        adapter.resolve_model = resolve_model
-        with caplog.at_level("INFO"):
-            embedder_child._prewarm()  # the thread's body, run synchronously
-        assert adapter.spawns == []
-        infos = [r for r in caplog.records if "pre-start" in r.getMessage()]
-        assert infos and all(r.levelname == "INFO" for r in infos)
 
     def test_prewarm_failure_is_one_warning_never_raised(self, adapter, http, caplog):
         def spawn(**kwargs):
@@ -750,24 +732,34 @@ class TestPrewarmTuning:
 
         adapter.resolve_model = resolve_model
         with caplog.at_level("INFO"):
+            embedder_child._prewarm()  # the thread's body, run synchronously
             embedder_child._prewarm()
-            embedder_child._prewarm()
-        infos = [r for r in caplog.records if "pre-start" in r.getMessage()]
-        assert len(infos) == 1
+        assert adapter.spawns == []
+        (info,) = [r for r in caplog.records if "pre-start" in r.getMessage()]
+        # An absent artifact is a state, not an error.
+        assert info.levelname == "INFO"
 
 
 class TestParentWatch:
     def test_the_watch_exits_when_the_parent_changes(self):
         from src.engines import _mlx_vlm_server_runner as runner
 
-        ppids = iter([100, 100, 1])
+        ppids = [100, 100, 1]
+        reads = []
+
+        def getppid():
+            reads.append(1)
+            return ppids[len(reads) - 1]
+
         exits = []
         runner._parent_watch_loop(
             100,
-            getppid=lambda: next(ppids),
+            getppid=getppid,
             hard_exit=exits.append,
             sleep=lambda s: None,
         )
+        # It kept watching while the parent was alive, then exited once.
+        assert len(reads) == 3
         assert exits == [0]
 
     def test_the_mlx_adapter_spawns_with_the_parent_watch(self, tmp_path, monkeypatch):
@@ -821,18 +813,6 @@ class TestParentWatchBaseline:
         runner._start_parent_watch(4242)
         assert started["args"] == (4242,)
         assert started["started"]
-
-    def test_a_parent_dead_before_the_watch_started_is_seen(self):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        exits = []
-        runner._parent_watch_loop(
-            4242,
-            getppid=lambda: 1,
-            hard_exit=exits.append,
-            sleep=lambda s: None,
-        )
-        assert exits == [0]
 
 
 class TestPlatformSelection:

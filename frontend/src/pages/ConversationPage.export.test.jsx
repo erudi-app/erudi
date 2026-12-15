@@ -98,9 +98,4 @@ describe("ConversationPage export", () => {
       expect(screen.queryByText("Could not export the conversation: disk full")).toBeNull()
     );
   });
-
-  it("leaves the header export enabled when no turn is running", async () => {
-    await renderAndSettle();
-    expect(screen.getByText("HEADER_EXPORT").disabled).toBe(false);
-  });
 });

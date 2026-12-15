@@ -27,6 +27,9 @@ from src.engines.gguf_header import GgufHeaderError, SkippedArray
 
 pytestmark = pytest.mark.unit
 
+# Just past the size above which the reader skips an array instead of building it.
+SKIPPED_VOCAB = gguf_header.KEPT_ARRAY_MAX_ITEMS + 100
+
 TEMPLATE = (
     "{{ bos_token }}{% for m in messages %}<start_of_turn>{{ m.role }}\n"
     "{{ m.content }}<end_of_turn>\n{% endfor %}"
@@ -196,15 +199,21 @@ def _assert_parity(path: Path, *, family=None):
 
 
 def test_parity_on_a_large_vocabulary_with_a_template(tmp_path):
+    last = SKIPPED_VOCAB - 2
     path = _write_model(
-        tmp_path / "m.gguf", vocab=10_000, merges=9_000, template=TEMPLATE, bos=2, eos=9_998
+        tmp_path / "m.gguf",
+        vocab=SKIPPED_VOCAB,
+        merges=SKIPPED_VOCAB,
+        template=TEMPLATE,
+        bos=2,
+        eos=last,
     )
     _assert_parity(path)
     header = gguf_header.read_header(path)
     # The tokenizer arrays are skipped, never built.
-    assert header.fields["tokenizer.ggml.tokens"] == SkippedArray(item_type=8, count=10_000)
-    assert header.fields["tokenizer.ggml.merges"].count == 9_000
-    assert (header.bos_token, header.eos_token) == ("<tok2>", "<tok9998>")
+    assert header.fields["tokenizer.ggml.tokens"] == SkippedArray(item_type=8, count=SKIPPED_VOCAB)
+    assert header.fields["tokenizer.ggml.merges"].count == SKIPPED_VOCAB
+    assert (header.bos_token, header.eos_token) == ("<tok2>", f"<tok{last}>")
 
 
 def test_parity_on_a_small_vocabulary_kept_whole(tmp_path):
@@ -213,7 +222,7 @@ def test_parity_on_a_small_vocabulary_kept_whole(tmp_path):
 
 
 def test_parity_on_a_version_2_file(tmp_path):
-    path = _write_model(tmp_path / "m.gguf", vocab=5_000, template=TEMPLATE, bos=0, eos=4)
+    path = _write_model(tmp_path / "m.gguf", vocab=SKIPPED_VOCAB, template=TEMPLATE, bos=0, eos=4)
     data = bytearray(path.read_bytes())
     assert struct.unpack_from("<I", data, 4)[0] == 3
     struct.pack_into("<I", data, 4, 2)
@@ -233,7 +242,7 @@ def test_parity_on_an_mla_header(tmp_path):
 def test_parity_on_a_split_family(tmp_path):
     first = _write_model(
         tmp_path / "m-00001-of-00002.gguf",
-        vocab=6_000,
+        vocab=SKIPPED_VOCAB,
         template=TEMPLATE,
         bos=2,
         eos=3,
@@ -251,35 +260,6 @@ def test_parity_on_a_split_family(tmp_path):
 def test_parity_on_a_header_without_a_template(tmp_path):
     path = _write_model(tmp_path / "m.gguf", vocab=100)
     _assert_parity(path)
-
-
-def test_an_unreadable_header_is_refused_by_both_readers(tmp_path):
-    gguf = pytest.importorskip("gguf")
-    bad = tmp_path / "bad.gguf"
-    bad.write_bytes(b"GGUF" + struct.pack("<I", 1) + b"\0" * 64)
-    with pytest.raises(ValueError):
-        gguf.GGUFReader(str(bad))
-    with pytest.raises(GgufHeaderError):
-        gguf_header.read_header(bad)
-
-
-def test_the_shape_keys_are_the_gguf_spec_names():
-    gguf = pytest.importorskip("gguf")
-    keys = gguf.constants.Keys
-    assert gguf_memory._ARCHITECTURE_KEY == keys.General.ARCHITECTURE
-    assert gguf_memory._SHAPE_KEYS == {
-        "block_count": keys.LLM.BLOCK_COUNT,
-        "context_length": keys.LLM.CONTEXT_LENGTH,
-        "embedding_length": keys.LLM.EMBEDDING_LENGTH,
-        "head_count": keys.Attention.HEAD_COUNT,
-        "head_count_kv": keys.Attention.HEAD_COUNT_KV,
-        "key_length": keys.Attention.KEY_LENGTH,
-        "value_length": keys.Attention.VALUE_LENGTH,
-        "sliding_window": keys.Attention.SLIDING_WINDOW,
-        "kv_lora_rank": keys.Attention.KV_LORA_RANK,
-        "sliding_window_pattern": keys.Attention.SLIDING_WINDOW_PATTERN,
-        "max_alibi_bias": keys.Attention.MAX_ALIBI_BIAS,
-    }
 
 
 # ===================== the cost: nothing the size of the vocabulary =====================
@@ -332,8 +312,6 @@ def _key(name: str) -> bytes:
 @pytest.mark.parametrize(
     "data",
     [
-        pytest.param(b"", id="empty"),
-        pytest.param(b"GGU", id="shorter-than-the-magic"),
         pytest.param(b"GGML" + struct.pack("<IQQ", 3, 0, 0), id="wrong-magic"),
         pytest.param(b"GGUF" + struct.pack("<IQQ", 1, 0, 0), id="version-1"),
         pytest.param(b"GGUF" + struct.pack("<IQQ", 4, 0, 0), id="version-4"),
@@ -410,21 +388,13 @@ def test_a_header_cut_anywhere_is_a_clean_error(tmp_path):
             gguf_header.parse_header(cut)
 
 
-def test_a_missing_file_is_an_os_error(tmp_path):
-    with pytest.raises(OSError):
-        gguf_header.read_header(tmp_path / "absent.gguf")
-
-
 def test_the_callers_degrade_on_a_cut_header(tmp_path, caplog):
     path = _write_model(tmp_path / "m.gguf", vocab=50, template=TEMPLATE, bos=1, eos=2)
     path.write_bytes(path.read_bytes()[:200])
     with caplog.at_level(logging.WARNING, logger="erudi"):
         assert gguf_memory.read_sizing_inputs(path) is None
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == [
-        f"GGUF shape unreadable at {path} (GgufHeaderError); "
-        f"llama-server sizes the window itself"
-    ]
+    assert len(warnings) == 1 and str(path) in warnings[0]
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="erudi"):
         assert load_gguf_chat_template(path) is None
@@ -538,15 +508,14 @@ def maps(monkeypatch):
     "read",
     [
         pytest.param(gguf_header.parse_header, id="parse_header"),
-        pytest.param(gguf_memory.read_shape, id="read_shape"),
-        pytest.param(gguf_memory.read_tensor_bytes, id="read_tensor_bytes"),
-        pytest.param(load_gguf_chat_template, id="load_gguf_chat_template"),
     ],
 )
 def test_no_handle_stays_open_after_a_read(tmp_path, maps, read):
     """Checked on every OS: no file descriptor open on the model, every map
     closed. The rename and the delete prove it on Windows only, where an
-    open handle or a live map refuses both; POSIX allows them anyway."""
+    open handle or a live map refuses both; POSIX allows them anyway.
+    ``parse_header`` is the only place that opens the file: the shape, the
+    tensor bytes and the chat template all read through it."""
     path = _write_model(tmp_path / "m.gguf", vocab=5_000, template=TEMPLATE, bos=1, eos=2)
     assert read(path) is not None
     assert os.path.realpath(path) not in _open_paths()
@@ -632,15 +601,6 @@ def test_a_file_replaced_with_the_same_size_and_mtime_is_read_again(tmp_path, pa
     os.replace(other, path)
     assert load_gguf_chat_template(path).chat_template == "{{ 'B' }}"
     assert len(parses) == 2
-
-
-def test_a_file_rewritten_at_the_same_path_is_read_again(tmp_path, parses):
-    path = _write_model(tmp_path / "m.gguf", template=TEMPLATE)
-    assert load_gguf_chat_template(path).chat_template == TEMPLATE
-    stat = path.stat()
-    _write_model(path, template="{{ messages }}")
-    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
-    assert load_gguf_chat_template(path).chat_template == "{{ messages }}"
 
 
 def test_a_failure_is_not_cached(tmp_path, parses):

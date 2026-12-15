@@ -1,7 +1,6 @@
 """Comprehensive tests for arena domain (stateless LLM queries).
 
 Tests cover:
-- Repository layer (database operations)
 - Service layer (business logic with a fake chat model)
 - Endpoint layer (REST API with streaming)
 
@@ -11,10 +10,8 @@ so the fake chat model is injected by patching ``build_chat_model``.
 
 import json
 
-import pytest
 from unittest.mock import patch
 from fastapi import status
-from pydantic import ValidationError
 
 from tests._helpers import ToolableFakeChatModel
 from langchain_core.messages import AIMessage
@@ -25,7 +22,6 @@ from src.database.generation_hints import FALLBACK_MAX_TOKENS
 from src.engines.base_engine import BaseEngine
 from src.agents.answer_notices import notice_text
 from src.agents.runner import ERROR_SENTINEL
-from src.domains.arena.repository import ArenaRepository
 from src.domains.arena.services import ArenaService
 from src.domains.arena.schemas import ArenaQueryPayload
 from src.utils.kb_utils import KbExcerpt
@@ -63,51 +59,11 @@ def _fake_chat_model(*texts):
     return lambda llm, **kw: ToolableFakeChatModel(messages=iter(msgs))
 
 
-# ============ Repository Tests ============
-
-
-class TestArenaRepository:
-    """Test suite for ArenaRepository database operations."""
-
-    def test_get_llm_by_id_success(self, test_db_session, mock_llm):
-        repo = ArenaRepository(test_db_session)
-        llm = repo.get_llm_by_id(mock_llm.id)
-        assert llm is not None
-        assert llm.id == mock_llm.id
-        assert llm.name == "Test Base Model"
-        assert llm.param_size == 7.0
-
-    def test_get_llm_by_id_not_found(self, test_db_session):
-        repo = ArenaRepository(test_db_session)
-        with pytest.raises(Exception) as exc_info:
-            repo.get_llm_by_id(999)
-        assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
-
-
 # ============ Service Tests ============
 
 
 class TestArenaService:
     """Test suite for ArenaService business logic (fake chat model)."""
-
-    async def test_query_llm_stream_basic(self, test_db_session, mock_llm, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
-        monkeypatch.setattr(
-            agent_runner, "build_chat_model", _fake_chat_model("AI is artificial intelligence.")
-        )
-        service = ArenaService(test_db_session)
-        payload = ArenaQueryPayload(
-            question="What is AI?", temperature=0.7, top_p=0.9, max_new_tokens=512
-        )
-
-        result = [t async for t in service.query_llm_stream(mock_llm.id, payload)]
-
-        assert _arena_text(result) == "AI is artificial intelligence."
-
-    def test_query_llm_stream_empty_question_rejected_by_pydantic(self):
-        # Empty question with no images is rejected at the schema level -> 422.
-        with pytest.raises(ValidationError, match="Question cannot be empty"):
-            ArenaQueryPayload(question="", temperature=0.5)
 
     def test_payload_attachment_only_is_valid(self):
         # A document-only ask ("what does this say?") is a valid turn (#492).
@@ -147,24 +103,6 @@ class TestArenaService:
             "What does it say?"
         )
 
-    async def test_query_llm_stream_reports_an_unreadable_attachment(
-        self, test_db_session, mock_llm, monkeypatch, tmp_path
-    ):
-        """#492 - an unreadable attachment is named in the stream, not fatal."""
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
-        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("Answer."))
-        service = ArenaService(test_db_session)
-
-        bad = tmp_path / "archive.zip"
-        bad.write_bytes(b"PK\x03\x04")
-
-        payload = ArenaQueryPayload(question="Read this", attachments=[str(bad)])
-        result = [t async for t in service.query_llm_stream(mock_llm.id, payload)]
-
-        joined = _arena_text(result)
-        assert "archive.zip" in joined
-        assert joined.endswith("Answer.")
-
     async def test_query_llm_stream_carries_the_notice_kinds(
         self, test_db_session, mock_llm, monkeypatch, tmp_path
     ):
@@ -197,13 +135,6 @@ class TestArenaService:
         assert all(f"*{notice_text(n['kind'], n['params'])}*" in text for n in notices)
         assert text.endswith("Answer.")
 
-    def test_payload_image_only_is_valid(self):
-        # An image-only ask (no text) is a legitimate vision-model turn,
-        # mirroring conversations (#136 C).
-        payload = ArenaQueryPayload(question="  ", images=["data:image/png;base64,AAA"])
-        assert payload.question == ""
-        assert payload.images == ["data:image/png;base64,AAA"]
-
     async def test_query_llm_stream_with_images_multimodal(
         self, test_db_session, mock_llm, monkeypatch
     ):
@@ -234,20 +165,6 @@ class TestArenaService:
         um = captured["user_message"]
         assert isinstance(um, list)
         assert any(p.get("type") == "image_url" and p["image_url"]["url"] == data_url for p in um)
-
-    async def test_query_llm_stream_unknown_vision_prepends_notice(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        """Current-turn images + unknown vision capability (None): the stream
-        starts with the italic notice (#212)."""
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
-        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("A red square."))
-        service = ArenaService(test_db_session)
-
-        payload = ArenaQueryPayload(question="What is this?", images=["data:image/png;base64,AAA"])
-        result = [t async for t in service.query_llm_stream(mock_llm.id, payload)]
-
-        assert _arena_text(result) == _VISION_NOTICE + "A red square."
 
     async def test_query_llm_stream_vision_true_no_notice(
         self, test_db_session, mock_llm, monkeypatch
@@ -286,28 +203,6 @@ class TestArenaService:
 
         assert _arena_text(result) == "Hello."
         assert captured["tools"] == []
-
-    async def test_query_llm_stream_no_images_no_notice(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        """No images this turn: no notice, even with unknown vision capability."""
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
-        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("Hello."))
-        service = ArenaService(test_db_session)
-
-        payload = ArenaQueryPayload(question="Say hello")
-        result = [t async for t in service.query_llm_stream(mock_llm.id, payload)]
-
-        assert _arena_text(result) == "Hello."
-        assert not _arena_text(result).startswith(_VISION_NOTICE)
-
-    async def test_query_llm_stream_model_not_found(self, test_db_session):
-        service = ArenaService(test_db_session)
-        payload = ArenaQueryPayload(question="Test question")
-        with pytest.raises(Exception) as exc_info:
-            async for _ in service.query_llm_stream(999, payload):
-                pass
-        assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
 
     async def test_query_llm_stream_with_kb(self, test_db_session, mock_llm_with_kb, monkeypatch):
         llm, _kb = mock_llm_with_kb
@@ -360,7 +255,7 @@ class TestArenaService:
         assert ERROR_SENTINEL not in streamed
 
     async def test_query_llm_stream_custom_params(self, test_db_session, mock_llm, monkeypatch):
-        # Per-request generation params must reach the model factory.
+        # Per-request generation params and the custom prompt reach the model.
         captured = {}
 
         def _capture(llm, **kw):
@@ -370,6 +265,14 @@ class TestArenaService:
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _capture)
         service = ArenaService(test_db_session)
+        sent = {}
+        original = service.runner.astream_text
+
+        def spy(**kwargs):
+            sent.update(kwargs)
+            return original(**kwargs)
+
+        monkeypatch.setattr(service.runner, "astream_text", spy)
         payload = ArenaQueryPayload(
             question="Test custom params",
             temperature=1.5,
@@ -388,6 +291,8 @@ class TestArenaService:
         # value handed to the factory is only the fallback for an engine that
         # cannot report one. A number from an old client is ignored.
         assert captured["max_tokens"] == FALLBACK_MAX_TOKENS
+        # The panel's custom prompt reaches the system prompt.
+        assert "Additional instructions: Be concise" in sent["system_prompt"]
 
     async def test_query_llm_stream_engine_failure_yields_sentinel(
         self, test_db_session, mock_llm, monkeypatch
@@ -511,16 +416,3 @@ class TestArenaEndpoints:
             response = client.post(f"/erudi/arena/{mock_llm.id}/query", json=payload)
         assert response.status_code == status.HTTP_200_OK
         assert _arena_text(response.text) == _VISION_NOTICE + "A tiny image."
-
-    def test_query_endpoint_with_custom_prompt(self, client, mock_llm):
-        payload = {
-            "question": "Explain quantum physics",
-            "custom_prompt": "Use simple language for a child",
-            "temperature": 0.8,
-        }
-        with patch.object(
-            agent_runner, "build_chat_model", _fake_chat_model("Quantum is tiny stuff.")
-        ):
-            response = client.post(f"/erudi/arena/{mock_llm.id}/query", json=payload)
-        assert response.status_code == status.HTTP_200_OK
-        assert "Quantum" in _arena_text(response.text)

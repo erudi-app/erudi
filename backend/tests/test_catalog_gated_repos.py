@@ -17,7 +17,6 @@ from huggingface_hub import ModelInfo
 from src.database import seed as seed_mod
 from src.database.seed import Model_Seeder
 from src.engines.cpu_engine import CPU_Engine
-from src.engines.mlx_engine import MLX_Engine
 
 pytestmark = pytest.mark.unit
 
@@ -43,15 +42,17 @@ def _api(hits):
     )
 
 
-@pytest.mark.parametrize("engine", [CPU_Engine, MLX_Engine])
-def test_community_search_requests_the_gated_flag(engine):
+def test_community_search_requests_the_gated_flag():
     # Without it in ``expand`` the reduced list serialization leaves
-    # ModelInfo.gated at None and the filter below is blind.
-    assert "gated" in engine.community_search_kwargs("")["expand"]
+    # ModelInfo.gated at None and the filter below is blind. One body for
+    # every engine: ``BaseEngine.community_search_kwargs``.
+    assert "gated" in CPU_Engine.community_search_kwargs("")["expand"]
 
 
-@pytest.mark.parametrize("gated", ["manual", "auto", True])
-def test_build_derived_models_skips_gated_hits(monkeypatch, gated):
+def test_build_derived_models_skips_gated_hits(monkeypatch):
+    # Any gated value reads as gated (``model_resolver.is_gated``, a truth
+    # test, held by test_model_resolver): one of the Hub's two values here.
+    gated = "manual"
     monkeypatch.setattr(seed_mod.config, "LLM_Engine", CPU_Engine)
     hits = [
         _hit("google/gemma-1.1-2b-it-GGUF", gated),  # official, gated

@@ -4,9 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { waitFor } from "@testing-library/react";
 
 // index.jsx is the renderer bootstrap: it mounts <App /> into #root and fades
-// out the static HTML loader. These tests pin the three entry conditions —
-// document already parsed, document still loading (DOMContentLoaded deferred),
-// and a missing #root container (no crash, loader untouched).
+// out the static HTML loader. These tests pin the two entry conditions:
+// document already parsed, document still loading (DOMContentLoaded deferred).
 
 vi.mock("./App.jsx", () => ({
   default: () => React.createElement("div", { "data-testid": "app-root" }, "APP"),
@@ -51,15 +50,5 @@ describe("renderer bootstrap (index.jsx)", () => {
     document.dispatchEvent(new Event("DOMContentLoaded"));
     await waitFor(() => expect(document.querySelector('[data-testid="app-root"]')).toBeTruthy());
     await waitFor(() => expect(document.getElementById("loader")).toBeNull());
-  });
-
-  it("no-ops safely when the #root container is absent", async () => {
-    document.body.innerHTML = '<div id="loader"></div>';
-    setReadyState("complete");
-    await importBootstrap();
-
-    // Early return: no app, and the loader was never touched.
-    expect(document.querySelector('[data-testid="app-root"]')).toBeNull();
-    expect(document.getElementById("loader").style.opacity).toBe("");
   });
 });

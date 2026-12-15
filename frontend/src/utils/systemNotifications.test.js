@@ -22,11 +22,12 @@ afterEach(() => {
 });
 
 describe("the System notifications switch, handed to main", () => {
-  it.each([[true], [false]])("sends the persisted value (%s) at launch", async (value) => {
-    const client = { get: vi.fn(async () => ({ system_notifications_enabled: value })) };
+  it("sends the persisted value at launch", async () => {
+    // false: true is main's own default, so only an off switch changes anything.
+    const client = { get: vi.fn(async () => ({ system_notifications_enabled: false })) };
     await syncSystemNotificationsWithMain(client);
     expect(client.get).toHaveBeenCalledWith("/user_settings/");
-    expect(setNotificationsEnabled).toHaveBeenCalledWith(value);
+    expect(setNotificationsEnabled).toHaveBeenCalledWith(false);
   });
 
   it("sends nothing when the settings cannot be read (main keeps its default, on)", async () => {

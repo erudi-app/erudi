@@ -47,20 +47,6 @@ describe("gracefulShutdown", () => {
     expect(killFn).not.toHaveBeenCalled();
   });
 
-  it("hard-kills and resolves 'forced' when the child overruns the timeout", async () => {
-    const proc = makeFakeProc();
-    const killFn = vi.fn();
-
-    const p = gracefulShutdown(proc, { timeoutMs: 8000, killFn });
-    expect(killFn).not.toHaveBeenCalled();
-
-    await vi.advanceTimersByTimeAsync(8000);
-
-    await expect(p).resolves.toBe("forced");
-    expect(killFn).toHaveBeenCalledTimes(1);
-    expect(killFn).toHaveBeenCalledWith(proc);
-  });
-
   it("resolves 'noop' for a null process", async () => {
     const killFn = vi.fn();
     await expect(gracefulShutdown(null, { killFn })).resolves.toBe("noop");
@@ -124,5 +110,6 @@ describe("the shutdown budget shared with the backend", () => {
 
     await expect(p).resolves.toBe("forced");
     expect(killFn).toHaveBeenCalledTimes(1);
+    expect(killFn).toHaveBeenCalledWith(proc);
   });
 });

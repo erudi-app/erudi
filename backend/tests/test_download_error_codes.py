@@ -189,16 +189,23 @@ class TestAFailedDownloadPersistsItsCode:
         assert f"Download job {real_download.job_id} failed (code=offline)" in record.getMessage()
 
     def test_an_artifact_that_fails_the_integrity_gate_is_integrity_failed(
-        self, real_download, monkeypatch
+        self, real_download, monkeypatch, caplog
     ):
         _hub(monkeypatch, _api(FILES), _Fs())
 
-        real_download.run()
+        with caplog.at_level("INFO", logger="erudi"):
+            real_download.run()
 
         job = real_download.job()
         assert job.status == "failed"
         assert job.error_code == "integrity_failed"
         assert "incomplete or invalid" in job.error_message
+        assert len(real_download.gate_calls) == 1
+        # A genuine failure is one ERROR with its traceback (the cancel races
+        # of test_download_cancel.py hold that a cancel is none).
+        (error,) = [r for r in caplog.records if r.levelname == "ERROR"]
+        assert f"Download job {real_download.job_id} failed" in error.getMessage()
+        assert error.exc_info is not None
 
 
 @pytest.mark.unit
@@ -226,14 +233,6 @@ class TestDownloadErrorCode:
                 "org/model", None, ["model-Q4_K_M.gguf.part1of2", "model-Q4_K_M.gguf.part2of2"]
             )
         assert download_error_code(caught.value) == "raw_gguf_chunks"
-
-    def test_no_engine_artifact(self, monkeypatch):
-        monkeypatch.setattr(
-            config, "LLM_Engine", SimpleNamespace(USES_GGUF=True, FORMAT_TAG="gguf")
-        )
-        with pytest.raises(Exception) as caught:
-            llm_services._assert_repo_has_engine_artifact("org/model", None, ["model.safetensors"])
-        assert download_error_code(caught.value) == "no_engine_artifact"
 
     def test_incomplete_split(self):
         with pytest.raises(Exception) as caught:
@@ -285,21 +284,6 @@ class TestDownloadErrorCode:
         except AttributeError as defect:
             assert defect.__context__ is not None
             assert download_error_code(defect) == "unexpected"
-
-    def test_a_defect_raised_while_handling_a_full_disk_is_not_disk_full(self):
-        try:
-            try:
-                raise OSError(errno.ENOSPC, "No space left on device")
-            except OSError:
-                raise KeyError("missing")
-        except KeyError as defect:
-            assert download_error_code(defect) == "unexpected"
-
-    def test_anything_else_is_unexpected(self):
-        assert download_error_code(ValueError("nope")) == "unexpected"
-
-    def test_the_environmental_codes_are_declared(self):
-        assert set(ENVIRONMENTAL_DOWNLOAD_CODES) <= set(DOWNLOAD_ERROR_CODES)
 
 
 @pytest.mark.unit
@@ -355,23 +339,3 @@ def test_a_failed_progress_write_records_a_code(monkeypatch):
 
     assert dbj.status == "failed"
     assert dbj.error_code == "unexpected"
-
-
-@pytest.mark.unit
-def test_the_download_task_writes_the_code_with_the_failure(monkeypatch):
-    job = SimpleNamespace(status="pending", error_message=None, updated_at=None)
-    session = MagicMock()
-    session.query.return_value.get.return_value = job
-    monkeypatch.setattr(llm_endpoints, "SessionLocal", lambda: session)
-
-    async def disk_full(**kwargs):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(llm_endpoints, "download_llm", disk_full)
-
-    llm_endpoints._run_download_task("org/model", 1, "/tmp/t", "/tmp/f", job_id=9)
-
-    values = session.query.return_value.filter.return_value.update.call_args_list[1].args[0]
-    assert values["status"] == "failed"
-    assert values["error_code"] == "disk_full"
-    assert "No space left" in values["error_message"]

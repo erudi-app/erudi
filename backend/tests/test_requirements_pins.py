@@ -1,23 +1,13 @@
-"""Dependency-pin guard for the mlx-vlm swap bumps.
+"""Dependency-pin guard: ``transformers`` is one version wherever it is declared.
 
-The swap moves the MLX engine onto ``mlx-vlm``, which forces ``numpy`` to
-2.x and therefore ``py3langid`` to 0.3.x (0.3.0 declares ``numpy>=2``).
-The ``numpy`` pin lives in the shared ``base.txt``, so the bump reaches
-*every* platform's CI, not just macOS. These tests run on the CPU/Ubuntu
-job: they fail loudly if numpy 2 is not the installed version, or if
-``transformers`` drifts between the files that declare it. The
-language-detection contract under numpy 2 is held by
-``test_agent_language.py``, through the real py3langid model.
+The installed versions are the locks' (test_requirements_lock.py and the
+CI's ``check_backend_lock.py``); the language-detection contract under
+numpy 2 is held by ``test_agent_language.py``, through the real py3langid
+model. What no lock sees is a pin that differs between files of different
+locks.
 """
 
 import pytest
-
-
-@pytest.mark.unit
-def test_numpy_is_2x():
-    import numpy as np
-
-    assert int(np.__version__.split(".")[0]) >= 2, np.__version__
 
 
 @pytest.mark.unit

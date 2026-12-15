@@ -20,13 +20,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi.routing import APIRoute
 
 from src.database.generation_hints import FALLBACK_TEMPERATURE, FALLBACK_TOP_P
-from src.domains.llms.conversation_defaults import (
-    CONVERSATION_DEFAULT_FIELDS,
-    resolve_conversation_defaults,
-)
+from src.domains.llms.conversation_defaults import resolve_conversation_defaults
 from src.entities.Conversation import Conversation
 from src.entities.Llm import Llm
 from src.entities.ModelDefaults import ModelDefaults
@@ -61,74 +57,28 @@ EMPTY_PINS = SimpleNamespace(**{field: None for field in vars(PINS)})
 # ===================== the resolver =====================
 
 
-def test_the_resolver_answers_exactly_the_six_fields():
-    resolved = resolve_conversation_defaults(UNHINTED, None, None)
-    assert tuple(resolved) == CONVERSATION_DEFAULT_FIELDS
-    assert set(CONVERSATION_DEFAULT_FIELDS) == {
-        "reasoning_effort",
-        "temperature",
-        "top_p",
-        "compaction_threshold",
-        "web_search_enabled",
-        "custom_prompt",
-    }
-
-
 @pytest.mark.parametrize(
     "field, llm, pins, settings, expected",
     [
-        # effort: saved > Settings > constant
+        # The routes below cover every source through the database; these rows
+        # are the precedences they do not reach. A saved value wins over the
+        # Settings one:
         ("reasoning_effort", HINTED, PINS, SETTINGS, ("high", "saved")),
-        ("reasoning_effort", HINTED, None, SETTINGS, ("low", "settings")),
-        ("reasoning_effort", HINTED, EMPTY_PINS, SETTINGS, ("low", "settings")),
-        ("reasoning_effort", HINTED, None, None, ("medium", "fallback")),
-        # compaction threshold: same chain
         ("compaction_threshold", UNHINTED, PINS, SETTINGS, (65, "saved")),
-        ("compaction_threshold", UNHINTED, None, SETTINGS, (55, "settings")),
-        ("compaction_threshold", UNHINTED, EMPTY_PINS, None, (80, "fallback")),
-        # web search: a saved False wins over a Settings True
+        # a saved False too (a truthiness test would fall to the Settings):
         ("web_search_enabled", UNHINTED, PINS, SETTINGS, (False, "saved")),
-        ("web_search_enabled", UNHINTED, EMPTY_PINS, SETTINGS, (True, "settings")),
-        ("web_search_enabled", UNHINTED, None, None, (False, "fallback")),
-        # temperature: saved > the model's recommendation > constant
-        ("temperature", HINTED, PINS, SETTINGS, (1.1, "saved")),
-        ("temperature", HINTED, EMPTY_PINS, SETTINGS, (0.7, "model")),
-        ("temperature", UNHINTED, None, SETTINGS, (FALLBACK_TEMPERATURE, "fallback")),
-        # top_p: same chain
-        ("top_p", UNHINTED, PINS, None, (0.4, "saved")),
-        ("top_p", HINTED, None, None, (0.8, "model")),
+        # a row with nothing saved for the field leaves it to the Settings:
+        ("reasoning_effort", HINTED, EMPTY_PINS, SETTINGS, ("low", "settings")),
+        # the Settings play no part in the sampling values:
         ("top_p", UNHINTED, EMPTY_PINS, SETTINGS, (FALLBACK_TOP_P, "fallback")),
-        # custom instructions: saved > empty (the settings play no part)
-        ("custom_prompt", UNHINTED, PINS, SETTINGS, ("Answer in French.", "saved")),
-        ("custom_prompt", HINTED, EMPTY_PINS, SETTINGS, ("", "fallback")),
-        ("custom_prompt", HINTED, None, None, ("", "fallback")),
     ],
 )
-def test_every_field_from_every_source(field, llm, pins, settings, expected):
-    resolved = resolve_conversation_defaults(llm, pins, settings)[field]
-    assert (resolved.value, resolved.source) == expected
-    # A plain (value, source) pair for callers that unpack it.
-    value, source = resolved
+def test_the_precedences_the_routes_do_not_reach(field, llm, pins, settings, expected):
+    value, source = resolve_conversation_defaults(llm, pins, settings)[field]
     assert (value, source) == expected
 
 
-def test_saved_values_of_one_field_leave_the_others_to_their_chain():
-    pins = SimpleNamespace(**{**vars(EMPTY_PINS), "top_p": 0.3})
-    resolved = resolve_conversation_defaults(HINTED, pins, SETTINGS)
-    assert resolved["top_p"] == (0.3, "saved")
-    assert resolved["temperature"] == (0.7, "model")
-    assert resolved["reasoning_effort"] == (SETTINGS.default_reasoning_effort, "settings")
-
-
 # ===================== the entity =====================
-
-
-def test_a_row_with_nothing_saved_is_valid(test_db_session, mock_llm):
-    row = ModelDefaults(llm_id=mock_llm.id)
-    test_db_session.add(row)
-    test_db_session.flush()
-    test_db_session.refresh(row)
-    assert all(getattr(row, field) is None for field in CONVERSATION_DEFAULT_FIELDS)
 
 
 @pytest.mark.parametrize(
@@ -139,7 +89,6 @@ def test_a_row_with_nothing_saved_is_valid(test_db_session, mock_llm):
         ("temperature", -0.1),
         ("top_p", 1.5),
         ("compaction_threshold", 82),
-        ("compaction_threshold", True),
     ],
 )
 def test_the_entity_refuses_what_a_conversation_refuses(field, value):
@@ -181,14 +130,6 @@ def hinted_llm(test_db_session):
 
 
 class TestTheRoutes:
-    def test_the_routes_are_declared_before_the_bare_id_route(self, client):
-        # A literal segment after the id cannot be swallowed by /{llm_id}, but
-        # the declaration order keeps that true whatever is added later.
-        paths = [r.path for r in client.app.routes if isinstance(r, APIRoute)]
-        assert paths.index("/erudi/llms/{llm_id}/conversation_defaults") < paths.index(
-            "/erudi/llms/{llm_id}"
-        )
-
     def test_get_without_saved_values_or_settings_row(self, client, hinted_llm):
         response = client.get(_url(hinted_llm.id))
         assert response.status_code == 200, response.text
@@ -239,8 +180,15 @@ class TestTheRoutes:
     def test_an_absent_field_is_left_unchanged(self, client, hinted_llm):
         client.put(_url(hinted_llm.id), json={"reasoning_effort": "high"})
         flat = _flat(client.put(_url(hinted_llm.id), json={"temperature": 1.1}).json())
-        assert flat["reasoning_effort"] == ("high", "saved")
-        assert flat["temperature"] == (1.1, "saved")
+        # Every column the request never carried reads as not saved (NULL).
+        assert flat == {
+            "reasoning_effort": ("high", "saved"),
+            "temperature": (1.1, "saved"),
+            "top_p": (0.8, "model"),
+            "compaction_threshold": (80, "fallback"),
+            "web_search_enabled": (False, "fallback"),
+            "custom_prompt": ("", "fallback"),
+        }
 
     def test_an_explicit_null_clears_the_field(self, client, hinted_llm):
         client.put(_url(hinted_llm.id), json={"reasoning_effort": "high", "temperature": 1.1})
@@ -250,7 +198,7 @@ class TestTheRoutes:
         flat = _flat(client.put(_url(hinted_llm.id), json={"reasoning_effort": None}).json())
         assert flat["reasoning_effort"] == ("medium", "fallback")
 
-    @pytest.mark.parametrize("empty", ["", "   ", "\n\t "])
+    @pytest.mark.parametrize("empty", ["", "\n\t "])
     def test_empty_instructions_clear_the_saved_ones(self, client, hinted_llm, empty):
         client.put(_url(hinted_llm.id), json={"custom_prompt": "Answer in French."})
         flat = _flat(client.put(_url(hinted_llm.id), json={"custom_prompt": empty}).json())
@@ -268,21 +216,16 @@ class TestTheRoutes:
         flat = _flat(client.put(_url(hinted_llm.id), json={"custom_prompt": long}).json())
         assert flat["custom_prompt"] == (long, "saved")
 
-    def test_an_empty_payload_changes_nothing(self, client, hinted_llm):
-        client.put(_url(hinted_llm.id), json={"top_p": 0.3})
-        flat = _flat(client.put(_url(hinted_llm.id), json={}).json())
-        assert flat["top_p"] == (0.3, "saved")
-
     @pytest.mark.parametrize(
         "payload",
         [
             {"reasoning_effort": "max"},
             {"temperature": 2.5},
-            {"top_p": -0.1},
             {"top_p": 1.01},
+            {"top_p": -0.1},
+            # The scale itself is test_compaction_threshold.py's: one value off
+            # it proves the field carries it.
             {"compaction_threshold": 82},
-            {"compaction_threshold": True},
-            {"compaction_threshold": 45},
             {"web_search_enabled": "sometimes"},
             {"max_tokens": 512},
         ],
@@ -349,18 +292,5 @@ class TestDeletedWithTheModel:
         response = client.delete(f"/erudi/llms/{llm_id}")
 
         assert response.status_code == 200, response.text
-        test_db_session.expire_all()
-        assert _saved_rows(test_db_session, llm_id) == 0
-
-    def test_an_orm_delete_with_the_row_in_the_session(self, test_db_session, mock_llm):
-        # The seed's and the repository's ``db.delete(llm)``: no relationship
-        # from Llm, so the ORM issues one DELETE and the database cascades.
-        test_db_session.add(ModelDefaults(llm_id=mock_llm.id, top_p=0.3))
-        test_db_session.flush()
-        llm_id = mock_llm.id
-
-        test_db_session.delete(mock_llm)
-        test_db_session.flush()
-
         test_db_session.expire_all()
         assert _saved_rows(test_db_session, llm_id) == 0

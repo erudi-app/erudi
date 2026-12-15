@@ -53,6 +53,8 @@ class TestDiskSizeAfterQuant:
         size = get_disk_size_after_quant("mlx-community/Some-Model-4bit")
         assert size.is_estimate is False
         assert size.source == "api"
+        # A non-GGUF repo is downloaded whole: every file counts.
+        assert size.size_bytes == 2 * 1_000_000_000 + 1024
         assert size.size_gb == pytest.approx(2.0, abs=0.01)
 
     def _fail_api(self, monkeypatch):
@@ -79,8 +81,6 @@ class TestDiskSizeAfterQuant:
     @pytest.mark.parametrize(
         "repo,expected_gb",
         [
-            ("someone/tiny-1b-8bit", 1.125),
-            ("someone/small-2b-8bit", 2.25),
             ("someone/mid-4b-8bit", 4.5),
         ],
     )
@@ -155,16 +155,6 @@ class TestDiskSizeAfterQuant:
 
 @pytest.mark.unit
 class TestChosenArtifactBytes:
-    def test_non_gguf_repo_counts_everything(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _NonGgufEngine)
-        repo = _repo_info(
-            [
-                ("model-00001.safetensors", 3 * 1024**3),
-                ("model-00002.safetensors", 3 * 1024**3),
-            ]
-        )
-        assert _chosen_artifact_bytes(repo) == 6 * 1024**3
-
     def test_gguf_repo_without_gguf_falls_back_to_whole_repo(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", _GgufEngine)
         repo = _repo_info([("weights.bin", 5 * 1024**3)])

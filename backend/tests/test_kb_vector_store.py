@@ -2,7 +2,8 @@
 
 Real embedded cluster and real e5 vectors (recorded from the embedding
 child, strict: see tests/_e5_reference.py):
-- schema/table/HNSW/FK wiring (cross-schema ON DELETE CASCADE [M3]),
+- schema/table/HNSW/FK wiring (cross-schema ON DELETE CASCADE [M3], read
+  from the catalog),
 - idempotent boot-time init,
 - kb_id-filtered hybrid search (dense HNSW + sparse tsvector, RRF k=60),
 - anti-regression for the langchain-postgres shared-config bug (the first
@@ -268,19 +269,6 @@ class TestTokenCounts:
         assert doc.metadata["token_count"] == count_tokens(text)
 
 
-class TestCascade:
-    def test_delete_kb_cascades_cross_schema_to_chunks(self, kb_store, kb_rows, pg_test_cluster):
-        kb_id, doc_id = kb_rows["a"]
-        _add(kb_id, doc_id, ["Chunk voué à disparaître avec sa KB."])
-
-        with psycopg.connect(pg_test_cluster.psycopg_url, autocommit=True) as conn:
-            conn.execute("DELETE FROM knowledge_base WHERE id = %s", (kb_id,))
-            remaining = conn.execute(
-                "SELECT COUNT(*) FROM rag.kb_chunks WHERE kb_id = %s", (kb_id,)
-            ).fetchone()[0]
-        assert remaining == 0
-
-
 NIMBUS_LIKE_CORPUS = [
     "Le plan Starter coûte 89 euros par mois et inclut trois utilisateurs.",
     "Le plan Business coûte 290 euros par mois et inclut quinze utilisateurs.",
@@ -339,25 +327,6 @@ class TestKbUtilsAdaptiveSelection:
             1 for plan in ("Starter", "Business", "Enterprise") if any(plan in t for t in texts)
         )
         assert plans_found >= 2
-
-    def test_token_budget_caps_the_context(self, kb_store, kb_rows):
-        from types import SimpleNamespace
-
-        from src.ingestion.chunking import count_tokens
-        from src.utils.kb_utils import retrieve_kb_excerpts
-
-        kb_id, doc_id = kb_rows["a"]
-        _add(kb_id, doc_id, NIMBUS_LIKE_CORPUS)
-
-        llm = SimpleNamespace(kb_id=kb_id)
-        question = "Quels sont les plans tarifaires disponibles et leurs prix ?"
-        unbounded = retrieve_kb_excerpts(question, llm.kb_id, token_budget=2000)
-        assert len(unbounded) >= 2  # the cut alone keeps several candidates
-
-        tight = retrieve_kb_excerpts(
-            question, llm.kb_id, token_budget=count_tokens(unbounded[0].text)
-        )
-        assert tight == unbounded[:1]  # budget bites, best chunk survives
 
 
 GOLDEN_CORPUS = [

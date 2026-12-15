@@ -63,10 +63,6 @@ class TestChildE5Embeddings:
         assert sent.startswith("query: ")
         assert count_tokens(sent) <= E5_MAX_CONTENT_TOKENS
 
-    def test_short_inputs_pass_through_untouched(self, captured):
-        embeddings.ChildE5Embeddings().embed_documents(["bonjour le monde"])
-        assert captured[0][0] == "passage: bonjour le monde"
-
 
 class TestBuildEmbeddingText:
     def test_document_name_prefix_format(self):

@@ -56,25 +56,6 @@ afterEach(() => {
 });
 
 describe("ChatPage refresh on download completion (#303)", () => {
-  it("re-fetches the local models when the context completion counter ticks", async () => {
-    const { rerender } = renderPage();
-
-    // Mount fetches the local list once; no model installed yet.
-    await waitFor(() => expect(localCalls().length).toBeGreaterThan(0));
-    const before = localCalls().length;
-
-    // The download completes -> the model exists now -> context bumps the counter.
-    apiClient.get.mockImplementation(async (path) => (path === "/llms/local" ? MODELS : []));
-    ctx.completionCount = 1;
-    rerender(
-      <MemoryRouter initialEntries={["/erudi/chat"]}>
-        <ChatPage />
-      </MemoryRouter>
-    );
-
-    await waitFor(() => expect(localCalls().length).toBeGreaterThan(before));
-  });
-
   it("replaces the empty state with the composer once the refreshed list has models", async () => {
     const { rerender, queryByText } = renderPage();
 

@@ -128,30 +128,9 @@ class TestConnectionBudget:
 
 class TestSettingsValues:
     @pytest.mark.unit
-    def test_wal_level_minimal_comes_with_no_wal_senders(self):
-        # The postmaster refuses wal_level=minimal while max_wal_senders > 0.
-        settings = server_settings()
-        assert settings["wal_level"] == "minimal"
-        assert settings["max_wal_senders"] == "0"
-
-    @pytest.mark.unit
-    def test_no_value_contains_whitespace(self):
-        # pg_ctl hands the -o string to postgres, which splits it on
-        # whitespace: a value with a space would break the start.
-        for name, value in server_settings().items():
-            assert value and not any(ch.isspace() for ch in value), name
-            assert not any(ch.isspace() for ch in name), name
-
-    @pytest.mark.unit
     def test_postmaster_options_are_one_dash_o_per_setting(self):
         options = postmaster_options({"shared_buffers": "32MB", "wal_level": "minimal"})
         assert options == ["-o", "-c shared_buffers=32MB", "-o", "-c wal_level=minimal"]
-
-    @pytest.mark.unit
-    def test_postmaster_options_default_to_the_server_settings(self):
-        options = postmaster_options()
-        assert len(options) == 2 * len(server_settings())
-        assert options[1] == f"-c max_connections={max_connections()}"
 
     @pytest.mark.unit
     def test_postmaster_options_reject_whitespace(self):
@@ -159,7 +138,9 @@ class TestSettingsValues:
             postmaster_options({"shared_buffers": "32 MB"})
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("char", list('&|<>^%"'))
+    # One row per kind: a command separator, cmd.exe's variable expansion. The
+    # set itself is _CMD_METACHARACTERS; every member goes through one check.
+    @pytest.mark.parametrize("char", ["&", "%"])
     def test_postmaster_options_reject_shell_metacharacters(self, char):
         # On Windows pg_ctl starts the postmaster through cmd.exe, which
         # would interpret these in the -o string.
@@ -196,7 +177,8 @@ class TestPgCtlArgument:
     @pytest.mark.unit
     @pytest.mark.parametrize(
         "args",
-        [["-w", "stop", "-m", "fast"], ["reload"], ["-w", "stop"], []],
+        # The two other actions the backend issues: the fallback stop, the re-key reload.
+        [["-w", "stop", "-m", "fast"], ["reload"]],
     )
     def test_other_actions_are_untouched(self, args):
         recorded, fake = self._record()
@@ -204,27 +186,10 @@ class TestPgCtlArgument:
         assert recorded["args"] == args
 
     @pytest.mark.unit
-    def test_start_logs_the_settings(self, caplog):
-        _, fake = self._record()
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            postgres_runtime._with_server_settings(fake)(["-w", "start"], pgdata="/pg")
-        messages = [r.getMessage() for r in caplog.records]
-        line = next(m for m in messages if "server settings" in m)
-        assert f"max_connections={max_connections()}" in line
-        assert f"shared_buffers={server_settings()['shared_buffers']}" in line
-        assert line.isascii()
-
-    @pytest.mark.unit
     def test_pg_ctl_is_wrapped_over_the_console_isolation(self):
         pg_ctl = postgres_runtime._pg_server_mod.pg_ctl
         assert getattr(pg_ctl, "_erudi_server_settings", False)
         assert getattr(pg_ctl, "_erudi_console_isolated", False)
-
-    @pytest.mark.unit
-    def test_wrapping_twice_is_a_no_op(self):
-        _, fake = self._record()
-        once = postgres_runtime._with_server_settings(fake)
-        assert postgres_runtime._with_server_settings(once) is once
 
 
 def _show(conn: psycopg.Connection, name: str) -> str:

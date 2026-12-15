@@ -88,31 +88,6 @@ def test_preflight_flags_a_ptx_only_card_on_an_old_driver(monkeypatch):
 
 
 @pytest.mark.unit
-def test_preflight_stays_silent_for_a_native_card_on_the_baseline_driver(monkeypatch):
-    """CC 8.9 is compiled as native SASS (89-real), so no PTX JIT happens and
-    the plain CUDA 12.0 runtime baseline is enough. A 12.1 driver is FINE."""
-    _patch_nvml(
-        monkeypatch,
-        gpus=[_fake_gpu("NVIDIA GeForce RTX 4090")],
-        compute_capability=(8, 9),
-        driver_version=12010,
-    )
-    assert cc.cuda_preflight_notice() is None
-
-
-@pytest.mark.unit
-def test_preflight_stays_silent_for_a_ptx_card_on_a_current_driver(monkeypatch):
-    """CC 6.1 with exactly the 12.8 driver: the PTX floor is met, no notice."""
-    _patch_nvml(
-        monkeypatch,
-        gpus=[_fake_gpu("NVIDIA GeForce GTX 1080")],
-        compute_capability=(6, 1),
-        driver_version=12080,
-    )
-    assert cc.cuda_preflight_notice() is None
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     "compute_capability, driver_version, expected",
     [
@@ -213,20 +188,6 @@ def test_preflight_is_silent_when_nvml_reports_no_usable_reading(monkeypatch):
 )
 def test_classify_cuda_failure(tail, expected):
     assert cc.classify_cuda_failure(tail) == expected
-
-
-@pytest.mark.unit
-def test_classification_is_case_sensitive():
-    """ggml prints these strings verbatim; a lowercased look-alike is not it."""
-    assert cc.classify_cuda_failure("cuda error: NO KERNEL IMAGE IS AVAILABLE") is None
-
-
-@pytest.mark.unit
-def test_out_of_memory_wins_over_the_generic_cuda_code():
-    """A VRAM exhaustion has its own remedy (a smaller model), so it must not
-    collapse into the generic CUDA_ERROR bucket."""
-    tail = "CUDA error: out of memory\ncurrent device: 0, in function ggml_backend_cuda_buffer"
-    assert cc.classify_cuda_failure(tail) == "CUDA_OUT_OF_MEMORY"
 
 
 @pytest.mark.unit

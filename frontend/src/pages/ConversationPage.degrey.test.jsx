@@ -149,27 +149,28 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("de-greying (#604)", () => {
-  it.each([["waiting"], ["streaming"]])(
-    "keeps the sidebar, the history, export and the composer usable while %s",
-    async (phase) => {
-      await renderAndSettle();
-      await startTurnHere({ streaming: phase === "streaming" });
+  it("keeps the sidebar, the history, export and the composer usable while waiting", async () => {
+    await renderAndSettle();
+    await startTurnHere();
 
-      // Nothing app-wide is disabled by a turn.
-      expect(historyProps.at(-1).disabled).toBeFalsy();
-      expect(composer().disabled).toBe(false);
-      openSettings();
-      expect(screen.getByRole("button", { name: "Export as Markdown" }).disabled).toBe(false);
-      queryStream.end();
-    }
-  );
+    // Nothing app-wide is disabled by a turn.
+    expect(historyProps.at(-1).disabled).toBeFalsy();
+    expect(composer().disabled).toBe(false);
+    openSettings();
+    expect(screen.getByRole("button", { name: "Export as Markdown" }).disabled).toBe(false);
+    queryStream.end();
+  });
 
   it("gates /model, /context and /compact in the header for the WHOLE turn, streaming included", async () => {
     await renderAndSettle();
     // Red before this change: the gate only held while `loading`, which ended
     // at the first stream event.
     await startTurnHere({ streaming: true });
+    // While streaming, nothing app-wide is disabled either.
+    expect(historyProps.at(-1).disabled).toBeFalsy();
+    expect(composer().disabled).toBe(false);
     openSettings();
+    expect(screen.getByRole("button", { name: "Export as Markdown" }).disabled).toBe(false);
     expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(true);

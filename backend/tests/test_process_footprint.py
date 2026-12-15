@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -51,8 +50,9 @@ def child():
     def command(text):
         proc.stdin.write(text + "\n")
         proc.stdin.flush()
+        # The child answers once its pages are touched or unmapped: the
+        # footprint already counts them, no settling delay is needed.
         proc.stdout.readline()
-        time.sleep(0.2)
 
     try:
         yield proc.pid, command
@@ -131,31 +131,6 @@ def test_a_missing_spi_is_false_with_one_warning_per_process(monkeypatch, caplog
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert warnings[0].getMessage().isascii()
-
-
-def test_importing_the_module_loads_no_native_library():
-    """No ``ctypes.CDLL`` at import time: the Ubuntu and Windows legs import
-    this module, and a native load there would fail."""
-    import subprocess as sp
-    from pathlib import Path
-
-    probe = (
-        "import ctypes\n"
-        "def _refuse(*args, **kwargs):\n"
-        "    raise AssertionError('ctypes.CDLL called at import time')\n"
-        "ctypes.CDLL = _refuse\n"
-        "import src.engines.process_footprint\n"
-        "print('ok')\n"
-    )
-    out = sp.run(
-        [sys.executable, "-c", probe],
-        capture_output=True,
-        text=True,
-        cwd=str(Path(__file__).resolve().parents[1]),
-        timeout=60,
-    )
-    assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == "ok"
 
 
 def test_the_host_port_is_taken_once(monkeypatch):

@@ -15,6 +15,12 @@ import { ERROR_SENTINEL } from "../../utils/messageContent";
 
 const acc = () => createTurnAccumulator({ conversationId: "7" });
 
+// The English catalog's sentences (chat:errors.*), written out: a red line
+// built from another key must fail.
+const GENERIC_FAILURE = `${ERROR_SENTINEL} I apologize, but I encountered an error while generating a response. Please try asking your question again.`;
+const TURN_ID_REUSED_LINE = `${ERROR_SENTINEL} This message was already sent in this conversation; it was not sent again.`;
+const CONNECTION_LOST = `${ERROR_SENTINEL} Connection interrupted while generating response.`;
+
 describe("joinFailure", () => {
   it("puts the red line below the partial text with exactly one blank line", () => {
     expect(joinFailure("partial\n\n", "RED")).toBe("partial\n\nRED");
@@ -129,8 +135,7 @@ describe("createTurnAccumulator", () => {
   it("an error without text says the interface's generic failure", () => {
     const a = acc();
     a.apply({ t: "error" });
-    expect(a.view().content).toContain(ERROR_SENTINEL);
-    expect(a.view().content.length).toBeGreaterThan(ERROR_SENTINEL.length + 1);
+    expect(a.view().content).toBe(GENERIC_FAILURE);
   });
 
   it("a curated error logs a WARNING, not an ERROR", () => {
@@ -148,15 +153,13 @@ describe("createTurnAccumulator", () => {
     const a = acc();
     a.apply({
       t: "error",
-      text: `${ERROR_SENTINEL} This message was already sent in this conversation; it was not sent again.`,
+      text: `${ERROR_SENTINEL} The line the backend stored.`,
       refused: "turn_id_reused",
     });
     const view = a.view();
     expect(view.sawError).toBe(true);
     // The interface's sentence, not the stored English line.
-    expect(view.content).toBe(
-      `${ERROR_SENTINEL} This message was already sent in this conversation; it was not sent again.`
-    );
+    expect(view.content).toBe(TURN_ID_REUSED_LINE);
     expect(logMock.warn).toHaveBeenCalled();
     expect(logMock.error).not.toHaveBeenCalled();
     expect(view.engineFailure).toBe(null);
@@ -164,10 +167,12 @@ describe("createTurnAccumulator", () => {
 
   it("refusedTurnReuse (the 409 path) replaces the bubble with the refusal and erases the trace", () => {
     const a = acc();
+    // A compaction is what an error turn's trace would keep (finalView below).
+    a.apply({ t: "compaction", phase: "done", summarized: 2 });
     a.refusedTurnReuse();
     const final = a.finalView();
     expect(final.sawError).toBe(true);
-    expect(final.content).toContain(ERROR_SENTINEL);
+    expect(final.content).toBe(TURN_ID_REUSED_LINE);
     expect(final.trace).toBe(null);
   });
 
@@ -231,17 +236,16 @@ describe("createTurnAccumulator", () => {
     a.connectionLost();
     const view = a.view();
     expect(view.sawError).toBe(true);
-    expect(view.content.startsWith("partial\n\n")).toBe(true);
-    expect(view.content).toContain(ERROR_SENTINEL);
+    expect(view.content).toBe(`partial\n\n${CONNECTION_LOST}`);
   });
 
   it("httpFailure replaces the bubble with the generic failure and erases the trace", () => {
     const a = acc();
-    a.apply({ t: "thinking", text: "hmm" });
+    a.apply({ t: "compaction", phase: "done", summarized: 2 });
     a.httpFailure();
     const final = a.finalView();
     expect(final.sawError).toBe(true);
-    expect(final.content).toContain(ERROR_SENTINEL);
+    expect(final.content).toBe(GENERIC_FAILURE);
     expect(final.trace).toBe(null);
   });
 });

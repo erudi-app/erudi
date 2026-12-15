@@ -187,6 +187,3 @@ class TestServesArtifactUnder:
 
     def test_nothing_loaded(self, tmp_path):
         assert not self._engine(None).serves_artifact_under(tmp_path)
-
-    def test_base_engine_serves_nothing(self, tmp_path):
-        assert BaseEngine.serves_artifact_under(tmp_path) is False

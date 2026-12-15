@@ -5,8 +5,8 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 
 // #136 C: attached images must reach the arena request payload (they were
 // silently dropped: handleAsk ignored QuestionInput's images argument).
-// #136 H: a running comparison must be stoppable — the composer's square aborts the
-// in-flight fetches, panels keep their partial text and no error is surfaced.
+// Stopping a comparison: ArenaPage.fluid.test.jsx. Live settings (#218):
+// ArenaPage.samplingDefaults.test.jsx.
 
 const { tracedFetchMock } = vi.hoisted(() => ({ tracedFetchMock: vi.fn() }));
 
@@ -22,36 +22,18 @@ vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div>{content}</div>,
 }));
 vi.mock("../components/modals/CustomizePromptModal", () => ({ default: () => null }));
-// #218: the panel header pushes slider edits live via onLiveChange (no Apply
-// step). The mock exposes a per-panel "edit" control that fires onLiveChange
-// with a distinctive settings pair so a test can prove the edited value
-// reaches the outgoing request.
 vi.mock("../components/HeaderBar", () => ({
-  default: ({ currentModel, onLiveChange }) => (
-    <div>
-      <div>{`panel:${currentModel}`}</div>
-      <button onClick={() => onLiveChange?.({ temperature: 0.49, topP: 0.5 })}>
-        {`edit:${currentModel}`}
-      </button>
-    </div>
-  ),
+  default: ({ currentModel }) => <div>{`panel:${currentModel}`}</div>,
 }));
 // The composer is exercised through its contract: onSend(question, images,
-// imagePaths), the canAttachImages vision gate, and the square Stop shown
-// while `answering`.
+// imagePaths) and the canAttachImages vision gate.
 vi.mock("../components/QuestionInput", () => ({
-  default: ({ onSend, canAttachImages, answering, onStop, stopLabel }) => (
+  default: ({ onSend, canAttachImages }) => (
     <div>
       <div data-testid="can-attach">{String(canAttachImages)}</div>
-      {answering && (
-        <button aria-label={stopLabel} onClick={onStop}>
-          STOP
-        </button>
-      )}
       <button onClick={() => onSend("what is this?", ["data:image/png;base64,AAA"], [""])}>
         SEND_WITH_IMAGE
       </button>
-      <button onClick={() => onSend("plain question", [], [])}>SEND_PLAIN</button>
     </div>
   ),
 }));
@@ -113,76 +95,6 @@ describe("ArenaPage images (#136 C)", () => {
       { id: 2, name: "m2", supports_vision: false },
     ]);
     expect(screen.getByTestId("can-attach").textContent).toBe("false");
-  });
-});
-
-describe("ArenaPage live settings (#218)", () => {
-  it("sends a panel's edited settings without an Apply step, and does not leak across panels", async () => {
-    // Two distinct models so each panel's request has a distinguishable URL
-    // (/arena/<llmId>/query).
-    await renderWithModels([
-      { id: 1, name: "m1", supports_vision: true },
-      { id: 2, name: "m2", supports_vision: true },
-    ]);
-
-    // Edit only the first panel (model m1 -> llmId 1). No Apply is clicked.
-    fireEvent.click(screen.getByText("edit:m1"));
-
-    fireEvent.click(screen.getByText("SEND_PLAIN"));
-
-    await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(2));
-
-    const bodyByUrl = Object.fromEntries(
-      tracedFetchMock.mock.calls.map(([url, options]) => [url, JSON.parse(options.body)])
-    );
-    const bodyFor = (llmId) =>
-      Object.entries(bodyByUrl).find(([url]) => url.includes(`/arena/${llmId}/query`))[1];
-
-    // The edited panel's request carries the live-edited values...
-    const edited = bodyFor(1);
-    expect(edited.temperature).toBe(0.49);
-    expect(edited.top_p).toBe(0.5);
-    // The output budget is not a panel setting any more: nothing sends it.
-    expect(edited.max_new_tokens).toBeUndefined();
-
-    // ...while the untouched panel sends none (no cross-panel leak): the
-    // backend applies its model's saved or recommended values (#609).
-    const untouched = bodyFor(2);
-    expect(untouched.temperature).toBeNull();
-    expect(untouched.top_p).toBeNull();
-    expect(untouched.max_new_tokens).toBeUndefined();
-  });
-});
-
-describe("ArenaPage stop generation (#136 H)", () => {
-  it("aborts in-flight requests, clears loading and surfaces no error", async () => {
-    // Never-resolving fetch that rejects with AbortError on signal abort.
-    const seenSignals = [];
-    tracedFetchMock.mockImplementation(
-      (url, options) =>
-        new Promise((resolve, reject) => {
-          seenSignals.push(options.signal);
-          options.signal?.addEventListener("abort", () =>
-            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
-          );
-        })
-    );
-    await renderWithModels([{ id: 1, name: "m1", supports_vision: true }]);
-
-    fireEvent.click(screen.getByText("SEND_PLAIN"));
-
-    // While generating, the composer offers the square and both requests are abortable.
-    const stopButton = await screen.findByLabelText("Stop — keep the answers");
-    await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(2));
-    expect(seenSignals.every((s) => s instanceof AbortSignal)).toBe(true);
-
-    fireEvent.click(stopButton);
-
-    // The comparison ends (the square goes away with it)…
-    await waitFor(() => expect(screen.queryByLabelText("Stop — keep the answers")).toBeNull());
-    // …and no error was surfaced.
-    await new Promise((r) => setTimeout(r, 150));
-    expect(screen.queryByText(/\[Error\]/)).toBeNull();
   });
 });
 

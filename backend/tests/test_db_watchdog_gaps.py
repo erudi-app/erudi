@@ -39,17 +39,6 @@ def _reset_watchdog_state(monkeypatch):
 
 @pytest.mark.unit
 class TestSignalWake:
-    def test_noop_without_loop(self):
-        wd._signal_wake()  # loop/wake unset: nothing to do, nothing to raise
-
-    async def test_sets_event_via_running_loop(self, monkeypatch):
-        wake = asyncio.Event()
-        monkeypatch.setattr(wd, "_wake", wake)
-        monkeypatch.setattr(wd, "_event_loop", asyncio.get_running_loop())
-        wd._signal_wake()
-        await asyncio.sleep(0)  # let call_soon_threadsafe land
-        assert wake.is_set()
-
     def test_closed_loop_is_swallowed(self, monkeypatch):
         loop = MagicMock()
         loop.call_soon_threadsafe.side_effect = RuntimeError("Event loop is closed")
@@ -65,34 +54,37 @@ class TestSignalWake:
 
 @pytest.mark.unit
 class TestListenerLifecycle:
-    def test_register_is_idempotent_for_same_engine(self, monkeypatch, test_db_engine):
+    def test_a_connection_lost_on_the_live_engine_flips_the_state(
+        self, monkeypatch, test_db_engine
+    ):
+        """The hook is attached to the engine's ``handle_error`` event: a
+        connection the server ends under a statement (here its own backend,
+        terminated) reaches it through SQLAlchemy, and the state flips. Once
+        detached, the same failure leaves the state alone."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        def lose_the_connection():
+            with test_db_engine.connect() as conn:
+                with pytest.raises(DBAPIError):
+                    conn.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
+
         monkeypatch.setattr(db_core, "db_engine", test_db_engine)
         try:
             wd._register_error_listener()
-            assert wd._listener_engine is test_db_engine
-            wd._register_error_listener()  # same engine: early no-op
-            assert wd._listener_engine is test_db_engine
+            lose_the_connection()
+            assert wd.db_state == wd.DB_RECOVERING
         finally:
             wd._remove_error_listener()
+        monkeypatch.setattr(wd, "db_state", wd.DB_OK)
+        lose_the_connection()
+        assert wd.db_state == wd.DB_OK
 
     def test_remove_swallows_stale_engine(self, monkeypatch):
         # A disposed/foreign object makes event.remove blow up; best effort.
         monkeypatch.setattr(wd, "_listener_engine", object())
         wd._remove_error_listener()
         assert wd._listener_engine is None
-
-
-# =====================================================================
-# UNIT - probe without an engine
-# =====================================================================
-
-
-@pytest.mark.unit
-class TestProbe:
-    def test_probe_sync_requires_engine(self, monkeypatch):
-        monkeypatch.setattr(db_core, "db_engine", None)
-        with pytest.raises(RuntimeError, match="not initialized"):
-            wd._probe_sync()
 
 
 # =====================================================================
@@ -119,9 +111,6 @@ class _FakeCheckpointerCM:
 
 @pytest.mark.unit
 class TestRebindHelpers:
-    async def test_rebind_checkpointer_noop_without_app(self):
-        await wd._rebind_checkpointer(SimpleNamespace(psycopg_url="postgresql://x"))
-
     async def test_rebind_checkpointer_swaps_saver_then_closes_old(self, monkeypatch):
         old_cm = _FakeCheckpointerCM(saver="old-saver")
         new_cm = _FakeCheckpointerCM(saver="new-saver")
@@ -211,19 +200,12 @@ class TestResurrection:
 
 @pytest.mark.unit
 class TestWaitWake:
-    async def test_without_event_sleeps_and_reports_timeout(self, monkeypatch):
-        assert await wd._wait_wake(0.01) is False
-
     async def test_woken_event_returns_true_and_clears(self, monkeypatch):
         wake = asyncio.Event()
         wake.set()
         monkeypatch.setattr(wd, "_wake", wake)
         assert await wd._wait_wake(0.5) is True
         assert not wake.is_set()
-
-    async def test_timeout_returns_false(self, monkeypatch):
-        monkeypatch.setattr(wd, "_wake", asyncio.Event())
-        assert await wd._wait_wake(0.01) is False
 
 
 # =====================================================================
@@ -299,14 +281,23 @@ class TestRecoveryLoop:
         async def fake_probe():
             return None
 
+        real_sleep = asyncio.sleep
+
+        async def short_sleep(delay):
+            await real_sleep(min(delay, 0.02))
+
         monkeypatch.setattr(wd, "_wait_wake", flaky_wait)
         monkeypatch.setattr(wd, "_probe_ok", fake_probe)
         monkeypatch.setattr(db_core, "db_engine", test_db_engine)
+        # The loop's pause after an error (1 s) shortened, for the loop only.
+        monkeypatch.setattr(
+            wd, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": short_sleep})
+        )
 
         wd.start_watchdog(SimpleNamespace(state=SimpleNamespace()))
         try:
-            # First iteration raises inside the loop; the guard sleeps 1s and
-            # the loop must come back for a second _wait_wake call.
+            # First iteration raises inside the loop; the guard takes its
+            # pause and the loop must come back for a second _wait_wake call.
             for _ in range(30):
                 if len(calls) >= 2:
                     break

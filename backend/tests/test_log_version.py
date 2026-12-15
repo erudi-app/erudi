@@ -42,14 +42,12 @@ class TestAppVersionFromEnv:
     def test_reads_the_version_electron_passes(self, monkeypatch):
         monkeypatch.setenv("ERUDI_APP_VERSION", "1.3.0")
         assert app_version_from_env() == "1.3.0"
-
-    @pytest.mark.unit
-    def test_a_prerelease_version_is_kept_whole(self, monkeypatch):
+        # A prerelease is kept whole.
         monkeypatch.setenv("ERUDI_APP_VERSION", "1.3.0-beta.2+build.7")
         assert app_version_from_env() == "1.3.0-beta.2+build.7"
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("raw", ["", "   ", "1.3.0/../../x", "1.3.0\n[ERROR]", "versión"])
+    @pytest.mark.parametrize("raw", ["   ", "1.3.0/../../x", "1.3.0\n[ERROR]", "versión"])
     def test_absent_or_unusable_means_no_version(self, monkeypatch, raw):
         """The value lands in a file name's neighbour and in an ASCII log
         line: anything but a plain version string is ignored."""

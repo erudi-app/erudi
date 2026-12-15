@@ -68,6 +68,7 @@ vi.mock("../components/ChatCollapsibleSection", () => ({
 
 import apiClient from "../services/api/client";
 import ChatPage from "./ChatPage.jsx";
+import { isEphemeral } from "../utils/ephemeralConversations";
 
 const MODELS = [
   { id: 7, name: "Alpha Model" },
@@ -160,6 +161,8 @@ describe("ChatPage send flow", () => {
       // Not ephemeral: queued behind another answer, it is kept for a restart.
       ephemeral: false,
     });
+    // Nor remembered as ephemeral: leaving it keeps it.
+    expect(isEphemeral(123)).toBe(false);
     expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/123");
   });
 

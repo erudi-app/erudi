@@ -100,17 +100,6 @@ class TestShardLoopHonoursCancel:
 
 @pytest.mark.unit
 class TestChunkCallbackHonoursCancel:
-    def test_callback_counts_until_cancel_then_raises(self):
-        tracker = _tracker(100)
-        callback = make_callback(tracker)
-
-        callback.relative_update(10)
-        assert tracker.downloaded_bytes == 10
-
-        tracker.cancel()
-        with pytest.raises(DownloadCancelled):
-            callback.relative_update(10)
-
     async def test_in_flight_transfer_exits_promptly(self, tmp_path):
         tracker = _tracker(100)
         served: list[int] = []
@@ -236,6 +225,8 @@ class TestRunDownloadTaskOutcomeLog:
         monkeypatch.setattr(llm_endpoints, "download_llm", download)
         monkeypatch.setattr(config, "LLM_Engine", SimpleNamespace())  # no validator
         monkeypatch.setattr(llm_endpoints, "measure_dir_size_bytes", lambda p: 0)
+        # The hint capture reads the model card on the Hub: keep it offline.
+        monkeypatch.setattr(llm_endpoints, "_capture_hints_for_download", lambda *_args: None)
         for name in ("detect_supports_tools", "detect_wire_tools", "detect_supports_vision"):
             monkeypatch.setattr(llm_repo_mod, name, lambda p: None)
         return job, session
@@ -762,19 +753,3 @@ class TestCancelRacingTheDownloadTask:
         assert not any("completed successfully" in m for m in messages)
         said = [m for m in messages if f"Download job {real_download.job_id} was cancelled" in m]
         assert len(said) == 1
-
-    def test_a_genuine_integrity_failure_is_one_error_and_fails_the_job(
-        self, real_download, monkeypatch, caplog
-    ):
-        monkeypatch.setattr(llm_endpoints, "download_llm", _transferred)
-
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            real_download.run()
-
-        job = real_download.job()
-        assert job.status == "failed"
-        assert "incomplete or invalid" in job.error_message
-        assert len(real_download.gate_calls) == 1
-        (error,) = _errors(caplog)
-        assert f"Download job {real_download.job_id} failed" in error.getMessage()
-        assert error.exc_info is not None

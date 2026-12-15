@@ -82,10 +82,15 @@ class TestSearchHuggingface:
                 _hit("quanter/whisper-gguf", pipeline="automatic-speech-recognition"),
                 _hit("quanter/broken-model-gguf"),  # KNOWN_BROKEN
                 _hit("other/good-model-gguf"),  # dedup by base key
+                _hit("quanter/vision-model-gguf", downloads=9_000, pipeline="image-text-to-text"),
             ]
         )
         results = hf_search.search_huggingface("model")
-        assert [r["link"] for r in results] == ["quanter/good-model-gguf"]
+        # A vision model is a chat model: it stays.
+        assert [r["link"] for r in results] == [
+            "quanter/good-model-gguf",
+            "quanter/vision-model-gguf",
+        ]
         row = results[0]
         assert row["quantized"] is True
         assert row["param_size"] == 7.0
@@ -103,11 +108,6 @@ class TestSearchHuggingface:
         monkeypatch.setattr(config, "LLM_Engine", FlakyEngine)
         results = hf_search.search_huggingface("model")
         assert [r["link"] for r in results] == ["org/model-gguf"]
-
-    def test_safetensors_total_dict_and_absent(self):
-        assert hf_search._safetensors_total(SimpleNamespace(safetensors={"total": 5})) == 5
-        assert hf_search._safetensors_total(SimpleNamespace(safetensors=None)) is None
-        assert hf_search._safetensors_total(SimpleNamespace(safetensors={})) is None
 
 
 # =====================================================================

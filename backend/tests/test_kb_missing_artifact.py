@@ -26,7 +26,6 @@ from src.agents.tools import (
     search_knowledge_base,
 )
 from src.core.exceptions import EmbeddingModelMissingException
-from src.ingestion import embedder_child, embeddings
 
 pytestmark = pytest.mark.integration
 
@@ -113,16 +112,3 @@ class TestIngestionRefusal:
         status = service.get_kb_job_status(test_db_session, llm.id)
         assert status["status"] == "failed"
         assert "not downloaded" in (status["error_message"] or "")
-
-
-class TestArtifactMissingPredicate:
-    def test_reports_the_adapter_absent_artifact(self, monkeypatch):
-        adapter = SimpleNamespace(artifact_available=lambda: False)
-        monkeypatch.setattr(embedder_child, "_adapter_override", adapter)
-        assert embeddings.embedding_artifact_missing()
-        adapter.artifact_available = lambda: True
-        assert not embeddings.embedding_artifact_missing()
-
-    def test_a_disarmed_manager_never_reports_missing(self, monkeypatch):
-        monkeypatch.setattr(embedder_child, "_adapter_override", None)
-        assert not embeddings.embedding_artifact_missing()

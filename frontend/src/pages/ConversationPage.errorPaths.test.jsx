@@ -3,16 +3,14 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
-// Failure paths of the send flow, plus the first-message title stream and the
-// post-delete navigation contract:
-//  - a non-OK /query response stores an error row server-side and renders the
-//    apology bubble;
-//  - a stream that dies mid-answer appends the "Connection interrupted"
-//    sentinel and drops the trace;
-//  - a wire error event replaces the answer with the backend's sentinel text;
-//  - the first message streams a conversation title into the history list;
-//  - deleting the OPEN conversation navigates back to /erudi/chat (#228: the
-//    parent handler does post-delete UI only).
+// Failure paths of the send flow:
+//  - a non-OK /query response shows the apology in the tail and writes no
+//    error row;
+//  - an error event carrying an engine code opens the decision dialog; an
+//    untyped one stays a red bubble.
+// (The connection-interrupted line: ConversationPage.errorDetail.test.jsx.
+// The title stream: ConversationPage.titleOrder.test.jsx. The post-delete
+// navigation: ConversationPage.deleteConversation.test.jsx.)
 
 const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -33,26 +31,7 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../components/Sidebar", () => ({ default: () => null }));
-// The history list shows the title as it streams: the real component reads
-// the turn store's title draft, and this stand-in reads it the same way.
-vi.mock("../components/ChatCollapsibleSection", async () => {
-  const { default: React } = await import("react");
-  const { default: useTurnStatuses } = await import("../shared/turns/useTurnStatuses");
-  function HistoryStandIn({ items, onDelete }) {
-    const statuses = useTurnStatuses();
-    return (
-      <div>
-        <ul data-testid="history">
-          {items.map((c) => (
-            <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
-          ))}
-        </ul>
-        <button onClick={() => onDelete(7)}>delete-open</button>
-      </div>
-    );
-  }
-  return { default: HistoryStandIn };
-});
+vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -112,13 +91,6 @@ const renderAndSettle = async () => {
   await screen.findByText("SEND");
 };
 
-const settle = async () => {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-};
-
 beforeEach(() => {
   resetTurnStore();
   Element.prototype.scrollTo = () => {};
@@ -170,29 +142,6 @@ describe("ConversationPage send failure paths", () => {
     expect(screen.getAllByText("Back.").length).toBeGreaterThan(0);
   });
 
-  it("appends the connection-interrupted sentinel when the stream dies mid-answer", async () => {
-    const read = vi
-      .fn()
-      .mockResolvedValueOnce({
-        done: false,
-        value: encoder.encode('{"t":"answer","text":"Par"}\n'),
-      })
-      .mockRejectedValueOnce(new Error("socket reset"));
-    tracedFetchMock.mockImplementation(
-      routeFetch({
-        "/query": () => ({ ok: true, body: { getReader: () => ({ read }) } }),
-      })
-    );
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-
-    // The partial answer is kept in front of the sentinel (error bubbles
-    // render as plain text, not through MarkdownRenderer).
-    const bubble = await screen.findByText(/Connection interrupted while generating response/);
-    expect(bubble.textContent).toContain("Par");
-  });
-
   it("opens the decision dialog when the error event carries an engine code", async () => {
     // The engine identified the cause: the red bubble is still there, and the
     // dialog offers the remedy on top of it.
@@ -235,70 +184,5 @@ describe("ConversationPage send failure paths", () => {
 
     await screen.findByText(/model exploded/);
     expect(screen.queryByText(/Switch to processor mode/i)).toBeNull();
-  });
-});
-
-describe("ConversationPage first-message title stream", () => {
-  it("streams the generated title into the conversation history entry", async () => {
-    // The history list must contain conversation 7 so the retitle is visible.
-    // The /query stream is held open: the end-of-turn refetch would otherwise
-    // overwrite the client-side retitle with the mocked (stale) list.
-    const convRow = { id: 7, name: "New Conversation", last_message_time: "2026-01-01" };
-    tracedFetchMock.mockImplementation(async (url) => {
-      const u = String(url);
-      if (u.includes("generate_title")) return streamOf("Sun ", "facts");
-      if (u.includes("/query")) return new Promise(() => {});
-      if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
-      if (u.includes("fetch_messages")) return { ok: true, json: async () => [] };
-      return { ok: true, json: async () => [convRow] };
-    });
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await settle();
-    await settle();
-
-    // The streamed title lands in the history list entry (trimmed).
-    await waitFor(() => expect(screen.getByTestId("history").textContent).toContain("Sun facts"));
-    // And the title endpoint got the question it should summarize.
-    const titleCall = tracedFetchMock.mock.calls.find(([u]) =>
-      String(u).includes("generate_title")
-    );
-    expect(JSON.parse(titleCall[1].body)).toEqual({ question: "hi" });
-  });
-
-  it("keeps the default name when the title stream is empty (a greeting, a failed title)", async () => {
-    const convRow = { id: 7, name: "New Conversation", last_message_time: "2026-01-01" };
-    tracedFetchMock.mockImplementation(async (url) => {
-      const u = String(url);
-      if (u.includes("generate_title")) return streamOf();
-      if (u.includes("/query")) return new Promise(() => {});
-      if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
-      if (u.includes("fetch_messages")) return { ok: true, json: async () => [] };
-      return { ok: true, json: async () => [convRow] };
-    });
-    await renderAndSettle();
-    await waitFor(() =>
-      expect(screen.getByTestId("history").textContent).toContain("New Conversation")
-    );
-
-    fireEvent.click(screen.getByText("SEND"));
-    await settle();
-    await settle();
-
-    await waitFor(() =>
-      expect(screen.getByTestId("history").textContent).toContain("New Conversation")
-    );
-  });
-});
-
-describe("ConversationPage post-delete navigation (#228)", () => {
-  it("navigates back to the chat hub when the open conversation is deleted", async () => {
-    tracedFetchMock.mockImplementation(routeFetch({}));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("delete-open"));
-
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/erudi/chat"));
   });
 });

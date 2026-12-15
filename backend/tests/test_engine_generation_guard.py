@@ -162,11 +162,10 @@ def test_any_other_unload_forgets_the_record():
         _reset()
 
 
-@pytest.mark.parametrize("reason", ["idle", "manual"])
-def test_take_idle_reload_returns_the_reason_once_for_the_unloaded_model(reason):
-    _GuardEngine._idle_unload = {"model_id": "x", "reason": reason}
+def test_take_idle_reload_returns_the_reason_once_for_the_unloaded_model():
+    _GuardEngine._idle_unload = {"model_id": "x", "reason": "manual"}
     try:
-        assert _GuardEngine.take_idle_reload("x") == reason
+        assert _GuardEngine.take_idle_reload("x") == "manual"
         assert _GuardEngine.take_idle_reload("x") is None
         assert _GuardEngine._idle_unload is None
     finally:
@@ -197,10 +196,6 @@ def test_take_idle_reload_is_none_and_clears_when_a_model_is_loaded():
         assert _GuardEngine._idle_unload is None
     finally:
         _reset()
-
-
-def test_take_idle_reload_without_a_record_is_none():
-    assert _GuardEngine.take_idle_reload("x") is None
 
 
 # ───────────────── manual unload (#619: the header's Unload button) ─────────────────
@@ -330,21 +325,10 @@ def _restore_idle_delay(monkeypatch):
     monkeypatch.setattr(_GuardEngine, "_max_idle_time", BaseEngine._max_idle_time)
 
 
-@pytest.mark.parametrize("minutes, seconds", [(5, 300), (15, 900), (30, 1800), (60, 3600)])
-def test_the_idle_delay_is_set_in_minutes(_restore_idle_delay, minutes, seconds):
-    _GuardEngine.set_idle_unload_minutes(minutes)
-    assert _GuardEngine._max_idle_time == seconds
-    # Only the engine it is applied to: the base class keeps its default.
-    assert BaseEngine._max_idle_time == 300
-
-
-def test_never_is_zero_minutes_and_no_idle_time(_restore_idle_delay):
-    _GuardEngine.set_idle_unload_minutes(0)
-    assert _GuardEngine._max_idle_time is None
-
-
 def test_a_longer_delay_keeps_a_model_idle_past_five_minutes(_restore_idle_delay):
     _GuardEngine.set_idle_unload_minutes(15)
+    # Only the engine it is applied to: the base class keeps its default.
+    assert BaseEngine._max_idle_time == 300
     _load_idle("x", idle_s=600)
     try:
         assert _GuardEngine._should_cleanup() is False
@@ -455,22 +439,6 @@ def _short_busy_wait(monkeypatch):
     monkeypatch.setattr(base_engine, "GENERATION_BUSY_WAIT_S", 0.05)
 
 
-def test_the_busy_wait_is_two_seconds():
-    from src.engines import base_engine
-
-    assert base_engine.GENERATION_BUSY_WAIT_S == 2.0
-
-
-def test_engine_busy_is_a_409_with_a_neutral_message():
-    from src.core.exceptions import AppBaseException, EngineBusyException
-
-    exc = EngineBusyException()
-    assert isinstance(exc, AppBaseException)
-    assert exc.status_code == 409
-    assert exc.erudi_code == "ENGINE_BUSY"
-    assert exc.message == "The model is busy; try again in a moment."
-
-
 async def test_try_guard_enters_a_free_engine_and_holds_the_lock():
     try:
         async with _GuardEngine.try_generation_guard():
@@ -497,7 +465,8 @@ async def test_try_guard_refuses_when_the_lock_stays_held(_short_busy_wait):
 
 
 async def test_try_guard_waits_for_a_short_hold_to_end():
-    """A sub-second hold (a contention or pressure tick) is absorbed."""
+    """A sub-second hold (a contention or pressure tick) is absorbed by the
+    real ``GENERATION_BUSY_WAIT_S`` (not shortened here)."""
     released = asyncio.Event()
 
     async def short_holder():

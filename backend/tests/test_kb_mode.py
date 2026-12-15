@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.agents.kb_mode import plan_turn, should_use_kb
+from src.agents.kb_mode import plan_turn
 from src.agents.prompts import build_kb_system_prompt
 from src.agents.tools import calculator, search_knowledge_base
 from src.core.config import parse_kb_agentic_flag
@@ -38,28 +38,21 @@ def _must_not_retrieve():
     raise AssertionError("agentic mode must not retrieve up front")
 
 
-class TestShouldUseKb:
-    def test_false_without_kb(self):
-        assert should_use_kb(_llm()) is False
-
-    def test_true_with_kb_and_medium_tier(self):
-        assert should_use_kb(_llm(is_attached_to_kb=True)) is True
-
-
 class TestPlanTurn:
     def test_plain_mode_no_kb_is_zero_tool_for_tool_capable_model(self):
         # #129: plain chat (no KB attached) carries NO tools at all, even when
-        # the model supports native function calling.
-        plan = plan_turn(_llm(supports_tools=True), question="hi", retrieve=lambda: [])
+        # the model supports native function calling on a verified wire, as
+        # long as web search is off (#310).
+        plan = plan_turn(
+            _llm(supports_tools=True, supports_tools_wire=True),
+            question="hi",
+            retrieve=lambda: [],
+            web_search_enabled=False,
+        )
         assert plan.tools == []
         assert plan.kb_context_block is None and plan.context is None
         assert "search_knowledge_base" not in plan.system_prompt
-
-    def test_plain_mode_no_kb_is_zero_tool_for_non_tool_capable_model(self):
-        # #129: same zero-tool policy for models without tool support.
-        plan = plan_turn(_llm(supports_tools=False), question="hi", retrieve=lambda: [])
-        assert plan.tools == []
-        assert plan.kb_context_block is None and plan.context is None
+        assert "web_search" not in plan.system_prompt
 
     def test_agentic_mode_when_enabled_and_tool_capable(self, monkeypatch):
         # Flag True = force-agentic (#288-era opt-in, kept as the debug state
@@ -107,17 +100,6 @@ class TestPlanTurn:
         # The empty-pool fallback IS the plain mode: zero tools (#129).
         assert plan.tools == []
 
-    def test_null_supports_tools_routes_systematic_never_agentic(self):
-        # NULL (unknown capability) must behave like not-tool-capable.
-        excerpts = [KbExcerpt(source_file="d.pdf", text="x")]
-        plan = plan_turn(
-            _llm(is_attached_to_kb=True, kb_id=5, supports_tools=None),
-            question="q",
-            retrieve=lambda: excerpts,
-        )
-        assert plan.context is None
-        assert search_knowledge_base not in plan.tools
-
 
 class TestPerModelWireRouting:
     """#298 routing truth table.
@@ -152,6 +134,9 @@ class TestPerModelWireRouting:
         plan = self._plan(monkeypatch, flag=None, tools=True, wire=True)
         assert self._is_agentic(plan)
         assert plan.kb_context_block is None
+        # Web search off (#310): the KB tools only.
+        assert plan.tools == [calculator, search_knowledge_base]
+        assert "web_search" not in plan.system_prompt
 
     def test_flag_none_wire_false_is_systematic(self, monkeypatch):
         # Verified unreliable (e.g. Llama 3.1 8B leaks raw JSON on mlx wire).
@@ -207,9 +192,6 @@ class TestKbAgenticFlagParsing:
     """Tri-state ERUDI_KB_AGENTIC parsing (#298). Unset -> None (per-model
     routing, the default); 1/true -> force agentic; 0/false -> kill switch."""
 
-    def test_unset_is_none(self):
-        assert parse_kb_agentic_flag(None) is None
-
     def test_truthy_values(self):
         for raw in ("1", "true", "True", "TRUE", " 1 "):
             assert parse_kb_agentic_flag(raw) is True, raw
@@ -218,8 +200,8 @@ class TestKbAgenticFlagParsing:
         for raw in ("0", "false", "False", "FALSE", " 0 "):
             assert parse_kb_agentic_flag(raw) is False, raw
 
-    def test_empty_and_garbage_fall_back_to_per_model(self):
-        for raw in ("", "  ", "yes", "on", "2"):
+    def test_unset_empty_and_garbage_fall_back_to_per_model(self):
+        for raw in (None, "", "  ", "yes", "on", "2"):
             assert parse_kb_agentic_flag(raw) is None, raw
 
 
@@ -246,16 +228,6 @@ class TestWebSearchGate:
         assert plan.context.web_max_results == 5
         assert plan.context.web_token_budget == 1000  # medium tier budget
         assert "web_search" in plan.system_prompt
-
-    def test_plain_toggle_off_stays_zero_tool(self):
-        plan = plan_turn(
-            _llm(supports_tools=True, supports_tools_wire=True),
-            question="hi",
-            retrieve=lambda: [],
-            web_search_enabled=False,
-        )
-        assert plan.tools == [] and plan.context is None
-        assert "web_search" not in plan.system_prompt
 
     @pytest.mark.parametrize(
         "tools,wire", [(True, None), (True, False), (False, True), (None, None)]
@@ -289,21 +261,6 @@ class TestWebSearchGate:
         assert plan.context.web_token_budget == 1000
         assert "search_knowledge_base" in plan.system_prompt
         assert "web_search" in plan.system_prompt
-
-    def test_agentic_kb_toggle_off_keeps_kb_tools_only(self):
-        plan = plan_turn(
-            _llm(
-                is_attached_to_kb=True,
-                kb_id=5,
-                supports_tools=True,
-                supports_tools_wire=True,
-            ),
-            question="q",
-            retrieve=_must_not_retrieve,
-            web_search_enabled=False,
-        )
-        assert plan.tools == [calculator, search_knowledge_base]
-        assert "web_search" not in plan.system_prompt
 
     def test_systematic_kb_stays_zero_tool_even_with_toggle_on(self):
         # Non-wire model with a KB: systematic injection; the toggle cannot

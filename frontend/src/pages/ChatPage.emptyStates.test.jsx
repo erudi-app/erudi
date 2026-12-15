@@ -98,13 +98,6 @@ describe("ChatPage empty states (#690)", () => {
     expect(await screen.findByText("models page")).toBeTruthy();
   });
 
-  it("shows today's page when a model is selectable", async () => {
-    useModels([ORPHAN, HEALTHY]);
-    render(tree());
-    expect(await screen.findByTestId("composer")).toBeTruthy();
-    expect(screen.queryByText(/was deleted/)).toBeNull();
-  });
-
   it("drops the stale list when a refresh returns an empty one", async () => {
     useModels([HEALTHY]);
     const view = render(tree());

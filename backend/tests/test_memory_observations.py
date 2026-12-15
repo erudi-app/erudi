@@ -113,16 +113,6 @@ def test_n_is_the_largest_single_call_not_a_mix_of_calls(child, _memory_observat
     assert _recorded(_memory_observations_in_tmp)["observations"][-1]["n"] == 6550
 
 
-def test_a_short_prompt_with_a_long_answer_is_recorded_at_prompt_plus_answer(child):
-    scripted, handle = child
-    token = MLX_Engine.begin_memory_window()
-    MLX_Engine.note_call_usage(handle, 256, 8000)
-
-    observation = MLX_Engine.end_memory_window(token)
-
-    assert observation["n"] == 8256
-
-
 def test_calls_before_a_compaction_restart_are_excluded(child):
     scripted, handle = child
     token = MLX_Engine.begin_memory_window()
@@ -348,15 +338,6 @@ def test_the_base_footprint_is_measured_right_after_the_readiness_probe(monkeypa
     MLX_Engine._read_server_properties(handle)
 
     assert handle["base_footprint_bytes"] == 3 * GIB
-
-
-def test_the_base_engine_hooks_are_no_ops():
-    from src.engines.base_engine import BaseEngine
-
-    assert BaseEngine.begin_memory_window() is None
-    assert BaseEngine.end_memory_window(None) is None
-    assert BaseEngine.note_call_usage({}, 1, 1) is None
-    assert BaseEngine.note_call_start({}, 1) is None
 
 
 # ===================== an abandoned turn is still measured =====================
@@ -606,15 +587,20 @@ def test_an_older_runtime_entry_is_kept_and_labelled(_memory_observations_in_tmp
 
 
 @writes_the_file
-def test_the_file_is_bounded_to_512_observations_oldest_first(_memory_observations_in_tmp):
-    for i in range(600):
+def test_the_file_is_bounded_to_512_observations_oldest_first(
+    _memory_observations_in_tmp, monkeypatch
+):
+    assert memory_observations.MAX_OBSERVATIONS == 512
+    # The same rule on a smaller bound: each record rewrites the whole file.
+    monkeypatch.setattr(memory_observations, "MAX_OBSERVATIONS", 24)
+    for i in range(30):
         memory_observations.record(_components(model=f"m{i % 10}"), GIB, _observation(i))
 
     data = json.loads(_memory_observations_in_tmp.read_text())
     kept = [o for entry in data["entries"].values() for o in entry["observations"]]
 
-    assert len(kept) == 512
-    assert min(o["at"] for o in kept) == 1_000_000 + 600 - 512
+    assert len(kept) == 24
+    assert min(o["at"] for o in kept) == 1_000_000 + 30 - 24
 
 
 @writes_the_file

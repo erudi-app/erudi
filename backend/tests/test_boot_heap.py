@@ -1,7 +1,10 @@
 """Backend memory at rest (#621): what boot must not load, and the GC freeze.
 
 The document parsers (and, with them, lxml) stay out of ``sys.modules`` until
-a document is read; ``gc.freeze()`` runs once, when startup is over.
+a document is read (importing the app imports the reader and every extractor,
+so the check below covers them; that reading a document loads its parser is
+proven by the parsing tests of ``test_ingestion_reader.py``); ``gc.freeze()``
+runs once, when startup is over.
 """
 
 from __future__ import annotations
@@ -11,8 +14,6 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-
-import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -48,28 +49,6 @@ def _loaded_after(import_statement: str, modules: list[str]) -> dict[str, bool]:
 def test_importing_the_app_does_not_load_the_document_parsers():
     loaded = _loaded_after("from src.main import app", PARSER_MODULES)
     assert loaded == dict.fromkeys(PARSER_MODULES, False)
-
-
-@pytest.mark.parametrize(
-    "extension, module",
-    [(".pdf", "pypdf"), (".docx", "docx"), (".xlsx", "openpyxl")],
-)
-def test_a_parser_loads_on_the_first_document_of_its_kind(extension, module):
-    # Importing the reader loads no parser (nor lxml): only reading a
-    # document of a kind loads that kind's parser.
-    code = (
-        "import sys, tempfile, pathlib\n"
-        "from src.ingestion.reader import DocumentReader\n"
-        f"assert not [m for m in {PARSER_MODULES!r} if m in sys.modules], 'a parser at import'\n"
-        f"p = pathlib.Path(tempfile.mkdtemp()) / 'x{extension}'\n"
-        "p.write_bytes(b'not a real document')\n"
-        "try:\n"
-        "    DocumentReader().read(p)\n"
-        "except Exception:\n"
-        "    pass\n"
-        f"print({module!r} in sys.modules)\n"
-    )
-    assert _run_isolated(code) == "True"
 
 
 async def test_gc_freeze_runs_once_after_startup(monkeypatch):

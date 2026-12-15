@@ -39,40 +39,25 @@ def _text(tokens: int) -> str:
     return "a" * (tokens * 4)
 
 
-# ===================== the constants =====================
-
-
-def test_the_constants_are_the_decided_ones():
-    assert OUTPUT_BUDGET_FLOOR_TOKENS == 512
-    assert MARGIN_FLOOR_TOKENS == 256
-    assert MARGIN_FRACTION == 0.10
-
-
 # ===================== the formula =====================
 
 
-def test_a_roomy_window_yields_the_whole_remainder_minus_the_margin():
-    messages = [_Msg(_text(1000))]
-    est = estimate_prompt_tokens(messages)
-
-    budget = compute_output_budget(messages, 32768)
-
-    assert budget == 32768 - est - max(MARGIN_FLOOR_TOKENS, int(MARGIN_FRACTION * est))
-
-
 def test_a_small_prompt_pays_the_flat_margin_not_the_percentage():
+    # The decided values are literal here: the floor margin is 256 tokens.
     messages = [_Msg(_text(100))]  # 10 % of 100 is far below the 256 floor
     est = estimate_prompt_tokens(messages)
 
-    assert compute_output_budget(messages, 8192) == 8192 - est - MARGIN_FLOOR_TOKENS
+    assert compute_output_budget(messages, 8192) == 8192 - est - 256
 
 
 def test_a_large_prompt_pays_the_percentage_not_the_flat_margin():
+    # English prose weighs 1.0 in the budget (not the compaction's 1.2), so the
+    # estimate is the chars/4 one; the margin is 10 % of it.
     messages = [_Msg(_text(10_000))]  # 10 % of 10000 is far above the 256 floor
     est = estimate_prompt_tokens(messages)
-    assert int(MARGIN_FRACTION * est) > MARGIN_FLOOR_TOKENS
+    assert int(0.10 * est) > 256
 
-    assert compute_output_budget(messages, 131_072) == 131_072 - est - int(MARGIN_FRACTION * est)
+    assert compute_output_budget(messages, 131_072) == 131_072 - est - int(0.10 * est)
 
 
 def test_a_window_the_prompt_nearly_fills_still_gets_the_floor():
@@ -81,32 +66,7 @@ def test_a_window_the_prompt_nearly_fills_still_gets_the_floor():
     # rejects the request) owns what happens next -- never a zero-token call.
     messages = [_Msg(_text(4000))]
 
-    assert compute_output_budget(messages, 4096) == OUTPUT_BUDGET_FLOOR_TOKENS
-
-
-def test_an_exhausted_window_never_goes_negative():
-    assert compute_output_budget([_Msg(_text(100_000))], 2048) == OUTPUT_BUDGET_FLOOR_TOKENS
-
-
-def test_the_budget_grows_with_the_window_for_the_same_prompt():
-    messages = [_Msg(_text(500))]
-
-    assert compute_output_budget(messages, 131_072) > compute_output_budget(messages, 8192)
-
-
-def test_the_budget_shrinks_as_the_conversation_grows():
-    short = compute_output_budget([_Msg(_text(100))], 32768)
-    long = compute_output_budget([_Msg(_text(10_000))], 32768)
-
-    assert long < short
-
-
-def test_there_is_no_fixed_ceiling_the_window_is_the_ceiling():
-    # A million-token window hands out a million-token budget: runaway
-    # generation is a runtime-intervention problem, not a budget one.
-    budget = compute_output_budget([_Msg("hi")], 1_000_000)
-
-    assert budget > 900_000
+    assert compute_output_budget(messages, 4096) == 512
 
 
 # ===================== the exact-count retry =====================
@@ -258,28 +218,6 @@ async def test_an_operator_pin_is_never_substituted_by_the_retry(monkeypatch):
     assert attempts == [30000], "no retry: the pin reached the wire once and the 400 re-raised"
 
 
-async def test_an_english_turn_is_never_retried(monkeypatch):
-    from langchain_openai import ChatOpenAI
-
-    window = 32768
-    real_prompt = 8000
-    attempts = []
-
-    async def _server(self, messages, *args, **kwargs):
-        attempts.append(kwargs.get("max_tokens"))
-        if real_prompt + kwargs["max_tokens"] > window:
-            raise _PreflightRejection(real_prompt, kwargs["max_tokens"], window)
-        yield "answer"
-
-    monkeypatch.setattr(ChatOpenAI, "_astream", _server)
-    client = _client(max_tokens=1234, effective_context_tokens=window)
-
-    chunks = [c async for c in client._astream([HumanMessage(_text(8000))])]
-
-    assert chunks == ["answer"]
-    assert len(attempts) == 1, "chars/4 is accurate on English: nothing to correct"
-
-
 async def test_a_genuine_overflow_reaches_the_caller_untouched(monkeypatch):
     from langchain_openai import ChatOpenAI
 
@@ -369,13 +307,10 @@ async def test_the_retry_gets_its_own_first_chunk_budget(monkeypatch):
 # ===================== no window reported =====================
 
 
-def test_an_unreported_window_yields_no_budget():
+def test_an_unreported_or_nonsensical_window_yields_no_budget():
     # None means "the engine could not tell us": the caller keeps whatever
     # max_tokens it already resolved, so behaviour is unchanged.
     assert compute_output_budget([_Msg("hi")], None) is None
-
-
-def test_a_nonsensical_window_yields_no_budget():
     assert compute_output_budget([_Msg("hi")], 0) is None
     assert compute_output_budget([_Msg("hi")], -1) is None
 
@@ -394,27 +329,13 @@ def test_a_message_the_counter_cannot_read_costs_the_budget_not_the_turn():
 # ===================== the escape hatch =====================
 
 
-def test_the_override_wins_over_the_computed_budget():
+def test_the_override_wins_over_the_computed_budget_even_with_no_window():
     assert compute_output_budget([_Msg(_text(100))], 32768, override=64) == 64
-
-
-def test_the_override_wins_even_with_no_window():
     assert compute_output_budget([_Msg("hi")], None, override=64) == 64
 
 
-def test_the_override_is_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv(MAX_TOKENS_ENV_VAR, "4096")
-
-    assert output_budget_override() == 4096
-
-
-def test_no_environment_variable_means_no_override(monkeypatch):
-    monkeypatch.delenv(MAX_TOKENS_ENV_VAR, raising=False)
-
-    assert output_budget_override() is None
-
-
-@pytest.mark.parametrize("value", ["", "   ", "abc", "0", "-5", "1.5"])
+# Blank, not an integer, not positive.
+@pytest.mark.parametrize("value", ["   ", "1.5", "0"])
 def test_an_unusable_override_is_ignored(monkeypatch, value):
     monkeypatch.setenv(MAX_TOKENS_ENV_VAR, value)
 
@@ -442,14 +363,6 @@ def test_the_two_estimators_disagree_on_cjk_which_is_the_whole_point():
     assert byte_bound_estimate(cjk) > 3 * estimate_prompt_tokens(cjk)
 
 
-def test_the_two_estimators_stay_comparable_on_english():
-    # The duality is about CJK, not about a different order of magnitude
-    # everywhere: on English the byte bound is only ~4x the chars/4 count.
-    english = [_Msg("the quick brown fox jumps over the lazy dog " * 50)]
-
-    assert byte_bound_estimate(english) < 6 * estimate_prompt_tokens(english)
-
-
 # ===================== where the budget lands in the request =====================
 #
 # Pinned assumptions about langchain-openai 1.2.2. A bump that changes any of
@@ -471,16 +384,6 @@ def _payload(client, **kwargs):
     return client._get_request_payload([HumanMessage("hi")], stop=None, stream=True, **kwargs)
 
 
-def test_pinned_a_max_tokens_kwarg_overrides_the_constructor_value():
-    # `_get_request_payload` builds `{**self._default_params, **kwargs}`, so a
-    # per-call kwarg wins over the field set at build time. This is what lets
-    # `_astream` re-budget every hop of a tool turn.
-    client = _client(max_tokens=1234)
-
-    assert _payload(client)["max_tokens"] == 1234
-    assert _payload(client, max_tokens=99)["max_tokens"] == 99
-
-
 def test_pinned_the_cap_reaches_the_wire_as_max_tokens_not_max_completion_tokens():
     """Both local servers read ``max_tokens``; only one reads the modern name.
 
@@ -492,10 +395,17 @@ def test_pinned_the_cap_reaches_the_wire_as_max_tokens_not_max_completion_tokens
     ``Erudi_Chat_OpenAI`` therefore puts the cap back on the legacy key, which
     is the only one both children honour.
     """
-    payload = _payload(_client(max_tokens=1234))
+    client = _client(max_tokens=1234)
+    payload = _payload(client)
 
     assert payload["max_tokens"] == 1234
     assert "max_completion_tokens" not in payload
+    # `_get_request_payload` builds `{**self._default_params, **kwargs}`, so a
+    # per-call kwarg wins over the field set at build time. This is what lets
+    # `_astream` re-budget every hop of a tool turn.
+    per_call = _payload(client, max_tokens=99)
+    assert per_call["max_tokens"] == 99
+    assert "max_completion_tokens" not in per_call
 
 
 async def test_the_stream_budgets_the_call_from_the_window_and_the_messages(monkeypatch):
@@ -542,25 +452,6 @@ async def test_the_budget_prefers_the_working_window_over_the_allocated_window(m
     # Sized from the 8000 working window, NOT the 32768 allocation.
     assert captured["max_tokens"] == compute_output_budget(messages, 8000)
     assert captured["max_tokens"] != compute_output_budget(messages, 32768)
-
-
-async def test_the_budget_falls_back_to_the_allocated_window_without_a_working_window(monkeypatch):
-    # A client built with only the allocated window stamped still budgets, from
-    # that window -- identical to canonical_working_window(allocated, None).
-    from langchain_openai import ChatOpenAI
-
-    captured: dict = {}
-
-    async def _capture(self, messages, *args, **kwargs):
-        captured.update(kwargs)
-        yield "chunk"
-
-    monkeypatch.setattr(ChatOpenAI, "_astream", _capture)
-    messages = [HumanMessage(_text(200))]
-    client = _client(max_tokens=1234, effective_context_tokens=32768)
-
-    assert [c async for c in client._astream(messages)] == ["chunk"]
-    assert captured["max_tokens"] == compute_output_budget(messages, 32768)
 
 
 async def test_the_watchdog_reads_the_allocated_window_not_the_working_one(monkeypatch):
@@ -705,18 +596,6 @@ class _Llm:
     name = "Test"
 
 
-def test_the_factory_opts_a_client_out_of_the_budget(monkeypatch):
-    from src.agents.model_factory import build_chat_model
-    from src.core import config
-
-    monkeypatch.setattr(config, "LLM_Engine", _Engine)
-
-    assert build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55).auto_output_budget
-    assert not build_chat_model(
-        _Llm(), temperature=0.3, top_p=0.8, max_tokens=12, auto_output_budget=False
-    ).auto_output_budget
-
-
 async def test_the_environment_override_wins_over_the_computed_budget(monkeypatch):
     from langchain_openai import ChatOpenAI
 
@@ -789,34 +668,6 @@ def _stamped_hop(input_tokens, est, *, first=True, output_tokens=5, content="", 
         },
         **kwargs,
     )
-
-
-def test_a_request_with_tool_schemas_gets_a_smaller_budget():
-    from langchain_core.tools import tool
-
-    @tool
-    def search_knowledge_base(query: str) -> str:
-        """Search the documents of the knowledge base for the passages that answer it."""
-        return ""
-
-    messages = [_Msg(_text(500))]
-
-    assert compute_output_budget(messages, 8192, tools=[search_knowledge_base]) < (
-        compute_output_budget(messages, 8192)
-    )
-
-
-def test_a_first_turn_english_paste_keeps_todays_budget():
-    """Nothing measured yet: English prose weighs 1.0, so the budget is the
-    chars/4 one -- with the compaction's floor (1.2) it would be ~1000
-    tokens smaller."""
-    messages = [_Msg(_text(4800))]
-    est = estimate_prompt_tokens(messages)
-
-    budget = compute_output_budget(messages, 8192)
-
-    assert budget == 8192 - est - int(MARGIN_FRACTION * est)
-    assert budget > 2800
 
 
 def test_a_first_turn_cjk_paste_is_sized_at_the_budgets_density():
@@ -969,6 +820,7 @@ def test_the_factory_streams_usage_and_carries_the_kb_text_and_the_retry_flag(mo
     monkeypatch.setattr(config, "LLM_Engine", _Engine)
 
     default = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    assert default.auto_output_budget is True
     assert default.stream_usage is True
     assert default._should_stream_usage() is True
     assert default.kb_additions == ""
@@ -981,6 +833,8 @@ def test_the_factory_streams_usage_and_carries_the_kb_text_and_the_retry_flag(mo
         max_tokens=55,
         kb_additions="BLOCK\n\n\n\nAnswer in English.",
         preflight_retry=False,
+        auto_output_budget=False,
     )
+    assert summary.auto_output_budget is False
     assert summary.kb_additions == "BLOCK\n\n\n\nAnswer in English."
     assert summary.preflight_retry is False

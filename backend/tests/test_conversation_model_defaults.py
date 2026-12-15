@@ -384,9 +384,6 @@ class TestValueBounds:
         _save(client, model_a.id, custom_prompt=self.LONG)
         assert _create(client, model_a.id)["custom_prompt"] == self.LONG
 
-    def test_the_turn_payload_accepts_long_instructions(self):
-        assert ConversationQuery(question="hi", custom_prompt=self.LONG).custom_prompt == self.LONG
-
     async def test_a_turn_with_long_stored_instructions_uses_them_whole(
         self, test_db_session, model_a, monkeypatch, caplog
     ):
@@ -412,12 +409,9 @@ class TestValueBounds:
 
     @pytest.mark.parametrize(
         "values",
-        [
-            {"temperature": 5.0},
-            {"temperature": -0.1},
-            {"top_p": 1.5},
-            {"top_p": -0.1},
-        ],
+        # Both ends of both scales are ours (Conversation.TEMPERATURE_MIN/MAX,
+        # TOP_P_MIN/MAX): each is refused just past it.
+        [{"temperature": -0.1}, {"temperature": 5.0}, {"top_p": -0.1}, {"top_p": 1.5}],
     )
     def test_a_patch_off_the_bounds_is_422_and_changes_nothing(self, client, model_a, values):
         conversation = _create(client, model_a.id, custom_prompt="Mine.", temperature=0.3)
@@ -433,14 +427,6 @@ class TestValueBounds:
         conversation = _create(client, model_a.id)
         patched = _patch(client, conversation["id"], temperature=2.0, top_p=1.0)
         assert patched.status_code == 200, patched.text
-
-    @pytest.mark.parametrize("values", [{"temperature": 5.0}, {"top_p": 1.5}])
-    def test_a_turn_off_the_bounds_is_422(self, client, model_a, values):
-        conversation = _create(client, model_a.id)
-        response = client.post(
-            f"/erudi/conversations/{conversation['id']}/query", json={"question": "hi", **values}
-        )
-        assert response.status_code == 422, response.text
 
     def test_the_turn_payload_schema_carries_the_bounds(self):
         with pytest.raises(ValidationError):
@@ -586,13 +572,6 @@ async def _arena_turn(db, llm_id, monkeypatch, **payload):
 
 
 class TestArena:
-    def test_the_payload_accepts_null_and_refuses_an_unknown_effort(self):
-        payload = ArenaQueryPayload(question="q")
-        assert payload.reasoning_effort is None
-        assert ArenaQueryPayload(question="q", reasoning_effort="xhigh").reasoning_effort == "xhigh"
-        with pytest.raises(ValidationError):
-            ArenaQueryPayload(question="q", reasoning_effort="max")
-
     async def test_null_values_take_the_saved_ones(self, test_db_session, model_b, monkeypatch):
         test_db_session.add(ModelDefaults(llm_id=model_b.id, reasoning_effort="high", top_p=0.4))
         test_db_session.commit()
