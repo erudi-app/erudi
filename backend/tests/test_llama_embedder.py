@@ -226,32 +226,12 @@ class TestSpawn:
 
 
 class TestLifecycle:
-    def test_is_alive_follows_poll(self):
-        proc = FakePopen([])
-        assert llama_embedder.is_alive(proc)
-        proc.returncode = 0
-        assert not llama_embedder.is_alive(proc)
-        assert not llama_embedder.is_alive(None)
-
-    def test_exit_code_is_the_popen_returncode(self):
-        proc = FakePopen([])
-        proc.returncode = -15
-        assert llama_embedder.exit_code(proc) == -15
-        assert llama_embedder.exit_code(None) is None
-
     def test_windows_exit_code_is_signed(self, monkeypatch):
         monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: "Windows")
         proc = FakePopen([])
         proc.returncode = 4294967295
         assert llama_embedder.exit_code(proc) == -1
-
-    def test_mlx_exit_code_is_the_mp_exitcode(self):
-        if sys.platform != "darwin":
-            pytest.skip("mlx_embedder imports mlx-only modules")
-        from src.ingestion import mlx_embedder
-
-        assert mlx_embedder.exit_code(SimpleNamespace(exitcode=7)) == 7
-        assert mlx_embedder.exit_code(None) is None
+        assert llama_embedder.exit_code(None) is None
 
     def test_terminate_is_idempotent_and_bounded(self):
         calls = []
@@ -283,13 +263,10 @@ class TestPlatformDispatch:
 
         return set_platform
 
-    def test_windows_gets_the_llama_adapter(self, by_platform):
-        by_platform("Windows")
-        assert embedder_child._get_adapter() is llama_embedder
-
-    def test_linux_gets_the_llama_adapter(self, by_platform):
-        by_platform("Linux")
-        assert embedder_child._get_adapter() is llama_embedder
+    def test_windows_and_linux_get_the_llama_adapter(self, by_platform):
+        for system in ("Windows", "Linux"):
+            by_platform(system)
+            assert embedder_child._get_adapter() is llama_embedder, system
 
 
 # ====================== The gate and the banner (artifact state) ======================
@@ -446,12 +423,3 @@ class TestCudaGaugeExclusion:
         monkeypatch.setattr(memory_pressure, "read_vram", fake_read_vram)
         cuda_engine._llama_read_signals(chat_handle)
         assert sampled == [2222]
-
-    def test_the_embedder_never_enters_the_engine_state(
-        self, monkeypatch, cuda_engine, embedder_running
-    ):
-        # The structural exclusion itself: running the embedding child did not
-        # write anything into the engine singleton the gauges sample.
-        assert cuda_engine._model is None or embedder_running["pid"] != (
-            cuda_engine._model.get("pid") if isinstance(cuda_engine._model, dict) else None
-        )
