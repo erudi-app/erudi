@@ -64,16 +64,6 @@ describe("ModelCard re-bind menu keyboard access (#766)", () => {
     expect(screen.queryByText("Base A")).toBeNull();
   });
 
-  it("closes on Escape pressed on the trigger itself, focus staying there", async () => {
-    const user = userEvent.setup();
-    const { trigger } = setup();
-    trigger.focus();
-    await user.keyboard("{Enter}");
-    await user.keyboard("{Escape}");
-    expect(screen.queryByText("Base A")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-  });
-
   it("closes when Tab leaves the list", async () => {
     const user = userEvent.setup();
     const { trigger } = setup();
@@ -94,10 +84,15 @@ describe("ModelCard re-bind menu keyboard access (#766)", () => {
     expect(screen.queryByText("Base A")).toBeNull();
   });
 
-  it("closes on Escape and returns the focus to the trigger", async () => {
+  it("closes on Escape, from the trigger or the list, and returns the focus to the trigger", async () => {
     const user = userEvent.setup();
     const { trigger } = setup();
     trigger.focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Base A")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
     await user.keyboard("{Enter}");
     await user.tab();
     await user.keyboard("{Escape}");
