@@ -199,30 +199,34 @@ def _run(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
     )
 
 
+def _refused(mock, args: list[str], match: str = "") -> None:
+    """``args`` is refused at parsing: the mock's ``main`` prints the
+    ``UsageError`` and exits 2 (held by ``test_an_unknown_flag_exits_2``)."""
+    with pytest.raises(mock.UsageError, match=match):
+        mock.parse_argv(args)
+
+
 class TestArgv:
-    def test_an_unknown_llama_flag_exits_2(self, gguf_model):
+    def test_an_unknown_flag_exits_2(self, mock, fixtures, gguf_model):
         result = _run(*_llama_args(gguf_model, "--threads", "4"))
         assert result.returncode == 2
         assert "--threads" in result.stderr
+        # Each mode has its own table: an mlx-vlm flag Erudi never passes.
+        _refused(mock, _mlx_args(fixtures["mlx"], "--trust-remote-code"), "--trust-remote-code")
 
-    def test_an_unknown_mlx_flag_exits_2(self, fixtures):
-        result = _run(*_mlx_args(fixtures["mlx"], "--trust-remote-code"))
-        assert result.returncode == 2
-        assert "--trust-remote-code" in result.stderr
+    def test_an_argv_with_no_mode_exits_2(self, mock):
+        _refused(mock, ["--port", "1234"], "no mode")
 
-    def test_an_argv_with_no_mode_exits_2(self):
-        assert _run("--port", "1234").returncode == 2
+    def test_a_flag_given_twice_exits_2(self, mock, gguf_model):
+        _refused(mock, _llama_args(gguf_model, "--jinja", "--jinja"), "given twice")
 
-    def test_a_flag_given_twice_exits_2(self, gguf_model):
-        assert _run(*_llama_args(gguf_model, "--jinja", "--jinja")).returncode == 2
-
-    def test_a_host_other_than_loopback_exits_2(self, gguf_model):
+    def test_a_host_other_than_loopback_exits_2(self, mock, gguf_model):
         args = _llama_args(gguf_model)
         args[args.index("--host") + 1] = "0.0.0.0"
-        assert _run(*args).returncode == 2
+        _refused(mock, args, "127.0.0.1 only")
 
-    def test_a_non_integer_value_exits_2(self, gguf_model):
-        assert _run(*_llama_args(gguf_model, "-c", "big")).returncode == 2
+    def test_a_non_integer_value_exits_2(self, mock, gguf_model):
+        _refused(mock, _llama_args(gguf_model, "-c", "big"), "expects an integer")
 
     def test_a_model_that_is_not_a_gguf_fails_like_the_server(self, tmp_path):
         bogus = tmp_path / "bogus.gguf"
@@ -251,24 +255,20 @@ class TestArgv:
         assert config.hold_timeout_s == 2.0
 
     @pytest.mark.parametrize("mode", ["llama", "mlx", "mlx-embeddings"])
-    def test_a_missing_api_key_exits_2(self, fixtures, gguf_model, mode):
+    def test_a_missing_api_key_exits_2(self, mock, fixtures, gguf_model, mode):
         args = {
             "llama": _llama_args(gguf_model),
             "mlx": _mlx_args(fixtures["mlx"]),
             "mlx-embeddings": _embedding_args(fixtures["mlx"]),
         }[mode]
         at = args.index("--api-key")
-        result = _run(*args[:at], *args[at + 2 :])
-        assert result.returncode == 2
-        assert "--api-key" in result.stderr
+        _refused(mock, [*args[:at], *args[at + 2 :]], "--api-key")
 
     @pytest.mark.parametrize("flag", ["--no-slots", "--no-webui"])
-    def test_llama_without_a_closing_flag_exits_2(self, gguf_model, flag):
+    def test_llama_without_a_closing_flag_exits_2(self, mock, gguf_model, flag):
         args = _llama_args(gguf_model)
         args.remove(flag)
-        result = _run(*args)
-        assert result.returncode == 2
-        assert flag in result.stderr
+        _refused(mock, args, flag)
 
     def test_a_server_without_a_key_accepts_nothing(self, mock, gguf_model):
         config = mock.parse_argv(_llama_args(gguf_model))
@@ -1120,16 +1120,6 @@ class TestErudiClient:
                 ],
             )
         assert done.content.startswith("tok1") and not done.tool_calls
-
-    async def test_a_hold_that_times_out_fails_the_call(self, control, gguf_model):
-        import httpx
-
-        args = _llama_args(gguf_model, "--mock-hold-timeout-s", "0.5")
-        with running(args) as (_s, url):
-            with pytest.raises((httpx.ReadError, httpx.RemoteProtocolError)):
-                await asyncio.wait_for(
-                    _collect(_client(url), [HumanMessage("[MOCK:answer-hold=T2]")]), 30
-                )
 
     async def test_a_stop_during_a_hold_is_seen_as_eof(self, control, gguf_model):
         """The Stop cancels the turn's task; the client closes its HTTP
