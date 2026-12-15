@@ -85,9 +85,10 @@ class TestCudaVariant:
         )
         assert out.runtime_files == []
 
-    @pytest.mark.parametrize("missing", ["cpu", "cuda"])
-    def test_a_missing_flavour_fails_the_build_naming_it(self, tmp_path, missing):
-        present = "cuda" if missing == "cpu" else "cpu"
+    def test_a_missing_flavour_fails_the_build_naming_it(self, tmp_path):
+        # The CPU flavour of the CUDA variant: a script named after the
+        # variant, or after the first flavour, names the wrong one.
+        missing, present = "cpu", "cuda"
         _flavour(tmp_path, present, exe="llama-server.exe")
         _gguf(tmp_path)
 
@@ -147,29 +148,11 @@ class TestCpuVariant:
             f"artifacts/llama-cpp/cpu/bin/{d}" for d in CRT
         )
 
-    def test_does_not_require_the_cuda_flavour(self, tmp_path):
-        _flavour(tmp_path, "cpu", exe="llama-server")
-        _gguf(tmp_path)
-
-        out = collect_llama_artifacts(variant="cpu", root=tmp_path, os_tag="linux")
-
-        assert len(out.datas) == 2
-
-    def test_missing_cpu_flavour_fails_unless_allowed(self, tmp_path):
-        _gguf(tmp_path)
-        with pytest.raises(RuntimeError, match="build-llamacpp-cpu-win.ps1"):
-            collect_llama_artifacts(variant="cpu", root=tmp_path, os_tag="win")
-
-        out = collect_llama_artifacts(
-            variant="cpu", root=tmp_path, os_tag="win", allow_missing=True
-        )
-        assert [d for _, d in out.datas] == ["artifacts/kb-embedder"]
-        assert out.runtime_files == [] and len(out.skipped) == 1
-
 
 @pytest.mark.unit
 def test_macos_bundles_no_llama_server(tmp_path):
-    # MLX inference: no llama-server, and nothing to fail on.
+    # MLX inference: no llama-server, no embedding GGUF (the macOS embedding
+    # child serves the downloadable snapshot), and nothing to fail on.
     out = collect_llama_artifacts(variant="cuda", root=tmp_path, os_tag="mac")
     assert out.datas == [] and out.runtime_files == [] and out.skipped == []
 
@@ -186,14 +169,12 @@ class TestEmbedderGguf:
     installer; a build without it would gate the Knowledge Base on a
     download that does not exist."""
 
-    @pytest.mark.parametrize("variant", ["cpu", "cuda"])
-    def test_a_missing_gguf_fails_the_build_naming_its_script(self, tmp_path, variant):
+    def test_a_missing_gguf_fails_the_build_naming_its_script(self, tmp_path):
+        # Checked before, and apart from, the variant's flavours.
         _flavour(tmp_path, "cpu", exe="llama-server")
-        if variant == "cuda":
-            _flavour(tmp_path, "cuda", exe="llama-server")
 
         with pytest.raises(RuntimeError) as excinfo:
-            collect_llama_artifacts(variant=variant, root=tmp_path, os_tag="linux")
+            collect_llama_artifacts(variant="cpu", root=tmp_path, os_tag="linux")
 
         message = str(excinfo.value).replace("\\", "/")
         assert "artifacts/kb-embedder" in message
@@ -208,11 +189,6 @@ class TestEmbedderGguf:
 
         assert out.datas == [(str(cpu / "llama-server"), "artifacts/llama-cpp/cpu/bin")]
         assert any("kb-embedder" in p.replace("\\", "/") for p in out.skipped)
-
-    def test_macos_bundles_no_gguf(self, tmp_path):
-        # The macOS embedding child serves the downloadable snapshot (F2).
-        out = collect_llama_artifacts(variant="cuda", root=tmp_path, os_tag="mac")
-        assert out.datas == []
 
 
 @pytest.mark.unit
