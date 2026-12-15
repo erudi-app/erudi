@@ -146,7 +146,7 @@ class TestShardBatchWaitsForEveryShard:
                         if remote.endswith(SHARDS[0]):
                             tracker.cancel()  # the user's cancel, seen at once here
                         else:
-                            time.sleep(0.5)  # the chunk in flight on a sibling
+                            time.sleep(0.2)  # the chunk in flight on a sibling
                             handle.write(b"\x00" * 16)
                         cb.relative_update(16)
                 finally:
@@ -261,7 +261,7 @@ class TestCancelDeletesOnceTheTransferStopped:
         monkeypatch.setattr(llm_services, "HfApi", lambda token=None: _fake_api(["model.bin"]))
 
         def on_chunk(i):
-            if i == 2:
+            if i == 0:
                 harness.cancel_in_background()
 
         fs = _ChunkedFs(chunk_seconds=0.3, on_chunk=on_chunk)
@@ -295,16 +295,16 @@ class TestCancelDeletesOnceTheTransferStopped:
         self, monkeypatch, tmp_path, caplog
     ):
         _mlx_engine(monkeypatch)
-        monkeypatch.setattr(llm_services, "CANCEL_STOP_WAIT_SECONDS", 0.2)
+        monkeypatch.setattr(llm_services, "CANCEL_STOP_WAIT_SECONDS", 0.1)
         harness = _CancelHarness(tmp_path, job_id=52)
         monkeypatch.setattr(llm_services, "HfApi", lambda token=None: _fake_api(["model.bin"]))
 
         def on_chunk(i):
-            if i == 1:
+            if i == 0:
                 harness.cancel_in_background()
 
         # One chunk outlasts the endpoint's wait.
-        fs = _ChunkedFs(chunk_seconds=0.8, on_chunk=on_chunk)
+        fs = _ChunkedFs(chunk_seconds=0.5, on_chunk=on_chunk)
         monkeypatch.setattr(llm_services, "HfFileSystem", lambda token=None: fs)
 
         with caplog.at_level(logging.INFO, logger="erudi"):
@@ -645,16 +645,9 @@ class TestLifespanStopsDownloadsFirst:
 
         monkeypatch.setattr(api, "stop_active_downloads", stop_downloads)
 
-    async def test_downloads_are_stopped_before_the_database(self, monkeypatch):
-        order: list[str] = []
-        self._arm(monkeypatch, order)
-
-        async with api.lifespan(FastAPI()):
-            pass
-
-        assert order == ["stop_active_downloads", "stop_postgres"]
-
-    async def test_the_e5_tokenizer_reaper_is_stopped(self, monkeypatch):
+    async def test_downloads_and_the_e5_tokenizer_reaper_stop_before_the_database(
+        self, monkeypatch
+    ):
         order: list[str] = []
         self._arm(monkeypatch, order)
         monkeypatch.setattr(api, "shutdown_tokenizer", lambda: order.append("stop_e5_tokenizer"))

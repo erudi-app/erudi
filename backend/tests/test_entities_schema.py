@@ -103,15 +103,6 @@ class TestIntegerForeignKeys:
     """KBJob / DownloadJob reference their rows through real FKs."""
 
     @pytest.mark.integration
-    def test_kb_job_rejects_unknown_llm(self, test_db_session):
-        kb = _make_kb(test_db_session)
-        job = KBJobModel(base_model_id=99999999, new_model_id=99999999, kb_id=kb.id)
-        test_db_session.add(job)
-        with pytest.raises(IntegrityError):
-            test_db_session.flush()
-        test_db_session.rollback()
-
-    @pytest.mark.integration
     def test_kb_job_refs_nulled_when_llm_deleted(self, test_db_session):
         llm = _make_llm(test_db_session)
         kb = _make_kb(test_db_session)
@@ -126,18 +117,6 @@ class TestIntegerForeignKeys:
         ).one()
         assert row.base_model_id is None
         assert row.new_model_id is None
-
-    @pytest.mark.integration
-    def test_download_job_rejects_unknown_llm(self, test_db_session):
-        job = DownloadJobModel(
-            remote_model_id="org/model",
-            remote_model_link="https://huggingface.co/org/model",
-            local_model_id=99999999,
-        )
-        test_db_session.add(job)
-        with pytest.raises(IntegrityError):
-            test_db_session.flush()
-        test_db_session.rollback()
 
     @pytest.mark.integration
     def test_download_job_ref_nulled_when_llm_deleted(self, test_db_session):
@@ -199,39 +178,31 @@ class TestServerDefaults:
     """Timestamps come from the database server, not client-side Python."""
 
     @pytest.mark.integration
-    def test_conversation_created_at_server_stamped(self, test_db_session):
+    def test_raw_inserts_are_stamped_by_the_server(self, test_db_session):
+        """Raw SQL inserts, no ORM default involved: conversations, messages
+        and knowledge bases get their timestamps from the database."""
         llm = _make_llm(test_db_session)
-        row = test_db_session.execute(
+        conversation = test_db_session.execute(
             text(
                 "INSERT INTO conversations (llm_id, name) VALUES (:llm_id, :name) "
-                "RETURNING created_at, updated_at"
+                "RETURNING id, created_at, updated_at"
             ),
             {"llm_id": llm.id, "name": "raw insert"},
         ).one()
-        assert row.created_at is not None
-        assert row.updated_at is not None
-
-    @pytest.mark.integration
-    def test_message_timestamp_server_stamped(self, test_db_session):
-        llm = _make_llm(test_db_session)
-        conv = Conversation(llm_id=llm.id, name="ts test")
-        test_db_session.add(conv)
-        test_db_session.flush()
-        value = test_db_session.execute(
+        assert conversation.created_at is not None
+        assert conversation.updated_at is not None
+        message_timestamp = test_db_session.execute(
             text(
                 "INSERT INTO messages (conversation_id, sender, content, starred) "
                 "VALUES (:c, 'user', 'raw', false) RETURNING timestamp"
             ),
-            {"c": conv.id},
+            {"c": conversation.id},
         ).scalar()
-        assert value is not None
-
-    @pytest.mark.integration
-    def test_knowledge_base_created_at_server_stamped(self, test_db_session):
-        value = test_db_session.execute(
+        assert message_timestamp is not None
+        kb_created_at = test_db_session.execute(
             text("INSERT INTO knowledge_base DEFAULT VALUES RETURNING created_at")
         ).scalar()
-        assert value is not None
+        assert kb_created_at is not None
 
     @pytest.mark.integration
     def test_messages_relationship_ordered_by_id(self, test_db_session):

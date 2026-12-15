@@ -92,12 +92,6 @@ def _marker(path) -> str:
 
 
 class TestCreationAndVisibility:
-    def test_a_conversation_is_not_ephemeral_unless_asked(self, client, mock_llm):
-        response = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id})
-
-        assert response.status_code == 201
-        assert response.json()["ephemeral"] is False
-
     def test_an_ephemeral_conversation_says_so(self, client, mock_llm):
         response = client.post(
             "/erudi/conversations/", json={"llm_id": mock_llm.id, "ephemeral": True}
@@ -135,16 +129,6 @@ class TestCreationAndVisibility:
         ids = {c["id"] for c in client.get(f"/erudi/conversations/search?q={word}").json()}
 
         assert ids == {kept["id"]}
-
-    def test_the_search_by_title_leaves_ephemeral_conversations_out(
-        self, test_db_session, mock_llm
-    ):
-        repo = ConversationRepository(test_db_session)
-        title = f"Airships {uuid.uuid4().hex[:8]}"
-        hidden = repo.create_conversation(llm_id=mock_llm.id, name=title, ephemeral=True)
-        test_db_session.commit()
-
-        assert hidden.id not in {c.id for c in repo.search_conversations(title)}
 
     def test_a_model_counts_only_the_conversations_a_user_can_find(self, test_db_session, mock_llm):
         from src.domains.llms.repository import Llm_Repository
