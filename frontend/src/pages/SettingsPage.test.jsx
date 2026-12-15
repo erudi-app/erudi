@@ -75,6 +75,13 @@ describe("SettingsPage — application language", () => {
     renderPage();
     const select = await screen.findByRole("combobox", { name: "Idioma de la aplicación" });
     expect(select.value).toBe("es");
+    // Each language is named in its own language, never translated, English first.
+    expect(Array.from(select.options, (o) => o.textContent)).toEqual([
+      "English",
+      "Français",
+      "Español",
+      "中文",
+    ]);
     expect(screen.getByText("Ajustes")).toBeTruthy();
   });
 

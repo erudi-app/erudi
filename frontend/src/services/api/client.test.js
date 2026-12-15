@@ -296,6 +296,21 @@ describe("APIClient silentFailure (#485 self-feeding-badge fix)", () => {
     apiClient.retryDelay = savedRetryDelay;
   });
 
+  it("logs a 5xx api.failure at info instead of error when silentFailure is set", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      statusText: "boom",
+      json: async () => ({ detail: "backend unreachable" }),
+    });
+    await expect(apiClient.get("/diagnostics/", { silentFailure: true })).rejects.toThrow(
+      "API Error: 500"
+    );
+    const entry = clientEntries().find((e) => e.msg === "api.failure");
+    expect(entry.level).toBe("info");
+    expect(clientEntries().some((e) => e.msg === "api.failure" && e.level === "error")).toBe(false);
+  });
+
   it("logs a network-level failure (no status: a dead backend) at info when silentFailure is set", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(apiClient.get("/diagnostics/", { silentFailure: true })).rejects.toThrow(

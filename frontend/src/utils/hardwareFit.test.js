@@ -176,6 +176,17 @@ describe("pickFlagships", () => {
     expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
   });
 
+  it("recommends a suffix-less chat model by its flag and never a base model (#182)", () => {
+    // DeepSeek-V3 has no 'instruct'/'chat' in its name: only the backend flag
+    // makes it a chat model. A base model without the flag stays out.
+    const models = [
+      { ...M("DeepSeek V3", "deepseek", 7), conversational: true },
+      M("Meta Llama 3 8B", "llama", 8),
+    ];
+    const picks = pickFlagships(models, { min: 4, max: 8 }, 3);
+    expect(picks.map((m) => m.name)).toEqual(["DeepSeek V3"]);
+  });
+
   it("does not recommend a non-conversational model even if its name looks chatty", () => {
     const models = [{ ...M("Weird Chat Base", "llama", 7), conversational: false }];
     expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
