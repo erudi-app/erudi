@@ -118,26 +118,9 @@ def test_a_missing_tokenizer_is_unknown():
 # ===================== the GGUF template view forwards template kwargs =====================
 
 
-def test_the_gguf_template_view_binds_extra_template_variables():
+def test_the_gguf_template_view_verdict_matches_the_tokenizer_one():
     # The probe is differential: without forwarding the bound variables the
     # two renders would be identical and every GGUF would read "no lever".
-    from src.engines.gguf_chat_template import GgufChatTemplate
-
-    view = GgufChatTemplate(
-        chat_template=(FIXTURES / "reasoning-effort.jinja").read_text(),
-        bos_token="<s>",
-        eos_token="</s>",
-    )
-    low = view.apply_chat_template(
-        [{"role": "user", "content": "hi"}], add_generation_prompt=True, reasoning_effort="low"
-    )
-    high = view.apply_chat_template(
-        [{"role": "user", "content": "hi"}], add_generation_prompt=True, reasoning_effort="high"
-    )
-    assert "Reasoning: low" in low and "Reasoning: high" in high
-
-
-def test_the_gguf_template_view_verdict_matches_the_tokenizer_one():
     from src.engines.gguf_chat_template import GgufChatTemplate
 
     view = GgufChatTemplate(chat_template=(FIXTURES / "enable-thinking.jinja").read_text())
@@ -221,34 +204,10 @@ def test_caps_without_the_effort_capability_fall_through_to_the_probe(caps_engin
     assert caps_engine.probed == ["/models/gguf-plain"]
 
 
-def test_an_unknown_verdict_is_logged(monkeypatch, caps_engine, caplog):
-    # Silent ignorance is the worst outcome: a turn that added nothing because
-    # the probe failed must be readable from the log.
-    import logging
-
-    def _boom(cls, local_path):
-        raise OSError("unreadable")
-
-    monkeypatch.setattr(_CapsEngine, "_load_capability_tokenizer", classmethod(_boom))
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        model_reasoning_lever("/models/unreadable", llm_id=7)
-    assert any("unknown" in record.message for record in caplog.records)
-
-
 def test_the_probe_result_is_cached_per_artifact(caps_engine):
     model_reasoning_lever("/models/gguf-plain", llm_id=7)
     model_reasoning_lever("/models/gguf-plain", llm_id=7)
     assert caps_engine.probed == ["/models/gguf-plain"]
-
-
-def test_a_tokenizer_that_cannot_be_loaded_is_unknown(monkeypatch, caps_engine):
-    def _boom(cls, local_path):
-        raise OSError("no such artifact")
-
-    monkeypatch.setattr(_CapsEngine, "_load_capability_tokenizer", classmethod(_boom))
-    assert model_reasoning_lever("/models/missing", llm_id=7) == LeverVerdict(
-        lever=ReasoningLever.UNKNOWN, is_thinker=False
-    )
 
 
 def test_no_local_path_means_unknown(caps_engine):
@@ -259,13 +218,23 @@ def test_no_local_path_means_unknown(caps_engine):
     assert caps_engine.probed == []
 
 
-def test_the_caps_still_upgrade_an_unknown_verdict(monkeypatch, caps_engine):
-    # A template our Jinja cannot render may still be one llama.cpp reads: once
-    # the child is up, its caps decide and the turn stops being a no-op.
+def test_an_unloadable_tokenizer_is_unknown_logged_and_upgraded_by_the_caps(
+    monkeypatch, caps_engine, caplog
+):
+    import logging
+
     def _boom(cls, local_path):
         raise OSError("unreadable")
 
     monkeypatch.setattr(_CapsEngine, "_load_capability_tokenizer", classmethod(_boom))
-    assert model_reasoning_lever("/models/x", llm_id=7).lever is ReasoningLever.UNKNOWN
+    with caplog.at_level(logging.INFO, logger="erudi"):
+        assert model_reasoning_lever("/models/x", llm_id=7) == LeverVerdict(
+            lever=ReasoningLever.UNKNOWN, is_thinker=False
+        )
+    # Silent ignorance is the worst outcome: a turn that added nothing because
+    # the probe failed must be readable from the log.
+    assert any("unknown" in record.message for record in caplog.records)
+    # A template our Jinja cannot render may still be one llama.cpp reads: once
+    # the child is up, its caps decide and the turn stops being a no-op.
     caps_engine.caps = {"supports_reasoning_effort": True}
     assert model_reasoning_lever("/models/x", llm_id=7).lever is ReasoningLever.NATIVE_EFFORT
