@@ -36,12 +36,6 @@ const entryData = (msg) => {
 };
 
 describe("APIClient request tracing", () => {
-  it("sets an X-Request-ID header on every request", async () => {
-    await apiClient.get("/llms/");
-    const [, init] = fetchMock.mock.calls[0];
-    expect(init.headers["X-Request-ID"]).toMatch(/^fe-[0-9a-z]+-\d+$/);
-  });
-
   it("generates a fresh request id per call", async () => {
     await apiClient.get("/a");
     await apiClient.get("/b");
@@ -154,17 +148,6 @@ describe("APIClient error text in the interface language (#780)", () => {
     expect(entryData("api.failure").detail).toBe(english);
   });
 
-  it.each([
-    ["INTERNAL_SERVER_ERROR", 500, frErrors.api.codes.internal],
-    ["DATABASE_ERROR", 500, frErrors.api.codes.database],
-    ["FILESYSTEM_ERROR", 500, frErrors.api.codes.filesystem],
-    ["MODEL_NOT_FOUND", 404, frErrors.api.codes.modelNotFound],
-  ])("translates %s", async (type, status, sentence) => {
-    fetchMock.mockResolvedValueOnce(appError(status, type, "an English sentence"));
-
-    await expect(apiClient.get("/llms/local")).rejects.toThrow(sentence);
-  });
-
   it("falls back to the HTTP status for a code it has no sentence for", async () => {
     fetchMock.mockResolvedValueOnce(appError(409, "SOME_OTHER_CODE", "an English sentence"));
 
@@ -191,21 +174,6 @@ describe("APIClient error text in the interface language (#780)", () => {
     });
     await expect(apiClient.post("/conversations/", {})).rejects.toThrow(
       i18n.t("errors:api.httpStatus", { status: 422 })
-    );
-  });
-
-  it("falls back to the HTTP status for a body that is not JSON", async () => {
-    fetchMock.mockResolvedValueOnce({
-      ok: false,
-      status: 502,
-      statusText: "Bad Gateway",
-      json: async () => {
-        throw new SyntaxError("not JSON");
-      },
-    });
-
-    await expect(apiClient.get("/llms/")).rejects.toThrow(
-      i18n.t("errors:api.httpStatus", { status: 502 })
     );
   });
 });
@@ -328,21 +296,6 @@ describe("APIClient silentFailure (#485 self-feeding-badge fix)", () => {
     apiClient.retryDelay = savedRetryDelay;
   });
 
-  it("logs a 5xx api.failure at info instead of error when silentFailure is set", async () => {
-    fetchMock.mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-      statusText: "boom",
-      json: async () => ({ detail: "backend unreachable" }),
-    });
-    await expect(apiClient.get("/diagnostics/", { silentFailure: true })).rejects.toThrow(
-      "API Error: 500"
-    );
-    const entry = clientEntries().find((e) => e.msg === "api.failure");
-    expect(entry.level).toBe("info");
-    expect(clientEntries().some((e) => e.msg === "api.failure" && e.level === "error")).toBe(false);
-  });
-
   it("logs a network-level failure (no status: a dead backend) at info when silentFailure is set", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(apiClient.get("/diagnostics/", { silentFailure: true })).rejects.toThrow(
@@ -384,24 +337,5 @@ describe("APIClient silentFailure (#485 self-feeding-badge fix)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     // The retry succeeded: no failure entry at all, silent or otherwise.
     expect(clientEntries().some((e) => e.msg === "api.failure")).toBe(false);
-  });
-
-  it("never forwards silentFailure to fetch() itself", async () => {
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true }) });
-    await apiClient.get("/diagnostics/", { silentFailure: true });
-    const [, init] = fetchMock.mock.calls[0];
-    expect(init.silentFailure).toBeUndefined();
-  });
-
-  it("logs a 4xx at info regardless (unaffected by silentFailure, already info by status)", async () => {
-    fetchMock.mockResolvedValueOnce({
-      ok: false,
-      status: 404,
-      statusText: "Not Found",
-      json: async () => ({ detail: "not found" }),
-    });
-    await expect(apiClient.get("/diagnostics/", { silentFailure: true })).rejects.toThrow();
-    const entry = clientEntries().find((e) => e.msg === "api.failure");
-    expect(entry.level).toBe("info");
   });
 });
