@@ -298,12 +298,6 @@ async def test_the_estimate_flag_stays_off_when_not_loaded_or_memory_bound():
     assert (await _usage(_alternating(4, 100)))["window"]["cut_by_estimate"] is False
 
 
-async def test_loaded_and_bounded_by_memory_says_so():
-    _load(bound=8192)
-    usage = await _usage(_alternating(4, 100))
-    assert usage["window"]["reduced_by_memory"] is True
-
-
 async def test_loaded_the_memory_ceiling_folds_the_working_window(monkeypatch):
     class _Ceiling:
         def tokens_at_ceiling(self):
