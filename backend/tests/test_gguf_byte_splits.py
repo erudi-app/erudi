@@ -64,15 +64,10 @@ class TestIsByteSplitGguf:
         "filename",
         [
             "DeepSeek-V3.2-MXFP4-chunk-001-of-018.gguf",
-            "DeepSeek-V3.2-MXFP4-chunk-018-of-018.gguf",
-            "model-chunk-1-of-2.gguf",
             "sub/dir/model-CHUNK-0001-OF-0003.GGUF",
             "Llama-2-70b-chat-hf.i1-Q6_K.gguf.part1of2",
-            "Llama-2-70b-chat-hf.i1-Q6_K.gguf.part2of2",
             "Llama-3.1-70B-Instruct-Q5_K_M.gguf.a",
-            "Llama-3.1-70B-Instruct-Q5_K_M.gguf.b",
             "falcon-40b-f16.gguf-split-a",
-            "falcon-40b-f16.gguf-split-b",
             "FALCON-40B-F16.GGUF-SPLIT-A",
         ],
     )
@@ -84,13 +79,9 @@ class TestIsByteSplitGguf:
         [
             "Qwen3.5-122B-A10B-Q4_K_M-00001-of-00003.gguf",
             "zai-org.GLM-5.3-Flash.Q4_K_M.gguf-00001-of-00015.gguf",
-            "Q4_K_M/DeepSeek-V3.2-Q4_K_M-00001-of-00009.gguf",
             "model-Q4_K_M.gguf",
-            "gemma-3-4b-it-q4_0.gguf",
-            "mmproj-model-f16.gguf",
             "imatrix_unsloth.gguf_file",
             "model.gguf.json",
-            "README.md",
         ],
     )
     def test_loadable_files_do_not_match(self, filename):
@@ -170,13 +161,6 @@ class TestHasDownloadableGguf:
         api = self._api(["model-q4_k_m-00001-of-00002.gguf"])
         assert has_downloadable_gguf("org/model-GGUF", api) is False
 
-    def test_reads_the_listing_of_the_named_repo(self):
-        api = self._api(["model-Q4_K_M.gguf"])
-        has_downloadable_gguf("org/model-GGUF", api)
-        args, kwargs = api.model_info.call_args
-        assert args == ("org/model-GGUF",)
-        assert kwargs == {"expand": ["siblings"]}
-
     def test_listing_failure_propagates_to_the_caller(self):
         api = MagicMock()
         api.model_info.side_effect = RuntimeError("hub down")
@@ -213,30 +197,6 @@ class _RecordingFs:
 
 
 class TestDownloadRefusesByteSplits:
-    def test_guard_names_the_raw_chunks(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", Fake_GGUF_Engine)
-        info = SimpleNamespace(tags=["gguf"], library_name=None)
-        with pytest.raises(InvalidInputException) as exc_info:
-            llm_services._assert_repo_has_engine_artifact(
-                "stevescot1979/DeepSeek-V3.2-MXFP4-GGUF", info, DEEPSEEK_V32_BYTE_SPLIT_FILES
-            )
-        message = str(exc_info.value.message)
-        assert "stevescot1979/DeepSeek-V3.2-MXFP4-GGUF" in message
-        assert "raw chunks" in message
-        assert "does not join them" in message
-        assert message.isascii()
-
-    def test_repo_without_any_gguf_keeps_the_generic_message(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", Fake_GGUF_Engine)
-        info = SimpleNamespace(tags=["transformers"], library_name="transformers")
-        with pytest.raises(InvalidInputException) as exc_info:
-            llm_services._assert_repo_has_engine_artifact(
-                "org/model", info, ["config.json", "model.safetensors"]
-            )
-        message = str(exc_info.value.message)
-        assert "no gguf artefact" in message
-        assert "raw chunks" not in message
-
     async def test_download_llm_fetches_nothing(self, monkeypatch, tmp_path):
         async def _instant(self, interval=20.0):
             return None

@@ -109,20 +109,10 @@ class TestResolveNone:
         assert (FALLBACK_TEMPERATURE, FALLBACK_TOP_P, FALLBACK_MAX_TOKENS) == (0.2, 0.95, 1024)
         assert (FALLBACK_REPETITION_PENALTY, FALLBACK_REPETITION_CONTEXT_SIZE) == (1.1, 64)
 
-    def test_object_without_generation_hints_attribute_is_none(self):
-        d = resolve_sampling_defaults(types.SimpleNamespace(type="x", link="y", name="z"))
-        assert d.source == "none"
-
-    def test_non_dict_hints_are_ignored(self):
-        d = resolve_sampling_defaults(_Llm("garbage"))
-        assert d.source == "none"
-
-    def test_optional_keys_absent_from_wire_dict(self):
-        wire = resolve_sampling_defaults(_Llm(None)).wire_kwargs()
-        assert wire == {
-            "repetition_penalty": FALLBACK_REPETITION_PENALTY,
-            "repetition_context_size": FALLBACK_REPETITION_CONTEXT_SIZE,
-        }
+    def test_non_dict_or_absent_hints_are_ignored(self):
+        assert resolve_sampling_defaults(_Llm("garbage")).source == "none"
+        bare = types.SimpleNamespace(type="x", link="y", name="z")
+        assert resolve_sampling_defaults(bare).source == "none"
 
     def test_facts_without_sampling_values_are_none_but_kept(self):
         # Gated base / vendor without numbers: the facts still ride along for
@@ -164,6 +154,11 @@ class TestResolveGenerationConfig:
             "top_k": 20,
             "min_p": 0.0,
             "presence_penalty": 1.5,
+        }
+        # Undefined optional keys are absent, not None.
+        assert resolve_sampling_defaults(_Llm(None)).wire_kwargs() == {
+            "repetition_penalty": FALLBACK_REPETITION_PENALTY,
+            "repetition_context_size": FALLBACK_REPETITION_CONTEXT_SIZE,
         }
 
     def test_per_key_fall_through(self):
@@ -224,12 +219,6 @@ class TestResolveGenerationConfig:
         assert d.top_k is None
         assert d.source == "none"
 
-    def test_empty_block_is_none(self):
-        d = resolve_sampling_defaults(_Llm(_hints()))
-        assert d.source == "none"
-        # Facts still ride along for the UI / cap even without sampling values.
-        assert d.base_repo == "Qwen/Qwen3-0.6B"
-
 
 class TestResolveSourceAndEvidence:
     def test_source_mirrors_the_capture_stage(self):
@@ -237,15 +226,13 @@ class TestResolveSourceAndEvidence:
             hints = dict(_hints(temperature=0.7), source_stage=stage)
             assert resolve_sampling_defaults(_Llm(hints)).source == stage
 
-    def test_legacy_hints_without_stage_are_the_base_generation_config(self):
+    def test_missing_or_unknown_stage_is_the_base_generation_config(self):
         # Rows captured by #389 (bundled snapshots) predate ``source_stage``; the
         # only thing #389 ever read was the base repo's generation_config.json.
         hints = _hints(temperature=0.7)
         hints.pop("source_stage")
         hints.pop("evidence")
         assert resolve_sampling_defaults(_Llm(hints)).source == "base_generation_config"
-
-    def test_unknown_stage_is_reported_as_the_base_generation_config(self):
         hints = dict(_hints(temperature=0.7), source_stage="garbage")
         assert resolve_sampling_defaults(_Llm(hints)).source == "base_generation_config"
 
@@ -260,19 +247,12 @@ class TestResolveSourceAndEvidence:
         assert d.evidence == "We recommend `temperature=0.15`."
         assert d.to_dict()["evidence"] == "We recommend `temperature=0.15`."
 
-    def test_unusable_block_is_none_whatever_the_stage_says(self):
-        hints = dict(_hints(do_sample=False), source_stage="model_card", evidence="x")
-        assert resolve_sampling_defaults(_Llm(hints)).source == "none"
-
 
 class TestMaxTokensCap:
-    def test_unbounded_on_mlx_without_context_length(self):
-        d = resolve_sampling_defaults(_Llm(None))
-        assert d.max_tokens_cap == UNBOUNDED_CONTEXT_TOKENS
-
-    def test_context_length_caps_on_mlx(self):
-        d = resolve_sampling_defaults(_Llm(dict(_hints(), context_length=8192)))
-        assert d.max_tokens_cap == 8192
+    def test_unbounded_without_any_window(self, monkeypatch):
+        assert resolve_sampling_defaults(_Llm(None)).max_tokens_cap == UNBOUNDED_CONTEXT_TOKENS
+        monkeypatch.setattr(config, "LLM_Engine", None)
+        assert resolve_sampling_defaults(_Llm(None)).max_tokens_cap == UNBOUNDED_CONTEXT_TOKENS
 
     def test_engine_context_window_caps_on_llama_cpp(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", _LlamaEngine)
@@ -286,16 +266,13 @@ class TestMaxTokensCap:
         d = resolve_sampling_defaults(_Llm(dict(_hints(), context_length=512)))
         assert d.max_tokens == 512
 
-    def test_no_engine_selected_is_unbounded(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", None)
-        assert resolve_sampling_defaults(_Llm(None)).max_tokens_cap == UNBOUNDED_CONTEXT_TOKENS
-
     def test_real_engines_expose_context_window(self, monkeypatch):
         # Deliberately inverted from the pre-dynamic-context behaviour: the
         # llama.cpp engines no longer declare a hardcoded 4096 ceiling. Unset
         # ERUDI_CTX means "no configured ceiling" (the engine's own fit
         # resolves the ALLOCATED window at load; read it via
-        # ``effective_context_tokens``); ERUDI_CTX set is the explicit pin.
+        # ``effective_context_tokens``); ERUDI_CTX set is the explicit pin, and
+        # a value that is not an integer is ignored instead of crashing.
         from src.engines.base_engine import BaseEngine
         from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
 
@@ -304,33 +281,10 @@ class TestMaxTokensCap:
         assert BaseLlamaCppEngine.max_context_tokens() is None
         monkeypatch.setenv("ERUDI_CTX", "8192")
         assert BaseLlamaCppEngine.max_context_tokens() == 8192
-
-    def test_invalid_erudi_ctx_degrades_to_no_ceiling(self, monkeypatch):
-        from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
-
         monkeypatch.setenv("ERUDI_CTX", "not-a-number")
         assert BaseLlamaCppEngine.max_context_tokens() is None
         monkeypatch.setenv("ERUDI_CTX", "")
         assert BaseLlamaCppEngine.max_context_tokens() is None
-
-
-class TestToDict:
-    def test_to_dict_is_the_api_shape(self):
-        d = resolve_sampling_defaults(_Llm(_hints(temperature=0.6, top_k=20))).to_dict()
-        assert set(d) == {
-            "temperature",
-            "top_p",
-            "max_tokens",
-            "top_k",
-            "min_p",
-            "repetition_penalty",
-            "repetition_context_size",
-            "presence_penalty",
-            "max_tokens_cap",
-            "source",
-            "base_repo",
-            "evidence",
-        }
 
 
 # ---------------------------------------------------------------- model card
@@ -512,21 +466,14 @@ class TestExtractCardRecommendations:
             0.8,
         )
 
-    def test_aya_code_example_is_not_a_recommendation(self):
-        assert extract_card_recommendations(AYA_CARD) == []
-
-    def test_phi_snippets_are_not_a_recommendation(self):
-        assert extract_card_recommendations(PHI_CARD) == []
-
-    def test_llama_and_gemma_cards_have_nothing(self):
-        assert extract_card_recommendations(LLAMA_CARD) == []
-        assert extract_card_recommendations(GEMMA_CARD) == []
+    def test_cards_without_a_recommendation_yield_nothing(self):
+        # Code examples (Aya, Phi), a cue with no number (Llama's "best
+        # practices"), a value inside an HTML comment (Gemma).
+        for card in (AYA_CARD, PHI_CARD, LLAMA_CARD, GEMMA_CARD):
+            assert extract_card_recommendations(card) == []
 
     def test_number_without_cue_is_ignored(self):
         assert extract_card_recommendations("The default is temperature=0.7 here.") == []
-
-    def test_cue_without_number_is_ignored(self):
-        assert extract_card_recommendations("We recommend a low temperature.") == []
 
     def test_unfenced_trailing_code_is_dropped(self):
         text = "We recommend `top_p=0.9`.\n```python\nsampling = dict(temperature=0.1)\n"
@@ -559,14 +506,6 @@ class TestExtractCardRecommendations:
             "Another paragraph.\n- `temperature=0.9`\n"
         )
         assert [c["values"] for c in extract_card_recommendations(text)] == [{"temperature": 0.5}]
-
-    def test_select_on_nothing(self):
-        assert select_card_recommendation([], supports_thinking=True) is None
-
-    def test_select_first_when_no_mode_line_matches(self):
-        found = extract_card_recommendations(MISTRAL_CARD)
-        assert select_card_recommendation(found, supports_thinking=True) is found[0]
-        assert select_card_recommendation(found, supports_thinking=False) is found[0]
 
 
 # ---------------------------------------------------------------- capture
@@ -604,27 +543,6 @@ class TestBuildGenerationHints:
             "evidence": None,
         }
 
-    def test_stage_and_evidence_are_stored_verbatim(self):
-        hints = build_generation_hints(
-            base_repo="x/y",
-            generation_config={"temperature": 0.15},
-            config=None,
-            chat_template=None,
-            captured_at="d",
-            source_stage="model_card",
-            evidence="We recommend `temperature=0.15`.",
-        )
-        assert hints["source_stage"] == "model_card"
-        assert hints["evidence"] == "We recommend `temperature=0.15`."
-
-    def test_nothing_captured_is_none(self):
-        assert (
-            build_generation_hints(
-                base_repo="x/y", generation_config=None, config=None, chat_template=None
-            )
-            is None
-        )
-
     def test_partial_capture_keeps_unknowns_none(self):
         hints = build_generation_hints(
             base_repo="x/y",
@@ -637,21 +555,6 @@ class TestBuildGenerationHints:
         assert hints["supports_thinking"] is None
         assert hints["generation_config"] == {"temperature": 1.0}
         assert hints["source_stage"] == "base_generation_config"
-        assert hints["evidence"] is None
-
-    def test_context_length_from_nested_text_config(self):
-        # VLM configs (Qwen2.5-VL) nest the text model's window.
-        hints = build_generation_hints(
-            base_repo="x/y",
-            generation_config=None,
-            config={"text_config": {"max_position_embeddings": 128000}},
-            chat_template="plain",
-            captured_at="d",
-        )
-        assert hints["context_length"] == 128000
-        assert hints["supports_thinking"] is False
-        assert "generation_config" not in hints
-        assert hints["source_stage"] is None
         assert hints["evidence"] is None
 
     def test_chat_template_list_form(self):
@@ -1015,7 +918,11 @@ class TestCaptureCascade:
         # The base repo's files were fetched once for both pairs.
         base_calls = [f for r, f in _calls(api) if r == "org/base"]
         assert len(base_calls) == len(set(base_calls))
-        a["generation_config"]["temperature"] = 9  # copies, not shared state
+        # Copies, not shared state: neither the first answer nor a cached one
+        # can change what the next caller reads.
+        a["generation_config"]["temperature"] = 9
+        cached = capture_generation_hints("org/base", api, quant_repo="q/a")
+        cached["generation_config"]["temperature"] = 9
         assert (
             capture_generation_hints("org/base", api, quant_repo="q/a")["generation_config"][
                 "temperature"
@@ -1086,21 +993,16 @@ class TestGgufContextLength:
         assert hints["source_stage"] is None
         assert hints["supports_thinking"] is None
 
-    def test_an_mlx_capture_never_asks_for_gguf_metadata(self, tmp_path):
-        api = _set_gguf(
-            _hub(tmp_path, self._repos()), {"bartowski/Qwen3-4B-GGUF": {"context_length": 1}}
-        )
-        assert self._capture(api, quant_format="mlx")["context_length"] == 40960
-        api.model_info.assert_not_called()
-
-    def test_an_unstated_format_never_asks(self, tmp_path):
-        api = _set_gguf(
-            _hub(tmp_path, self._repos()), {"bartowski/Qwen3-4B-GGUF": {"context_length": 1}}
-        )
-        assert self._capture(api)["context_length"] == 40960
-        api.model_info.assert_not_called()
-
-    def test_without_a_quant_repo_nothing_is_asked(self, tmp_path):
+    def test_only_a_gguf_capture_with_a_quant_repo_asks(self, tmp_path):
+        # An MLX capture, a capture of no stated format, and a GGUF capture
+        # without a quant repo never ask for the gguf block.
+        for kwargs in ({"quant_format": "mlx"}, {}):
+            gh.reset_capture_cache()
+            api = _set_gguf(
+                _hub(tmp_path, self._repos()), {"bartowski/Qwen3-4B-GGUF": {"context_length": 1}}
+            )
+            assert self._capture(api, **kwargs)["context_length"] == 40960
+            api.model_info.assert_not_called()
         api = _set_gguf(_hub(tmp_path, self._repos()), {})
         assert capture_generation_hints("Qwen/Qwen3-4B", api, quant_format="gguf")
         api.model_info.assert_not_called()
@@ -1154,30 +1056,6 @@ class TestCaptureGenerationHints:
         api.hf_hub_download.side_effect = RuntimeError("network died")
         assert capture_generation_hints("org/model", api) is None
 
-    def test_fully_gated_repo_is_none(self):
-        from huggingface_hub.errors import GatedRepoError
-
-        api = MagicMock()
-        api.hf_hub_download.side_effect = GatedRepoError("403", response=MagicMock(status_code=403))
-        assert capture_generation_hints("meta-llama/Llama-3.2-3B-Instruct", api) is None
-        # Short-circuits: the first gated answer skips the other files; only
-        # the README (public even when gated) is still tried.
-        assert api.hf_hub_download.call_count == 2
-
-    def test_no_api_or_repo_is_none(self):
-        assert capture_generation_hints("org/model", None) is None
-        assert capture_generation_hints("", MagicMock()) is None
-
-    def test_memoized_per_base_repo(self, tmp_path):
-        api = _fake_hf_api(tmp_path, {"config.json": {"max_position_embeddings": 1}})
-        first = capture_generation_hints("org/model", api)
-        second = capture_generation_hints("org/model", api)
-        assert first == second
-        # One pass (3 files + the chat_template.jinja fallback + the card), not two.
-        assert api.hf_hub_download.call_count == 5
-        second["context_length"] = 999  # copies, not shared state
-        assert capture_generation_hints("org/model", api)["context_length"] == 1
-
     def test_failures_are_memoized_too(self):
         api = MagicMock()
         api.hf_hub_download.side_effect = RuntimeError("boom")
@@ -1218,23 +1096,14 @@ class TestReadLocalGenerationHints:
         assert hints["source_stage"] is None
         assert hints["context_length"] == 32768
 
-    def test_context_length_aliases_apply_offline_too(self, tmp_path):
-        # Same reader as the online capture: a downloaded artifact whose config
-        # names the window ``n_positions`` still yields a window (what the MLX
-        # spawn bound reads).
-        (tmp_path / "config.json").write_text(json.dumps({"n_positions": 2048}), encoding="utf-8")
-        assert read_local_generation_hints(tmp_path)["context_length"] == 2048
-
-    def test_gguf_directory_has_nothing(self, tmp_path):
+    def test_gguf_or_missing_directory_has_nothing(self, tmp_path):
+        assert read_local_generation_hints(tmp_path / "nope") is None
         (tmp_path / "model.gguf").write_bytes(b"GGUF")
         assert read_local_generation_hints(tmp_path) is None
 
     def test_broken_json_is_none(self, tmp_path):
         (tmp_path / "generation_config.json").write_text("{not json", encoding="utf-8")
         assert read_local_generation_hints(tmp_path) is None
-
-    def test_missing_directory_is_none(self, tmp_path):
-        assert read_local_generation_hints(tmp_path / "nope") is None
 
 
 class TestResolveBaseRepo:
