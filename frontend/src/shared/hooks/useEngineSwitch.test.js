@@ -25,17 +25,22 @@ afterEach(() => {
 });
 
 describe("useEngineSwitch — waiting for a download being installed", () => {
-  it("says so while the refused cancel waits for the download to complete", async () => {
+  it("says so while the refused cancel waits for the download to complete, not before", async () => {
     const { DownloadModalContext } = await import("../../contexts/DownloadModalContext");
     const React = await import("react");
-    const wrapper = ({ children }) =>
-      React.createElement(
-        DownloadModalContext.Provider,
-        { value: { isDownloading: true, isCompleting: true, cancelDownload: vi.fn() } },
-        children
-      );
-    const { result } = renderHook(() => useEngineSwitch({ persist: vi.fn() }), { wrapper });
-    expect(result.current.waitingForDownload).toBe(true);
+    const waitingWhile = (download) => {
+      const wrapper = ({ children }) =>
+        React.createElement(
+          DownloadModalContext.Provider,
+          { value: { ...download, cancelDownload: vi.fn() } },
+          children
+        );
+      const { result } = renderHook(() => useEngineSwitch({ persist: vi.fn() }), { wrapper });
+      return result.current.waitingForDownload;
+    };
+    // A download still running is not yet one being installed.
+    expect(waitingWhile({ isDownloading: true, isCompleting: false })).toBe(false);
+    expect(waitingWhile({ isDownloading: true, isCompleting: true })).toBe(true);
   });
 });
 
