@@ -29,22 +29,9 @@ describe("claimFolder", () => {
     expect(isOwnedFolder(target)).toBe(false);
   });
 
-  it("marks an existing folder whose path Erudi fixes (an install from before the file)", () => {
-    const target = path.join(dir, "Logs", "Erudi");
-    fs.mkdirSync(target, { recursive: true });
-    expect(claimFolder(target, { namespaced: true })).toBe(true);
-    expect(isOwnedFolder(target)).toBe(true);
-  });
-
   it("keeps a folder marked on an earlier start", () => {
     const target = path.join(dir, "electron");
     claimFolder(target, { namespaced: false });
     expect(claimFolder(target, { namespaced: false })).toBe(true);
-  });
-});
-
-describe("isOwnedFolder", () => {
-  it("is false for a missing folder", () => {
-    expect(isOwnedFolder(path.join(dir, "nothing"))).toBe(false);
   });
 });

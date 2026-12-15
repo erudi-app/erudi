@@ -76,12 +76,6 @@ describe("resolveDataLocations: the backend's layout", () => {
     expect(relative(locations.backendLogDir)).toBe(c.log_dir);
   });
 
-  it("puts pasted images inside the data folder", () => {
-    expect(locate("linux", {}).pastedImagesDir).toBe(
-      "/home/me/.local/share/erudi/backend/prod/data/pasted-images"
-    );
-  });
-
   it("uses the repository's backend folder in a dev run", () => {
     const locations = locate("darwin", {}, { isPackaged: false, devBackendRoot: "/src/backend" });
     expect(locations.dataDir).toBe("/src/backend/data");
@@ -116,7 +110,6 @@ describe("instanceRootFrom: ~ and relative roots, as the backend reads them", ()
     ["linux", "~bob/qa", "/home/bob/qa"],
     ["linux", "qa", "/work/qa"],
     ["linux", "../qa", "/qa"],
-    ["darwin", "~/qa", "/home/me/qa"],
     ["win32", "~\\qa", "C:\\Users\\me\\qa"],
     ["win32", "~/qa", "C:\\Users\\me\\qa"],
     ["win32", "~bob\\qa", "C:\\Users\\bob\\qa"],

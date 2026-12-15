@@ -20,13 +20,10 @@ afterEach(() => {
 });
 
 describe("isClearAllDataAvailable", () => {
-  it("is offered by the installed app only", () => {
+  it("is offered by the installed app only, never by a run from source", () => {
     expect(isClearAllDataAvailable({ isPackaged: true })).toBe(true);
-  });
-
-  it("is never offered by a run from source, with or without ERUDI_DATA_ROOT", () => {
-    // Such a run spawns no backend, so it could not stop the one using the
-    // data it would delete.
+    // A run from source spawns no backend, so it could not stop the one using
+    // the data it would delete.
     expect(isClearAllDataAvailable({ isPackaged: false })).toBe(false);
   });
 });
