@@ -81,6 +81,45 @@ def _no_gc_freeze(monkeypatch):
     monkeypatch.setattr(gc, "freeze", lambda: None)
 
 
+_LOCAL_HOSTS = frozenset({"localhost", "0.0.0.0", "::1", "", None})
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_network(request, monkeypatch):
+    """A test resolves no host but this machine unless it is marked
+    ``network`` (the live Hugging Face API, opt-in) or ``mlx_only`` (the real
+    MLX fixture model). Any other lookup is refused, so nothing leaves the
+    machine, and the test fails at teardown naming the host: a test that
+    reaches huggingface.co by accident turns every CI leg red the day the
+    Hub is slow (#457).
+
+    Loopback stays open (the test's own servers, the throwaway Postgres).
+    Child processes are not covered: this guards the pytest process only.
+    """
+    import socket
+
+    if request.node.get_closest_marker("network") or request.node.get_closest_marker("mlx_only"):
+        yield
+        return
+    real_getaddrinfo = socket.getaddrinfo
+    reached = []
+
+    def _local_only(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name in _LOCAL_HOSTS or (isinstance(name, str) and name.startswith("127.")):
+            return real_getaddrinfo(host, *args, **kwargs)
+        reached.append(name)
+        raise socket.gaierror(socket.EAI_NONAME, f"test resolved a remote host: {name}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _local_only)
+    yield
+    if reached:
+        pytest.fail(
+            f"the test tried to reach {sorted(set(reached))}: stub the call, "
+            "or mark the test `network` if it is meant to hit the live service"
+        )
+
+
 @pytest.fixture(autouse=True)
 def _memory_observations_in_tmp(tmp_path, monkeypatch):
     """No test ever writes the user's ``memory_calibration.json``: the
