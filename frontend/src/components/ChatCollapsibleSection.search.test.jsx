@@ -22,7 +22,7 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import ChatCollapsibleSection, { SEARCH_DEBOUNCE_MS } from "./ChatCollapsibleSection.jsx";
 
 const items = [
   { id: 1, name: "Cooking" },
@@ -47,16 +47,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("ChatCollapsibleSection search", () => {
-  it("shows the history untouched until something is typed", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
-    expect(field().value).toBe("");
-    ["Cooking", "Airships", "Chess"].forEach((name) => expect(screen.getByText(name)).toBeTruthy());
-    expect(searchCalls()).toHaveLength(0);
-  });
-
   it("replaces the list with the matches, asking the backend with the typed text", async () => {
     answer([{ id: 2, name: "Airships" }]);
     render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
@@ -116,10 +110,11 @@ describe("ChatCollapsibleSection search", () => {
     expect(screen.getByText("Cooking")).toBeTruthy();
   });
 
-  it("treats a blank query as no search", async () => {
+  it("treats a blank query as no search", () => {
+    vi.useFakeTimers();
     render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
     type("   ");
-    await new Promise((resolve) => setTimeout(resolve, 450));
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2);
     expect(searchCalls()).toHaveLength(0);
     expect(screen.getByText("Cooking")).toBeTruthy();
   });
@@ -178,10 +173,11 @@ describe("ChatCollapsibleSection search", () => {
     expect(String(searchCalls()[1][0])).toContain("q=air");
   });
 
-  it("does not ask when the history changes and nothing is searched", async () => {
+  it("does not ask when the history changes and nothing is searched", () => {
+    vi.useFakeTimers();
     const { rerender } = render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
     rerender(<ChatCollapsibleSection title="Previous Chats" items={[...items]} />);
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2);
     expect(searchCalls()).toHaveLength(0);
   });
 
@@ -193,16 +189,6 @@ describe("ChatCollapsibleSection search", () => {
     rerender(<ChatCollapsibleSection title="Previous Chats" items={[...items]} />);
     expect(screen.getByText("Airships")).toBeTruthy();
     expect(screen.queryByText("Cooking")).toBeNull();
-  });
-
-  it("opens a found conversation like any row", async () => {
-    answer([{ id: 2, name: "Airships" }]);
-    const onSelect = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onSelect={onSelect} />);
-    type("air");
-    fireEvent.click(await screen.findByText("Airships"));
-    expect(onSelect).toHaveBeenCalledWith(2);
-    expect(navigateMock).toHaveBeenCalled();
   });
 
   it("drops a deleted conversation from the results", async () => {

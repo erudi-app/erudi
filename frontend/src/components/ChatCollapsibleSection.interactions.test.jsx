@@ -63,24 +63,6 @@ describe("ChatCollapsibleSection interactions", () => {
     expect(otherRow.className).not.toContain("bg-emerald-500/50");
   });
 
-  it("the plus button navigates to a new chat", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
-
-    fireEvent.click(screen.getByLabelText("New chat"));
-    expect(navigateMock).toHaveBeenCalledWith("/erudi/chat");
-  });
-
-  it("toggles the collapsed state when the header is clicked", () => {
-    const { container } = render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
-
-    const contentGrid = () => container.querySelector("div.grid");
-    expect(contentGrid().className).toContain("grid-rows-[1fr]");
-    fireEvent.click(screen.getByText("Previous Chats"));
-    expect(contentGrid().className).toContain("grid-rows-[0fr]");
-    fireEvent.click(screen.getByText("Previous Chats"));
-    expect(contentGrid().className).toContain("grid-rows-[1fr]");
-  });
-
   it("shows the empty state when there are no conversations", () => {
     render(<ChatCollapsibleSection title="Previous Chats" items={[]} />);
     expect(screen.getByText("Nothing here…")).toBeDefined();

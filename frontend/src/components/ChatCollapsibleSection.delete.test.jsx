@@ -44,21 +44,6 @@ afterEach(() => {
 });
 
 describe("ChatCollapsibleSection delete (#228)", () => {
-  it("fires exactly one DELETE and one onDelete when the delete is confirmed", async () => {
-    const onDelete = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
-
-    // Open the confirm modal, then confirm the delete.
-    fireEvent.click(screen.getByLabelText("Delete conversation"));
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-
-    await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
-
-    expect(deleteCalls()).toHaveLength(1);
-    expect(String(deleteCalls()[0][0])).toContain("/conversations/7");
-    expect(onDelete).toHaveBeenCalledWith("7");
-  });
-
   it("drops the unsent draft of the deleted conversation, only once the delete succeeded", async () => {
     const empty = { images: [], imagePaths: [], attachments: [] };
     setDraft("7", { ...empty, text: "unsent" });
@@ -183,7 +168,7 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     await waitFor(() => expect(getSnapshot("7").live?.user.content).toBe("two"));
   });
 
-  it("sends no second DELETE while the first one is on its way", async () => {
+  it("fires exactly one DELETE and one onDelete, even when confirmed again while it is on its way", async () => {
     let answer;
     tracedFetchMock.mockImplementation(
       () =>
@@ -195,15 +180,18 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     const onDelete = vi.fn();
     render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
 
+    // Open the confirm modal, then confirm the delete.
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteCalls()).toHaveLength(1));
+    expect(String(deleteCalls()[0][0])).toContain("/conversations/7");
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(deleteCalls()).toHaveLength(1);
     answer({ ok: true });
     await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+    expect(onDelete).toHaveBeenCalledWith("7");
     expect(window.alert).not.toHaveBeenCalled();
   });
 });
