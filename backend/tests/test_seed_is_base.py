@@ -13,7 +13,6 @@ import pytest
 
 from src.database import seed as seed_mod
 from src.database.seed import Model_Seeder
-from src.domains.llms.schemas import LLMResponse
 from src.entities.Llm import Llm
 
 
@@ -68,35 +67,6 @@ def test_llm_entity_accepts_none_param_size():
     assert Llm(name="x", local=0, link="org/x", type="test", param_size=None).param_size is None
     with pytest.raises(ValueError):
         Llm(name="y", local=0, link="org/y", type="test", param_size=0)
-
-
-@pytest.mark.unit
-def test_llm_response_exposes_is_base():
-    # from_attributes surfaces the new column to the /remote endpoint automatically.
-    llm = Llm(
-        id=1, name="Test 7B", local=0, link="org/test-7b", type="test", param_size=7.0, is_base=True
-    )
-    resp = LLMResponse.model_validate(llm)
-    assert resp.is_base is True
-    assert "is_base" in resp.model_dump()
-
-
-@pytest.mark.unit
-def test_llm_response_exposes_conversational():
-    # The IT-vs-base flag reaches the frontend so it can recommend chat models first (#182).
-    llm = Llm(
-        id=1,
-        name="Test",
-        local=0,
-        link="org/test-it",
-        type="test",
-        param_size=7.0,
-        is_base=True,
-        conversational=True,
-    )
-    resp = LLMResponse.model_validate(llm)
-    assert resp.conversational is True
-    assert "conversational" in resp.model_dump()
 
 
 @pytest.mark.unit

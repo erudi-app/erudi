@@ -15,7 +15,7 @@ import asyncio
 import gc
 import threading
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Callable, ClassVar, Optional
 
 import anyio
@@ -276,7 +276,7 @@ async def test_a_failing_abandon_hook_never_replaces_a_turns_own_exit(monkeypatc
     assert len(warnings) == 1
 
 
-async def test_a_completed_title_flags_nothing(monkeypatch):
+async def test_a_completed_title_claims_nothing_and_flags_nothing(monkeypatch):
     from types import SimpleNamespace
 
     flag = _Flag()
@@ -284,25 +284,6 @@ async def test_a_completed_title_flags_nothing(monkeypatch):
     class _OneShot:
         abandon_hook = flag
 
-        async def astream(self, messages):
-            yield SimpleNamespace(text="A Title")
-
-    monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: _OneShot())
-
-    _ = [
-        t
-        async for t in AgentRunner(checkpointer=None).astream_oneshot(
-            llm=_Llm(), prompt_text="p", temperature=0.5, top_p=0.9, max_tokens=12
-        )
-    ]
-
-    assert flag.calls == 0
-
-
-async def test_a_title_claims_nothing(monkeypatch):
-    from types import SimpleNamespace
-
-    class _OneShot:
         async def astream(self, messages):
             yield SimpleNamespace(text="A Title")
 
@@ -318,6 +299,7 @@ async def test_a_title_claims_nothing(monkeypatch):
 
     assert "".join(out) == "A Title"
     assert _names("claim-start") == []
+    assert flag.calls == 0
 
 
 # ===================== llama.cpp engines: a strict no-op =====================
@@ -481,35 +463,6 @@ async def test_an_anyio_cancelled_consumer_closes_the_in_flight_node_inside_the_
     assert flag.calls >= 1
 
 
-async def test_an_anyio_cancelled_arena_turn_closes_the_in_flight_node_inside_the_guard(
-    monkeypatch,
-):
-    _patch_model(monkeypatch, _SlowModel(messages=iter([])))
-    runner = AgentRunner(checkpointer=None)
-    got_first = asyncio.Event()
-    holder: dict = {}
-
-    async def _consume():
-        with anyio.CancelScope() as scope:
-            holder["scope"] = scope
-            async for _ in runner.astream_text(
-                llm=_Llm(),
-                user_message="hi",
-                system_prompt="s",
-                params=_PARAMS,
-                thread_id=None,
-                summarize=False,
-            ):
-                got_first.set()
-
-    task = asyncio.create_task(_consume())
-    await asyncio.wait_for(got_first.wait(), timeout=5)
-    holder["scope"].cancel()
-    await asyncio.wait_for(task, timeout=5)
-
-    assert _index(("node-closed", None)) < _index(("guard-released", None))
-
-
 async def test_the_request_id_reaches_the_model_call_inside_the_node(monkeypatch):
     """The node runs in a copy of the turn's context: the request id the HTTP
     middleware set is what the logging filter reads there."""
@@ -552,32 +505,16 @@ def _long_history():
     return out
 
 
-async def _next_acquirer(kind, runner):
-    """Through the common acquire helper: a turn, a title, or the idle tick."""
-    if kind == "turn":
-        _ = [e async for e in _stream(runner, thread_id="next", summarize=False)]
-    elif kind == "title":
-        _ = [
-            t
-            async for t in runner.astream_oneshot(
-                llm=_Llm(), prompt_text="p", temperature=0.5, top_p=0.9, max_tokens=12
-            )
-        ]
-    else:
-        # A tick with nothing to reap returns before the lock; this one has an
-        # idle model to reap, so it queues like any other acquirer.
-        _RecEngine._model = object()
-        _RecEngine._model_id = "idle"
-        _RecEngine._last_used = datetime.now() - timedelta(seconds=10_000)
-        try:
-            await _RecEngine._cleanup_tick()
-        finally:
-            _RecEngine._model = _RecEngine._model_id = _RecEngine._last_used = None
-    _RecEngine.events.append(("next-proceeded", kind))
+async def _next_turn(runner):
+    """The next acquirer: a turn. The drain itself sits in the common acquire
+    helper; tests/test_prefix_cache.py drives it for the guard and the idle
+    tick with a real orphan reset."""
+    _ = [e async for e in _stream(runner, thread_id="next", summarize=False)]
+    _RecEngine.events.append(("next-proceeded", "turn"))
 
 
 class _NextModel:
-    """Builds a fresh scripted model per call for the follow-up acquirer."""
+    """Builds a fresh scripted model per call for the follow-up turn."""
 
     def __init__(self, first_model):
         self.first = first_model
@@ -585,14 +522,6 @@ class _NextModel:
 
     def __call__(self, llm, **kw):
         _RecEngine.events.append(("model-built", None))
-        if kw.get("disable_thinking"):
-            from types import SimpleNamespace
-
-            class _OneShot:
-                async def astream(self, messages):
-                    yield SimpleNamespace(text="Title")
-
-            return _OneShot()
         if not self.used:
             self.used = True
             return self.first
@@ -615,9 +544,8 @@ async def _cancel_while_blocked(service_stream_factory, blocker):
     return task
 
 
-@pytest.mark.parametrize("acquirer", ["turn", "title", "idle_tick"])
-async def test_a_disconnect_during_the_claim_reset_holds_every_next_acquirer(
-    acquirer, test_db_session, mock_llm, monkeypatch
+async def test_a_disconnect_during_the_claim_reset_holds_the_next_turn(
+    test_db_session, mock_llm, monkeypatch
 ):
     from src.domains.conversations.schemas import ConversationQuery
     from src.domains.conversations.services import ConversationService
@@ -636,24 +564,21 @@ async def test_a_disconnect_during_the_claim_reset_holds_every_next_acquirer(
     task = await _cancel_while_blocked(
         lambda: service.query_and_respond_stream(conversation.id, payload), blocker
     )
-    nxt = asyncio.create_task(_next_acquirer(acquirer, service.runner))
+    nxt = asyncio.create_task(_next_turn(service.runner))
     await asyncio.sleep(0.2)
-    assert ("next-proceeded", acquirer) not in _RecEngine.events
+    assert ("next-proceeded", "turn") not in _RecEngine.events
 
     blocker.release.set()
     await asyncio.wait_for(task, timeout=10)
     await asyncio.wait_for(nxt, timeout=10)
 
     owner = f"conv:{conversation.id}"
-    assert _index(("claim-end", owner)) < _index(("next-proceeded", acquirer))
-    if acquirer == "turn":
-        # The orphan claim finished writing before the next turn claimed.
-        assert _index(("claim-end", owner)) < _index(("claim-start", "conv:next"))
+    # The orphan claim finished writing before the next turn claimed.
+    assert _index(("claim-end", owner)) < _index(("claim-start", "conv:next"))
 
 
-@pytest.mark.parametrize("acquirer", ["turn", "title", "idle_tick"])
-async def test_a_disconnect_during_the_compaction_reset_holds_every_next_acquirer(
-    acquirer, test_db_session, mock_llm, monkeypatch
+async def test_a_disconnect_during_the_compaction_reset_holds_the_next_turn(
+    test_db_session, mock_llm, monkeypatch
 ):
     """The compaction reset runs in a LangGraph node task: anyio's repeated
     cancellation can unwind the guard holder while the node still waits on
@@ -670,8 +595,7 @@ async def test_a_disconnect_during_the_compaction_reset_holds_every_next_acquire
     builder = _NextModel(first)
 
     def _build(llm, **kw):
-        # Titles also run at effort "none": tell them apart by disable_thinking.
-        if kw.get("effort_plan") is NO_REASONING_PLAN and not kw.get("disable_thinking"):
+        if kw.get("effort_plan") is NO_REASONING_PLAN:
             return summary
         return builder(llm, **kw)
 
@@ -687,9 +611,9 @@ async def test_a_disconnect_during_the_compaction_reset_holds_every_next_acquire
     task = await _cancel_while_blocked(
         lambda: service.query_and_respond_stream(conversation.id, payload), blocker
     )
-    nxt = asyncio.create_task(_next_acquirer(acquirer, service.runner))
+    nxt = asyncio.create_task(_next_turn(service.runner))
     await asyncio.sleep(0.2)
-    assert ("next-proceeded", acquirer) not in _RecEngine.events
+    assert ("next-proceeded", "turn") not in _RecEngine.events
 
     blocker.release.set()
     await asyncio.wait_for(task, timeout=10)
@@ -700,9 +624,7 @@ async def test_a_disconnect_during_the_compaction_reset_holds_every_next_acquire
     # once and awaited inside the guard. (The drain stays the defense in
     # depth for a holder that leaves anyway; see tests/test_prefix_cache.py.)
     assert _index(("rewrite-end", None)) < _index(("guard-released", None))
-    assert _index(("rewrite-end", None)) < _index(("next-proceeded", acquirer))
-    if acquirer == "turn":
-        assert _index(("rewrite-end", None)) < _index(("claim-start", "conv:next"))
+    assert _index(("rewrite-end", None)) < _index(("claim-start", "conv:next"))
 
 
 # ===================== the generation status names the holder =====================

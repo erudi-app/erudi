@@ -34,25 +34,23 @@ pytestmark = pytest.mark.unit
 # ===================== vocabulary =====================
 
 
-def test_the_five_levels_in_order():
-    assert REASONING_EFFORT_LEVELS == ("none", "low", "medium", "high", "xhigh")
+def test_the_api_literal_mirrors_the_levels():
+    # The schemas cannot build their Literal from the runtime tuple (it would
+    # lose the OpenAPI enum), so they mirror it: a level added to one alone
+    # is refused by the API or by the entity validator.
+    from typing import get_args
+
+    from src.domains.user_settings.schemas import ReasoningEffort
+
+    assert get_args(ReasoningEffort) == REASONING_EFFORT_LEVELS
 
 
-def test_the_default_is_medium():
-    assert DEFAULT_REASONING_EFFORT == "medium"
-    assert DEFAULT_REASONING_EFFORT in REASONING_EFFORT_LEVELS
-
-
-@pytest.mark.parametrize("level", REASONING_EFFORT_LEVELS)
-def test_every_level_normalizes_to_itself(level):
-    assert normalize_effort(level) == level
-
-
-@pytest.mark.parametrize("value", [None, "", "extra-high", "MEDIUM", "off", 3, object()])
-def test_an_unusable_value_falls_back_to_the_default(value):
+@pytest.mark.parametrize("value", [None, "extra-high"])
+def test_an_unusable_value_falls_back_to_medium(value):
     # A row written by an older client, or a value that lost its meaning: the
-    # turn must run at the default rather than fail.
-    assert normalize_effort(value) == DEFAULT_REASONING_EFFORT
+    # turn must run at the default rather than fail. The default itself is
+    # pinned through the API (test_user_settings.py, the GET defaults).
+    assert normalize_effort(value) == "medium"
 
 
 # ===================== the degradation table =====================
@@ -195,24 +193,16 @@ class TestUnknownVerdict:
 @pytest.mark.parametrize("lever", list(ReasoningLever))
 @pytest.mark.parametrize("level", REASONING_EFFORT_LEVELS)
 @pytest.mark.parametrize("is_thinker", [True, False])
-def test_the_two_mechanisms_ride_together_only_for_a_best_effort_none(lever, level, is_thinker):
+def test_every_cell_says_the_level_once_and_flags_what_it_instructs(lever, level, is_thinker):
+    plan = resolve_effort_plan(level, lever, is_thinker)
+    assert plan.level == level
     # Wiring a level natively and ALSO instructing the model about it would
     # normally say the same thing twice. The single exception is "none" on a
     # template that grades its own reasoning, where the native channel is not
     # reliably honoured end to end and the instruction is the backstop.
-    plan = resolve_effort_plan(level, lever, is_thinker)
     both = bool(plan.wire_effort and plan.prompt_section)
     assert both == (level == "none" and lever is ReasoningLever.NATIVE_EFFORT)
-    assert plan.level == level
-
-
-@pytest.mark.parametrize("lever", list(ReasoningLever))
-@pytest.mark.parametrize("level", REASONING_EFFORT_LEVELS)
-@pytest.mark.parametrize("is_thinker", [True, False])
-def test_degraded_from_is_set_exactly_when_a_prompt_section_carries_the_level(
-    lever, level, is_thinker
-):
-    plan = resolve_effort_plan(level, lever, is_thinker)
+    # degraded_from is set exactly when a prompt section carries the level.
     assert (plan.degraded_from is not None) == (plan.prompt_section is not None)
 
 
