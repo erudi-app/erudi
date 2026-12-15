@@ -281,14 +281,23 @@ class TestRecoveryLoop:
         async def fake_probe():
             return None
 
+        real_sleep = asyncio.sleep
+
+        async def short_sleep(delay):
+            await real_sleep(min(delay, 0.02))
+
         monkeypatch.setattr(wd, "_wait_wake", flaky_wait)
         monkeypatch.setattr(wd, "_probe_ok", fake_probe)
         monkeypatch.setattr(db_core, "db_engine", test_db_engine)
+        # The loop's pause after an error (1 s) shortened, for the loop only.
+        monkeypatch.setattr(
+            wd, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": short_sleep})
+        )
 
         wd.start_watchdog(SimpleNamespace(state=SimpleNamespace()))
         try:
-            # First iteration raises inside the loop; the guard sleeps 1s and
-            # the loop must come back for a second _wait_wake call.
+            # First iteration raises inside the loop; the guard takes its
+            # pause and the loop must come back for a second _wait_wake call.
             for _ in range(30):
                 if len(calls) >= 2:
                     break
