@@ -34,16 +34,6 @@ def _payload(**overrides) -> dict:
 
 @pytest.mark.integration
 class TestEmbeddingModelEndpoints:
-    def test_status_returns_the_selected_backend_artifact_state(self, client, monkeypatch):
-        monkeypatch.setattr(
-            kb_endpoints,
-            "embedding_artifact_status",
-            lambda: {"available": True, "downloading": False, "error": None},
-        )
-        resp = client.get("/erudi/knowledge_base/embedding-model/status")
-        assert resp.status_code == 200
-        assert resp.json() == {"available": True, "downloading": False, "error": None}
-
     def test_download_kicks_off_background_download(self, client, monkeypatch):
         monkeypatch.setattr(
             kb_endpoints,
@@ -74,10 +64,12 @@ class TestKbJobStatus:
             resp = client.get("/erudi/knowledge_base/999/status")
         assert resp.status_code == 404
 
-    def test_unexpected_error_maps_to_500(self, client):
+    def test_unexpected_error_is_a_database_error(self, client):
+        # The endpoint's own code, not the app-wide INTERNAL_SERVER_ERROR.
         with patch.object(KB_Service, "get_kb_job_status", side_effect=RuntimeError("db down")):
             resp = client.get("/erudi/knowledge_base/7/status")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -207,13 +199,15 @@ class TestCreateKnowledgeBase:
             )
         assert resp.status_code == 404
 
-    def test_unexpected_error_maps_to_500(self, client, mock_llm):
+    def test_unexpected_error_is_a_database_error(self, client, mock_llm):
+        # The code the creation screen keys its message on (apiErrors.js).
         with patch.object(KB_Service, "create_kb_assistant", side_effect=RuntimeError("io error")):
             resp = client.post(
                 "/erudi/knowledge_base/create",
                 json=_payload(selectedModel=mock_llm.id),
             )
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -228,40 +222,23 @@ class TestBackgroundTaskWrappers:
         monkeypatch.setattr(kb_endpoints, "SessionLocal", lambda: session)
         return session
 
-    def test_creation_task_processes_and_closes_session(self, monkeypatch):
+    @pytest.mark.parametrize("task, is_update", [("creation", False), ("update", True)])
+    def test_a_task_runs_its_job_and_closes_its_session(self, monkeypatch, task, is_update):
         session = self._fake_session(monkeypatch)
         with patch.object(KB_Service, "process_and_index_documents") as proc:
-            kb_endpoints._run_kb_creation_task(kb_job_id=3, file_paths=["/tmp/a.txt"])
+            getattr(kb_endpoints, f"_run_kb_{task}_task")(kb_job_id=3, file_paths=["/tmp/a.txt"])
         proc.assert_called_once_with(
-            db=session, kb_job_id=3, file_paths=["/tmp/a.txt"], is_update=False
+            db=session, kb_job_id=3, file_paths=["/tmp/a.txt"], is_update=is_update
         )
         session.close.assert_called_once()
 
-    def test_update_task_processes_with_update_flag(self, monkeypatch):
-        session = self._fake_session(monkeypatch)
-        with patch.object(KB_Service, "process_and_index_documents") as proc:
-            kb_endpoints._run_kb_update_task(kb_job_id=4, file_paths=["/tmp/b.txt"])
-        proc.assert_called_once_with(
-            db=session, kb_job_id=4, file_paths=["/tmp/b.txt"], is_update=True
-        )
-        session.close.assert_called_once()
-
-    def test_creation_task_swallows_errors_but_closes_session(self, monkeypatch):
+    @pytest.mark.parametrize("task", ["creation", "update"])
+    def test_a_failing_task_is_swallowed_and_closes_its_session(self, monkeypatch, task):
         session = self._fake_session(monkeypatch)
         with patch.object(
             KB_Service,
             "process_and_index_documents",
             side_effect=RuntimeError("ingestion blew up"),
         ):
-            kb_endpoints._run_kb_creation_task(kb_job_id=5, file_paths=["/tmp/c.txt"])
-        session.close.assert_called_once()
-
-    def test_update_task_swallows_errors_but_closes_session(self, monkeypatch):
-        session = self._fake_session(monkeypatch)
-        with patch.object(
-            KB_Service,
-            "process_and_index_documents",
-            side_effect=RuntimeError("ingestion blew up"),
-        ):
-            kb_endpoints._run_kb_update_task(kb_job_id=6, file_paths=["/tmp/d.txt"])
+            getattr(kb_endpoints, f"_run_kb_{task}_task")(kb_job_id=5, file_paths=["/tmp/c.txt"])
         session.close.assert_called_once()

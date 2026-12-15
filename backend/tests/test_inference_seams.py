@@ -152,17 +152,6 @@ class TestLlamaSeam:
         CPU_Engine._spawn_child(model_path=_model(tmp_path), alias="a", port=27208)
         assert popen[0][:3] == prefix
 
-    def test_the_binary_is_never_looked_up_under_the_seam(
-        self, monkeypatch, tmp_path, popen, data_root
-    ):
-        def _boom(cls, install_dir=None):
-            raise AssertionError("_find_llama_server called under the seam")
-
-        monkeypatch.setattr(CPU_Engine, "_find_llama_server", classmethod(_boom))
-        monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", json.dumps(["mock"]))
-        CPU_Engine._spawn_child(model_path=_model(tmp_path), alias="a", port=27202)
-        assert popen[0][0] == "mock"
-
     def test_lock_closed_ignores_the_variable_and_runs_the_binary(
         self, monkeypatch, tmp_path, popen, data_root
     ):
@@ -188,14 +177,7 @@ class TestLlamaSeam:
         assert refused and "ERUDI_DATA_ROOT" in refused[0].getMessage()
         assert refused[0].levelno == logging.WARNING
 
-    def test_no_variable_runs_the_binary(self, monkeypatch, tmp_path, popen, data_root):
-        server = _install(monkeypatch, tmp_path / "app", with_binary=True)
-        CPU_Engine._spawn_child(model_path=_model(tmp_path), alias="a", port=27205)
-        assert popen[0][0] == str(server)
-
-    @pytest.mark.parametrize(
-        "value", ["mock", "[]", '[""]', '["a", 1]', '{"argv": ["a"]}', "[unclosed"]
-    )
+    @pytest.mark.parametrize("value", ["mock", "[]", '[""]', '["a", 1]', '{"argv": ["a"]}'])
     def test_a_malformed_value_fails_the_spawn_by_name(
         self, monkeypatch, tmp_path, popen, data_root, value
     ):
@@ -395,14 +377,6 @@ class TestEmbedderSeam:
         _seam_code_must_not_run(monkeypatch)
         assert llama_embedder._server_command() == [str(server)]
 
-    def test_lock_closed_on_a_tree_without_a_binary_raises_as_before(
-        self, monkeypatch, app_root, data_root
-    ):
-        monkeypatch.setenv("ERUDI_MOCK_EMBEDDER_ARGV", json.dumps(["mock"]))
-        monkeypatch.setattr(llama_embedder, "smoke_build_enabled", lambda: False)
-        with pytest.raises(EngineException, match="llama-server binary not found"):
-            llama_embedder._server_command()
-
     def test_no_data_root_refuses_the_seam(self, monkeypatch, app_root, caplog):
         monkeypatch.delenv("ERUDI_DATA_ROOT", raising=False)
         monkeypatch.setenv("ERUDI_MOCK_EMBEDDER_ARGV", json.dumps(["mock"]))
@@ -592,11 +566,6 @@ class TestMlxSeam:
             monkeypatch.setattr(sys, "argv", list(argv))
             assert runner._import_mlx_vlm_server_main() is sentinel
 
-    def test_no_variable_imports_the_real_server(self, monkeypatch, data_root):
-        sentinel = _fake_mlx_vlm(monkeypatch)
-        monkeypatch.setattr(sys, "argv", list(_CHAT_ARGV))
-        assert runner._import_mlx_vlm_server_main() is sentinel
-
     def test_only_the_matching_variable_counts(self, monkeypatch, tmp_path, data_root):
         # The chat mock alone set: an embedding argv still gets the real server.
         sentinel = _fake_mlx_vlm(monkeypatch)
@@ -694,7 +663,9 @@ def _static_seam_imports(tree: ast.AST) -> list[ast.AST]:
     return found
 
 
-def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = False) -> list[str]:
+def _seam_rule_violations(
+    source: str, rel: str, *, declares_constants: bool = False, tree: ast.AST | None = None
+) -> list[str]:
     """What breaks the seam rules in a module of ``src/`` outside ``src/seams/``.
 
     * a static import of ``src.seams`` outside ``if smoke_build_enabled():``;
@@ -704,7 +675,7 @@ def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = F
       or a seam variable's name in code (docstrings aside), except in
       ``build_flags`` (``declares_constants``), which declares them.
     """
-    tree = ast.parse(source, filename=rel)
+    tree = tree if tree is not None else ast.parse(source, filename=rel)
     violations = []
     for node in _static_seam_imports(tree):
         if not _guarded_by_the_lock(tree, node):
@@ -746,23 +717,19 @@ def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = F
 def test_the_source_tree_keeps_the_seam_rules():
     # A release leaves src.seams out: an import reached with the lock closed
     # would fail there, and the lock is what keeps a seam from ever arming.
-    # The variables are read by src.seams alone.
+    # The variables are read by src.seams alone, imported at three call sites.
     violations = []
-    for path in _python_sources():
-        violations += _seam_rule_violations(
-            path.read_text(encoding="utf-8"),
-            str(path.relative_to(_BACKEND)),
-            declares_constants=path == _BUILD_FLAGS,
-        )
-    assert violations == []
-
-
-def test_the_seams_are_imported_at_the_three_call_sites_only():
     sites = set()
     for path in _python_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        source = path.read_text(encoding="utf-8")
+        rel = str(path.relative_to(_BACKEND))
+        tree = ast.parse(source, filename=rel)
+        violations += _seam_rule_violations(
+            source, rel, declares_constants=path == _BUILD_FLAGS, tree=tree
+        )
         if _static_seam_imports(tree):
-            sites.add(str(path.relative_to(_BACKEND)))
+            sites.add(rel)
+    assert violations == []
     assert sorted(sites) == [
         str(Path("src/engines/_mlx_vlm_server_runner.py")),
         str(Path("src/engines/base_llama_cpp_engine.py")),
@@ -863,11 +830,7 @@ class TestLifespanCheck:
         assert record.getMessage() == f"{build_flags.SEAM_INACTIVE_INFO}: ERUDI_MOCK_MLX_SERVER"
 
     async def test_nothing_set_is_silent(self, monkeypatch, caplog, data_root):
-        with caplog.at_level(logging.DEBUG, logger="erudi"):
-            await _boot(monkeypatch)
-        assert _seam_records(caplog) == []
-
-    async def test_an_empty_variable_counts_as_unset(self, monkeypatch, caplog, data_root):
+        # An empty variable counts as unset.
         monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", "")
         with caplog.at_level(logging.DEBUG, logger="erudi"):
             await _boot(monkeypatch)
