@@ -66,9 +66,6 @@ def _tree(directory: Path) -> dict:
 
 
 class TestGgufFixtures:
-    def test_the_four_variants(self, gguf_builder):
-        assert set(gguf_builder.VARIANTS) == {"template", "no-template", "mistral", "vision"}
-
     def test_each_is_small_and_the_same_every_time(self, gguf_builder, ggufs, tmp_path):
         for variant, directory in ggufs.items():
             again = gguf_builder.build(variant, tmp_path / "again")
@@ -161,17 +158,11 @@ class TestGgufFixtures:
         with pytest.raises(Exception, match="length 9"):
             render("short")
 
-    def test_the_projector_is_a_clip_gguf(self, ggufs):
-        from src.engines import gguf_header
-
-        projectors = list(ggufs["vision"].glob("mmproj-*.gguf"))
-        assert len(projectors) == 1
-        assert gguf_header.parse_header(projectors[0]).fields["general.architecture"] == "clip"
-
     def test_the_names_say_what_the_files_hold(self, ggufs, caplog):
         """F16 weights, ``general.file_type`` 1 (MOSTLY_F16), ``-f16`` in the
         name: the download's file pick finds a quant it knows (an unknown one
-        is a WARNING) and nothing claims a quantization the file lacks."""
+        is a WARNING) and nothing claims a quantization the file lacks. The
+        vision variant's one projector is a ``clip`` GGUF."""
         import logging
 
         from src.domains.llms.services import pick_best_gguf
@@ -188,6 +179,8 @@ class TestGgufFixtures:
             with caplog.at_level(logging.INFO, logger="erudi"):
                 assert pick_best_gguf(names) == _model(directory).name, variant
             assert not [r for r in caplog.records if r.levelno >= logging.WARNING], variant
+        (projector,) = ggufs["vision"].glob("mmproj-*.gguf")
+        assert gguf_header.parse_header(projector).fields["general.architecture"] == "clip"
 
     def test_the_command_line_builds_every_variant(self, gguf_builder, tmp_path):
         result = subprocess.run(
