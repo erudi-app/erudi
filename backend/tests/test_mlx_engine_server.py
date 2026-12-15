@@ -2022,7 +2022,9 @@ class TestMlxVlmApiKeyGuard:
         return TestClient(app, raise_server_exceptions=False)
 
     def test_chat_completions_requires_the_key(self, client):
-        body = {"model": "x", "messages": [{"role": "user", "content": "ping"}]}
+        # A local path that does not exist: with the key the route fails on it
+        # without asking the Hugging Face Hub (a repo id would be looked up).
+        body = {"model": "/nonexistent/model", "messages": [{"role": "user", "content": "ping"}]}
         assert client.post("/v1/chat/completions", json=body).status_code == 401
         headers = {"Authorization": "Bearer s3cret-token"}
         assert client.post("/v1/chat/completions", json=body, headers=headers).status_code != 401
