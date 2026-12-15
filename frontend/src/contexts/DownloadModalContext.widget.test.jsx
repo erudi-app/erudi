@@ -400,16 +400,10 @@ describe("Download failures in the interface language (#780)", () => {
     });
   };
 
+  // Every code-to-sentence pairing is held by utils/downloadErrors.test.js;
+  // these rows prove the widget goes through it, for a known code and the fallback.
   it.each([
-    ["offline", frDownloads.errors.codes.offline],
-    ["disk_full", frDownloads.errors.codes.diskFull],
     ["gated", frDownloads.errors.codes.gated],
-    ["not_found", frDownloads.errors.codes.notFound],
-    ["rate_limited", frDownloads.errors.codes.rateLimited],
-    ["hub_unavailable", frDownloads.errors.codes.hubUnavailable],
-    ["interrupted", frDownloads.errors.codes.interrupted],
-    ["no_engine_artifact", frDownloads.errors.codes.noEngineArtifact],
-    ["integrity_failed", frDownloads.errors.codes.integrityFailed],
     ["unexpected", frDownloads.errors.failedUnexpectedly],
   ])("shows the French sentence for %s, never the English message", async (code, sentence) => {
     failWith({ error_code: code });
