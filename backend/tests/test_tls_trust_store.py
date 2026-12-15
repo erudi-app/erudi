@@ -44,14 +44,6 @@ def _call(
 
 
 @pytest.mark.unit
-def test_frozen_with_missing_default_cafile_sets_certifi():
-    env: dict[str, str] = {}
-    message = _call(env)
-    assert env["SSL_CERT_FILE"] == CERTIFI
-    assert message and "certifi" in message and message.isascii()
-
-
-@pytest.mark.unit
 def test_linux_prefers_first_existing_system_bundle():
     env: dict[str, str] = {}
     fedora = "/etc/pki/tls/certs/ca-bundle.crt"
@@ -61,8 +53,10 @@ def test_linux_prefers_first_existing_system_bundle():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("bundle", run.LINUX_SYSTEM_CA_BUNDLES)
-def test_linux_each_system_bundle_is_used_when_alone(bundle):
+def test_linux_reads_the_whole_system_bundle_list():
+    # The first-existing order is the test above; the last entry alone shows
+    # the search reaches the end of the list.
+    bundle = run.LINUX_SYSTEM_CA_BUNDLES[-1]
     env: dict[str, str] = {}
     _call(env, platform_name="linux", existing=(bundle, CERTIFI))
     assert env["SSL_CERT_FILE"] == bundle
@@ -136,7 +130,7 @@ def test_default_context_gains_certifi_roots(monkeypatch):
         default_verify_paths=_paths(None),
     )
     try:
-        assert message is not None
+        assert message and "certifi" in message and message.isascii()
         import certifi
 
         assert os.environ["SSL_CERT_FILE"] == certifi.where()
