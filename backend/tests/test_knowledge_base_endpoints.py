@@ -54,12 +54,6 @@ class TestEmbeddingModelEndpoints:
         assert resp.status_code == 200
         assert resp.json() == {"status": "downloading"}
 
-    def test_embedding_model_is_not_captured_as_llm_id(self, client, monkeypatch):
-        """Route ordering regression: 'embedding-model' must never 422 as llm_id."""
-        monkeypatch.setattr(kb_endpoints, "embedding_artifact_status", lambda: {})
-        resp = client.get("/erudi/knowledge_base/embedding-model/status")
-        assert resp.status_code == 200
-
 
 # =====================================================================
 # INTEGRATION - GET /{llm_id}/status

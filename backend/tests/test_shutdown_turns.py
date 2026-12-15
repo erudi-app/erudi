@@ -460,7 +460,9 @@ class TestAQueryAfterTheStop:
         events: list = []
 
         task = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
-        await asyncio.sleep(0.1)
+        # The turn is registered, so it is past the refusal at its start and
+        # the stop reaches it while it waits for the earlier work.
+        await _until(lambda: "turn" in conversation_turns.open_work(conversation.id))
         interrupt_active_turns()
         conversation_turns.end(conversation.id, earlier)
         await asyncio.wait_for(task, 10)
@@ -570,22 +572,6 @@ class TestTheShutdownOrder:
         run.request_shutdown(SimpleNamespace(should_exit=False))
 
         assert stopped == [1]
-
-    async def test_the_lifespan_stops_the_load_between_the_turns_and_the_drain(self, monkeypatch):
-        order: list = []
-        _LifespanHarness()._arm(monkeypatch, order)
-        monkeypatch.setattr(api, "interrupt_active_turns", lambda: order.append("turns"))
-        monkeypatch.setattr(api, "request_load_stop", lambda: order.append("load"))
-
-        async def stop_work(timeout):
-            order.append("stop_conversation_work")
-
-        monkeypatch.setattr(api, "stop_conversation_work", stop_work)
-
-        async with api.lifespan(FastAPI()):
-            pass
-
-        assert order[:3] == ["turns", "load", "stop_conversation_work"]
 
 
 @pytest.mark.integration

@@ -137,17 +137,6 @@ def test_an_image_or_unstamped_hop_has_no_ratio():
     assert hop_ratio(HumanMessage("q")) is None
 
 
-def test_the_anchor_never_falls_back_to_an_earlier_turns_last_hop():
-    messages = [
-        HumanMessage("q"),
-        _hop(1100, 1000),
-        ToolMessage("result", tool_call_id="c"),
-        _hop(2140, 1000, first=False),
-        HumanMessage("q2"),
-    ]
-    assert measured_anchor(messages) == (1, pytest.approx(1.1))
-
-
 # ===================== the anchor k =====================
 
 

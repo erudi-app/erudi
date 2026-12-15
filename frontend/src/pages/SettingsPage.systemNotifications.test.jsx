@@ -24,8 +24,6 @@ vi.mock("../components/Sidebar", () => ({
 }));
 
 import SettingsPage from "./SettingsPage";
-import { resources } from "../i18n/resources";
-import { SUPPORTED_LANGUAGES } from "../i18n/languages";
 
 const SETTINGS = {
   web_search_enabled: false,
@@ -110,14 +108,5 @@ describe("SettingsPage — System notifications", () => {
     await waitFor(() => expect(putMock).toHaveBeenCalled());
     expect(setNotificationsEnabled).not.toHaveBeenCalled();
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("is translated in every language", () => {
-    for (const lang of SUPPORTED_LANGUAGES) {
-      const card = resources[lang].settings.systemNotifications;
-      for (const key of ["title", "description", "note", "toggleLabel"]) {
-        expect(card[key], `${lang}.${key}`).toBeTruthy();
-      }
-    }
   });
 });

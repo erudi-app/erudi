@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.engines import mlx_child_log as child_log
+from tests._helpers import isolate_mlx_runner
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -461,6 +462,10 @@ class TestEngineReadsTheChildLog:
 
 @pytest.mark.unit
 class TestRunnerRedirectsBeforeStarting:
+    @pytest.fixture(autouse=True)
+    def _isolated_runner(self, monkeypatch):
+        isolate_mlx_runner(monkeypatch)
+
     def test_redirect_happens_before_main(self, monkeypatch):
         from src.engines import _mlx_vlm_server_runner as runner
 

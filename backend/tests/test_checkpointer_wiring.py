@@ -1,9 +1,9 @@
 """P3 — checkpointer wiring (PostgreSQL).
 
 Covers the wiring guarantees on the embedded cluster:
-  - ``open_checkpointer`` yields a ready ``AsyncPostgresSaver`` (tables created
-    in the same database as the business schema, thread isolation,
-    ``adelete_thread`` purges a single thread — the B3 mechanism),
+  - ``open_checkpointer`` yields a ready ``AsyncPostgresSaver`` (thread
+    isolation, ``adelete_thread`` purges a single thread — the B3 mechanism;
+    where its tables land is held by ``test_db_schema_snapshot.py``),
   - checkpoint state survives closing and reopening the saver (app restart),
   - ``get_checkpointer`` exposes ``app.state.checkpointer`` to endpoints.
 """
@@ -64,26 +64,6 @@ async def test_checkpoint_state_survives_reopen(pg_test_cluster):
         await saver2.adelete_thread(thread)
 
 
-async def test_checkpointer_tables_live_in_business_database(pg_test_cluster):
-    # One database (`erudi`), business + checkpointer schemas side by side:
-    # the LangGraph-managed tables must land in the SAME database the
-    # SQLAlchemy engine uses, so a single cluster backup captures everything.
-    import psycopg
-
-    from src.agents.checkpoint import open_checkpointer
-
-    async with open_checkpointer(pg_test_cluster.psycopg_url):
-        pass
-
-    with psycopg.connect(pg_test_cluster.psycopg_url) as conn:
-        tables = {
-            r[0]
-            for r in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-        }
-    assert "checkpoints" in tables
-    assert "checkpoint_writes" in tables
-
-
 def test_get_checkpointer_reads_app_state():
     from src.agents.checkpoint import get_checkpointer
 
@@ -92,10 +72,3 @@ def test_get_checkpointer_reads_app_state():
         app=SimpleNamespace(state=SimpleNamespace(checkpointer=sentinel))
     )
     assert get_checkpointer(fake_request) is sentinel
-
-
-def test_checkpoint_db_path_is_gone():
-    # The SQLite-era CHECKPOINT_DB_PATH must not survive the migration.
-    from src.core import config
-
-    assert not hasattr(config, "CHECKPOINT_DB_PATH")

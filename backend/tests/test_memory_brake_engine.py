@@ -21,13 +21,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.engines import base_engine as base_engine_module
 from src.engines import memory_brake as mb
 from src.engines import memory_budget
 from src.engines import mlx_engine as mlx_engine_module
 from src.engines import process_footprint
 from src.engines.base_engine import BaseEngine
-from src.engines.cuda_engine import CUDA_Engine
 from src.engines.memory_brake import BrakeOutcome, BrakeState
 from src.engines.memory_budget import MemoryBudget
 from src.engines.mlx_engine import MLX_Engine
@@ -817,9 +815,6 @@ def test_shutdown_forgets_the_record():
 
 def test_the_base_engine_never_has_a_reload_pending():
     assert BaseEngine.brake_reload_pending(7) is False
-    assert CUDA_Engine.brake_reload_pending(7) is False
-    assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
-    assert CUDA_Engine.consume_brake_notice() is None
 
 
 # ===================== turn_start, robustness, sensors =====================
@@ -1242,10 +1237,17 @@ async def test_stopping_the_monitor_awaits_the_sample_in_flight(monkeypatch):
     assert BaseEngine._pending_reset is None
 
 
-async def test_the_base_engine_pressure_task_is_a_no_op():
-    CUDA_Engine.start_pressure_task()
-    await CUDA_Engine.stop_pressure_task()
-    assert getattr(CUDA_Engine, "_pressure_task", None) is None
+async def test_an_engine_without_a_bound_brake_starts_no_monitor():
+    from src.engines.base_chat_server_engine import BaseChatServerEngine
+
+    class _NoBrake(BaseChatServerEngine):
+        pass
+
+    _NoBrake.start_pressure_task()
+    try:
+        assert _NoBrake._pressure_task is None
+    finally:
+        await _NoBrake.stop_pressure_task()
 
 
 # ===================== the lifespan =====================
@@ -1322,7 +1324,3 @@ async def test_shutdown_stops_the_monitor_and_drains_before_cleanup(monkeypatch)
 
     assert order[2:] == ["stop_cleanup", "stop_pressure", "pending_reset_done", "cleanup"]
     assert BaseEngine._pending_reset is None
-
-
-def test_the_drain_is_public_for_the_lifespan():
-    assert callable(base_engine_module.drain_pending_reset)

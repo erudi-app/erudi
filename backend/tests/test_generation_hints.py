@@ -264,11 +264,6 @@ class TestResolveSourceAndEvidence:
         hints = dict(_hints(do_sample=False), source_stage="model_card", evidence="x")
         assert resolve_sampling_defaults(_Llm(hints)).source == "none"
 
-    def test_no_curated_table_left(self):
-        # Maintainer decision: no hand-curated sampling table in the repo.
-        assert not hasattr(gh, "SAMPLING_PROFILES")
-        assert not hasattr(gh, "CuratedProfile")
-
 
 class TestMaxTokensCap:
     def test_unbounded_on_mlx_without_context_length(self):
@@ -851,10 +846,17 @@ class TestCaptureCascade:
         assert hints["context_length"] == 40960
         assert hints["supports_thinking"] is True
         assert hints["base_repo"] == "Qwen/Qwen3-0.6B"
-        # Stopped at stage 1: neither the quant repo nor the card was fetched.
+        assert hints["captured_at"]
+        # Stopped at stage 1: neither the quant repo nor the card was fetched,
+        # only the base repo's three files.
         repos = {r for r, _ in _calls(api)}
         assert repos == {"Qwen/Qwen3-0.6B"}
         assert ("Qwen/Qwen3-0.6B", "README.md") not in _calls(api)
+        assert {f for _, f in _calls(api)} == {
+            "generation_config.json",
+            "config.json",
+            "tokenizer_config.json",
+        }
 
     def test_stage_two_quant_generation_config(self, tmp_path):
         api = _hub(
@@ -1124,24 +1126,6 @@ class TestGgufContextLength:
 
 
 class TestCaptureGenerationHints:
-    def test_captures_the_three_files(self, tmp_path):
-        api = _fake_hf_api(
-            tmp_path,
-            {
-                "generation_config.json": {"temperature": 0.6, "top_k": 20, "eos_token_id": 1},
-                "config.json": {"max_position_embeddings": 40960},
-                "tokenizer_config.json": {"chat_template": "{% if enable_thinking %}{% endif %}"},
-            },
-        )
-        hints = capture_generation_hints("Qwen/Qwen3-0.6B", api)
-        assert hints["generation_config"] == {"temperature": 0.6, "top_k": 20}
-        assert hints["context_length"] == 40960
-        assert hints["supports_thinking"] is True
-        assert hints["base_repo"] == "Qwen/Qwen3-0.6B"
-        assert hints["captured_at"]
-        called = {c.kwargs.get("filename") or c.args[1] for c in api.hf_hub_download.call_args_list}
-        assert called == {"generation_config.json", "config.json", "tokenizer_config.json"}
-
     def test_missing_generation_config_still_captures_facts(self, tmp_path):
         api = _fake_hf_api(
             tmp_path,
@@ -1201,12 +1185,6 @@ class TestCaptureGenerationHints:
         n = api.hf_hub_download.call_count
         capture_generation_hints("org/model", api)
         assert api.hf_hub_download.call_count == n
-
-    def test_retrying_hf_api_exposes_hf_hub_download(self):
-        # The capture rides the same retry wrapper as list_models/model_info.
-        from src.core.config import _RetryingHfApi
-
-        assert "hf_hub_download" in _RetryingHfApi.__dict__
 
 
 class TestReadLocalGenerationHints:

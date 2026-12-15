@@ -217,11 +217,6 @@ class TestTheRoutes:
         assert flat["compaction_threshold"] == (60, "settings")
         assert flat["web_search_enabled"] == (True, "settings")
 
-    def test_the_bare_id_route_still_answers(self, client, hinted_llm):
-        response = client.get(f"/erudi/llms/{hinted_llm.id}")
-        assert response.status_code == 200
-        assert response.json()["name"] == "Qwen2.5 0.5B"
-
     def test_an_unknown_model_is_404(self, client):
         assert client.get(_url(987654)).status_code == 404
         assert client.put(_url(987654), json={"temperature": 0.5}).status_code == 404

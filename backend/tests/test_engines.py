@@ -13,6 +13,13 @@ from src.entities.HardwareProfile import HardwareProfile
 from tests._helpers import is_cuda_platform, is_mlx_platform
 
 
+@pytest.fixture(scope="module")
+def flat():
+    """The selected engine's flat hardware data, detected once for the module:
+    each detection runs the real hardware probes."""
+    return BaseEngine.get_engine().get_flat_hardware_data()
+
+
 class TestEngineFlatHardwareData:
     """Test get_flat_hardware_data() returns compatible structure."""
 
@@ -22,10 +29,9 @@ class TestEngineFlatHardwareData:
         assert engine is not None
         assert engine in [MLX_Engine, CUDA_Engine, CPU_Engine]
 
-    def test_flat_hardware_data_has_required_keys(self):
+    def test_flat_hardware_data_has_required_keys(self, flat):
         """Test that get_flat_hardware_data() returns all required keys."""
-        engine = BaseEngine.get_engine()
-        data = engine.get_flat_hardware_data()
+        data = flat
 
         # Required common fields
         required_keys = [
@@ -44,17 +50,15 @@ class TestEngineFlatHardwareData:
         for key in required_keys:
             assert key in data, f"Missing required key: {key}"
 
-    def test_flat_hardware_data_backend_type_valid(self):
+    def test_flat_hardware_data_backend_type_valid(self, flat):
         """Test that backend_type is one of the valid values."""
-        engine = BaseEngine.get_engine()
-        data = engine.get_flat_hardware_data()
+        data = flat
 
         assert data["backend_type"] in ["mlx", "cuda", "cpu"]
 
-    def test_flat_hardware_data_scores_in_range(self):
+    def test_flat_hardware_data_scores_in_range(self, flat):
         """Test that performance scores are in valid range."""
-        engine = BaseEngine.get_engine()
-        data = engine.get_flat_hardware_data()
+        data = flat
 
         # Check score ranges (0-100)
         score_keys = [
@@ -96,10 +100,9 @@ class TestEngineFlatHardwareData:
         assert "vram_total_gb" in data
         assert "vram_available_gb" in data
 
-    def test_hardware_profile_creation_from_flat_data(self):
+    def test_hardware_profile_creation_from_flat_data(self, flat):
         """Test that HardwareProfile can be instantiated from flat data."""
-        engine = BaseEngine.get_engine()
-        data = engine.get_flat_hardware_data()
+        data = flat
 
         try:
             profile = HardwareProfile(**data)
@@ -109,10 +112,9 @@ class TestEngineFlatHardwareData:
         except TypeError as e:
             pytest.fail(f"HardwareProfile instantiation failed: {e}")
 
-    def test_flat_data_types_correct(self):
+    def test_flat_data_types_correct(self, flat):
         """Test that flat data returns correct types for each field."""
-        engine = BaseEngine.get_engine()
-        data = engine.get_flat_hardware_data()
+        data = flat
 
         # Type checks
         assert isinstance(data["backend_type"], str)

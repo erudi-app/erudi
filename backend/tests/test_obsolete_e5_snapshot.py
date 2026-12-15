@@ -139,11 +139,57 @@ class TestRemoveObsoleteSnapshot:
 
 
 class TestBootWiring:
-    def test_the_start_runs_the_cleanup(self):
-        # Wired into the lifespan's start sequence, off the event loop.
-        import inspect
+    async def test_the_start_runs_the_cleanup_off_the_loop(self, monkeypatch):
+        """The lifespan's start sequence runs the cleanup once, in a worker
+        thread: it deletes a folder tree, which must not block the loop."""
+        import threading
+
+        from fastapi import FastAPI
 
         from src.core import api
 
-        source = inspect.getsource(api._start_services)
-        assert "run_in_threadpool(remove_obsolete_e5_snapshot)" in source
+        async def _nothing(*_a, **_k):
+            return None
+
+        async def _populate():
+            return {}
+
+        class _Checkpointer:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, *exc):
+                return False
+
+        engine = SimpleNamespace(
+            start_cleanup_task=lambda: None,
+            stop_cleanup_task=lambda: None,
+            start_pressure_task=lambda: None,
+            stop_pressure_task=_nothing,
+            set_idle_unload_minutes=lambda minutes: None,
+            cleanup=lambda: None,
+        )
+        handle = SimpleNamespace(sqlalchemy_url="x", psycopg_url="y")
+        monkeypatch.setattr(api, "start_postgres", lambda *_: handle)
+        monkeypatch.setattr(api, "stop_postgres", lambda *_: None)
+        monkeypatch.setattr(api, "init_database", lambda *_: None)
+        monkeypatch.setattr(api, "run_migrations", lambda *_: None)
+        monkeypatch.setattr(api, "init_kb_store", lambda *_: None)
+        monkeypatch.setattr(api, "close_kb_store", lambda *_a, **_k: None)
+        monkeypatch.setattr(api, "open_checkpointer", lambda *_: _Checkpointer())
+        monkeypatch.setattr(api, "sweep_at_start", _nothing)
+        monkeypatch.setattr(api, "purge_at_shutdown", _nothing)
+        monkeypatch.setattr(api, "startup_populate_database", _populate)
+        monkeypatch.setattr(api, "BaseEngine", SimpleNamespace(get_engine=lambda: engine))
+        monkeypatch.setattr(api, "stop_active_downloads", _nothing)
+        monkeypatch.setattr(config, "LLM_Engine", None, raising=False)
+        threads = []
+        monkeypatch.setattr(
+            api, "remove_obsolete_e5_snapshot", lambda: threads.append(threading.get_ident())
+        )
+
+        async with api.lifespan(FastAPI()):
+            pass
+
+        assert len(threads) == 1
+        assert threads[0] != threading.get_ident()

@@ -28,27 +28,12 @@ from src.engines.memory_brake import BrakeOutcome
 
 
 # =====================================================================
-# UNIT — hierarchy & config
+# UNIT — config
 # =====================================================================
 
 
 @pytest.mark.unit
-class TestCudaEngineHierarchy:
-    def test_mro_includes_base_llama_cpp_and_chat_server(self):
-        names = [c.__name__ for c in CUDA_Engine.__mro__]
-        assert "BaseLlamaCppEngine" in names
-        assert "BaseChatServerEngine" in names
-        assert "BaseEngine" in names
-
-    def test_uses_cuda_build_artifact_dir(self):
-        assert CUDA_Engine._use_cuda_build is True
-        # The default install dir should now point at the cuda flavour.
-        assert "cuda" in str(CUDA_Engine._default_install_dir())
-
-    def test_server_name_and_tokenizer_provider(self):
-        assert CUDA_Engine._server_name == "llama-server"
-        assert CUDA_Engine._tokenizer_provider == "llama-server-cuda"
-
+class TestCudaEngineConfig:
     def test_payload_model_value_returns_handle_alias(self):
         assert CUDA_Engine._payload_model_value({"alias": "erudi-x"}) == "erudi-x"
 

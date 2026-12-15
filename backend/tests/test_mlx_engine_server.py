@@ -53,19 +53,12 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from src.engines.mlx_engine import MLX_Engine
-from tests._helpers import is_mlx_platform
+from tests._helpers import is_mlx_platform, isolate_mlx_runner
 
 
 # =====================================================================
 # Helpers shared by unit tests
 # =====================================================================
-
-
-def _stub_in_child_patches(monkeypatch, runner):
-    """Stub every in-child patch as applied, so a runner test never imports the
-    real mlx-vlm (absent on Linux CI, mutated-in-pytest-process on Mac)."""
-    for name in runner._IN_CHILD_PATCHES:
-        monkeypatch.setattr(runner, name, lambda: True)
 
 
 def _sse_bytes(payloads: List[dict | str]) -> Iterator[bytes]:
@@ -120,72 +113,21 @@ def _mlx_engine_state_reset():
     terminated before the next test runs. Without this, an exception in
     `get_model_and_tokenizer` between spawn and the test's own `finally:
     cleanup()` would leak the child process.
+
+    That ``cleanup()`` skips its ``gc.collect()``: on the whole suite's heap
+    a full collection costs about 0.2 s per test, and no test here asserts
+    what it frees. The child is still terminated.
     """
     _reset_mlx_engine_class_state()
     yield
     try:
-        MLX_Engine.cleanup()
+        with patch("gc.collect"):
+            MLX_Engine.cleanup()
     except Exception:
         # cleanup() failures during teardown must not mask the real test
         # error — best-effort only.
         pass
     _reset_mlx_engine_class_state()
-
-
-# =====================================================================
-# UNIT — module-shape invariants
-# =====================================================================
-#
-# These tests pin down the import structure expected by every other test in
-# this file. Without them, a Phase 2 implementation that imports the same
-# libraries under different aliases (e.g. `from multiprocessing import
-# Process` instead of `import multiprocessing as mp`) would silently bypass
-# the patch targets — the mocks would be no-ops and the unit suite would
-# pass while testing nothing.
-#
-# When any of these fail, the fix is one of:
-#   - Update the impl to match the expected alias, OR
-#   - Update every `patch("src.engines.mlx_engine.<name>")` call site in
-#     this file AND the matching invariant test below.
-
-
-@pytest.mark.unit
-class TestModuleImportInvariants:
-    """Pin the module-level imports the mocks in this file rely on.
-
-    Post-migration to BaseChatServerEngine: `requests`, `socket`, `atexit`,
-    `time` are owned by the base module; only `mp` (multiprocessing) is
-    still imported at the MLX module level because `_spawn_child` uses
-    `mp.Process` directly.
-    """
-
-    def test_mlx_engine_exposes_mp_alias(self):
-        """`import multiprocessing as mp` must be at module level."""
-        from src.engines import mlx_engine as mod
-
-        assert hasattr(mod, "mp"), (
-            "src/engines/mlx_engine.py must `import multiprocessing as mp` at "
-            "module level (patch target: src.engines.mlx_engine.mp). Without "
-            "it, the mp.Process mocks in this file are no-ops."
-        )
-
-    def test_base_chat_server_engine_exposes_requests(self):
-        """`import requests` is in the base module post-migration."""
-        from src.engines import base_chat_server_engine as base
-
-        assert hasattr(base, "requests")
-
-    def test_base_chat_server_engine_exposes_socket(self):
-        """`import socket` is in the base module post-migration."""
-        from src.engines import base_chat_server_engine as base
-
-        assert hasattr(base, "socket")
-
-    def test_base_chat_server_engine_exposes_atexit(self):
-        """`import atexit` is in the base module post-migration."""
-        from src.engines import base_chat_server_engine as base
-
-        assert hasattr(base, "atexit")
 
 
 # =====================================================================
@@ -514,16 +456,11 @@ class TestCleanupAndCache:
 class TestMlxVlmServerRunnerHelper:
     """The runner is a module-level function so it can be pickled by spawn."""
 
-    def test_module_function_is_importable(self):
-        from src.engines import _mlx_vlm_server_runner
-
-        assert hasattr(_mlx_vlm_server_runner, "run_mlx_vlm_server")
-        assert callable(_mlx_vlm_server_runner.run_mlx_vlm_server)
-
     def test_runner_patches_sys_argv_and_calls_main(self, monkeypatch):
         import sys
         from src.engines import _mlx_vlm_server_runner as runner
 
+        isolate_mlx_runner(monkeypatch)
         argv = ["mlx_vlm.server", "--model", "/x", "--host", "127.0.0.1", "--port", "9080"]
         captured: dict = {}
         fake_main = MagicMock(side_effect=lambda: captured.update(argv=list(sys.argv)))
@@ -534,41 +471,6 @@ class TestMlxVlmServerRunnerHelper:
 
         fake_main.assert_called_once()
         assert captured["argv"] == argv
-
-    def test_runner_load_time_patch_roster_for_0613(self):
-        """mlx-vlm 0.6.13 runs weight sanitize unconditionally in `load_model`
-        (`utils.py:713` plus the per-component Vision/Language/Audio passes at
-        `utils.py:715-727`), so the two 0.6.2-era load-time patches stay gone:
-
-          - `_patch_text_only_tied_embeddings` — the `text_only` route is
-            genuinely fixed upstream (`Model.sanitize` delegates to the inner
-            mlx-lm model), BUT hardware validation showed Gemma3 text-only
-            checkpoints no longer take that route at all: 0.6.13 ships a
-            native `models/gemma3_text` module whose tied-head sanitize is
-            quantization-unaware. That regression is covered by the adapted
-            `_patch_gemma3_tied_lm_head_quant` below.
-          - `_patch_gemma_shared_kv_sanitize` (#193) — `models/gemma4/language.py`
-            `LanguageModel.sanitize` drops `_is_unused_shared_kv_weight` keys
-            and is invoked on every load via the unconditional class-level
-            pass (`utils.py:717-721`; `gemma4/__init__.py` exports
-            `LanguageModel`, `ModelConfig.text_config` exists). gemma4-family
-            heads are tied by construction (`embed_tokens.as_linear`, no
-            `lm_head` parameter) so the gemma3_text blind spot has no analogue.
-        """
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        assert not hasattr(runner, "_patch_text_only_tied_embeddings")
-        assert not hasattr(runner, "_patch_gemma_shared_kv_sanitize")
-        assert callable(runner._patch_gemma3_tied_lm_head_quant)
-
-    def test_runner_has_no_inline_thinking_patch(self):
-        """#554 dropped `_patch_inline_thinking`: mlx-vlm's native split into
-        `delta.reasoning` is the wanted behavior now that `Erudi_Chat_OpenAI`
-        carries the field to the runner. Its resurrection would silently force
-        reasoning back inline and double-split every thinking stream."""
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        assert not hasattr(runner, "_patch_inline_thinking")
 
     def test_runner_applies_tied_lm_head_patch_before_main(self, monkeypatch):
         """The tied-lm_head sanitize completion must run before the server's
@@ -582,7 +484,7 @@ class TestMlxVlmServerRunnerHelper:
         from src.engines import _mlx_vlm_server_runner as runner
 
         order: list[str] = []
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(
             runner,
             "_patch_gemma3_tied_lm_head_quant",
@@ -712,7 +614,7 @@ class TestChildRuntimeEnv:
 
         order: list[str] = []
         monkeypatch.setattr(runner, "_apply_child_runtime_env", lambda *a, **k: order.append("env"))
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         fake_main = MagicMock(side_effect=lambda: order.append("main"))
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
         monkeypatch.setattr(sys, "argv", ["pytest"])
@@ -732,34 +634,13 @@ class TestChildRuntimeEnv:
             "_apply_child_runtime_env",
             lambda nb, to: captured.update(num_blocks=nb, timeout=to),
         )
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: MagicMock())
         monkeypatch.setattr(sys, "argv", ["pytest"])
 
         runner.run_mlx_vlm_server(["mlx_vlm.server"], None, 4096, 1401.0)
 
         assert captured == {"num_blocks": 4096, "timeout": 1401.0}
-
-    def test_runner_defaults_the_new_params_to_none(self, monkeypatch):
-        """Existing callers (and tests) pass only argv/log_path; the new params
-        default to None so nothing breaks."""
-        import sys
-
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        captured: dict = {}
-        monkeypatch.setattr(
-            runner,
-            "_apply_child_runtime_env",
-            lambda nb, to: captured.update(num_blocks=nb, timeout=to),
-        )
-        _stub_in_child_patches(monkeypatch, runner)
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: MagicMock())
-        monkeypatch.setattr(sys, "argv", ["pytest"])
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server"])
-
-        assert captured == {"num_blocks": None, "timeout": None}
 
 
 @pytest.mark.unit
@@ -784,7 +665,7 @@ class TestBufferCacheBound:
     def _stub_runner(monkeypatch, runner, fake_main):
         import sys
 
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch, real_buffer_cache=True)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
         monkeypatch.setattr(sys, "argv", ["pytest"])
 
@@ -964,26 +845,32 @@ class TestTurnEndStopTokensPatch:
         )
         assert runner._patch_turn_end_stop_tokens() is False
 
+    # What each family proves, beyond its frozen exact set: ids the stop set
+    # must hold and ids it must never hold.
+    _FAMILY_RULES = {
+        # Yi-1.5: config eos 2 (<|endoftext|>), tokenizer eos 7 (<|im_end|>):
+        # the tokenizer's eos is added when the config disagrees.
+        "yi": ({2, 7}, set()),
+        # tiny-aya: the message closes on <|END_RESPONSE|>, not on the eos.
+        "cohere2": ({261001}, set()),
+        # <|end|> closes gpt-oss's analysis message before the final answer:
+        # never a stop on its channel separator.
+        "gpt_oss": (set(), {200007}),
+        # No Harmony channel token: <|end|> closes Phi-3's turn (and is its eos).
+        "phi3": ({32007}, set()),
+        # Phi-4-mini-reasoning and Phi-3-vision declare <|endoftext|> as eos,
+        # but their template closes the turn on <|end|>.
+        "phi4_mini_reasoning": ({200020}, set()),
+        "phi3_vision": ({32007}, set()),
+    }
+
     @pytest.mark.parametrize("name", sorted(_turn_end_families()))
     def test_stop_set_per_family(self, monkeypatch, name):
         family = _turn_end_families()[name]
         stop = self._stop_set_for(monkeypatch, family)
         assert stop == set(family["expected_stop"]), family["repo"]
-
-    def test_the_tokenizers_eos_is_added_when_the_config_disagrees(self, monkeypatch):
-        # Yi-1.5: config eos 2 (<|endoftext|>), tokenizer eos 7 (<|im_end|>).
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["yi"])
-        assert 7 in stop and 2 in stop
-
-    def test_a_named_turn_end_that_is_not_the_eos_is_added(self, monkeypatch):
-        # tiny-aya: the message closes on <|END_RESPONSE|>, not on the eos.
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["cohere2"])
-        assert 261001 in stop
-
-    def test_gpt_oss_never_stops_on_its_channel_separator(self, monkeypatch):
-        # <|end|> closes gpt-oss's analysis message before the final answer.
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["gpt_oss"])
-        assert 200007 not in stop
+        required, forbidden = self._FAMILY_RULES.get(name, (set(), set()))
+        assert required <= stop and not forbidden & stop, family["repo"]
 
     def test_the_harmony_guard_holds_even_when_end_is_declared_eos(self, monkeypatch):
         """A gpt-oss repack whose tokenizer declares `<|end|>` as its eos must
@@ -1000,20 +887,6 @@ class TestTurnEndStopTokensPatch:
             },
         )
         assert stop == {199999, 200002}
-
-    def test_phi3_stops_on_end(self, monkeypatch):
-        # No Harmony channel token: <|end|> closes Phi-3's turn (and is its eos).
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["phi3"])
-        assert 32007 in stop
-
-    @pytest.mark.parametrize(
-        "name,end_id", [("phi4_mini_reasoning", 200020), ("phi3_vision", 32007)]
-    )
-    def test_phi_stops_on_end_even_when_another_token_is_its_eos(self, monkeypatch, name, end_id):
-        """Phi-4-mini-reasoning and Phi-3-vision declare `<|endoftext|>` as eos,
-        but their template closes the turn on `<|end|>`."""
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()[name])
-        assert end_id in stop
 
     def test_the_named_turn_ends(self):
         from src.engines import _mlx_vlm_server_runner as runner
@@ -1084,7 +957,7 @@ class TestTurnEndStopTokensPatch:
         from src.engines import _mlx_vlm_server_runner as runner
 
         order: list[str] = []
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(
             runner,
             "_patch_turn_end_stop_tokens",
@@ -2382,12 +2255,6 @@ class TestMlxVlmApiKeyGuard:
 class TestClassAttributes:
     """Pin the BaseChatServerEngine config the swap retargets."""
 
-    def test_server_name_is_mlx_vlm(self):
-        assert MLX_Engine._server_name == "mlx_vlm.server"
-
-    def test_tokenizer_provider_is_mlx_vlm(self):
-        assert MLX_Engine._tokenizer_provider == "mlx-vlm-server"
-
     def test_port_range_start_in_canonical_block(self):
         # MLX owns the top slice of Erudi's 271xx–273xx block: 27300–27399,
         # clear of llama.cpp (27200–27299) and the backend (27182–27199).
@@ -2462,25 +2329,6 @@ class TestSubprocessReal:
     below.
     """
 
-    def test_subprocess_starts_and_serves_health(self, mlx_test_model_path):
-        import requests
-
-        try:
-            model, tokenizer = MLX_Engine.get_model_and_tokenizer(
-                llm_id="qwen-test",
-                llm_local_path=str(mlx_test_model_path),
-            )
-            assert model["proc"].is_alive(), "subprocess died right after spawn"
-            r = requests.get(
-                f"{model['base_url']}/health",
-                timeout=5,
-                headers={"Authorization": f"Bearer {model['api_key']}"},
-            )
-            assert r.status_code == 200
-            assert tokenizer == {"type": "remote", "provider": "mlx-vlm-server"}
-        finally:
-            MLX_Engine.cleanup()
-
     def test_child_refuses_unauthenticated_requests_and_still_chats(self, mlx_test_model_path):
         """The real child, with the engine's own handle: mlx-vlm's `--api-key`
         guard rejects an unauthenticated (or wrongly keyed) chat request and
@@ -2490,11 +2338,19 @@ class TestSubprocessReal:
         import requests
 
         try:
-            model, _ = MLX_Engine.get_model_and_tokenizer(
+            model, tokenizer = MLX_Engine.get_model_and_tokenizer(
                 llm_id="qwen-test",
                 llm_local_path=str(mlx_test_model_path),
             )
+            assert model["proc"].is_alive(), "subprocess died right after spawn"
+            assert tokenizer == {"type": "remote", "provider": "mlx-vlm-server"}
             base_url = model["base_url"]
+            r = requests.get(
+                f"{base_url}/health",
+                timeout=5,
+                headers={"Authorization": f"Bearer {model['api_key']}"},
+            )
+            assert r.status_code == 200
             chat_body = {
                 "model": model["model_path"],
                 "messages": [{"role": "user", "content": "ping"}],
@@ -2606,18 +2462,6 @@ class TestSubprocessReal:
         finally:
             MLX_Engine.cleanup()
 
-    def test_an_orderly_cleanup_leaves_no_child_log_behind(self, mlx_test_model_path):
-        model, _ = MLX_Engine.get_model_and_tokenizer(
-            llm_id="qwen-test",
-            llm_local_path=str(mlx_test_model_path),
-        )
-        log_path = MLX_Engine._child_log_path_of(model["proc"])
-        assert log_path and Path(log_path).exists()
-
-        MLX_Engine.cleanup()
-
-        assert not Path(log_path).exists()
-
     def test_cleanup_kills_subprocess_and_frees_port(self, mlx_test_model_path):
         model, _ = MLX_Engine.get_model_and_tokenizer(
             llm_id="qwen-test",
@@ -2626,6 +2470,8 @@ class TestSubprocessReal:
         port = model["port"]
         proc = model["proc"]
         assert proc.is_alive()
+        log_path = MLX_Engine._child_log_path_of(proc)
+        assert log_path and Path(log_path).exists()
 
         MLX_Engine.cleanup()
 
@@ -2634,6 +2480,8 @@ class TestSubprocessReal:
                 break
             time.sleep(0.1)
         assert not proc.is_alive(), "subprocess survived cleanup()"
+        # An orderly cleanup leaves no child log behind.
+        assert not Path(log_path).exists()
 
         with _stdlib_socket.socket(_stdlib_socket.AF_INET, _stdlib_socket.SOCK_STREAM) as s:
             s.setsockopt(_stdlib_socket.SOL_SOCKET, _stdlib_socket.SO_REUSEADDR, 1)

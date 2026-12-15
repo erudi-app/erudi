@@ -346,10 +346,6 @@ def test_the_schemas_accept_every_step(value):
     )
 
 
-def test_a_settings_update_with_only_the_threshold_is_a_valid_update():
-    assert UserSettingsUpdate(default_compaction_threshold=60).default_compaction_threshold == 60
-
-
 @pytest.mark.parametrize("value", [45, 95, 82, True, None, "80", 80.0])
 def test_the_entities_reject_a_threshold_off_the_scale(value):
     with pytest.raises(ValueError):
@@ -383,9 +379,6 @@ def test_the_global_default_is_set(test_db_session):
 
 
 class TestUserSettingsCompactionThreshold:
-    def test_get_reports_80_by_default(self, client):
-        assert client.get("/erudi/user_settings/").json()["default_compaction_threshold"] == 80
-
     @pytest.mark.parametrize("value", [50, 75, 90])
     def test_put_with_only_the_threshold_persists(self, client, value):
         response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": value})
@@ -393,27 +386,20 @@ class TestUserSettingsCompactionThreshold:
         assert response.json()["default_compaction_threshold"] == value
         assert client.get("/erudi/user_settings/").json()["default_compaction_threshold"] == value
 
-    @pytest.mark.parametrize("value", [45, 95, 82, True])
-    def test_put_rejects_a_threshold_off_the_scale(self, client, value):
-        response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": value})
+    def test_put_rejects_a_threshold_off_the_scale(self, client):
+        # The schema table owns the values off the scale; this proves the 422
+        # and that nothing is written.
+        response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": 82})
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["default_compaction_threshold"] == 80
 
     def test_put_threshold_leaves_the_other_settings_untouched(self, client):
         client.put("/erudi/user_settings/", json={"language": "fr"})
+        before = client.get("/erudi/user_settings/").json()
         response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": 60})
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "fr",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 60,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
+        expected = {**before, "default_compaction_threshold": 60}
+        assert response.json() == expected
+        assert client.get("/erudi/user_settings/").json() == expected
 
 
 class TestConversationCompactionThreshold:
@@ -423,17 +409,6 @@ class TestConversationCompactionThreshold:
         response = client.post("/erudi/conversations/", json=payload)
         assert response.status_code == 201, response.text
         return response.json()
-
-    def test_creation_copies_the_global_default(self, client, mock_llm):
-        assert self._create(client, mock_llm.id)["compaction_threshold"] == 80
-        client.put("/erudi/user_settings/", json={"default_compaction_threshold": 55})
-        assert self._create(client, mock_llm.id)["compaction_threshold"] == 55
-
-    def test_creation_explicit_value_wins_over_global(self, client, mock_llm):
-        client.put("/erudi/user_settings/", json={"default_compaction_threshold": 55})
-        assert (
-            self._create(client, mock_llm.id, compaction_threshold=90)["compaction_threshold"] == 90
-        )
 
     def test_creation_rejects_a_threshold_off_the_scale(self, client, mock_llm):
         response = client.post(
@@ -456,11 +431,12 @@ class TestConversationCompactionThreshold:
         assert response.json()["compaction_threshold"] == 65
         assert client.get(f"/erudi/conversations/{conv['id']}").json()["compaction_threshold"] == 65
 
-    @pytest.mark.parametrize("value", [45, 95, 82, True])
-    def test_patch_rejects_a_threshold_off_the_scale(self, client, mock_llm, value):
+    def test_patch_rejects_a_threshold_off_the_scale(self, client, mock_llm):
+        # The schema table owns the values off the scale; this proves the 422
+        # and that nothing is written.
         conv = self._create(client, mock_llm.id)
         response = client.patch(
-            f"/erudi/conversations/{conv['id']}", json={"compaction_threshold": value}
+            f"/erudi/conversations/{conv['id']}", json={"compaction_threshold": 82}
         )
         assert response.status_code == 422
         assert client.get(f"/erudi/conversations/{conv['id']}").json()["compaction_threshold"] == 80
@@ -521,14 +497,3 @@ async def test_a_patched_threshold_is_used_by_the_next_turn(test_db_session, moc
     stream_kwargs = await _stream_kwargs(service, conversation.id, monkeypatch)
 
     assert stream_kwargs["compaction_threshold"] == 50
-
-
-def test_creation_without_an_explicit_value_copies_the_global(test_db_session, mock_llm):
-    from src.domains.conversations.services import ConversationService
-
-    repo = User_Settings_Repository(test_db_session)
-    repo.set_default_compaction_threshold(repo.get_or_create(), 85)
-    test_db_session.commit()
-
-    conversation = ConversationService(test_db_session).create_conversation(llm_id=mock_llm.id)
-    assert conversation.compaction_threshold == 85

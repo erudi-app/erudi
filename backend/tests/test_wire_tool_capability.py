@@ -17,6 +17,7 @@ differential autoparser, so any usable template gets structured tool handling.
 
 from __future__ import annotations
 
+import logging
 import sys
 import types
 from types import SimpleNamespace
@@ -246,11 +247,17 @@ class TestLlamaNativeFormatTable:
 
         assert native_tool_format_for_template(NO_PARSER_TEMPLATE) == "autoparser"
 
-    def test_generic_never_flips_the_verdict(self, monkeypatch):
-        # A template no native handler matches is still wire-capable on llama.
+    def test_generic_never_flips_the_verdict(self, monkeypatch, caplog):
+        # A template a specialized handler matches gets the same verdict as one
+        # left to the autoparser (``test_true_with_a_chat_template``): the
+        # table names the handler in the log, never the verdict.
         monkeypatch.setattr(
             CPU_Engine,
             "_load_capability_tokenizer",
-            classmethod(lambda cls, p: _tokenizer_with("plain {{ messages }}")),
+            classmethod(
+                lambda cls, p: _tokenizer_with("... <tool_call> <function=foo> <parameter=bar> ...")
+            ),
         )
-        assert CPU_Engine.compute_wire_tools("/m/model.gguf") is True
+        with caplog.at_level(logging.INFO, logger="erudi"):
+            assert CPU_Engine.compute_wire_tools("/m/model.gguf") is True
+        assert any("handler=qwen3_coder" in r.getMessage() for r in caplog.records)

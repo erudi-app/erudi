@@ -466,24 +466,19 @@ async def _anyio_cancelled_turn(monkeypatch, flag):
         await asyncio.sleep(0.02)
 
 
-async def test_an_anyio_cancelled_consumer_releases_the_guard_and_flags_the_child(monkeypatch):
-    flag = _Flag()
-    await _anyio_cancelled_turn(monkeypatch, flag)
-
-    assert ("guard-released", None) in _RecEngine.events
-    assert flag.calls >= 1
-
-
 async def test_an_anyio_cancelled_consumer_closes_the_in_flight_node_inside_the_guard(monkeypatch):
     """langgraph 1.2.14 unwinds ``AsyncPregelLoop.__aexit__`` in a separate
     task it awaits; a cancellation anyio re-delivers would cancel that task
     before it runs and leave the model node streaming after the guard is
     released. The runner consumes LangGraph from a child task, which gets ONE
     native cancellation, and waits for it shielded inside the guard."""
-    await _anyio_cancelled_turn(monkeypatch, _Flag())
+    flag = _Flag()
+    await _anyio_cancelled_turn(monkeypatch, flag)
 
     assert ("node-closed", None) in _RecEngine.events
     assert _index(("node-closed", None)) < _index(("guard-released", None))
+    # The child the cancelled turn ran against is flagged abandoned.
+    assert flag.calls >= 1
 
 
 async def test_an_anyio_cancelled_arena_turn_closes_the_in_flight_node_inside_the_guard(

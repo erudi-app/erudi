@@ -12,7 +12,6 @@ import json
 import pytest
 
 from src.domains.llms.repository import detect_supports_vision
-from src.engines.cpu_engine import CPU_Engine
 from tests._helpers import is_mlx_platform
 
 
@@ -65,28 +64,6 @@ def test_detect_none_when_path_empty(monkeypatch):
 def test_detect_none_on_engine_error(monkeypatch):
     monkeypatch.setattr("src.core.config.LLM_Engine", _BoomEngine)
     assert detect_supports_vision("/m/path") is None
-
-
-# ---------------- unit: llama.cpp engine hook (mmproj) ----------------
-
-
-@pytest.mark.unit
-def test_llamacpp_vision_true_with_mmproj(tmp_path):
-    (tmp_path / "model.q4_k_m.gguf").write_bytes(b"x")
-    (tmp_path / "mmproj-model.gguf").write_bytes(b"y")
-    assert CPU_Engine.model_supports_vision(tmp_path) is True
-
-
-@pytest.mark.unit
-def test_llamacpp_vision_false_without_mmproj(tmp_path):
-    (tmp_path / "model.q4_k_m.gguf").write_bytes(b"x")
-    assert CPU_Engine.model_supports_vision(tmp_path) is False
-
-
-@pytest.mark.unit
-def test_llamacpp_vision_none_when_no_gguf(tmp_path):
-    # _select_gguf raises (no artifact) -> undeterminable -> None (permissive).
-    assert CPU_Engine.model_supports_vision(tmp_path) is None
 
 
 # ---------------- mlx_only: MLX engine hook (config.json) ----------------

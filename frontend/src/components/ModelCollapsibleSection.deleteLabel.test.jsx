@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, cleanup, act } from "@testing-library/react";
 
 // The trash buttons of the Local Models list carry an aria-label (#766).
 
@@ -18,7 +18,14 @@ vi.mock("../contexts/DownloadModalContext", () => ({
 
 import ModelCollapsibleSection from "./ModelCollapsibleSection.jsx";
 
-afterEach(cleanup);
+beforeEach(() => {
+  // The component holds its spinner a fake second after the fetch (setTimeout only).
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("Local Models list delete button", () => {
   it("has an aria-label", async () => {
@@ -29,7 +36,8 @@ describe("Local Models list delete button", () => {
         String(url).endsWith("/llms/local") ? [{ id: 319, name: "Qwen3 4B", link: "/m/319" }] : [],
     }));
     render(<ModelCollapsibleSection kind="local" />);
-    await waitFor(() => expect(screen.getByText("Qwen3 4B")).toBeDefined(), { timeout: 4000 });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByText("Qwen3 4B")).toBeDefined();
     expect(screen.getByTitle("Delete model").getAttribute("aria-label")).toBe("Delete model");
   });
 });

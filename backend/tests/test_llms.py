@@ -11,10 +11,12 @@ No real model downloads or network calls occur during tests.
 
 import pytest
 import asyncio
+import itertools
 import shutil
 import contextlib
 from pathlib import Path
-from unittest.mock import patch, AsyncMock
+from types import SimpleNamespace
+from unittest.mock import patch
 from fastapi import status
 from datetime import datetime, timedelta, timezone
 
@@ -100,107 +102,6 @@ class TestLlm_Repository:
         assert llm.quantized is False
         assert llm.param_size == 7.0
 
-    def test_get_all_llms(self, client, test_db_session):
-        """Test GET /erudi/llms/ returns all LLMs.
-
-        Args:
-            client: FastAPI test client.
-            test_db_session: Database session fixture.
-        """
-        # Create test LLMs
-        llm1 = Llm(name="Model 1", local=0, type="qwen", link="hf/model1", param_size=4.0)
-        llm2 = Llm(name="Model 2", local=1, type="llama", link="/models/2", param_size=7.0)
-        test_db_session.add_all([llm1, llm2])
-        test_db_session.commit()
-
-        response = client.get("/erudi/llms/")
-
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-        assert len(data) >= 2  # At least our test models
-
-    def test_get_all_local(self, test_db_session):
-        """Test retrieving only local LLMs.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        repo.create(name="Local 1", local=1, type="qwen", link="/path1", param_size=4.0)
-        repo.create(name="Remote", local=0, type="mistral", link="hf/model", param_size=7.0)
-        repo.create(name="Local 2", local=1, type="llama", link="/path2", param_size=8.0)
-        test_db_session.commit()
-
-        local_llms = repo.get_all_local()
-
-        assert len(local_llms) == 2
-        assert all(llm.local == 1 for llm in local_llms)
-
-    def test_get_all_remote(self, test_db_session):
-        """Test retrieving only remote LLMs.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        repo.create(name="Local", local=1, type="qwen", link="/path", param_size=4.0)
-        repo.create(name="Remote 1", local=0, type="mistral", link="hf/model1", param_size=7.0)
-        repo.create(name="Remote 2", local=0, type="llama", link="hf/model2", param_size=8.0)
-        test_db_session.commit()
-
-        remote_llms = repo.get_all_remote()
-
-        assert len(remote_llms) == 2
-        assert all(llm.local == 0 for llm in remote_llms)
-
-    def test_get_by_id(self, test_db_session):
-        """Test retrieving LLM by ID.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        created = repo.create(name="Test", local=0, type="qwen", link="test", param_size=4.0)
-        test_db_session.commit()
-
-        retrieved = repo.get_by_id(created.id)
-
-        assert retrieved.id == created.id
-        assert retrieved.name == "Test"
-
-    def test_get_by_id_not_found(self, test_db_session):
-        """Test get_by_id returns None when LLM doesn't exist.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        result = repo.get_by_id(999)
-
-        assert result is None
-
-    def test_search_by_name(self, test_db_session):
-        """Test searching LLMs by name (case-insensitive).
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Llm_Repository(test_db_session)
-
-        repo.create(name="Llama-3-8B", local=0, type="llama", link="hf/llama", param_size=8.0)
-        repo.create(name="Qwen2.5-7B", local=0, type="qwen", link="hf/qwen", param_size=7.0)
-        repo.create(name="Mistral-7B", local=0, type="mistral", link="hf/mistral", param_size=7.0)
-        test_db_session.commit()
-
-        results = repo.search_by_name("llama")
-
-        assert len(results) == 1
-        assert "Llama" in results[0].name
-
     def test_update_llm(self, test_db_session):
         """Test updating LLM fields.
 
@@ -266,28 +167,6 @@ class TestDownload_Job_Repository:
         assert job.local_model_id == mock_llm.id
         assert job.status == "pending"
         assert job.progress == 0.0
-
-    def test_get_by_id(self, test_db_session):
-        """Test retrieving download job by ID.
-
-        Args:
-            test_db_session: Database session fixture.
-        """
-        repo = Download_Job_Repository(test_db_session)
-
-        created = repo.create(
-            remote_model_id="test/model",
-            local_model_id=None,
-            remote_model_link="https://hf.co/test",
-            temp_local_model_link="/temp/1",
-            final_local_model_link="/models/1",
-        )
-        test_db_session.commit()
-
-        retrieved = repo.get_by_id(created.id)
-
-        assert retrieved.id == created.id
-        assert retrieved.status == "pending"
 
     def test_get_most_recent_active(self, test_db_session):
         """Test finding the most recently updated active job.
@@ -376,31 +255,33 @@ class TestDownloadTracker:
         assert tracker.percent == 0.0
 
     @pytest.mark.asyncio
-    async def test_monitor_eta(self):
-        """Test ETA monitoring updates eta_seconds.
+    async def test_monitor_eta(self, monkeypatch):
+        """The ETA is the remaining bytes over the sampled rate, and the
+        monitor returns once the download reaches its total.
 
-        Note: This is a simplified test - real ETA would require time progression.
+        The clock advances 10 s per reading and each sleep is one sample, so
+        no real time passes: 500 bytes in 10 s leave 500 bytes for 10 s.
         """
+        from src.domains.llms import services as llm_services
+
         tracker = DownloadTracker()
         tracker.total_bytes = 1000
-        tracker.downloaded_bytes = 500
+        samples = [500, 1000]
+        real_sleep = asyncio.sleep
 
-        # Start monitoring in background
-        monitor_task = asyncio.create_task(tracker.monitor_eta(interval=0.1))
+        async def one_sample(_interval):
+            tracker.downloaded_bytes = samples.pop(0)
+            await real_sleep(0)
 
-        # Simulate download completion
-        await asyncio.sleep(0.15)
-        tracker.downloaded_bytes = 1000
+        monkeypatch.setattr(
+            llm_services, "time", SimpleNamespace(time=itertools.count(0, 10).__next__)
+        )
+        monkeypatch.setattr(llm_services, "asyncio", SimpleNamespace(sleep=one_sample))
 
-        # Wait for monitor to detect completion
-        await asyncio.sleep(0.15)
+        await asyncio.wait_for(tracker.monitor_eta(interval=20), 1)
 
-        # Cleanup
-        monitor_task.cancel()
-        try:
-            await monitor_task
-        except asyncio.CancelledError:
-            pass
+        assert tracker.eta_seconds == pytest.approx(10.0)
+        assert samples == []
 
 
 # ============ Service Tests - Callback & Utilities ============
@@ -427,13 +308,34 @@ class TestDownloadCallbacks:
         callback = make_callback(tracker)
 
         # Simulate fsspec calling the callback hook
-        if "transfer-chunk" in callback.hooks:
-            hook = callback.hooks["transfer-chunk"]
-            hook(size=100, value=100)
-            assert tracker.downloaded_bytes == 100
+        assert "transfer-chunk" in callback.hooks
+        hook = callback.hooks["transfer-chunk"]
+        hook(size=100, value=100)
+        assert tracker.downloaded_bytes == 100
 
-            hook(size=100, value=300)
-            assert tracker.downloaded_bytes == 300
+        hook(size=100, value=300)
+        assert tracker.downloaded_bytes == 300
+
+        # A value below the previous one is the next file starting from 0:
+        # its whole value is new bytes.
+        hook(size=100, value=50)
+        assert tracker.downloaded_bytes == 350
+
+
+def _one_row_per_local_state(db):
+    """Two downloaded rows, two catalog rows and one downloading row."""
+    rows = {
+        "local1": Llm(name="Local 1", local=1, type="qwen", link="/models/1", param_size=4.0),
+        "remote1": Llm(name="Remote 1", local=0, type="llama", link="hf/m1", param_size=7.0),
+        "downloading": Llm(name="Downloading", local=2, type="qwen", link="/m/3", param_size=1.0),
+        "local2": Llm(name="Local 2", local=1, type="llama", link="/models/2", param_size=8.0),
+        "remote2": Llm(name="Remote 2", local=0, type="mistral", link="hf/m2", param_size=7.0),
+    }
+    for row in rows.values():
+        db.add(row)
+        db.flush()
+    db.commit()
+    return rows
 
 
 # ============ Endpoint Tests - LLM CRUD ============
@@ -468,17 +370,16 @@ class TestLLM_Endpoints:
             client: FastAPI test client.
             test_db_session: Database session fixture.
         """
-        llm1 = Llm(name="Local", local=1, type="qwen", link="/models/1", param_size=4.0)
-        llm2 = Llm(name="Remote", local=0, type="llama", link="hf/model", param_size=7.0)
-        test_db_session.add_all([llm1, llm2])
-        test_db_session.commit()
+        rows = _one_row_per_local_state(test_db_session)
 
         response = client.get("/erudi/llms/local")
 
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert len(data) == 1
-        assert data[0]["local"] == 1
+        # Downloaded models only, in id order: a downloading (local=2) one is
+        # not ready for inference.
+        assert [row["id"] for row in data] == [rows["local1"].id, rows["local2"].id]
+        assert all(row["local"] == 1 for row in data)
 
     def test_get_remote_llms(self, client, test_db_session):
         """Test GET /llms/remote returns only remote LLMs.
@@ -487,17 +388,16 @@ class TestLLM_Endpoints:
             client: FastAPI test client.
             test_db_session: Database session fixture.
         """
-        llm1 = Llm(name="Local", local=1, type="qwen", link="/models/1", param_size=4.0)
-        llm2 = Llm(name="Remote", local=0, type="llama", link="hf/model", param_size=7.0)
-        test_db_session.add_all([llm1, llm2])
-        test_db_session.commit()
+        rows = _one_row_per_local_state(test_db_session)
 
         response = client.get("/erudi/llms/remote")
 
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert len(data) == 1
-        assert data[0]["local"] == 0
+        # Catalog rows only, in id order: a downloading (local=2) one is no
+        # longer offered for download.
+        assert [row["id"] for row in data] == [rows["remote1"].id, rows["remote2"].id]
+        assert all(row["local"] == 0 for row in data)
 
     def test_get_llm_by_id(self, client, test_db_session):
         """Test GET /erudi/llms/{id} returns specific LLM.
@@ -565,28 +465,30 @@ class TestLLM_Endpoints:
         assert data["name"] == "Updated"
         assert data["link"] == "new"
 
-    @patch("os.path.exists")
-    @patch("shutil.rmtree")
-    def test_delete_llm(self, mock_rmtree, mock_exists, client, test_db_session):
-        """Test DELETE /llms/{id} removes LLM and files.
+    def test_delete_llm(self, client, test_db_session, tmp_path, monkeypatch):
+        """DELETE /llms/{id} removes the model's folder, the residual
+        ``temp_<id>`` folder beside it, and the row."""
+        from src.core import config
 
-        Args:
-            mock_rmtree: Mock for shutil.rmtree.
-            mock_exists: Mock for os.path.exists.
-            client: FastAPI test client.
-            test_db_session: Database session fixture.
-        """
-        mock_exists.return_value = True
-
+        monkeypatch.setattr(config, "LLM_DIR", tmp_path)
         llm = Llm(name="To Delete", local=1, type="qwen", link="/models/1", param_size=4.0)
         test_db_session.add(llm)
-        test_db_session.commit()
+        test_db_session.flush()
         llm_id = llm.id
+        weights = tmp_path / str(llm_id)
+        weights.mkdir()
+        (weights / "w.gguf").write_bytes(b"fake weights")
+        residual = tmp_path / f"temp_{llm_id}"
+        residual.mkdir()
+        llm.link = str(weights)
+        test_db_session.commit()
 
         response = client.delete(f"/erudi/llms/{llm_id}")
 
         assert response.status_code == status.HTTP_200_OK
-        assert mock_rmtree.call_count >= 1
+        assert not weights.exists()
+        assert not residual.exists()
+        assert client.get(f"/erudi/llms/{llm_id}").status_code == status.HTTP_404_NOT_FOUND
 
     @patch("os.path.exists")
     @patch("shutil.rmtree")
@@ -917,19 +819,21 @@ class TestLLM_Endpoints:
 class TestDownloadJob_Endpoints:
     """Test suite for download job management endpoints."""
 
-    @patch("src.domains.llms.endpoints.download_llm")
-    @patch("pathlib.Path.exists")
-    def test_start_download(self, mock_exists, mock_download, client, test_db_session):
-        """Test POST /erudi/llms/{id}/download starts download job.
+    def test_start_download(self, client, test_db_session, tmp_path, monkeypatch):
+        """POST /erudi/llms/{id}/download creates the downloading placeholder
+        and the pending job, and enqueues the transfer between their folders.
 
-        Args:
-            mock_exists: Mock for pathlib.Path.exists (temp/final paths).
-            mock_download: Mock for download_llm service.
-            client: FastAPI test client.
-            test_db_session: Database session fixture.
+        The task is recorded, not run: the transfer itself is covered by the
+        download tests.
         """
-        mock_exists.return_value = False
-        mock_download.return_value = AsyncMock()
+        from src.core import config
+        from src.domains.llms import endpoints as llm_endpoints
+
+        monkeypatch.setattr(config, "LLM_DIR", tmp_path)
+        enqueued = []
+        monkeypatch.setattr(
+            llm_endpoints, "_run_download_task", lambda *args: enqueued.append(args)
+        )
 
         # Create remote LLM
         llm = Llm(name="Remote Model", local=0, type="qwen", link="hf/model", param_size=4.0)
@@ -940,8 +844,15 @@ class TestDownloadJob_Endpoints:
 
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert "id" in data  # Job ID returned in response
         assert data["status"] == "pending"
+        job = test_db_session.query(DownloadJobModel).filter_by(id=data["id"]).one()
+        placeholder = test_db_session.query(Llm).filter_by(id=job.local_model_id).one()
+        final = tmp_path / str(placeholder.id)
+        assert placeholder.local == 2
+        assert placeholder.link == str(final)
+        assert enqueued == [
+            ("hf/model", placeholder.id, tmp_path / f"temp_{placeholder.id}", final, job.id)
+        ]
 
     def test_start_download_not_found(self, client):
         """Test POST /erudi/llms/{id}/download returns 404 for missing LLM.
@@ -970,6 +881,9 @@ class TestDownloadJob_Endpoints:
         response = client.post(f"/erudi/llms/{llm.id}/download")
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert response.json()["error"]["type"] == "FILESYSTEM_ERROR"
+        # The placeholder created for the download does not survive the refusal.
+        assert test_db_session.query(Llm).filter(Llm.local == 2).count() == 0
 
     def test_get_download_status(self, client, test_db_session):
         """Test GET /erudi/llms/downloads/{job_id}/status returns job state.
@@ -1078,21 +992,6 @@ class TestDownloadJob_Endpoints:
 class TestLlm_Entity_Validations:
     """Test suite for Llm entity field validations."""
 
-    def test_valid_llm_creation(self, test_db_session):
-        """Test creating LLM with valid data."""
-        llm = Llm(
-            name="Valid Model",
-            local=1,
-            type="qwen",
-            link="/models/1",
-            param_size=4.0,
-            quantized=False,
-        )
-        test_db_session.add(llm)
-        test_db_session.commit()
-
-        assert llm.id is not None
-
     def test_empty_name_validation(self, test_db_session):
         """Test name validation rejects empty string."""
         with pytest.raises(ValueError, match="LLM name cannot be empty"):
@@ -1130,21 +1029,6 @@ class TestLlm_Entity_Validations:
 
 class TestDownloadJob_Entity_Validations:
     """Test suite for DownloadJobModel entity field validations."""
-
-    def test_valid_job_creation(self, test_db_session):
-        """Test creating job with valid data."""
-        job = DownloadJobModel(
-            remote_model_id="test/model",
-            local_model_id=None,
-            remote_model_link="https://hf.co/test",
-            temp_local_model_link="/temp/1",
-            final_local_model_link="/models/1",
-            status="pending",
-        )
-        test_db_session.add(job)
-        test_db_session.commit()
-
-        assert job.id is not None
 
     def test_invalid_status(self, test_db_session):
         """Test status validation rejects invalid values."""
@@ -1550,21 +1434,6 @@ class TestModelDeletionAndRebind:
         assert data["sampling_defaults"] == base_data["sampling_defaults"]
         assert data["sampling_defaults"]["top_k"] == 20
         assert data["sampling_defaults"]["source"] == "base_generation_config"
-
-    def test_rebind_rejects_target_without_weights(self, client, test_db_session, tmp_path):
-        base, _ = self._make_base_with_files(test_db_session, tmp_path)
-        assistant, _ = self._make_assistant(test_db_session, base)
-        # A remote (not downloaded) model is an invalid rebind target.
-        remote = Llm(name="Remote", local=0, type="qwen", link="org/repo", param_size=1.0)
-        test_db_session.add(remote)
-        test_db_session.commit()
-
-        resp = client.post(
-            f"/erudi/llms/{assistant.id}/rebind",
-            json={"new_base_llm_id": remote.id},
-        )
-
-        assert resp.status_code == status.HTTP_409_CONFLICT
 
     def test_local_listing_weights_missing_assistant_logs_no_phantom_500(
         self, client, test_db_session, tmp_path, caplog

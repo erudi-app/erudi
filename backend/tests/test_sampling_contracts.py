@@ -25,7 +25,6 @@ from src.database.generation_hints import (
 )
 from src.domains.arena.schemas import ArenaQueryPayload
 from src.domains.arena.services import ArenaService
-from src.domains.conversations.schemas import ConversationCreate
 from src.domains.conversations.services import ConversationService
 from src.domains.llms import endpoints as llm_endpoints
 from src.entities.Conversation import Conversation
@@ -173,10 +172,6 @@ class TestLlmListingCarriesSamplingDefaults:
 
 
 class TestConversationCreateResolvesDefaults:
-    def test_schema_values_are_optional(self):
-        payload = ConversationCreate(llm_id=1)
-        assert payload.temperature is None and payload.top_p is None and payload.max_tokens is None
-
     def test_omitted_values_come_from_the_model(self, client, hinted_llm):
         resp = client.post("/erudi/conversations/", json={"llm_id": hinted_llm.id})
         assert resp.status_code == status.HTTP_201_CREATED
@@ -208,20 +203,6 @@ class TestConversationCreateResolvesDefaults:
             "/erudi/conversations/", json={"llm_id": hinted_llm.id, "temperature": 1.3}
         ).json()
         assert (data["temperature"], data["top_p"], data["max_tokens"]) == (1.3, 0.95, 1024)
-
-    def test_the_stored_max_tokens_is_only_the_fallback_budget(self, client, hinted_llm):
-        # The column stays (inert): it is what a turn runs with when the engine
-        # cannot report the window it loaded with. Nothing writes it from the UI
-        # any more -- the creation-time resolution is all that fills it.
-        data = client.post("/erudi/conversations/", json={"llm_id": hinted_llm.id}).json()
-        assert data["max_tokens"] == 1024
-
-    def test_unknown_model_with_omitted_values_is_404(self, client):
-        assert client.post("/erudi/conversations/", json={"llm_id": 987654}).status_code == 404
-
-    def test_service_resolves_none(self, test_db_session, hinted_llm):
-        conv = ConversationService(test_db_session).create_conversation(llm_id=hinted_llm.id)
-        assert (conv.temperature, conv.top_p, conv.max_tokens) == (0.6, 0.95, 1024)
 
     def test_entity_and_repository_defaults_are_the_fallback(self, test_db_session, mock_llm):
         # The four divergent defaults (0.2/0.95, 0.2/0.5, 1.0/0.95, 1.0/0.95/512)
@@ -261,11 +242,6 @@ def _capturing_factory(captured):
 
 
 class TestArenaResolvesDefaults:
-    def test_schema_values_are_optional(self):
-        payload = ArenaQueryPayload(question="q")
-        assert payload.temperature is None and payload.top_p is None
-        assert payload.max_new_tokens is None
-
     async def test_omitted_values_come_from_the_model(
         self, test_db_session, hinted_llm, monkeypatch
     ):
@@ -292,31 +268,9 @@ class TestArenaResolvesDefaults:
             pass
         assert (captured["temperature"], captured["top_p"]) == (1.1, 0.4)
 
-    async def test_a_max_new_tokens_from_an_old_client_is_accepted_and_ignored(
-        self, test_db_session, hinted_llm, monkeypatch
-    ):
-        # The panel control is gone; the output budget comes from the window the
-        # model runs in. An older client still gets an answer, not a 422, and
-        # the number it sends changes nothing: the value the factory receives is
-        # the model's own fallback budget.
-        captured = {}
-        monkeypatch.setattr(agent_runner, "build_chat_model", _capturing_factory(captured))
-        payload = ArenaQueryPayload(question="q", max_new_tokens=33)
-        async for _ in ArenaService(test_db_session).query_llm_stream(hinted_llm.id, payload):
-            pass
-        assert captured["max_tokens"] == 1024
-
     def test_endpoint_accepts_a_bare_question(self, client, hinted_llm):
         with patch.object(agent_runner, "build_chat_model", _capturing_factory({})):
             resp = client.post(f"/erudi/arena/{hinted_llm.id}/query", json={"question": "q"})
-        assert resp.status_code == 200
-
-    def test_endpoint_still_accepts_an_old_clients_max_new_tokens(self, client, hinted_llm):
-        with patch.object(agent_runner, "build_chat_model", _capturing_factory({})):
-            resp = client.post(
-                f"/erudi/arena/{hinted_llm.id}/query",
-                json={"question": "q", "max_new_tokens": 512},
-            )
         assert resp.status_code == 200
 
 

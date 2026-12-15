@@ -253,6 +253,8 @@ async def test_an_engine_without_a_child_keeps_the_exception_leaf(monkeypatch):
     class _Bare(BaseEngine):
         pass
 
+    monkeypatch.setattr(runner_module, "CHILD_DEATH_GRACE_S", 0.01)
+    monkeypatch.setattr(runner_module, "CHILD_DEATH_POLL_S", 0.001)
     monkeypatch.setattr(config, "LLM_Engine", _Bare)
 
     failure = await _failure(monkeypatch, _transport_error("connection reset"), "d-bare")

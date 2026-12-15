@@ -92,36 +92,6 @@ async def test_guard_serializes_concurrent_generations():
 # ─────────────────────── idle cleanup (_cleanup_tick) ───────────────────────
 
 
-async def test_idle_tick_reaps_when_idle():
-    """The idle tick reaps an idle model — and crucially does NOT deadlock.
-
-    The old reentrant ``cls._lock`` path (monitor held the lock then called a
-    ``cleanup()`` that re-acquired it) would hang here forever; ``wait_for``
-    asserts the tick completes promptly.
-    """
-    _GuardEngine._model = object()
-    _GuardEngine._model_id = "x"
-    _GuardEngine._last_used = datetime.now() - timedelta(seconds=10_000)
-    try:
-        assert _GuardEngine._should_cleanup() is True
-        await asyncio.wait_for(_GuardEngine._cleanup_tick(), timeout=5)
-        assert _GuardEngine._model is None  # reaped
-    finally:
-        _reset()
-
-
-async def test_idle_tick_noop_when_recent():
-    _GuardEngine._model = object()
-    _GuardEngine._model_id = "x"
-    _GuardEngine._last_used = datetime.now()
-    try:
-        assert _GuardEngine._should_cleanup() is False
-        await asyncio.wait_for(_GuardEngine._cleanup_tick(), timeout=5)
-        assert _GuardEngine._model is not None  # untouched
-    finally:
-        _reset()
-
-
 async def test_idle_tick_cannot_reap_during_generation():
     """B1 (reinforced): while a generation holds the guard, a concurrent idle
     tick is blocked on the shared lock and cannot reap the model. After the
@@ -153,6 +123,9 @@ def _load_idle(model_id="x", idle_s=10_000):
 
 
 async def test_idle_reap_records_which_model_it_unloaded():
+    # ``wait_for`` also holds the tick to completing promptly: the old
+    # reentrant lock (the tick held it and called a ``cleanup()`` that took it
+    # again) hung here forever.
     _load_idle("x")
     try:
         await asyncio.wait_for(_GuardEngine._cleanup_tick(), timeout=5)

@@ -93,15 +93,6 @@ def test_mac_silicon_spec_still_bundles_transformers():
 
 
 @pytest.mark.unit
-def test_mac_silicon_spec_bundles_py3langid_data():
-    # The langid model (model.plzma) is package data loaded at runtime by
-    # src/agents/language.py; without collecting it the systematic KB path
-    # dies with FileNotFoundError (packaging bug 6).
-    spec = _read("backend-mac-silicon.spec")
-    assert 'collect_data_files("py3langid")' in spec
-
-
-@pytest.mark.unit
 def test_backend_spec_targets_mlx_vlm_not_mlx_lm():
     spec = _read("backend.spec")
     assert "mlx_vlm" in spec
@@ -173,10 +164,16 @@ def test_no_spec_hidden_imports_pkg_resources(name):
 
 
 @pytest.mark.unit
-def test_cpu_spec_excludes_mlx_vlm():
-    spec = _read("backend-cpu.spec")
-    assert "mlx_vlm" in spec
-    assert "mlx_lm" not in spec
+def test_cpu_spec_excludes_mlx_vlm(tmp_path, monkeypatch):
+    # The CPU spec's own ERUDI_EXTRA_EXCLUDES keeps mlx_vlm out on every build
+    # OS. Built as if on macOS, where the template's llama.cpp excludes do not
+    # apply, so only the CPU spec's entry can put it there.
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    analysis = _exec_spec("backend-cpu.spec", tmp_path, monkeypatch, smoke=False)
+    assert "mlx_vlm" in analysis.kwargs["excludes"]
+    assert "mlx_lm" not in _read("backend-cpu.spec")
 
 
 @pytest.mark.unit

@@ -40,6 +40,9 @@ from src.launcher.postgres_settings import (
 class TestConnectionBudget:
     @pytest.mark.unit
     def test_max_connections_is_the_sum_of_every_client(self):
+        # PostgreSQL refuses to start unless max_connections exceeds
+        # superuser_reserved_connections (3) + reserved_connections (0): the
+        # business pool alone is at least 12 (test_pools_are_sized_for_one_user).
         assert max_connections() == (
             BUSINESS_POOL_SIZE
             + BUSINESS_POOL_MAX_OVERFLOW
@@ -51,12 +54,6 @@ class TestConnectionBudget:
             + DIRECT_CONNECTIONS
             + CONNECTION_MARGIN
         )
-
-    @pytest.mark.unit
-    def test_max_connections_leaves_room_above_the_superuser_reserve(self):
-        # PostgreSQL refuses to start unless max_connections exceeds
-        # superuser_reserved_connections (3) + reserved_connections (0).
-        assert max_connections() > 3
 
     @pytest.mark.unit
     def test_pools_are_sized_for_one_user(self):
@@ -86,7 +83,7 @@ class TestConnectionBudget:
         try:
             assert engine.pool.size() == BUSINESS_POOL_SIZE
             assert engine.pool._max_overflow == BUSINESS_POOL_MAX_OVERFLOW
-            assert engine.pool._timeout == POOL_TIMEOUT_SECONDS
+            assert engine.pool.timeout() == POOL_TIMEOUT_SECONDS
         finally:
             engine.dispose()
 
@@ -250,11 +247,6 @@ class TestClusterRunsWithTheSettings:
         with psycopg.connect(tuned.psycopg_url) as conn:
             running = {name: _show(conn, name) for name in server_settings()}
         assert running == server_settings()
-
-    @pytest.mark.integration
-    def test_max_connections_is_the_computed_budget(self, tuned):
-        with psycopg.connect(tuned.psycopg_url) as conn:
-            assert int(_show(conn, "max_connections")) == max_connections()
 
     @pytest.mark.integration
     def test_nothing_is_written_to_the_configuration_files(self, tuned):

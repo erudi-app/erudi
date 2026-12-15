@@ -66,7 +66,7 @@ class TestChunkMarkdown:
         text = _long_paragraphs(60)
         with_overlap = chunk_markdown(text, target_tokens=64, overlap_tokens=16)
         without = chunk_markdown(text, target_tokens=64, overlap_tokens=0)
-        assert len(with_overlap) >= len(without)
+        assert len(with_overlap) > len(without)
 
     def test_table_header_reattached_to_continuation_chunks(self):
         rows = "\n".join(

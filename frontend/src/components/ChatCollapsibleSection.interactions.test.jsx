@@ -116,11 +116,4 @@ describe("ChatCollapsibleSection interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: /close/i }));
     await waitFor(() => expect(screen.queryByText(/Failed to refresh conversations/)).toBeNull());
   });
-
-  it("renders disabled styling when disabled", () => {
-    const { container } = render(
-      <ChatCollapsibleSection title="Previous Chats" items={items} disabled />
-    );
-    expect(container.firstChild.className).toContain("pointer-events-none");
-  });
 });

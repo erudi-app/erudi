@@ -528,7 +528,8 @@ async def test_the_shutdown_wait_counts_from_the_stop_request(caplog):
     started = time.perf_counter()
     with caplog.at_level(logging.WARNING):
         await stop_pending_load(0.3)
-    assert time.perf_counter() - started < 0.1
+    # A wait counted from this call would take the whole 0.3 s.
+    assert time.perf_counter() - started < 0.25
     assert any("did not stop within" in r.getMessage() for r in caplog.records)
     stuck.set()
     await _settled()

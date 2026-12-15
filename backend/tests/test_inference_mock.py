@@ -1194,6 +1194,9 @@ class TestRunnerTurn:
             param_size = 7.0
 
         monkeypatch.setattr(config, "LLM_Engine", _NoChild)
+        # No child to wait for: the runner's look for its death is cut short.
+        monkeypatch.setattr(runner_module, "CHILD_DEATH_GRACE_S", 0.01)
+        monkeypatch.setattr(runner_module, "CHILD_DEATH_POLL_S", 0.001)
         args = _llama_args(gguf_model, "--mock-hold-timeout-s", "0.5")
         caplog.set_level(logging.INFO, logger="erudi")
         with running(args) as (_s, url):
@@ -1257,7 +1260,10 @@ class TestCpuEngineThroughTheSeam:
 def test_the_mlx_child_runs_the_mock_through_the_runner(monkeypatch, tmp_path, fixtures):
     """The MLX seam's real path: ``run_mlx_vlm_server`` in a spawned child
     runs this mock with ``runpy`` on the argv ``MLX_Engine`` builds, and the
-    engine's own probe passes against it."""
+    engine's own probe passes against it. The probe answers only from the
+    double serving in the spawned child on the port and the ``--api-key``
+    that reached it by pickle, so a passing probe is also the proof that the
+    argv crosses the spawn and that ``runpy`` runs the double in that child."""
     import multiprocessing as mp
 
     from src.engines import _mlx_vlm_server_runner as runner

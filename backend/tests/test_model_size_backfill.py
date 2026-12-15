@@ -79,7 +79,7 @@ def test_backfill_is_idempotent_on_stable_size(test_db_session, tmp_path):
     test_db_session.refresh(llm)
     after_first = llm.model_metadata
 
-    # A second pass over an already-correct row rewrites nothing further.
-    Database_Seeder().backfill_local_model_sizes(test_db_session)
+    # A second pass over an already-correct row corrects nothing further.
+    assert Database_Seeder().backfill_local_model_sizes(test_db_session) == 0
     test_db_session.refresh(llm)
     assert llm.model_metadata == after_first

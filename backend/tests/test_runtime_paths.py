@@ -108,57 +108,6 @@ class TestDevPaths:
 
 
 # =====================================================================
-# UNIT - prod directory selection per OS
-# =====================================================================
-
-
-@pytest.mark.unit
-class TestDetermineProdDirectories:
-    def test_darwin_layout(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Darwin")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-        data_dir, log_dir = rp._determine_prod_directories()
-        home = tmp_path / "home"
-        assert data_dir == (
-            home / "Library" / "Application Support" / "erudi" / "backend" / "prod" / "data"
-        )
-        assert log_dir == home / "Library" / "Logs" / "erudi"
-        assert data_dir.is_dir()
-
-    def test_windows_layout_uses_localappdata(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Windows")
-        local = tmp_path / "AppDataLocal"
-        monkeypatch.setenv("LOCALAPPDATA", str(local))
-        data_dir, log_dir = rp._determine_prod_directories()
-        assert data_dir == local / "erudi" / "backend" / "prod" / "data"
-        assert log_dir == local / "erudi" / "logs"
-
-    def test_windows_layout_defaults_without_localappdata(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Windows")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-        data_dir, _log_dir = rp._determine_prod_directories()
-        assert data_dir == (
-            tmp_path / "home" / "AppData" / "Local" / "erudi" / "backend" / "prod" / "data"
-        )
-
-    def test_linux_layout_honours_xdg_vars(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Linux")
-        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
-        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
-        data_dir, log_dir = rp._determine_prod_directories()
-        assert data_dir == tmp_path / "xdg-data" / "erudi" / "backend" / "prod" / "data"
-        assert log_dir == tmp_path / "xdg-state" / "erudi" / "logs"
-
-    def test_linux_layout_defaults_without_xdg_vars(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Linux")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-        data_dir, log_dir = rp._determine_prod_directories()
-        home = tmp_path / "home"
-        assert data_dir == home / ".local" / "share" / "erudi" / "backend" / "prod" / "data"
-        assert log_dir == home / ".local" / "state" / "erudi" / "logs"
-
-
-# =====================================================================
 # UNIT - packaged payload copy
 # =====================================================================
 
@@ -393,6 +342,9 @@ def test_prod_layout_matches_the_table_shared_with_electron(case, monkeypatch, t
 
     assert paths.data_dir.relative_to(home).as_posix() == case["data_dir"]
     assert paths.log_dir.relative_to(home).as_posix() == case["log_dir"]
+    # A packaged start writes into both before anything else runs.
+    assert paths.data_dir.is_dir()
+    assert paths.log_dir.is_dir()
 
 
 # =====================================================================

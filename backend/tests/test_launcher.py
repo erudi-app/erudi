@@ -587,7 +587,7 @@ def test_graceful_shutdown_timeout_is_bounded():
     assert 0 < run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS <= 30
 
 
-def test_json_event_emission():
+def test_json_event_emission(tmp_path):
     import time
 
     launcher = Path(__file__).parent.parent / "run.py"
@@ -595,7 +595,13 @@ def test_json_event_emission():
         [sys.executable, str(launcher), "--port", "12345"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env={**os.environ, "PYTHONPATH": str(launcher.parent)},
+        # Its own data root: past `starting` the child takes the data folder's
+        # lock and writes its log, which must never be the checkout's.
+        env={
+            **os.environ,
+            "PYTHONPATH": str(launcher.parent),
+            "ERUDI_DATA_ROOT": str(tmp_path / "root"),
+        },
     )
 
     starting_events = []

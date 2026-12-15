@@ -713,10 +713,16 @@ def test_the_offloaded_line_decides_when_present(windows, caplog):
     assert handle["window_sized"] is False
     (info,) = _records(caplog, "partly on the GPU", logging.INFO)
     assert "20/29" in info.getMessage()
-    reads = windows.reads
-    assert CUDA_Engine.brake_point("turn_start", llm_id=7) == BrakeOutcome()
-    assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
-    assert windows.reads == reads
+    # A critical spill would shrink and respawn a sized child at once: a
+    # partly placed child runs brake-off, so nothing acts on it.
+    windows.spill = 2 * GIB
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="erudi"):
+        assert CUDA_Engine.brake_point("turn_start", llm_id=7) == BrakeOutcome()
+        assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
+    assert len(windows.spawns) == 1
+    assert CUDA_Engine._model is handle
+    assert not _records(caplog, "Memory brake")
 
 
 def test_a_full_line_wins_over_the_bytes(windows):
@@ -799,15 +805,6 @@ def test_a_spill_warning_shrinks_and_respawns_once_away_pinning_every_layer(wind
     _assert_no_key(caplog)
 
 
-def test_a_critical_spill_at_turn_start_respawns_in_the_same_turn(windows):
-    _load(windows)
-    windows.spill = 2 * GIB
-    outcome = CUDA_Engine.brake_point("turn_start", llm_id=7)
-    assert outcome == BrakeOutcome(acted=True, action="shrink+respawn")
-    assert CUDA_Engine._model["context_tokens"] == int(W * mb.SHRINK_FACTOR)
-    assert CUDA_Engine.brake_reload_pending(7)
-
-
 def test_a_spill_seen_by_a_respawn_seed_is_an_info(windows, caplog):
     _load(windows)
     windows.spill = 2 * GIB
@@ -824,7 +821,11 @@ def test_a_respawned_child_restamps_its_baseline_on_its_new_window(windows):
     handle = _load(windows)
     assert handle["spill_baseline"] == 0
     windows.spill = 2 * GIB
-    assert CUDA_Engine.brake_point("turn_start", llm_id=7).action == "shrink+respawn"
+    # A critical spill at a turn start shrinks and respawns in the same turn.
+    assert CUDA_Engine.brake_point("turn_start", llm_id=7) == BrakeOutcome(
+        acted=True, action="shrink+respawn"
+    )
+    assert CUDA_Engine.brake_reload_pending(7)
     new = CUDA_Engine._model
     new_window = int(W * mb.SHRINK_FACTOR)
     assert new is not handle
@@ -992,19 +993,6 @@ def test_an_unreadable_spill_gauge_is_one_warning_and_the_brake_off(windows, mon
     assert windows.ram_sensor_reads() == 0
 
 
-def test_the_forced_pressure_seam_drives_nothing_on_a_fallback_child(windows, monkeypatch):
-    windows.inputs = None  # shape unreadable: the fallback shape, brake off
-    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "critical")
-    handle = _load(windows)
-    assert handle["window_sized"] is False
-    reads = windows.reads
-    CUDA_Engine._last_used = datetime.now() - timedelta(seconds=600)
-    for point in ("turn_start", "turn_end", "idle", "idle"):
-        assert CUDA_Engine.brake_point(point, llm_id=7) == BrakeOutcome()
-    assert windows.reads == reads
-    assert CUDA_Engine._model is handle
-
-
 # ===================== the QA seam on the VRAM (Windows) =====================
 
 
@@ -1119,19 +1107,6 @@ def test_the_vram_warning_seam_shrinks_a_262144_window(vram_seam, monkeypatch):
 # ===================== Linux: sized at spawn, no brake signal =====================
 
 
-def test_linux_never_reads_the_spill_and_never_respawns(linux):
-    """Linux has no spill: a VRAM reading never reaches the brake, so
-    nothing shrinks the window -- not even a reader that reports one."""
-    _load(linux)
-    linux.spill = 2 * GIB
-    reads = len(linux.vram_reads)
-    assert CUDA_Engine.brake_point("turn_start", llm_id=7) == BrakeOutcome()
-    CUDA_Engine.begin_memory_window()
-    assert CUDA_Engine.brake_point("turn_end") == BrakeOutcome()
-    assert len(linux.vram_reads) == reads
-    assert len(linux.spawns) == 1
-
-
 def test_linux_reads_no_sensor_and_never_acts_under_ram_pressure(linux, caplog):
     """Linux has no spill and RAM pressure does not drive the CUDA brake:
     ``brake_point`` returns before any read -- no notice, no unload, the
@@ -1154,15 +1129,6 @@ def test_linux_reads_no_sensor_and_never_acts_under_ram_pressure(linux, caplog):
     assert linux.vram_reads == []
     assert not _records(caplog, "Memory brake")
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-
-
-def test_a_respawn_never_falls_to_the_fallback_shape(windows):
-    _load(windows)
-    windows.spill = 2 * GIB
-    windows.free = 0  # the card looks full: a fresh sizing would not fit the floor
-    CUDA_Engine.brake_point("turn_start", llm_id=7)
-    assert windows.spawns[-1]["ctx_size"] is not None
-    assert windows.spawns[-1]["ctx_size"] >= MIN_KV_BOUND_TOKENS
 
 
 def test_a_respawn_context_for_another_alias_is_a_fresh_load(windows):

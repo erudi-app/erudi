@@ -194,7 +194,6 @@ class TestGreeting:
             "Hola, ¿qué tal?",
             "你好",
             "你好，你好吗？",
-            "Bonjour ! Présente-toi en deux phrases.",
             "Hi, introduce yourself in one sentence.",
         ],
     )

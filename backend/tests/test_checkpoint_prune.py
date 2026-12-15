@@ -540,17 +540,21 @@ class TestTheBatches:
         assert thread in warnings[0].getMessage()
 
     async def test_the_saver_s_lock_is_free_between_two_batches(
-        self, pg_test_cluster, thread, small_batches
+        self, pg_test_cluster, thread, small_batches, monkeypatch
     ):
         """Another conversation's read waits for one batch at most, never for
         the whole prune."""
+        # Batches stay at the 4 rows of ``small_batches`` however slow the
+        # machine: a slow batch would otherwise halve the next one down to a
+        # row at a time. The lock is per batch whatever the batch size.
+        monkeypatch.setattr(checkpoint_module, "PRUNE_BATCH_TARGET_S", 1.0)
         url = pg_test_cluster.psycopg_url
         other = f"other-{uuid.uuid4()}"
         async with open_checkpointer(url) as saver:
             try:
                 await _seed_long_thread(saver, thread, 30)
                 await _seed_long_thread(saver, other, 1)
-                async with _slow_deletes(url, thread, 0.3):
+                async with _slow_deletes(url, thread, 0.15):
                     prune = asyncio.create_task(prune_thread(saver, thread, budget_s=30))
                     await asyncio.sleep(0.4)
                     waits = []
@@ -757,7 +761,8 @@ class TestTheShutdown:
     async def test_the_cancel_step_returns_at_once_when_nothing_runs(self):
         started = time.monotonic()
         await cancel_checkpoint_prunes()
-        assert time.monotonic() - started < 0.1
+        # Far below the 2 s bound it would wait for a running prune.
+        assert time.monotonic() - started < 1.0
 
     async def test_the_wait_is_counted_from_the_cancel_request_and_says_what_it_left(
         self, pg_test_cluster, thread, monkeypatch, caplog

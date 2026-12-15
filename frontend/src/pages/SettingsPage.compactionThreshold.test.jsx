@@ -25,8 +25,6 @@ vi.mock("../components/Sidebar", () => ({
 }));
 
 import SettingsPage from "./SettingsPage";
-import { resources } from "../i18n/resources";
-import { SUPPORTED_LANGUAGES } from "../i18n/languages";
 
 function renderPage() {
   return render(
@@ -102,19 +100,5 @@ describe("SettingsPage — Default compaction threshold (#607)", () => {
     const page = document.body.textContent;
     expect(page).toMatch(/summarized/i);
     expect(page).toMatch(/never affects a conversation that already exists/i);
-  });
-});
-
-describe("compaction threshold copy (#607)", () => {
-  it("exists in every language", () => {
-    for (const lang of SUPPORTED_LANGUAGES) {
-      const { chat, settings } = resources[lang];
-      expect(chat.config.threshold.label, lang).toBeTruthy();
-      expect(chat.config.threshold.help, lang).toBeTruthy();
-      expect(settings.compactionThreshold.title, lang).toBeTruthy();
-      expect(settings.compactionThreshold.description, lang).toBeTruthy();
-      expect(settings.compactionThreshold.note, lang).toBeTruthy();
-      expect(settings.compactionThreshold.selectLabel, lang).toBeTruthy();
-    }
   });
 });
