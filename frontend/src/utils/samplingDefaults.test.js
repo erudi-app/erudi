@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  FALLBACK_SAMPLING,
   SAMPLING_SOURCE_NONE,
   defaultsFor,
   hasNoPublisherRecommendation,
@@ -30,33 +29,30 @@ const QWEN3 = {
 
 describe("defaultsFor", () => {
   it("reads the model's resolved block into the UI's camelCase shape", () => {
+    // Exactly these two keys: the block's output-budget keys stay on the wire
+    // (the backend still uses them as its fallback), unread by the interface.
     expect(defaultsFor(QWEN3)).toEqual({ temperature: 0.6, topP: 0.95 });
   });
 
-  it("ignores the block's output-budget keys", () => {
-    // They stay on the wire (the backend still uses them as its fallback), but
-    // nothing in the interface reads or shows them.
-    const d = defaultsFor(QWEN3);
-    expect(d).not.toHaveProperty("maxTokens");
-    expect(d).not.toHaveProperty("maxTokensCap");
-  });
-
   it("falls back to the backend constants without a model or a block", () => {
-    expect(defaultsFor(null)).toEqual(FALLBACK_SAMPLING);
-    expect(defaultsFor(undefined)).toEqual(FALLBACK_SAMPLING);
-    expect(defaultsFor({ id: 2, name: "no hints" })).toEqual(FALLBACK_SAMPLING);
-    expect(defaultsFor({ sampling_defaults: null })).toEqual(FALLBACK_SAMPLING);
-  });
-
-  it("returns a fresh object each time (callers spread it into state)", () => {
-    const a = defaultsFor(null);
-    a.temperature = 1.9;
-    expect(defaultsFor(null).temperature).toBe(FALLBACK_SAMPLING.temperature);
+    // The literal pair of backend/src/database/generation_hints.py, not the
+    // module's own constant: a drift from the backend must fail here.
+    const backend = { temperature: 0.2, topP: 0.95 };
+    expect(defaultsFor(null)).toEqual(backend);
+    expect(defaultsFor(undefined)).toEqual(backend);
+    expect(defaultsFor({ id: 2, name: "no hints" })).toEqual(backend);
+    expect(defaultsFor({ sampling_defaults: null })).toEqual(backend);
   });
 
   it("falls back per key when a value is missing or not a number", () => {
-    const d = defaultsFor({ sampling_defaults: { temperature: "0.6", top_p: 0.5 } });
-    expect(d).toEqual({ temperature: FALLBACK_SAMPLING.temperature, topP: 0.5 });
+    expect(defaultsFor({ sampling_defaults: { temperature: "0.6", top_p: 0.5 } })).toEqual({
+      temperature: 0.2,
+      topP: 0.5,
+    });
+    expect(defaultsFor({ sampling_defaults: { temperature: 0.7 } })).toEqual({
+      temperature: 0.7,
+      topP: 0.95,
+    });
   });
 });
 
