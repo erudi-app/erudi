@@ -67,3 +67,18 @@ def test_it_never_touches_the_welcome_flag(client, test_db_session):
 
     assert test_db_session.query(StartupVariables).count() == 0
     assert client.get("/erudi/startup/welcome-popup").json() == {"has_already_displayed": False}
+
+
+def test_a_database_failure_is_a_database_error(client):
+    from unittest.mock import patch
+
+    from src.domains.startup.repository import Startup_Variables_Repository
+
+    with patch.object(
+        Startup_Variables_Repository, "has_user_data", side_effect=RuntimeError("db down")
+    ):
+        response = client.get("/erudi/startup/install_state")
+
+    # The endpoint's own code, not the app-wide INTERNAL_SERVER_ERROR.
+    assert response.status_code == 500
+    assert response.json()["error"]["type"] == "DATABASE_ERROR"

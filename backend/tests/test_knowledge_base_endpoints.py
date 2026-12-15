@@ -64,6 +64,13 @@ class TestKbJobStatus:
             resp = client.get("/erudi/knowledge_base/999/status")
         assert resp.status_code == 404
 
+    def test_unexpected_error_is_a_database_error(self, client):
+        # The endpoint's own code, not the app-wide INTERNAL_SERVER_ERROR.
+        with patch.object(KB_Service, "get_kb_job_status", side_effect=RuntimeError("db down")):
+            resp = client.get("/erudi/knowledge_base/7/status")
+        assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
+
 
 # =====================================================================
 # INTEGRATION - POST /create
@@ -191,6 +198,16 @@ class TestCreateKnowledgeBase:
                 json=_payload(selectedModel=mock_llm.id),
             )
         assert resp.status_code == 404
+
+    def test_unexpected_error_is_a_database_error(self, client, mock_llm):
+        # The code the creation screen keys its message on (apiErrors.js).
+        with patch.object(KB_Service, "create_kb_assistant", side_effect=RuntimeError("io error")):
+            resp = client.post(
+                "/erudi/knowledge_base/create",
+                json=_payload(selectedModel=mock_llm.id),
+            )
+        assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
