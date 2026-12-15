@@ -198,3 +198,64 @@ def test_paraphrases_rotate_one_per_sample():
     first, second = load_scenario(VALID).steps
     assert [question_for(first, i) for i in range(3)] == VALID["steps"][0]["paraphrases"]
     assert question_for(second, 2) == "Et pour le contrat Orion ?"
+
+
+def gesture_step(**fields):
+    return mutated(steps=[{"checks": ["M5"], **fields}], samples=1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "data,needle",
+    [
+        (gesture_step(do="regenerate", question="Again?"), "question"),
+        (gesture_step(do="diagnose", question="Engine?"), "question"),
+        (gesture_step(do="title"), "question"),
+        (gesture_step(do="stop", question="Q?", args={"after": "never"}), "after"),
+        (gesture_step(do="stop", question="Q?", args={"when": "turn"}), "when"),
+        (gesture_step(do="ingest"), "documents"),
+        (gesture_step(do="ingest", args={"documents": []}), "documents"),
+        (gesture_step(do="ingest", args={"documents": ["../escape.md"]}), "documents"),
+        (gesture_step(do="sentinel", question="Q?", args={"runs": 1}), "runs"),
+        (gesture_step(do="ask", question="Q?", args={"x": 1}), "args"),
+        (mutated(requires__models=["Not A Key"]), "models"),
+        (mutated(requires__without_model_capabilities=["fast"]), "fast"),
+        (
+            mutated(
+                requires__model_capabilities=["tools"],
+                requires__without_model_capabilities=["tools"],
+            ),
+            "both",
+        ),
+    ],
+)
+def test_gesture_steps_are_validated_at_load(data, needle):
+    with pytest.raises(ScenarioError, match=needle):
+        load_scenario(data)
+
+
+@pytest.mark.unit
+def test_a_gesture_step_keeps_its_arguments():
+    scenario = load_scenario(
+        gesture_step(do="stop", question="Q?", args={"after": "turn"}, checks=["H3"])
+    )
+    assert scenario.steps[0].args == {"after": "turn"}
+    assert scenario.steps[0].question == "Q?"
+    diagnose = load_scenario(gesture_step(do="diagnose", checks=["M7"]))
+    assert diagnose.steps[0].question is None
+
+
+@pytest.mark.unit
+def test_a_scenario_can_name_its_models_and_exclude_a_capability():
+    named = load_scenario(
+        mutated(requires__models=["llama3.2-1b"], requires__model_capabilities=[])
+    )
+    llama = ModelInfo(id="llama3.2-1b", params_b=1.2)
+    assert skip_reason(named, run_ctx(model=llama)) is None
+    assert "llama3.2-1b" in skip_reason(named, run_ctx())
+    no_reasoning = load_scenario(
+        mutated(requires__model_capabilities=[], requires__without_model_capabilities=["thinking"])
+    )
+    thinker = ModelInfo(id="q", params_b=1.7, capabilities=frozenset({"thinking"}))
+    assert "thinking" in skip_reason(no_reasoning, run_ctx(model=thinker))
+    assert skip_reason(no_reasoning, run_ctx(model=llama)) is None

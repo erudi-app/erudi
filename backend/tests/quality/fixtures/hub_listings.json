@@ -1,0 +1,154 @@
+{
+  "qwen3-0.6b": {
+    "repo": "Qwen/Qwen3-0.6B-GGUF",
+    "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+    "files": [
+      ".gitattributes",
+      "LICENSE",
+      "Qwen3-0.6B-Q8_0.gguf",
+      "README.md",
+      "params"
+    ]
+  },
+  "qwen3-1.7b": {
+    "repo": "unsloth/Qwen3-1.7B-GGUF",
+    "revision": "d7f544eead698dbd1f15126ef60b45a1e1933222",
+    "files": [
+      ".gitattributes",
+      "Qwen3-1.7B-BF16.gguf",
+      "Qwen3-1.7B-IQ4_NL.gguf",
+      "Qwen3-1.7B-IQ4_XS.gguf",
+      "Qwen3-1.7B-Q2_K.gguf",
+      "Qwen3-1.7B-Q2_K_L.gguf",
+      "Qwen3-1.7B-Q3_K_M.gguf",
+      "Qwen3-1.7B-Q3_K_S.gguf",
+      "Qwen3-1.7B-Q4_0.gguf",
+      "Qwen3-1.7B-Q4_1.gguf",
+      "Qwen3-1.7B-Q4_K_M.gguf",
+      "Qwen3-1.7B-Q4_K_S.gguf",
+      "Qwen3-1.7B-Q5_K_M.gguf",
+      "Qwen3-1.7B-Q5_K_S.gguf",
+      "Qwen3-1.7B-Q6_K.gguf",
+      "Qwen3-1.7B-Q8_0.gguf",
+      "Qwen3-1.7B-UD-IQ1_M.gguf",
+      "Qwen3-1.7B-UD-IQ1_S.gguf",
+      "Qwen3-1.7B-UD-IQ2_M.gguf",
+      "Qwen3-1.7B-UD-IQ2_XXS.gguf",
+      "Qwen3-1.7B-UD-IQ3_XXS.gguf",
+      "Qwen3-1.7B-UD-Q2_K_XL.gguf",
+      "Qwen3-1.7B-UD-Q3_K_XL.gguf",
+      "Qwen3-1.7B-UD-Q4_K_XL.gguf",
+      "Qwen3-1.7B-UD-Q5_K_XL.gguf",
+      "Qwen3-1.7B-UD-Q6_K_XL.gguf",
+      "Qwen3-1.7B-UD-Q8_K_XL.gguf",
+      "README.md",
+      "config.json",
+      "imatrix_unsloth.dat",
+      "params",
+      "template"
+    ]
+  },
+  "gemma3-1b": {
+    "repo": "lmstudio-community/gemma-3-1b-it-GGUF",
+    "revision": "a029b19eb98005eb2d2d91d7c09de52194874be5",
+    "files": [
+      ".gitattributes",
+      "README.md",
+      "gemma-3-1b-it-Q3_K_L.gguf",
+      "gemma-3-1b-it-Q4_K_M.gguf",
+      "gemma-3-1b-it-Q6_K.gguf",
+      "gemma-3-1b-it-Q8_0.gguf"
+    ]
+  },
+  "llama3.2-1b": {
+    "repo": "lmstudio-community/Llama-3.2-1B-Instruct-GGUF",
+    "revision": "199151125cf15a129ab3b548b26afeed976df066",
+    "files": [
+      ".gitattributes",
+      "Llama-3.2-1B-Instruct-Q3_K_L.gguf",
+      "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+      "Llama-3.2-1B-Instruct-Q6_K.gguf",
+      "Llama-3.2-1B-Instruct-Q8_0.gguf",
+      "README.md"
+    ]
+  },
+  "qwen2.5-0.5b-mlx": {
+    "repo": "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
+    "revision": "a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3",
+    "files": [
+      ".gitattributes",
+      "README.md",
+      "added_tokens.json",
+      "config.json",
+      "merges.txt",
+      "model.safetensors",
+      "model.safetensors.index.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "qwen3-0.6b-mlx": {
+    "repo": "Qwen/Qwen3-0.6B-MLX-4bit",
+    "revision": "173234aa840d113125e9f2271100ddbaf16c9620",
+    "files": [
+      ".gitattributes",
+      "LICENSE",
+      "README.md",
+      "config.json",
+      "merges.txt",
+      "model.safetensors",
+      "model.safetensors.index.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "qwen3-1.7b-mlx": {
+    "repo": "Qwen/Qwen3-1.7B-MLX-4bit",
+    "revision": "21457c6f51ed54a7c16e988c0844db973815c137",
+    "files": [
+      ".gitattributes",
+      "LICENSE",
+      "README.md",
+      "config.json",
+      "merges.txt",
+      "model.safetensors",
+      "model.safetensors.index.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "gemma3-1b-mlx": {
+    "repo": "mlx-community/gemma-3-1b-it-qat-4bit",
+    "revision": "15fed4eafb456c6fcb2a1165f19ac609670ed14b",
+    "files": [
+      ".gitattributes",
+      "README.md",
+      "added_tokens.json",
+      "config.json",
+      "model.safetensors",
+      "model.safetensors.index.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer.model",
+      "tokenizer_config.json"
+    ]
+  },
+  "llama3.2-1b-mlx": {
+    "repo": "mlx-community/Llama-3.2-1B-Instruct-4bit",
+    "revision": "08231374eeacb049a0eade7922910865b8fce912",
+    "files": [
+      ".gitattributes",
+      "README.md",
+      "config.json",
+      "model.safetensors",
+      "model.safetensors.index.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json"
+    ]
+  }
+}

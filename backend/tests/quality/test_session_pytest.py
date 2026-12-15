@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.quality.engine import ModelInfo, load_scenario
+from tests.quality.engine import ModelInfo, Session, load_scenario
 from tests.quality.session.state import SessionState, run_model
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -99,7 +99,7 @@ def test_a_quality_test_without_a_session_is_skipped(tmp_path):
     assert "ERUDI_QUALITY_SESSION" in done.stdout
 
 
-class _Session:
+class _Session(Session):
     """Answers every question the same way; no backend."""
 
     def __init__(self, crash=False):
@@ -168,3 +168,22 @@ def test_a_run_that_crashed_leaves_its_start_without_a_result(tmp_path):
     (run,) = state.collect_runs()
     assert run["started"] is True
     assert run["result"] is None
+
+
+class _SilentSession(_Session):
+    def query(self, conversation, payload):
+        from tests.quality.engine import SessionAborted
+
+        raise SessionAborted("no line from the backend for 600 s")
+        yield  # a generator, like the live session's stream
+
+
+@pytest.mark.unit
+def test_an_aborted_run_is_recorded_and_stops_every_later_run(tmp_path):
+    state = _state(tmp_path)
+    info = ModelInfo(id="m", params_b=0.6)
+    result = run_model(state, "m", [SCENARIO], session=_SilentSession(), model=info)
+    assert result["summary"]["aborted"]
+    assert "no line" in SessionState.load(state.folder).data["aborted"]
+    with pytest.raises(RuntimeError, match="aborted"):
+        run_model(state, "m", [SCENARIO], session=_Session(), model=info)

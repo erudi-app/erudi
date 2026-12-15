@@ -1,0 +1,386 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "key": "qwen3-0.6b",
+      "repo": "Qwen/Qwen3-0.6B-GGUF",
+      "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+      "files": [
+        {
+          "name": "Qwen3-0.6B-Q8_0.gguf",
+          "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+          "size": 639446688
+        }
+      ],
+      "params_b": 0.6,
+      "capabilities": [
+        "thinking"
+      ],
+      "catalog_link": "Qwen/Qwen3-0.6B-GGUF",
+      "via": "catalog",
+      "family": "qwen3",
+      "legs": [
+        "ubuntu-cpu",
+        "windows-cpu"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "qwen3-1.7b",
+      "repo": "unsloth/Qwen3-1.7B-GGUF",
+      "revision": "d7f544eead698dbd1f15126ef60b45a1e1933222",
+      "files": [
+        {
+          "name": "Qwen3-1.7B-Q4_K_M.gguf",
+          "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+          "size": 1107409472
+        }
+      ],
+      "params_b": 1.7,
+      "capabilities": [
+        "thinking",
+        "tools"
+      ],
+      "catalog_link": "Qwen/Qwen3-1.7B-GGUF",
+      "via": "link",
+      "family": "qwen3",
+      "legs": [
+        "ubuntu-cpu",
+        "windows-cpu"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "gemma3-1b",
+      "repo": "lmstudio-community/gemma-3-1b-it-GGUF",
+      "revision": "a029b19eb98005eb2d2d91d7c09de52194874be5",
+      "files": [
+        {
+          "name": "gemma-3-1b-it-Q4_K_M.gguf",
+          "sha256": "8d78d9d059a7605c401c105e169e0b08e9f0edc603ceb842f1c4bbb834296d17",
+          "size": 806058240
+        }
+      ],
+      "params_b": 1.0,
+      "capabilities": [],
+      "catalog_link": "lmstudio-community/gemma-3-1b-it-GGUF",
+      "via": "catalog",
+      "family": "gemma3",
+      "legs": [
+        "ubuntu-cpu",
+        "windows-cpu"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "llama3.2-1b",
+      "repo": "lmstudio-community/Llama-3.2-1B-Instruct-GGUF",
+      "revision": "199151125cf15a129ab3b548b26afeed976df066",
+      "files": [
+        {
+          "name": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+          "sha256": "f7ede42862ceca07ad1c88a97b67520019c4ac7e5ced250d2e696fa62ab189af",
+          "size": 807690688
+        }
+      ],
+      "params_b": 1.2,
+      "capabilities": [],
+      "catalog_link": "lmstudio-community/Llama-3.2-1B-Instruct-GGUF",
+      "via": "catalog",
+      "family": "llama3",
+      "legs": [
+        "ubuntu-cpu",
+        "windows-cpu"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "qwen2.5-0.5b-mlx",
+      "repo": "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
+      "revision": "a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3",
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "git_blob": "482ced4679301bf287ebb310bdd1790eb4514232",
+          "size": 605
+        },
+        {
+          "name": "config.json",
+          "git_blob": "e3c0e76e4e54c951f36d49e3042347b58382136e",
+          "size": 783
+        },
+        {
+          "name": "merges.txt",
+          "git_blob": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+          "size": 1671853
+        },
+        {
+          "name": "model.safetensors",
+          "sha256": "ddffab9cbc7bf6dde941c6724841eeca8981fcfa81ca20ff8efff1396326d153",
+          "size": 278064920
+        },
+        {
+          "name": "model.safetensors.index.json",
+          "git_blob": "8831428421e282132532f717fcaba43f8c7f5445",
+          "size": 44209
+        },
+        {
+          "name": "special_tokens_map.json",
+          "git_blob": "ac23c0aaa2434523c494330aeb79c58395378103",
+          "size": 613
+        },
+        {
+          "name": "tokenizer.json",
+          "git_blob": "d24314ef7f0afd1b678c2e24c767e19f24f86b0e",
+          "size": 7031673
+        },
+        {
+          "name": "tokenizer_config.json",
+          "git_blob": "482ccbc1096b0e9400e86e33f189681c2aebdab9",
+          "size": 7308
+        },
+        {
+          "name": "vocab.json",
+          "git_blob": "4783fe10ac3adce15ac8f358ef5462739852c569",
+          "size": 2776833
+        }
+      ],
+      "params_b": 0.5,
+      "capabilities": [],
+      "catalog_link": "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
+      "via": "catalog",
+      "family": "qwen2.5",
+      "legs": [
+        "macos-mlx"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "qwen3-0.6b-mlx",
+      "repo": "Qwen/Qwen3-0.6B-MLX-4bit",
+      "revision": "173234aa840d113125e9f2271100ddbaf16c9620",
+      "files": [
+        {
+          "name": "config.json",
+          "git_blob": "cdb29027f68a200361330b35ad2ddc5eaf75c240",
+          "size": 988
+        },
+        {
+          "name": "merges.txt",
+          "git_blob": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+          "size": 1671853
+        },
+        {
+          "name": "model.safetensors",
+          "sha256": "36162e7f72fe3eca308471e55161269e4605ab87d2666ae1f33ef800749c97dd",
+          "size": 316825742
+        },
+        {
+          "name": "model.safetensors.index.json",
+          "git_blob": "117c7d3ccb0ed5a9c232f5b4ef18dbee684a585d",
+          "size": 49731
+        },
+        {
+          "name": "tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+          "size": 11422654
+        },
+        {
+          "name": "tokenizer_config.json",
+          "git_blob": "b364a87c4ffa50a4d9e589e44a7b533ccb6c0166",
+          "size": 9689
+        },
+        {
+          "name": "vocab.json",
+          "git_blob": "4783fe10ac3adce15ac8f358ef5462739852c569",
+          "size": 2776833
+        }
+      ],
+      "params_b": 0.6,
+      "capabilities": [
+        "thinking"
+      ],
+      "catalog_link": "Qwen/Qwen3-0.6B-MLX-4bit",
+      "via": "catalog",
+      "family": "qwen3",
+      "legs": [
+        "macos-mlx"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "qwen3-1.7b-mlx",
+      "repo": "Qwen/Qwen3-1.7B-MLX-4bit",
+      "revision": "21457c6f51ed54a7c16e988c0844db973815c137",
+      "files": [
+        {
+          "name": "config.json",
+          "git_blob": "1fc405c0365e0dcd2b1fb972507c223cac658731",
+          "size": 988
+        },
+        {
+          "name": "merges.txt",
+          "git_blob": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+          "size": 1671853
+        },
+        {
+          "name": "model.safetensors",
+          "sha256": "42e688d626b3e144bf721af7517a82f3ea7e97bb5764fef1c89942bf9165072a",
+          "size": 914316100
+        },
+        {
+          "name": "model.safetensors.index.json",
+          "git_blob": "3ad5aa3283b4972e2a17a279e9b6624662105c62",
+          "size": 49731
+        },
+        {
+          "name": "tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+          "size": 11422654
+        },
+        {
+          "name": "tokenizer_config.json",
+          "git_blob": "e4e4f1f9934095ae20cefe91f092950e60d6fd06",
+          "size": 8311
+        },
+        {
+          "name": "vocab.json",
+          "git_blob": "4783fe10ac3adce15ac8f358ef5462739852c569",
+          "size": 2776833
+        }
+      ],
+      "params_b": 1.7,
+      "capabilities": [
+        "thinking",
+        "tools"
+      ],
+      "catalog_link": "Qwen/Qwen3-1.7B-MLX-4bit",
+      "via": "catalog",
+      "family": "qwen3",
+      "legs": [
+        "macos-mlx"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "gemma3-1b-mlx",
+      "repo": "mlx-community/gemma-3-1b-it-qat-4bit",
+      "revision": "15fed4eafb456c6fcb2a1165f19ac609670ed14b",
+      "files": [
+        {
+          "name": "added_tokens.json",
+          "git_blob": "e17bde03d42feda32d1abfca6d3b598b9a020df7",
+          "size": 35
+        },
+        {
+          "name": "config.json",
+          "git_blob": "1fbce929f85fe2ceb9bc6a216ec5ff93994ad287",
+          "size": 1105
+        },
+        {
+          "name": "model.safetensors",
+          "sha256": "b6010f6b03a83f973ca8708eb5784d5b0f80c0e7e9143dbb4c95d0eefe39c837",
+          "size": 732577304
+        },
+        {
+          "name": "model.safetensors.index.json",
+          "git_blob": "2edd34f24a81f4e2ae901417d17a08980614c92c",
+          "size": 50542
+        },
+        {
+          "name": "special_tokens_map.json",
+          "git_blob": "1a6193244714d3d78be48666cb02cdbfac62ad86",
+          "size": 662
+        },
+        {
+          "name": "tokenizer.json",
+          "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+          "size": 33384568
+        },
+        {
+          "name": "tokenizer.model",
+          "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+          "size": 4689074
+        },
+        {
+          "name": "tokenizer_config.json",
+          "git_blob": "87a7b965259321cc01a7602329d13a1fb6d8cb14",
+          "size": 1156959
+        }
+      ],
+      "params_b": 1.0,
+      "capabilities": [],
+      "catalog_link": "mlx-community/gemma-3-1b-it-qat-4bit",
+      "via": "catalog",
+      "family": "gemma3",
+      "legs": [
+        "macos-mlx"
+      ],
+      "profiles": [
+        "default"
+      ]
+    },
+    {
+      "key": "llama3.2-1b-mlx",
+      "repo": "mlx-community/Llama-3.2-1B-Instruct-4bit",
+      "revision": "08231374eeacb049a0eade7922910865b8fce912",
+      "files": [
+        {
+          "name": "config.json",
+          "git_blob": "25e549e5bb9b201031726870cec84fd9bef3d707",
+          "size": 1121
+        },
+        {
+          "name": "model.safetensors",
+          "sha256": "35e396644bca888eec399f9c0f843ec7fa78b8f8c5e06841661be62b4edf96dd",
+          "size": 695283921
+        },
+        {
+          "name": "model.safetensors.index.json",
+          "git_blob": "32101c2481caabb396a3b36c3fd8b219b0da9c2c",
+          "size": 26159
+        },
+        {
+          "name": "special_tokens_map.json",
+          "git_blob": "02ee80b6196926a5ad790a004d9efd6ab1ba6542",
+          "size": 296
+        },
+        {
+          "name": "tokenizer.json",
+          "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b",
+          "size": 17209920
+        },
+        {
+          "name": "tokenizer_config.json",
+          "git_blob": "6568c91f9cdd35e8ac07b8ff0c201f7e835affc8",
+          "size": 54558
+        }
+      ],
+      "params_b": 1.2,
+      "capabilities": [],
+      "catalog_link": "mlx-community/Llama-3.2-1B-Instruct-4bit",
+      "via": "catalog",
+      "family": "llama3",
+      "legs": [
+        "macos-mlx"
+      ],
+      "profiles": [
+        "default"
+      ]
+    }
+  ]
+}

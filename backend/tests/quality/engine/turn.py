@@ -50,6 +50,9 @@ class Turn:
     malformed: list[str] = field(default_factory=list)
     persisted: list[dict[str, Any]] | None = None
     measures: dict[str, Any] = field(default_factory=dict)
+    # What a gesture gathered besides the stream (a title, a job's status, the
+    # log written meanwhile). A key starting with "_" stays out of the result.
+    facts: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_lines(
@@ -59,6 +62,7 @@ class Turn:
         *,
         persisted: list[dict[str, Any]] | None = None,
         measures: dict[str, Any] | None = None,
+        facts: dict[str, Any] | None = None,
     ) -> Turn:
         """Parse the raw lines; blank ones are keep-alives and are skipped."""
         events: list[tuple[float, dict[str, Any]]] = []
@@ -85,6 +89,7 @@ class Turn:
             malformed=malformed,
             persisted=persisted,
             measures=dict(measures or {}),
+            facts=dict(facts or {}),
         )
 
     # -- what the checks read -------------------------------------------------
@@ -207,4 +212,5 @@ class Turn:
             "events": self.kinds,
             "malformed": list(self.malformed),
             "duration_s": self.duration_s,
+            "facts": {k: v for k, v in self.facts.items() if not k.startswith("_")},
         }

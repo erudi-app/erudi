@@ -813,6 +813,18 @@ class TestSharedWeightsChild:
         assert _TestEngine.loaded_child_for("386")
         assert not _TestEngine.loaded_child_for("385")
 
+    def test_adopt_writes_the_line_the_quality_gate_reads(self, caplog):
+        """The N1 check M3 (`tests/quality/engine/checks.py`, `CHILD_KEPT`)
+        reads this INFO line to tell a kept child from a respawned one: the
+        line and the pattern move together."""
+        from tests.quality.engine.checks import CHILD_KEPT
+
+        self._load("385")
+        with caplog.at_level("INFO", logger="erudi"):
+            assert _TestEngine.adopt_loaded_model("386", "/m") is True
+        matches = [CHILD_KEPT.search(r.getMessage()) for r in caplog.records]
+        assert [m.group(1) for m in matches if m] == ["386"]
+
     def test_adopt_refuses_other_weights(self):
         self._load("385")
         assert _TestEngine.adopt_loaded_model("386", "/other") is False

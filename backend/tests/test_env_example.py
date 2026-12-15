@@ -5,8 +5,9 @@ The example file is the single place a contributor looks to learn which
 variables exist. Two things must hold for it to stay trustworthy:
 
 * every variable read from the environment in ``src/``, ``run.py``, the
-  Alembic env and the quality session (``tests/quality/session/`` and the
-  quality ``conftest.py``, which drive a real backend) is listed there (a new
+  Alembic env and the quality session (``tests/quality/session/``, the N1
+  tests ``tests/quality/n1/`` and the quality ``conftest.py``, which drive a
+  real backend) is listed there (a new
   ``os.getenv("X")`` without a matching line fails here, not in a user's
   setup), and
 * it never carries a value -- it is a template, not a config file, and the
@@ -33,6 +34,7 @@ _SCANNED_FILES = (
     + sorted((BACKEND / "src").rglob("*.py"))
     + [_QUALITY / "conftest.py"]
     + sorted((_QUALITY / "session").glob("*.py"))
+    + sorted((_QUALITY / "n1").glob("*.py"))
 )
 
 _LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=$")

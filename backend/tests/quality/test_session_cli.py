@@ -98,6 +98,10 @@ def folder(tmp_path, monkeypatch):
                 _kill_pid(proc.pid)
 
 
+# The leg's matrix the status reads: one model, every leg, the default profile.
+MATRIX = Path(__file__).resolve().parent / "fixtures" / "one_model_matrix.json"
+
+
 def _models_file(tmp_path, **changes):
     entry = {
         "key": "qwen3-0.6b",
@@ -157,7 +161,21 @@ def test_a_startup_error_fails_the_start_and_is_recorded(folder, monkeypatch):
     assert state.current_run()["state"] == "failed"
     assert _alive_with(str(state.root)) == []
     out = folder / "n1-status-ubuntu-cpu.json"
-    assert main(["status", "--dir", str(folder), "--out", str(out), "--no-ledger"]) == 1
+    assert (
+        main(
+            [
+                "status",
+                "--models",
+                str(MATRIX),
+                "--dir",
+                str(folder),
+                "--out",
+                str(out),
+                "--no-ledger",
+            ]
+        )
+        == 1
+    )
     assert read_status(out, leg="ubuntu-cpu")["status"] == GATE_RED
 
 
@@ -227,7 +245,7 @@ def test_a_restart_on_the_same_root_keeps_the_pinned_weights(folder, tmp_path):
     models = _models_file(tmp_path)
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
         downloads = len(hub.requests)
         state = SessionState.load(folder)
@@ -261,7 +279,7 @@ def test_a_model_lost_across_a_restart_is_a_defect(folder, tmp_path):
     models = _models_file(tmp_path)
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
     link = Path(SessionState.load(folder).data["models"]["qwen3-0.6b"]["link"])
     (link / "Qwen3-0.6B-Q8_0.gguf").unlink()
@@ -276,7 +294,7 @@ def test_a_wrong_sha256_fails_the_provisioning_as_a_defect(folder, tmp_path):
     models = _models_file(tmp_path, files=[{"name": "Qwen3-0.6B-Q8_0.gguf", "sha256": "0" * 64}])
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 1
     state = SessionState.load(folder)
     assert state.data["defects"][0]["kind"] == "pinned_weights_invalid"
@@ -290,7 +308,8 @@ def test_a_hub_down_fails_the_provisioning_as_infra(folder, tmp_path):
     with _hub() as hub:
         hub.failures = 100
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models), "--retries", "0"]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
+        provision += ["--retries", "0"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 2
     state = SessionState.load(folder)
     assert state.data["infra"][0]["model"] == "qwen3-0.6b"
@@ -304,7 +323,7 @@ def test_the_status_of_a_full_session(folder, tmp_path):
     models = _models_file(tmp_path)
     with _hub() as hub:
         assert _start(folder) == 0
-        provision = ["provision", "--dir", str(folder), "--models", str(models)]
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
         assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
     state = SessionState.load(folder)
     verdict = {"step": "s0", "check": "R2", "class": "sigma", "status": "pass", "detail": ""}
@@ -326,7 +345,7 @@ def test_the_status_of_a_full_session(folder, tmp_path):
     out = folder / "n1-status-ubuntu-cpu.json"
     ledger = tmp_path / "calibration.json"
     ledger.write_text(json.dumps({"schema": 1, "triplets": []}), encoding="utf-8")
-    status = ["status", "--dir", str(folder), "--out", str(out)]
+    status = ["status", "--models", str(MATRIX), "--dir", str(folder), "--out", str(out)]
     assert main(status + ["--ledger", str(ledger)]) == 0
     assert read_status(out, leg="ubuntu-cpu")["status"] == PASS
     assert read_status(out, leg="ubuntu-cpu")["ledger"] == {"applied": True, "armed": 0}
@@ -337,7 +356,17 @@ def test_the_status_of_a_full_session(folder, tmp_path):
 @pytest.mark.unit
 def test_the_status_needs_a_ledger_or_says_it_has_none(tmp_path):
     with pytest.raises(SystemExit):
-        main(["status", "--dir", str(tmp_path), "--out", str(tmp_path / "s.json")])
+        main(
+            [
+                "status",
+                "--models",
+                str(MATRIX),
+                "--dir",
+                str(tmp_path),
+                "--out",
+                str(tmp_path / "s.json"),
+            ]
+        )
 
 
 @pytest.mark.unit
@@ -366,7 +395,9 @@ def test_the_stop_waits_as_long_as_electron_does():
 def test_the_session_folder_defaults_to_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("ERUDI_QUALITY_SESSION", str(tmp_path / "from-env"))
     out = tmp_path / "status.json"
-    assert main(["status", "--out", str(out), "--no-ledger"]) == 1  # no session: nothing ran
+    assert (
+        main(["status", "--models", str(MATRIX), "--out", str(out), "--no-ledger"]) == 1
+    )  # no session: nothing ran
     assert read_status(out, leg=None)["status"] == GATE_RED
 
 
@@ -382,7 +413,22 @@ def test_an_unreadable_ledger_is_gate_red(tmp_path, ledger):
     path = tmp_path / "calibration.json"
     path.write_text(ledger, encoding="utf-8")
     out = tmp_path / "status.json"
-    assert main(["status", "--dir", str(tmp_path), "--out", str(out), "--ledger", str(path)]) == 1
+    assert (
+        main(
+            [
+                "status",
+                "--models",
+                str(MATRIX),
+                "--dir",
+                str(tmp_path),
+                "--out",
+                str(out),
+                "--ledger",
+                str(path),
+            ]
+        )
+        == 1
+    )
     assert any("ledger" in reason for reason in read_status(out, leg=None)["reasons"])
 
 
@@ -390,7 +436,7 @@ def test_an_unreadable_ledger_is_gate_red(tmp_path, ledger):
 def test_an_invalid_models_file_fails_the_provisioning_as_a_defect(folder, tmp_path):
     models = _models_file(tmp_path, revision="main")
     assert _start(folder) == 0
-    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
     assert main(provision + ["--model", "qwen3-0.6b"]) == 1
     assert SessionState.load(folder).data["defects"][0]["kind"] == "models_file_invalid"
 
@@ -431,7 +477,7 @@ def test_every_provisioning_failure_is_recorded(folder, tmp_path, monkeypatch, e
     monkeypatch.setattr(cli, "fetch_pinned", broken)
     models = _models_file(tmp_path)
     assert _start(folder) == 0
-    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
     assert main(provision + ["--model", "qwen3-0.6b"]) == (1 if record == "defects" else 2)
     (entry,) = SessionState.load(folder).data[record]
     assert entry["model"] == "qwen3-0.6b" and str(error) in entry["detail"]
@@ -444,6 +490,8 @@ def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path
         "ERUDI_MOCK_MLX_SERVER": "x",
         "HF_TOKEN": "hf_x",
         "HUGGING_FACE_HUB_TOKEN": "hf_x",
+        "HF_HUB_OFFLINE": "1",  # the app would report every download offline
+        "HF_ENDPOINT": "http://127.0.0.1:9",  # nor download from anywhere but the Hub
         "http_proxy": "http://p",
         "https_proxy": "http://p",
         "no_proxy": "*",
@@ -466,6 +514,8 @@ def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path
         "ERUDI_MOCK_MLX_SERVER",
         "HF_TOKEN",
         "HUGGING_FACE_HUB_TOKEN",
+        "HF_HUB_OFFLINE",
+        "HF_ENDPOINT",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
@@ -535,3 +585,125 @@ def test_a_process_started_at_exit_and_naming_the_root_is_ended(folder, monkeypa
     assert main(["stop", "--dir", str(folder)]) == 1
     _assert_orphans_ended(folder, marker, "reparented, names the data root")
     assert _alive_with(marker) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "granted, defects",
+    [
+        ({"supports_tools": True, "supports_tools_wire": True, "supports_vision": False}, []),
+        (
+            {"supports_tools": True, "supports_tools_wire": None, "supports_vision": False},
+            ["capability_mismatch"],
+        ),
+    ],
+)
+def test_the_download_path_records_the_row_the_app_made(
+    folder, tmp_path, monkeypatch, granted, defects
+):
+    """`--mode download` (the default) keeps the row the app's download made
+    and its capabilities; a capability the matrix declares and the app did not
+    grant is a defect (D2)."""
+    from tests.quality.session import cli
+    from tests.quality.session.provision import DownloadOutcome
+
+    weights = tmp_path / "data-models-20"
+    weights.mkdir()
+    (weights / "Qwen3-0.6B-Q8_0.gguf").write_bytes(WEIGHTS)
+    row = {"id": 20, "name": "Qwen3", "local": 1, "link": str(weights), **granted}
+
+    def downloaded(api, spec, root, hub_url, **kwargs):
+        return DownloadOutcome(row, weights, [])
+
+    monkeypatch.setattr(cli, "download_through_app", downloaded)
+    models = _models_file(tmp_path, capabilities=["thinking", "tools"])
+    assert _start(folder) == 0
+    code = main(
+        ["provision", "--dir", str(folder), "--models", str(models), "--model", "qwen3-0.6b"]
+    )
+    state = SessionState.load(folder)
+    assert [d["kind"] for d in state.data["defects"]] == defects
+    assert code == (1 if defects else 0)
+    model = state.data["models"]["qwen3-0.6b"]
+    assert (model["mode"], model["row_id"], model["link"]) == ("download", 20, str(weights))
+    assert model["row_capabilities"] == granted  # what model_info grants from
+
+
+@pytest.mark.integration
+def test_an_upstream_drift_keeps_the_model_out_and_is_red(folder, tmp_path, monkeypatch):
+    """The Hub serves other bytes than the pin: the model is not played (its
+    row was finalized on bytes the gate never calibrated), the drift is
+    recorded for the status (D1b), and the command exits 1: running again
+    changes nothing, the pin must be refreshed."""
+    from tests.quality.session import cli
+    from tests.quality.session.provision import DownloadOutcome
+
+    weights = tmp_path / "data-models-20"
+    weights.mkdir()
+    row = {"id": 20, "name": "Qwen3", "local": 1, "link": str(weights)}
+
+    def downloaded(api, spec, root, hub_url, **kwargs):
+        return DownloadOutcome(row, weights, ["Qwen3-0.6B-Q8_0.gguf"])
+
+    monkeypatch.setattr(cli, "download_through_app", downloaded)
+    models = _models_file(tmp_path)
+    assert _start(folder) == 0
+    provision = ["provision", "--dir", str(folder), "--models", str(models)]
+    assert main(provision + ["--model", "qwen3-0.6b"]) == 1
+    state = SessionState.load(folder)
+    assert "qwen3-0.6b" not in state.data["models"]
+    (drift,) = state.data["drift"]
+    assert drift["model"] == "qwen3-0.6b" and drift["files"] == ["Qwen3-0.6B-Q8_0.gguf"]
+    assert state.data["defects"] == []
+
+
+@pytest.mark.unit
+def test_the_status_needs_the_legs_matrix(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["status", "--dir", str(tmp_path), "--out", str(tmp_path / "s.json"), "--no-ledger"])
+
+
+@pytest.mark.unit
+def test_an_unreadable_matrix_is_gate_red(tmp_path):
+    broken = tmp_path / "models.json"
+    broken.write_text("{", encoding="utf-8")
+    out = tmp_path / "status.json"
+    status = ["status", "--models", str(broken), "--dir", str(tmp_path), "--out", str(out)]
+    assert main(status + ["--no-ledger"]) == 1
+    assert any("models" in reason for reason in read_status(out, leg=None)["reasons"])
+
+
+@pytest.mark.integration
+def test_a_model_off_the_sessions_leg_is_refused_at_provisioning(folder, tmp_path):
+    models = _models_file(tmp_path, legs=["macos-mlx"])
+    assert _start(folder) == 0
+    provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
+    assert main(provision + ["--model", "qwen3-0.6b"]) == 1
+    (defect,) = SessionState.load(folder).data["defects"]
+    assert defect["kind"] == "model_not_on_leg"
+    assert "macos-mlx" in defect["detail"]
+
+
+@pytest.mark.integration
+def test_a_restricted_status_exits_neither_pass_nor_infra(folder, tmp_path):
+    """`status --model` covers part of the leg's matrix (a local run): its best
+    is PASS_RESTRICTED, exit 3, which no gate takes for a pass."""
+    models = _models_file(tmp_path)
+    with _hub() as hub:
+        assert _start(folder) == 0
+        provision = ["provision", "--dir", str(folder), "--models", str(models), "--mode", "pin"]
+        assert main(provision + ["--model", "qwen3-0.6b", "--hub-url", hub.url]) == 0
+    state = SessionState.load(folder)
+    verdict = {"step": "s0", "check": "R2", "class": "sigma", "status": "pass", "detail": ""}
+    result = {
+        "schema": 1,
+        "scenarios": [{"id": "n1.x", "source": "x.json", "verdicts": [verdict]}],
+        "summary": {"pass": 1, "fail": 0, "not_measured": 0, "nothing_ran": False},
+    }
+    run_id = state.record_started("default", "qwen3-0.6b")
+    state.record_result("default", "qwen3-0.6b", run_id, result)
+    assert main(["stop", "--dir", str(folder)]) == 0
+    out = folder / "status.json"
+    status = ["status", "--models", str(MATRIX), "--dir", str(folder), "--out", str(out)]
+    assert main(status + ["--model", "qwen3-0.6b", "--no-ledger"]) == 3
+    assert read_status(out, leg="ubuntu-cpu")["status"] == "PASS_RESTRICTED"

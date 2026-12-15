@@ -27,6 +27,7 @@ from tests.quality.session.status import (
     GATE_RED,
     INFRA,
     PASS,
+    PASS_RESTRICTED,
     armed_gates,
     compute_status,
     read_status,
@@ -457,3 +458,98 @@ def test_a_written_status_reads_back(tmp_path):
     status = _status()
     write_status(status, path)
     assert read_status(path, leg=LEG) == status
+
+
+# ---- the leg's matrix, and an upstream drift -------------------------------------
+
+
+def _matrix_status(state=None, runs=None, matrix=(("qwen3-0.6b", "default"),), restricted=False):
+    return compute_status(
+        _state() if state is None else state,
+        [_run(PASSING)] if runs is None else runs,
+        set(),
+        ledger_applied=True,
+        matrix=list(matrix),
+        restricted=restricted,
+    )
+
+
+@pytest.mark.unit
+def test_a_model_of_the_legs_matrix_never_provisioned_is_red():
+    """The matrix is the leg's (models.json), not what the session happened to
+    provision: a model left out of the provisioning is a red, never a pass."""
+    status = _matrix_status(matrix=[("qwen3-0.6b", "default"), ("gemma3-1b", "default")])
+    assert status["status"] == GATE_RED
+    assert any("gemma3-1b" in r and "default" in r for r in status["reasons"])
+    assert status["matrix"] == {
+        "pairs": [["qwen3-0.6b", "default"], ["gemma3-1b", "default"]],
+        "restricted": False,
+    }
+
+
+@pytest.mark.unit
+def test_a_profile_of_the_matrix_never_started_is_red():
+    status = _matrix_status(matrix=[("qwen3-0.6b", "default"), ("qwen3-0.6b", "ctx4096")])
+    assert status["status"] == GATE_RED
+    assert any("ctx4096" in r for r in status["reasons"])
+
+
+@pytest.mark.unit
+def test_an_absence_the_infra_names_is_excused():
+    state = _state(infra=[{"stage": "provision", "model": "gemma3-1b", "detail": "HTTP 503"}])
+    status = _matrix_status(state, matrix=[("qwen3-0.6b", "default"), ("gemma3-1b", "default")])
+    assert status["status"] == INFRA
+
+
+@pytest.mark.unit
+def test_an_upstream_drift_is_red_and_named():
+    """D1b: the repository moved on since the pin. Running again changes
+    nothing and re-pinning needs a new tag: not infrastructure, a red that
+    names its remedy (promotion over it needs an explicit waiver)."""
+    drift = [{"model": "gemma3-1b", "files": ["gemma-3-1b-it-Q4_K_M.gguf"], "detail": "moved on"}]
+    state = _state(drift=drift)
+    status = _matrix_status(state, matrix=[("qwen3-0.6b", "default"), ("gemma3-1b", "default")])
+    assert status["status"] == GATE_RED
+    assert "D1b upstream drift: refresh the pin for gemma3-1b" in status["reasons"]
+    assert status["alerts"] == [
+        {
+            "check": "D1b",
+            "model": "gemma3-1b",
+            "detail": "moved on",
+            "files": ["gemma-3-1b-it-Q4_K_M.gguf"],
+            "action": "refresh the pin",
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_a_drift_never_excuses_an_armed_gate_of_its_model():
+    drift = [{"model": "qwen3-0.6b", "files": ["w.gguf"], "detail": "moved on"}]
+    status = compute_status(_state(drift=drift), [], {GATE}, ledger_applied=True)
+    assert status["status"] == GATE_RED
+    assert status["gates_red"] and status["gates_red"][0]["why"] == "did not run"
+
+
+@pytest.mark.unit
+def test_a_restricted_matrix_is_never_a_pass(tmp_path):
+    """A status over part of the leg's matrix (a local run) is at best
+    PASS_RESTRICTED: a value no reader takes for a pass."""
+    status = _matrix_status(restricted=True)
+    assert status["status"] == PASS_RESTRICTED != PASS
+    assert status["matrix"]["restricted"] is True
+    write_status(status, tmp_path / "s.json")
+    assert read_status(tmp_path / "s.json", leg=LEG)["status"] == PASS_RESTRICTED
+
+
+@pytest.mark.unit
+def test_a_restricted_matrix_keeps_its_reds():
+    state = _state(defects=[{"stage": "start", "kind": "x", "detail": "y"}])
+    assert _matrix_status(state, restricted=True)["status"] == GATE_RED
+
+
+@pytest.mark.unit
+def test_a_run_aborted_on_a_silent_backend_is_red():
+    state = _state(aborted="no line from the backend for 600 s (n1.format.plain)")
+    status = _matrix_status(state)
+    assert status["status"] == GATE_RED
+    assert any("aborted" in r and "no line" in r for r in status["reasons"])

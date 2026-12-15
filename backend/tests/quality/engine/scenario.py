@@ -29,12 +29,12 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .actions import ACTIONS
-from .checks import CHECKS, GROUPS, KAPPA, CheckParamError, validate_params
+from .actions import ACTION_SPECS, ACTIONS
+from .checks import CHECKS, GROUPS, KAPPA, LEG_ENGINES, CheckParamError, validate_params
 from .context import RunContext
 from .detect import LANGUAGES
 
@@ -43,14 +43,20 @@ DEFAULT_PROFILE = "default"
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _ISSUE = re.compile(r"^#\d+$")
 _TOP_KEYS = {"schema", "id", "covers", "requires", "profile", "legs", "setup", "samples", "steps"}
-_REQUIRES_KEYS = {"model_capabilities", "min_params_b", "app_capabilities"}
-_STEP_KEYS = {"do", "label", "lang", "question", "paraphrases", "payload", "checks"}
+_REQUIRES_KEYS = {
+    "model_capabilities",
+    "without_model_capabilities",
+    "models",
+    "min_params_b",
+    "app_capabilities",
+}
+_STEP_KEYS = {"do", "label", "lang", "question", "paraphrases", "payload", "args", "checks"}
 _ENGINE_PAYLOAD_KEYS = {"question", "client_turn_id"}
 # The declared vocabularies: a value outside them is a typo, refused at load.
 # A new leg or profile is declared here with the session and the workflow that
 # provide it.
 MODEL_CAPABILITIES = frozenset({"tools", "vision", "thinking"})
-LEGS = frozenset({"ubuntu-cpu", "windows-cpu", "macos-mlx"})
+LEGS = frozenset(LEG_ENGINES)
 # A profile is the backend's environment: the session restarts the backend on
 # the same data root with these variables added (tests/quality/session/).
 PROFILE_ENV: dict[str, dict[str, str]] = {
@@ -88,6 +94,7 @@ class Step:
     paraphrases: tuple[str, ...]
     payload: dict[str, Any]
     checks: tuple[CheckSpec, ...]
+    args: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -103,6 +110,8 @@ class Scenario:
     samples: int
     steps: tuple[Step, ...]
     source: str
+    without_model_capabilities: frozenset[str] = frozenset()
+    models: frozenset[str] | None = None  # the model keys it runs on; None: any
 
 
 def _fail(source: str, sid: str, message: str):
@@ -166,8 +175,12 @@ def _load_step(raw: Any, index: int, labels: dict, fail) -> Step:
     do = raw.get("do")
     if do not in ACTIONS:
         fail(f"step {label}: unknown action {do!r}")
+    spec = ACTION_SPECS[do]
     has_question, has_paraphrases = "question" in raw, "paraphrases" in raw
-    if has_question == has_paraphrases:
+    if spec.question == "none":
+        if has_question or has_paraphrases:
+            fail(f"step {label}: {do} takes no question nor paraphrases")
+    elif has_question == has_paraphrases:
         fail(f"step {label}: give a question or paraphrases, not both and not neither")
     question = raw.get("question")
     if has_question and not (isinstance(question, str) and question.strip()):
@@ -185,9 +198,21 @@ def _load_step(raw: Any, index: int, labels: dict, fail) -> Step:
     payload = raw.get("payload", {})
     if not isinstance(payload, dict) or set(payload) & _ENGINE_PAYLOAD_KEYS:
         fail(f"step {label}: payload must be an object without {sorted(_ENGINE_PAYLOAD_KEYS)}")
+    args = raw.get("args", {})
+    if not isinstance(args, dict):
+        fail(f"step {label}: args must be an object")
+    unknown_args = set(args) - set(spec.args)
+    if unknown_args:
+        fail(f"step {label}: {do} takes no args {sorted(unknown_args)}")
+    for name in sorted(spec.required_args - set(args)):
+        fail(f"step {label}: {do} needs args.{name}")
+    for name, value in args.items():
+        accepts, expected = spec.args[name]
+        if not accepts(value):
+            fail(f"step {label}: args.{name} {value!r} must be {expected}")
     checks = _load_checks(raw.get("checks"), label, lang, labels, fail)
-    labels[label] = {spec.id for spec in checks}
-    return Step(label, do, lang, question, paraphrases, dict(payload), checks)
+    labels[label] = {check.id for check in checks}
+    return Step(label, do, lang, question, paraphrases, dict(payload), checks, dict(args))
 
 
 def load_scenario(data: Any, source: str = "<inline>") -> Scenario:
@@ -215,17 +240,31 @@ def load_scenario(data: Any, source: str = "<inline>") -> Scenario:
     if set(requires) - _REQUIRES_KEYS:
         fail(f"requires: unknown keys {sorted(set(requires) - _REQUIRES_KEYS)}")
     model_caps = requires.get("model_capabilities", [])
+    without_caps = requires.get("without_model_capabilities", [])
     app_caps = requires.get("app_capabilities", [])
-    for name, caps in (("model_capabilities", model_caps), ("app_capabilities", app_caps)):
+    for name, caps in (
+        ("model_capabilities", model_caps),
+        ("without_model_capabilities", without_caps),
+        ("app_capabilities", app_caps),
+    ):
         if caps:
             _strings(caps, f"requires.{name}", fail)
         elif caps != []:
             fail(f"requires.{name} must be a list")
-    unknown_caps = set(model_caps) - MODEL_CAPABILITIES
-    if unknown_caps:
-        fail(
-            f"requires.model_capabilities: {sorted(unknown_caps)} not in {sorted(MODEL_CAPABILITIES)}"
-        )
+    for name, caps in (
+        ("model_capabilities", model_caps),
+        ("without_model_capabilities", without_caps),
+    ):
+        unknown_caps = set(caps) - MODEL_CAPABILITIES
+        if unknown_caps:
+            fail(f"requires.{name}: {sorted(unknown_caps)} not in {sorted(MODEL_CAPABILITIES)}")
+    if set(model_caps) & set(without_caps):
+        fail(f"requires: {sorted(set(model_caps) & set(without_caps))} both required and excluded")
+    models = requires.get("models")
+    if models is not None:
+        models = _strings(models, "requires.models", fail)
+        if not models or not all(_ID.match(m) for m in models):
+            fail("requires.models lists model keys (lowercase names)")
     min_params = requires.get("min_params_b", 0.0)
     if isinstance(min_params, bool) or not isinstance(min_params, (int, float)) or min_params < 0:
         fail("requires.min_params_b must be a number of billions of parameters")
@@ -267,6 +306,8 @@ def load_scenario(data: Any, source: str = "<inline>") -> Scenario:
         samples=samples,
         steps=steps,
         source=source,
+        without_model_capabilities=frozenset(without_caps),
+        models=frozenset(models) if models is not None else None,
     )
 
 
@@ -296,9 +337,14 @@ def skip_reason(scenario: Scenario, run: RunContext) -> str | None:
         return f"leg {run.leg} is not one of {sorted(scenario.legs)}"
     if scenario.profile != run.profile:
         return f"profile {scenario.profile}, run under {run.profile}"
+    if scenario.models is not None and run.model.id not in scenario.models:
+        return f"model {run.model.id} is not one of {sorted(scenario.models)}"
     missing = scenario.model_capabilities - run.model.capabilities
     if missing:
         return f"model lacks {sorted(missing)}"
+    excluded = scenario.without_model_capabilities & run.model.capabilities
+    if excluded:
+        return f"model has {sorted(excluded)}"
     if run.model.params_b < scenario.min_params_b:
         return f"model has {run.model.params_b:g}B parameters, below {scenario.min_params_b:g}B"
     missing_app = scenario.app_capabilities - run.app_capabilities
@@ -308,7 +354,8 @@ def skip_reason(scenario: Scenario, run: RunContext) -> str | None:
 
 
 def question_for(step: Step, sample: int) -> str:
-    """The step's question for this sample: paraphrases rotate, one per sample."""
+    """The step's question for this sample: paraphrases rotate, one per sample;
+    a gesture without a question gets ''."""
     if step.paraphrases:
         return step.paraphrases[sample % len(step.paraphrases)]
     return step.question or ""
