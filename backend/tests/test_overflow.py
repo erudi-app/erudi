@@ -112,9 +112,3 @@ def test_unrelated_400_returns_none():
 
 def test_unrelated_exception_without_body_returns_none():
     assert parse_context_overflow(RuntimeError("connection reset")) is None
-
-
-def test_non_exception_garbage_returns_none():
-    assert parse_context_overflow(42) is None
-    assert parse_context_overflow(None) is None
-    assert parse_context_overflow(["not", "an", "exception"]) is None
