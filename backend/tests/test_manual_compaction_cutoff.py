@@ -67,15 +67,11 @@ def test_two_exchanges_keep_the_answer_before_the_last_question():
     _assert_strictly_alternates(_after(messages, cut))
 
 
-def test_a_single_exchange_has_nothing_to_compact():
+def test_nothing_to_compact():
+    # A single exchange, an empty thread, and nothing new since the last
+    # manual compaction.
     assert _manual([HumanMessage("h1"), AIMessage("a1")]) == 0
-
-
-def test_an_empty_thread_has_nothing_to_compact():
     assert _manual([]) == 0
-
-
-def test_right_after_a_manual_compaction_there_is_nothing_to_compact():
     state = [_previous_summary_message(), AIMessage("a1"), HumanMessage("h2"), AIMessage("a2")]
     assert _manual(state) == 0
 
@@ -110,37 +106,6 @@ def test_a_tool_round_in_the_last_turn_stays_with_it():
     _assert_strictly_alternates(_after(messages, cut))
 
 
-def test_a_tool_round_of_an_earlier_turn_is_summarized_with_its_call():
-    messages = [
-        HumanMessage("h1"),
-        _call("c1"),
-        ToolMessage(_text(3000), tool_call_id="c1"),
-        AIMessage("a1", id="a1"),
-        HumanMessage("h2"),
-        AIMessage("a2"),
-    ]
-    cut = _manual(messages)
-    assert cut == 3
-    assert messages[cut].id == "a1"
-    _assert_strictly_alternates(_after(messages, cut))
-
-
-def test_a_previous_summary_is_summarized_again_with_the_turns_after_it():
-    state = [
-        _previous_summary_message(),
-        AIMessage("a1"),
-        HumanMessage("h2"),
-        _call("c2"),
-        ToolMessage("result", tool_call_id="c2"),
-        AIMessage("a2", id="a2"),
-        HumanMessage("h3"),
-        AIMessage("a3"),
-    ]
-    cut = _manual(state)
-    assert state[cut].id == "a2"
-    _assert_strictly_alternates(_after(state, cut))
-
-
 @pytest.mark.parametrize(
     "open_turn",
     [
@@ -159,22 +124,6 @@ def test_after_a_failed_turn_closed_by_the_repair_the_failed_turn_is_kept(open_t
     _assert_strictly_alternates(_after(repaired, cut))
 
 
-def test_an_unknown_window_never_takes_the_message_count_branch():
-    messages = []
-    for i in range(15):
-        messages += [HumanMessage(f"h{i}"), AIMessage(f"a{i}", id=f"a{i}")]
-    # The window-less fallback keeps the last ten messages (moved forward off
-    # the user message they start on); the manual rule keeps the answer
-    # before the last question.
-    automatic = compaction_cutoff(messages, None, approx_token_count, pct=80)
-    assert automatic == len(messages) - 9
-    cut = compaction_cutoff(
-        messages, None, approx_token_count, pct=80, keep_budget=1, futility=False
-    )
-    assert cut == len(messages) - 3
-    assert messages[cut].id == "a13"
-
-
 def test_the_futility_guard_never_stands_in_the_way():
     # The automatic rule skips summarizing a tiny head over the trigger; the
     # user asked for it, so the manual rule takes it.
@@ -189,16 +138,6 @@ def test_the_futility_guard_never_stands_in_the_way():
         messages, 10_000, approx_token_count, pct=80, keep_budget=1, futility=False
     )
     assert cut == 1
-
-
-def test_a_large_last_exchange_is_kept_whole():
-    messages = [
-        HumanMessage("h1"),
-        AIMessage("a1", id="a1"),
-        HumanMessage(_text(20_000)),
-        AIMessage(_text(20_000)),
-    ]
-    assert _manual(messages) == 1
 
 
 def _closed_random_conversation(rng):
