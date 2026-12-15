@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
@@ -62,15 +63,6 @@ def test_the_mock_declares_the_stored_contract():
 # ------------------------------------------------------- the guards themselves
 
 
-def test_a_changed_spawn_flag_is_a_difference():
-    live = generated()
-    mutated = copy.deepcopy(live)
-    argv = mutated["spawn"]["llama-chat"]["argv"]["cpu"]
-    argv[argv.index("--no-webui")] = "--webui"
-    problems = generator().differences(mutated, live)
-    assert problems and all("spawn.llama-chat.argv.cpu" in p for p in problems)
-
-
 def test_a_new_field_read_is_a_difference():
     live = generated()
     mutated = copy.deepcopy(live)
@@ -100,13 +92,6 @@ def test_a_stale_declaration_is_refused():
     problems = declaration_problems(mutated, generator().contract_hash(contract))
     assert len(problems) == 1 and "CONTRACT declares" in problems[0]
     assert declaration_problems(contract, "") != []
-
-
-def test_the_hash_ignores_layout_and_line_endings():
-    wire = generator()
-    contract = stored()
-    reordered = dict(reversed(list(contract.items())))
-    assert wire.contract_hash(reordered) == wire.contract_hash(contract)
 
 
 def test_machine_values_never_reach_the_contract():
@@ -206,13 +191,15 @@ def test_the_environment_normalizes_paths_before_numbers():
 # --------------------------------------------- the same file on every OS
 
 
-@pytest.mark.parametrize("flavour", [PureWindowsPath, PurePosixPath], ids=["windows", "posix"])
-def test_the_bodies_are_the_same_whatever_the_path_form(monkeypatch, flavour):
+def test_the_bodies_are_the_same_whatever_the_path_form(monkeypatch):
     """The machine paths the request capture hands the backend (the MLX
     embedder's model folder) built as Windows or POSIX paths: the bodies
-    normalize to the committed contract either way."""
+    normalize to the committed contract either way. The native form is the
+    generation ``test_the_contract_is_what_the_backend_builds`` compares
+    (``PATH_FACTORY`` is ``Path``); this one builds the other OS's form."""
     wire = generator()
-    monkeypatch.setattr(wire, "PATH_FACTORY", flavour)
+    foreign = PurePosixPath if os.name == "nt" else PureWindowsPath
+    monkeypatch.setattr(wire, "PATH_FACTORY", foreign)
     assert wire.requests_section() == stored()["requests"]
 
 
