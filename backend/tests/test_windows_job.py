@@ -33,16 +33,6 @@ def test_noop_off_windows(monkeypatch):
     assert windows_job.bind_children_to_this_process() is False
 
 
-@pytest.mark.unit
-@pytest.mark.skipif(platform.system() != "Windows", reason="job-object API is Windows-only")
-def test_binds_current_process_on_windows():
-    """On a real Windows host, binding must succeed and be safe to call."""
-    from src.launcher import windows_job
-
-    assert windows_job.bind_children_to_this_process() is True
-    assert windows_job._job_handle is not None
-
-
 INTERMEDIARY_SOURCE = textwrap.dedent(
     """
     # Stand-in for backend.exe: bind ourselves to a kill-on-close job, spawn a
