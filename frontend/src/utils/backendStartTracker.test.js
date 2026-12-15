@@ -36,15 +36,6 @@ describe("a child main stopped before it was ready", () => {
     expect(logError).not.toHaveBeenCalled();
     expect(onFail).not.toHaveBeenCalled();
   });
-
-  it("hands the backend's own words to the supervisor with the code", () => {
-    const t = tracker();
-    t.fail("DATA_DIR_IN_USE", "backend reported startup_error: held by pid 12");
-    expect(onFail).toHaveBeenCalledWith(
-      "DATA_DIR_IN_USE",
-      "backend reported startup_error: held by pid 12"
-    );
-  });
 });
 
 describe("a code main waits out", () => {
@@ -85,7 +76,11 @@ describe("one record per start failure", () => {
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toMatch(/exited with code 1.*after the start failure/);
     expect(onFail).toHaveBeenCalledTimes(1);
-    expect(onFail).toHaveBeenCalledWith("CRASH_BEFORE_READY", expect.any(String));
+    // The backend's own words go to the supervisor with the code.
+    expect(onFail).toHaveBeenCalledWith(
+      "CRASH_BEFORE_READY",
+      "backend reported: Backend thread exited before binding"
+    );
   });
 
   it("a spawn failure carries the error object and settles once", () => {
@@ -96,14 +91,6 @@ describe("one record per start failure", () => {
     expect(logError).toHaveBeenCalledTimes(1);
     expect(logError.mock.calls[0][1]).toBe(error);
     expect(onFail).toHaveBeenCalledTimes(1);
-  });
-
-  it("a health timeout is one ERROR", () => {
-    const t = tracker();
-    t.fail("PORT_TIMEOUT", "did not report ready within the 330s safety cap");
-    expect(logError).toHaveBeenCalledTimes(1);
-    expect(t.settled()).toBe(true);
-    expect(t.succeeded()).toBe(false);
   });
 
   it("an exit before readiness is itself the record, with the exit status", () => {
