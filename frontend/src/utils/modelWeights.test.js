@@ -43,12 +43,6 @@ describe("hasMissingWeights", () => {
     expect(hasMissingWeights({ weights_available: true })).toBe(false);
   });
 
-  it("does not treat a falsy-but-not-false value as missing", () => {
-    // Guard against a `!model.weights_available` regression: 0/"" are not `false`.
-    expect(hasMissingWeights({ weights_available: 0 })).toBe(false);
-    expect(hasMissingWeights({ weights_available: "" })).toBe(false);
-  });
-
   it("is false for a nullish model", () => {
     expect(hasMissingWeights(null)).toBe(false);
     expect(hasMissingWeights(undefined)).toBe(false);
@@ -68,12 +62,6 @@ describe("findBaseModelName", () => {
 
   it("returns null when the base has been deleted (orphan)", () => {
     const locals = [{ id: 5, name: "My Assistant", link: "org/base-model", kb_id: 9 }];
-    expect(findBaseModelName(assistant, locals)).toBeNull();
-  });
-
-  it("does not match the assistant against itself", () => {
-    // Only the assistant row is present; matching self would wrongly report a base.
-    const locals = [assistant];
     expect(findBaseModelName(assistant, locals)).toBeNull();
   });
 

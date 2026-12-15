@@ -120,7 +120,12 @@ describe("installed-model join (#348)", () => {
     // An assistant shares its base's weights, so the base's catalog card is
     // installed too — its metadata carries the same Model ID.
     const keys = installedRepoKeys([
-      { name: "Nimbus Docs Assistant", metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" } },
+      {
+        name: "Nimbus Docs Assistant",
+        kb_id: 9,
+        is_attached_to_kb: true,
+        metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" },
+      },
     ]);
     expect(keys.has("qwen/qwen2.5-7b-instruct")).toBe(true);
   });
