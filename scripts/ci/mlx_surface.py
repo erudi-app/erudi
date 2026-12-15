@@ -54,7 +54,6 @@ MLX_SURFACE = (
     "backend/tests/_helpers.py",
     "backend/tests/test_mlx_engine_server.py",
     "backend/tests/test_detached_load_mlx.py",
-    "backend/tests/test_mlx_vlm_available.py",
     "backend/tests/test_mlx_vlm_repeat_signature.py",
     "backend/tests/test_supports_vision.py",
     "backend/tests/test_tool_capability.py",
