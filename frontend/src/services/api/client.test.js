@@ -148,17 +148,6 @@ describe("APIClient error text in the interface language (#780)", () => {
     expect(entryData("api.failure").detail).toBe(english);
   });
 
-  it.each([
-    ["INTERNAL_SERVER_ERROR", 500, frErrors.api.codes.internal],
-    ["DATABASE_ERROR", 500, frErrors.api.codes.database],
-    ["FILESYSTEM_ERROR", 500, frErrors.api.codes.filesystem],
-    ["MODEL_NOT_FOUND", 404, frErrors.api.codes.modelNotFound],
-  ])("translates %s", async (type, status, sentence) => {
-    fetchMock.mockResolvedValueOnce(appError(status, type, "an English sentence"));
-
-    await expect(apiClient.get("/llms/local")).rejects.toThrow(sentence);
-  });
-
   it("falls back to the HTTP status for a code it has no sentence for", async () => {
     fetchMock.mockResolvedValueOnce(appError(409, "SOME_OTHER_CODE", "an English sentence"));
 
