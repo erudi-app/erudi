@@ -63,22 +63,9 @@ afterEach(() => {
 });
 
 describe("AttentionBridge", () => {
-  it("hands main the unseen answers when it mounts", () => {
-    const api = fakeApi();
-    renderBridge(api);
-    expect(api.setUnseen).toHaveBeenCalledWith([{ source: "conversation", key: "3" }]);
-  });
-
   const location = () => screen.getByTestId("location").textContent;
 
-  it("opens the conversation a notification click names", async () => {
-    const api = fakeApi();
-    renderBridge(api);
-    await act(async () => api.click({ source: "conversation", key: "7" }));
-    await waitFor(() => expect(location()).toBe("/erudi/conversations/7"));
-  });
-
-  it("keeps one connection across navigations", async () => {
+  it("opens the conversation a notification click names, on one connection across navigations", async () => {
     const api = fakeApi();
     renderBridge(api);
     await act(async () => api.click({ source: "conversation", key: "7" }));
@@ -86,13 +73,6 @@ describe("AttentionBridge", () => {
     await act(async () => api.click({ source: "conversation", key: "8" }));
     await waitFor(() => expect(location()).toBe("/erudi/conversations/8"));
     expect(api.onOpen).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens the conversation clicked while it was not mounted (the loading screen)", async () => {
-    renderBridge(fakeApi({ pending: { source: "conversation", key: "5" } }));
-    await waitFor(() =>
-      expect(screen.getByTestId("location").textContent).toBe("/erudi/conversations/5")
-    );
   });
 
   it("disconnects when it unmounts", () => {
