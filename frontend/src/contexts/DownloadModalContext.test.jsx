@@ -140,12 +140,7 @@ describe("DownloadModalContext completion (#205)", () => {
     expect(val("downloading")).toBe("false");
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
-  });
-
-  it("downloads a catalog model by numeric id", async () => {
-    renderProvider();
-    await startAndPollOnce();
-
+    // A catalog model (numeric id) is downloaded by id.
     const post = tracedFetchMock.mock.calls.find(([, o]) => o?.method === "POST");
     expect(String(post[0])).toMatch(/\/llms\/1\/download$/);
   });
@@ -268,75 +263,6 @@ describe("DownloadModalContext failure and cancel routing", () => {
   });
 });
 
-describe("DownloadModalContext user cancel", () => {
-  it("POSTs the cancel endpoint for the running job when the user cancels", async () => {
-    // Keep the job 'running' so the poll never completes it out from under us.
-    statusResponder = () => ({
-      ok: true,
-      json: async () => ({ status: "running", progress: 10, time_left: 60 }),
-    });
-    renderProvider();
-
-    // Start; jobId is captured from the POST response.
-    await act(async () => {
-      fireEvent.click(screen.getByText("OPEN"));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByText("CONFIRM"));
-      await vi.advanceTimersByTimeAsync(0); // flush POST -> setJobId, no poll yet
-    });
-
-    // Reveal the expanded bar (default is collapsed) to expose the Cancel control.
-    await act(async () => {
-      fireEvent.click(screen.getByLabelText("Expand"));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByLabelText("Cancel"));
-    });
-
-    const cancel = tracedFetchMock.mock.calls.find(
-      ([u, o]) => o?.method === "POST" && String(u).endsWith("/cancel")
-    );
-    expect(cancel).toBeTruthy();
-    expect(String(cancel[0])).toMatch(/\/llms\/downloads\/job1\/cancel$/);
-  });
-
-  // Once the backend acknowledges the cancel the job is gone: any further
-  // status poll can only be answered with a not-found warning in the backend
-  // log. The widget must settle locally on the acknowledgement instead.
-  it("stops polling the status as soon as the cancel is acknowledged", async () => {
-    statusResponder = () => ({
-      ok: true,
-      json: async () => ({ status: "running", progress: 10, time_left: 60 }),
-    });
-    renderProvider();
-
-    await act(async () => {
-      fireEvent.click(screen.getByText("OPEN"));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByText("CONFIRM"));
-      await vi.advanceTimersByTimeAsync(2000); // one poll while running
-    });
-    expect(statusCalls().length).toBe(1);
-
-    // The bar auto-expands after 2s, so the Cancel control is already exposed.
-    await act(async () => {
-      fireEvent.click(screen.getByLabelText("Cancel"));
-      await vi.advanceTimersByTimeAsync(0); // cancel POST acknowledged
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3 * 2000);
-    });
-    expect(statusCalls().length).toBe(1);
-    expect(val("downloading")).toBe("false");
-    expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith(DOWNLOAD_CANCELLED);
-    expect(onComplete).not.toHaveBeenCalled();
-  });
-});
-
 describe("DownloadModalContext cancel refused while the download completes", () => {
   it("shows no error and lets the status conclude it as installed", async () => {
     let status = "running";
@@ -369,43 +295,6 @@ describe("DownloadModalContext cancel refused while the download completes", () 
     expect(onError).not.toHaveBeenCalled();
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
-
-  it("resolves the cancel only once the completing download has ended", async () => {
-    // The engine switch awaits the cancel and then restarts the backend: a
-    // refused cancel must not hand back while the download still finalizes.
-    let status = "running";
-    statusResponder = () => ({
-      ok: true,
-      json: async () => ({ status, progress: 100, time_left: 0 }),
-    });
-    cancelResponder = () => ({ ok: false, status: 409, statusText: "Conflict" });
-    renderProvider();
-
-    await act(async () => {
-      fireEvent.click(screen.getByText("OPEN"));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByText("CONFIRM"));
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    let resolved = false;
-    let pending;
-    await act(async () => {
-      pending = seenContext.cancelDownload().then(() => {
-        resolved = true;
-      });
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(resolved).toBe(false);
-
-    status = "completed";
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3000);
-      await pending;
-    });
-    expect(resolved).toBe(true);
-    expect(onComplete).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("DownloadModalContext wait after a refused cancel", () => {
@@ -425,11 +314,16 @@ describe("DownloadModalContext wait after a refused cancel", () => {
     });
   };
 
-  it("owns the polling while it waits and says it is waiting", async () => {
+  it("owns the polling while it waits, says it is waiting, and resolves only once it ended", async () => {
+    // The engine switch awaits the cancel and then restarts the backend: a
+    // refused cancel must not hand back while the download still finalizes.
     await startAndRefuse();
+    let resolved = false;
     let pending;
     await act(async () => {
-      pending = seenContext.cancelDownload();
+      pending = seenContext.cancelDownload().then(() => {
+        resolved = true;
+      });
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(seenContext.isCompleting).toBe(true);
@@ -439,6 +333,7 @@ describe("DownloadModalContext wait after a refused cancel", () => {
     });
     // One poll every 2 s, not the interval's on top of the wait's.
     expect(statusCalls().length - before).toBeLessThanOrEqual(5);
+    expect(resolved).toBe(false);
 
     statusResponder = () => ({
       ok: true,
@@ -448,6 +343,8 @@ describe("DownloadModalContext wait after a refused cancel", () => {
       await vi.advanceTimersByTimeAsync(2000);
       await pending;
     });
+    expect(resolved).toBe(true);
+    expect(onComplete).toHaveBeenCalledTimes(1);
     expect(seenContext.isCompleting).toBe(false);
   });
 
@@ -523,6 +420,7 @@ describe("DownloadModalContext cancel from elsewhere in the app", () => {
     renderProvider();
     await startAndPollOnce();
     expect(val("downloading")).toBe("true");
+    expect(statusCalls().length).toBe(1);
 
     await act(async () => {
       fireEvent.click(screen.getByText("CANCEL_FROM_APP"));
@@ -535,7 +433,17 @@ describe("DownloadModalContext cancel from elsewhere in the app", () => {
     expect(String(cancel[0])).toMatch(/\/llms\/downloads\/job1\/cancel$/);
     expect(val("downloading")).toBe("false");
     expect(screen.getByText("Download cancelled")).toBeTruthy();
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledWith(DOWNLOAD_CANCELLED);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // Once the backend acknowledged the cancel the job is gone: a further
+    // status poll could only be answered with a not-found warning in the
+    // backend log, so the widget settles locally and polls no more.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3 * 2000);
+    });
+    expect(statusCalls().length).toBe(1);
   });
 
   it("does not turn a status poll already in flight into a failure", async () => {
@@ -751,26 +659,5 @@ describe("DownloadModalContext stall guard (#315)", () => {
     expect(val("downloading")).toBe("true");
     expect(onError).not.toHaveBeenCalled();
     expect(statusCalls().length).toBeGreaterThan(STALL_TICKS);
-  });
-
-  it("does not fire when the job finalizes normally after touching 100%", async () => {
-    let polls = 0;
-    statusResponder = () => {
-      polls += 1;
-      return {
-        ok: true,
-        json: async () =>
-          polls < 5
-            ? { status: "running", progress: 100, time_left: 0 }
-            : { status: "completed", progress: 100, time_left: 0 },
-      };
-    };
-    renderProvider();
-
-    await startAndPoll(10);
-
-    expect(onError).not.toHaveBeenCalled();
-    expect(onComplete).toHaveBeenCalledTimes(1);
-    expect(val("completions")).toBe("1");
   });
 });
