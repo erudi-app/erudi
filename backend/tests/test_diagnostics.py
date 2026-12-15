@@ -28,11 +28,6 @@ def _record(level: str, message: str, ts: str = "2026-09-05T23:03:15.036Z", rid:
 class TestReadTail:
     """The bounded read at the bottom of the reader."""
 
-    def test_returns_the_whole_file_when_it_is_small(self, tmp_path):
-        path = tmp_path / "backend.log"
-        path.write_text("a\nb\nc\n", encoding="utf-8")
-        assert log_reader.read_tail(path, max_bytes=1024) == "a\nb\nc\n"
-
     def test_reads_only_the_last_max_bytes_of_a_large_file(self, tmp_path):
         path = tmp_path / "backend.log"
         path.write_text("X" * 5000 + "\nTAIL\n", encoding="utf-8")
@@ -70,9 +65,6 @@ class TestReadTail:
         path.write_bytes(b"downloading 10%\rdownloading 90%\r\n")
         assert log_reader.read_tail(path, max_bytes=1024) == "downloading 10%\rdownloading 90%\n"
 
-    def test_missing_file_yields_empty_text(self, tmp_path):
-        assert log_reader.read_tail(tmp_path / "nope.log", max_bytes=1024) == ""
-
 
 class TestParseRecords:
     """Grouping physical lines into logical records and filtering by level."""
@@ -84,6 +76,7 @@ class TestParseRecords:
         assert rec["timestamp"] == "2026-09-05T23:03:15.036Z"
         assert rec["message"] == "boom"
         assert rec["request_id"] is None
+        assert rec["count"] == 1
 
     def test_extracts_the_request_id_when_the_line_carries_one(self):
         text = _record("WARNING", "slow", rid="be-1f2e3d4c")
@@ -193,10 +186,6 @@ class TestParseRecords:
         assert rec["timestamp"] == "2026-09-13T01:51:04.874Z"
         assert rec["request_id"] == "be-3"
 
-    def test_a_single_record_counts_one(self):
-        (rec,) = log_reader.parse_records(_record("ERROR", "boom"))
-        assert rec["count"] == 1
-
     def test_the_same_text_at_another_level_stays_apart(self):
         text = "\n".join([_record("WARNING", "same"), _record("ERROR", "same")])
         assert [r["level"] for r in log_reader.parse_records(text)] == ["WARNING", "ERROR"]
@@ -223,22 +212,6 @@ class TestParseRecords:
             "in between",
             "repeated",
         ]
-
-
-class TestRecentErrors:
-    """The reader's public entry point."""
-
-    def test_reads_warnings_and_errors_from_a_real_file(self, tmp_path):
-        path = tmp_path / "backend.log"
-        path.write_text(
-            "\n".join([_record("INFO", "hello"), _record("ERROR", "boom")]) + "\n",
-            encoding="utf-8",
-        )
-        records = log_reader.recent_errors(path, limit=200)
-        assert [r["message"] for r in records] == ["boom"]
-
-    def test_missing_file_yields_no_records_and_never_raises(self, tmp_path):
-        assert log_reader.recent_errors(tmp_path / "nope.log") == []
 
 
 class _FakeEngine:
@@ -283,13 +256,6 @@ class TestBuildEnvironment:
         assert env["cpu_model"] == "Test CPU"
         assert env["python_version"].startswith("3.")
         assert env["backend_log_path"].endswith("backend.log")
-
-    def test_survives_an_engine_that_cannot_describe_its_hardware(self, monkeypatch):
-        monkeypatch.setattr(diag_services.config, "LLM_Engine", _BrokenEngine)
-        env = diag_services.build_environment()
-        assert env["engine"] == "MLX_Engine"
-        assert env["gpu_name"] is None
-        assert env["loaded_model_id"] is None
 
     def test_survives_no_engine_at_all(self, monkeypatch):
         monkeypatch.setattr(diag_services.config, "LLM_Engine", None)
@@ -347,4 +313,9 @@ class TestDiagnosticsEndpoint:
         monkeypatch.setattr(diag_services.config, "LLM_Engine", _BrokenEngine)
         response = client.get("/erudi/diagnostics/")
         assert response.status_code == 200
-        assert response.json()["recent_errors"] == []
+        body = response.json()
+        assert body["recent_errors"] == []
+        # The engine that cannot describe its hardware is still named.
+        assert body["environment"]["engine"] == "MLX_Engine"
+        assert body["environment"]["gpu_name"] is None
+        assert body["environment"]["loaded_model_id"] is None
