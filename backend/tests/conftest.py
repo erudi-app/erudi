@@ -48,6 +48,15 @@ import run as _run
 _run.set_event_loop_policy()
 
 import os
+
+# The app hard-sets this in run.configure_library_env, which the suite never
+# calls. Without it huggingface_hub fetches its agent registry from
+# huggingface.co once a day, from inside the first Hub call any test makes.
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+import huggingface_hub.constants as _hf_constants  # noqa: E402
+
+_hf_constants.HF_HUB_DISABLE_TELEMETRY = True
+
 import sys
 import pytest
 from typing import Generator
