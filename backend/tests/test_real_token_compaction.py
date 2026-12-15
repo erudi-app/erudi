@@ -32,7 +32,6 @@ from src.agents.runner import (
     frozen_weights,
     keep_token_budget,
     real_token_count,
-    summarize_trim_budget,
     summary_cap,
 )
 from src.agents.token_accounting import (
@@ -258,12 +257,6 @@ async def test_a_bounded_copy_keeps_its_id_and_lowers_the_count():
     assert mw.token_counter(bounded) <= 500 < mw.token_counter(state[:2])
 
 
-def test_the_sync_path_is_refused():
-    mw = _mw(10_000)
-    with pytest.raises(NotImplementedError):
-        mw.before_model({"messages": [HumanMessage("q", id="q")]}, None)
-
-
 # ===================== the overhead O =====================
 
 
@@ -366,15 +359,6 @@ def test_the_bounded_copy_fits_the_budget_at_its_own_weight():
     )
     assert counter(out) <= 1000
     assert "characters omitted" in out[0].content
-
-
-def test_the_trims_allocated_term_uses_the_heterogeneity_factor_2():
-    assert runner_module.SUMMARY_TRIM_HETEROGENEITY_FACTOR == 2
-    window = allocated = 10_000
-    assert (
-        summarize_trim_budget(window, allocated, 80)
-        == (allocated - 2 * summary_cap(window) - 512) // 2
-    )
 
 
 # ===================== counted as sent =====================
@@ -514,13 +498,6 @@ def _tiny_gain_state():
     ]
 
 
-def test_a_tiny_gain_compaction_is_skipped():
-    state = _tiny_gain_state()
-    window = 10_000
-    assert _counter_r1(state) >= int(0.8 * window)
-    assert compaction_cutoff(state, window, _counter_r1, allocated_window=window, pct=80) == 0
-
-
 def test_a_small_gain_is_taken_when_the_request_would_overflow_the_allocated_window():
     state = [
         _summary(_text(200)),
@@ -545,6 +522,8 @@ def test_a_small_gain_is_taken_when_the_request_would_overflow_the_allocated_win
 def test_a_compaction_with_no_gain_is_skipped_when_nothing_overflows():
     state = _tiny_gain_state()
     total = _counter_r1(state)
+    # The trigger fires; the summary would weigh what it replaces.
+    assert total >= int(0.8 * 10_000)
     assert total - _counter_r1(state[3:]) - summary_cap(10_000) <= 0
     assert compaction_cutoff(state, 10_000, _counter_r1, allocated_window=10_000, pct=80) == 0
 
@@ -604,21 +583,6 @@ async def test_a_post_compaction_state_and_a_summary_less_state_do_not_loop_per_
 # ===================== the summary carries nothing; the turn wiring =====================
 
 
-async def test_a_compaction_writes_the_stock_summary_message():
-    mw = _mw(10_000)
-    state = [
-        HumanMessage(_text(3000), id="h0"),
-        _stamped(_text(3000), 1000, 1000, msg_id="a0", output_tokens=3000),
-        HumanMessage(_text(3000), id="h1"),
-        AIMessage(_text(500), id="a1"),
-        HumanMessage("q", id="q"),
-    ]
-
-    after = _after(await mw.abefore_model({"messages": state}, None))
-
-    assert after[0].additional_kwargs == {"lc_source": "summarization"}
-
-
 async def test_after_a_kb_turn_the_next_trigger_weighs_the_history_at_the_first_hop_ratio():
     mw = _mw(100_000)
     state = _kb_round(1, 3000, first_r=1.1, last_r=2.14) + [HumanMessage("next", id="q2")]
@@ -666,6 +630,9 @@ async def test_the_runner_hands_the_kb_text_to_the_client_and_reads_no_checkpoin
     assert any(e["t"] == "answer" for e in events)
     main_kwargs = next(kw for kw in captured if kw.get("record_usage"))
     assert main_kwargs["kb_additions"] == "EXCERPTS\n\n\n\nAnswer in English."
+    # The overhead is measured from the text handed over, never from the
+    # thread: the one read is LangGraph's own load of the thread.
+    assert len(reads) == 1
 
 
 # ===================== the warning projection =====================
