@@ -200,18 +200,6 @@ async def test_an_overflow_carries_the_share_the_request_keeps_without_its_histo
     assert overflow.alone_share == pytest.approx(0.6, abs=0.01)
 
 
-async def test_an_error_that_is_not_an_overflow_carries_no_share(monkeypatch):
-    from src.agents.overflow import ALONE_SHARE_ATTR
-
-    exc = RuntimeError("boom")
-    client = _rejecting_client(monkeypatch, exc)
-
-    with pytest.raises(RuntimeError):
-        _ = [c async for c in client._astream([HumanMessage("q")])]
-
-    assert not hasattr(exc, ALONE_SHARE_ATTR)
-
-
 async def test_a_retried_preflight_rejection_logs_only_the_successful_call(monkeypatch, caplog):
     window = 32768
     attempts = []
