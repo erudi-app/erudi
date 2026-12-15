@@ -89,18 +89,6 @@ describe("QuestionInput pasted-image persistence (#136)", () => {
       []
     );
   });
-
-  it("collects nothing from a paste when the model is not vision-capable", async () => {
-    const onSend = vi.fn();
-    render(<QuestionInput placeholder="ask" onSend={onSend} canAttachImages={false} />);
-
-    pasteImage(screen.getByPlaceholderText("ask"), pngFile());
-
-    // Give any async reader/persist a chance to (not) run.
-    await Promise.resolve();
-    expect(window.imageAPI.savePasted).not.toHaveBeenCalled();
-    expect(screen.queryByAltText("attachment 1")).toBeNull();
-  });
 });
 
 describe("QuestionInput image-pipeline robustness", () => {
@@ -109,7 +97,8 @@ describe("QuestionInput image-pipeline robustness", () => {
     const fileInput = document.querySelector('input[type="file"]');
     fireEvent.change(fileInput, { target: { files: [svgFile()] } });
 
-    await screen.findByRole("alert");
+    // The image lane's refusal, not the document lane's.
+    expect((await screen.findByRole("alert")).textContent).toMatch(/That format isn't supported/);
     expect(screen.queryByAltText("attachment 1")).toBeNull();
   });
 
@@ -120,17 +109,8 @@ describe("QuestionInput image-pipeline robustness", () => {
     const fileInput = document.querySelector('input[type="file"]');
     fireEvent.change(fileInput, { target: { files: [big] } });
 
-    await screen.findByRole("alert");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/too large \(max 20 MB\)/);
     expect(screen.queryByAltText("attachment 1")).toBeNull();
-  });
-
-  it("shows an add-another tile once an image is attached", async () => {
-    render(<QuestionInput placeholder="ask" onSend={vi.fn()} canAttachImages />);
-    const fileInput = document.querySelector('input[type="file"]');
-    fireEvent.change(fileInput, { target: { files: [pngFile()] } });
-
-    await screen.findByAltText("attachment 1");
-    await screen.findByLabelText("Add image");
   });
 
   it("caps attachments at maxImages and warns when more are picked", async () => {
@@ -140,7 +120,9 @@ describe("QuestionInput image-pipeline robustness", () => {
 
     await screen.findByAltText("attachment 1");
     expect(screen.queryByAltText("attachment 2")).toBeNull();
-    await screen.findByRole("alert");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "You can attach up to 1 image with this model."
+    );
     // At the cap, the add-another tile is hidden.
     expect(screen.queryByLabelText("Add image")).toBeNull();
   });

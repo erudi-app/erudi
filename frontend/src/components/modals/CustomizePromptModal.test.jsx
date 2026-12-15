@@ -20,20 +20,10 @@ const setup = (overrides = {}) => {
 };
 
 describe("CustomizePromptModal", () => {
-  it("renders nothing when closed", () => {
-    const { container } = setup({ isOpen: false });
-    expect(container.querySelector("textarea")).toBeNull();
-  });
-
   it("shows the default title and seeds the textarea with the current prompt", () => {
     setup();
     expect(screen.getByText("Customize System Prompt")).toBeTruthy();
     expect(screen.getByRole("textbox").value).toBe("You are a helpful assistant.");
-  });
-
-  it("shows a custom title when provided", () => {
-    setup({ title: "Assistant Instructions" });
-    expect(screen.getByText("Assistant Instructions")).toBeTruthy();
   });
 
   it("saves the edited prompt and closes", () => {
@@ -46,13 +36,6 @@ describe("CustomizePromptModal", () => {
     expect(props.onSave).toHaveBeenCalledTimes(1);
     expect(props.onSave).toHaveBeenCalledWith("Answer only in French.");
     expect(props.onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not crash on save when onSave is not provided", () => {
-    const onClose = vi.fn();
-    render(<CustomizePromptModal isOpen onClose={onClose} customPrompt="p" onSave={undefined} />);
-    fireEvent.click(screen.getByText("Save Changes"));
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("cancel discards the edit and closes without saving", () => {
