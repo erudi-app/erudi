@@ -52,10 +52,25 @@ class TestStripStaleToolResults:
         req = _FakeRequest(messages)
         assert _StripStaleToolResults()._strip(req) is req
 
-    def test_no_human_messages_is_a_noop(self):
-        req = _FakeRequest([AIMessage(content="hello")])
-        out = _StripStaleToolResults()._strip(req)
-        assert out is req
+    def test_without_a_user_message_no_result_is_past(self):
+        """Nothing before a user message is a past turn: a search result with no
+        user message before it is sent whole and counted as current."""
+        call_id = "functions.search_knowledge_base:0"
+        messages = [
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "search_knowledge_base", "args": {}, "id": call_id}],
+                id="a1",
+            ),
+            ToolMessage(
+                content=KB_RESULT, name="search_knowledge_base", tool_call_id=call_id, id="t1"
+            ),
+        ]
+        req = _FakeRequest(messages)
+        from src.agents.middleware import past_tool_result_ids
+
+        assert _StripStaleToolResults()._strip(req) is req
+        assert past_tool_result_ids(messages) == frozenset()
 
 
 # ===================== the pure function shared with the counters =====================
@@ -124,9 +139,3 @@ def test_past_results_are_designated_by_message_id_not_call_id():
     from src.agents.middleware import past_tool_result_ids
 
     assert past_tool_result_ids(_kb_history()) == frozenset({"t1"})
-
-
-def test_no_user_message_means_no_past_results():
-    from src.agents.middleware import past_tool_result_ids
-
-    assert past_tool_result_ids([AIMessage(content="a")]) == frozenset()
