@@ -174,7 +174,12 @@ describe("SettingsPage — Updates (#563)", () => {
 
   it("disables the two opt-ins while Check is off, and says why", async () => {
     mockGetByUrl({
-      userSettings: { ...SETTINGS, auto_update_enabled: false, auto_install_updates: true },
+      userSettings: {
+        ...SETTINGS,
+        auto_update_enabled: false,
+        auto_download_updates: true,
+        auto_install_updates: true,
+      },
       appStartup: { backend_type: "cuda" },
     });
     renderPage();
@@ -182,7 +187,8 @@ describe("SettingsPage — Updates (#563)", () => {
     await waitFor(() => expect(checked(check)).toBe("false"));
     expect((await switchNamed(DOWNLOAD)).disabled).toBe(true);
     expect((await switchNamed(INSTALL)).disabled).toBe(true);
-    // The stored opt-in is shown as stored, only held.
+    // The stored opt-ins are shown as stored, only held.
+    expect(checked(await switchNamed(DOWNLOAD))).toBe("true");
     expect(checked(await switchNamed(INSTALL))).toBe("true");
     expect(check.disabled).toBe(false);
     expect(document.body.textContent).toMatch(/Turn on Check for updates/);
