@@ -32,16 +32,11 @@ describe("MarkdownRenderer memoization", () => {
     expect(parses).toHaveLength(1);
   });
 
-  it("parses again, and shows the new text, when the text changes", () => {
-    const { rerender } = render(<MarkdownRenderer content="before" />);
-    rerender(<MarkdownRenderer content="after" />);
-    expect(parses.map((p) => p.text)).toEqual(["before", "after"]);
-    expect(screen.getByTestId("md").textContent).toBe("after");
-  });
-
-  it("hands react-markdown the same component map on every parse", () => {
+  it("parses again when the text changes, with the same component map", () => {
     const { rerender } = render(<MarkdownRenderer content="one" />);
     rerender(<MarkdownRenderer content="two" />);
+    expect(parses.map((p) => p.text)).toEqual(["one", "two"]);
+    expect(screen.getByTestId("md").textContent).toBe("two");
     expect(parses[0].components).toBe(parses[1].components);
   });
 });
