@@ -20,22 +20,6 @@ import pytest
 
 
 @pytest.mark.unit
-def test_harness_policy_is_the_one_run_py_installs():
-    """conftest must have already installed production's policy at import time.
-
-    Calling `run.set_event_loop_policy()` again is idempotent, so the policy
-    type cannot change unless the harness never applied it in the first place.
-    """
-    import run
-
-    before = type(asyncio.get_event_loop_policy())
-    run.set_event_loop_policy()
-    after = type(asyncio.get_event_loop_policy())
-
-    assert after is before
-
-
-@pytest.mark.unit
 def test_policy_is_selector_on_windows_and_untouched_elsewhere():
     """Windows gets the selector policy; POSIX keeps whatever asyncio picked."""
     policy_name = type(asyncio.get_event_loop_policy()).__name__

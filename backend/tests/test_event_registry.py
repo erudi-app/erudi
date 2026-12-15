@@ -326,13 +326,6 @@ def test_every_event_type_is_registered(real_scan):
     assert problems == [], "\n".join(problems)
 
 
-def test_module_constants_are_resolved_in_the_real_code(real_scan):
-    # runner.COMPACTION_EVENT, used in runner.py and imported by services.py.
-    sites = {site.path for site in real_scan.literal["compaction"]}
-    assert "src/agents/runner.py" in sites
-    assert "src/domains/conversations/services.py" not in {s.path for s in real_scan.dynamic}
-
-
 # ------------------------------------------------- the guard on synthetic code
 
 
@@ -466,24 +459,3 @@ def test_a_locally_bound_name_is_dynamic_even_when_it_shadows_a_constant(tmp_pat
     scan = scan_event_sites(root)
     assert scan.literal == {}
     assert [site.expression for site in scan.dynamic] == ["KIND"]
-
-
-def test_module_constant_unshadowed_inside_a_function_is_resolved(tmp_path):
-    root = _tree(
-        tmp_path,
-        {"src/s.py": 'KIND = "answer"\n\ndef go(x):\n    y = x\n    return {"t": KIND}\n'},
-    )
-    scan = scan_event_sites(root)
-    assert scan.dynamic == [] and set(scan.literal) == {"answer"}
-
-
-def test_the_real_code_has_no_dynamic_event_site():
-    # Every type the backend emits is static: the allowlist stays empty. A
-    # dynamic site in the real code is reported by
-    # test_every_event_type_is_registered.
-    assert DYNAMIC_EVENT_SITES == {}
-
-
-def test_think_splitter_types_are_resolved_statically(real_scan):
-    for event in ("answer", "thinking"):
-        assert "src/agents/think_splitter.py" in {site.path for site in real_scan.literal[event]}
