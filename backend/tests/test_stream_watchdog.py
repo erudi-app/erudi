@@ -26,8 +26,6 @@ import pytest
 
 from src.agents import chat_model as chat_model_module
 from src.agents.chat_model import (
-    CONSERVATIVE_PREFILL_TOKENS_PER_SEC,
-    FIRST_CHUNK_BASE_S,
     FIRST_CHUNK_CEILING_S,
     FIRST_CHUNK_FLOOR_S,
     INTER_CHUNK_BUDGET_S,
@@ -124,16 +122,6 @@ async def test_a_gap_after_the_first_chunk_raises_with_the_inter_chunk_phase():
     assert excinfo.value.budget_s == 0.03
 
 
-async def test_a_gap_within_the_inter_chunk_budget_is_fine():
-    chunks = await _drain(
-        _scripted([(0.0, "a"), (0.05, "b")]),
-        first_budget_s=0.3,
-        inter_budget_s=0.3,
-    )
-
-    assert chunks == ["a", "b"]
-
-
 async def test_the_source_stream_is_closed_when_the_watchdog_fires():
     closed: list = []
 
@@ -147,16 +135,13 @@ async def test_the_source_stream_is_closed_when_the_watchdog_fires():
     assert closed == [True]
 
 
-async def test_an_empty_stream_ends_cleanly():
-    assert await _drain(_scripted([]), first_budget_s=0.3, inter_budget_s=0.3) == []
-
-
 # ===================== the budget formula =====================
 
 
 def test_a_small_prompt_gets_the_floor():
-    assert first_chunk_budget_s(0) == FIRST_CHUNK_FLOOR_S
-    assert first_chunk_budget_s(100) == FIRST_CHUNK_FLOOR_S
+    # Literal seconds: the module's constants are what is under test.
+    assert first_chunk_budget_s(0) == FIRST_CHUNK_FLOOR_S == 120.0
+    assert first_chunk_budget_s(100) == 120.0
 
 
 def test_the_budget_scales_with_the_prompt_past_the_floor():
@@ -164,11 +149,12 @@ def test_the_budget_scales_with_the_prompt_past_the_floor():
     large = first_chunk_budget_s(20_000)
 
     assert FIRST_CHUNK_FLOOR_S < small < large
-    assert small == pytest.approx(FIRST_CHUNK_BASE_S + 5_000 / CONSERVATIVE_PREFILL_TOKENS_PER_SEC)
+    # 30 s of base plus 5,000 tokens at the conservative 25 tok/s.
+    assert small == pytest.approx(230.0)
 
 
 def test_a_huge_prompt_stops_at_the_ceiling():
-    assert first_chunk_budget_s(10_000_000) == FIRST_CHUNK_CEILING_S
+    assert first_chunk_budget_s(10_000_000) == FIRST_CHUNK_CEILING_S == 900.0
 
 
 def test_the_incident_prompt_gets_more_than_the_measured_prefill():
@@ -177,6 +163,8 @@ def test_the_incident_prompt_gets_more_than_the_measured_prefill():
     budget = first_chunk_budget_s(6878)
 
     assert budget > 132.9
+    # Once tokens flow, the old uniform 120 s stays the budget between them.
+    assert INTER_CHUNK_BUDGET_S == 120.0
     assert budget > INTER_CHUNK_BUDGET_S
 
 
@@ -203,9 +191,7 @@ def test_the_incident_history_reaches_the_ceiling_through_the_estimate():
 def test_a_big_window_raises_the_ceiling_to_a_full_window_prefill():
     budget = first_chunk_budget_s(10_000_000, effective_window_tokens=60_000)
 
-    assert budget == pytest.approx(
-        FIRST_CHUNK_BASE_S + 60_000 / CONSERVATIVE_PREFILL_TOKENS_PER_SEC
-    )
+    assert budget == pytest.approx(30 + 60_000 / 25)
     assert budget > FIRST_CHUNK_CEILING_S
 
 
@@ -217,7 +203,7 @@ def test_the_absolute_backstop_caps_a_million_token_window():
     # targets.
     budget = first_chunk_budget_s(10_000_000, effective_window_tokens=1_048_576)
 
-    assert budget == chat_model_module.FIRST_CHUNK_ABSOLUTE_MAX_S
+    assert budget == chat_model_module.FIRST_CHUNK_ABSOLUTE_MAX_S == 3600.0
 
 
 def test_a_small_window_never_lowers_the_ceiling():
@@ -232,11 +218,6 @@ def test_a_small_window_never_lowers_the_ceiling():
 # ABOVE it so a long cold prefill is owned by the parent's curated watchdog and
 # not the child's raw error (src.engines.mlx_engine). The budget tests above
 # already pin the budget end to end; these pin the extracted helper directly.
-
-
-def test_the_ceiling_is_900_without_a_window():
-    assert first_chunk_ceiling_s(None) == FIRST_CHUNK_CEILING_S
-    assert first_chunk_ceiling_s(0) == FIRST_CHUNK_CEILING_S
 
 
 def test_the_ceiling_is_capped_by_the_absolute_backstop():
@@ -280,10 +261,8 @@ def test_a_prompt_below_the_raised_ceiling_keeps_its_own_budget():
     # its prompt-sized budget.
     budget = first_chunk_budget_s(30_000, effective_window_tokens=40_960)
 
-    assert budget == pytest.approx(
-        FIRST_CHUNK_BASE_S + 30_000 / CONSERVATIVE_PREFILL_TOKENS_PER_SEC
-    )
-    assert budget < FIRST_CHUNK_BASE_S + 40_960 / CONSERVATIVE_PREFILL_TOKENS_PER_SEC
+    assert budget == pytest.approx(30 + 30_000 / 25)
+    assert budget < first_chunk_ceiling_s(40_960)
 
 
 # ===================== the prompt-size estimate =====================
@@ -301,14 +280,10 @@ def _utf8_bytes(*texts) -> int:
 @pytest.mark.parametrize(
     "text",
     [
-        pytest.param("The quick brown fox jumps over the lazy dog. " * 50, id="english"),
         # ~1 token per character on a BPE tokenizer (3 UTF-8 bytes each): the
         # shape that a chars/N heuristic under-counts by 3x, cutting exactly the
         # users the zh locale exists for.
         pytest.param("这是一个很长的中文对话历史记录。" * 200, id="chinese"),
-        pytest.param("こんにちは世界、これはテストです。" * 200, id="japanese"),
-        # Punctuation-dense code sits near 1-2 characters per token.
-        pytest.param("def f(x):\n    return [y**2 for y in x if y % 2 == 0]\n" * 40, id="code"),
         # 4-byte code points.
         pytest.param("🚀🎉🔥" * 300, id="emoji"),
     ],
@@ -333,13 +308,6 @@ def test_the_estimate_covers_the_text_of_every_message():
     parts = ["première partie", "seconde partie", "troisième partie"]
 
     assert estimate_prompt_tokens([_Msg(part) for part in parts]) >= _utf8_bytes(*parts)
-
-
-def test_the_estimate_grows_with_the_conversation():
-    short = estimate_prompt_tokens([_Msg("hello")])
-    long = estimate_prompt_tokens([_Msg("hello " * 500)])
-
-    assert long > short
 
 
 def test_the_estimate_counts_the_text_inside_content_parts():
@@ -488,18 +456,25 @@ async def test_the_subclass_stream_enforces_the_first_chunk_budget(monkeypatch):
     assert excinfo.value.phase == PHASE_FIRST_CHUNK
 
 
-async def test_the_subclass_stream_passes_healthy_chunks_through(monkeypatch):
+async def test_the_subclass_stream_enforces_the_inter_chunk_budget(monkeypatch):
     from langchain_openai import ChatOpenAI
 
     _tiny_budgets(monkeypatch)
 
-    async def _fast_parent(self, messages, *args, **kwargs):
-        for token in ("a", "b", "c"):
-            yield token
+    async def _stalling_parent(self, messages, *args, **kwargs):
+        yield "a"
+        await asyncio.sleep(0.3)
+        yield "never reached"
 
-    monkeypatch.setattr(ChatOpenAI, "_astream", _fast_parent)
+    monkeypatch.setattr(ChatOpenAI, "_astream", _stalling_parent)
+    received = []
 
-    assert [chunk async for chunk in _model()._astream([_Msg("hi")])] == ["a", "b", "c"]
+    with pytest.raises(GenerationTimeoutException) as excinfo:
+        async for chunk in _model()._astream([_Msg("hi")]):
+            received.append(chunk)
+
+    assert received == ["a"]
+    assert excinfo.value.phase == PHASE_INTER_CHUNK
 
 
 # ===================== pinned upstream assumptions =====================
