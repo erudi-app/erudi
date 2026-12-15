@@ -65,20 +65,18 @@ afterEach(() => {
 });
 
 describe("HuggingFaceSearchPanel search flow", () => {
-  it("renders idle with suggestion chips and no results section", () => {
+  it("renders idle with suggestion chips and no results section, and searches no blank query", () => {
     renderPanel();
     ["coding", "reasoning", "vision", "tiny", "uncensored", "multilingual"].forEach((s) => {
       expect(screen.getByRole("button", { name: s })).toBeInTheDocument();
     });
     expect(screen.queryByText(/results for/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Search" })).toBeDisabled();
-  });
 
-  it("does not search a whitespace-only query submitted via Enter", () => {
-    renderPanel();
     const input = screen.getByPlaceholderText(/Try "qwen coder"/);
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.keyDown(input, { key: "Enter" });
+    // Nothing is asked: not on mount (no handoff), not for a whitespace query.
     expect(apiClient.get).not.toHaveBeenCalled();
   });
 
@@ -169,11 +167,6 @@ describe("HuggingFaceSearchPanel handoff from the catalog search (#380)", () => 
 
     rerender(<HuggingFaceSearchPanel range={RANGE} handoff={{ term: "qwen", seq: 2 }} />);
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
-  });
-
-  it("does nothing without a handoff", () => {
-    renderPanel();
-    expect(apiClient.get).not.toHaveBeenCalled();
   });
 });
 
