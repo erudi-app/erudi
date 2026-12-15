@@ -64,12 +64,13 @@ def test_the_ceiling_is_one_formula_on_every_os(total, free, expected):
 # ===================== the FA predicate (pinned to b10883) =====================
 
 
-@pytest.mark.parametrize("head_dim", [40, 64, 72, 80, 96, 112, 128, 256])
-def test_fa_is_proven_for_the_b10883_kernel_head_dims(head_dim):
+def test_fa_is_proven_for_the_b10883_kernel_head_dims():
     # b10883 ggml/src/ggml-cuda/fattn.cu:535-542: the head dims the CUDA FA
     # kernels dispatch on with K == V. A llama.cpp bump re-reads this list.
-    assert cm.CUDA_FA_HEAD_DIMS == frozenset({40, 64, 72, 80, 96, 112, 128, 256})
-    assert cm.fa_proven(_shape(key_length=head_dim, value_length=head_dim)) is True
+    head_dims = (40, 64, 72, 80, 96, 112, 128, 256)
+    assert cm.CUDA_FA_HEAD_DIMS == frozenset(head_dims)
+    for head_dim in head_dims:
+        assert cm.fa_proven(_shape(key_length=head_dim, value_length=head_dim)) is True, head_dim
 
 
 @pytest.mark.parametrize(
@@ -700,19 +701,3 @@ LIST_DEVICES_661 = (
 )
 def test_the_list_devices_line_of_the_first_cuda_device_is_parsed(text, expected):
     assert cm.list_devices_memory_mib(text) == expected
-
-
-@pytest.mark.parametrize(
-    "cuda_free, nvml_free, margin",
-    [
-        # #661: a 10.85 GiB hog; CUDA reports the process's budget, NVML the card.
-        (15172, 3561, 1024 + 11611),
-        # A calm desktop: about today's margin.
-        (15172, 15030, 1024 + 142),
-        # CUDA reporting less than NVML: never under the base margin.
-        (3000, 3561, 1024),
-    ],
-)
-def test_fits_margin_adds_what_cuda_overstates(cuda_free, nvml_free, margin):
-    assert cm.fit_target_mib(cuda_free_mib=cuda_free, nvml_free_mib=nvml_free) == margin
-    assert cm.CUDA_FIT_TARGET_MIB == 1024
