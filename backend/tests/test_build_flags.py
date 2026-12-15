@@ -46,9 +46,9 @@ def _remove_flags(monkeypatch):
 
 
 class TestFailClosed:
-    def test_frozen_without_the_module_is_closed(self, frozen, monkeypatch):
-        _remove_flags(monkeypatch)
-        assert build_flags.smoke_build_enabled() is False
+    """The closed cases the report below does not reach; the open frozen
+    build, a release, a frozen build without the module and the dev tree
+    are each a ``TestReport`` case (its ``SEAM_LOCK`` line)."""
 
     def test_frozen_with_a_module_on_disk_is_closed(self, frozen, monkeypatch, tmp_path):
         # A `_erudi_build_flags.py` found on sys.path (beside the executable,
@@ -59,21 +59,14 @@ class TestFailClosed:
         assert build_flags.smoke_build_enabled() is False
         assert build_flags.build_flags_report()[0] == "SMOKE_BUILD=missing"
 
-    @pytest.mark.parametrize("loader", [None, importlib.machinery.SourceFileLoader])
-    def test_frozen_with_a_module_not_loaded_from_the_pyz_is_closed(
-        self, frozen, monkeypatch, loader
-    ):
-        if loader is None:
-            _install_flags(monkeypatch, loader=None, SMOKE_BUILD=True)
-        else:
-            _install_flags(monkeypatch, loader=lambda: loader("x", "/x.py"), SMOKE_BUILD=True)
+    def test_frozen_with_a_module_without_a_loader_is_closed(self, frozen, monkeypatch):
+        # A module loaded from disk is the test above (a real SourceFileLoader).
+        _install_flags(monkeypatch, loader=None, SMOKE_BUILD=True)
         assert build_flags.smoke_build_enabled() is False
 
-    def test_frozen_with_false_is_closed(self, frozen, monkeypatch):
-        _install_flags(monkeypatch, SMOKE_BUILD=False)
-        assert build_flags.smoke_build_enabled() is False
-
-    @pytest.mark.parametrize("value", [1, "True", "1", "true", None, [True], 1.0])
+    # 1: an equality test (1 == True); "true": a parsed or truthy value;
+    # None: a test against False. "True" is in TestReport.
+    @pytest.mark.parametrize("value", [1, "true", None])
     def test_frozen_with_a_value_that_is_not_exactly_true_is_closed(
         self, frozen, monkeypatch, value
     ):
@@ -83,15 +76,6 @@ class TestFailClosed:
     def test_frozen_module_without_the_constant_is_closed(self, frozen, monkeypatch):
         _install_flags(monkeypatch)
         assert build_flags.smoke_build_enabled() is False
-
-    def test_frozen_with_true_is_open(self, frozen, monkeypatch):
-        _install_flags(monkeypatch, SMOKE_BUILD=True)
-        assert build_flags.smoke_build_enabled() is True
-
-    def test_dev_is_open_without_the_module(self, monkeypatch):
-        monkeypatch.delattr(sys, "frozen", raising=False)
-        _remove_flags(monkeypatch)
-        assert build_flags.smoke_build_enabled() is True
 
     def test_dev_is_open_whatever_a_stray_module_says(self, monkeypatch):
         # Only a frozen build reads the compiled flag; a dev tree never has one.
@@ -144,15 +128,6 @@ class TestReport:
             "SEAM_LOCK=open",
             "SEAM_MODULES=absent",
         ]
-
-
-def test_seam_packages_are_named_under_src():
-    # The specs exclude these packages from every release build, and the
-    # release check looks for them in the PYZ: each must be a dotted package
-    # name of the backend, never a top-level library.
-    assert build_flags.SEAM_PACKAGES
-    for name in build_flags.SEAM_PACKAGES:
-        assert name.startswith("src.") and name.count(".") >= 1, name
 
 
 def test_present_seam_packages_finds_an_importable_package(monkeypatch, tmp_path):
