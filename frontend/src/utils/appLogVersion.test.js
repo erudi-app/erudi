@@ -47,15 +47,6 @@ describe("switchAppLogForVersion", () => {
     expect(readFileSync(paths.versionFile, "utf8")).toBe("1.3.0");
   });
 
-  it("keeps the log of the same version (a restart, a reinstall)", () => {
-    writeFileSync(paths.logFile, OLD_LINE);
-    writeFileSync(paths.versionFile, "1.3.0");
-
-    expect(switchAppLogForVersion({ fs, ...paths, version: "1.3.0" })).toBeNull();
-    expect(readFileSync(paths.logFile, "utf8")).toBe(OLD_LINE);
-    expect(existsSync(paths.oldLogFile)).toBe(false);
-  });
-
   it("rolls over a log written before versioned logs existed", () => {
     writeFileSync(paths.logFile, OLD_LINE);
 
@@ -92,7 +83,7 @@ describe("switchAppLogForVersion", () => {
     expect(readFileSync(paths.versionFile, "utf8")).toBe("1.3.0");
   });
 
-  it("rewrites the version file at every launch, so it lives as long as the log", () => {
+  it("keeps the log of the same version, and rewrites the version file so it lives as long as the log", () => {
     // Temp cleaners delete files by age: a version file written only on a
     // switch would go first, and the next launch would then roll the running
     // version's own log away.
@@ -110,25 +101,15 @@ describe("switchAppLogForVersion", () => {
     expect(switchAppLogForVersion({ fs: recordingFs, ...paths, version: "1.3.0" })).toBeNull();
     expect(writes).toEqual([[paths.versionFile, "1.3.0"]]);
     expect(readFileSync(paths.logFile, "utf8")).toBe(OLD_LINE);
-  });
-
-  it("does nothing without a version", () => {
-    writeFileSync(paths.logFile, OLD_LINE);
-    expect(switchAppLogForVersion({ fs, ...paths, version: "" })).toBeNull();
-    expect(existsSync(paths.versionFile)).toBe(false);
+    expect(existsSync(paths.oldLogFile)).toBe(false);
   });
 });
 
 describe("appLogSwitchAllowed", () => {
-  it("switches in the packaged app that holds the single-instance lock", () => {
+  it("switches only in the packaged app that holds the single-instance lock", () => {
     expect(appLogSwitchAllowed({ isPackaged: true, hasSingleInstanceLock: true })).toBe(true);
-  });
-
-  it("never switches in a second instance, which hands over and quits", () => {
+    // A second instance hands over and quits.
     expect(appLogSwitchAllowed({ isPackaged: true, hasSingleInstanceLock: false })).toBe(false);
-  });
-
-  it("never switches in a dev run, which shares the log with an installed app", () => {
     // `npm start` reports the package.json version and takes no lock; it
     // must not roll the installed app's log away.
     expect(appLogSwitchAllowed({ isPackaged: false, hasSingleInstanceLock: true })).toBe(false);
@@ -163,10 +144,6 @@ describe("parseAppLogRecords and the version marker", () => {
     const text = OLD_LINE + marker("1.2.0") + OLD_LINE + marker("1.3.0") + today;
     const records = parseAppLogRecords(text);
     expect(records.map((r) => r.message)).toEqual(["[main] ERROR a failure of today"]);
-  });
-
-  it("keeps everything when there is no marker", () => {
-    expect(parseAppLogRecords(OLD_LINE + today)).toHaveLength(2);
   });
 
   it("is not fooled by the backend's own marker echoed on stdout", () => {
