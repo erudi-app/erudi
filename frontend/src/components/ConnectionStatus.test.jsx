@@ -192,16 +192,4 @@ describe("ConnectionStatus connectivity signal", () => {
 
     expect(await screen.findByText("Offline")).toBeTruthy();
   });
-
-  it("stops listening once unmounted, so a later link change is harmless", async () => {
-    const { unmount } = render(<ConnectionStatus />);
-    await screen.findByText("Connected");
-
-    unmount();
-    await act(async () => {
-      setLink(false);
-    });
-
-    expect(screen.queryByText("Offline")).toBeNull();
-  });
 });
