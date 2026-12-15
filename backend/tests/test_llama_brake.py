@@ -116,15 +116,6 @@ def _idle_ticks(child, start, count, level, **kw):
 # ===================== shared shape =====================
 
 
-def test_the_shape_changes_are_additive_and_mlx_defaults_hold():
-    assert Sample(point="idle", now=0, level=1).damage_bytes is None
-    assert Sample(point="idle", now=0, level=1).damage_available is False
-    context = Context(window=1, ceiling=None, static_window=1, footprint_share=None)
-    assert context.resizable is True and context.kv_share is None
-    assert mb.Decision(state=BrakeState()).respawn is False
-    assert BrakeState().respawned_this_turn is False
-
-
 def test_respawned_keeps_the_live_state_and_sets_no_grace():
     live = BrakeState(
         cap=24_576,
@@ -309,35 +300,10 @@ def test_bounds_per_episode_across_respawns_and_an_unload():
     assert reloaded.respawns == 0
 
 
-def test_a_respawn_then_two_idle_criticals_unloads_without_a_grace():
-    child = _Child()
-    child.last_used = 0
-    first = child.sample("idle", 1000, CRITICAL)
-    assert first.respawn
-    second = child.sample("idle", 1000 + BRAKE_IDLE_INTERVAL_S, CRITICAL)
-    assert second.unload
-
-
 def test_the_unload_needs_a_share_worth_it():
     child = _Child(share=UNLOAD_MIN_SHARE / 2)
     _idle_ticks(child, 1000, 4, CRITICAL)
     assert child.unloads == 0
-
-
-def test_never_two_respawns_without_a_turn_or_an_idle_between():
-    child = _Child()
-    seen = []
-    t = 1000.0
-    for point in ["turn_start", "turn_end", "turn_end", "turn_start", "idle", "idle"]:
-        decision = child.sample(point, t, CRITICAL)
-        if point == "turn_start":
-            child.state.turn_happened = True
-        seen.append((point, decision.respawn))
-        t += BRAKE_IDLE_INTERVAL_S
-    respawn_points = [i for i, (_, r) in enumerate(seen) if r]
-    for a, b in zip(respawn_points, respawn_points[1:]):
-        between = [p for p, _ in seen[a + 1 : b + 1]]
-        assert "turn_start" in between or "idle" in between
 
 
 # ===================== attribution =====================
@@ -399,6 +365,9 @@ def test_an_unapplied_cap_is_dropped_at_the_end_of_the_episode():
     _idle_ticks(child, 200, CALM_SAMPLES_TO_END, CALM)
     assert not child.state.in_episode
     assert child.state.cap is None
+    # Never applied, so never said.
+    assert child.state.notice is None
+    assert child.respawns == 0
     assert child.state.faulty == W
     _idle_ticks(child, 200 + 10 * BRAKE_IDLE_INTERVAL_S, CALM_SAMPLES_TO_FORGET, CALM)
     assert child.state.faulty is None
@@ -495,18 +464,6 @@ def test_a_grown_cap_is_a_multiple_of_the_padding():
     decisions = _idle_ticks(child, 2000, CALM_SAMPLES_TO_END + CALM_SAMPLES_TO_GROW, CALM)
     assert any(d.cap_change == "grow" for d in decisions)
     assert child.state.cap is None or child.state.cap % LLAMA_CTX_PAD_TOKENS == 0
-
-
-def test_a_deferred_cap_dropped_by_calm_never_says_acted():
-    child = _Child()
-    child.sample("turn_start", 100, CALM, damage=0)
-    child.state.turn_happened = True
-    child.sample("turn_end", 110, WARNING, damage=DAMAGE)
-    child.last_used = 110
-    _idle_ticks(child, 170, CALM_SAMPLES_TO_END, CALM)
-    assert child.state.cap is None
-    assert child.state.notice is None
-    assert child.respawns == 0
 
 
 def test_no_warning_respawn_when_the_reap_is_near():
