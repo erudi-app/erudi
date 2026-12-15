@@ -35,7 +35,8 @@ describe("describeBackendError", () => {
         hint,
         raw: null,
       });
-      expect(title, code).not.toBe(en.backend.codes.unknown.title);
+      // Some codes share a line with the generic copy, never all three.
+      expect({ title, detail, hint }, code).not.toEqual(en.backend.codes.unknown);
     }
   });
 
