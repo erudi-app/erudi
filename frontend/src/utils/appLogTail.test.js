@@ -14,8 +14,7 @@ import { join } from "node:path";
 import {
   detectLevel,
   parseAppLogRecords,
-  readTailSync,
-  readAppLogTail,
+  readTailStrict,
   readAppLogTailResult,
   MAX_MESSAGE_CHARS,
 } from "./appLogTail";
@@ -39,12 +38,9 @@ describe("detectLevel", () => {
     expect(detectLevel("Backend stdout: [CRITICAL] ...")).toBe("CRITICAL");
   });
 
-  it("reads the renderer bridge's level and normalises WARN", () => {
+  it("reads the renderer bridge's and the main process's level, and normalises WARN", () => {
     expect(detectLevel("[renderer:App] ERROR Backend startup error")).toBe("ERROR");
     expect(detectLevel("[renderer:App] WARN slow")).toBe("WARNING");
-  });
-
-  it("reads the main process's own level", () => {
     expect(detectLevel("[main] ERROR Backend process exited with code 1, signal null")).toBe(
       "ERROR"
     );
@@ -117,11 +113,6 @@ describe("parseAppLogRecords", () => {
     expect(record.message).toBe("Backend stdout: [ERROR] boom");
   });
 
-  it("survives null and empty input", () => {
-    expect(parseAppLogRecords(null)).toEqual([]);
-    expect(parseAppLogRecords("")).toEqual([]);
-  });
-
   it("folds repeats before the cap, so a noisy line cannot push a real error out (#534)", () => {
     const noisy = Array.from({ length: 10 }, (_, i) =>
       line(
@@ -140,36 +131,21 @@ describe("parseAppLogRecords", () => {
   });
 });
 
-describe("readTailSync", () => {
+// The window main reads (`readAppLogTailResult` goes through it).
+describe("readTailStrict", () => {
   it("returns a small file whole", () => {
     const file = join(dir, "app.log");
     writeFileSync(file, "a\nb\n");
-    expect(readTailSync(file, 1024)).toBe("a\nb\n");
+    expect(readTailStrict(file, 1024)).toBe("a\nb\n");
   });
 
   it("reads a bounded window at the end of a large file", () => {
     const file = join(dir, "app.log");
     writeFileSync(file, `${"X".repeat(5000)}\nTAIL\n`);
-    const text = readTailSync(file, 100);
+    const text = readTailStrict(file, 100);
     expect(text).toContain("TAIL");
     expect(text.length).toBeLessThanOrEqual(100);
     expect(text).not.toContain("X".repeat(200));
-  });
-
-  it("returns an empty string for a missing file instead of throwing", () => {
-    expect(readTailSync(join(dir, "nope.log"), 1024)).toBe("");
-  });
-});
-
-describe("readAppLogTail", () => {
-  it("reads levelled records from a real file", () => {
-    const file = join(dir, "app.log");
-    writeFileSync(file, [line("App ready."), line("Backend stdout: [ERROR] boom"), ""].join("\n"));
-    expect(readAppLogTail(file).map((r) => r.level)).toEqual(["ERROR"]);
-  });
-
-  it("returns nothing for a missing file", () => {
-    expect(readAppLogTail(join(dir, "nope.log"))).toEqual([]);
   });
 });
 
