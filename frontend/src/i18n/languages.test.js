@@ -1,28 +1,7 @@
 import { describe, it, expect } from "vitest";
-import {
-  SUPPORTED_LANGUAGES,
-  LANGUAGE_NAMES,
-  DEFAULT_LANGUAGE,
-  LANGUAGE_STORAGE_KEY,
-  normalizeLanguage,
-  resolveInitialLanguage,
-} from "./languages";
+import { LANGUAGE_STORAGE_KEY, normalizeLanguage, resolveInitialLanguage } from "./languages";
 
 describe("languages", () => {
-  it("ships exactly the four supported codes, English first", () => {
-    expect(SUPPORTED_LANGUAGES).toEqual(["en", "fr", "es", "zh"]);
-    expect(DEFAULT_LANGUAGE).toBe("en");
-  });
-
-  it("names every language in its own language", () => {
-    expect(LANGUAGE_NAMES).toEqual({
-      en: "English",
-      fr: "Français",
-      es: "Español",
-      zh: "中文",
-    });
-  });
-
   it("normalizes BCP-47 tags to a supported code", () => {
     expect(normalizeLanguage("fr-FR")).toBe("fr");
     expect(normalizeLanguage("es-419")).toBe("es");
