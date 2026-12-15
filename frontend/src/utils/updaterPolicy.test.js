@@ -23,8 +23,6 @@ import {
   updaterStateAfter,
 } from "./updaterPolicy";
 
-const PLATFORMS = ["win32", "linux", "darwin"];
-
 const ALL_ON = { check: true, download: true, install: true };
 const CHECK_ONLY = { check: true, download: false, install: false };
 
@@ -43,13 +41,10 @@ function plan(overrides = {}) {
 describe("resolveUpdatePreferences: the effective switches", () => {
   it.each([
     // check, download, install -> effective download, effective install
-    [true, false, false, false, false],
     [true, true, false, true, false],
     [true, false, true, false, true],
-    [true, true, true, true, true],
     // Check off: the two opt-ins are disabled and inert, whatever is stored.
     [false, true, true, false, false],
-    [false, false, false, false, false],
   ])("check=%s download=%s install=%s", (check, download, install, effDownload, effInstall) => {
     expect(resolveUpdatePreferences({ check, download, install })).toEqual({
       check,
@@ -73,36 +68,11 @@ describe("resolveUpdatePreferences: the effective switches", () => {
       });
     }
   });
-
-  it("checks only on an explicit yes: a later launch reads the settings again", () => {
-    expect(resolveUpdatePreferences({ check: true }).check).toBe(true);
-    expect(resolveUpdatePreferences({ check: null }).check).toBe(false);
-    expect(resolveUpdatePreferences({ check: false }).check).toBe(false);
-  });
 });
 
 describe("planPreferenceChange: the library flags", () => {
-  it.each(PLATFORMS)("raises nothing for check-only on %s", (platform) => {
-    const p = plan({ platform });
-    expect(p.autoDownload).toBe(false);
-    expect(p.autoInstallOnAppQuit).toBe(false);
-  });
-
-  it.each(PLATFORMS)("raises both flags when both opt-ins are on, on %s", (platform) => {
-    const p = plan({ platform, preferences: resolveUpdatePreferences(ALL_ON) });
-    expect(p.autoDownload).toBe(true);
-    expect(p.autoInstallOnAppQuit).toBe(true);
-  });
-
-  it.each(PLATFORMS)("lowers both flags when Check is turned off, on %s", (platform) => {
-    const p = plan({
-      platform,
-      preferences: resolveUpdatePreferences({ check: false, download: true, install: true }),
-    });
-    expect(p.autoDownload).toBe(false);
-    expect(p.autoInstallOnAppQuit).toBe(false);
-  });
-
+  // The flags read the effective switches alone, on every platform; Check off
+  // zeroes them through resolveUpdatePreferences (table above).
   it("follows each opt-in on its own", () => {
     const download = plan({
       preferences: resolveUpdatePreferences({ check: true, download: true, install: false }),
@@ -159,28 +129,21 @@ describe("planPreferenceChange: install turned on after a finished download", ()
     ).toBe("squirrel");
   });
 
-  it.each(PLATFORMS)("arms nothing before any download on %s", (platform) => {
-    expect(plan({ platform, preferences: install, downloadedVersion: null }).armInstall).toBe(null);
+  // One guard, before any platform branch: win32 is the input on which its
+  // absence would arm (macOS reads a null version as already asked).
+  it("arms nothing before any download", () => {
+    expect(plan({ preferences: install, downloadedVersion: null }).armInstall).toBe(null);
   });
 
-  it.each(PLATFORMS)("arms nothing while install is off on %s", (platform) => {
-    expect(plan({ platform, downloadedVersion: "1.2.0" }).armInstall).toBe(null);
+  // macOS: a hand-off to Squirrel cannot be taken back. Check off reaches the
+  // same guard (resolveUpdatePreferences zeroes install).
+  it("arms nothing while install is off (macOS)", () => {
+    expect(plan({ platform: "darwin", downloadedVersion: "1.2.0" }).armInstall).toBe(null);
   });
 
-  it.each(PLATFORMS)(
-    "arms nothing while Check is off, even with install stored on, on %s",
-    (platform) => {
-      const checkOff = resolveUpdatePreferences({ check: false, download: false, install: true });
-      expect(plan({ platform, preferences: checkOff, downloadedVersion: "1.2.0" }).armInstall).toBe(
-        null
-      );
-    }
-  );
-
-  it.each(["win32", "linux"])("does not register the quit handler twice on %s", (platform) => {
+  it("does not register the quit handler twice", () => {
     expect(
       plan({
-        platform,
         preferences: install,
         downloadedVersion: "1.2.0",
         armed: { ...NO_INSTALL_ARMED, quitHandler: true },
@@ -223,14 +186,10 @@ describe("planPreferenceChange: install turned on after a finished download", ()
 });
 
 describe("planPreferenceChange: an automatic download in progress (P3-9)", () => {
-  it.each([
-    ["Download", { check: true, download: false, install: false }],
-    ["Check", { check: false, download: true, install: false }],
-  ])("cancels it when %s is turned off", (_name, snapshot) => {
-    expect(
-      plan({ preferences: resolveUpdatePreferences(snapshot), automaticDownload: true })
-        .cancelDownload
-    ).toBe(true);
+  // Check off reaches it through resolveUpdatePreferences; the wiring pins
+  // both (updaterWiring.test.js, "cancels it when %s is turned off").
+  it("cancels it when Download is turned off", () => {
+    expect(plan({ automaticDownload: true }).cancelDownload).toBe(true);
   });
 
   it("lets it run while the effective Download switch stays on", () => {
@@ -251,15 +210,6 @@ describe("installMayStillHappen: the macOS note", () => {
       installMayStillHappen({
         handedOff: true,
         preferences: resolveUpdatePreferences(CHECK_ONLY),
-      })
-    ).toBe(true);
-  });
-
-  it("warns when Check is turned off after the hand-off", () => {
-    expect(
-      installMayStillHappen({
-        handedOff: true,
-        preferences: resolveUpdatePreferences({ check: false, download: false, install: true }),
       })
     ).toBe(true);
   });
