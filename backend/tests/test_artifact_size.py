@@ -8,9 +8,9 @@ snapshot time -- see test_catalog_snapshot), copies it onto the download
 placeholder, and replaces it with the measured on-disk footprint the moment a
 download completes. NULL = unknown: the frontend keeps its estimate.
 
-- ``unit``: the API field, the entity guard, the completion-time measurement.
+- ``unit``: the entity guard, the completion-time measurement.
 - ``integration``: the column round-trips, the by-id download copies the
-  catalog value, a KB assistant inherits its base's size.
+  catalog value, the list endpoint serializes it (NULL included).
 """
 
 from types import SimpleNamespace
@@ -20,18 +20,11 @@ import pytest
 
 from src.core import config
 from src.domains.knowledge_base.repository import COPIED_FIELDS
-from src.domains.llms.schemas import LLMResponse
 from src.entities.Llm import Llm
 from tests._helpers import FakeDownloadQuery
 
 
 # ---------------------------------------------------------------- unit: API + entity
-
-
-@pytest.mark.unit
-def test_llmresponse_exposes_artifact_size_bytes_default_none():
-    assert "artifact_size_bytes" in LLMResponse.model_fields
-    assert LLMResponse.model_fields["artifact_size_bytes"].default is None
 
 
 @pytest.mark.unit
