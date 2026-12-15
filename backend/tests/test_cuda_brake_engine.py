@@ -479,6 +479,8 @@ def test_a_flash_attention_fallback_takes_the_larger_host_slope(windows, caplog)
     assert handle["spill_baseline"] == shared
     assert not _records(caplog, "Shared GPU memory")
     assert windows.healthy_seen == [_healthy(W, fa_on=False)]
+    # The fallback is said once.
+    assert len(_records(caplog, "Flash Attention", logging.WARNING)) == 1
 
 
 def test_the_same_reading_with_flash_attention_on_is_above_the_healthy_level(windows, caplog):
@@ -502,8 +504,9 @@ FA_DISABLED_LINE = "llama_context: Flash Attention not supported, set to disable
 @pytest.mark.parametrize(
     "proven, tail, fa_on",
     [
+        # A proven shape with the disabled line:
+        # test_a_flash_attention_fallback_takes_the_larger_host_slope.
         (False, FA_ENABLED_LINE, True),
-        (True, FA_DISABLED_LINE, False),
         (True, "", True),
         (False, "", False),
     ],
@@ -676,13 +679,6 @@ def test_the_device_check_warns_on_an_inflated_child(linux, caplog):
     assert handle["window_sized"] is True
     warnings = _records(caplog, "device memory", logging.WARNING)
     assert len(warnings) == 1
-
-
-def test_the_fa_disabled_warn_in_the_tail_is_one_warning(windows, caplog):
-    windows.tail = "llama_context: Flash Attention not supported, set to disabled\n"
-    with caplog.at_level(logging.WARNING, logger="erudi"):
-        _load(windows)
-    assert len(_records(caplog, "Flash Attention", logging.WARNING)) == 1
 
 
 def test_the_fit_warn_of_a_pinned_respawn_is_neither_an_oom_nor_an_fa_miss(windows, caplog):
