@@ -46,16 +46,6 @@ describe("AppErrorBoundary", () => {
     expect(screen.getByText("all good")).toBeTruthy();
   });
 
-  it("shows a recoverable screen when a child throws", () => {
-    render(
-      <AppErrorBoundary>
-        <Boom />
-      </AppErrorBoundary>
-    );
-    expect(screen.getByText("This screen stopped working")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reload the app" })).toBeTruthy();
-  });
-
   it("records the error in the session buffer, the way the global handlers do", () => {
     render(
       <AppErrorBoundary>

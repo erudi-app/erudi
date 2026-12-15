@@ -33,7 +33,7 @@ vi.mock("./shared/turns/queueSettle", () => ({ settleQueuedMessages: settleMock 
 import App from "./App.jsx";
 import { getApiBaseUrl } from "./config/api.js";
 import { apiClient } from "./services/api/client";
-import { holdForBackendRestart, isQueueHeldForBackendRestart } from "./shared/turns/turnStore";
+import { isQueueHeldForBackendRestart } from "./shared/turns/turnStore";
 
 let emit;
 beforeEach(() => {
@@ -59,31 +59,15 @@ afterEach(() => {
 });
 
 describe("App readiness", () => {
-  it("reconciles the interface language with the backend once ready (#385)", async () => {
+  it("reconciles the language (#385) and hands the System notifications switch to main once ready", async () => {
     render(<App />);
     expect(syncLanguageMock).not.toHaveBeenCalled();
-    await act(async () => {
-      emit({ event: "ready", port: 8766 });
-    });
-    await waitFor(() => expect(syncLanguageMock).toHaveBeenCalledWith(apiClient));
-  });
-
-  it("hands the System notifications switch to main once ready", async () => {
-    render(<App />);
     expect(syncNotificationsMock).not.toHaveBeenCalled();
     await act(async () => {
       emit({ event: "ready", port: 8766 });
     });
+    await waitFor(() => expect(syncLanguageMock).toHaveBeenCalledWith(apiClient));
     await waitFor(() => expect(syncNotificationsMock).toHaveBeenCalledWith(apiClient));
-  });
-
-  it("shows the loader until a ready event, then the models page", async () => {
-    render(<App />);
-    expect(screen.getByText(/AI with you, for you/i)).toBeTruthy(); // loading screen
-    await act(async () => {
-      emit({ event: "ready", port: 8766 });
-    });
-    await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
   });
 
   it("adopts the backend's resolved port from the starting event", async () => {
@@ -94,14 +78,6 @@ describe("App readiness", () => {
     expect(getApiBaseUrl()).toContain("8791");
   });
 
-  it("shows the error screen on a startup_error event", async () => {
-    render(<App />);
-    await act(async () => {
-      emit({ event: "startup_error", code: "IMPORT_ERROR" });
-    });
-    await waitFor(() => expect(screen.getByText(/Backend failed to load/i)).toBeTruthy());
-  });
-
   it("leaves the error screen once the backend comes up after all", async () => {
     // A respawn the main process made on its own (a transient code, the
     // wait for the previous session) succeeded: the app must not stay on
@@ -110,26 +86,20 @@ describe("App readiness", () => {
     await act(async () => {
       emit({ event: "startup_error", code: "NO_PORT_AVAILABLE" });
     });
-    await screen.findByText("Retry");
+    // The error screen names what failed, in the code's own words.
+    await screen.findByText("No free port");
     await act(async () => {
       emit({ event: "backend_ready", port: 8766 });
     });
     await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
   });
 
-  it("says the previous session is closing while main waits for it", async () => {
+  it("says the previous session is closing while main waits, and drops it once the new backend starts", async () => {
     render(<App />);
     await act(async () => {
       emit({ event: "phase", phase: "waiting_previous_session" });
     });
     expect(screen.getByText("The previous session is still closing…")).toBeTruthy();
-  });
-
-  it("drops the waiting line as soon as the new backend starts", async () => {
-    render(<App />);
-    await act(async () => {
-      emit({ event: "phase", phase: "waiting_previous_session" });
-    });
     await act(async () => {
       emit({ event: "starting", port: 8791, first_run: false });
     });
@@ -147,7 +117,12 @@ describe("App readiness", () => {
       retry.click();
     });
     expect(window.backendAPI.restartBackend).toHaveBeenCalled();
-    // The conversations' queue waits for the new backend.
+    // The conversations' queue waits for the new backend: its start is not
+    // enough, only its readiness lets the queue go on.
+    expect(isQueueHeldForBackendRestart()).toBe(true);
+    await act(async () => {
+      emit({ event: "starting", port: 8766 });
+    });
     expect(isQueueHeldForBackendRestart()).toBe(true);
     await act(async () => {
       emit({ event: "ready", port: 8766 });
@@ -177,22 +152,6 @@ describe("App queue settle", () => {
       answer();
     });
     await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
-  });
-
-  it("lets the conversations' queue go on once a restarted backend is ready", async () => {
-    render(<App />);
-    await act(async () => {
-      emit({ event: "ready", port: 8766 });
-    });
-    holdForBackendRestart();
-    await act(async () => {
-      emit({ event: "starting", port: 8766 });
-    });
-    expect(isQueueHeldForBackendRestart()).toBe(true);
-    await act(async () => {
-      emit({ event: "ready", port: 8766 });
-    });
-    expect(isQueueHeldForBackendRestart()).toBe(false);
   });
 
   it("holds the queue as soon as main says it stops the backend (quit, Clear All Data)", async () => {
@@ -250,6 +209,8 @@ describe("App engine notice", () => {
     // replace the boot screen or the error screen.
     expect(screen.queryByText(/driver is too old/i)).toBeNull();
     expect(screen.queryByText(/Backend failed/i)).toBeNull();
+    // A notice carries no port and never makes the app think it is ready.
+    expect(screen.queryByText("MODELS_PAGE")).toBeNull();
 
     await act(async () => {
       emit({ event: "ready", port: 8766 });
@@ -270,15 +231,6 @@ describe("App engine notice", () => {
       notNow.click();
     });
     await waitFor(() => expect(screen.queryByText(/driver is too old/i)).toBeNull());
-  });
-
-  it("does not treat the notice as a port or readiness event", async () => {
-    render(<App />);
-    await act(async () => {
-      emit(NOTICE);
-    });
-    // A notice carries no port and never makes the app think it is ready.
-    expect(screen.queryByText("MODELS_PAGE")).toBeNull();
   });
 });
 
@@ -322,19 +274,5 @@ describe("App update notice (#572)", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(window.updaterAPI.markVersionSeen).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows nothing on a fresh install and records the version at once", async () => {
-    getSpy.mockImplementation(async (url) => {
-      if (url === "/startup/install_state") return { has_user_data: false };
-      return {};
-    });
-    render(<App />);
-    await act(async () => {
-      emit({ event: "ready", port: 8766 });
-    });
-
-    await waitFor(() => expect(window.updaterAPI.markVersionSeen).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

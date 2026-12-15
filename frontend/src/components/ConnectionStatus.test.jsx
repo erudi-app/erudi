@@ -51,16 +51,6 @@ afterEach(() => {
 });
 
 describe("ConnectionStatus pill (#166)", () => {
-  it("shows green Connected when the backend is healthy and the machine is online", async () => {
-    render(<ConnectionStatus />);
-
-    expect(await screen.findByText("Connected")).toBeTruthy();
-
-    const called = (needle) =>
-      global.fetch.mock.calls.some(([url]) => String(url).includes(needle));
-    await waitFor(() => expect(called("/health/")).toBe(true));
-  });
-
   it("marks the pill checked only once a health poll has answered (the end-to-end suite waits for it)", async () => {
     let answer;
     respondHealth = () =>
@@ -78,7 +68,7 @@ describe("ConnectionStatus pill (#166)", () => {
     expect(pill.getAttribute("data-state")).toBe("connected");
   });
 
-  it("marks a failed poll checked too: the state it shows is then a reading", async () => {
+  it("marks a failed poll checked too, and shows red 'Backend unreachable' with Restart", async () => {
     respondHealth = () => {
       throw new Error("refused");
     };
@@ -86,13 +76,20 @@ describe("ConnectionStatus pill (#166)", () => {
     const pill = container.querySelector('[data-testid="connection-status"]');
     await waitFor(() => expect(pill.getAttribute("data-checked")).toBe("true"));
     expect(pill.getAttribute("data-state")).toBe("unreachable");
+    expect(screen.getByText("Backend unreachable")).toBeTruthy();
+    expect(screen.getByText("Restart")).toBeTruthy();
   });
 
   it("asks nobody about connectivity: the only request it makes is the local health check", async () => {
-    render(<ConnectionStatus />);
-    await screen.findByText("Connected");
+    const { container } = render(<ConnectionStatus />);
+    const pill = container.querySelector('[data-testid="connection-status"]');
+    // "Connected" is the optimistic default: wait for an answered poll, so
+    // the request list below is not empty.
+    await waitFor(() => expect(pill.getAttribute("data-checked")).toBe("true"));
+    expect(screen.getByText("Connected")).toBeTruthy();
 
     const urls = global.fetch.mock.calls.map(([url]) => String(url));
+    expect(urls.length).toBeGreaterThan(0);
     expect(urls.every((u) => u.includes("/health/"))).toBe(true);
   });
 
@@ -105,14 +102,6 @@ describe("ConnectionStatus pill (#166)", () => {
     expect(screen.queryByText("Restart")).toBeNull();
   });
 
-  it("shows red 'Database error' with a Restart action when db has failed", async () => {
-    respondHealth = () => okJson({ status: "ok", db: "failed" });
-    render(<ConnectionStatus />);
-
-    expect(await screen.findByText("Database error")).toBeTruthy();
-    expect(screen.getByText("Restart")).toBeTruthy();
-  });
-
   it("shows neutral 'Offline' when the machine has no network but backend+db are ok", async () => {
     setLink(false);
     render(<ConnectionStatus />);
@@ -122,23 +111,14 @@ describe("ConnectionStatus pill (#166)", () => {
     expect(screen.queryByText("Restart")).toBeNull();
   });
 
-  it("priority: db=failed wins over being offline", async () => {
+  it("shows red 'Database error' with a Restart action when db has failed, even offline", async () => {
     respondHealth = () => okJson({ status: "ok", db: "failed" });
     setLink(false);
     render(<ConnectionStatus />);
 
     expect(await screen.findByText("Database error")).toBeTruthy();
-    expect(screen.queryByText("Offline")).toBeNull();
-  });
-
-  it("shows red 'Backend unreachable' + Restart when the health poll fails", async () => {
-    respondHealth = () => {
-      throw new Error("network down");
-    };
-    render(<ConnectionStatus />);
-
-    expect(await screen.findByText("Backend unreachable")).toBeTruthy();
     expect(screen.getByText("Restart")).toBeTruthy();
+    expect(screen.queryByText("Offline")).toBeNull();
   });
 
   it("recovers: db recovering -> ok flips the pill back to green Connected", async () => {
@@ -153,20 +133,7 @@ describe("ConnectionStatus pill (#166)", () => {
     expect(await screen.findByText("Connected")).toBeTruthy();
   });
 
-  it("Restart action calls the backend:restart IPC bridge", async () => {
-    respondHealth = () => {
-      throw new Error("network down");
-    };
-    window.backendAPI = { restartBackend: vi.fn().mockResolvedValue({ ok: true }) };
-    render(<ConnectionStatus />);
-
-    const restart = await screen.findByText("Restart");
-    fireEvent.click(restart);
-
-    expect(window.backendAPI.restartBackend).toHaveBeenCalledTimes(1);
-  });
-
-  it("holds the conversations' queue through the restart, and lets it go when it fails", async () => {
+  it("Restart calls the backend:restart IPC bridge, holding the conversations' queue until it fails", async () => {
     respondHealth = () => {
       throw new Error("network down");
     };
@@ -181,6 +148,7 @@ describe("ConnectionStatus pill (#166)", () => {
     };
     render(<ConnectionStatus />);
     fireEvent.click(await screen.findByText("Restart"));
+    expect(window.backendAPI.restartBackend).toHaveBeenCalledTimes(1);
     // Held until the new backend is ready (App.jsx resumes it on `ready`).
     expect(isQueueHeldForBackendRestart()).toBe(true);
     await act(async () => {

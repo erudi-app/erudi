@@ -42,26 +42,20 @@ describe("InteractionLogger media interactions", () => {
     expect(dataOf(entry)).toMatchObject({ input_type: "range", value: "0.7" });
   });
 
-  it("logs dropped file names and count", () => {
+  it("logs dropped file names and count, and a drop without a dataTransfer as zero files", () => {
     renderWithTracer(<div data-testid="dropzone">Drop here</div>);
     fireEvent.drop(screen.getByTestId("dropzone"), {
       dataTransfer: { files: [{ name: "notes.pdf" }, { name: "specs.docx" }] },
     });
+    fireEvent.drop(screen.getByTestId("dropzone"));
 
-    const [entry] = entriesOf("ui.drop");
+    const [entry, bare] = entriesOf("ui.drop");
     expect(entry).toBeTruthy();
     expect(dataOf(entry)).toMatchObject({
       files: ["notes.pdf", "specs.docx"],
       file_count: 2,
     });
-  });
-
-  it("logs a drop without a dataTransfer as zero files", () => {
-    renderWithTracer(<div data-testid="dropzone">Drop here</div>);
-    fireEvent.drop(screen.getByTestId("dropzone"));
-
-    const [entry] = entriesOf("ui.drop");
-    expect(dataOf(entry)).toMatchObject({ files: [], file_count: 0 });
+    expect(dataOf(bare)).toMatchObject({ files: [], file_count: 0 });
   });
 
   it("logs paste shape only: text length and image presence, never the content", () => {
@@ -73,18 +67,14 @@ describe("InteractionLogger media interactions", () => {
       },
     });
 
-    const [entry] = entriesOf("ui.paste");
+    fireEvent.paste(screen.getByLabelText("Prompt"));
+
+    const [entry, bare] = entriesOf("ui.paste");
     expect(entry).toBeTruthy();
     const data = dataOf(entry);
     expect(data).toMatchObject({ text_length: 18, has_image: true });
     expect(entry.data).not.toContain("secret");
-  });
-
-  it("logs a paste without clipboard data as empty shape", () => {
-    renderWithTracer(<textarea aria-label="Prompt" />);
-    fireEvent.paste(screen.getByLabelText("Prompt"));
-
-    const [entry] = entriesOf("ui.paste");
-    expect(dataOf(entry)).toMatchObject({ text_length: 0, has_image: false });
+    // A paste without clipboard data logs an empty shape.
+    expect(dataOf(bare)).toMatchObject({ text_length: 0, has_image: false });
   });
 });
