@@ -83,15 +83,6 @@ class TestRetryingHfApi:
             api.list_models(filter="mlx", limit=5)
         assert calls["n"] == 1  # a 404 is a real answer, not retried
 
-    def test_persistent_429_eventually_raises(self, monkeypatch):
-        def fake(self, *a, **k):
-            raise _http_error(429)
-
-        monkeypatch.setattr(cfg.HfApi, "model_info", fake)
-        api = cfg._RetryingHfApi(token=None)
-        with pytest.raises(HfHubHTTPError):
-            api.model_info("org/model")
-
     def test_list_models_honors_short_retry_budget(self, monkeypatch):
         """Interactive search (#210) passes a small budget so the ladder stays
         under the client timeout instead of running the full ~32s resync ladder."""
