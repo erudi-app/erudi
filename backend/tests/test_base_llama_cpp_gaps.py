@@ -47,7 +47,9 @@ class TestFindLlamaServer:
         with caplog.at_level(logging.WARNING, logger="erudi"):
             assert CPU_Engine._find_llama_server(empty_cpu) == cuda_binary
         warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("falling back to the cuda build" in m for m in warnings), warnings
+        assert any(
+            f"falling back to the cuda build at {cuda_binary}" in m for m in warnings
+        ), warnings
 
     @pytest.mark.parametrize("engine,flavour", [(CPU_Engine, "cpu"), (CUDA_Engine, "cuda")])
     def test_each_engine_runs_its_own_flavour_when_both_ship(
