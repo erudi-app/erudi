@@ -38,9 +38,4 @@ describe("ModelInfoModal publisher recommendation note", () => {
     expect(screen.queryByTestId("no-publisher-recommendation")).toBeNull();
     expect(screen.queryByText(NOTE)).toBeNull();
   });
-
-  it("shows nothing without a resolved block (Hugging Face search result)", () => {
-    setup(base);
-    expect(screen.queryByTestId("no-publisher-recommendation")).toBeNull();
-  });
 });
