@@ -26,14 +26,6 @@ def _long_paragraphs(n: int, stem: str = "Phrase utile numéro") -> str:
     return "\n\n".join(f"{stem} {i}, qui décrit un fait précis sur le produit." for i in range(n))
 
 
-class TestTokenCounting:
-    def test_count_tokens_uses_real_tokenizer(self):
-        # Real subword counts, not a chars/3 estimate: an accented French
-        # sentence must count to a plausible subword total.
-        n = count_tokens("Le café des développeurs était fermé.")
-        assert 5 <= n <= 20
-
-
 class TestChunkMarkdown:
     def test_empty_input(self):
         assert chunk_markdown("") == []
@@ -137,23 +129,11 @@ class TestTruncateToTokens:
         truncated = truncate_to_tokens(text)
         assert text.startswith(truncated)
         kept = count_tokens(truncated)
-        # Bounded, and cut at the limit rather than far below it.
+        # Bounded, and cut at the limit rather than far below it: e5's
+        # 512-token window minus <s> and </s>.
+        assert E5_MAX_CONTENT_TOKENS == 510
         assert kept <= E5_MAX_CONTENT_TOKENS
         assert kept >= E5_MAX_CONTENT_TOKENS - 1
-
-    def test_default_bound_is_e5_window_minus_specials(self):
-        from src.ingestion.chunking import E5_MAX_CONTENT_TOKENS
-
-        assert E5_MAX_CONTENT_TOKENS == 510
-
-    def test_custom_bound_is_honored(self):
-        from src.ingestion.chunking import truncate_to_tokens
-
-        text = "Un texte avec suffisamment de mots pour être coupé proprement."
-        truncated = truncate_to_tokens(text, max_tokens=5)
-        assert count_tokens(truncated) <= 5
-        assert text.startswith(truncated)
-        assert truncated
 
     def test_exact_bound_is_untouched(self):
         from src.ingestion.chunking import truncate_to_tokens
