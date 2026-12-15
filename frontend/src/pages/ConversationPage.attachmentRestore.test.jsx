@@ -5,7 +5,8 @@ import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 
 // #492 — an attached document is persisted as a [file_path:...] marker, not as
 // its extracted text. On reload the page turns each marker back into a named
-// chip, so a revisited conversation still shows what the turn carried.
+// chip, so a revisited conversation still shows what the turn carried. Marker
+// decoding (paths carrying ] or %): utils/messageContent.test.js.
 
 const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -82,23 +83,5 @@ describe("ConversationPage attachment restore (#492)", () => {
     // ...and the raw marker never leaks into the readable text.
     expect(screen.queryByText(/file_path/)).toBeNull();
     expect(screen.getByText("What does it say?")).toBeTruthy();
-  });
-
-  it("shows the real name when the stored path carries ] or %", async () => {
-    apiClient.get.mockImplementation(async () => [
-      {
-        id: 102,
-        sender: "user",
-        content: "Read it [file_path:/docs/[2026%5D 100%25/report v2%5D.pdf]",
-        starred: false,
-      },
-    ]);
-
-    render(<ConversationPage />);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
-    await act(async () => {});
-
-    expect(await screen.findByText("report v2].pdf")).toBeTruthy();
-    expect(screen.getByText("Read it")).toBeTruthy();
   });
 });

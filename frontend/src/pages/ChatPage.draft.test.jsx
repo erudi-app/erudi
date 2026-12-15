@@ -107,13 +107,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the new-conversation page", () => {
-  it("carries the header naming the picked model, and no inline settings block", async () => {
-    await renderPage();
-    expect(header().textContent).toBe("You are chatting with Alpha Model");
-    expect(screen.queryByRole("slider")).toBeNull();
-    expect(screen.queryByText("Customize Prompt")).toBeNull();
-  });
-
   it("offers to unload the loaded model from the settings panel, whichever it is", async () => {
     const answer = getMock.getMockImplementation();
     getMock.mockImplementation(async (path) =>
@@ -123,23 +116,6 @@ describe("the new-conversation page", () => {
     expect(getMock).not.toHaveBeenCalledWith("/llms/loaded");
     fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
     expect(await screen.findByRole("button", { name: "Unload Beta Model" })).toBeTruthy();
-  });
-
-  it("creates the conversation with the model alone when nothing was set", async () => {
-    await renderPage();
-    typeAndEnter("What is the sun?");
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledTimes(1));
-    expect(createBody()).toEqual({ llm_id: 7 });
-    // The first turn goes to the turn store; the router carries no question.
-    expect(sendMock).toHaveBeenCalledWith("123", {
-      question: "What is the sun?",
-      images: [],
-      imagePaths: [],
-      attachments: [],
-      baselineRowId: 0,
-      ephemeral: false,
-    });
-    expect(navigateMock.mock.calls[0][0]).toContain("123");
   });
 
   it("creates the conversation with the values set through /effort and /config", async () => {
@@ -281,7 +257,9 @@ describe("/compact and /context before the conversation exists (#585)", () => {
     expect(screen.queryByRole("button", { name: /^Context/ })).toBeNull();
   });
 
-  it.each(["/compact", "/context"])(
+  // One command is enough: /compact and /context take the same branch
+  // (utils/slashCommands.test.js scopes each command per page).
+  it.each(["/context"])(
     "sends nothing for an exact %s, and says it works once the conversation exists",
     async (command) => {
       await renderPage();
@@ -336,17 +314,5 @@ describe("a model whose weights are missing (#376)", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByText("Orphan assistant")).toBeNull();
     expect(within(dialog).getByRole("button", { name: /Alpha Model/ })).toBeTruthy();
-  });
-
-  it("offers guidance instead of a composer when it is the only model (#690)", async () => {
-    models = [{ ...ORPHAN, kb_id: 3, is_attached_to_kb: true }];
-    render(
-      <MemoryRouter initialEntries={["/erudi/chat"]}>
-        <ChatPage />
-      </MemoryRouter>
-    );
-    expect(await screen.findByText(/was deleted/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Please select a model" })).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
   });
 });

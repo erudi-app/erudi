@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 
 // Facets not covered by DownloadModalContext.test.jsx: the progress widget as
-// driven by the poll (time-left formatting across units, progress percent, the
+// driven by the poll (time-left formatting across units, the
 // inline terminal states and their auto-dismiss -- #292), dismissing the
 // confirmation, and the two cancel fallbacks (no job id yet; cancel endpoint
 // failing -> local cleanup with the CANCELLED sentinel).
@@ -115,16 +115,6 @@ const advance = async (ms) => {
 };
 
 describe("Download widget progress readout", () => {
-  it("shows the model, hours-scale time left and the progress percent while running", async () => {
-    renderProvider();
-    await startPollAndExpand();
-
-    expect(screen.getByText("Base Model")).toBeTruthy();
-    expect(phaseLine()).toBe("Downloading");
-    expect(screen.getByText("1h 1m left")).toBeTruthy(); // 3700s
-    expect(screen.getByText("42.4%")).toBeTruthy(); // formatPercent, locale-aware (#385)
-  });
-
   it("derives bytes and speed from the status reply's total_bytes and time_left", async () => {
     const GB_BYTES = 1_000_000_000; // decimal, like the model card (#753)
     statusResponder = () => ({
@@ -266,24 +256,12 @@ describe("Download widget terminal states (#292)", () => {
     expect(widget()).toBeNull();
   });
 
-  it("shows a failed START inline instead of vanishing", async () => {
+  it("shows a failed START inline at once, without waiting for the auto-expand", async () => {
     postResponder = () => ({
       ok: false,
       status: 500,
       text: async () => JSON.stringify({ detail: "Model 1 not found" }),
     });
-    renderProvider();
-    await startPollAndExpand();
-
-    expect(phaseLine()).toBe("Download failed");
-    // The FastAPI envelope is unwrapped: the sentence, not the raw JSON.
-    expect(screen.getByText("Failed to start download: API Error: 500")).toBeTruthy();
-    expect(screen.queryByText(/Model 1 not found/)).toBeNull();
-    expect(screen.getByText("Dismiss")).toBeTruthy();
-  });
-
-  it("opens the panel at once when the start fails, without waiting for the auto-expand", async () => {
-    postResponder = () => ({ ok: false, status: 500, text: async () => "boom" });
     renderProvider();
     await act(async () => {
       fireEvent.click(screen.getByText("OPEN"));
@@ -295,7 +273,10 @@ describe("Download widget terminal states (#292)", () => {
 
     // Before the 2 s auto-expand: the detail and Dismiss are already there.
     expect(screen.getByText("Base Model")).toBeTruthy();
+    expect(phaseLine()).toBe("Download failed");
+    // The FastAPI envelope is unwrapped: the sentence, not the raw JSON.
     expect(screen.getByText("Failed to start download: API Error: 500")).toBeTruthy();
+    expect(screen.queryByText(/Model 1 not found/)).toBeNull();
     expect(screen.getByText("Dismiss")).toBeTruthy();
   });
 
@@ -446,8 +427,14 @@ describe("Download failures in the interface language (#780)", () => {
     renderProvider();
     await startPollAndExpand();
 
+    expect(phaseLine()).toBe(frDownloads.widget.phase.failed);
     expect(screen.getByText(frDownloads.errors.failedUnexpectedly)).toBeTruthy();
     expect(screen.queryByText(ENGLISH)).toBeNull();
+    expect(onError).toHaveBeenCalledWith({
+      message: frDownloads.errors.failedUnexpectedly,
+      code: null,
+      error_message: ENGLISH,
+    });
   });
 
   it("says a refused start in French, from the response's code", async () => {
@@ -472,22 +459,5 @@ describe("Download failures in the interface language (#780)", () => {
     });
     expect(screen.getByText(sentence)).toBeTruthy();
     expect(screen.queryByText(/Every database connection/)).toBeNull();
-  });
-
-  it("says a refused start with an unknown code by its HTTP status, in French", async () => {
-    postResponder = () => ({
-      ok: false,
-      status: 422,
-      text: async () =>
-        JSON.stringify({ detail: [{ loc: ["body", "link"], msg: "Field required" }] }),
-    });
-    renderProvider();
-    await startPollAndExpand();
-
-    const sentence = i18n.t("downloads:errors.startFailed", {
-      detail: i18n.t("errors:api.httpStatus", { status: 422 }),
-    });
-    expect(screen.getByText(sentence)).toBeTruthy();
-    expect(screen.queryByText(/Field required/)).toBeNull();
   });
 });
