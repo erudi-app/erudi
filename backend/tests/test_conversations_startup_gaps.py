@@ -216,3 +216,5 @@ class TestStartupEndpoints:
         ):
             resp = client.get("/erudi/startup/welcome-popup")
         assert resp.status_code == 500
+        # The domain code, not the generic fallback's INTERNAL_SERVER_ERROR.
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
