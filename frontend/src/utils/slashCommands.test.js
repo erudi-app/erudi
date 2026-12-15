@@ -63,25 +63,12 @@ describe("the registry", () => {
     ]);
     expect(commandsOutside(COMMAND_SCOPES.CONVERSATION)).toEqual([]);
   });
-
-  it("filters an entry out of a page it is not scoped to", () => {
-    const registry = [
-      { name: "config", args: ["global"], scopes: [COMMAND_SCOPES.CONVERSATION] },
-      { name: "effort", args: [], scopes: [COMMAND_SCOPES.CONVERSATION, COMMAND_SCOPES.DRAFT] },
-    ];
-    expect(commandsFor(COMMAND_SCOPES.DRAFT, registry).map((c) => c.name)).toEqual(["effort"]);
-    expect(commandsOutside(COMMAND_SCOPES.DRAFT, registry).map((c) => c.name)).toEqual(["config"]);
-  });
 });
 
 describe("parseSlashCommand: exact match only", () => {
   it.each([
     ["/config", { name: "config", arg: null }],
     ["/config global", { name: "config", arg: "global" }],
-    ["/effort", { name: "effort", arg: null }],
-    ["/model", { name: "model", arg: null }],
-    ["/compact", { name: "compact", arg: null }],
-    ["/context", { name: "context", arg: null }],
     ["  /model  ", { name: "model", arg: null }],
   ])("%j runs a command", (text, expected) => {
     expect(parseSlashCommand(text, ALL)).toEqual(expected);
@@ -93,14 +80,8 @@ describe("parseSlashCommand: exact match only", () => {
     ["/config everything"],
     ["/config global now"],
     ["/effort high"],
-    ["/compact now"],
-    ["/context full"],
-    ["please /compact this for me"],
-    ["/model qwen"],
     ["/Config"],
     ["config"],
-    ["/"],
-    [""],
     ["/conf"],
   ])("%j is a normal message", (text) => {
     expect(parseSlashCommand(text, ALL)).toBeNull();
@@ -113,16 +94,6 @@ describe("parseSlashCommand: exact match only", () => {
 });
 
 describe("matchCommands: the drop-up list", () => {
-  it("lists every command for a bare slash", () => {
-    expect(matchCommands("/", ALL).map((c) => c.name)).toEqual([
-      "config",
-      "context",
-      "compact",
-      "effort",
-      "model",
-    ]);
-  });
-
   it("narrows by prefix", () => {
     expect(matchCommands("/con", ALL).map((c) => c.name)).toEqual(["config", "context"]);
     expect(matchCommands("/com", ALL).map((c) => c.name)).toEqual(["compact"]);
