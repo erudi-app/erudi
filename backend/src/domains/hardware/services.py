@@ -32,7 +32,7 @@ from src.domains.hardware.repository import Hardware_Repository
 from src.domains.hardware.schemas import GpuContentionStatus
 from src.entities.HardwareProfile import HardwareProfile
 from src.core.logging import logger
-from src.core.exceptions import HardwareException
+from src.core.exceptions import DatabaseException, HardwareException
 from src.core import config
 
 
@@ -52,7 +52,10 @@ from src.core import config
 #        substring of the profiler's chip name, so every Apple Silicon Pro,
 #        Max and Ultra machine was profiled as its base chip (wrong memory
 #        bandwidth and GPU core count). Fixed to match the exact variant.
-PROFILING_LOGIC_VERSION = 2
+#   3 -- the CUDA SM count was read through nvcuda.dll on every host, so on
+#        Linux it was 0, and the CUDA cores, TFLOPS and GPU score with it.
+#        Linux now reads libcuda.so.1.
+PROFILING_LOGIC_VERSION = 3
 
 
 # Recommended model size window (billions of params) — drives the hardware-fit
@@ -251,11 +254,11 @@ class Hardware_Service:
 
             return profile
 
-        except HardwareException:
-            raise  # logged where it was raised
+        except (HardwareException, DatabaseException):
+            raise
         except Exception as e:
-            logger.exception(f"Failed to get or create hardware profile: {e}")
-            raise HardwareException("Failed to retrieve hardware information", trace=str(e))
+            # Logged once, by the handler of the request or of the boot step.
+            raise HardwareException("Failed to retrieve hardware information", trace=str(e)) from e
 
     def _detect_hardware(self) -> Dict[str, Any]:
         """Perform hardware detection through LLM_Engine.
@@ -290,8 +293,8 @@ class Hardware_Service:
             return hardware_data
 
         except Exception as e:
-            logger.exception(f"Hardware detection failed: {e}")
-            raise HardwareException("Failed to detect hardware", trace=str(e))
+            # Logged once, by the handler of the request or of the boot step.
+            raise HardwareException("Failed to detect hardware", trace=str(e)) from e
 
     def calculate_boosted_scores(self, profile: HardwareProfile) -> Dict[str, Any]:
         """Calculate UI-friendly scores with +20 boost for frontend display.
@@ -422,8 +425,8 @@ class Hardware_Service:
             logger.info("Hardware profile refreshed successfully")
             return profile
 
-        except HardwareException:
-            raise  # logged where it was raised
+        except (HardwareException, DatabaseException):
+            raise
         except Exception as e:
-            logger.exception(f"Failed to refresh hardware profile: {e}")
-            raise HardwareException("Failed to refresh hardware profile", trace=str(e))
+            # Logged once, by the handler of the request.
+            raise HardwareException("Failed to refresh hardware profile", trace=str(e)) from e

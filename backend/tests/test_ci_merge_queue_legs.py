@@ -1,0 +1,157 @@
+"""Which legs of backend-ci and app-build-smoke run on which event.
+
+Of the required checks of `main`, three come from these workflows: the
+Linux and Windows legs of backend-ci and the Windows leg of app-build-smoke
+(the fourth, frontend-ci, is out of this file's scope). The macOS legs are
+advisory and never run in the merge queue (GitHub's hosted macOS runners are
+scarce); they still run on pull requests, and backend-ci's on pushes to main
+and release tags. Each macOS leg is a job of its own whose steps alias the
+gate job's (YAML anchors: the same objects once loaded), so the checks keep their names byte for byte: a
+renamed required check never reports, and the queue waits on it forever.
+
+The job-level `if` expressions are evaluated here for each event, so what is
+checked is the set of check names GitHub creates, not the text of the YAML.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+REQUIRED_CHECKS = {
+    "backend-ci (ubuntu-latest)",
+    "backend-ci (windows-latest)",
+    "app-smoke (windows-latest, win-cpu-prod.txt, backend-cpu.spec, dist:win)",
+}
+BACKEND_MACOS = "backend-ci (macos-15)"
+SMOKE_MACOS = "app-smoke (macos-15, mac-silicon-prod.txt, backend-mac-silicon.spec, dist:mac)"
+SMOKE_LINUX = "app-smoke (ubuntu-latest, linux-cpu-prod.txt, backend-cpu.spec, dist:linux)"
+
+
+def _load(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def _triggers(workflow: dict) -> dict:
+    # PyYAML reads the bare key `on` as the boolean True (YAML 1.1).
+    return workflow.get("on", workflow.get(True))
+
+
+_TOKEN = re.compile(r"\s*(\(|\)|&&|\|\||==|!=|'[^']*'|[A-Za-z_][A-Za-z0-9_.-]*)")
+
+
+def _runs(job: dict, event: str, draft: bool = False) -> bool:
+    """Evaluate the job's `if` the way GitHub does, for the expressions used here."""
+    expression = job.get("if")
+    if expression is None:
+        return True
+    expression = expression.strip()
+    if expression.startswith("${{"):
+        expression = expression.removeprefix("${{").removesuffix("}}")
+    context = {
+        "github.event_name": repr(event),
+        "github.event.pull_request.draft": repr(draft) if event == "pull_request" else "None",
+        "true": "True",
+        "false": "False",
+    }
+    operators = {"&&": " and ", "||": " or ", "==": " == ", "!=": " != ", "(": "(", ")": ")"}
+    python, position = [], 0
+    expression = expression.strip()
+    while position < len(expression):
+        match = _TOKEN.match(expression, position)
+        assert match, f"unparsed `if` at {expression[position:]!r}"
+        token = match.group(1)
+        position = match.end()
+        if token in operators:
+            python.append(operators[token])
+        elif token.startswith("'"):
+            python.append(repr(token[1:-1]))
+        else:
+            assert token in context, f"unknown context {token!r} in a job `if`"
+            python.append(context[token])
+    return bool(eval("".join(python), {"__builtins__": {}}, {}))
+
+
+def _check_names(workflow: dict, event: str, draft: bool = False) -> set[str]:
+    names = set()
+    for job in workflow["jobs"].values():
+        if not _runs(job, event, draft):
+            continue
+        for leg in job["strategy"]["matrix"]["include"]:
+            names.add(
+                re.sub(r"\$\{\{\s*matrix\.(\w+)\s*\}\}", lambda m: leg[m.group(1)], job["name"])
+            )
+    return names
+
+
+def test_backend_ci_keeps_macos_out_of_the_merge_queue_only():
+    workflow = _load("backend-ci.yml")
+    assert set(_triggers(workflow)) == {"push", "pull_request", "merge_group"}
+    assert _triggers(workflow)["push"] == {"branches": ["main"], "tags": ["v*"]}
+    gates = {"backend-ci (ubuntu-latest)", "backend-ci (windows-latest)"}
+    assert _check_names(workflow, "merge_group") == gates
+    for event, draft in (("pull_request", False), ("pull_request", True), ("push", False)):
+        assert _check_names(workflow, event, draft) == gates | {BACKEND_MACOS}, event
+
+
+def test_app_smoke_keeps_macos_out_of_the_merge_queue_only():
+    workflow = _load("app-build-smoke.yml")
+    assert set(_triggers(workflow)) == {"pull_request", "merge_group", "workflow_dispatch"}
+    (windows,) = [name for name in REQUIRED_CHECKS if name.startswith("app-smoke")]
+    queue = {windows, SMOKE_LINUX}
+    assert _check_names(workflow, "merge_group") == queue
+    assert _check_names(workflow, "pull_request", draft=False) == queue | {SMOKE_MACOS}
+    assert _check_names(workflow, "workflow_dispatch") == queue | {SMOKE_MACOS}
+    assert _check_names(workflow, "pull_request", draft=True) == set()
+
+
+def test_every_required_check_reports_in_the_merge_queue_and_on_a_ready_pull_request():
+    for event in ("merge_group", "pull_request"):
+        names = _check_names(_load("backend-ci.yml"), event) | _check_names(
+            _load("app-build-smoke.yml"), event
+        )
+        assert REQUIRED_CHECKS <= names, event
+    # Nothing a required leg waits on can skip it or fail before it starts.
+    for name in ("backend-ci.yml", "app-build-smoke.yml"):
+        for job in _load(name)["jobs"].values():
+            assert "needs" not in job, name
+
+
+@pytest.mark.parametrize(
+    ("name", "shared"),
+    [
+        ("backend-ci.yml", ("steps", "env", "defaults", "permissions", "timeout-minutes")),
+        ("app-build-smoke.yml", ("steps", "env", "defaults", "runs-on")),
+    ],
+)
+def test_the_macos_job_runs_the_gate_jobs_steps(name, shared):
+    gate, macos = _load(name)["jobs"].values()
+    assert gate["name"] == macos["name"]
+    for key in shared:
+        # An alias loads as the very object of its anchor: a copy would drift.
+        assert gate[key] is macos[key], (name, key)
+    legs = [leg["os"] for leg in gate["strategy"]["matrix"]["include"]]
+    assert legs and not any(os.startswith("macos") for os in legs)
+    assert [leg["os"] for leg in macos["strategy"]["matrix"]["include"]] == ["macos-15"]
+    # Every leg declares the same matrix keys, so a step aliased into the
+    # macOS job reads only keys the gate job declares too.
+    keys = {
+        tuple(sorted(leg)) for job in (gate, macos) for leg in job["strategy"]["matrix"]["include"]
+    }
+    assert len(keys) == 1, keys
+
+
+def test_backend_ci_reports_the_slowest_tests_of_every_leg_fail_fast():
+    workflow = _load("backend-ci.yml")
+    gate = workflow["jobs"]["backend-ci"]
+    (tests,) = [step for step in gate["steps"] if step.get("name") == "Tests"]
+    assert "${{ matrix.fail_fast }}" in tests["run"]
+    assert "--durations=25" in tests["run"]
+    for job in workflow["jobs"].values():
+        for leg in job["strategy"]["matrix"]["include"]:
+            assert leg["fail_fast"] == "-x", leg["os"]

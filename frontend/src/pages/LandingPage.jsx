@@ -24,7 +24,7 @@ import { API_BASE_URL } from "../config/api";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { transformAppStartupInfo } from "../utils/hardwareTransform";
 import { createLogger } from "../utils/logger";
-import { splitByBase, installedRepoKeys, modelRepoKey } from "../utils/modelCatalog";
+import { splitByBase, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
 import { searchCatalog } from "../utils/catalogSearch";
 import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
 import useDebouncedValue from "../shared/hooks/useDebouncedValue";
@@ -47,6 +47,9 @@ export default function LandingPage() {
   const [localModels, setLocalModels] = useState([]);
   const [remoteModels, setRemoteModels] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(true);
+  // Only the first read shows the loading state: a later reload keeps the
+  // lists on screen until the new data replaces them.
+  const modelsShownRef = useRef(false);
   const [selectedModelInfo, setSelectedModelInfo] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -203,15 +206,16 @@ export default function LandingPage() {
     } catch (error) {
       log.error("Error fetching models:", error);
     } finally {
+      modelsShownRef.current = true;
       setModelsLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The mount read starts with `modelsLoading` already true; only a later
-  // refresh has to raise it.
+  // The mount read starts with `modelsLoading` already true; a later refresh
+  // raises it only while nothing has been shown yet.
   const refreshCatalog = useCallback(() => {
-    setModelsLoading(true);
+    if (!modelsShownRef.current) setModelsLoading(true);
     return loadCatalog();
   }, [loadCatalog]);
 
@@ -281,7 +285,7 @@ export default function LandingPage() {
   };
 
   const reloadLocalModels = async () => {
-    setModelsLoading(true);
+    if (!modelsShownRef.current) setModelsLoading(true);
     try {
       const res = await tracedFetch(`${API_BASE_URL}/llms/local`);
       if (res.ok) {
@@ -293,7 +297,7 @@ export default function LandingPage() {
     } catch (err) {
       setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
     } finally {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      modelsShownRef.current = true;
       setModelsLoading(false);
     }
   };
@@ -337,15 +341,12 @@ export default function LandingPage() {
     ? searchCatalog([...filteredBase, ...filteredCommunity], catalogQuery)
     : null;
 
-  // Catalog cards for models already on disk (#348). The local row and the
-  // catalog row are separate records joined only by the Hugging Face repo id
-  // both carry in their metadata, so nothing linked them before and an
-  // installed model kept an enabled Download button in every browse section.
+  // Catalog and search cards for models already on disk (#348). The local row
+  // and the card are separate records joined only by the Hugging Face repo id
+  // (modelRepoKeys), so nothing linked them before and an installed model kept
+  // an enabled Download button in every browse section.
   const installedKeys = installedRepoKeys(localModels);
-  const isInstalled = (model) => {
-    const key = modelRepoKey(model);
-    return key ? installedKeys.has(key) : false;
-  };
+  const isInstalled = (model) => isInstalledIn(model, installedKeys);
 
   // Installed models an orphaned assistant can be re-bound to: local,
   // non-assistant, weights still on disk (#225).

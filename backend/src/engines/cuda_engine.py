@@ -1422,16 +1422,21 @@ class CUDA_Engine(BaseLlamaCppEngine):
             return nv.nvmlDeviceGetClockInfo(handle, domain)
 
     @classmethod
-    def _get_sm_count(cls, device_id: int) -> int:
-        """Return the SM count for a device using the CUDA Driver API (nvcuda.dll).
+    def _cuda_driver_library(cls) -> str:
+        """The CUDA Driver API library, installed with every NVIDIA driver (no
+        CUDA toolkit required): ``nvcuda.dll`` on Windows, ``libcuda.so.1`` on
+        Linux."""
+        return "nvcuda.dll" if cls._host_is_windows() else "libcuda.so.1"
 
-        nvcuda.dll is installed with every NVIDIA driver — no CUDA toolkit
-        required.  Falls back to 0 on any error.
-        """
+    @classmethod
+    def _get_sm_count(cls, device_id: int) -> int:
+        """Return the SM count for a device using the CUDA Driver API
+        (``_cuda_driver_library``). Falls back to 0 on any error."""
+        library = cls._cuda_driver_library()
         try:
             import ctypes
 
-            nvcuda = ctypes.CDLL("nvcuda.dll")
+            nvcuda = ctypes.CDLL(library)
             nvcuda.cuInit(0)
             device = ctypes.c_int()
             nvcuda.cuDeviceGet(ctypes.byref(device), device_id)
@@ -1440,7 +1445,7 @@ class CUDA_Engine(BaseLlamaCppEngine):
             nvcuda.cuDeviceGetAttribute(ctypes.byref(sm_count), 16, device)
             return sm_count.value
         except Exception as e:
-            logger.warning(f"Could not get SM count via nvcuda.dll: {e}")
+            logger.warning(f"Could not get SM count via {library}: {e}")
             return 0
 
     @classmethod

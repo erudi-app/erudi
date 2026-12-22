@@ -15,7 +15,9 @@ name: App Build Smoke
 # a pinned published release (v1.1.2) and updates it with the new installer, the path
 # every Windows user takes to get the new version. It supersedes the backend-only
 # win smoke. Heavy, so it runs only when a PR is ready (not draft) or in the merge
-# queue — never on every draft commit.
+# queue — never on every draft commit. The macOS leg is advisory and stays out of
+# the merge queue (the `app-smoke-macos` job below): it runs on a ready pull
+# request and on dispatch, and the macOS packaging is gated at the release tag.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -33,42 +35,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Two jobs, one set of steps (YAML anchors: the macOS job aliases the steps,
+  # env, defaults and runner of this one), so every check keeps the name
+  # `app-smoke (<os>, <reqs>, <spec>, <dist_script>)`.
+  #
+  # Windows and Linux are this job. The Windows leg is a required check of
+  # `main`; the Linux leg runs in the merge queue too but is advisory.
   app-smoke:
     # Skip on draft PRs: the heavy build runs once the PR is marked ready (and in
-    # the merge queue once enabled), not on every work-in-progress commit.
+    # the merge queue), not on every work-in-progress commit.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # Explicit name: the required checks on main are these four matrix values,
+    # Explicit name: the required check on main is these four matrix values,
     # so a matrix key added later (eb_sign_args) must not reach the check name.
     name: app-smoke (${{ matrix.os }}, ${{ matrix.reqs }}, ${{ matrix.spec }}, ${{ matrix.dist_script }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15 # Apple Silicon
-            reqs: mac-silicon-prod.txt
-            spec: backend-mac-silicon.spec
-            dist_script: dist:mac
-            # No certificate on this leg: electron-builder signs every file ad
-            # hoc (hardened runtime and entitlements included) instead of
-            # leaving a signature on the main executable only (#690).
-            eb_sign_args: "-c.mac.identity=-"
           - os: windows-latest # x64 CPU
             reqs: win-cpu-prod.txt
             spec: backend-cpu.spec
             dist_script: dist:win
+            eb_sign_args: ""
           - os: ubuntu-latest # x64 CPU
             reqs: linux-cpu-prod.txt
             spec: backend-cpu.spec
             dist_script: dist:linux
-    runs-on: ${{ matrix.os }}
-    env:
+            eb_sign_args: ""
+    runs-on: &runner ${{ matrix.os }}
+    env: &env
       PYTHONUNBUFFERED: 1
       ERUDI_FORCE_CPU: 1
       CSC_IDENTITY_AUTO_DISCOVERY: "false" # unsigned smoke build (no notarization)
-    defaults:
+    defaults: &defaults
       run:
         shell: bash # git-bash on Windows: consistent forward-slash paths
-    steps:
+    steps: &steps
       - uses: actions/checkout@v7
 
       - name: Set up Python 3.12
@@ -341,3 +343,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/check_win_update_over_release.ps1 -DistDir frontend/dist -BaseTag v1.1.2
+
+
+  # macOS runs the same steps on a ready pull request and on dispatch
+  # (advisory: not a required check), never in the merge queue: GitHub's
+  # hosted macOS runners are scarce, and a queue waiting for one holds every
+  # pull request behind it. The macOS packaging is checked at the release tag
+  # (release.yml, then the draft's QA). GitHub cannot drop one `include` entry
+  # by event, and a job-level `if` cannot read `matrix`, hence a job of its own.
+  app-smoke-macos:
+    if: >-
+      github.event_name != 'merge_group'
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    name: app-smoke (${{ matrix.os }}, ${{ matrix.reqs }}, ${{ matrix.spec }}, ${{ matrix.dist_script }})
+    strategy:
+      matrix:
+        include:
+          - os: macos-15 # Apple Silicon
+            reqs: mac-silicon-prod.txt
+            spec: backend-mac-silicon.spec
+            dist_script: dist:mac
+            # No certificate on this leg: electron-builder signs every file ad
+            # hoc (hardened runtime and entitlements included) instead of
+            # leaving a signature on the main executable only (#690).
+            eb_sign_args: "-c.mac.identity=-"
+    runs-on: *runner
+    env: *env
+    defaults: *defaults
+    steps: *steps

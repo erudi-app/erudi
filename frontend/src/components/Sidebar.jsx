@@ -57,6 +57,7 @@ export default function Sidebar({
       {showBrainCollapsible ? (
         <button
           aria-label={t("common:nav.toggleModelsSidebar")}
+          aria-current={isModelsActive ? "page" : undefined}
           onClick={onToggleBrainSidebar}
           onMouseEnter={() => setIsBrainHovering(true)}
           onMouseLeave={() => setIsBrainHovering(false)}
@@ -81,6 +82,7 @@ export default function Sidebar({
       ) : (
         <Link
           to="/erudi/models"
+          aria-current={isModelsActive ? "page" : undefined}
           aria-label={t("common:nav.models")}
           className={`w-full flex justify-center items-center py-5 border-l-4 ${
             isModelsActive ? "border-green-500" : "border-transparent"
@@ -97,6 +99,7 @@ export default function Sidebar({
       {showCollapsible ? (
         <button
           aria-label={t("common:nav.toggleChatSidebar")}
+          aria-current={isChatActive ? "page" : undefined}
           onClick={onToggleSidebar}
           onMouseEnter={() => setIsHovering(true)}
           onMouseLeave={() => setIsHovering(false)}
@@ -123,6 +126,7 @@ export default function Sidebar({
       ) : (
         <Link
           to="/erudi/chat"
+          aria-current={isChatActive ? "page" : undefined}
           aria-label={t("common:nav.chat")}
           className={`w-full flex justify-center items-center py-5 border-l-4 ${
             isChatActive ? "border-green-500" : "border-transparent"
@@ -137,6 +141,7 @@ export default function Sidebar({
       )}
       <Link
         to="/erudi/arena"
+        aria-current={isArenaActive ? "page" : undefined}
         aria-label={t("common:nav.arena")}
         className={`w-full flex justify-center items-center py-5 border-l-4 ${
           isArenaActive ? "border-green-500" : "border-transparent"
@@ -159,6 +164,7 @@ export default function Sidebar({
       </Link>
       <Link
         to="/erudi/attach_knowledge_base"
+        aria-current={isKnowledgeBaseActive ? "page" : undefined}
         aria-label={t("common:nav.knowledgeBase")}
         className={`w-full flex justify-center items-center py-5 border-l-4 ${
           isKnowledgeBaseActive ? "border-green-500" : "border-transparent"
@@ -175,6 +181,7 @@ export default function Sidebar({
       <div className="flex-1" />
       <Link
         to={SETTINGS_PATH}
+        aria-current={isSettingsActive ? "page" : undefined}
         aria-label={t("common:nav.settings")}
         className={`w-full flex justify-center items-center py-5 border-l-4 ${
           isSettingsActive ? "border-green-500" : "border-transparent"
@@ -201,6 +208,7 @@ export default function Sidebar({
         // no dialog, no toast, no sound -- this number is it.
         <Link
           to={DIAGNOSTICS_PATH}
+          aria-current={isDiagnosticsActive ? "page" : undefined}
           aria-label={
             bugCount > 0
               ? t("common:nav.reportBugWithCount", { count: bugCount })

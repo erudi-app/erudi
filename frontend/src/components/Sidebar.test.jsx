@@ -61,6 +61,36 @@ describe("Sidebar", () => {
     expect(screen.getByLabelText("Models").className).toContain("border-transparent");
   });
 
+  it("flags only the active entry with aria-current=page", () => {
+    renderAt("/erudi/arena");
+    expect(screen.getByRole("link", { name: "Arena" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Models" }).hasAttribute("aria-current")).toBe(false);
+    expect(screen.getByRole("link", { name: "Settings" }).hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("flags the active toggle button too, on the Models and the Chat pages", () => {
+    const toggles = { showBrainCollapsible: true, showCollapsible: true };
+    const models = renderAt("/erudi/models", toggles);
+    expect(
+      screen.getByRole("button", { name: "Toggle models sidebar" }).getAttribute("aria-current")
+    ).toBe("page");
+    expect(
+      screen.getByRole("button", { name: "Toggle chat sidebar" }).hasAttribute("aria-current")
+    ).toBe(false);
+    models.unmount();
+
+    for (const path of ["/erudi/chat", "/erudi/conversations/42"]) {
+      const view = renderAt(path, toggles);
+      expect(
+        screen.getByRole("button", { name: "Toggle chat sidebar" }).getAttribute("aria-current")
+      ).toBe("page");
+      expect(
+        screen.getByRole("button", { name: "Toggle models sidebar" }).hasAttribute("aria-current")
+      ).toBe(false);
+      view.unmount();
+    }
+  });
+
   it("treats conversation routes as the chat section", () => {
     renderAt("/erudi/conversations/42");
     expect(screen.getByLabelText("Chat").className).toContain("border-green-500");

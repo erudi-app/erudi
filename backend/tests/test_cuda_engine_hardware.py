@@ -192,8 +192,17 @@ class TestNvmlHelpers:
         ]
         assert CUDA_Engine._select_best_gpu(gpus)["id"] == 1
 
-    def test_get_sm_count_reads_driver_attribute(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("windows", "library"), [(True, "nvcuda.dll"), (False, "libcuda.so.1")]
+    )
+    def test_get_sm_count_reads_the_attribute_from_the_host_driver(
+        self, monkeypatch, windows, library
+    ):
+        # The CUDA Driver API ships with the NVIDIA driver under a different
+        # name on each OS: nvcuda.dll on Windows, libcuda.so.1 on Linux.
         import ctypes
+
+        loaded = []
 
         class FakeNvcuda:
             def cuInit(self, flags):
@@ -207,8 +216,14 @@ class TestNvmlHelpers:
                 out_ref._obj.value = 128
                 return 0
 
-        monkeypatch.setattr(ctypes, "CDLL", lambda name: FakeNvcuda())
+        def load(name):
+            loaded.append(name)
+            return FakeNvcuda()
+
+        monkeypatch.setattr(ctypes, "CDLL", load)
+        monkeypatch.setattr(CUDA_Engine, "_host_is_windows", classmethod(lambda cls: windows))
         assert CUDA_Engine._get_sm_count(0) == 128
+        assert loaded == [library]
 
     def test_get_sm_count_fallback_without_driver(self, monkeypatch):
         import ctypes

@@ -65,7 +65,8 @@ finishes the job later, once the schema is at head: `apply_inference_backend_pre
 replaces `CUDA_Engine` with `CPU_Engine` when `user_settings.inference_backend` is `cpu`
 (safe only because both share `FORMAT_TAG = "gguf"` — the catalog reconciled under one is
 identical under the other), and `emit_engine_notice(app)` then runs the CUDA pre-flight on
-whichever engine won. `ERUDI_FORCE_CPU` wins over the preference. See
+whichever engine won. `ERUDI_FORCE_CPU` wins over the preference. A preference that
+cannot be read keeps the detected engine and logs one `WARNING`; the boot goes on. See
 `src/engines/cuda_compatibility.py` for the floors and
 [Hardware Detection](../../guides/hardware.md) for the compatibility matrix.
 
