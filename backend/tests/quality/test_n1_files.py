@@ -517,18 +517,32 @@ def test_every_scenario_runs_somewhere(specs, scenarios):
                 ran.add(cell.scenario)
     active = n1_plan.app_capabilities()
     waiting = {s.id for s in scenarios if s.app_capabilities - active}
-    assert waiting == {"n1.history.edit"}
     assert ran == {s.id for s in scenarios} - waiting
 
 
 @pytest.mark.unit
-def test_the_app_capabilities_are_the_active_ones_of_the_plan():
-    assert n1_plan.app_capabilities() == {"tool_result_memory"}
-    assert "edit_message" in n1_plan.app_capabilities(include_planned=True)
+def test_the_app_capabilities_are_the_active_ones_of_the_plan(tmp_path):
+    coverage = tmp_path / "coverage.json"
+    coverage.write_text(
+        json.dumps(
+            {
+                "capabilities": {
+                    "edit_message": {"status": "active"},
+                    "image_memory": {"status": "planned"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert n1_plan.app_capabilities(coverage) == {"edit_message"}
+    assert n1_plan.app_capabilities(coverage, include_planned=True) == {
+        "edit_message",
+        "image_memory",
+    }
 
 
 @pytest.mark.unit
-def test_the_edit_scenario_waits_for_its_capability(scenarios):
+def test_the_edit_scenario_needs_its_capability(scenarios):
     (edit,) = [s for s in scenarios if s.id == "n1.history.edit"]
     assert edit.app_capabilities == {"edit_message"}
 
