@@ -2756,7 +2756,7 @@ class AgentRunner:
             _KbContextMiddleware,
             _StripImagesForTextModel,
         )
-        from src.engines.alternation_capability import model_requires_alternation
+        from src.engines.alternation_capability import model_alternation_rules
         from src.engines.system_role_capability import model_supports_system_role
 
         engine = config.LLM_Engine
@@ -2956,13 +2956,18 @@ class AgentRunner:
                     # turn. Innermost (added last), so it folds the FINAL messages
                     # after the KB merge has shaped the last user message.
                     middleware = [*middleware, _FoldSystemIntoUserMiddleware()]
-                if await run_in_threadpool(model_requires_alternation, getattr(llm, "link", None)):
-                    # The template rejects two user messages in a row (Gemma,
+                alternation = await run_in_threadpool(
+                    model_alternation_rules, getattr(llm, "link", None)
+                )
+                if alternation:
+                    # The template rejects two user messages in a row, or a
+                    # user message right after a tool result (Gemma,
                     # Mistral), which a conversation holds after a settle of
-                    # its queue: an empty answer between them, in the request
-                    # only. Innermost, on the final messages. A model without
-                    # that rule gets no middleware: its request is unchanged.
-                    middleware = [*middleware, _AlternationSeparatorMiddleware()]
+                    # its queue or a message slipped in at a tool boundary:
+                    # an empty answer there, in the request only. Innermost,
+                    # on the final messages. A model without those rules
+                    # gets no middleware: its request is unchanged.
+                    middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
                 agent = create_agent(
                     model,
                     tools=effective_tools,

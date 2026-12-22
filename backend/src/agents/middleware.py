@@ -391,17 +391,21 @@ class _FoldSystemIntoUserMiddleware(AgentMiddleware):
 
 
 class _AlternationSeparatorMiddleware(AgentMiddleware):
-    """Put an empty assistant message between two user messages in a row, in
-    the model REQUEST only, for models whose chat template requires strict
-    user/assistant alternation.
+    """Put an empty assistant message where a strict chat template needs
+    one, in the model REQUEST only.
 
-    A conversation can hold several user messages in a row: the queued
+    A conversation can hold several user messages in a row -- the queued
     messages the settle put back after a reload or a quit
-    (``src.domains.conversations.queue``), then the next question. Strict
-    templates (Gemma, Mistral) raise on that ("Conversation roles must
-    alternate"). The caller adds this middleware ONLY when the model's
-    template is positively detected as strict
-    (``src.engines.alternation_capability.model_requires_alternation``):
+    (``src.domains.conversations.queue``), then the next question; two
+    messages slipped into an answer at a tool boundary (#798) -- and a user
+    message right after a tool result (the slipped message, or a new turn on
+    a thread a take-back left on a tool result). Strict templates (Gemma,
+    Mistral) raise on that ("Conversation roles must alternate"). ``rules``
+    are the junctions the model's template rejects, each probed on its own
+    (``src.engines.alternation_capability.model_alternation_rules``):
+    ``user_user`` puts the empty answer between two user messages in a row,
+    ``tool_user`` between a tool result and the user message after it. The
+    caller adds this middleware ONLY when a rule was positively detected:
     every other model receives its messages exactly as before.
 
     Never stored: the checkpointer keeps the user messages as they were sent,
@@ -410,13 +414,25 @@ class _AlternationSeparatorMiddleware(AgentMiddleware):
     innermost (added last), on the final message list.
     """
 
+    def __init__(self, rules):
+        super().__init__()
+        from src.engines.alternation_capability import TOOL_USER, USER_USER
+
+        self.after = frozenset(
+            kind for rule, kind in ((USER_USER, "human"), (TOOL_USER, "tool")) if rule in set(rules)
+        )
+
     def _separate(self, request):
         from langchain_core.messages import AIMessage
 
         messages = list(request.messages)
         separated = []
         for message in messages:
-            if separated and message.type == "human" and separated[-1].type == "human":
+            if (
+                separated
+                and message.type == "human"
+                and getattr(separated[-1], "type", None) in self.after
+            ):
                 separated.append(AIMessage(content=""))
             separated.append(message)
         if len(separated) == len(messages):
