@@ -110,28 +110,39 @@ class TestWebSearchErrorMapping:
         )
 
     @pytest.mark.parametrize(
-        "backend",
+        ("backend", "failure"),
         [
             # primp, ddgs's Rust client: a DDGSException raised from primp's
             # ConnectError, which is no OSError.
-            "brave",
+            ("brave", "refused"),
             # httpx (the duckduckgo engine): a DDGSException raised from
             # httpx's ConnectError, itself from ConnectionRefusedError.
-            "duckduckgo",
+            ("duckduckgo", "refused"),
+            # primp failing to resolve a name, as every primp engine does with
+            # Wi-Fi off: a DNSError, a sibling of its ConnectError.
+            ("brave", "unresolvable"),
         ],
     )
-    async def test_the_real_ddgs_failing_to_connect_is_offline(self, monkeypatch, backend):
-        # The real ddgs and its HTTP clients, sent through a proxy on a closed
-        # local port: the engine fails to connect, as it does offline, with no
-        # name resolved (a proxy receives the hostnames). ddgs then raises a
-        # new DDGSException holding the engine's error as its argument,
-        # without ``from``: the user must still read "no internet connection".
+    async def test_the_real_ddgs_failing_to_connect_is_offline(self, monkeypatch, backend, failure):
+        # The real ddgs and its HTTP clients, sent through a proxy that cannot
+        # be reached; ddgs then raises a new DDGSException holding the
+        # engine's error as its argument, without ``from``: the user must
+        # still read "no internet connection".
+        #   refused: a proxy on a closed local port (a proxy receives the
+        #     hostnames, so nothing is resolved).
+        #   unresolvable: a proxy whose name has a 64-byte label. DNS caps a
+        #     label at 63 bytes, so primp's resolver fails while encoding the
+        #     query ("label bytes exceed 63") and no DNS server is asked.
         from ddgs import DDGS
 
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            closed_port = probe.getsockname()[1]
-        monkeypatch.setenv("DDGS_PROXY", f"http://127.0.0.1:{closed_port}")
+        if failure == "refused":
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                closed_port = probe.getsockname()[1]
+            proxy = f"http://127.0.0.1:{closed_port}"
+        else:
+            proxy = f"http://{'a' * 64}.invalid:1"
+        monkeypatch.setenv("DDGS_PROXY", proxy)
         # ``_run_ddgs_text`` with one engine instead of ddgs's shuffled
         # "auto" list, so each client's failure is pinned on every run.
         monkeypatch.setattr(
@@ -144,6 +155,16 @@ class TestWebSearchErrorMapping:
         out = await web_search.coroutine(query="latest python release", runtime=_runtime(_ctx()))
 
         assert out == f"{WEB_SEARCH_ERROR_PREFIX}no internet connection"
+
+    def test_a_primp_dns_timeout_is_never_read_as_offline(self):
+        # primp's DNSTimeoutError is a DNSError AND a timeout: a timeout is
+        # never "no internet", even held under ddgs's last-engine wrapping.
+        import primp
+
+        engine_error = TimeoutException("DNSTimeoutError: lookup")
+        engine_error.__cause__ = primp.DNSTimeoutError("lookup")
+        out = map_web_search_error(DDGSException(engine_error))
+        assert out != f"{WEB_SEARCH_ERROR_PREFIX}no internet connection"
 
     def test_plain_ddgs_exception_is_unexpected_with_short_cause(self):
         out = map_web_search_error(DDGSException("parser exploded"))

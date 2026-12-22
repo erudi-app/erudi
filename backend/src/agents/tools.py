@@ -269,20 +269,32 @@ def _run_ddgs_text(query: str, max_results: int) -> list:
 
 def _chain_has_network_error(exc: BaseException) -> bool:
     """True when the exception, or any exception it was raised from, is a
-    connection failure: an ``OSError`` (ConnectionError, socket.gaierror…) or
-    the ``ConnectError`` of primp, the HTTP client ddgs searches with.
+    connection failure: an ``OSError`` (ConnectionError, socket.gaierror...),
+    or primp's ``ConnectError`` or ``DNSError`` (primp is the HTTP client most
+    ddgs engines search with; offline, every one of them fails on DNS).
 
-    Recognised by type, never by message. ddgs wraps primp's ``ConnectError``
-    in a ``DDGSException`` per engine (``from`` it), then raises a new
-    ``DDGSException`` that holds the last engine's error as its argument,
-    without ``from``: so the walk follows the exceptions held in ``args`` as
-    well as ``__cause__`` and ``__context__``.
+    Recognised by type, never by message. Of primp's ``RequestError``
+    subclasses, ``ConnectError`` and ``DNSError`` are the ones that mean the
+    network cannot be reached; its ``TimeoutError`` (``DNSTimeoutError``
+    included) is a timeout, which ddgs maps to its own ``TimeoutException``
+    and this module to "timed out", never to "no internet". ``DNSError`` is a
+    sibling of ``ConnectError`` (primp 2), not a subclass, and absent from
+    older primp, hence the ``getattr``.
+
+    ddgs wraps the client's error in a ``DDGSException`` per engine (``from``
+    it), then raises a new ``DDGSException`` that holds the last engine's error
+    as its argument, without ``from``: so the walk follows the exceptions held
+    in ``args`` as well as ``__cause__`` and ``__context__``.
     """
     try:
-        from primp import ConnectError
+        import primp
     except ImportError:
         # The failure being mapped may BE the missing package (ddgs needs it).
-        ConnectError = ()  # type: ignore[assignment]
+        primp_offline: tuple = ()
+        primp_timeout: tuple = ()
+    else:
+        primp_offline = (primp.ConnectError, getattr(primp, "DNSError", ()))
+        primp_timeout = (primp.TimeoutError,)
 
     seen: set = set()
     pending: List[BaseException] = [exc]
@@ -291,7 +303,9 @@ def _chain_has_network_error(exc: BaseException) -> bool:
         if id(node) in seen:
             continue
         seen.add(id(node))
-        if isinstance(node, (OSError, ConnectError)):
+        if isinstance(node, OSError):
+            return True
+        if isinstance(node, primp_offline) and not isinstance(node, primp_timeout):
             return True
         linked = [node.__cause__, node.__context__, *node.args]
         pending.extend(item for item in linked if isinstance(item, BaseException))
@@ -304,7 +318,7 @@ def map_web_search_error(exc: BaseException) -> str:
     Exact prefix ``Error during Web Search: `` + a cause-specific tail:
       - ddgs TimeoutException / builtin TimeoutError -> timed out
       - ddgs RatelimitException -> rate-limited
-      - OSError or primp ConnectError anywhere in the chain -> no internet
+      - OSError, primp ConnectError or DNSError anywhere in the chain -> no internet
       - anything else -> unexpected failure (<short cause>)
 
     ``TimeoutError`` is checked BEFORE the OSError chain walk: since 3.10 the
