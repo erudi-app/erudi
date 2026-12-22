@@ -57,6 +57,7 @@ export default function Sidebar({
       {showBrainCollapsible ? (
         <button
           aria-label={t("common:nav.toggleModelsSidebar")}
+          aria-current={isModelsActive ? "page" : undefined}
           onClick={onToggleBrainSidebar}
           onMouseEnter={() => setIsBrainHovering(true)}
           onMouseLeave={() => setIsBrainHovering(false)}
@@ -98,6 +99,7 @@ export default function Sidebar({
       {showCollapsible ? (
         <button
           aria-label={t("common:nav.toggleChatSidebar")}
+          aria-current={isChatActive ? "page" : undefined}
           onClick={onToggleSidebar}
           onMouseEnter={() => setIsHovering(true)}
           onMouseLeave={() => setIsHovering(false)}
