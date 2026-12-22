@@ -2,12 +2,15 @@
 
 While an answer is being written, the messages a user sends wait in a queue
 the renderer owns, and it mirrors every change here (``conversation_queue``)
-so a reload, a closed window or a quit finds them again. Three paths take a
+so a reload, a closed window or a quit finds them again. Four paths take a
 message out of the mirror, each in one transaction with what it writes:
 
 * the hand-off: the query that sends it carries its ``queue_id``, and the
   deletion and the question's row are committed together
   (``ConversationService._persist_user_message``);
+* the slip: at a tool boundary of the answer being written, a message sent
+  meanwhile becomes a user row of that answer's conversation
+  (``src.domains.conversations.mid_turn``, #798);
 * the renderer's own delete (the user took the message back into the
   composer, or the turn was abandoned before its question was written);
 * the settle (``ConversationQueueService.settle``), which the renderer asks
