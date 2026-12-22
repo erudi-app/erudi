@@ -254,6 +254,25 @@ async def test_a_message_larger_than_the_whole_window_is_not_taken(monkeypatch):
     assert not any(e.get("curated_error") for e in events)
 
 
+@pytest.mark.parametrize("tokens, taken", [(3800, False), (2500, True)])
+async def test_the_message_left_queued_is_the_one_its_own_turn_refuses(monkeypatch, tokens, taken):
+    """One rule decides both: a message too large to slip in is refused
+    with ``message_too_long`` when it runs as its own turn, and one that
+    slips in would not be."""
+    _WindowEngine.window = 4000
+    text = _text(tokens)
+    _models(monkeypatch, _tool_then() + [AIMessage("Fits.")])
+    source = _Source([(G1, text)])
+    cp = InMemorySaver()
+
+    await _turn(cp, "w0", source)
+    own = await _turn(cp, "w0-own", None, question=text)
+
+    assert bool(source.taken) is taken
+    refused = [e["curated_error"]["kind"] for e in own if e.get("curated_error")]
+    assert refused == ([] if taken else ["message_too_long"])
+
+
 async def test_an_overflow_from_a_slipped_message_is_compacted_on_the_same_hop(monkeypatch):
     window = 4000
     _WindowEngine.window = window
