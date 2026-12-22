@@ -8,6 +8,7 @@ exactly ``Error during Web Search: `` with a cause-specific tail mapped
 from the ddgs exception taxonomy. Empty results are NOT an error.
 """
 
+import socket
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,7 @@ from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
 from src.agents.tools import (
     TurnToolContext,
     WEB_SEARCH_ERROR_PREFIX,
+    WEB_SEARCH_TIMEOUT_S,
     _estimate_web_tokens,
     format_web_tool_result,
     map_web_search_error,
@@ -107,10 +109,41 @@ class TestWebSearchErrorMapping:
             == f"{WEB_SEARCH_ERROR_PREFIX}the request timed out"
         )
 
-    def test_ddgs_wrapping_a_network_error_is_offline(self):
-        exc = DDGSException("engine failed")
-        exc.__cause__ = ConnectionError("dns fail")
-        assert map_web_search_error(exc) == f"{WEB_SEARCH_ERROR_PREFIX}no internet connection"
+    @pytest.mark.parametrize(
+        "backend",
+        [
+            # primp, ddgs's Rust client: a DDGSException raised from primp's
+            # ConnectError, which is no OSError.
+            "brave",
+            # httpx (the duckduckgo engine): a DDGSException raised from
+            # httpx's ConnectError, itself from ConnectionRefusedError.
+            "duckduckgo",
+        ],
+    )
+    async def test_the_real_ddgs_failing_to_connect_is_offline(self, monkeypatch, backend):
+        # The real ddgs and its HTTP clients, sent through a proxy on a closed
+        # local port: the engine fails to connect, as it does offline, with no
+        # name resolved (a proxy receives the hostnames). ddgs then raises a
+        # new DDGSException holding the engine's error as its argument,
+        # without ``from``: the user must still read "no internet connection".
+        from ddgs import DDGS
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            closed_port = probe.getsockname()[1]
+        monkeypatch.setenv("DDGS_PROXY", f"http://127.0.0.1:{closed_port}")
+        # ``_run_ddgs_text`` with one engine instead of ddgs's shuffled
+        # "auto" list, so each client's failure is pinned on every run.
+        monkeypatch.setattr(
+            "src.agents.tools._run_ddgs_text",
+            lambda query, max_results: DDGS(timeout=WEB_SEARCH_TIMEOUT_S).text(
+                query, max_results=max_results, backend=backend
+            ),
+        )
+
+        out = await web_search.coroutine(query="latest python release", runtime=_runtime(_ctx()))
+
+        assert out == f"{WEB_SEARCH_ERROR_PREFIX}no internet connection"
 
     def test_plain_ddgs_exception_is_unexpected_with_short_cause(self):
         out = map_web_search_error(DDGSException("parser exploded"))

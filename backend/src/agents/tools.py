@@ -268,15 +268,33 @@ def _run_ddgs_text(query: str, max_results: int) -> list:
 
 
 def _chain_has_network_error(exc: BaseException) -> bool:
-    """True when the exception or anything in its cause/context chain is an
-    ``OSError`` (covers ConnectionError, socket.gaierror, DNS failures…)."""
+    """True when the exception, or any exception it was raised from, is a
+    connection failure: an ``OSError`` (ConnectionError, socket.gaierror…) or
+    the ``ConnectError`` of primp, the HTTP client ddgs searches with.
+
+    Recognised by type, never by message. ddgs wraps primp's ``ConnectError``
+    in a ``DDGSException`` per engine (``from`` it), then raises a new
+    ``DDGSException`` that holds the last engine's error as its argument,
+    without ``from``: so the walk follows the exceptions held in ``args`` as
+    well as ``__cause__`` and ``__context__``.
+    """
+    try:
+        from primp import ConnectError
+    except ImportError:
+        # The failure being mapped may BE the missing package (ddgs needs it).
+        ConnectError = ()  # type: ignore[assignment]
+
     seen: set = set()
-    node: Optional[BaseException] = exc
-    while node is not None and id(node) not in seen:
+    pending: List[BaseException] = [exc]
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
         seen.add(id(node))
-        if isinstance(node, OSError):
+        if isinstance(node, (OSError, ConnectError)):
             return True
-        node = node.__cause__ or node.__context__
+        linked = [node.__cause__, node.__context__, *node.args]
+        pending.extend(item for item in linked if isinstance(item, BaseException))
     return False
 
 
@@ -286,7 +304,7 @@ def map_web_search_error(exc: BaseException) -> str:
     Exact prefix ``Error during Web Search: `` + a cause-specific tail:
       - ddgs TimeoutException / builtin TimeoutError -> timed out
       - ddgs RatelimitException -> rate-limited
-      - OSError/ConnectionError anywhere in the chain -> no internet
+      - OSError or primp ConnectError anywhere in the chain -> no internet
       - anything else -> unexpected failure (<short cause>)
 
     ``TimeoutError`` is checked BEFORE the OSError chain walk: since 3.10 the
