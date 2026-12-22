@@ -18,7 +18,11 @@ T0 = 1000.0
 
 
 def mac_layout():
-    return resolve_layout(os_name="darwin", env={})
+    """The default macOS layout, its install folder named outright: the default one counts only
+    when it exists on the machine running the tests, which no CI runner has."""
+    layout = resolve_layout(os_name="darwin", env={})
+    layout.extra_install_dirs = [Path("/Applications/Erudi.app")]
+    return layout
 
 
 def ctx(layout, **kw):
