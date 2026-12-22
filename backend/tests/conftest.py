@@ -249,7 +249,8 @@ def pytest_addoption(parser):
         help=(
             "Run only the modules listed in tests/platform_dependent.txt, the "
             "tests whose behaviour depends on the platform (backend-ci's macOS "
-            "leg outside release tags; see tests/_platform_selection.py)."
+            "leg on a pull request and in the merge queue; see "
+            "tests/_platform_selection.py)."
         ),
     )
 

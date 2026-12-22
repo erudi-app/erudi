@@ -1,10 +1,10 @@
 """The test modules whose behaviour depends on the platform.
 
-backend-ci's macos-15 leg runs only these modules on a pull request, in the
-merge queue and on a push to main (``pytest --platform-dependent-only``,
-registered in ``tests/conftest.py``); the full suite runs there on a ``v*``
-tag and on ``workflow_dispatch``, and on every run of the Linux and Windows
-legs. The list lives in ``platform_dependent.txt`` beside this file, one path
+backend-ci's macos-15 leg runs only these modules on a pull request and in
+the merge queue (``pytest --platform-dependent-only``, registered in
+``tests/conftest.py``); the full suite runs there on a push to main (after
+every merge), on a ``v*`` tag and on ``workflow_dispatch``, and on every run
+of the Linux and Windows legs. The list lives in ``platform_dependent.txt`` beside this file, one path
 relative to ``backend/tests`` per line.
 
 ``platform_signals`` is the scan ``test_platform_selection.py`` holds the list
@@ -12,7 +12,7 @@ to: a module that shows one of the signals below and is not listed fails it.
 The scan reads code only (an AST walk: comments and docstrings never count)
 and is deliberately broad, since a module listed for nothing costs a few
 seconds of a macOS runner while a module missed hides a Mac-only defect until
-the release tag. A module the scan does not flag can still be listed by hand;
+the merge. A module the scan does not flag can still be listed by hand;
 its line then says why after a ``#``.
 """
 
@@ -22,6 +22,7 @@ import ast
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
+REPO_DIR = TESTS_DIR.parents[1]
 LIST_FILE = TESTS_DIR / "platform_dependent.txt"
 
 # Reading or forcing the platform: `sys.platform`, `os.name`, the `platform`
@@ -29,6 +30,13 @@ LIST_FILE = TESTS_DIR / "platform_dependent.txt"
 _PLATFORM_ATTRIBUTES = {("sys", "platform"), ("os", "name"), ("os", "uname")}
 _PLATFORM_PATCHED = {"platform", "name", "system", "machine", "mac_ver", "release", "uname"}
 _PLATFORM_HELPERS = {"is_mlx_platform", "is_cuda_platform", "is_cpu_platform", "MLX_Engine"}
+# The engine this machine runs (`MLX_Engine` on a Mac): reading
+# `config.LLM_Engine` (patching it by name is no read) or asking
+# `BaseEngine.get_engine()`.
+_ENGINE_CHOICE = {"LLM_Engine", "get_engine"}
+# Loading a script by path (scripts/, tools/): the script is scanned in turn.
+_PATH_LOADERS = {"spec_from_file_location", "run_path", "run_module"}
+_SCRIPT_DIRS = ("scripts", "tools")
 # A fresh interpreter, an in-process MLX child (tests/_helpers.py).
 _PLATFORM_HELPERS |= {"run_without_transformers", "isolate_mlx_runner"}
 _PLATFORM_NAMES = {"darwin", "win32", "linux", "cygwin", "nt", "posix"}
@@ -82,17 +90,25 @@ _PROCESS_NAMES = {
     "realpath",
 }
 
-# Product code whose job is platform-specific: the launcher (the embedded
-# Postgres, the data folder lock, the runtime paths, the Windows job object),
-# the console flags of child processes, pg_dump, the MLX engine and its child,
-# the embedding child, the memory and hardware sensors, the diagnostics
-# environment summary. A test that imports one (or patches it by name)
-# exercises a platform branch.
+# Product code that branches on the platform or whose job is platform-specific:
+# the launcher (the embedded Postgres, the data folder lock, the runtime paths,
+# the Windows job object), the console flags of child processes, pg_dump, the
+# engine choice and the three engines (`BaseEngine.get_engine`, the llama.cpp
+# engines' `os.name` and `platform` reads, the MLX engine and its child), the
+# chunker's C runtime calls, the embedding child, the memory and hardware
+# sensors, the diagnostics environment summary. A test that imports one (or
+# patches it by name) exercises a platform branch. `src/__init__.py` (the BLAS
+# thread variables it sets on macOS) is not one: every test process imports
+# it, so whatever runs on the macOS leg runs with it.
 _PLATFORM_SOURCES = (
     "run",
     "src.launcher",
     "src.core.subprocess_flags",
     "src.database.backup",
+    "src.engines.base_engine",
+    "src.engines.base_llama_cpp_engine",
+    "src.engines.cpu_engine",
+    "src.engines.cuda_engine",
     "src.engines.mlx_engine",
     "src.engines._mlx_vlm_server_runner",
     "src.engines.mlx_child_log",
@@ -100,6 +116,7 @@ _PLATFORM_SOURCES = (
     "src.engines.memory_observations",
     "src.engines.process_footprint",
     "src.engines.cpu_brand",
+    "src.ingestion.chunking",
     "src.ingestion.mlx_embedder",
     "src.ingestion.llama_embedder",
     "src.ingestion.embedder_child",
@@ -131,6 +148,45 @@ def _is_platform_source(name: str) -> bool:
     return any(name == src or name.startswith(src + ".") for src in _PLATFORM_SOURCES)
 
 
+def _is_sys_executable(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "executable"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "sys"
+    )
+
+
+def _scripts_loaded(tree: ast.AST, seen: frozenset) -> set[str]:
+    """The scripts under scripts/ or tools/ a module loads by path, when they
+    show a signal: ``check_build_flags.py`` loaded with
+    ``spec_from_file_location`` runs ``run.py`` in a child process."""
+    names = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    names |= {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    if not names & _PATH_LOADERS:
+        return set()
+    files = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.endswith(".py")
+        and "/" not in node.value
+    }
+    found = set()
+    for folder in _SCRIPT_DIRS:
+        for script in sorted((REPO_DIR / folder).rglob("*.py")):
+            if script.name in files and script not in seen and platform_signals(script, seen):
+                found.add(f"loads {script.relative_to(REPO_DIR).as_posix()}")
+    return found
+
+
 def _docstring_ids(tree: ast.AST) -> set[int]:
     ids = set()
     for node in ast.walk(tree):
@@ -147,6 +203,7 @@ def platform_signals(path: Path, _seen: frozenset = frozenset()) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     docstrings = _docstring_ids(tree)
     found: set[str] = set()
+    found |= _scripts_loaded(tree, seen)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -176,8 +233,14 @@ def platform_signals(path: Path, _seen: frozenset = frozenset()) -> set[str]:
                 found.add(f"{node.value.id}.{node.attr}")
             if node.attr in _PLATFORM_HELPERS | _PROCESS_NAMES:
                 found.add(node.attr)
+            if node.attr in _ENGINE_CHOICE and isinstance(node.ctx, ast.Load):
+                found.add(f"reads {node.attr}")
         elif isinstance(node, ast.Name) and node.id in _PLATFORM_HELPERS | _PROCESS_NAMES:
             found.add(node.id)
+        elif isinstance(node, (ast.List, ast.Tuple)) and any(
+            _is_sys_executable(element) for element in node.elts
+        ):
+            found.add("runs sys.executable")
         elif isinstance(node, ast.keyword) and node.arg in _PROCESS_NAMES:
             found.add(f"{node.arg}=")
         elif isinstance(node, ast.Call):
