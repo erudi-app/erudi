@@ -1316,14 +1316,20 @@ async def download_llm_route(
         raise DatabaseException("Failed to start download", trace=str(e))
 
 
-def _created_metadata(published_at: Optional[str]) -> Optional[str]:
-    """A ``Created:`` metadata line for a by-link download, or None.
+def _by_link_metadata(link: str, published_at: Optional[str]) -> str:
+    """The metadata a by-link download starts with.
 
-    Only a value that reads back as a date is stored, so a bad client value
-    never becomes a wrong card date."""
-    if published_at_from_metadata(f"Created: {published_at}") is None:
-        return None
-    return f"Created: {published_at}"
+    ``Model ID:`` names the Hub repository the download fetches: the row's
+    ``link`` becomes its local folder, and this line is what joins the
+    installed model back to that repository's search card (#348), the way a
+    catalog download keeps the line it copies from its catalog row. A
+    ``Created:`` line follows when the search hit carried a date (#561); only
+    a value that reads back as a date is stored, so a bad client value never
+    becomes a wrong card date."""
+    lines = [f"Model ID: {link}"]
+    if published_at_from_metadata(f"Created: {published_at}") is not None:
+        lines.append(f"Created: {published_at}")
+    return "\n".join(lines)
 
 
 @router.post(
@@ -1360,8 +1366,9 @@ async def download_huggingface_route(
             name=name,
             type=type_,
             description=None,
-            # The date the search hit showed stays on the downloaded card (#561).
-            model_metadata=_created_metadata(payload.published_at),
+            # The repository joins the installed row to its search card (#348);
+            # the date the search hit showed stays on the downloaded card (#561).
+            model_metadata=_by_link_metadata(payload.link, payload.published_at),
             quantized=payload.quantized,
             param_size=payload.param_size,
             category=payload.category,

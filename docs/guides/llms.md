@@ -138,6 +138,11 @@ curl -X POST http://127.0.0.1:27182/erudi/llms/download/huggingface \
 `HFDownloadRequest` fields: `link` (required), `name`, `type`, `param_size`, `quantized`
 (default `true`), `category` (default `general`), `published_at` (ISO date of the hit, optional).
 
+The placeholder row's `model_metadata` starts with a `Model ID: <link>` line, followed by a
+`Created:` line when `published_at` reads as a date. Once the download is installed the row's
+`link` is its local folder, so that line is what names the Hugging Face repository the model came
+from (see [Installed models](#installed-models)).
+
 ### The format gate
 
 Before any byte is transferred, `_assert_repo_has_engine_artifact` lists the repo's files and refuses
@@ -334,6 +339,14 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
 | `sampling_defaults` | Resolved per-model temperature, `top_p`, repetition penalty, the fallback `max_tokens` and the `max_tokens_cap` it is clamped to (both only matter when the engine cannot report its window — see [Output budget](conversations.md#output-budget)), plus the `source` that produced them |
 | `context_window` | The model's trained context window in tokens (`generation_hints.context_length`); `null` when unknown |
 | `allocated_context_window` | The window the engine's loaded child actually runs with; non-null only for the currently loaded model, resolved live and never persisted (see [Context windows](../dev/architecture/engines.md#context-windows)) |
+
+The Models page marks a catalog or search card as installed (its button reads "Installed" and
+offers no second download) when an installed row names the same Hugging Face repository
+(`modelRepoKey` in `frontend/src/utils/modelCatalog.js`, compared case-insensitively). An installed
+row names its repository through the `Model ID:` line of its `model_metadata`: a catalog download
+copies the line of its catalog row (the base repository for a curated base row, the repository
+itself for a community row), and a by-link download writes the repository it fetched. A catalog
+card is keyed by its own `Model ID:` line, a search hit by its `link`.
 
 KB assistants are ordinary rows flagged with `is_attached_to_kb` and a `kb_id`. They carry a **copy**
 of their base model's `link`, so they share the weights on disk.

@@ -25,15 +25,15 @@ export function splitByBase(models) {
 /**
  * Key a model by the Hugging Face repo it came from, lowercased.
  *
- * This is what joins an installed model back to its catalog row (#348). The two
- * are distinct database rows and nothing else connects them: the local row's
- * `link` is a directory on disk, and its `link` field cannot match the catalog's
- * repo id. Both, however, carry `Model ID: <owner>/<repo>` in their metadata,
- * written from the repo the download was started against.
+ * This is what joins an installed model back to its catalog row or search hit
+ * (#348). They are distinct records and nothing else connects them: the local
+ * row's `link` is a directory on disk, which cannot match a repo id. The local
+ * row carries `Model ID: <owner>/<repo>` in its metadata: a catalog download
+ * copies it from its catalog row, a by-link download writes the repo it fetched.
  *
- * Falls back to the catalog row's own `link` (a repo id for remote rows), then
- * to the display name, so a row with no parsed metadata still keys on something
- * stable rather than collapsing every such row onto one key.
+ * Falls back to the row's own `link` when it is a repo id (a catalog row, a
+ * search hit), then to the display name, so a row with no parsed metadata still
+ * keys on something stable rather than collapsing every such row onto one key.
  */
 const isRepoId = (value) => /^[^/\\:]+\/[^/\\:]+$/.test(String(value).trim());
 

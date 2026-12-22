@@ -337,10 +337,10 @@ export default function LandingPage() {
     ? searchCatalog([...filteredBase, ...filteredCommunity], catalogQuery)
     : null;
 
-  // Catalog cards for models already on disk (#348). The local row and the
-  // catalog row are separate records joined only by the Hugging Face repo id
-  // both carry in their metadata, so nothing linked them before and an
-  // installed model kept an enabled Download button in every browse section.
+  // Catalog and search cards for models already on disk (#348). The local row
+  // and the card are separate records joined only by the Hugging Face repo id
+  // (modelRepoKey), so nothing linked them before and an installed model kept
+  // an enabled Download button in every browse section.
   const installedKeys = installedRepoKeys(localModels);
   const isInstalled = (model) => {
     const key = modelRepoKey(model);
