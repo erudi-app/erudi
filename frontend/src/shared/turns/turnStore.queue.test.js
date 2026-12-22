@@ -22,6 +22,7 @@ import {
   onTurnEnded,
   regenerate,
   resetTurnStore,
+  reconcileQueue,
   resumeAfterBackendRestart,
   retract,
   send,
@@ -100,7 +101,15 @@ const NOT_FIRST = {
  * Routes the store's requests. Each /query gets a fresh controlled stream,
  * kept in `streams[id]` (in order); `onMirror` answers the queue POSTs.
  */
-function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {}, messages = {} } = {}) {
+function makeBackend({
+  onMirror,
+  onQuery,
+  onDelete,
+  onTitle,
+  details = {},
+  messages = {},
+  queueRows = {},
+} = {}) {
   const calls = [];
   const streams = {};
   const fetcher = vi.fn(async (url, options = {}) => {
@@ -119,6 +128,9 @@ function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {}, messa
       return ctrl.response;
     }
     if ((m = u.match(/conversations\/(\w+)\/queue$/))) {
+      if ((options.method ?? "GET") === "GET") {
+        return json(queueRows[m[1]] ?? []);
+      }
       return onMirror ? onMirror(m[1], body) : json({ queue_id: body.queue_id }, 201);
     }
     if (u.match(/conversations\/queue\/[\w-]+$/)) {
@@ -149,6 +161,7 @@ function makeBackend({ onMirror, onQuery, onDelete, onTitle, details = {}, messa
     queries: (id) => of((c) => c.url.endsWith(`/${id}/query`)),
     mirrors: (id) => of((c) => c.method === "POST" && c.url.endsWith(`/${id}/queue`)),
     deletes: () => of((c) => c.method === "DELETE" && /conversations\/queue\//.test(c.url)),
+    queueReads: (id) => of((c) => c.method === "GET" && c.url.endsWith(`/${id}/queue`)),
     stream: (id, n = 0) => streams[id]?.[n],
   };
 }
@@ -586,6 +599,115 @@ describe("a message leaving the queue: the backend decides whether it comes back
     expect(restored.map((r) => r.text)).toEqual(["still queued"]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(restoredTo("7", restored)).toHaveLength(1);
+  });
+});
+
+describe("queue rows the window does not know", () => {
+  // A row of the backend's queue no message of this window names (a settle
+  // that failed for its conversation left it there): it is adopted, shown as
+  // a waiting message, and sent in its turn with its queue_id, like any other.
+  const ORPHAN = {
+    queue_id: "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00",
+    conversation_id: 7,
+    position: 1,
+    question: "left behind",
+    image_paths: null,
+    attachments: ["/docs/a.pdf"],
+  };
+  const holdEngineElsewhere = async (backend) => {
+    send("9", { question: "elsewhere" });
+    await waitForQuery(backend, "9");
+  };
+
+  it("are adopted when the conversation opens, shown as waiting, then sent with their queue_id", async () => {
+    const backend = makeBackend({ queueRows: { 7: [ORPHAN] } });
+    configureTurnStore({ fetcher: backend.fetcher });
+    await holdEngineElsewhere(backend);
+
+    await reconcileQueue("7");
+
+    expect(getSnapshot("7").queue).toEqual([
+      expect.objectContaining({
+        queueId: ORPHAN.queue_id,
+        user: expect.objectContaining({ content: "left behind", attachmentNames: ["a.pdf"] }),
+      }),
+    ]);
+    // Already in the backend's queue: never written again.
+    expect(backend.mirrors("7")).toHaveLength(0);
+
+    backend.stream("9").push({ t: "done" });
+    backend.stream("9").end();
+    await waitForQuery(backend, "7");
+    expect(backend.queries("7")[0].body).toMatchObject({
+      question: "left behind",
+      attachments: ["/docs/a.pdf"],
+      queue_id: ORPHAN.queue_id,
+    });
+  });
+
+  it("are read again at the start of every turn of the conversation", async () => {
+    const rows = { 7: [] };
+    const backend = makeBackend({ queueRows: rows });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "first" });
+    await waitForQuery(backend, "7");
+    await vi.waitFor(() => expect(backend.queueReads("7")).toHaveLength(1));
+    expect(getSnapshot("7").queue).toHaveLength(0);
+
+    rows[7] = [ORPHAN];
+    backend.stream("7").push({ t: "turn", user_message_id: 2 }, { t: "done" });
+    backend.stream("7").end();
+    await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
+    send("7", { question: "second" });
+    await waitForQuery(backend, "7", 2);
+    await vi.waitFor(() => expect(backend.queueReads("7")).toHaveLength(2));
+    await vi.waitFor(() =>
+      expect(getSnapshot("7").queue.map((q) => q.queueId)).toEqual([ORPHAN.queue_id])
+    );
+  });
+
+  it("never duplicate a message the window already holds, nor adopt one twice", async () => {
+    const rows = { 7: [] };
+    const backend = makeBackend({ queueRows: rows });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "mine" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    const mine = backend.mirrors("7")[0].body;
+    rows[7] = [
+      { ...ORPHAN, queue_id: mine.queue_id, question: "mine" },
+      { ...ORPHAN, position: 2 },
+    ];
+
+    await Promise.all([reconcileQueue("7"), reconcileQueue("7")]);
+    await reconcileQueue("7");
+
+    expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["mine", "left behind"]);
+  });
+
+  it("never adopt a message the window took out of the queue while its DELETE is due", async () => {
+    const rows = { 7: [] };
+    const backend = makeBackend({
+      queueRows: rows,
+      onDelete: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "taken out" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    rows[7] = [
+      { ...ORPHAN, queue_id: backend.mirrors("7")[0].body.queue_id, question: "taken out" },
+    ];
+    returnLastQueued("7");
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+
+    await reconcileQueue("7");
+
+    expect(getSnapshot("7").queue).toHaveLength(0);
   });
 });
 

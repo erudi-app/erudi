@@ -1154,6 +1154,16 @@ DELETE that gets no answer decides when it is asked again: the message comes bac
 then, or stays in the conversation. A body that does not say `false` counts as deleted, so a
 message is never lost.
 
+**Rows the window does not know.** When a conversation opens (and again when the backend is
+back), and at the start of each of its turns, the renderer reads its queue (`GET
+/erudi/conversations/{id}/queue`, `reconcileQueue` in the turn store, after the settle below) and
+adopts every row whose `queue_id` it did not name itself in this session: a row left there (a
+settle that failed for that conversation) shows again as a waiting message, after the messages
+already queued, and is sent in its turn with its `queue_id`, like any other; it is never written
+to the backend again, and its images are read back from their files. A row is adopted once; a row
+the window named (queued here, sent, or with its DELETE still due) is never adopted. A read that
+fails is one WARNING and adopts nothing; a conversation that no longer exists (404) has no queue.
+
 At every start and window reload, the renderer calls `POST /erudi/conversations/queue/settle` once
 (`frontend/src/shared/turns/queueSettle.js`) before any page reads a conversation (`App.jsx` keeps
 the loading screen until it answers) and before the turn store sends anything: the messages the

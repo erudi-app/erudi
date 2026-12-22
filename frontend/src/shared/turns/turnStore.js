@@ -13,6 +13,7 @@ import { baseName, ERROR_SENTINEL } from "../../utils/messageContent";
 import { errorTurnTrace } from "../../utils/traceEvents";
 import i18n from "../../i18n";
 import { composerContentOf, queueRestore } from "../composerDrafts";
+import { readMessageRecord } from "../../utils/messageRecord";
 import { createTurnAccumulator, joinFailure, TURN_ID_REUSED } from "./ndjsonTurn";
 import { readNdjson } from "./readNdjson";
 import { getSlotHolder, requestSlot, resetEngineSlot } from "./engineSlot";
@@ -308,6 +309,11 @@ const sayQueue = (record, kind) => {
 // the rows' positions follow the order the messages were sent in. A write
 // waits for the settle of the previous page (which would put the row back at
 // once) and for a backend restart to end.
+
+// Every queue_id this window named (each message it queued) or adopted
+// (`reconcileQueue`), whatever became of it since: a row of the backend's
+// queue it names is never adopted again.
+const knownQueueIds = new Set();
 
 // The rows whose DELETE failed (or was due while the backend restarted):
 // asked again when the backend is back and before any message is sent. Each
@@ -1154,6 +1160,9 @@ async function dispatch(record, item) {
     record.hidden = { ...hiddenRowsOf(item), newUserId: null };
   }
   publish(record.id);
+  // The backend's queue is read again at every turn start: a row this
+  // window does not know shows as a waiting message (`reconcileQueue`).
+  reconcileQueue(record.id);
   try {
     await runTurn(record, item);
   } finally {
@@ -1217,10 +1226,12 @@ export function send(
   } else if (backendGate || whenQueueSettled()) {
     placement = "waiting";
   }
+  const queueId = newTurnId();
+  knownQueueIds.add(queueId);
   const item = {
     turnId: newTurnId(),
     // The mirror row's name, distinct from the turn's.
-    queueId: newTurnId(),
+    queueId,
     question,
     images,
     imagePaths,
@@ -1625,6 +1636,95 @@ export function returnLastQueued(id) {
 }
 
 /**
+ * Reads the conversation's rows in the backend's queue (`GET
+ * .../{id}/queue`) and adopts each one this window does not know: it was left
+ * there (a settle that failed for this conversation, a page that went before
+ * it could send it). An adopted message is queued here like one the user sent
+ * now, after the messages already queued, shown as waiting, and sent in its
+ * turn naming its row (`queue_id`); it is never written to the backend again,
+ * and its images are read back from their files. Called when the
+ * conversation opens and at the start of each of its turns; a row is adopted
+ * once, and a row this window named is never adopted (it is queued here,
+ * sent, or being deleted). `baselineRowId` is the newest row the page knew.
+ * Resolves with the number of messages adopted.
+ */
+export async function reconcileQueue(id, { baselineRowId = null } = {}) {
+  const record = ensureRecord(id);
+  // The previous page's settle puts its rows back as messages: they are no
+  // queue to adopt. A backend restarting answers nothing.
+  const settling = whenQueueSettled();
+  if (settling) {
+    await settling;
+  }
+  while (backendGate) {
+    await backendGate.promise;
+  }
+  if (record.dropped || record.deleteGate) {
+    return 0;
+  }
+  let rows;
+  try {
+    const res = await request(`${API_BASE_URL}/conversations/${record.id}/queue`);
+    if (!res.ok) {
+      // A conversation that does not exist (any more) has no queue.
+      if (res.status !== 404) {
+        log.warn(`Could not read the queue of conversation ${record.id} (HTTP ${res.status})`);
+      }
+      return 0;
+    }
+    rows = await res.json();
+  } catch (error) {
+    log.warn(`Could not read the queue of conversation ${record.id}`, error);
+    return 0;
+  }
+  if (!Array.isArray(rows) || record.dropped || records.get(record.id) !== record) {
+    return 0;
+  }
+  const orphans = rows.filter(
+    (row) =>
+      typeof row?.queue_id === "string" &&
+      !knownQueueIds.has(row.queue_id) &&
+      !pendingDeletes.has(row.queue_id)
+  );
+  // Claimed before anything is awaited: a second read in flight adopts none.
+  orphans.forEach((row) => knownQueueIds.add(row.queue_id));
+  for (const row of orphans) {
+    await adoptQueueRow(record, row, baselineRowId);
+  }
+  return orphans.length;
+}
+
+async function adoptQueueRow(record, row, baselineRowId) {
+  const content = await readMessageRecord({
+    attachments: {
+      question: typeof row.question === "string" ? row.question : "",
+      image_paths: row.image_paths,
+      attachments: row.attachments,
+    },
+  });
+  if (record.dropped || records.get(record.id) !== record) {
+    return;
+  }
+  log.info(`Queued message ${row.queue_id} of conversation ${record.id} adopted from the backend`);
+  const item = {
+    turnId: newTurnId(),
+    queueId: row.queue_id,
+    question: content.question,
+    images: content.images,
+    imagePaths: content.imagePaths,
+    attachmentPaths: content.attachments,
+    baselineRowId,
+    cancelled: false,
+    // Its row exists: nothing to write.
+    mirror: Promise.resolve(),
+    persisted: true,
+  };
+  record.queue.push(item);
+  publish(record.id);
+  dispatch(record, item);
+}
+
+/**
  * A DELETE is about to go out for this conversation: its live answer is
  * aborted (the backend deletes only once the turn has ended, and the abort
  * ends it now), and its queued messages hold — they are dropped only once the
@@ -1900,6 +2000,7 @@ export function resetTurnStore() {
   engineVersionCounter = 0;
   queueNoticeSeq = 0;
   pendingDeletes.clear();
+  knownQueueIds.clear();
   restartCuts.clear();
   backendGate?.open();
   backendGate = null;

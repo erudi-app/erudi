@@ -30,6 +30,7 @@ import {
   engineVersion,
   getSnapshot,
   regenerate as regenerateTurn,
+  reconcileQueue,
   registerFlusher,
   retract as retractTurn,
   returnLastQueued,
@@ -856,6 +857,14 @@ export default function ConversationPage() {
   // for this conversation awaits it, so a change still within its save delay
   // is on the turn (the backend reads the stored values).
   useEffect(() => registerFlusher(id, flush), [id, flush]);
+
+  // The conversation opens (or the backend is back): a message left in the
+  // backend's queue that this window does not know shows again as waiting,
+  // and is sent in its turn (the store reads the queue again at every turn
+  // start too).
+  useEffect(() => {
+    reconcileQueue(id);
+  }, [id, backendReadyCount]);
 
   // A turn ended for this conversation (on screen or while the user looked
   // elsewhere): read the DB rows again — the persisted turn covers the

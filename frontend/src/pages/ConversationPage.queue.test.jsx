@@ -131,6 +131,8 @@ let detailExtra;
 let slippedIds;
 // What `fetch_messages` answers.
 let fetchRows;
+// What `GET /conversations/{id}/queue` answers, by conversation.
+let queueRows;
 
 const routeFetch = async (url, options = {}) => {
   const u = String(url);
@@ -144,6 +146,10 @@ const routeFetch = async (url, options = {}) => {
     const stream = controlledStream(options.signal);
     queries.push({ id: query[1], body, stream });
     return stream.response;
+  }
+  const queueRead = u.match(/conversations\/(\d+)\/queue$/);
+  if (queueRead && (options.method ?? "GET") === "GET") {
+    return { ok: true, json: async () => queueRows[queueRead[1]] ?? [] };
   }
   if (options.method === "POST" && /conversations\/\d+\/queue$/.test(u)) {
     mirrors.push(body);
@@ -215,6 +221,7 @@ beforeEach(() => {
   detailExtra = {};
   slippedIds = [];
   fetchRows = [];
+  queueRows = {};
   Element.prototype.scrollTo = () => {};
   apiClient.get.mockImplementation(async () => []);
   tracedFetchMock.mockImplementation(routeFetch);
@@ -376,6 +383,43 @@ describe("a queued message that slipped into the answer", () => {
     await act(async () => {});
     expect(box().value).toBe("");
     expect(document.querySelector('[data-testid="queue-notice"][data-kind="gone"]')).toBeNull();
+  });
+});
+
+describe("a row of the backend's queue the window does not know", () => {
+  it("shows as a waiting message when the conversation opens, and is sent in its turn", async () => {
+    queueRows = {
+      7: [
+        {
+          queue_id: "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00",
+          conversation_id: 7,
+          position: 1,
+          question: "left behind",
+          image_paths: null,
+          attachments: null,
+        },
+      ],
+    };
+    // Another conversation holds the engine: the adopted message waits.
+    act(() => sendTurn("9", { question: "live elsewhere" }));
+    await waitFor(() => expect(queriesOf("9")).toHaveLength(1));
+
+    await renderPage();
+
+    const waiting = await screen.findByRole("button", { name: "left behind" });
+    expect(describedBy(waiting)).toContain(QUEUED);
+    expect(
+      document.querySelector('[data-testid="queued-message"]').getAttribute("data-queue-id")
+    ).toBe("0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00");
+    expect(mirrors).toHaveLength(0);
+
+    act(() => {
+      queriesOf("9")[0].stream.push({ t: "done" });
+      queriesOf("9")[0].stream.end();
+    });
+    await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
+    expect(queriesOf("7")[0].body.queue_id).toBe("0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00");
+    expect(screen.getAllByText("left behind")).toHaveLength(1);
   });
 });
 
