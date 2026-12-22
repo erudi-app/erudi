@@ -349,8 +349,10 @@ def test_a_snapshot_records_its_failure(monkeypatch):
 
 @pytest.mark.unit
 def test_a_snapshot_keeps_every_descendant_it_ever_saw(monkeypatch):
-    first = [Proc(os.getpid(), 1, "t", "pytest"), Proc(10, 9, "a", "b"), Proc(11, 10, "c", "d")]
-    second = [Proc(os.getpid(), 1, "t", "pytest"), Proc(10, 9, "a", "b"), Proc(12, 10, "e", "f")]
+    me, backend = Proc(os.getpid(), 1, _at("08:00:00"), "pytest"), Proc(9, 1, _at("10:00:00"), "x")
+    ten = Proc(10, 9, _at("10:00:01"), "b")
+    first = [me, backend, ten, Proc(11, 10, _at("10:00:02"), "d")]
+    second = [me, backend, ten, Proc(12, 10, _at("10:00:03"), "f")]
     listings = iter([first, second])
     monkeypatch.setattr(launcher, "list_processes", lambda: next(listings))
     watch = launcher.Watch(9)
@@ -358,6 +360,133 @@ def test_a_snapshot_keeps_every_descendant_it_ever_saw(monkeypatch):
     watch.take()
     assert sorted(p.pid for p in watch.procs) == [10, 11, 12]
     assert watch.failures == []
+
+
+# ---- a parent pid Windows never updates --------------------------------------
+#
+# Windows keeps a process's ParentProcessId when its parent dies, so an old
+# process can name a pid a fresh process of ours was given since. A child
+# never starts before its parent: such a process is not a descendant, and is
+# never killed with the tree.
+
+
+def _stale_machine():
+    """The backend (600), its real child (601) and grandchild (602), and an
+    older process (650, with its own child 651) whose recorded parent pid is
+    the backend's by reuse, plus a 'child' whose start time cannot be read."""
+    backend = Proc(600, 1, _at("10:00:00"), "python run.py")
+    child = Proc(601, 600, _at("10:00:05"), "llama-server")
+    grandchild = Proc(602, 601, _at("10:00:06"), "llama-server helper")
+    stale = Proc(650, 600, _at("08:00:00"), "C:\\actions-runner\\bin\\Runner.Worker.exe")
+    stale_child = Proc(651, 650, _at("08:00:01"), "conhost.exe")
+    unreadable = Proc(652, 600, "", "unknown")
+    me = Proc(os.getpid(), 1, _at("07:00:00"), "pytest")
+    return [me, backend, child, grandchild, stale, stale_child, unreadable]
+
+
+@pytest.mark.unit
+def test_a_process_older_than_its_recorded_parent_is_not_a_descendant():
+    procs = _stale_machine()
+    assert sorted(p.pid for p in launcher.descendants(600, procs)) == [601, 602]
+
+
+@pytest.mark.unit
+def test_a_parent_missing_from_the_listing_has_no_descendants():
+    assert launcher.descendants(999, _stale_machine()) == []
+
+
+@pytest.mark.unit
+def test_a_snapshot_records_no_process_older_than_the_backend(monkeypatch):
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    watch = launcher.Watch(600, started=_at("10:00:00"))
+    watch.take()
+    assert sorted(p.pid for p in watch.procs) == [601, 602]
+
+
+@pytest.mark.unit
+def test_a_snapshot_of_a_pid_that_is_no_longer_the_backend_records_nothing(monkeypatch):
+    """The backend exited and was reaped: its pid may name another process."""
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    watch = launcher.Watch(600, started=_at("09:00:00"))
+    watch.take()
+    assert watch.procs == [] and watch.failures == []
+
+
+@pytest.mark.unit
+def test_an_identified_tree_kill_spares_an_older_process_and_says_so(monkeypatch, capsys):
+    killed = []
+    monkeypatch.setattr(launcher, "_kill_pid", killed.append)
+    monkeypatch.setattr(launcher.os, "name", "nt")
+    identity = {"pid": 600, "started": _at("10:00:00")}
+    assert kill_identified(identity, procs=_stale_machine(), tree=True) is True
+    assert sorted(killed) == [600, 601, 602]
+    err = capsys.readouterr().err
+    assert "pid=650 ppid=600" in err and "Runner.Worker.exe" in err
+    assert "pid=652 ppid=600" in err
+
+
+@pytest.mark.unit
+def test_the_sweep_never_kills_a_watched_process_older_than_the_backend(machine, capsys):
+    """A snapshot taken before the start-time rule (or edited by hand) named
+    an older process: it is refused, and the refusal is written down."""
+    old = Proc(709, 600, _at("09:00:00"), "C:\\actions-runner\\Runner.Listener.exe")
+    machine.procs.append(old)
+    found = _sweep(machine, watched=[*machine.watched, old])
+    assert 709 not in machine.killed and 706 in machine.killed
+    (entry,) = [o for o in found if o["pid"] == 709]
+    assert "older than the backend" in entry["why"]
+    assert "pid=709 ppid=600" in capsys.readouterr().err
+
+
+class _HeldChild:
+    """A Popen the session holds: its kill goes through the handle."""
+
+    pid = 600
+
+    def __init__(self):
+        self.killed = False
+
+    def kill(self):
+        self.killed = True
+
+
+def _no_taskkill_tree(argv, **kwargs):
+    assert "/T" not in [a.upper() for a in argv], f"a tree kill by parent pid: {argv}"
+    raise AssertionError(f"unexpected command: {argv}")
+
+
+@pytest.mark.unit
+def test_the_hard_kill_on_windows_follows_start_times_not_parent_pids(monkeypatch, capsys):
+    """Fakes: the listing, the per-pid kill and the OS name. What runs on a
+    Windows runner (taskkill /F /PID, TerminateProcess) is not exercised."""
+    killed = []
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    monkeypatch.setattr(launcher, "_kill_pid", killed.append)
+    monkeypatch.setattr(launcher.subprocess, "run", _no_taskkill_tree)
+    monkeypatch.setattr(launcher.os, "name", "nt")
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    backend.kill_tree()
+    assert backend.proc.killed  # the backend itself through the handle
+    assert sorted(killed) == [601, 602]
+    assert "pid=650 ppid=600" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_the_hard_kill_on_windows_without_a_listing_kills_the_backend_alone(monkeypatch, capsys):
+    def broken():
+        raise ProcessListingError("powershell: timed out")
+
+    killed = []
+    monkeypatch.setattr(launcher, "list_processes", broken)
+    monkeypatch.setattr(launcher, "_kill_pid", killed.append)
+    monkeypatch.setattr(launcher.subprocess, "run", _no_taskkill_tree)
+    monkeypatch.setattr(launcher.os, "name", "nt")
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    backend.kill_tree()
+    assert backend.proc.killed and killed == []
+    assert "powershell: timed out" in capsys.readouterr().err
 
 
 # ---- real processes -----------------------------------------------------------
