@@ -386,6 +386,102 @@ describe("a queued message that slipped into the answer", () => {
   });
 });
 
+describe("a queued message that slips into the answer (user_injected)", () => {
+  // The answer being written has named its question (row 2) and not spoken
+  // yet; a message is queued behind it, then slips in.
+  const slipIn = async () => {
+    await renderPage();
+    act(() => sendTurn("7", { question: "first question" }));
+    await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
+    act(() => queriesOf("7")[0].stream.push({ t: "turn", user_message_id: 2 }));
+    await waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+    act(() =>
+      sendTurn("7", { question: "slipped in", images: [PICTURE], imagePaths: ["/pics/p.png"] })
+    );
+    await waitFor(() => expect(mirrors).toHaveLength(1));
+    act(() =>
+      queriesOf("7")[0].stream.push({
+        t: "user_injected",
+        items: [
+          {
+            queue_id: mirrors[0].queue_id,
+            user_message_id: 3,
+            content: "slipped in",
+            notices: [{ kind: "images_ignored", params: {} }, "some_future_code"],
+          },
+        ],
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("button", { name: "slipped in" })).toBeNull());
+  };
+  const PICTURE = "data:image/png;base64,AAAA";
+  const imagesOf = (el) => [...el.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+  const userMessages = () =>
+    [...document.querySelectorAll('[data-testid="message"][data-sender="user"]')].map((el) =>
+      el.querySelector('[data-testid="message-bubble"]')?.textContent.trim()
+    );
+
+  it("shows as an ordinary message above the answer being written, its notices under it", async () => {
+    await slipIn();
+
+    expect(userMessages()).toEqual(["first question", "slipped in"]);
+    const slipped = screen.getByText("slipped in");
+    // Above the answer: the typing indicator goes on below it.
+    expect(precedes(screen.getByText("first question"), slipped)).toBe(true);
+    expect(precedes(slipped, screen.getByTestId("typing"))).toBe(true);
+    expect(screen.queryByText(QUEUED)).toBeNull();
+    const notices = [...document.querySelectorAll('[data-testid="message-notice"]')];
+    expect(notices.map((el) => el.getAttribute("data-kind"))).toEqual([
+      "images_ignored",
+      "some_future_code",
+    ]);
+    expect(notices.map((el) => el.textContent)).toEqual([
+      i18n.t("chat:notices.images_ignored"),
+      i18n.t("chat:noticeUnknown"),
+    ]);
+    expect(slipped.closest('[data-testid="message"]').contains(notices[0])).toBe(true);
+    expect(imagesOf(slipped.closest('[data-testid="message"]'))).toEqual([PICTURE]);
+    expect(getSnapshot("7").queue).toHaveLength(0);
+  });
+
+  it("is not doubled by the refetch that follows, which keeps its notices", async () => {
+    await slipIn();
+    fetchRows = [
+      { id: 1, sender: "user", content: "earlier" },
+      { id: 2, sender: "user", content: "first question" },
+      {
+        id: 3,
+        sender: "user",
+        content: "slipped in",
+        trace: [{ t: "notice", kind: "images_ignored", params: {} }],
+      },
+      { id: 4, sender: "llm", content: "Both answered" },
+    ];
+
+    act(() => {
+      queriesOf("7")[0].stream.push(
+        { t: "answer", text: "Both answered" },
+        { t: "done", user_message_id: 2, assistant_message_id: 4 }
+      );
+      queriesOf("7")[0].stream.end();
+    });
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="message"][data-row-id="3"]')).not.toBeNull()
+    );
+    await waitFor(() => expect(getSnapshot("7").settled).toBeNull());
+    expect(userMessages()).toEqual(["earlier", "first question", "slipped in"]);
+    const row = document.querySelector('[data-testid="message"][data-row-id="3"]');
+    expect(
+      [...row.querySelectorAll('[data-testid="message-notice"]')].map((el) => el.textContent)
+    ).toEqual([i18n.t("chat:notices.images_ignored")]);
+    // The picture the session holds stays on the row that covers the bubble.
+    expect(imagesOf(row)).toEqual([PICTURE]);
+    // Nothing was sent again.
+    expect(queriesOf("7")).toHaveLength(1);
+  });
+});
+
 describe("a row of the backend's queue the window does not know", () => {
   it("shows as a waiting message when the conversation opens, and is sent in its turn", async () => {
     queueRows = {

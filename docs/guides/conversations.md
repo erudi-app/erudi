@@ -1146,8 +1146,8 @@ backend restarts, is asked again when the backend is ready and before the next m
 on it, Arrow Up, Stop, **Take back my message**, a failed answer) comes back only when the backend
 answers its DELETE with `{"deleted": true}`, or when it was never written to the backend's queue
 (an ephemeral conversation, a write that failed). `{"deleted": false}` means the backend no longer
-held it: it was already in the conversation (sent, or slipped into the answer being written). It
-does not come back, no notice is shown, and the page reads the conversation again, where the
+held it: it was already in the conversation (sent, or slipped into the answer being written, see
+[Messages that slip into the answer](#messages-that-slip-into-the-answer)). It does not come back, no notice is shown, and the page reads the conversation again, where the
 message is an ordinary one (one INFO line, `... was already in the conversation: not given back`).
 The messages taken out together come back together, in order, once every DELETE has answered. A
 DELETE that gets no answer decides when it is asked again: the message comes back into the composer
@@ -1178,6 +1178,36 @@ are sent, in order, once the new backend is ready (`App.jsx` calls `resumeAfterB
 message the backend no longer holds (`queue_item_gone`, a 409 or the stream's `refused` reason: it
 was already sent or put back), the message leaves the thread, the page reads the conversation
 again, the notice says it was not sent again, and the queue goes on.
+
+### Messages that slip into the answer
+
+A message that slips into the answer being written (at a tool boundary of that conversation's
+answer) is an ordinary message of the conversation: no label, no style of its own, and edit,
+regenerate and take-back treat it like any other. The renderer reads it from the turn's stream as
+
+```json
+{"t": "user_injected", "items": [{"queue_id": "0b6f…", "user_message_id": 43, "content": "And in Spain?",
+  "notices": [{"kind": "images_ignored", "params": {}}]}]}
+```
+
+sent once the rows are committed. For each item (`injectQueued` in the turn store):
+
+- the queued message named by `queue_id` leaves the queue: it is never sent again and its mirror
+  row, consumed by the backend, is not deleted. A message the window no longer holds (taken out
+  while its DELETE was on its way) shows from the event's `content`;
+- its bubble shows between the question of the answer being written and that answer, where a
+  reload puts it (row ids increase), and the typing indicator goes on: the event is not the model
+  speaking;
+- its notices show under its bubble, each a `{kind, params}` (a bare string is a kind without
+  params): the [answer notices](#attached-documents) vocabulary (`images_ignored`,
+  `attachments_unreadable`, `attachments_truncated`), said by `chat:notices.<kind>` in the
+  interface language, and a kind the interface does not know by `chat:noticeUnknown`. A message
+  of the user whose stored row carries `{"t": "notice", "kind", "params"}` events in its `trace`
+  shows them the same way, so a reload shows what the event showed;
+- a later read of the rows covers the bubble by `user_message_id`: it is never shown twice. An item
+  already listed (the same `user_message_id`) is not listed again.
+
+A turn whose stream carries no `user_injected` event shows and sends its queue as above.
 
 ## Stopping an answer and taking a message back
 

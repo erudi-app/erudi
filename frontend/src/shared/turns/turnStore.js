@@ -263,6 +263,9 @@ function buildSnapshot(record) {
           regenerate: Boolean(live.item.regenerate),
           // An edit or a regenerate: Stop is its way out, never a take-back.
           rewrite: isRewrite(live.item),
+          // The queued messages that slipped into this answer (`user_injected`),
+          // shown between its question and its answer.
+          injected: live.injected.slice(),
         }
       : null,
     settled: record.settled,
@@ -666,6 +669,71 @@ async function streamTitle(record, question, signal) {
 
 // ---------------------------------------------------------------------------
 
+// The notices of a message that slipped into the answer: `{kind, params}`
+// each, as the backend stores them in the row's trace (a bare string is a
+// kind without params). Anything else is not a notice.
+const injectedNoticesOf = (notices) =>
+  Array.isArray(notices)
+    ? notices
+        .map((notice) => {
+          if (typeof notice === "string") {
+            return { kind: notice, params: {} };
+          }
+          if (notice && typeof notice.kind === "string") {
+            const params = notice.params && typeof notice.params === "object" ? notice.params : {};
+            return { kind: notice.kind, params };
+          }
+          return null;
+        })
+        .filter(Boolean)
+    : [];
+
+// `user_injected`: queued messages the backend sent into the answer being
+// written (at a tool boundary of this conversation's answer), committed as
+// rows of the conversation before the event. Each leaves the queue: it posts
+// nothing, and its mirror row went with the backend's commit. Its bubble
+// shows between the live question and its answer, where a reload puts it
+// (row ids increase), with its notices; a message this window no longer
+// holds (taken out while its DELETE was on its way) shows from the event's
+// content. A message already listed is not listed twice.
+function injectQueued(record, live, items) {
+  if (!Array.isArray(items)) {
+    return;
+  }
+  for (const entry of items) {
+    const userMessageId = entry?.user_message_id;
+    if (
+      typeof userMessageId !== "number" ||
+      live.injected.some((injected) => injected.userMessageId === userMessageId)
+    ) {
+      continue;
+    }
+    const queueId = typeof entry.queue_id === "string" ? entry.queue_id : null;
+    const queued = queueId ? record.queue.find((item) => item.queueId === queueId) : undefined;
+    if (queued) {
+      queued.cancelled = true;
+      record.queue = record.queue.filter((item) => item !== queued);
+    }
+    if (queueId) {
+      knownQueueIds.add(queueId);
+    }
+    live.injected.push({
+      queueId,
+      userMessageId,
+      user: queued
+        ? userBubbleOf(queued)
+        : {
+            content: typeof entry.content === "string" ? entry.content : "",
+            images: [],
+            imagePaths: [],
+            attachmentNames: [],
+          },
+      notices: injectedNoticesOf(entry.notices),
+    });
+    record.maxKnownRowId = Math.max(record.maxKnownRowId ?? 0, userMessageId);
+  }
+}
+
 // The reason of a 409 refused before anything was written: the turn's
 // `client_turn_id` already names a turn of its conversation (`TURN_ID_REUSED`
 // in backend/src/domains/conversations/services.py), or its `queue_id` names
@@ -807,6 +875,14 @@ async function runTurn(record, item) {
             live.queueItemGone = true;
             return undefined;
           }
+          if (evt.t === "user_injected") {
+            // Queued messages slipped into this answer: never the model
+            // speaking, so the answer's own state (the typing indicator
+            // included) is untouched.
+            injectQueued(record, live, evt.items);
+            paint.now();
+            return undefined;
+          }
           // Per line: one O(1) reduction, no accumulator read (the snapshot
           // is computed once per coalesced publish).
           const { flush, immediate, done } = acc.apply(evt);
@@ -914,6 +990,7 @@ function finalizeTurn(record, item, aborted) {
     stopRequested,
     queueItemGone,
     restartCut,
+    injected,
   } = record.live;
   const final = acc.finalView();
   // The turn ended before the backend named its question (refused, taken
@@ -1040,6 +1117,9 @@ function finalizeTurn(record, item, aborted) {
     },
     userMessageId: final.userMessageId,
     assistantMessageId: final.assistantMessageId,
+    // The queued messages that slipped into this answer, until a refetch
+    // covers them.
+    injected,
     // Ended without `done` (stopped, connection lost): what the backend
     // persisted for the answer is authoritative and never matches the
     // accumulated text — the page covers it by position, not content.
@@ -1153,6 +1233,8 @@ async function dispatch(record, item) {
     // The stream error of an answer a backend restart cut after its
     // question was written (kept as interrupted until verified), or null.
     restartCut: null,
+    // The queued messages that slipped into this answer (`user_injected`).
+    injected: [],
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());

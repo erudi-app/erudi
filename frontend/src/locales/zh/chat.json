@@ -403,6 +403,7 @@
     "attachments_unreadable": "部分附件无法读取：{{files}}。",
     "attachments_truncated": "附加内容已缩短，以适应此模型的上下文：{{files}}。"
   },
+  "noticeUnknown": "此消息的部分内容未能传给模型。",
   "noticeFile": "{{name}}（{{reason}}）",
   "memoryWarning": {
     "bound": "您的电脑内存限制了此对话：模型和此对话合计占用约 {{size}}，几乎是内存允许的全部空间。请开始新对话、一次少发送一些内容，或改用更小的模型。",

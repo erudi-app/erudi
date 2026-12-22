@@ -602,6 +602,106 @@ describe("a message leaving the queue: the backend decides whether it comes back
   });
 });
 
+describe("a queued message that slips into the answer (user_injected)", () => {
+  // The backend sends a queued message into the answer being written, at a
+  // tool boundary, and says so on the turn's stream once it is committed:
+  // `{"t": "user_injected", "items": [{queue_id, user_message_id, content,
+  // notices}]}`. The message is then an ordinary message of the conversation.
+  const liveWithTwoQueued = async (backend) => {
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+    send("7", { question: "slips in", images: ["data:s"], imagePaths: ["/s.png"] });
+    send("7", { question: "stays queued" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
+    return backend.mirrors("7")[0].body.queue_id;
+  };
+
+  it("leaves the queue for the live turn, above its answer, with its notices; it is never sent", async () => {
+    const backend = makeBackend();
+    const queueId = await liveWithTwoQueued(backend);
+
+    backend.stream("7").push({
+      t: "user_injected",
+      items: [
+        {
+          queue_id: queueId,
+          user_message_id: 3,
+          content: "slips in",
+          notices: [{ kind: "images_ignored", params: {} }],
+        },
+      ],
+    });
+
+    await vi.waitFor(() => expect(getSnapshot("7").live.injected).toHaveLength(1));
+    const snapshot = getSnapshot("7");
+    expect(snapshot.live.injected[0]).toMatchObject({
+      queueId,
+      userMessageId: 3,
+      user: { content: "slips in", images: ["data:s"] },
+      notices: [{ kind: "images_ignored", params: {} }],
+    });
+    expect(snapshot.queue.map((q) => q.user.content)).toEqual(["stays queued"]);
+    // The model has not spoken yet: the typing indicator goes on.
+    expect(snapshot.status).toBe("waiting");
+
+    backend.stream("7").push({ t: "answer", text: "Both answered" });
+    backend.stream("7").push({ t: "done", user_message_id: 2, assistant_message_id: 4 });
+    backend.stream("7").end();
+    await waitForQuery(backend, "7", 2);
+    // The next turn is the message still queued; the slipped one is never
+    // sent again, and its row (consumed by the backend) is never deleted.
+    expect(backend.queries("7")[1].body.question).toBe("stays queued");
+    expect(backend.deletes()).toHaveLength(0);
+    expect(getSnapshot("7").settled.injected).toEqual([
+      expect.objectContaining({ userMessageId: 3, queueId }),
+    ]);
+  });
+
+  it("shows a message the window no longer holds from the event's content, once", async () => {
+    const backend = makeBackend();
+    await liveWithTwoQueued(backend);
+    const event = {
+      t: "user_injected",
+      items: [
+        {
+          queue_id: "4c1d0c8e-8e4e-4b9a-9d36-3f0f2a8a1b11",
+          user_message_id: 5,
+          content: "from elsewhere",
+          notices: ["some_future_code"],
+        },
+      ],
+    };
+
+    backend.stream("7").push(event, event);
+
+    await vi.waitFor(() => expect(getSnapshot("7").live.injected).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(getSnapshot("7").live.injected).toEqual([
+      expect.objectContaining({
+        userMessageId: 5,
+        user: expect.objectContaining({ content: "from elsewhere", images: [] }),
+        notices: [{ kind: "some_future_code", params: {} }],
+      }),
+    ]);
+    expect(getSnapshot("7").queue).toHaveLength(2);
+  });
+
+  it("is absent from a turn without the event: the queue goes on as before", async () => {
+    const backend = makeBackend();
+    await liveWithTwoQueued(backend);
+    expect(getSnapshot("7").live.injected).toEqual([]);
+
+    backend.stream("7").push({ t: "done", user_message_id: 2, assistant_message_id: 3 });
+    backend.stream("7").end();
+    await waitForQuery(backend, "7", 2);
+    expect(backend.queries("7")[1].body.question).toBe("slips in");
+    expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["stays queued"]);
+  });
+});
+
 describe("queue rows the window does not know", () => {
   // A row of the backend's queue no message of this window names (a settle
   // that failed for its conversation left it there): it is adopted, shown as

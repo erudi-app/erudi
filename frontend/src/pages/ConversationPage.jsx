@@ -96,10 +96,11 @@ import {
 } from "../utils/messageContent";
 import { formatBytes } from "../utils/formatBytes";
 import { withCuratedTurn } from "../utils/curatedTurns";
-import { withNotices } from "../utils/answerNotices";
+import { answerNoticeText, withNotices } from "../utils/answerNotices";
 import { splitInterruptedAnswer } from "../utils/interruptedAnswer";
 import { apiErrorCodeMessage, failureForLog, requestErrorText } from "../utils/apiErrors";
 import {
+  answerNoticesOf,
   automaticCompactions,
   curatedErrorOf,
   errorDetailOf,
@@ -373,6 +374,31 @@ const turnTail = (snapshot, fetched) => {
     clientTurnId: turnId,
     local: true,
   });
+  // The queued messages that slipped into a turn's answer (`user_injected`):
+  // between its question and its answer, each until a fetched row covers it
+  // (by its row id), its notices in its trace as the stored row carries them.
+  const pushInjected = (turn) => {
+    for (const injected of turn.injected ?? []) {
+      if (
+        claimCoveringRow(
+          fetched,
+          used,
+          turn.baselineRowId,
+          "user",
+          injected.user.content,
+          injected.userMessageId
+        )
+      ) {
+        continue;
+      }
+      tail.push({
+        ...userBubble(turn.turnId, injected.user),
+        id: `turn-${turn.turnId}-injected-${injected.userMessageId}`,
+        clientTurnId: injected.queueId,
+        trace: injected.notices.map((notice) => ({ t: "notice", ...notice })),
+      });
+    }
+  };
   const { settled, live, queue, retracting } = snapshot;
   if (settled) {
     const userRow = claimCoveringRow(
@@ -386,6 +412,7 @@ const turnTail = (snapshot, fetched) => {
     if (!userRow) {
       tail.push(userBubble(settled.turnId, settled.user));
     }
+    pushInjected(settled);
     const assistantRow = claimSettledAssistantRow(fetched, used, settled, userRow);
     if (!assistantRow && !settledAssistantEmpty(settled)) {
       tail.push({
@@ -411,6 +438,7 @@ const turnTail = (snapshot, fetched) => {
     ) {
       tail.push(userBubble(live.turnId, live.user));
     }
+    pushInjected(live);
     tail.push({
       id: `turn-${live.turnId}-assistant`,
       sender: "llm",
@@ -777,6 +805,14 @@ export default function ConversationPage() {
           messageId: snapshot.live.userMessageId,
           baselineRowId: snapshot.live.baselineRowId,
         },
+        // A queued message that slipped into either turn's answer.
+        ...[snapshot.settled, snapshot.live].flatMap((turn) =>
+          (turn?.injected ?? []).map((injected) => ({
+            user: injected.user,
+            messageId: injected.userMessageId,
+            baselineRowId: turn.baselineRowId,
+          }))
+        ),
       ];
       for (const candidate of candidates) {
         if (!candidate?.user.images?.length) {
@@ -1887,6 +1923,7 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
+              const userNotices = isUser ? answerNoticesOf(msg.trace) : [];
               const waitsToRewrite = pendingRewriteRowId !== null && msg.id === pendingRewriteRowId;
               // A message waiting its turn: its own bubble, which a click (or
               // Enter / Space) brings back into the composer.
@@ -2060,6 +2097,23 @@ export default function ConversationPage() {
                         )}
                       </div>
                     )}
+                  {/* What a message of the user did not give the model in
+                      full (an image it cannot see, a document it could not
+                      read), as its row's trace says: under its bubble. */}
+                  {userNotices.length > 0 && (
+                    <ul className="ml-auto flex max-w-[75%] flex-col items-end gap-0.5 px-1">
+                      {userNotices.map((notice, i) => (
+                        <li
+                          key={`${notice.kind}-${i}`}
+                          data-testid="message-notice"
+                          data-kind={notice.kind}
+                          className="text-xs italic text-[var(--ink-faint)]"
+                        >
+                          {answerNoticeText(notice) ?? t("chat:noticeUnknown")}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {msg.retracting && (
                     <div
                       role="status"
