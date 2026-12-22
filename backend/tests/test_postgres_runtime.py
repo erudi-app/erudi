@@ -42,6 +42,7 @@ from src.launcher.postgres_runtime import (
     start_postgres,
     stop_postgres,
 )
+from tests._postmaster import cluster_postmaster
 
 
 def _without_password(uri: str) -> str:
@@ -950,9 +951,6 @@ class TestPostmasterLog:
 
     @pytest.mark.integration
     def test_start_postgres_recovers_from_missing_pg_version(self, tmp_path_factory):
-        import os
-        import signal
-
         data_dir = tmp_path_factory.mktemp("pgdata-recover")
         try:
             first = start_postgres(data_dir)
@@ -972,9 +970,10 @@ class TestPostmasterLog:
             finally:
                 stop_postgres(handle)
         finally:
-            pid_file = data_dir / "postmaster.pid"
-            if pid_file.exists():
-                os.kill(int(pid_file.read_text().splitlines()[0]), signal.SIGTERM)
+            # Only this cluster's postmaster, never whoever holds its old pid.
+            postmaster = cluster_postmaster(data_dir)
+            if postmaster is not None:
+                postmaster.terminate()
 
 
 class TestInitDatabase:
