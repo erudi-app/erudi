@@ -32,14 +32,14 @@ import {
   regenerate as regenerateTurn,
   registerFlusher,
   retract as retractTurn,
+  returnLastQueued,
+  returnQueued,
+  returnQueuedItem,
   send as sendTurn,
   setViewing,
   stop as stopTurn,
   subscribe as subscribeTurns,
   takeBackLast as takeBackLastTurn,
-  takeLastQueued,
-  takeQueued,
-  takeQueuedItem,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
@@ -1599,10 +1599,8 @@ export default function ConversationPage() {
   // queued here leave the queue and come back into this conversation's
   // composer, in order, above what is typed; nothing is sent by itself.
   const handleStop = () => {
-    const taken = takeQueued(id);
+    returnQueued(id);
     stopTurn(id);
-    if (taken.length === 0) return;
-    queueRestore(id, composerContentOf(taken));
   };
   useStopOnEscape(liveHere || Boolean(pendingRewrite), handleStop);
 
@@ -1686,15 +1684,9 @@ export default function ConversationPage() {
   // it, or Arrow Up in an empty composer for the last one): it leaves the
   // queue, and lands above anything typed, like every restore.
   const pullBackQueued = (turnId) => {
-    const item = takeQueuedItem(id, turnId);
-    if (item) queueRestore(id, composerContentOf([item]));
+    returnQueuedItem(id, turnId);
   };
-  const recallLastQueued = () => {
-    const item = takeLastQueued(id);
-    if (!item) return false;
-    queueRestore(id, composerContentOf([item]));
-    return true;
-  };
+  const recallLastQueued = () => returnLastQueued(id);
 
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the

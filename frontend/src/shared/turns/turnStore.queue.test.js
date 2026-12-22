@@ -26,9 +26,9 @@ import {
   retract,
   send,
   stop,
-  takeLastQueued,
-  takeQueued,
-  takeQueuedItem,
+  returnLastQueued,
+  returnQueued,
+  returnQueuedItem,
 } from "./turnStore";
 import { requestSlot } from "./engineSlot";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
@@ -366,21 +366,26 @@ describe("the mirror of a queued message", () => {
 
     // A click on one queued message: it alone leaves the queue.
     const two = getSnapshot("7").queue[1];
-    expect(takeQueuedItem("7", two.turnId)).toEqual({
-      question: "two",
-      images: [],
-      imagePaths: [],
-      attachments: [],
-    });
+    expect(returnQueuedItem("7", two.turnId)).toBe(true);
     expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["one", "three"]);
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     expect(backend.deletes()[0].url).toMatch(new RegExp(`/conversations/queue/${idOf("two")}$`));
+    await vi.waitFor(() =>
+      expect(takeRestores("7")).toEqual([
+        { text: "two", images: [], imagePaths: [], attachments: [] },
+      ])
+    );
 
     // Arrow Up: the last one.
-    expect(takeLastQueued("7")).toMatchObject({ question: "three", imagePaths: ["/i.png"] });
+    expect(returnLastQueued("7")).toBe(true);
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(2));
     expect(backend.deletes()[1].url).toContain(idOf("three"));
-    expect(takeQueuedItem("7", "no-such-turn")).toBe(null);
+    await vi.waitFor(() =>
+      expect(takeRestores("7")).toEqual([
+        { text: "three", images: ["data:i"], imagePaths: ["/i.png"], attachments: [] },
+      ])
+    );
+    expect(returnQueuedItem("7", "no-such-turn")).toBe(false);
 
     // Dropping a conversation deletes its mirrors too.
     dropConversation("9");
@@ -388,11 +393,12 @@ describe("the mirror of a queued message", () => {
     expect(backend.deletes()[2].url).toContain(backend.mirrors("9")[0].body.queue_id);
 
     // Stop: the rest.
-    expect(takeQueued("7").map((item) => item.question)).toEqual(["one"]);
+    expect(returnQueued("7")).toBe(1);
     stop("7");
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(4));
     expect(backend.deletes()[3].url).toContain(idOf("one"));
-    expect(takeLastQueued("7")).toBe(null);
+    await vi.waitFor(() => expect(takeRestores("7").map((r) => r.text)).toEqual(["one"]));
+    expect(returnLastQueued("7")).toBe(false);
   });
 
   it("is deleted when the live message is taken back with others queued behind it", async () => {
@@ -437,7 +443,7 @@ describe("the mirror of a queued message", () => {
     await waitForQuery(backend, "7");
     send("7", { question: "b" });
     await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
-    takeLastQueued("7");
+    returnLastQueued("7");
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(backend.deletes()).toHaveLength(0);
     answerMirror();
@@ -586,7 +592,7 @@ describe("a mirror delete that fails", () => {
     await waitForQuery(backend, "7");
     send("7", { question: "pulled back" });
     await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
-    takeLastQueued("7");
+    returnLastQueued("7");
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     await vi.waitFor(() => expect(logMock.warn).toHaveBeenCalledTimes(1));
 
@@ -616,7 +622,7 @@ describe("a mirror delete that fails", () => {
     await waitForQuery(backend, "7");
     send("7", { question: "pulled back" });
     await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
-    takeLastQueued("7");
+    returnLastQueued("7");
     await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
     deleteUp = true;
     send("7", { question: "next" });
@@ -925,15 +931,16 @@ describe("a regenerate and the queue", () => {
     expect(backend.deletes()).toHaveLength(0);
   });
 
-  it("is cancelled, never returned, by Stop's takeQueued, which still returns the plain messages", async () => {
+  it("is cancelled, never returned, by Stop, which still returns the plain messages", async () => {
     const backend = makeBackend();
     configureTurnStore({ fetcher: backend.fetcher });
     await holdEngine(backend);
     regenerate("7", ARGS);
     send("7", { question: "typed" });
 
-    expect(takeQueued("7").map((m) => m.question)).toEqual(["typed"]);
+    expect(returnQueued("7")).toBe(2);
     expect(getSnapshot("7").queue).toEqual([]);
+    await vi.waitFor(() => expect(takeRestores("7").map((r) => r.text)).toEqual(["typed"]));
     backend.stream("9").push({ t: "done" });
     backend.stream("9").end();
     await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
@@ -948,12 +955,13 @@ describe("a regenerate and the queue", () => {
     regenerate("7", ARGS);
     const regenerateTurnId = getSnapshot("7").queue[0].turnId;
 
-    expect(takeQueuedItem("7", regenerateTurnId)).toBe(null);
-    expect(takeLastQueued("7")).toBe(null);
+    expect(returnQueuedItem("7", regenerateTurnId)).toBe(false);
+    expect(returnLastQueued("7")).toBe(false);
     expect(getSnapshot("7").queue).toHaveLength(1);
 
     send("7", { question: "typed" });
-    expect(takeLastQueued("7").question).toBe("typed");
+    expect(returnLastQueued("7")).toBe(true);
+    await vi.waitFor(() => expect(takeRestores("7").map((r) => r.text)).toEqual(["typed"]));
     // The regenerate stays queued behind it.
     expect(getSnapshot("7").queue.map((q) => q.regenerate)).toEqual([true]);
   });

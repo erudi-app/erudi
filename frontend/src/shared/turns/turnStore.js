@@ -433,10 +433,7 @@ const withdraw = (item) => {
 // A failed answer stops a queue: its messages come back into their
 // conversation's composer (now, or when one mounts), in order.
 function returnQueueToComposer(record) {
-  const taken = takeQueued(record.id);
-  if (taken.length > 0) {
-    queueRestore(record.id, composerContentOf(taken));
-  }
+  handBack(record, takeQueue(record));
 }
 
 const sameStatusEntry = (a, b) =>
@@ -899,9 +896,8 @@ function finalizeTurn(record, item, aborted) {
     !record.dropped;
   const back = lost ? [composerItemOf(item)] : [];
   if (failedHere) {
-    back.push(...takeQueued(record.id));
-  }
-  if (back.length > 0) {
+    handBack(record, takeQueue(record), back);
+  } else if (back.length > 0) {
     queueRestore(record.id, composerContentOf(back));
   }
   // A turn that posted /query ran on the conversation: it is no first
@@ -1254,8 +1250,8 @@ export function edit(
 
 /**
  * Cancels this conversation's edit or regenerate waiting for its turn
- * (nothing was sent). Returns the edits' content, `takeQueued`'s way, for the
- * composer: what the user typed is never lost; a regenerate carries nothing.
+ * (nothing was sent). Returns the edits' content, `{question, images,
+ * imagePaths, attachments}` each, for the composer: what the user typed is never lost; a regenerate carries nothing.
  */
 export function cancelQueuedRewrite(id) {
   const record = records.get(String(id));
@@ -1330,8 +1326,8 @@ export function stop(id) {
  * backend removes the exchange by the turn's id (`POST .../turns/{id}/retract`,
  * harmless when nothing was persisted yet). Resolves with what the composer
  * gets back, the taken-back message first and the queued ones after it in
- * order: `{ user, queued, failed, removed }`, each item as `takeQueued`
- * returns it. `removed` says the backend deleted the exchange (and the pasted
+ * order: `{ user, queued, failed, removed }`, each item `{question, images,
+ * imagePaths, attachments}`. `removed` says the backend deleted the exchange (and the pasted
  * images' files with it). `failed` says the backend did not confirm (the exchange may remain in the
  * thread): the content is returned all the same, nothing typed is ever lost.
  * Resolves null when this conversation has no live turn, when `turnId` is not
@@ -1358,7 +1354,7 @@ export async function retract(id, turnId) {
   };
   record.retracting = { turnId: live.turnId, user: userBubbleOf(item) };
   // Before the abort: the slot the turn frees must not start a queued item.
-  const queued = takeQueued(id);
+  const queued = takeQueue(record).map(withdraw);
   live.retracted = true;
   live.controller.abort();
   record.titleDraft = null;
@@ -1475,21 +1471,11 @@ export async function takeBackLast(id, { clientTurnId, fromRowId } = {}) {
   return { removed, refused, failed };
 }
 
-/**
- * Stop with messages waiting: the queued messages leave the queue and are
- * returned in order, `{question, images, imagePaths, attachments}` each
- * (`composerContentOf` turns them into what the composer restores), so the
- * page puts them back above what is typed. They post nothing, and their
- * mirror rows are deleted. Another conversation's queue is never touched.
- */
-export function takeQueued(id) {
-  const record = records.get(String(id));
-  if (!record || record.queue.length === 0) {
-    return [];
-  }
-  // A regenerate waiting its turn is cancelled, never returned: its question
-  // is a stored row with markers, not something the composer could resend.
-  const taken = record.queue.filter((item) => !item.regenerate).map(withdraw);
+// The queue of `record` empties: a regenerate waiting its turn is cancelled
+// (its question is a stored row with markers, not something the composer
+// could resend), every other message is returned in order, unsent.
+function takeQueue(record) {
+  const taken = record.queue.filter((item) => !item.regenerate);
   record.queue.forEach((item) => {
     item.cancelled = true;
   });
@@ -1498,32 +1484,62 @@ export function takeQueued(id) {
   return taken;
 }
 
+// Messages that left the queue come back into their conversation's composer
+// (now, or when one mounts), after `lead` (a message given back with them),
+// in order, above what is typed. They post nothing, and their mirror rows
+// are deleted.
+function handBack(record, items, lead = []) {
+  const back = [...lead, ...items.map(withdraw)];
+  if (back.length > 0) {
+    queueRestore(record.id, composerContentOf(back));
+  }
+}
+
+/**
+ * Stop with messages waiting: this conversation's queued messages leave the
+ * queue and come back into its composer, in order, above what is typed
+ * (`queueRestore`). They post nothing, and their mirror rows are deleted. A
+ * regenerate waiting its turn is cancelled, never returned. Another
+ * conversation's queue is never touched. Returns how many messages left.
+ */
+export function returnQueued(id) {
+  const record = records.get(String(id));
+  if (!record || record.queue.length === 0) {
+    return 0;
+  }
+  const count = record.queue.length;
+  handBack(record, takeQueue(record));
+  return count;
+}
+
 /**
  * A click on a queued message: that message alone leaves the queue (its
- * mirror row deleted) and is returned as `takeQueued` returns one, for the
- * composer. Null when `turnId` names no message queued in this conversation
- * (it has been sent meanwhile), or a regenerate (cancelled, never returned).
+ * mirror row deleted) and comes back into the composer as `returnQueued`
+ * returns one. False when `turnId` names no message queued in this
+ * conversation (it has been sent meanwhile), or a regenerate or an edit
+ * waiting its turn.
  */
-export function takeQueuedItem(id, turnId) {
+export function returnQueuedItem(id, turnId) {
   const record = records.get(String(id));
   const item = record?.queue.find((queued) => queued.turnId === turnId);
   if (!item || isRewrite(item)) {
-    return null;
+    return false;
   }
   record.queue = record.queue.filter((queued) => queued !== item);
   publish(record.id);
-  return withdraw(item);
+  handBack(record, [item]);
+  return true;
 }
 
 /**
  * Arrow Up in an empty composer: the LAST message queued in this
- * conversation leaves the queue, as `takeQueuedItem`. Null when none is
+ * conversation leaves the queue, as `returnQueuedItem`. False when none is
  * queued — a sent message is never taken, nor is a waiting regenerate.
  */
-export function takeLastQueued(id) {
+export function returnLastQueued(id) {
   const record = records.get(String(id));
   const last = record?.queue.filter((queued) => !isRewrite(queued)).at(-1);
-  return last ? takeQueuedItem(id, last.turnId) : null;
+  return last ? returnQueuedItem(id, last.turnId) : false;
 }
 
 /**
