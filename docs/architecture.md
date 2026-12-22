@@ -63,7 +63,10 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   being written and mirrors it in `conversation_queue`; a query carrying a `queue_id` deletes its
   row in the transaction that writes the question, and the settle the renderer asks for at every
   boot and reload puts the rest back as plain sent messages, running nothing (see
-  [Queued messages](guides/conversations.md#queued-messages))
+  [Queued messages](guides/conversations.md#queued-messages)); at each tool step of an
+  answer, the messages sent while it is written slip into it, each one a user row and a
+  message of its own in the thread (`mid_turn.py`, see
+  [Messages that slip into the answer](guides/conversations.md#messages-that-slip-into-the-answer))
 - **Conversation state**: held by the LangGraph checkpointer, not rebuilt from the
   message table; older turns are compacted by a summarization middleware when the
   conversation reaches its compaction threshold (a share of the working context
@@ -304,7 +307,8 @@ Other modules in the layer:
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
 | `reasoning_effort.py` | The five reasoning-effort levels and how each is delivered on a given model (`src/engines/reasoning_lever.py` reads that model's lever) |
-| `middleware.py` | Summarization and related agent middleware, among them the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, in the request only, for a model whose template requires alternation: `src/engines/alternation_capability.py` probes it) |
+| `middleware.py` | Summarization and related agent middleware, among them the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, and between a tool result and the user message after it, in the request only, for a model whose template requires it: `src/engines/alternation_capability.py` probes each rule) |
+| `mid_turn.py` | The messages that slip into an answer at its tool steps: the source the conversation service implements (`src/domains/conversations/mid_turn.py`), the turn's registry of what slipped in, and the turn scope that keeps the turn's bounds on its question (`last_human_index`) |
 | `model_factory.py` | Builds the chat client pointed at the engine's child server |
 | `chat_model.py` | `Erudi_Chat_OpenAI`: the `ChatOpenAI` subclass carrying the streaming budgets and the servers' dedicated reasoning field |
 | `isolated_stream.py` | Iterates an async stream (the agent's LangGraph stream) from a child task, so a client disconnect reaches it as one cancellation and it is closed before the guard is released |
