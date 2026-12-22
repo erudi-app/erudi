@@ -135,7 +135,9 @@ curl -X POST http://127.0.0.1:27182/erudi/llms/download/huggingface \
       }'
 ```
 
-`HFDownloadRequest` fields: `link` (required), `name`, `type`, `param_size`, `quantized`
+`HFDownloadRequest` fields: `link` (required, an `owner/name` Hugging Face repo id: each part
+letters, digits, `_`, `.` and `-`, starting and ending with a letter, digit or `_`; anything else,
+a URL or a newline included, is refused with `422`), `name`, `type`, `param_size`, `quantized`
 (default `true`), `category` (default `general`), `published_at` (ISO date of the hit, optional).
 
 The placeholder row's `model_metadata` starts with a `Model ID: <link>` line, followed by a

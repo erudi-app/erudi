@@ -12,6 +12,7 @@ from unittest.mock import patch, AsyncMock
 import pytest
 from fastapi import status
 
+from src.core.exceptions import InvalidInputException
 from src.domains.llms import hf_search
 from src.entities.Llm import Llm
 
@@ -112,6 +113,43 @@ class TestHFDownloadEndpoint:
         assert body["remote_model_link"] == "mlx-community/Some-Model-4bit"
         # A local=2 placeholder was created (download target), distinct from the catalog.
         assert test_db_session.query(Llm).count() == before + 1
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "org/name\nModel ID: other/repo",
+            "org/name\n",
+            "no-namespace",
+            "org/name/extra",
+            "https://huggingface.co/org/name",
+            " org/name",
+            "org/-name",
+            "org/na me",
+        ],
+    )
+    def test_a_link_that_is_not_a_hub_repo_id_is_refused(self, client, link):
+        """The link lands in the row's metadata lines (#348): only an
+        ``owner/name`` Hub repo id is accepted, before any row or job exists."""
+        with patch("src.domains.llms.endpoints._start_download") as start:
+            resp = client.post("/erudi/llms/download/huggingface", json={"link": link})
+        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        start.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "erudi-e2e/Erudi-Fixture-Slow-GGUF",
+            "mlx-community/Qwen2.5-0.5B-Instruct-4bit",
+            "unsloth/gemma_3-1b.it-GGUF",
+        ],
+    )
+    def test_a_hub_repo_id_is_accepted(self, client, link):
+        with patch(
+            "src.domains.llms.endpoints._start_download",
+            side_effect=InvalidInputException("stop"),
+        ) as start:
+            client.post("/erudi/llms/download/huggingface", json={"link": link})
+        assert start.call_args.kwargs["remote_link"] == link
 
 
 @pytest.fixture
