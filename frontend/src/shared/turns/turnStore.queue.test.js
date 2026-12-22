@@ -541,7 +541,10 @@ describe("a message leaving the queue: the backend decides whether it comes back
     expect(backend.deletes()).toHaveLength(2);
   });
 
-  it("a take-back gives back the live message and only the queued ones the backend deleted", async () => {
+  it("a take-back gives back the live message, then every queued one: the retract removes what slipped in", async () => {
+    // The backend's retract removes the live question and every row after
+    // it: a message that slipped into that answer goes with it, so it comes
+    // back like the others, in order.
     const slipped = [];
     const backend = backendWithSlipped(slipped);
     await liveWithQueue(backend, slipped);
@@ -549,9 +552,75 @@ describe("a message leaving the queue: the backend decides whether it comes back
     const result = await retract("7", getSnapshot("7").live.turnId);
 
     expect(result.user.question).toBe("live");
-    expect(result.queued.map((item) => item.question)).toEqual(["still queued", "never mirrored"]);
+    expect(result.injected).toEqual([]);
+    expect(result.queued.map((item) => item.question)).toEqual([
+      "still queued",
+      "slipped in",
+      "never mirrored",
+    ]);
     expect(backend.deletes()).toHaveLength(2);
   });
+
+  it("a take-back gives back what slipped into the answer, after the live message and before the queue", async () => {
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+    send("7", { question: "slipped first", images: ["data:a"], imagePaths: ["/a.png"] });
+    send("7", { question: "slipped second", attachments: ["/docs/b.pdf"] });
+    send("7", { question: "still queued" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(3));
+    const queueIdOfQuestion = (question) =>
+      backend.mirrors("7").find((c) => c.body.question === question).body.queue_id;
+    backend.stream("7").push({
+      t: "user_injected",
+      items: [
+        { queue_id: queueIdOfQuestion("slipped first"), user_message_id: 3, content: "x" },
+        { queue_id: queueIdOfQuestion("slipped second"), user_message_id: 4, content: "y" },
+      ],
+    });
+    await vi.waitFor(() => expect(getSnapshot("7").live.injected).toHaveLength(2));
+
+    const result = await retract("7", getSnapshot("7").live.turnId);
+
+    expect(result.user.question).toBe("live");
+    expect(result.injected).toEqual([
+      { question: "slipped first", images: ["data:a"], imagePaths: ["/a.png"], attachments: [] },
+      { question: "slipped second", images: [], imagePaths: [], attachments: ["/docs/b.pdf"] },
+    ]);
+    expect(result.queued.map((item) => item.question)).toEqual(["still queued"]);
+  });
+
+  it("a take-back is never held by a DELETE that does not answer: that message comes back later", async () => {
+    let answerDelete = null;
+    const backend = makeBackend({
+      onDelete: () =>
+        new Promise((resolve) => {
+          answerDelete = () => resolve(json({ deleted: true }));
+        }),
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    send("7", { question: "stuck" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+
+    const result = await retract("7", getSnapshot("7").live.turnId);
+
+    expect(result.queued).toEqual([]);
+    expect(getSnapshot("7").retracting).toBe(null);
+    // The conversation is free: the next message goes out.
+    send("7", { question: "next" });
+    await waitForQuery(backend, "7", 2);
+    // The stuck DELETE answers at last: its message comes back then.
+    answerDelete();
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1));
+    expect(restored[0].text).toBe("stuck");
+  }, 10_000);
 
   it("a failed answer gives back only the queued messages the backend deleted", async () => {
     const slipped = [];
@@ -594,11 +663,112 @@ describe("a message leaving the queue: the backend decides whether it comes back
 
     reachable = true;
     resumeAfterBackendRestart();
+    // A late `false` may be the replay of a DELETE whose first answer was
+    // lost after it committed: the message comes back all the same (a
+    // duplicate the user can see beats a lost message).
     const restored = [];
     await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1));
-    expect(restored.map((r) => r.text)).toEqual(["still queued"]);
+    expect(restored.map((r) => r.text)).toEqual(["still queued\n\nslipped in"]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(restoredTo("7", restored)).toHaveLength(1);
+  });
+
+  it("asks again on its own, backing off, when the backend is busy (503 DATABASE_BUSY)", async () => {
+    let busy = true;
+    const backend = makeBackend({
+      onDelete: () =>
+        busy
+          ? json({ error: { code: "DATABASE_BUSY", message: "The database is busy" } }, 503)
+          : json({ deleted: true }),
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "pulled back" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    returnLastQueued("7");
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    busy = false;
+
+    // No message is sent and no backend restart happens: the timer asks.
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1), { timeout: 3000 });
+    expect(restored[0].text).toBe("pulled back");
+    expect(backend.queries("7")).toHaveLength(1);
+  });
+
+  it("asks again for a DELETE that failed while an earlier replay was running", async () => {
+    let failing = new Set();
+    let holdReplay = null;
+    const backend = makeBackend({
+      onDelete: (url) => {
+        const queueId = url.split("/").at(-1);
+        if (failing.has(queueId)) {
+          return json({}, 503);
+        }
+        if (holdReplay) {
+          const hold = holdReplay;
+          holdReplay = null;
+          return hold.then(() => json({ deleted: true }));
+        }
+        return json({ deleted: true });
+      },
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "first" });
+    send("7", { question: "second" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
+    const [firstId, secondId] = backend.mirrors("7").map((c) => c.body.queue_id);
+    failing = new Set([firstId, secondId]);
+    returnQueuedItem("7", getSnapshot("7").queue[0].turnId);
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    // The replay of the first one starts and hangs on its answer.
+    let release;
+    holdReplay = new Promise((resolve) => {
+      release = resolve;
+    });
+    failing.delete(firstId);
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(2), { timeout: 3000 });
+    // Meanwhile the second one fails too.
+    returnQueuedItem("7", getSnapshot("7").queue[0].turnId);
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(3));
+    failing.delete(secondId);
+    release();
+
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(2), { timeout: 5000 });
+    expect(restored.map((r) => r.text)).toEqual(["first", "second"]);
+  }, 10_000);
+
+  it("gives messages back in the order they left, whatever order their DELETEs answer in", async () => {
+    let firstAnswered = false;
+    let firstId = null;
+    const backend = makeBackend({
+      onDelete: (url) => {
+        if (url.endsWith(`/${firstId}`) && !firstAnswered) {
+          firstAnswered = true;
+          throw new TypeError("Failed to fetch");
+        }
+        return json({ deleted: true });
+      },
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "A" });
+    send("7", { question: "B" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
+    firstId = backend.mirrors("7")[0].body.queue_id;
+
+    // A first (its DELETE gets no answer), then B (deleted at once).
+    returnQueuedItem("7", getSnapshot("7").queue[0].turnId);
+    returnQueuedItem("7", getSnapshot("7").queue[0].turnId);
+
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(2), { timeout: 3000 });
+    expect(restored.map((r) => r.text)).toEqual(["A", "B"]);
   });
 });
 

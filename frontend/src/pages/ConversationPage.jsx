@@ -1653,8 +1653,9 @@ export default function ConversationPage() {
 
   // Take back my message (1.4.0): the live turn is aborted and its exchange
   // removed, and the composer gets the message back with its images and
-  // documents, followed by the messages queued behind it, in order and above
-  // anything typed meanwhile. Whatever the backend answers, nothing typed is
+  // documents, followed by the messages that slipped into its answer (removed
+  // with it) and the messages queued behind it, in order and above anything
+  // typed meanwhile. Whatever the backend answers, nothing typed is
   // lost: a refusal or a lost connection only adds a notice.
   const handleTakeBack = async () => {
     const conversationId = id;
@@ -1665,15 +1666,25 @@ export default function ConversationPage() {
     // bytes. When nothing was removed the file is still there, so the path
     // stays; the queued messages' images were never touched; an image picked
     // from disk is never the backend's to delete.
-    const user = result.removed
-      ? {
-          ...result.user,
-          imagePaths: result.user.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
-        }
-      : result.user;
+    // The messages that slipped into the answer went with it, their pasted
+    // images' files too.
+    const withoutRemovedFiles = (taken) =>
+      result.removed
+        ? {
+            ...taken,
+            imagePaths: taken.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
+          }
+        : taken;
     // Queued for the conversation's composer, whichever instance is alive
     // when this answer arrives (the user may have left and come back).
-    queueRestore(conversationId, composerContentOf([user, ...result.queued]));
+    queueRestore(
+      conversationId,
+      composerContentOf([
+        withoutRemovedFiles(result.user),
+        ...result.injected.map(withoutRemovedFiles),
+        ...result.queued,
+      ])
+    );
     if (result.failed && String(idRef.current) === String(conversationId)) {
       setCommandNotice(errorNotice("chat:message.takeBackFailed"));
     }

@@ -1143,16 +1143,30 @@ the next start never shows it as sent. A DELETE that fails (one WARNING), or tha
 backend restarts, is asked again when the backend is ready and before the next message is sent.
 
 **The backend decides what comes back.** A message taken out of the queue for the composer (a click
-on it, Arrow Up, Stop, **Take back my message**, a failed answer) comes back only when the backend
-answers its DELETE with `{"deleted": true}`, or when it was never written to the backend's queue
-(an ephemeral conversation, a write that failed). `{"deleted": false}` means the backend no longer
-held it: it was already in the conversation (sent, or slipped into the answer being written, see
-[Messages that slip into the answer](#messages-that-slip-into-the-answer)). It does not come back, no notice is shown, and the page reads the conversation again, where the
-message is an ordinary one (one INFO line, `... was already in the conversation: not given back`).
-The messages taken out together come back together, in order, once every DELETE has answered. A
-DELETE that gets no answer decides when it is asked again: the message comes back into the composer
-then, or stays in the conversation. A body that does not say `false` counts as deleted, so a
-message is never lost.
+on it, Arrow Up, Stop, a failed answer) comes back only when the backend answers its DELETE with
+`{"deleted": true}`, or when it was never written to the backend's queue (an ephemeral
+conversation, a write that failed). `{"deleted": false}` means the backend no longer held it: it was
+already in the conversation (sent, or slipped into the answer being written, see
+[Messages that slip into the answer](#messages-that-slip-into-the-answer)). It does not come back,
+no notice is shown, and the page reads the conversation again, where the message is an ordinary
+one (one INFO line, `... was already in the conversation: not given back`). A body that does not
+say `false` counts as deleted.
+
+- **Unanswered DELETEs.** A DELETE that gets no answer (the backend unreachable, restarting, or busy:
+  a 5xx such as `503 DATABASE_BUSY`) is asked again on a timer while a message waits on it (after
+  250 ms, then backing off to every 5 s), as well as before the next message is sent and when the
+  backend is ready again. A replay asked while another runs gets one more pass. The answer of a
+  replay always gives the message back, `false` included: the first DELETE may have committed
+  and lost its answer, and a duplicate the user can see is better than a lost message.
+- **Order.** The messages taken out together come back together, once every DELETE has answered,
+  and the hand-backs of one conversation land in the order the messages left, whatever order
+  their DELETEs answer in.
+- **Take back my message.** The backend's retract removes the live question and every row after it,
+  the messages that slipped into its answer included: those come back too, right after the
+  taken-back message, and a queued message answered `false` (it slipped into that answer) comes
+  back with the others. The take-back waits for the queued messages' DELETEs at most 1.5 s
+  (`TAKE_BACK_DECISION_MS`); a message still undecided then, and the ones after it, come back on
+  their own once decided, and the conversation is never held meanwhile.
 
 **Rows the window does not know.** When a conversation opens (and again when the backend is
 back), and at the start of each of its turns, the renderer reads its queue (`GET
@@ -1252,12 +1266,13 @@ message of an edit or a regenerate (Stop is their way out), nor on any other mes
 turn has ended, the same gesture is **Delete**, on the last answer (see
 [Editing, regenerating and taking back](#editing-regenerating-and-taking-back)).
 
-Taking a message back aborts the turn, takes the messages queued behind it, and calls
+Taking a message back aborts the turn, takes the messages queued behind it (and those that slipped
+into its answer, see "The backend decides what comes back" above), and calls
 `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with the id the message was sent
 with. The backend removes that exchange from the thread and from the model's memory, older copies
-included (see [Take back a turn](#take-back-a-turn)). The composer
-receives the message back, followed by the queued ones, in order: the texts joined by a blank line,
-above anything typed meanwhile, with the images and documents appended. While the request is in
+included (see [Take back a turn](#take-back-a-turn)). The composer receives the message back,
+followed by the ones that slipped into its answer and the queued ones, in order: the texts joined
+by a blank line, above anything typed meanwhile, with the images and documents appended. While the request is in
 flight the message stays in the thread, dimmed, and a message sent meanwhile waits for the answer so
 that it is read against the conversation as it is left.
 

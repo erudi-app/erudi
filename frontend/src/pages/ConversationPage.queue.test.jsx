@@ -444,6 +444,15 @@ describe("a queued message that slips into the answer (user_injected)", () => {
     expect(getSnapshot("7").queue).toHaveLength(0);
   });
 
+  it("comes back into the composer with the taken-back message: the take-back removes it too", async () => {
+    await slipIn();
+
+    fireEvent.click(screen.getByTestId("message-take-back"));
+
+    await waitFor(() => expect(box().value).toBe("first question\n\nslipped in"));
+    expect(screen.queryByText("slipped in")).toBeNull();
+  });
+
   it("is not doubled by the refetch that follows, which keeps its notices", async () => {
     await slipIn();
     fetchRows = [
