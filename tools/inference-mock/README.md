@@ -166,7 +166,7 @@ the text the user sees: the mock reads them, nothing strips them.
 | `[MOCK:tool-hold=<token>]` | holds the tool hop on `<token>`, then calls `calculator` (or the `tool=` tool) |
 | `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>`, and every later text hop whose carrier is the same message |
 | `[MOCK:echo-history]` | the answer is the request itself, serialized (below) |
-| `[MOCK:echo-summary]` | a compaction whose pool holds this directive (written by the user, not echoed in an earlier summary) answers with the pool itself, each image part written `<image_url>` on its own line where it rides (after the line of the message it came with); no effect on a chat request |
+| `[MOCK:echo-summary]` | a compaction whose pool holds this directive (written by the user, not echoed in an earlier summary) answers with the pool itself (its transcript names each image `[image N]` on its message's line), then each image part written `<image_url>` on its own line, in the order sent; no effect on a chat request |
 
 An unknown name, a missing or malformed value, a repeated name, a tool the
 request does not offer, or the same token for `tool-hold` and `answer-hold`

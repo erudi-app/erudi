@@ -453,10 +453,13 @@ The thread keeps every image, so a conversation moved to a model that reads them
 again.
 
 The summary that absorbs a part of the conversation reads its images when the loaded model is
-positively vision-capable: the summary request is then one user message whose parts are the
-transcript up to the line of each message that carries images, followed by those images
-(`summary_request`, `backend/src/agents/runner.py`), and the summary prompt asks for one sentence
-per image, attached to the user message it came with. A model that reads one image per request
+positively vision-capable: the summary request is then one user message whose text is the
+transcript, where the line of each message names each of its images by its number (`[image 1]`,
+`[image 2]`, ...) in its place, followed by the images in that order (`summary_request`,
+`backend/src/agents/runner.py`), and the summary prompt asks for one sentence per image, attached to
+the user message whose line carries its number. The numbers tie each image to its message on every
+engine: mlx-vlm reads the text of the parts and puts every image of a message in one block, so an
+image's place among the parts would not. A model that reads one image per request
 reads the last image of that part only. Any other model — a text-only one, a conversation moved
 from a vision model to a text-only one (the thread still holds the images) — reads every image as
 the `[image]` mention of its message and is not asked about images: no image part ever reaches a

@@ -186,9 +186,10 @@ if TYPE_CHECKING:
 # Search results stay in the requests until a compaction absorbs their turn,
 # so the summary is what keeps them afterwards: when there are some, their
 # key facts and sources (document name or URL) come next. Images stay too,
-# so when the summary request carries some (``summary_request``),
-# ``{image_line}`` asks for one sentence per image, attached to the user
-# message it came with, and for each ``[image]`` mention (an image the
+# so when the summary request carries some (``summary_request``: each named
+# ``[image N]`` on its message's line, the images after the transcript in
+# that order), ``{image_line}`` asks for one sentence per image, attached to
+# the user message whose line names it, and for each ``[image]`` mention (an image the
 # summary's budget could not carry) to stay as it is; a request without an
 # image part -- a model that sees no image, a part without images -- has no
 # image line. The template rides the ``SUMMARY_TRIM_MEMORY_MARGIN_TOKENS`` of
@@ -212,9 +213,9 @@ SUMMARY_PROMPT = (
 )
 # What ``{image_line}`` becomes when the summary request carries an image.
 SUMMARY_IMAGE_LINE = (
-    "For EACH image attached below, write ONE sentence that describes it, "
-    "attached to the user message it came with; keep each [image] mention as "
-    "it is. "
+    "The images follow the conversation, in the order of their numbers: for "
+    "EACH, write ONE sentence that describes it, attached to the user message "
+    "whose line carries its [image N]; keep each [image] mention as it is. "
 )
 # What ``{language_line}`` becomes: the language of the user's recent messages,
 # named when detection is confident, otherwise the generic line (never a
@@ -286,20 +287,30 @@ def _has_image_part(message: Any) -> bool:
     return bool(image_parts(getattr(message, "content", None)))
 
 
-def _summary_line(message: Any) -> str:
+# How an image of the summary request is named on the line of its message.
+SUMMARY_IMAGE_LABEL = "[image {}]"
+
+
+def _summary_line(message: Any, first_image: int = 1) -> str:
     """One message of the summarizer's transcript, as ``get_buffer_string``
-    writes it, its content as text (each ``[image]`` mention in its place,
-    an image part left for ``summary_request`` to attach)."""
+    writes it, its content as text: each ``[image]`` mention in its place,
+    and each image part as its number (``[image N]``, counted from
+    ``first_image``) where it was."""
     from langchain_core.messages.utils import get_buffer_string
 
     content = getattr(message, "content", None)
     if isinstance(content, list):
-        text = " ".join(
-            p["text"]
-            for p in content
-            if isinstance(p, dict) and p.get("type") == "text" and p.get("text")
-        )
-        message = message.model_copy(update={"content": text.strip()})
+        words = []
+        number = first_image
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and part.get("text"):
+                words.append(part["text"])
+            elif image_parts([part]):
+                words.append(SUMMARY_IMAGE_LABEL.format(number))
+                number += 1
+        message = message.model_copy(update={"content": " ".join(words).strip()})
     return get_buffer_string([message])
 
 
@@ -309,10 +320,14 @@ def summary_request(messages: list, template: str = SUMMARY_PROMPT) -> Any:
     transcript, one line per message (``get_buffer_string``'s), substituted
     last so a "{...}" in it stays text. A plain string when no message
     carries an image part (every summary before images stayed). Otherwise
-    ONE user message whose content parts are the text up to the line of each
-    message that carries images, then those images, so each image rides the
-    message it came with, and the image line asks for one sentence per
-    image; it carries the stored costs of those images, in order
+    ONE user message: the text, where the line of each message names each of
+    its images by its number (``[image N]``) in its place, then the images in
+    that order, and the image line asks for one sentence per image, attached
+    to the message whose line carries its number. The numbers, not the
+    images' place among the parts, tie each image to its message: mlx-vlm
+    keeps only the text of the parts and puts every image of a message in
+    one block (``prompt_utils``), so one rule holds on every engine. The
+    message carries the stored costs of those images, in order
     (``IMAGE_COSTS_KWARG``), for the chat client's budgets: ``[message]``."""
     from langchain_core.messages import HumanMessage
 
@@ -321,27 +336,26 @@ def summary_request(messages: list, template: str = SUMMARY_PROMPT) -> Any:
     head, _sep, tail = prompt.partition("{messages}")
     if not images:
         return (head + "\n".join(_summary_line(m) for m in messages) + tail).rstrip()
-    parts: list = []
+    lines: list = []
+    attached: list = []
     costs: Optional[list] = []
-    text = head
-    for index, message in enumerate(messages):
-        text += ("\n" if index else "") + _summary_line(message)
-        attached = image_parts(getattr(message, "content", None))
-        if attached:
-            parts.append({"type": "text", "text": text})
-            parts.extend(attached)
-            entries = (getattr(message, "additional_kwargs", None) or {}).get(IMAGE_COSTS_KWARG)
-            if costs is not None and isinstance(entries, list) and len(entries) == len(attached):
-                costs.extend(entries)
-            else:
-                # One image without its entry: the client prices them all itself.
-                costs = None
-            text = ""
-    text = (text + tail).rstrip()
-    if text:
-        parts.append({"type": "text", "text": text})
+    for message in messages:
+        lines.append(_summary_line(message, len(attached) + 1))
+        own = image_parts(getattr(message, "content", None))
+        if not own:
+            continue
+        attached.extend(own)
+        entries = (getattr(message, "additional_kwargs", None) or {}).get(IMAGE_COSTS_KWARG)
+        if costs is not None and isinstance(entries, list) and len(entries) == len(own):
+            costs.extend(entries)
+        else:
+            # One image without its entry: the client prices them all itself.
+            costs = None
+    text = (head + "\n".join(lines) + tail).rstrip()
     kwargs = {IMAGE_COSTS_KWARG: costs} if costs else {}
-    return [HumanMessage(content=parts, additional_kwargs=kwargs)]
+    return [
+        HumanMessage(content=[{"type": "text", "text": text}, *attached], additional_kwargs=kwargs)
+    ]
 
 
 def _summary_pool(pool: list, *, vision: bool, single_image: bool) -> list:

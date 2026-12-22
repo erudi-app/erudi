@@ -751,7 +751,7 @@ def _image_part(url: str) -> dict:
 
 class TestImages:
     """What the mock does with the images of a request: the summary's echo
-    shows each where it rides, the usage counts each at the formula of the
+    shows each after the transcript that numbers it, the usage counts each at the formula of the
     vision fixture's Qwen projector (the backend's own), and a model mlx-vlm
     serves one image per request refuses a second as mlx-vlm does."""
 
@@ -805,7 +805,7 @@ class TestImages:
         # A model without a Qwen projector counts the text only.
         assert mock.usage_for(photo, 1)["prompt_tokens"] == mock.usage_for(text, 1)["prompt_tokens"]
 
-    def test_echo_summary_shows_each_image_after_the_line_of_its_message(self, mock):
+    def test_echo_summary_shows_the_numbered_lines_then_each_image(self, mock):
         from src.agents.runner import summary_request
 
         pool = [
@@ -821,8 +821,8 @@ class TestImages:
         summary = "".join(plan.content)
         assert plan.kind == "summary" and summary.startswith("[echo-summary]\n")
         assert summary.endswith(
-            "Human: a cat [mock:echo-summary]\n<image_url>\nAI: A grey cat.\n"
-            "Human: and this one\n<image_url>\nAI: A brown dog."
+            "Human: a cat [mock:echo-summary] [image 1]\nAI: A grey cat.\n"
+            "Human: and this one [image 2]\nAI: A brown dog.\n<image_url>\n<image_url>"
         )
 
     def test_a_one_image_model_refuses_a_second_image_as_mlx_vlm_does(self, mock, tmp_path):

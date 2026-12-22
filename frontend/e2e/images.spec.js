@@ -5,8 +5,8 @@
  * vision model is sent every image of the thread, each on the message it came
  * with (`echo-history`); the context gauge counts an image at its model's
  * formula, the vision fixture's Qwen2-VL projector; a compaction's summary
- * reads the images of the part it absorbs, each after the line of its own
- * message, and is asked for one sentence per image (`echo-summary`); a family
+ * reads the images of the part it absorbs, each numbered on the line of its
+ * own message, and is asked for one sentence per image (`echo-summary`); a family
  * whose server reads one image per request is sent the last one only.
  *
  * The messages with images are sent through the API (the window's file
@@ -129,7 +129,7 @@ test.describe("a model that sees images", () => {
     expect(withImage.categories.tools).toBe(without.categories.tools);
   });
 
-  test("a compaction of a part with images: one sentence asked per image, each after its message (CH-I3)", async ({
+  test("a compaction of a part with images: one sentence asked per image, each numbered on its message (CH-I3)", async ({
     api,
     e2e,
     controlDir,
@@ -150,13 +150,13 @@ test.describe("a model that sees images", () => {
       { timeoutMs: 30_000, what: `the compaction of conversation ${id}` }
     );
     expect(compacted.summarized).toBeGreaterThan(0);
-    // The summary is the pool the summarizer read: each image rides the line
-    // of the message it came with.
+    // The summary is the pool the summarizer read: each image is numbered on
+    // the line of the message it came with, and follows in that order.
     const summary = compacted.summary;
     expect(summary.startsWith("[echo-summary]\n")).toBe(true);
     expect(summary).toContain(
-      "Human: First photo [mock:echo-summary][mock:tokens=2]\n<image_url>\n" +
-        "AI: tok1 tok2\nHuman: Second photo [mock:tokens=2]\n<image_url>"
+      "Human: First photo [mock:echo-summary][mock:tokens=2] [image 1]\n" +
+        "AI: tok1 tok2\nHuman: Second photo [mock:tokens=2] [image 2]\n<image_url>\n<image_url>"
     );
     expect(imagesIn(summary)).toBe(2);
     // The request it answered asked for one sentence per image.
@@ -164,8 +164,10 @@ test.describe("a model that sees images", () => {
       (r) => !r.mock && r.event === "request" && r.plan === "summary"
     );
     const parts = request.body.messages[0].content;
-    expect(parts.filter((p) => p.type === "image_url")).toHaveLength(2);
-    expect(parts[0].text).toContain("For EACH image attached below, write ONE sentence");
+    expect(parts.map((p) => p.type)).toEqual(["text", "image_url", "image_url"]);
+    expect(parts[0].text).toContain(
+      "The images follow the conversation, in the order of their numbers"
+    );
   });
 });
 

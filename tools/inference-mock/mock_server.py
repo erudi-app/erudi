@@ -378,9 +378,9 @@ def summary_pool(prompt: str) -> str:
 
 
 def summary_text(content: Any) -> str:
-    """A compaction request as the summarizer reads it: its text, each image
-    part written ``<image_url>`` on its own line where it rides (after the
-    line of the message it came with)."""
+    """A compaction request as the summarizer reads it: its text, then each
+    image part written ``<image_url>`` on its own line, in the order sent
+    (the transcript names each image ``[image N]`` on its message's line)."""
     if not isinstance(content, list):
         return content_text(content)
     pieces = []
@@ -578,7 +578,7 @@ def plan_request(body: Dict[str, Any], images: Optional[ImageModel] = None) -> P
         if SUMMARY_SIGNAL in text:
             # A previous summary in the pool has its directives written
             # inert: echo-summary counts only where the user wrote it. The
-            # pool is read with its images, each where it rides.
+            # pool is read with its images, after the transcript.
             pool = summary_pool(summary_text(messages[0].get("content")))
             if "[MOCK:echo-summary]" in pool:
                 return Plan("summary", content=_lines(inert("[echo-summary]\n" + pool)))

@@ -157,20 +157,44 @@ def _transcript(request) -> str:
     return "".join(text for kind, text in _parts(request) if kind == "text")
 
 
-async def test_each_image_rides_the_message_it_came_with():
-    """A vision model reads the images of the part it summarizes, each
-    right after the line of its own message, and is asked for one sentence
-    per image."""
+async def test_each_image_is_numbered_on_the_line_of_its_message():
+    """A vision model reads the images of the part it summarizes after its
+    transcript, in the order of the numbers each message's line carries
+    where its image was (mlx-vlm moves every image of a message into one
+    block, so a position in the parts would not hold), and is asked for one
+    sentence per image."""
     request = await _summarize(_pets(), budget=20_000)
 
     parts = _parts(request)
-    assert [kind for kind, _ in parts] == ["text", "image"] * 3 + ["text"]
-    assert [value for kind, value in parts if kind == "image"] == _URLS[:3]
-    assert parts[0][1].endswith("Human: first photo")
-    assert parts[2][1].startswith("\nAI: a cat\nHuman: second photo")
-    assert parts[4][1].startswith("\nAI: a dog\nHuman: third photo")
-    assert parts[6][1] == "\nAI: a parrot"
+    assert [kind for kind, _ in parts] == ["text", "image", "image", "image"]
+    assert [value for kind, value in parts[1:]] == _URLS[:3]
+    assert parts[0][1].endswith(
+        "Human: first photo [image 1]\nAI: a cat\nHuman: second photo [image 2]\n"
+        "AI: a dog\nHuman: third photo [image 3]\nAI: a parrot"
+    )
     assert runner_module.SUMMARY_IMAGE_LINE in parts[0][1]
+    assert "attached below" not in parts[0][1]
+
+
+async def test_a_message_with_two_images_numbers_each_in_its_place():
+    two = HumanMessage(
+        content=[
+            {"type": "text", "text": "these two"},
+            {"type": "image_url", "image_url": {"url": _URLS[0]}},
+            {"type": "text", "text": "and"},
+            {"type": "image_url", "image_url": {"url": _URLS[1]}},
+        ],
+        id="h1",
+        additional_kwargs={IMAGE_COSTS_KWARG: [_entry(), _entry()]},
+    )
+    pool = [_photo("before", "h0", 2), AIMessage("ok", id="a0"), two, AIMessage("two", id="a1")]
+    request = await _summarize(pool, budget=20_000, single_image=False)
+
+    parts = _parts(request)
+    assert [value for kind, value in parts if kind == "image"] == [_URLS[2], _URLS[0], _URLS[1]]
+    assert (
+        "Human: before [image 1]\nAI: ok\nHuman: these two [image 2] and [image 3]" in parts[0][1]
+    )
 
 
 async def test_a_model_without_vision_reads_the_mentions_and_no_image_instruction():
@@ -196,7 +220,9 @@ async def test_a_pool_too_large_turns_its_oldest_images_into_mentions_first():
     parts = _parts(request)
     assert [value for kind, value in parts if kind == "image"] == _URLS[1:3]
     transcript = _transcript(request)
-    assert "Human: first photo [image]" in transcript
+    assert "Human: first photo [image]\n" in transcript
+    assert "Human: second photo [image 1]" in transcript
+    assert "Human: third photo [image 2]" in transcript
     assert "omitted" not in transcript
     assert runner_module.SUMMARY_IMAGE_LINE in transcript
 
@@ -246,8 +272,9 @@ async def test_a_model_that_reads_one_image_summarizes_with_the_last_one():
 
     assert [value for kind, value in _parts(request) if kind == "image"] == [_URLS[2]]
     transcript = _transcript(request)
-    assert "Human: first photo [image]" in transcript
-    assert "Human: second photo [image]" in transcript
+    assert "Human: first photo [image]\n" in transcript
+    assert "Human: second photo [image]\n" in transcript
+    assert "Human: third photo [image 1]" in transcript
 
 
 async def test_a_pool_without_images_is_the_text_prompt_it_always_was():
