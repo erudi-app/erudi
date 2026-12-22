@@ -310,14 +310,25 @@ const sayQueue = (record, kind) => {
 // once) and for a backend restart to end.
 
 // The rows whose DELETE failed (or was due while the backend restarted):
-// asked again when the backend is back and before any message is sent.
-const pendingDeletes = new Set();
+// asked again when the backend is back and before any message is sent. Each
+// maps to what hears the backend's late answer (null when nobody waits for
+// it): a message the user took out of the queue comes back into the
+// composer only once the backend says it deleted it.
+const pendingDeletes = new Map();
 let retryingDeletes = null;
 
-async function deleteMirrorRow(queueId) {
+// What a DELETE of a mirror row answers (`{"deleted": bool}`): "deleted"
+// (the message was still queued, its row is gone now), "gone" (the backend
+// no longer held it: it was sent, slipped into the answer being written, or
+// put back by a settle), or "pending" (no answer: asked again later). A body
+// that does not say `false` counts as deleted, so a message is never lost.
+async function deleteMirrorRow(queueId, onLateAnswer = null) {
+  const keepPending = () => {
+    pendingDeletes.set(queueId, onLateAnswer ?? pendingDeletes.get(queueId) ?? null);
+    return "pending";
+  };
   if (backendGate) {
-    pendingDeletes.add(queueId);
-    return;
+    return keepPending();
   }
   try {
     const res = await request(`${API_BASE_URL}/conversations/queue/${queueId}`, {
@@ -325,7 +336,8 @@ async function deleteMirrorRow(queueId) {
     });
     if (res.ok) {
       pendingDeletes.delete(queueId);
-      return;
+      const body = typeof res.json === "function" ? await res.json().catch(() => null) : null;
+      return body?.deleted === false ? "gone" : "deleted";
     }
     if (!pendingDeletes.has(queueId)) {
       log.warn(`Queued message ${queueId} could not be removed yet (HTTP ${res.status})`);
@@ -337,7 +349,7 @@ async function deleteMirrorRow(queueId) {
   }
   // Asked again later; should the app quit first, the next start puts the
   // message back in its conversation as a sent message without an answer.
-  pendingDeletes.add(queueId);
+  return keepPending();
 }
 
 /** Asks again for the mirror rows whose DELETE failed; resolves once done. */
@@ -347,8 +359,11 @@ function retryPendingDeletes() {
   }
   if (!retryingDeletes) {
     retryingDeletes = (async () => {
-      for (const queueId of [...pendingDeletes]) {
-        await deleteMirrorRow(queueId);
+      for (const [queueId, onLateAnswer] of [...pendingDeletes]) {
+        const outcome = await deleteMirrorRow(queueId);
+        if (outcome !== "pending") {
+          onLateAnswer?.(outcome);
+        }
       }
     })().finally(() => {
       retryingDeletes = null;
@@ -429,6 +444,63 @@ const withdraw = (item) => {
   forgetMirror(item);
   return composerItemOf(item);
 };
+
+// The message left the queue for the composer: whether it comes back is the
+// backend's to say. One never written to the backend's queue comes back at
+// once (true). A mirrored one comes back when its DELETE answers that the row
+// was deleted; when the backend no longer held it, it slipped into the answer
+// being written (or was sent): it is a message of the conversation, which the
+// page reads again, and nothing comes back (false). Without an answer it does
+// not come back now (false): the replay of the DELETE decides, and gives it
+// back then (`onLate`).
+function withdrawDecided(record, item, onLate) {
+  item.cancelled = true;
+  if (!item.mirror) {
+    return true;
+  }
+  return item.mirror.then(async () => {
+    if (!item.persisted) {
+      return true;
+    }
+    item.persisted = false;
+    const outcome = await deleteMirrorRow(item.queueId, (late) => {
+      if (late === "deleted") {
+        onLate(item);
+      } else {
+        sentMeanwhile(record, item);
+      }
+    });
+    if (outcome === "gone") {
+      sentMeanwhile(record, item);
+    }
+    return outcome === "deleted";
+  });
+}
+
+// A message taken out of the queue was no longer queued in the backend: it is
+// in the conversation now. Nothing is said; the page reads the rows again.
+function sentMeanwhile(record, item) {
+  log.info(
+    `Queued message ${item.queueId} of conversation ${record.id} was already in the conversation: not given back`
+  );
+  if (!record.dropped) {
+    record.endedSeq += 1;
+    publish(record.id);
+  }
+}
+
+// Which of `items`, taken out of the queue, come back (in order): an array
+// when every one is known at once, a promise of it otherwise. A message whose
+// DELETE goes unanswered comes back on its own once the replay decides.
+function decideWithdrawn(record, items) {
+  const giveBackLate = (item) => queueRestore(record.id, composerContentOf([composerItemOf(item)]));
+  const decisions = items.map((item) => withdrawDecided(record, item, giveBackLate));
+  const kept = (answers) => items.filter((_, i) => answers[i]).map(composerItemOf);
+  if (decisions.every((decision) => decision === true)) {
+    return kept(decisions);
+  }
+  return Promise.all(decisions).then(kept);
+}
 
 // A failed answer stops a queue: its messages come back into their
 // conversation's composer (now, or when one mounts), in order.
@@ -1354,7 +1426,8 @@ export async function retract(id, turnId) {
   };
   record.retracting = { turnId: live.turnId, user: userBubbleOf(item) };
   // Before the abort: the slot the turn frees must not start a queued item.
-  const queued = takeQueue(record).map(withdraw);
+  // The backend says, meanwhile, which queued messages come back.
+  const queuedDecided = decideWithdrawn(record, takeQueue(record));
   live.retracted = true;
   live.controller.abort();
   record.titleDraft = null;
@@ -1387,6 +1460,7 @@ export async function retract(id, turnId) {
     failed = true;
     log.warn(`Taking back the message of conversation ${record.id} failed`, error);
   }
+  const queued = await queuedDecided;
   // The page reads the rows again either way (and the sidebar its name).
   record.retracting = null;
   record.retractGate = null;
@@ -1486,12 +1560,20 @@ function takeQueue(record) {
 
 // Messages that left the queue come back into their conversation's composer
 // (now, or when one mounts), after `lead` (a message given back with them),
-// in order, above what is typed. They post nothing, and their mirror rows
-// are deleted.
+// in order, above what is typed: those the backend deleted from its queue,
+// and those it never held (`decideWithdrawn`). They post nothing.
 function handBack(record, items, lead = []) {
-  const back = [...lead, ...items.map(withdraw)];
-  if (back.length > 0) {
-    queueRestore(record.id, composerContentOf(back));
+  const restore = (kept) => {
+    const back = [...lead, ...kept];
+    if (back.length > 0) {
+      queueRestore(record.id, composerContentOf(back));
+    }
+  };
+  const decided = decideWithdrawn(record, items);
+  if (Array.isArray(decided)) {
+    restore(decided);
+  } else {
+    decided.then(restore);
   }
 }
 

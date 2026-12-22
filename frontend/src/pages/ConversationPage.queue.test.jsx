@@ -126,6 +126,11 @@ let queries;
 let mirrors;
 let deletes;
 let detailExtra;
+// The queue rows the backend no longer holds (they slipped into the answer):
+// their DELETE answers `{deleted: false}`.
+let slippedIds;
+// What `fetch_messages` answers.
+let fetchRows;
 
 const routeFetch = async (url, options = {}) => {
   const u = String(url);
@@ -146,7 +151,11 @@ const routeFetch = async (url, options = {}) => {
   }
   if (options.method === "DELETE" && /conversations\/queue\//.test(u)) {
     deletes.push(u);
-    return { ok: true, json: async () => ({ deleted: true }) };
+    const deleted = !slippedIds.some((queueId) => u.endsWith(`/${queueId}`));
+    return { ok: true, json: async () => ({ deleted }) };
+  }
+  if (u.endsWith("/fetch_messages")) {
+    return { ok: true, json: async () => fetchRows };
   }
   const conv = u.match(/conversations\/(\d+)$/);
   if (conv) {
@@ -204,6 +213,8 @@ beforeEach(() => {
   mirrors = [];
   deletes = [];
   detailExtra = {};
+  slippedIds = [];
+  fetchRows = [];
   Element.prototype.scrollTo = () => {};
   apiClient.get.mockImplementation(async () => []);
   tracedFetchMock.mockImplementation(routeFetch);
@@ -317,6 +328,54 @@ describe("a message queued in this conversation", () => {
     expect(queriesOf("9")).toHaveLength(1);
     expect(box().value).toBe("");
     expect(takeRestores("9").map((content) => content.text)).toEqual(["queued there"]);
+  });
+});
+
+describe("a queued message that slipped into the answer", () => {
+  it("stays in the conversation on Stop, with no notice; only the one still queued comes back", async () => {
+    await renderPage();
+    await startLive();
+    sendFromComposer("still queued");
+    sendFromComposer("slipped in");
+    await waitFor(() => expect(mirrors).toHaveLength(2));
+    slippedIds = [mirrors[1].queue_id];
+    fetchRows = [
+      { id: 1, sender: "user", content: "earlier" },
+      { id: 2, sender: "user", content: "first question" },
+      { id: 3, sender: "user", content: "slipped in" },
+      { id: 4, sender: "llm", content: "Partial" },
+    ];
+    fireEvent.change(box(), { target: { value: "typed meanwhile" } });
+
+    fireEvent.click(screen.getByTestId("composer-stop"));
+
+    await waitFor(() => expect(box().value).toBe("still queued\n\ntyped meanwhile"));
+    // An ordinary message of the conversation, read again: no queued bubble,
+    // no label, no notice.
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="message"][data-row-id="3"]')).not.toBeNull()
+    );
+    expect(screen.queryByRole("button", { name: "slipped in" })).toBeNull();
+    expect(screen.getAllByText("slipped in")).toHaveLength(1);
+    expect(document.querySelector('[data-testid="queue-notice"][data-kind="gone"]')).toBeNull();
+    await act(async () => {});
+    expect(box().value).toBe("still queued\n\ntyped meanwhile");
+    expect(queriesOf("7")).toHaveLength(1);
+  });
+
+  it("does not come back on a click when the backend no longer holds it", async () => {
+    await renderPage();
+    await startLive();
+    sendFromComposer("slipped in");
+    await waitFor(() => expect(mirrors).toHaveLength(1));
+    slippedIds = [mirrors[0].queue_id];
+
+    fireEvent.click(queuedBubble("slipped in"));
+
+    await waitFor(() => expect(deletes).toHaveLength(1));
+    await act(async () => {});
+    expect(box().value).toBe("");
+    expect(document.querySelector('[data-testid="queue-notice"][data-kind="gone"]')).toBeNull();
   });
 });
 

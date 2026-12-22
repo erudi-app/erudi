@@ -451,6 +451,144 @@ describe("the mirror of a queued message", () => {
   });
 });
 
+describe("a message leaving the queue: the backend decides whether it comes back", () => {
+  // A queued message can slip into the answer being written (it is then a
+  // message of the conversation). Its DELETE says which: `{deleted: true}`,
+  // still queued, it comes back into the composer; `{deleted: false}`, it
+  // slipped in, it stays in the conversation and nothing is said. A message
+  // never written to the backend's queue comes back without asking.
+  const backendWithSlipped = (slipped) => {
+    const backend = makeBackend({
+      onMirror: (id, body) =>
+        body.question === "never mirrored" ? json({}, 500) : json({ queue_id: body.queue_id }, 201),
+      onDelete: (url) => json({ deleted: !slipped.some((q) => url.endsWith(`/${q}`)) }),
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    return backend;
+  };
+  const queueIdOf = (backend, question) =>
+    backend.mirrors("7").find((c) => c.body.question === question).body.queue_id;
+  // The conversation answers (its question named), three messages queued.
+  const liveWithQueue = async (backend, slipped) => {
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+    send("7", { question: "still queued" });
+    send("7", { question: "slipped in" });
+    send("7", { question: "never mirrored" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(3));
+    slipped.push(queueIdOf(backend, "slipped in"));
+  };
+  // Every restore that reaches the composer, gathered across reads.
+  const restoredTo = (id, sink) => {
+    sink.push(...takeRestores(id));
+    return sink;
+  };
+
+  it("Stop gives back only what the backend deleted and what it never held, and says nothing", async () => {
+    const slipped = [];
+    const backend = backendWithSlipped(slipped);
+    await liveWithQueue(backend, slipped);
+    const noticeBefore = getSnapshot("7").queueNotice;
+
+    expect(returnQueued("7")).toBe(3);
+    stop("7");
+
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(2));
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1));
+    expect(restored[0].text).toBe("still queued\n\nnever mirrored");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(restoredTo("7", restored)).toHaveLength(1);
+    // No notice: the message is simply in the conversation.
+    expect(getSnapshot("7").queueNotice).toEqual(noticeBefore);
+    expect(backend.queries("7")).toHaveLength(1);
+  });
+
+  it("a click or Arrow Up on a message that slipped in gives nothing back", async () => {
+    const slipped = [];
+    const backend = backendWithSlipped(slipped);
+    await liveWithQueue(backend, slipped);
+    const slippedTurn = getSnapshot("7").queue.find((q) => q.user.content === "slipped in");
+
+    expect(returnQueuedItem("7", slippedTurn.turnId)).toBe(true);
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(takeRestores("7")).toEqual([]);
+
+    // Arrow Up: the last one was never mirrored, it comes back without a
+    // DELETE; the one still queued comes back once the backend deleted it.
+    expect(returnLastQueued("7")).toBe(true);
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1));
+    expect(returnLastQueued("7")).toBe(true);
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(2));
+    expect(restored.map((r) => r.text)).toEqual(["never mirrored", "still queued"]);
+    expect(backend.deletes()).toHaveLength(2);
+  });
+
+  it("a take-back gives back the live message and only the queued ones the backend deleted", async () => {
+    const slipped = [];
+    const backend = backendWithSlipped(slipped);
+    await liveWithQueue(backend, slipped);
+
+    const result = await retract("7", getSnapshot("7").live.turnId);
+
+    expect(result.user.question).toBe("live");
+    expect(result.queued.map((item) => item.question)).toEqual(["still queued", "never mirrored"]);
+    expect(backend.deletes()).toHaveLength(2);
+  });
+
+  it("a failed answer gives back only the queued messages the backend deleted", async () => {
+    const slipped = [];
+    const backend = backendWithSlipped(slipped);
+    await liveWithQueue(backend, slipped);
+
+    backend.stream("7").push({ t: "error", text: "[ERROR] boom" }, { t: "done" });
+    backend.stream("7").end();
+
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1));
+    expect(restored[0].text).toBe("still queued\n\nnever mirrored");
+    expect(backend.queries("7")).toHaveLength(1);
+  });
+
+  it("decides on reconnection when the backend could not answer the DELETE", async () => {
+    const slipped = [];
+    let reachable = false;
+    const backend = makeBackend({
+      onDelete: (url) => {
+        if (!reachable) throw new TypeError("Failed to fetch");
+        return json({ deleted: !slipped.some((q) => url.endsWith(`/${q}`)) });
+      },
+    });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    send("7", { question: "still queued" });
+    send("7", { question: "slipped in" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
+    slipped.push(queueIdOf(backend, "slipped in"));
+
+    returnQueued("7");
+    stop("7");
+    await vi.waitFor(() => expect(backend.deletes().length).toBeGreaterThanOrEqual(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Nothing is decided while the backend cannot say.
+    expect(takeRestores("7")).toEqual([]);
+
+    reachable = true;
+    resumeAfterBackendRestart();
+    const restored = [];
+    await vi.waitFor(() => expect(restoredTo("7", restored)).toHaveLength(1));
+    expect(restored.map((r) => r.text)).toEqual(["still queued"]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(restoredTo("7", restored)).toHaveLength(1);
+  });
+});
+
 describe("a queued message whose turn ends before its question is written", () => {
   const LOST = {
     text: "queued",

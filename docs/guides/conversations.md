@@ -939,7 +939,9 @@ curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {
   with nothing to send is a 422.
 - `DELETE /conversations/queue/{queue_id}` is idempotent: `{"deleted": false}` when the message was
   no longer queued. The renderer deletes a message the user takes back into the composer, and one
-  whose turn was abandoned before its question was written.
+  whose turn was abandoned before its question was written. Its answer decides whether a message
+  taken out of the queue comes back into the composer (see
+  [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)).
 - `GET /conversations/{id}/queue` lists the conversation's queued messages in queue order (404 for
   a conversation that does not exist or is being deleted).
 
@@ -1140,6 +1142,18 @@ back or the connection lost during its preparation, its turn id refused, its bac
 the next start never shows it as sent. A DELETE that fails (one WARNING), or that is due while the
 backend restarts, is asked again when the backend is ready and before the next message is sent.
 
+**The backend decides what comes back.** A message taken out of the queue for the composer (a click
+on it, Arrow Up, Stop, **Take back my message**, a failed answer) comes back only when the backend
+answers its DELETE with `{"deleted": true}`, or when it was never written to the backend's queue
+(an ephemeral conversation, a write that failed). `{"deleted": false}` means the backend no longer
+held it: it was already in the conversation (sent, or slipped into the answer being written). It
+does not come back, no notice is shown, and the page reads the conversation again, where the
+message is an ordinary one (one INFO line, `... was already in the conversation: not given back`).
+The messages taken out together come back together, in order, once every DELETE has answered. A
+DELETE that gets no answer decides when it is asked again: the message comes back into the composer
+then, or stays in the conversation. A body that does not say `false` counts as deleted, so a
+message is never lost.
+
 At every start and window reload, the renderer calls `POST /erudi/conversations/queue/settle` once
 (`frontend/src/shared/turns/queueSettle.js`) before any page reads a conversation (`App.jsx` keeps
 the loading screen until it answers) and before the turn store sends anything: the messages the
@@ -1171,7 +1185,10 @@ after waits only for the rest of that load. The page's read of the rows at the t
 land before that write, so it reads them again 0.3, 1, 3, 7 and 15 seconds after the stop, then every
 10 seconds for about two minutes (then one warning in the log), until the row appears. A read already in flight is never overtaken, a turn that ended with `done` is not waited
 for, and neither is a turn whose question was never written or that persisted nothing. The messages queued in this conversation leave the
-queue and come back into the composer, in order, above anything typed (nothing is sent).
+queue and come back into the composer, in order, above anything typed (nothing is sent), except a
+message the backend no longer held, which stays in the conversation (see "The backend decides what
+comes back" in
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)).
 
 Escape is a reflex key and acts only when nothing else claims it. It does nothing when a modal
 dialog is open (every overlay carries `role="dialog"` and `aria-modal="true"` and closes on Escape
