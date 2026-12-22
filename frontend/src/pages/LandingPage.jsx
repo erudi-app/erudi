@@ -293,7 +293,6 @@ export default function LandingPage() {
     } catch (err) {
       setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
     } finally {
-      await new Promise((resolve) => setTimeout(resolve, 600));
       setModelsLoading(false);
     }
   };

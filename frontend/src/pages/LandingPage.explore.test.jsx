@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 // Explore-panel behavior of LandingPage beyond the delete/download suites:
 // the remote catalog feeds the recommended rail (certified picks deduped
@@ -211,11 +211,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// `reloadLocalModels` holds its spinner 600 ms before it lets the sidebar
-// reload: tests that wait for that reload fake setTimeout alone (Testing
-// Library's polling keeps its real setInterval) and step over the delay.
-const fakeReloadDelay = () => vi.useFakeTimers({ toFake: ["setTimeout"] });
-const passReloadDelay = () => act(() => vi.advanceTimersByTimeAsync(600));
+// `reloadLocalModels` must not sit behind a fixed wait: these tests freeze
+// setTimeout (Testing Library's polling keeps its real setInterval) and never
+// advance it, so a timer between the action and the reload would hang them.
+const freezeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout"] });
 
 describe("LandingPage explore catalog (#122)", () => {
   it("recommends certified picks once (deduped against flagships) and names the chip", async () => {
@@ -382,9 +381,8 @@ describe("LandingPage installed list refresh", () => {
     expect(model.name).toBe("Qwen2.5 7B Instruct");
 
     const before = localCalls().length;
-    fakeReloadDelay();
+    freezeTimers();
     const completed = callbacks.onComplete();
-    await passReloadDelay();
     await completed;
     expect(sectionReloadSpy).toHaveBeenCalledTimes(1);
     expect(localCalls().length).toBe(before + 1);
@@ -414,7 +412,7 @@ describe("LandingPage local card actions", () => {
 
     fireEvent.click(screen.getByTitle("Delete model"));
     const confirm = await screen.findByText("confirm-delete");
-    fakeReloadDelay();
+    freezeTimers();
     fireEvent.click(confirm);
 
     await vi.waitFor(() =>
@@ -424,9 +422,6 @@ describe("LandingPage local card actions", () => {
     );
     fireEvent.click(screen.getByText("close-success"));
     expect(screen.queryByText(/Success:/)).toBeNull();
-    // The sidebar reload runs after the 600ms reload spinner delay.
-    expect(sectionReloadSpy).not.toHaveBeenCalled();
-    await passReloadDelay();
     await vi.waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled());
   });
 
@@ -482,7 +477,7 @@ describe("LandingPage assistant re-bind (#225)", () => {
   };
 
   it("POSTs the new base id, shows the success modal and reloads the sidebar", async () => {
-    await openPickerAndChoose({ beforeChoosing: fakeReloadDelay });
+    await openPickerAndChoose({ beforeChoosing: freezeTimers });
 
     await vi.waitFor(() =>
       expect(
@@ -494,9 +489,6 @@ describe("LandingPage assistant re-bind (#225)", () => {
     );
     expect(rebindCall[1].method).toBe("POST");
     expect(JSON.parse(rebindCall[1].body)).toEqual({ new_base_llm_id: 5 });
-    // The sidebar reload runs after the 600ms reload spinner delay.
-    expect(sectionReloadSpy).not.toHaveBeenCalled();
-    await passReloadDelay();
     await vi.waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled());
   });
 
