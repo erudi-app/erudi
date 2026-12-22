@@ -307,7 +307,7 @@ Other modules in the layer:
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
 | `reasoning_effort.py` | The five reasoning-effort levels and how each is delivered on a given model (`src/engines/reasoning_lever.py` reads that model's lever) |
-| `middleware.py` | Summarization and related agent middleware, among them the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, and between a tool result and the user message after it, in the request only, for a model whose template requires it: `src/engines/alternation_capability.py` probes each rule) |
+| `middleware.py` | Summarization and related agent middleware, among them the image sends (every image of a text-only model as its `[image]` marker; only the last image for a model that reads one image per request, every image otherwise, until a summary absorbs it), the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, and between a tool result and the user message after it, in the request only, for a model whose template requires it: `src/engines/alternation_capability.py` probes each rule) |
 | `mid_turn.py` | The messages that slip into an answer at its tool steps: the source the conversation service implements (`src/domains/conversations/mid_turn.py`), the turn's registry of what slipped in, and the turn scope that keeps the turn's bounds on its question (`last_human_index`) |
 | `model_factory.py` | Builds the chat client pointed at the engine's child server |
 | `chat_model.py` | `Erudi_Chat_OpenAI`: the `ChatOpenAI` subclass carrying the streaming budgets and the servers' dedicated reasoning field |

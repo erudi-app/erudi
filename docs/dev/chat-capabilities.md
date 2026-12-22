@@ -21,4 +21,4 @@ scenario. How to change the plan: [Contracts and registries](contracts.md).
 | `take_back_last` | Take back the last exchange: the last message and everything after it leave the screen and the model's memory, and the message returns to the input with its images and documents. | 1.5.0 | active | PR-3, PR-5 | CH-T1, CH-T2, CH-T3 |
 | `tool_result_memory` | Web and knowledge-base search results stay in the model's context until a compaction absorbs them; only the technical details of the calls leave. | 1.5.0 | active | PR-4 | CH-W1, CH-W2 |
 | `mid_turn_insert` | A message sent while an answer is being written slips into the turn at the next tool boundary, as a message of its own. | 1.5.0 | active | PR-7 | CH-M1, CH-M2, CH-M3, CH-M4, CH-M5, CH-M6 |
-| `image_memory` | Images are counted at their real cost and stay in the context until a summary absorbs them. | 1.5.0 | planned | PR-IMG-2 | CH-I1, CH-I2, CH-I3, CH-I4 |
+| `image_memory` | Images are counted at their real cost and stay in the context until a summary absorbs them. | 1.5.0 | active | PR-IMG-2 | CH-I1, CH-I2, CH-I3, CH-I4 |

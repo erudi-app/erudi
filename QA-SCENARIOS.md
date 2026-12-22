@@ -277,7 +277,9 @@ non-functional behavior.
 - [ ] When I change the **global** web-search default in Settings, then existing conversations keep their own switch unchanged; only conversations created afterwards on models without saved defaults inherit the new default.
 
 **Multimodal / multi-turn**
-- [ ] When I send an image on a vision model, then it is used for that turn and **carried forward** on later turns so a follow-up ("what colour is his hair?") works without re-attaching; as soon as I send a **newer** image, every older one collapses to an `[image]` marker in the model's context (at most one turn's images ever reach the model), while the display keeps all images.
+- [ ] When I send an image on a vision model, then it is used for that turn and **carried forward** on later turns so a follow-up ("what colour is his hair?") works without re-attaching; when I send a **second** image a turn later and then, two turns after that, ask about the **first** one, the model still sees it (every image stays in the model's context until a summary absorbs it), and the display keeps all images.
+- [ ] *(Apple Silicon)* When I send an image, then another one a turn later, on a model that reads **one image per request** (Llama 3.2 Vision or LLaVA 1.6), then both turns answer normally (never an error turn) and the model answers about the latest image; the earlier one is only mentioned to it.
+- [ ] When a conversation with images **compacts** (lower its compaction threshold, or run /compact), then the summary holds one sentence per image it absorbed, attached to the message that carried it; on a conversation moved from a vision model to a **text-only** model, the compaction still succeeds and the summary only mentions the images.
 - [ ] When I reload a conversation with **file-attached** images, then the thumbnails re-render (for images still present on disk).
 - [ ] When I reload a conversation whose image was **pasted from the clipboard**, then the image shows again, because pasted images are kept in `pasted-images/` in the data folder (a file that is no longer an image shows "Image not shown: …", see the scenario on stored images above).
 - [ ] When an attached image's original file was **moved/deleted**, then that image quietly shows nothing on reload (no broken-image artifact).
@@ -285,6 +287,8 @@ non-functional behavior.
 
 - [ ] *(Apple Silicon)* When I send a **12-megapixel phone photo** on a Qwen3-VL or Qwen3.5 model and open **/context**, then **Messages** has grown by about 2,900 tokens for the photo (never about 85); after its answer, `backend.log` (with `ERUDI_LOG_LEVEL=DEBUG`) has one `Image cost measured:` line whose `measured` is within half and twice its `formula`; and on a small window (a 9B model on a 16 GB Mac), a photo sent into a long conversation makes it **compact** first, never an overflow error turn.
 - [ ] When I switch a conversation that holds a photo from a Qwen vision model to a **Gemma 3** model (or the other way) and open **/context**, then the photo counts the new model's cost (256 tokens on Gemma 3), not the old one's.
+- [ ] *(Apple Silicon)* Four measurements, recorded in the QA run notes: a 12-megapixel photo on **Qwen3.5-4B** (16 GB) runs and /context counts it about 2,900 tokens; `cache_read` in `memory_calibration.json` on a follow-up after an image; the vision encoder's time per capture, per family; and the machine's **peak memory** with four images kept in the conversation.
+- [ ] *(NVIDIA)* One conversation with two images in two turns on a real vision model: the second turn's answer can speak of the first image.
 
 **Attached documents**
 - [ ] When I drag a `.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt` or `.md` file onto the composer (or pick it with the attach button), then a chip with its name appears, and asking "what does it say?" produces an answer grounded in that file's content.

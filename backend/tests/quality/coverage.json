@@ -38,7 +38,7 @@
     "image_memory": {
       "description": "Images are counted at their real cost and stay in the context until a summary absorbs them.",
       "release": "1.5.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-IMG-2"],
       "scenarios": ["CH-I1", "CH-I2", "CH-I3", "CH-I4"]
     }

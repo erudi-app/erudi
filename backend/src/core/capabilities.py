@@ -25,6 +25,7 @@ BASE = "base"
 APP_CAPABILITIES: frozenset[str] = frozenset(
     {
         "edit_message",
+        "image_memory",
         "mid_turn_insert",
         "regenerate_any_answer",
         "take_back_last",
