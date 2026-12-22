@@ -2728,8 +2728,8 @@ the prompt names it
 Another middleware runs alongside it, on the replayed state before the model is called: past
 knowledge-base and web results lose their instruction lines (see
 [Search results in later turns](#search-results-in-later-turns)). Images stay as they were sent
-(see [How long an image stays](#how-long-an-image-stays)), but on a model that reads one image per
-request.
+(see [How long an image stays](#how-long-an-image-stays)), except on a model that reads one image
+per request.
 
 A thread can hold several user messages in a row: the queued messages the settle put back (see
 [Queued messages](#queued-messages)), then the next question; two messages that

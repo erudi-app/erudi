@@ -14,7 +14,8 @@
  * file. On Windows and Linux the app runs llama.cpp and the vision fixture is
  * a GGUF with its projector; the one-image family is an MLX one (mlx-vlm's
  * single-image models), so CH-I4 runs on macOS only, where the app runs the
- * MLX engine.
+ * MLX engine: in the macOS end-to-end run at the release tag (E6), never in a
+ * job on a pull request.
  */
 import path from "node:path";
 import { randomUUID } from "node:crypto";

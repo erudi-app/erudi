@@ -85,6 +85,10 @@ job summary has one section per launch (`End-to-end: relaunch (launch 2 of
 
 A new spec joins the group whose starting state it needs, or a new group.
 
+`images.spec.js` runs CH-I1 to CH-I3 on Windows and Linux (the vision fixture is a GGUF) and CH-I4,
+a family that reads one image per request, on macOS only (it needs the MLX engine): CH-I4 runs in
+the macOS end-to-end run at the release tag (E6), and no job on a pull request runs it.
+
 ## What the launcher hands the suite
 
 `launch_packaged_app.py <app> --e2e --data-root <dir> [--xvfb] --command-cwd frontend -- <command>`
