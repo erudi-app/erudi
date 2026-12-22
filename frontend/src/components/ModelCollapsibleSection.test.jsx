@@ -47,13 +47,12 @@ const listResponse = (models) => ({ ok: true, json: async () => models });
 const deleteCalls = () =>
   tracedFetchMock.mock.calls.filter(([, opts]) => opts?.method === "DELETE");
 
-// The component keeps its loading spinner for an extra second after the fetch
-// resolves. Only setTimeout is faked (waitFor and framer-motion poll through
-// other clocks), and this lets the fake second pass once the fetch has settled,
-// then hands back the real clock: RTL's waitFor and findBy* wait on a setTimeout
-// of their own, which a fake clock would leave pending.
+// The list must settle as soon as the fetch does: setTimeout is frozen and never
+// advanced, so a fixed wait between the fetch and the rows would keep the
+// spinner up and fail the test. The real clock comes back afterwards because
+// RTL's waitFor and findBy* wait on a setTimeout of their own.
 const finishLoading = async () => {
-  await act(() => vi.advanceTimersByTimeAsync(1000));
+  await act(async () => {});
   vi.useRealTimers();
 };
 
@@ -144,6 +143,27 @@ describe("ModelCollapsibleSection fetch & render", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(1));
     expect(String(tracedFetchMock.mock.calls[0][0])).toContain("/llms/local");
+  });
+
+  it("keeps the rows on screen while a refresh is in flight", async () => {
+    tracedFetchMock.mockImplementation(async () => listResponse(localModels));
+    render(<ModelCollapsibleSection kind="local" />);
+    await finishLoading();
+
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    tracedFetchMock.mockClear();
+    tracedFetchMock.mockImplementation(async () => {
+      await gate;
+      return listResponse(localModels);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh installed models" }));
+    await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(1));
+
+    expect(screen.queryByText("Loading models...")).toBeNull();
+    expect(screen.getByText("gemma-270m")).toBeDefined();
+    release();
+    await waitFor(() => expect(screen.getByText("gemma-270m")).toBeDefined());
   });
 
   it("shows an error when the refresh returns a non-ok response", async () => {
