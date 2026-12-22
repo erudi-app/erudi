@@ -26,10 +26,14 @@ on:
   pull_request:
   merge_group:
 
-# A superseded run teaches us nothing: cancel it when a new commit arrives.
-# Never on main or in the queue, where every run must complete.
+# A superseded run teaches us nothing: on a pull request, a new commit cancels
+# the running one. GitHub also drops a PENDING run of a group when a newer one
+# queues, whatever cancel-in-progress says, so a push (main or a tag) gets a
+# group of its own commit: every merged commit keeps its run, macOS leg
+# included (the only macOS run a merged commit gets, the queue having none).
+# A queue entry already has a ref of its own.
 concurrency:
-  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -295,9 +299,9 @@ jobs:
   # macOS runs the same steps on every pull request (advisory: not a required
   # check), on pushes to main and on release tags, and never in the merge
   # queue: GitHub's hosted macOS runners are scarce, and a queue waiting for
-  # one holds every pull request behind it. The macOS gate before a pull
-  # request is queued is the maintainer's full local run of the backend suite
-  # on a Mac, recorded on the pull request with the commit it ran on. GitHub
+  # one holds every pull request behind it. Before queuing a pull request, the
+  # maintainer runs the full backend suite on a Mac and notes the run, with its
+  # commit, on the pull request; nothing in CI enforces it. GitHub
   # cannot drop one `include` entry by event, and a job-level `if` cannot read
   # `matrix`, hence a job of its own.
   backend-ci-macos:

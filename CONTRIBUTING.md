@@ -372,9 +372,10 @@ Run the same gates CI runs, locally, before you push.
 **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, blocking on
 `ubuntu-latest` and `windows-latest`). Its `macos-15` leg runs on your pull request
 too, as an advisory check, but never in the merge queue: GitHub's hosted macOS
-runners are scarce. Before a pull request is queued, the maintainer runs the full
-backend suite on a Mac and records the run as a comment on the pull request, with
-the commit it ran on:
+runners are scarce. Before queuing a pull request, the maintainer runs the full
+backend suite on a Mac and notes the run, with its commit, in a comment on the pull
+request. Nothing in CI enforces that run; every merged commit then gets its macOS
+run on `main`. The commands:
 
 ```bash
 ruff check backend scripts tools

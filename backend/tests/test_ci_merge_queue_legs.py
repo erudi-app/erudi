@@ -1,11 +1,12 @@
 """Which legs of backend-ci and app-build-smoke run on which event.
 
-The required checks of `main` are the Linux and Windows legs of backend-ci,
-frontend-ci and the Windows leg of app-build-smoke. The macOS legs are
+Of the required checks of `main`, three come from these workflows: the
+Linux and Windows legs of backend-ci and the Windows leg of app-build-smoke
+(the fourth, frontend-ci, is out of this file's scope). The macOS legs are
 advisory and never run in the merge queue (GitHub's hosted macOS runners are
 scarce); they still run on pull requests, and backend-ci's on pushes to main
 and release tags. Each macOS leg is a job of its own whose steps alias the
-gate job's (YAML anchors), so the checks keep their names byte for byte: a
+gate job's (YAML anchors: the same objects once loaded), so the checks keep their names byte for byte: a
 renamed required check never reports, and the queue waits on it forever.
 
 The job-level `if` expressions are evaluated here for each event, so what is
@@ -132,7 +133,8 @@ def test_the_macos_job_runs_the_gate_jobs_steps(name, shared):
     gate, macos = _load(name)["jobs"].values()
     assert gate["name"] == macos["name"]
     for key in shared:
-        assert gate[key] is macos[key] or gate[key] == macos[key], (name, key)
+        # An alias loads as the very object of its anchor: a copy would drift.
+        assert gate[key] is macos[key], (name, key)
     legs = [leg["os"] for leg in gate["strategy"]["matrix"]["include"]]
     assert legs and not any(os.startswith("macos") for os in legs)
     assert [leg["os"] for leg in macos["strategy"]["matrix"]["include"]] == ["macos-15"]
