@@ -95,7 +95,7 @@ Warning:
     Long generations (>60s) may cause connection timeouts.
 """
 
-from typing import Annotated, List
+from typing import Annotated, List, Optional
 
 from fastapi import Depends, APIRouter, Path, Query, Response
 from fastapi.concurrency import run_in_threadpool
@@ -132,6 +132,7 @@ from src.domains.conversations.schemas import (
 from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.conversations.services import ConversationService
+from src.domains.conversations.truncation import summarized_zone_boundary_row_id
 from src.domains.conversations.turns import conversation_turns
 from src.entities.Llm import Llm
 from src.ingestion.embedder_child import prewarm_embedder
@@ -279,6 +280,11 @@ async def get_messages_by_conversation(
                 {"id": 2, "role": "assistant", "content": "Hi there!"}
               ]
 
+    Each message says whether it sits above the conversation's
+    summarized-zone boundary (``summarized``: the gestures are refused
+    there), from the same rule the gestures apply (``_message_responses``),
+    evaluated once per read.
+
     Read only: a truncation an edit left half-done is detected (one WARNING
     per key) and never repaired here -- a GET deletes no rows and never races
     a gesture in flight; the next gesture or turn repairs
@@ -287,10 +293,38 @@ async def get_messages_by_conversation(
     logger.debug(f"Fetching messages for conversation {conversation_id}")
     await service.warn_pending_truncation(conversation_id)
     # Read-only operation, no commit needed
-    return await run_in_threadpool(
+    rows = await run_in_threadpool(
         service.message_repo.get_messages_by_conversation,
         conversation_id,
     )
+    return _message_responses(rows)
+
+
+def _message_responses(rows) -> List[MessageResponse]:
+    """``rows`` (a conversation's messages, in insertion order) as
+    ``MessageResponse``s, each saying whether it sits in the summarized zone
+    (``summarized``) -- the boundary
+    (``truncation.summarized_zone_boundary_row_id``) evaluated once for the
+    whole read. A user row carries its own position against the boundary; an
+    answer takes its question's value, since the gesture an answer offers
+    (regenerating it) is decided on its question -- the answer carrying an
+    unresolved marker (a ``/compact`` separator, a 1.4.x one) sits at the
+    boundary itself while its question is frozen. An answer with no question
+    before it falls back to its own position."""
+    boundary_row_id = summarized_zone_boundary_row_id(rows)
+    responses = []
+    question_in_zone: Optional[bool] = None
+    for row in rows:
+        in_zone = boundary_row_id is not None and row.id < boundary_row_id
+        if row.sender == "user":
+            question_in_zone = in_zone
+            summarized = in_zone
+        else:
+            summarized = in_zone if question_in_zone is None else question_in_zone
+        message = MessageResponse.model_validate(row)
+        message.summarized = summarized
+        responses.append(message)
+    return responses
 
 
 @router.get("/", response_model=List[ConversationResponse])
@@ -505,7 +539,13 @@ async def get_conversation_by_id(
     # Opening a conversation whose assistant has a Knowledge Base pre-starts
     # the embedding child (#594), so the first KB use does not pay the spawn.
     await run_in_threadpool(_prewarm_kb_embedder, db, getattr(conversation, "llm_id", None))
-    return conversation
+    # The same per-message ``summarized`` flags as ``fetch_messages``, from
+    # one boundary evaluation (the relationship is ordered by id).
+    response = await run_in_threadpool(
+        lambda: ConversationWithMessagesResponse.model_validate(conversation, from_attributes=True)
+    )
+    response.messages = await run_in_threadpool(_message_responses, conversation.messages)
+    return response
 
 
 @router.post("/", response_model=ConversationResponse, status_code=201)
@@ -784,7 +824,7 @@ async def query_and_respond(
             another question follows it; for an edit, 409 (``reason:
             nothing_to_edit``) when the named message is no user row of the
             conversation, 409 (``reason: summarized_zone``) when its row is
-            above the last compaction marker, 409 (``reason:
+            above the summarized-zone boundary, 409 (``reason:
             history_unclear``) when it cannot be matched with the thread;
             nothing is written.
         ConversationNotFoundException: 404 for a regenerate or an edit in an
@@ -892,9 +932,11 @@ async def retract_turn(
     neither store held the turn, nothing removed; ``title_reset``: no message
     is left, the name is the default one). Errors: 404 unknown conversation,
     or one being deleted; 409 ``STATE_CONFLICT`` (``detail.reason:
-    "not_last_turn"``) when another question follows the turn, nothing
-    written; 422 when ``client_turn_id`` is not a UUID in its canonical
-    8-4-4-4-12 form (either case: one UUID is one name); 500
+    "not_last_turn"``) when another question follows the turn, or
+    (``detail.reason: "summarized_zone"``) when the turn sits above the
+    summarized-zone boundary -- a summary holds its question -- either way
+    nothing written; 422 when ``client_turn_id`` is not a UUID in its
+    canonical 8-4-4-4-12 form (either case: one UUID is one name); 500
     ``DATABASE_ERROR`` when the thread write runs past its bound (the table
     is untouched).
     """

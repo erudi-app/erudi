@@ -1988,6 +1988,88 @@ class TestConversationEndpoints:
         assert messages[0]["content"] == "Hello"
         assert messages[1]["content"] == "Hi there"
 
+    @staticmethod
+    def _seed_zone_rows(client, mock_llm, test_db_session, marker: dict) -> int:
+        """Two exchanges, the second answer carrying ``marker``."""
+        turn_1 = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+        turn_2 = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
+        create_response = client.post(
+            "/erudi/conversations/", json={"llm_id": mock_llm.id, "name": "Zone"}
+        )
+        conversation_id = create_response.json()["id"]
+        repo = MessageRepository(test_db_session)
+        repo.create_message(
+            conversation_id=conversation_id, content="q1", sender="user", client_turn_id=turn_1
+        )
+        repo.create_message(conversation_id=conversation_id, content="a1", sender="llm")
+        repo.create_message(
+            conversation_id=conversation_id, content="q2", sender="user", client_turn_id=turn_2
+        )
+        repo.create_message(
+            conversation_id=conversation_id, content="a2", sender="llm", trace=[marker]
+        )
+        test_db_session.commit()
+        return conversation_id
+
+    _ZONE_MARKER = {"t": "compaction", "phase": "done", "summarized": 2, "reason": "length"}
+
+    def test_fetch_messages_says_which_rows_are_summarized(self, client, mock_llm, test_db_session):
+        """``summarized``: whether the row sits above the conversation's
+        summarized-zone boundary (``truncation.in_summarized_zone`` -- the
+        rule that refuses editing, regenerating and taking back there), what
+        an interface hides those gestures by without re-reading the markers.
+        An answer takes its question's value: the gesture an answer offers
+        (regenerating it) is decided on its question."""
+        turn_2 = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
+        conversation_id = self._seed_zone_rows(
+            client, mock_llm, test_db_session, {**self._ZONE_MARKER, "kept_from": turn_2}
+        )
+
+        response = client.get(f"/erudi/conversations/{conversation_id}/fetch_messages")
+
+        assert response.status_code == status.HTTP_200_OK
+        flags = [(m["content"], m["summarized"]) for m in response.json()]
+        assert flags == [("q1", True), ("a1", True), ("q2", False), ("a2", False)]
+
+    @pytest.mark.parametrize(
+        "marker",
+        [
+            pytest.param({**_ZONE_MARKER, "manual": True}, id="compact-separator"),
+            pytest.param(_ZONE_MARKER, id="marker-stored-by-1.4"),
+        ],
+    )
+    def test_the_answer_of_an_unresolved_marker_takes_its_questions_value(
+        self, client, mock_llm, test_db_session, marker
+    ):
+        """A ``/compact`` separator or a 1.4.x marker bounds the zone at its
+        own row: its question is frozen, so regenerating that answer is
+        refused -- the answer must say ``summarized`` like its question,
+        although its own id is not below the boundary."""
+        conversation_id = self._seed_zone_rows(client, mock_llm, test_db_session, marker)
+
+        response = client.get(f"/erudi/conversations/{conversation_id}/fetch_messages")
+
+        assert response.status_code == status.HTTP_200_OK
+        flags = [(m["content"], m["summarized"]) for m in response.json()]
+        assert flags == [("q1", True), ("a1", True), ("q2", True), ("a2", True)]
+
+    def test_the_conversation_read_carries_the_same_summarized_flags(
+        self, client, mock_llm, test_db_session
+    ):
+        """``GET /conversations/{id}`` serves the same messages as
+        ``fetch_messages``: its ``summarized`` comes from the same rule,
+        evaluated once per read."""
+        turn_2 = "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
+        conversation_id = self._seed_zone_rows(
+            client, mock_llm, test_db_session, {**self._ZONE_MARKER, "kept_from": turn_2}
+        )
+
+        response = client.get(f"/erudi/conversations/{conversation_id}")
+
+        assert response.status_code == status.HTTP_200_OK
+        flags = [(m["content"], m["summarized"]) for m in response.json()["messages"]]
+        assert flags == [("q1", True), ("a1", True), ("q2", False), ("a2", False)]
+
     def test_get_messages_endpoint_returns_a_100k_char_message_intact(
         self, client, mock_llm, test_db_session
     ):
