@@ -747,6 +747,7 @@ function QuestionInputBody({
           onPaste={handlePaste}
           disabled={disabled}
           data-composer-input=""
+          data-testid="composer-input"
           style={{ maxHeight: "160px" }}
           className={[
             "w-full bg-transparent px-3 md:px-4 py-3 md:py-4",
@@ -763,6 +764,7 @@ function QuestionInputBody({
             // keeps the partial answer; Enter still sends (and queues).
             <button
               onClick={onStop}
+              data-testid="composer-stop"
               className="inline-flex items-center justify-center p-2 text-white/70 hover:text-white transition"
               aria-label={effectiveStopLabel}
               title={effectiveStopLabel}
@@ -772,6 +774,7 @@ function QuestionInputBody({
           ) : (
             <button
               onClick={handleSend}
+              data-testid="composer-send"
               disabled={!canSend}
               className={[
                 "inline-flex items-center justify-center",

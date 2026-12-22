@@ -114,6 +114,11 @@ DEFAULT_COMMAND_TIMEOUT_SECONDS = 480
 XVFB_START_SECONDS = 20
 KILL_WAIT_SECONDS = 30
 BACKEND_GONE_WAIT_SECONDS = 15
+# One request of the close: a DevTools call (the page list, a page's close)
+# and a probe of the backend's health.
+CDP_REQUEST_SECONDS = 5
+BACKEND_PROBE_SECONDS = 2.0
+XVFB_STOP_SECONDS = 10
 _T0 = time.monotonic()
 
 
@@ -264,12 +269,14 @@ def close_pages(cdp_port: int) -> None:
     if not isinstance(cdp_port, int) or cdp_port <= 0:
         raise ValueError(f"no DevTools port to close pages on: {cdp_port!r}")
     base = f"http://127.0.0.1:{cdp_port}"
-    with urllib.request.urlopen(f"{base}/json/list", timeout=5) as response:
+    with urllib.request.urlopen(f"{base}/json/list", timeout=CDP_REQUEST_SECONDS) as response:
         targets = json.loads(response.read())
     for target in targets:
         if target.get("type") == "page":
             try:
-                with urllib.request.urlopen(f"{base}/json/close/{target['id']}", timeout=5):
+                with urllib.request.urlopen(
+                    f"{base}/json/close/{target['id']}", timeout=CDP_REQUEST_SECONDS
+                ):
                     pass
             except OSError:
                 # The app may exit while answering its last close request.
@@ -504,9 +511,12 @@ def _check_shutdown(proc, data_root, args, result) -> None:
         deadline = (
             time.monotonic() + BACKEND_GONE_WAIT_SECONDS
         )  # the backend's own moment to release the port
-        while poll_http(url, timeout=0, request_timeout=2.0).ok and time.monotonic() < deadline:
+        while (
+            poll_http(url, timeout=0, request_timeout=BACKEND_PROBE_SECONDS).ok
+            and time.monotonic() < deadline
+        ):
             time.sleep(1)
-        backend_gone = not poll_http(url, timeout=0, request_timeout=2.0).ok
+        backend_gone = not poll_http(url, timeout=0, request_timeout=BACKEND_PROBE_SECONDS).ok
         if not backend_gone:
             result["errors"].append("backend still answers after the app exited")
     leftovers = leftover_postmasters(data_root)
@@ -772,7 +782,7 @@ def _launch(args, data_root, result) -> dict:
         if xvfb is not None:
             xvfb.terminate()
             try:
-                xvfb.wait(timeout=10)
+                xvfb.wait(timeout=XVFB_STOP_SECONDS)
             except subprocess.TimeoutExpired:
                 xvfb.kill()
     if result["errors"] or not suite_ok(result):

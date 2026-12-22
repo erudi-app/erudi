@@ -238,6 +238,8 @@ function buildSnapshot(record) {
     settled: record.settled,
     queue: record.queue.map((item) => ({
       turnId: item.turnId,
+      // The name of its mirror row (`POST .../queue`), shown on its bubble.
+      queueId: item.queueId,
       user: userBubbleOf(item),
       regenerate: Boolean(item.regenerate),
     })),

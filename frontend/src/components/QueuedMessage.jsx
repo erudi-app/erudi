@@ -20,6 +20,7 @@ export default function QueuedMessage({
   attachmentNames,
   bubbleClassName,
   onPullBack,
+  queueId,
 }) {
   const { t } = useTranslation();
   const hintId = useId();
@@ -45,7 +46,11 @@ export default function QueuedMessage({
   };
 
   return (
-    <div className="flex flex-col items-end mb-2">
+    <div
+      data-testid="queued-message"
+      data-queue-id={queueId}
+      className="flex flex-col items-end mb-2"
+    >
       <div
         role="button"
         tabIndex={0}
@@ -109,4 +114,7 @@ QueuedMessage.propTypes = {
   // The user bubble's look, from the page.
   bubbleClassName: PropTypes.string.isRequired,
   onPullBack: PropTypes.func.isRequired,
+  // The name of its mirror row in the backend's queue (the turn store's
+  // `queueId`), for the end-to-end suite's wait on it.
+  queueId: PropTypes.string,
 };

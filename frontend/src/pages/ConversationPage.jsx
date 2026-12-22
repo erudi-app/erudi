@@ -94,6 +94,7 @@ import { splitInterruptedAnswer } from "../utils/interruptedAnswer";
 import { apiErrorCodeMessage, failureForLog, requestErrorText } from "../utils/apiErrors";
 import {
   automaticCompactions,
+  curatedErrorOf,
   errorDetailOf,
   hasStripEvents,
   manualCompactions,
@@ -413,7 +414,11 @@ const turnTail = (snapshot, fetched) => {
     if (queued.regenerate) {
       continue;
     }
-    tail.push({ ...userBubble(queued.turnId, queued.user), queuedTurnId: queued.turnId });
+    tail.push({
+      ...userBubble(queued.turnId, queued.user),
+      queuedTurnId: queued.turnId,
+      queueId: queued.queueId,
+    });
   }
   // The message being taken back stays, dimmed, until the backend answers.
   if (retracting) {
@@ -1710,6 +1715,7 @@ export default function ConversationPage() {
                     attachmentNames={attachmentNames}
                     bubbleClassName={bubbleClass}
                     onPullBack={() => pullBackQueued(msg.queuedTurnId)}
+                    queueId={msg.queueId}
                   />
                 );
               }
@@ -1717,6 +1723,16 @@ export default function ConversationPage() {
               return (
                 <div
                   key={msg.id}
+                  // What the end-to-end suite reads of a message
+                  // (frontend/e2e/README.md): who wrote it, its stored row
+                  // (none while it is only the store's), and its state.
+                  data-testid="message"
+                  data-sender={isUser ? "user" : "assistant"}
+                  data-row-id={typeof msg.id === "number" ? msg.id : undefined}
+                  data-streaming={Boolean(msg.streaming)}
+                  data-error={isError}
+                  data-interrupted={isInterrupted}
+                  data-curated-kind={isUser ? undefined : curatedErrorOf(msg.trace)?.kind}
                   aria-busy={msg.retracting || undefined}
                   className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting ? "opacity-60" : ""}`}
                 >
@@ -1770,6 +1786,7 @@ export default function ConversationPage() {
                       msg.imageRefusals?.length > 0 ||
                       showTypingIndicator) && (
                       <div
+                        data-testid="message-bubble"
                         className={`break-words w-fit max-w-[75%] p-4 rounded-2xl overflow-wrap break-word ${bubbleClass}`}
                       >
                         {showTypingIndicator ? (
@@ -1858,7 +1875,10 @@ export default function ConversationPage() {
                     </div>
                   )}
                   {isInterrupted && (
-                    <div className="mr-auto px-1 text-xs italic text-[var(--ink-faint)]">
+                    <div
+                      data-testid="message-interrupted"
+                      className="mr-auto px-1 text-xs italic text-[var(--ink-faint)]"
+                    >
                       {t("chat:message.interrupted")}
                     </div>
                   )}
