@@ -432,3 +432,127 @@ def test_the_rendering_check_is_real():
             _roles([SystemMessage("s"), HumanMessage("a"), HumanMessage("b")]),
             add_generation_prompt=True,
         )
+
+
+# =====================================================================
+# A message slipped in at a tool boundary, on the strict Mistral template
+# =====================================================================
+
+
+def _openai_roles(messages) -> list:
+    """The request as the local server receives it (the OpenAI message
+    shapes, tool calls and results included)."""
+    import json
+
+    out = []
+    for m in messages:
+        if m.type == "system":
+            out.append({"role": "system", "content": m.content})
+        elif m.type == "human":
+            out.append({"role": "user", "content": m.content})
+        elif m.type == "tool":
+            out.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.content})
+        elif m.tool_calls:
+            calls = [
+                {
+                    "id": c["id"],
+                    "type": "function",
+                    "function": {"name": c["name"], "arguments": json.dumps(c["args"])},
+                }
+                for c in m.tool_calls
+            ]
+            out.append({"role": "assistant", "content": m.content, "tool_calls": calls})
+        else:
+            out.append({"role": "assistant", "content": m.content})
+    return out
+
+
+class _ToolRenderingModel(ToolableFakeChatModel):
+    """Renders each request, tool calls and results included, through the
+    model's chat template: a template error fails the call."""
+
+    template: object = None
+    seen: list = []
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        rendered = _openai_roles(messages)
+        self.seen.append([m["role"] + ("(call)" if m.get("tool_calls") else "") for m in rendered])
+        self.template.apply_chat_template(rendered, add_generation_prompt=True)
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+class _TwoSlipped:
+    """A ``MidTurnSource`` giving two messages at the first boundary."""
+
+    def __init__(self):
+        self.batches = [["first", "second"]]
+
+    async def read(self):
+        from src.agents.mid_turn import SlippedCandidate
+
+        batch = self.batches.pop(0) if self.batches else []
+        ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
+        return [SlippedCandidate(i, text) for i, text in zip(ids, batch)]
+
+    async def take(self, candidates):
+        from src.agents.mid_turn import SlippedMessage
+
+        return [SlippedMessage(c.queue_id, n, c.content, []) for n, c in enumerate(candidates)]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "template_name, separated",
+    [("mistral-v0.3-tools.jinja", True), ("qwen2.5-instruct.jinja", False)],
+)
+async def test_messages_slipped_in_after_a_tool_result_render_on_every_template(
+    monkeypatch, template_name, separated
+):
+    from src.agents.runner import AgentRunner, GenParams
+    from src.agents.tools import calculator
+
+    engine, template = _engine_with(template_name)
+    monkeypatch.setattr(config, "LLM_Engine", engine)
+    call = {"name": "calculator", "args": {"expression": "6*7"}, "id": "abcdefghi"}
+    model = _ToolRenderingModel(
+        messages=iter([AIMessage("", tool_calls=[call]), AIMessage("Done.")]), template=template
+    )
+    model.seen = []
+    monkeypatch.setattr(agent_runner, "build_chat_model", lambda llm, **kw: model)
+
+    class _Llm:
+        id = 1
+        link = "org/model"
+        name = "m"
+        param_size = 7.0
+
+    events = [
+        e
+        async for e in AgentRunner(checkpointer=InMemorySaver()).astream_text(
+            llm=_Llm(),
+            user_message="q",
+            system_prompt="s",
+            params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
+            thread_id="strict",
+            summarize=True,
+            compaction_threshold=80,
+            tools=[calculator],
+            mid_turn=_TwoSlipped(),
+        )
+    ]
+
+    assert [e["t"] for e in events if e["t"] in ("answer", "error")] == ["answer"]
+    assert any(e["t"] == "user_injected" for e in events)
+    roles = [r for r in model.seen[-1] if r != "system"]
+    if separated:
+        assert roles == [
+            "user",
+            "assistant(call)",
+            "tool",
+            "assistant",
+            "user",
+            "assistant",
+            "user",
+        ]
+    else:
+        assert roles == ["user", "assistant(call)", "tool", "user", "user"]
