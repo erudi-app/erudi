@@ -387,6 +387,27 @@ describe("LandingPage installed list refresh", () => {
     expect(sectionReloadSpy).toHaveBeenCalledTimes(1);
     expect(localCalls().length).toBe(before + 1);
   });
+
+  it("keeps showing the installed list while a background reload is in flight", async () => {
+    routes.local = [{ id: 1, name: "base-model", model_metadata: "{}" }];
+    render(<LandingPage />);
+    await screen.findByTestId("installed-models-list");
+
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    tracedFetchMock.mockImplementation(async (url, opts = {}) => {
+      if (String(url).endsWith("/llms/local") && !opts.method) await gate;
+      return defaultFetch(url, opts);
+    });
+    fireEvent.click(screen.getByTitle("Refresh installed models"));
+    await waitFor(() => expect(localCalls().length).toBe(2));
+
+    expect(screen.queryByTestId("installed-models-loading")).toBeNull();
+    expect(screen.getByTestId("installed-models-list")).toBeTruthy();
+    release();
+    await waitFor(() => expect(screen.getByTestId("installed-models-list")).toBeTruthy());
+    expect(screen.queryByTestId("installed-models-loading")).toBeNull();
+  });
 });
 
 describe("LandingPage local card actions", () => {
