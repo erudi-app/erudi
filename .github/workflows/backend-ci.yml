@@ -8,10 +8,13 @@ name: Backend CI
 # matches its `gh-readonly-queue/**` branches. Removing one without adding the
 # other would leave the queue waiting on a check that can never report.
 #
-# No `paths` filter on purpose: this is a REQUIRED check, and a required check
-# that does not run because a path filter excluded it never reports at all,
-# which blocks the pull request forever. Always running costs a few minutes
-# that overlap the longer app-build-smoke anyway.
+# No `paths` filter on purpose: its Linux and Windows legs are REQUIRED
+# checks, and a required check that does not run because a path filter
+# excluded it never reports at all, which blocks the pull request forever.
+# Always running costs a few minutes that overlap the longer app-build-smoke
+# anyway. The macOS leg is advisory and stays out of the merge queue (the
+# `backend-ci-macos` job below); it runs on pull requests, on pushes to main
+# and on release tags.
 #
 # A release tag (`v*`) runs it too: that is the run that always exercises the
 # real llama-server contract (see the steps at the end of the job). A tag run
@@ -30,6 +33,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Two jobs, one set of steps (YAML anchors: the macOS job aliases the
+  # steps, env, defaults, permissions and timeout of this one), so every check
+  # keeps the name `backend-ci (<os>)`.
+  #
+  # Linux and Windows are this job, and their legs are required checks of
+  # `main`: a platform-specific failure blocks the merge like any other.
   backend-ci:
     name: backend-ci (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -37,14 +46,12 @@ jobs:
     # ubuntu leg adds about 6 when it compiles the contract's llama-server; a
     # loaded hosted macOS runner has taken 31 minutes for the backend suite
     # alone, plus the eval harness. A run past 90 minutes is hung, not slow.
-    timeout-minutes: 90
-    permissions:
+    timeout-minutes: &timeout 90
+    permissions: &permissions
       contents: read
-    # All three legs are merge gates: a platform-specific failure blocks the
-    # merge like any other.
     strategy:
-      # Never cancel the other legs when one fails: a failure on one platform
-      # should not hide the state of the other two.
+      # Never cancel the other leg when one fails: a failure on one platform
+      # should not hide the state of the other.
       fail-fast: false
       matrix:
         include:
@@ -62,19 +69,12 @@ jobs:
             build_entrypoints: win-e5-gguf.txt
             venv_bin: Scripts
             fail_fast: '-x'
-          - os: macos-15 # Apple Silicon
-            reqs: mac-silicon.txt
-            lock: mac-silicon-prod.txt
-            prod_entrypoints: mac-silicon-prod.txt
-            build_entrypoints: ''
-            venv_bin: bin
-            fail_fast: '-x'
-    env:
+    env: &env
       PYTHONUNBUFFERED: 1
-    defaults:
+    defaults: &defaults
       run:
         shell: bash # git-bash on Windows: consistent forward-slash paths
-    steps:
+    steps: &steps
       - name: Checkout code
         uses: actions/checkout@v7
 
@@ -145,11 +145,13 @@ jobs:
       # in tests/conftest.py) and run in the `mlx-integration` job of quality.yml,
       # on the pull requests that touch the MLX surface, on release tags and on
       # dispatch. That job is not a required check; this one stays the gate on
-      # the shared suite.
+      # the shared suite. `--durations=25` lists the 25 slowest tests of each
+      # leg, so the per-test cost of the hosted Mac can be read beside the
+      # others.
       - name: Tests
         run: |
           cd backend
-          venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --ignore=tests/e2e -m "not mlx_only and not quality"
+          venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --durations=25 --ignore=tests/e2e -m "not mlx_only and not quality"
 
       # The eval harness (tools/eval-harness) is its own project: its pyproject.toml
       # is its pytest root, so its tests import `erudi_eval` from there and the
@@ -289,3 +291,31 @@ jobs:
         run: |
           cd backend
           venv/bin/python -m pytest tests/contract/test_real_llama_contract.py -q -rs -m "not mlx_only and not quality"
+
+  # macOS runs the same steps on every pull request (advisory: not a required
+  # check), on pushes to main and on release tags, and never in the merge
+  # queue: GitHub's hosted macOS runners are scarce, and a queue waiting for
+  # one holds every pull request behind it. The macOS gate before a pull
+  # request is queued is the maintainer's full local run of the backend suite
+  # on a Mac, recorded on the pull request with the commit it ran on. GitHub
+  # cannot drop one `include` entry by event, and a job-level `if` cannot read
+  # `matrix`, hence a job of its own.
+  backend-ci-macos:
+    name: backend-ci (${{ matrix.os }})
+    if: github.event_name != 'merge_group'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: *timeout
+    permissions: *permissions
+    strategy:
+      matrix:
+        include:
+          - os: macos-15 # Apple Silicon
+            reqs: mac-silicon.txt
+            lock: mac-silicon-prod.txt
+            prod_entrypoints: mac-silicon-prod.txt
+            build_entrypoints: ''
+            venv_bin: bin
+            fail_fast: '-x'
+    env: *env
+    defaults: *defaults
+    steps: *steps

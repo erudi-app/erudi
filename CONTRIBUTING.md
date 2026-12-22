@@ -370,7 +370,11 @@ a tested module under `frontend/src/utils/`.
 Run the same gates CI runs, locally, before you push.
 
 **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, blocking on
-`ubuntu-latest`, `windows-latest` and `macos-15`):
+`ubuntu-latest` and `windows-latest`). Its `macos-15` leg runs on your pull request
+too, as an advisory check, but never in the merge queue: GitHub's hosted macOS
+runners are scarce. Before a pull request is queued, the maintainer runs the full
+backend suite on a Mac and records the run as a comment on the pull request, with
+the commit it ran on:
 
 ```bash
 ruff check backend scripts tools
@@ -394,8 +398,8 @@ npm run test:run
 npm run build
 ```
 
-**Full-app smoke** (`.github/workflows/app-build-smoke.yml`) also blocks the merge.
-It builds the complete shippable app on all three platforms, its backend frozen as a
+**Full-app smoke** (`.github/workflows/app-build-smoke.yml`) also blocks the merge,
+through its Windows leg. It builds the complete shippable app on all three platforms, its backend frozen as a
 smoke (test) build (`BUILD.md`, "Smoke builds and release builds"), then boots the
 bundled backend and asserts it reaches `ready`. An advisory step (`continue-on-error`) then
 launches the packaged app itself on each leg (`scripts/ci/launch_packaged_app.py`:
@@ -407,10 +411,12 @@ reproduce it in one command, but it is the gate most likely to catch a packaging
 or dependency change, so expect it to run for a while after you mark a pull
 request ready for review. Its **Linux leg
 is advisory** — Linux has never had a manual pass on real hardware, so a red Linux
-leg is a warning worth reading rather than a merge blocker.
+leg is a warning worth reading rather than a merge blocker. Its **macOS leg is
+advisory too** and never runs in the merge queue; the macOS packaging is checked
+at the release tag.
 
 Every gate runs twice: once on your pull request, then again in the merge queue on
-your branch merged with `main`. A green pull request can still fail in the queue if
+your branch merged with `main` (the macOS legs only on the pull request). A green pull request can still fail in the queue if
 `main` moved underneath it — that is the point of the second pass, not a flake.
 
 If your change touches the MLX surface (the MLX engine and its direct
