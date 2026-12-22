@@ -380,6 +380,120 @@ class TestRetract:
 # =====================================================================
 
 
+class TestSlippedMessages:
+    """A take-back of the live turn removes the messages that slipped into
+    its answer with it (#798): they lie between its question and its answer,
+    in both stores. A question after the turn's answer still refuses it."""
+
+    _G1 = "11111111-1111-4111-8111-111111111111"
+    _G2 = "22222222-2222-4222-8222-222222222222"
+    _CALL = {"name": "calculator", "args": {"expression": "6*7"}, "id": "abcdefghi"}
+
+    def _thread(self, *after):
+        return [
+            HumanMessage("q0", id=TURN_1),
+            AIMessage("a0", id="a0"),
+            HumanMessage("q1", id=TURN_2),
+            AIMessage("", id="call", tool_calls=[self._CALL]),
+            ToolMessage("42", tool_call_id="abcdefghi", id="result"),
+            HumanMessage("slipped 1", id=self._G1),
+            HumanMessage("slipped 2", id=self._G2),
+            *after,
+        ]
+
+    def _rows(self, *after):
+        return [
+            ("user", "q0", TURN_1, None),
+            ("llm", "a0", None, None),
+            ("user", "q1", TURN_2, None),
+            ("user", "slipped 1", self._G1, None),
+            ("user", "slipped 2", self._G2, None),
+            *after,
+        ]
+
+    @pytest.mark.parametrize("answered", [False, True], ids=["stopped-early", "answered"])
+    async def test_the_live_turn_goes_with_what_slipped_into_it(
+        self, test_db_session, mock_llm, engine, answered
+    ):
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        answer_messages = [AIMessage("a1", id="a1")] if answered else []
+        answer_rows = [("llm", "a1", None, None)] if answered else []
+        await _seed_thread(checkpointer, conversation.id, self._thread(*answer_messages))
+        _seed_rows(service, conversation.id, self._rows(*answer_rows))
+
+        result = await service.retract_turn(conversation.id, TURN_2)
+
+        assert result == {"removed": True, "title_reset": False}
+        assert _rows(service, conversation.id) == [("user", "q0"), ("llm", "a0")]
+        assert [m.id for m in await _thread(checkpointer, conversation.id)] == [TURN_1, "a0"]
+
+    async def test_the_last_slipped_message_is_what_a_finished_exchange_gives_back(
+        self, test_db_session, mock_llm, engine
+    ):
+        """After the turn, Delete takes back the last user row -- a slipped
+        one -- and its answer; the tool steps before it stay."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(checkpointer, conversation.id, self._thread(AIMessage("a1", id="a1")))
+        _seed_rows(service, conversation.id, self._rows(("llm", "a1", None, None)))
+
+        result = await service.retract_turn(conversation.id, self._G2)
+
+        assert result["removed"] is True
+        assert [content for _s, content in _rows(service, conversation.id)][-1] == "slipped 1"
+        thread = await _thread(checkpointer, conversation.id)
+        assert [m.id for m in thread][-2:] == ["result", self._G1]
+
+    async def test_a_question_after_the_turns_answer_still_refuses_it(
+        self, test_db_session, mock_llm, engine
+    ):
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            self._thread(AIMessage("a1", id="a1"), HumanMessage("q2", id=TURN_3)),
+        )
+        _seed_rows(
+            service,
+            conversation.id,
+            self._rows(("llm", "a1", None, None), ("user", "q2", TURN_3, None)),
+        )
+        checkpoint = await _checkpoint_id(checkpointer, conversation.id)
+
+        with pytest.raises(StateConflictException) as refused:
+            await service.retract_turn(conversation.id, TURN_2)
+
+        assert refused.value.detail == {"reason": "not_last_turn"}
+        assert len(_rows(service, conversation.id)) == 7
+        assert await _checkpoint_id(checkpointer, conversation.id) == checkpoint
+
+    async def test_the_thread_refuses_a_question_after_an_answer_the_table_lacks(
+        self, test_db_session, mock_llm, engine
+    ):
+        """The two stores decide alike: an answer in the thread whose row was
+        never written still makes the next user message a later question."""
+        checkpointer = InMemorySaver()
+        service = ConversationService(test_db_session, checkpointer)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        await _seed_thread(
+            checkpointer,
+            conversation.id,
+            self._thread(AIMessage("a1", id="a1"), HumanMessage("q2", id=TURN_3)),
+        )
+        _seed_rows(service, conversation.id, self._rows(("user", "q2", TURN_3, None)))
+
+        with pytest.raises(StateConflictException) as refused:
+            await service.retract_turn(conversation.id, TURN_2)
+
+        assert refused.value.detail == {"reason": "not_last_turn"}
+        assert len(_rows(service, conversation.id)) == 6
+
+
 class TestNothingOfItIsKept:
     """A turn leaves its thread's latest checkpoint only (#815), which holds
     it; the take-back writes a newer one without it and deletes every older

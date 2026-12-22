@@ -108,8 +108,10 @@ STRUCTURAL = {
     # A thread ending with a user message needs an answer to close it.
     ("runner.py", "_closing_messages"),
     # A take-back or a truncation finds its anchor by id among the user
-    # messages, out of any turn.
+    # messages, out of any turn, and tells a later question from the
+    # messages that slipped into the turn it takes back.
     ("runner.py", "_truncate_committed"),
+    ("runner.py", "_later_question"),
     # The settle of the queue finds the latest question of a thread.
     ("runner.py", "athread_questions"),
     # The system prompt folds into the first user message of the request.

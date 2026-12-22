@@ -2276,6 +2276,21 @@ def not_last_turn_conflict() -> StateConflictException:
     )
 
 
+def _later_question(removed: list) -> bool:
+    """Whether the thread's messages ``removed`` (a question and every
+    message after it) hold a later question: a user message after an answer
+    (an assistant message without tool calls). The user messages before it
+    slipped into the turn's answer at its tool boundaries (#798)."""
+    answered = False
+    for message in removed[1:]:
+        kind = getattr(message, "type", None)
+        if kind == "ai" and not getattr(message, "tool_calls", None):
+            answered = True
+        elif kind == "human" and answered:
+            return True
+    return False
+
+
 def _interrupted_answer(text: str) -> Any:
     """The AIMessage that closes an interrupted turn in the thread state."""
     from langchain_core.messages import AIMessage
@@ -4151,7 +4166,9 @@ class AgentRunner:
     async def aremove_turn(self, thread_id: str, turn_id: str) -> int:
         """Remove a turn from the thread: its question -- the ``HumanMessage``
         whose id is ``turn_id`` (``astream_text``) -- and every message after
-        it; returns how many messages were removed.
+        it; returns how many messages were removed. The messages that
+        slipped into the turn's answer at its tool boundaries (#798) come
+        before its answer and go with it.
 
         Found by identity on the COMMITTED checkpoint (read as
         ``_committed_messages`` reads it), never by position: a question that never entered the thread (its turn
@@ -4163,7 +4180,8 @@ class AgentRunner:
         (``_repair_alternation``), on a graph of the compaction state schema
         built for the write (its model is never called), bounded by
         ``RETRACT_WRITE_TIMEOUT_S`` (past it: ``DatabaseException``). A
-        question followed by another one is refused before anything is
+        question followed by another one -- a user message after an answer
+        of the turn (``_later_question``) -- is refused before anything is
         written (``not_last_turn_conflict``). A summary never holds the
         question: the cutoff never passes the current question and never
         lands on it (``compaction_cutoff``, rules 2 and 3), so the thread
@@ -4248,9 +4266,7 @@ class AgentRunner:
         if start is None:
             return 0
         removed = messages[start:]
-        if refuse_later_questions and any(
-            getattr(message, "type", None) == "human" for message in removed[1:]
-        ):
+        if refuse_later_questions and _later_question(removed):
             raise not_last_turn_conflict()
         update: dict = {"messages": [RemoveMessage(id=message.id) for message in removed]}
         if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:

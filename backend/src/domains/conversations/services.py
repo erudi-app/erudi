@@ -191,6 +191,20 @@ def _read_stored_images(
     return images, issues
 
 
+def _later_question(tail: list) -> bool:
+    """Whether the rows ``tail`` (a user row and every row after it) hold a
+    later question: a user row after an answer row. The user rows before the
+    first answer are the messages that slipped into the turn's answer at its
+    tool boundaries (#798): its answer is written after them."""
+    answered = False
+    for row in tail[1:]:
+        if row.sender != "user":
+            answered = True
+        elif answered:
+            return True
+    return False
+
+
 def _ndjson(event: dict) -> str:
     """Serialize one stream event as a single NDJSON line.
 
@@ -670,7 +684,12 @@ class ConversationService:
         Only the conversation's last question can be taken back: a turn
         followed by another question, in either store, is a 409
         (``reason: not_last_turn``) and nothing is written, so the two
-        stores never lose different exchanges. A turn above the
+        stores never lose different exchanges. The messages that slipped
+        into the turn's answer at its tool boundaries (#798) are not later
+        questions: they lie between the question and its answer, in both
+        stores, and go with the turn -- a live take-back gives back the
+        question and every message that slipped in. A later question is a
+        user message after an answer of the tail (``_later_question``). A turn above the
         summarized-zone boundary -- its question absorbed by a summary, or a
         marker that cannot say (``truncation.in_summarized_zone``) -- is a
         409 (``reason: summarized_zone``) and nothing is written: the thread
@@ -778,7 +797,9 @@ class ConversationService:
     def _lock_turn_tail(self, conversation_id: int, client_turn_id: str) -> tuple[list, bool]:
         """The turn's rows (``get_turn_tail``, its user row locked) and
         whether removing them leaves the conversation empty; a turn followed
-        by another question is ``not_last_turn_conflict``, one above the
+        by another question (a user row after an answer of the tail: the
+        rows that slipped into its answer come before it) is
+        ``not_last_turn_conflict``, one above the
         summarized-zone boundary a 409 ``summarized_zone``
         (``in_summarized_zone``, the rule the edit and the regenerate share,
         on the row's position in the table: the summary holds the question,
@@ -786,7 +807,7 @@ class ConversationService:
         remembers; nothing is written) -- the lock released either way."""
         try:
             tail = self.message_repo.get_turn_tail(conversation_id, client_turn_id)
-            if any(row.sender == "user" for row in tail[1:]):
+            if _later_question(tail):
                 raise not_last_turn_conflict()
             if tail and in_summarized_zone(
                 self.message_repo.get_messages_by_conversation(conversation_id), tail[0].id

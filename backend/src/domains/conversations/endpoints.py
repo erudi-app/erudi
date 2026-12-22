@@ -928,15 +928,16 @@ async def retract_turn(
     The client stops the turn's stream (and its title request) first. The
     retract waits for the conversation's open work to end (the stopped turn
     persisting its answer), then removes the turn's question and everything after it from
-    the checkpointer thread and from the messages table; a query sent
-    meanwhile waits for it. A conversation left empty takes the default name
+    the checkpointer thread and from the messages table -- the messages that
+    slipped into its answer at its tool boundaries included (#798); a query
+    sent meanwhile waits for it. A conversation left empty takes the default name
     back; the pasted images of the removed question are deleted.
 
     Returns ``{"removed": bool, "title_reset": bool}`` (``removed`` False:
     neither store held the turn, nothing removed; ``title_reset``: no message
     is left, the name is the default one). Errors: 404 unknown conversation,
     or one being deleted; 409 ``STATE_CONFLICT`` (``detail.reason:
-    "not_last_turn"``) when another question follows the turn, or
+    "not_last_turn"``) when another question follows the turn's answer, or
     (``detail.reason: "summarized_zone"``) when the turn sits above the
     summarized-zone boundary -- a summary holds its question -- either way
     nothing written; 422 when ``client_turn_id`` is not a UUID in its
