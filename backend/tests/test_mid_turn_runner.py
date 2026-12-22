@@ -512,3 +512,46 @@ async def test_nothing_to_summarize_still_keeps_the_slipped_message(monkeypatch)
     thread = await _state(cp, "c1")
     assert [m.type for m in thread] == ["human", "ai", "tool", "human", "ai"]
     assert _ids(thread).count(G1) == 1
+
+
+async def test_a_failing_channel_says_the_slipped_messages_were_not_announced(caplog):
+    """Its own record, once per turn, apart from the compaction's: the
+    messages are in the conversation all the same."""
+    import logging
+    from types import SimpleNamespace
+
+    from langchain_core.messages import ToolMessage
+
+    from tests.test_compaction_keep import _middleware
+
+    def broken(_event):
+        raise RuntimeError("channel closed")
+
+    middleware = _middleware(_ScriptedSummaryModel(messages=iter([])))
+    middleware.mid_turn = _Source([(G1, "first")], [(G2, "second")])
+    state = {
+        "messages": [
+            HumanMessage("q", id="turn-q"),
+            AIMessage("", id="call", tool_calls=[CALL]),
+            ToolMessage("42", tool_call_id=CALL_ID, id="result"),
+        ]
+    }
+    runtime = SimpleNamespace(stream_writer=broken)
+
+    with caplog.at_level(logging.WARNING):
+        first = await middleware.abefore_model(state, runtime)
+        second = await middleware.abefore_model(state, runtime)
+
+    assert [m.id for m in first["messages"]] == [G1]
+    assert [m.id for m in second["messages"]] == [G2]
+    records = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert [r.getMessage() for r in records] == [
+        "Announcing the messages that slipped into the answer failed; "
+        "they are in the conversation, and its next read shows them"
+    ]
+    # The compaction's own failure is still said, once, on its own.
+    middleware._last_compaction = {"summarized": 1, "summary": "s"}
+    middleware._announce_done()
+    middleware._announce_done()
+    compaction = [r for r in caplog.records if "compaction" in r.getMessage()]
+    assert len(compaction) == 1 and compaction[0].levelno == logging.WARNING

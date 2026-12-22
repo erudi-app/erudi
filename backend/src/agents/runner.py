@@ -1570,6 +1570,16 @@ def _compaction_paused(messages: list, paused_at: Optional[str]) -> bool:
     return False
 
 
+# The records of an announcement the turn's stream could not take (ASCII).
+_COMPACTION_ANNOUNCE_FAILED = (
+    "Announcing a compaction to the conversation failed; the turn goes on without it"
+)
+_SLIPPED_ANNOUNCE_FAILED = (
+    "Announcing the messages that slipped into the answer failed; "
+    "they are in the conversation, and its next read shows them"
+)
+
+
 def _slipped_human(candidate: SlippedCandidate, rule: Optional[ImageTokenRule]) -> Any:
     """The ``HumanMessage`` a message slipped into a turn becomes: its own
     message, named by its ``queue_id``, carrying the costs its images store
@@ -1682,8 +1692,9 @@ def _summarization_middleware_class():
         _runtime: Any = None
         # What the compaction in flight produced, for its ``done`` event.
         _last_compaction: Optional[dict] = None
-        # One WARNING per turn when the channel fails.
-        _announce_warned: bool = False
+        # The announcements whose failing channel was already said this turn
+        # (one WARNING each per turn, by its record).
+        _announce_warned: frozenset = frozenset()
 
         def __init__(
             self,
@@ -1944,7 +1955,7 @@ def _summarization_middleware_class():
                 raise asyncio.CancelledError()
             taken, slipped = task.result()
             if taken:
-                self._announce(lambda: user_injected_event(taken))
+                self._announce(lambda: user_injected_event(taken), _SLIPPED_ANNOUNCE_FAILED)
             return slipped
 
         async def _take(self, fitting) -> tuple[list, list]:
@@ -2038,23 +2049,20 @@ def _summarization_middleware_class():
             if kept_from is not None and self._last_compaction is not None:
                 self._last_compaction[COMPACTION_KEPT_FROM] = kept_from
 
-        def _announce(self, build) -> None:
+        def _announce(self, build, failure: str = _COMPACTION_ANNOUNCE_FAILED) -> None:
             """Write the event ``build()`` returns on the turn's stream. The
             announcement never costs the turn: no runtime is no channel, and
-            a failing channel is one WARNING per turn."""
+            a failing channel is one WARNING per turn and per announcement,
+            ``failure`` its record (a compaction's by default)."""
             writer = getattr(self._runtime, "stream_writer", None)
             if writer is None:
                 return
             try:
                 writer(build())
             except Exception:
-                if not self._announce_warned:
-                    self._announce_warned = True
-                    logger.warning(
-                        "Announcing a compaction to the conversation failed; "
-                        "the turn goes on without it",
-                        exc_info=True,
-                    )
+                if failure not in self._announce_warned:
+                    self._announce_warned = self._announce_warned | {failure}
+                    logger.warning(failure, exc_info=True)
 
         def _announce_done(self) -> None:
             facts = self._last_compaction
