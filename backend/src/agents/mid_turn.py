@@ -3,8 +3,8 @@
 While an answer is written, the messages the user sends wait in the queue the
 renderer mirrors to the backend (``src.domains.conversations.queue``). At
 every tool boundary of that answer -- a model call whose state ends with a
-tool result -- the compaction middleware's ``abefore_model`` (the one
-``before_model`` hook of a turn, run once per model call) takes the messages
+tool result -- the compaction middleware's ``abefore_model`` (run before
+every model call of a conversation turn) takes the messages
 sent while this answer is written, in the order they were sent, out of the
 queue and into the answer: each one becomes a user row of the conversation
 and a ``HumanMessage`` of its own in the thread, named by its ``queue_id``,
