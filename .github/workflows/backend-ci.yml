@@ -16,12 +16,20 @@ name: Backend CI
 # A release tag (`v*`) runs it too: that is the run that always exercises the
 # real llama-server contract (see the steps at the end of the job). A tag run
 # never writes the server's cache, and its concurrency group is its own ref.
+#
+# The macOS leg runs only the tests whose behaviour depends on the platform
+# (backend/tests/platform_dependent.txt) on a pull request, in the merge queue
+# and on a push to main: hosted macOS runners are scarce, and that leg took
+# close to an hour for the full suite. A release tag and `workflow_dispatch`
+# run the full suite there, so a Mac-only defect is caught before a release;
+# the Linux and Windows legs always run the full suite.
 on:
   push:
     branches: [main]
     tags: ['v*']
   pull_request:
   merge_group:
+  workflow_dispatch:
 
 # A superseded run teaches us nothing: cancel it when a new commit arrives.
 # Never on main or in the queue, where every run must complete.
@@ -33,10 +41,11 @@ jobs:
   backend-ci:
     name: backend-ci (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The legs usually take 7 (ubuntu) to 13 (windows, macos) minutes, and the
-    # ubuntu leg adds about 6 when it compiles the contract's llama-server; a
-    # loaded hosted macOS runner has taken 31 minutes for the backend suite
-    # alone, plus the eval harness. A run past 90 minutes is hung, not slow.
+    # The legs usually take 12 to 14 (ubuntu) and 20 to 24 (windows) minutes,
+    # and the ubuntu leg adds about 6 when it compiles the contract's
+    # llama-server; the full suite has taken 50 minutes on a hosted macOS
+    # runner (a release tag, a dispatch). A run past 90 minutes is hung, not
+    # slow.
     timeout-minutes: 90
     permissions:
       contents: read
@@ -55,6 +64,7 @@ jobs:
             build_entrypoints: linux-e5-gguf.txt
             venv_bin: bin
             fail_fast: '-x'
+            platform_dependent_only: false
           - os: windows-latest # x64 CPU
             reqs: win-cpu.txt
             lock: win-cpu-prod.txt
@@ -62,6 +72,7 @@ jobs:
             build_entrypoints: win-e5-gguf.txt
             venv_bin: Scripts
             fail_fast: '-x'
+            platform_dependent_only: false
           - os: macos-15 # Apple Silicon
             reqs: mac-silicon.txt
             lock: mac-silicon-prod.txt
@@ -69,6 +80,7 @@ jobs:
             build_entrypoints: ''
             venv_bin: bin
             fail_fast: '-x'
+            platform_dependent_only: true
     env:
       PYTHONUNBUFFERED: 1
     defaults:
@@ -146,10 +158,24 @@ jobs:
       # on the pull requests that touch the MLX surface, on release tags and on
       # dispatch. That job is not a required check; this one stays the gate on
       # the shared suite.
+      #
+      # On the macOS leg `--platform-dependent-only` (tests/conftest.py) keeps
+      # the modules listed in tests/platform_dependent.txt, which
+      # tests/test_platform_selection.py holds to every module whose code
+      # reads, forces or depends on the platform; a release tag and
+      # `workflow_dispatch` drop it and run the full suite there.
+      # `--durations=25` prints the slowest tests of each leg: on macOS the
+      # process-driving tests (real children, launchers, process listings) take
+      # most of the step, far more than on the other runners.
       - name: Tests
+        env:
+          PLATFORM_SELECTION: ${{ matrix.platform_dependent_only && github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' && '--platform-dependent-only' || '' }}
         run: |
           cd backend
-          venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --ignore=tests/e2e -m "not mlx_only and not quality"
+          if [ -n "$PLATFORM_SELECTION" ]; then
+            echo "Backend tests on ${{ matrix.os }}: the platform-dependent modules only (tests/platform_dependent.txt); the full suite runs on a release tag and on dispatch." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --ignore=tests/e2e -m "not mlx_only and not quality" --durations=25 ${PLATFORM_SELECTION:+"$PLATFORM_SELECTION"}
 
       # The eval harness (tools/eval-harness) is its own project: its pyproject.toml
       # is its pytest root, so its tests import `erudi_eval` from there and the

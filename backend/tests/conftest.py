@@ -242,6 +242,32 @@ def pytest_addoption(parser):
             "merge them into the file (see tests/_e5_reference.py)."
         ),
     )
+    parser.addoption(
+        "--platform-dependent-only",
+        action="store_true",
+        default=False,
+        help=(
+            "Run only the modules listed in tests/platform_dependent.txt, the "
+            "tests whose behaviour depends on the platform (backend-ci's macOS "
+            "leg outside release tags; see tests/_platform_selection.py)."
+        ),
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """``--platform-dependent-only``: deselect every module the list leaves out."""
+    if not config.getoption("--platform-dependent-only"):
+        return
+    from tests._platform_selection import TESTS_DIR, listed_modules
+
+    listed = set(listed_modules())
+    kept, deselected = [], []
+    for item in items:
+        module = Path(str(item.path)).resolve().relative_to(TESTS_DIR).as_posix()
+        (kept if module in listed else deselected).append(item)
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = kept
 
 
 @pytest.fixture(scope="session", autouse=True)

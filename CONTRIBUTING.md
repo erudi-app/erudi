@@ -220,6 +220,7 @@ cd backend
 source venv/bin/activate
 pytest tests/                                            # full suite (local Mac)
 pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"    # exactly what backend-ci runs
+pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality" --platform-dependent-only  # the macOS leg outside release tags
 pytest tests/ -m "mlx_only"                              # only MLX integration (Mac; CI: quality.yml)
 pytest tests/ -m "e2e"                                   # only full-stack e2e tests
 ```
@@ -383,6 +384,14 @@ pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"
 cd ../tools/eval-harness
 pytest tests -q
 ```
+
+The Linux and Windows legs run the full backend suite. The macOS leg runs it on
+a release tag and on a manual dispatch; on a pull request, in the merge queue
+and on `main` it runs only the modules listed in
+`backend/tests/platform_dependent.txt` (`--platform-dependent-only`). A new
+test module whose code reads, forces or depends on the platform (see the
+signals in `backend/tests/_platform_selection.py`) goes into that list, or
+`tests/test_platform_selection.py` fails.
 
 **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`):
 
