@@ -833,7 +833,7 @@ Linux it never acts (see [the CUDA brake](dev/architecture/engines.md#the-memory
 ### Streaming
 
 Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event per
-line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`,
+line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
 or `done`. `turn` opens the turn once its question is persisted (its row id and the
 request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
 (see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer` and `error` events.
