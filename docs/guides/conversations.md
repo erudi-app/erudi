@@ -1255,8 +1255,12 @@ has no boundary: its queued messages wait for its end and run as their own turns
   busy after 2 s takes nothing, in silence (one `INFO` line): the next boundary tries again, and
   at worst the message is its own turn after the answer.
 - **Stop and shutdown.** A take that has started runs to its end whatever stops the turn, and the
-  turn's closure writes every message whose row it committed into the thread, once. No boundary
-  takes anything once the backend is stopping.
+  turn's closure writes every message whose row it committed into the thread, once: the thread
+  gains them with the checkpoint of the call that took them, and a closure (a Stop, a failure, a
+  refusal) writes the ones that checkpoint did not hold. No boundary takes anything once the
+  backend is stopping. Only a process killed between the take's commit and that checkpoint
+  leaves a slipped row the thread never received: the model does not see it on the next turns,
+  and editing or regenerating from it works as for any message the thread never received.
 
 A message that slips into the answer being written is an ordinary message of the conversation: no
 label, no style of its own, and edit, regenerate and take-back treat it like any other. The
