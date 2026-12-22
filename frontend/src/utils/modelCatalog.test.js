@@ -3,8 +3,9 @@ import {
   splitByBase,
   recommendModels,
   groupByCategory,
-  modelRepoKey,
+  modelRepoKeys,
   installedRepoKeys,
+  isInstalledIn,
 } from "./modelCatalog";
 
 const m = (name, is_base, param_size) => ({ name, is_base, param_size });
@@ -78,47 +79,80 @@ describe("groupByCategory", () => {
 });
 
 describe("installed-model join (#348)", () => {
-  it("keys a model on the Hugging Face repo id both rows carry in their metadata", () => {
-    const catalogRow = {
-      id: 20,
-      name: "Qwen2.5 7B Instruct",
-      link: "Qwen/Qwen2.5-7B-Instruct-GGUF",
-      metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" },
-    };
+  // A curated base card: its Model ID is the base, its link the quant the
+  // catalog downloads.
+  const baseCard = {
+    id: 20,
+    name: "Qwen2.5 7B Instruct",
+    link: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+    metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" },
+  };
+  const quantHit = { name: "Qwen2.5-7B-Instruct-GGUF", link: "Qwen/Qwen2.5-7B-Instruct-GGUF" };
+
+  it("keys a card on its Model ID and on a repo-shaped link", () => {
+    expect(modelRepoKeys(baseCard)).toEqual([
+      "qwen/qwen2.5-7b-instruct",
+      "qwen/qwen2.5-7b-instruct-gguf",
+    ]);
+    expect(modelRepoKeys(quantHit)).toEqual(["qwen/qwen2.5-7b-instruct-gguf"]);
+  });
+
+  it("keys an installed row on its Model ID and its Source Repo, never on its folder", () => {
     const localRow = {
       id: 617,
       name: "Qwen2.5 7B Instruct",
       link: String.raw`C:\Users\me\AppData\Local\erudi\backend\prod\data\models\617`,
-      metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" },
+      metadata: {
+        model_id: "Qwen/Qwen2.5-7B-Instruct",
+        source_repo: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+      },
     };
-    // The links differ (repo id vs. install directory); the repo id joins them.
-    expect(modelRepoKey(catalogRow)).toBe("qwen/qwen2.5-7b-instruct");
-    expect(modelRepoKey(localRow)).toBe(modelRepoKey(catalogRow));
+    expect(modelRepoKeys(localRow)).toEqual([
+      "qwen/qwen2.5-7b-instruct",
+      "qwen/qwen2.5-7b-instruct-gguf",
+    ]);
   });
 
-  it("falls back to a repo-shaped link, then to the name, never to a disk path", () => {
-    expect(modelRepoKey({ link: "meta-llama/Llama-3.1-8B-Instruct" })).toBe(
-      "meta-llama/llama-3.1-8b-instruct"
-    );
-    expect(modelRepoKey({ name: "Local Only", link: String.raw`C:\models\42` })).toBe(
-      "name:local only"
-    );
-    expect(modelRepoKey({ name: "Posix", link: "/var/models/42" })).toBe("name:posix");
-    expect(modelRepoKey(null)).toBeNull();
+  it("falls back to the name only when no repo is known, never to a disk path", () => {
+    expect(modelRepoKeys({ name: "Local Only", link: String.raw`C:\models\42` })).toEqual([
+      "name:local only",
+    ]);
+    expect(modelRepoKeys({ name: "Posix", link: "/var/models/42" })).toEqual(["name:posix"]);
+    expect(modelRepoKeys(null)).toEqual([]);
   });
 
-  it("marks a catalog row installed once its repo is on disk, and leaves others alone", () => {
-    const local = [{ metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" } }];
-    const keys = installedRepoKeys(local);
-    expect(keys.has(modelRepoKey({ metadata: { model_id: "qwen/QWEN2.5-7B-instruct" } }))).toBe(
-      true
-    );
-    expect(keys.has(modelRepoKey({ metadata: { model_id: "google/gemma-3-4b-it" } }))).toBe(false);
+  it("a base installed from the catalog marks its card and its quant's search card", () => {
+    const keys = installedRepoKeys([
+      {
+        link: "/data/models/7",
+        metadata: {
+          model_id: "Qwen/Qwen2.5-7B-Instruct",
+          source_repo: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+        },
+      },
+    ]);
+    expect(isInstalledIn(baseCard, keys)).toBe(true);
+    expect(isInstalledIn(quantHit, keys)).toBe(true);
+    expect(isInstalledIn({ link: "google/gemma-3-4b-it-qat-GGUF" }, keys)).toBe(false);
+  });
+
+  it("a quant downloaded by link marks its search card and the base card that downloads it", () => {
+    const keys = installedRepoKeys([
+      {
+        link: "/data/models/8",
+        metadata: {
+          model_id: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+          source_repo: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+        },
+      },
+    ]);
+    expect(isInstalledIn(quantHit, keys)).toBe(true);
+    expect(isInstalledIn(baseCard, keys)).toBe(true);
   });
 
   it("counts a KB assistant as installing its base model's weights", () => {
     // An assistant shares its base's weights, so the base's catalog card is
-    // installed too — its metadata carries the same Model ID.
+    // installed too: its metadata is a copy of its base's.
     const keys = installedRepoKeys([
       {
         name: "Nimbus Docs Assistant",
@@ -127,6 +161,30 @@ describe("installed-model join (#348)", () => {
         metadata: { model_id: "Qwen/Qwen2.5-7B-Instruct" },
       },
     ]);
-    expect(keys.has("qwen/qwen2.5-7b-instruct")).toBe(true);
+    expect(isInstalledIn(baseCard, keys)).toBe(true);
+  });
+
+  it("leaves a card downloadable when the row naming it has lost its weights", () => {
+    // An orphaned assistant (its base deleted) and a row whose folder is gone
+    // keep their copied metadata; the card's download is how the user gets
+    // the weights back, so it must stay offered.
+    const metadata = {
+      model_id: "Qwen/Qwen2.5-7B-Instruct",
+      source_repo: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+    };
+    const keys = installedRepoKeys([
+      {
+        name: "Nimbus Docs Assistant",
+        kb_id: 9,
+        is_attached_to_kb: true,
+        link: "/data/models/7",
+        weights_available: false,
+        metadata,
+      },
+      { name: "Qwen2.5 7B Instruct", link: "/data/models/7", weights_available: false, metadata },
+    ]);
+    expect(keys.size).toBe(0);
+    expect(isInstalledIn(baseCard, keys)).toBe(false);
+    expect(isInstalledIn(quantHit, keys)).toBe(false);
   });
 });

@@ -350,7 +350,15 @@ class HFDownloadRequest(BaseModel):
     """Body for POST /download/huggingface — download a model picked from HF search
     by its repo id, without it having to exist in the catalog first."""
 
-    link: str = Field(..., min_length=1, description="HuggingFace repo id to download")
+    # An ``owner/name`` Hub repo id: each part starts and ends with a letter,
+    # digit or underscore. The link is written into the row's metadata lines
+    # (``Model ID:``, ``Source Repo:``), so nothing else (a newline, a URL, a
+    # path) gets through.
+    link: str = Field(
+        ...,
+        pattern=r"^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?/[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?$",
+        description="HuggingFace repo id to download, owner/name",
+    )
     name: Optional[str] = None
     type: Optional[str] = None
     param_size: Optional[float] = Field(
