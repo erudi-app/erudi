@@ -120,8 +120,8 @@ async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     real = AgentRunner._append_closure
 
-    async def _spy(self, agent, run_config, text):
-        await real(self, agent, run_config, text)
+    async def _spy(self, agent, run_config, text, slipped=None):
+        await real(self, agent, run_config, text, slipped)
         _RecEngine.events.append(("interrupted-written", None))
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _spy)
@@ -409,7 +409,7 @@ async def test_a_native_cancellation_during_the_write_is_re_raised(monkeypatch):
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def _slow_closure(self, agent, run_config, text):
+    async def _slow_closure(self, agent, run_config, text, slipped=None):
         entered.set()
         await release.wait()
 
@@ -435,7 +435,7 @@ async def test_a_write_that_hangs_is_cut_with_one_warning_and_the_guard_released
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     monkeypatch.setattr(runner_module, "INTERRUPTED_WRITE_TIMEOUT_S", 0.05)
 
-    async def _hung_closure(self, agent, run_config, text):
+    async def _hung_closure(self, agent, run_config, text, slipped=None):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _hung_closure)
@@ -456,8 +456,8 @@ async def test_the_write_happens_before_the_guard_on_the_anyio_cancel_path(monke
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     real = AgentRunner._append_closure
 
-    async def _spy(self, agent, run_config, text):
-        await real(self, agent, run_config, text)
+    async def _spy(self, agent, run_config, text, slipped=None):
+        await real(self, agent, run_config, text, slipped)
         _RecEngine.events.append(("interrupted-written", None))
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _spy)
