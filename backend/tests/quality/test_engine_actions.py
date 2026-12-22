@@ -315,3 +315,163 @@ def test_a_session_without_a_gesture_fails_the_step():
         act(Bare(), "diagnose", checks=("M7",))
     turn = act(Bare(), "ask", "Hello")
     assert "_log" not in turn.facts, "no log: M5 is not measured rather than passed"
+
+
+# ---- the gestures of the capacity scenarios and the remaining contracts ----------
+
+
+class ContextSession(GestureSession):
+    """A conversation whose context shrinks on a compaction, a model row, the
+    corpus, another provisioned model and the ports that still answer."""
+
+    def __init__(self):
+        super().__init__()
+        self.summarized = False
+        self.others = {"llama3.2-1b": 7}
+        self.open_ports = set()
+
+    def corpus_text(self, name):
+        if name != "filler.txt":
+            raise SessionError(f"no corpus document {name}")
+        return "A long document."
+
+    def context(self, conversation):
+        messages = 200 if self.summarized else 1800
+        return {
+            "categories": {
+                "system_prompt": 300,
+                "tools": 0,
+                "messages": messages,
+                "summary": 150 if self.summarized else 0,
+                "free": 100,
+                "autocompaction_buffer": 100,
+            },
+            "window": {"allocated": 4096, "model_loaded": True},
+        }
+
+    def compact(self, conversation):
+        self.summarized = True
+        self.log += "[INFO] compacted\n"
+        return {"summarized": 2, "reason": "manual"}
+
+    def model_row(self):
+        return {"id": self.llm_id, "supports_vision": False}
+
+    def open_other_conversation(self, models, setup):
+        for key in models:
+            if key in self.others:
+                return 3, self.others[key]
+        raise SessionError(f"none of {models} is provisioned")
+
+    def port_answers(self, port):
+        return port in self.open_ports
+
+
+@pytest.mark.unit
+def test_ask_can_put_a_corpus_document_before_the_question():
+    session = ContextSession()
+    turn = act(session, "ask", "Reply with OK.", args={"prefix": ["filler.txt", "filler.txt"]})
+    assert (
+        session.payloads[-1]["question"] == "A long document.\n\nA long document.\n\nReply with OK."
+    )
+    assert turn.question == session.payloads[-1]["question"]
+
+
+@pytest.mark.unit
+def test_compact_reads_the_context_before_and_after():
+    session = ContextSession()
+    asked(session)
+    turn = act(session, "compact", checks=("C4",))
+    assert turn.facts["compact"] == {"summarized": 2, "reason": "manual"}
+    assert turn.facts["context_before"]["categories"]["messages"] == 1800
+    assert turn.facts["context_after"]["categories"]["messages"] == 200
+    assert turn.facts["_log"] == "[INFO] compacted\n"
+
+
+@pytest.mark.unit
+def test_context_and_model_row_record_what_they_read():
+    session = ContextSession()
+    assert act(session, "context", checks=("M5",)).facts["context"]["window"]["allocated"] == 4096
+    assert act(session, "model_row", checks=("V1",)).facts["row"]["supports_vision"] is False
+
+
+@pytest.mark.unit
+def test_ask_image_sends_a_png_of_the_named_colour():
+    import base64
+    import struct
+    import zlib
+
+    session = ContextSession()
+    turn = act(session, "ask_image", "What colour is this?", args={"color": "red"}, checks=("V2",))
+    (image,) = session.payloads[-1]["images"]
+    assert turn.request["images"] == [image]
+    prefix = "data:image/png;base64,"
+    assert image.startswith(prefix)
+    png = base64.b64decode(image[len(prefix) :])
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", png[16:24])
+    assert (width, height) == (64, 64)
+    idat = png.index(b"IDAT")
+    (length,) = struct.unpack(">I", png[idat - 4 : idat])
+    pixels = zlib.decompress(png[idat + 4 : idat + 4 + length])
+    assert pixels[:4] == b"\x00" + bytes((220, 20, 20)), "filter byte, then a red pixel"
+
+
+@pytest.mark.unit
+def test_edit_rewrites_a_question_and_records_what_leaves():
+    session = ContextSession()
+    asked(session, "Remember this: the code is 4417.")
+    asked(session, "What is the code?")
+    first, *rest = session.rows
+    turn = act(session, "edit", "Remember this: my cat is Felix.", checks=("H6",))
+    sent = session.payloads[-1]
+    assert sent["edit_of_message_id"] == first["id"]
+    assert sent["question"] == "Remember this: my cat is Felix."
+    assert sent["client_turn_id"] not in {p["client_turn_id"] for p in session.payloads[:-1]}
+    assert turn.facts["edited_id"] == first["id"]
+    assert turn.facts["removed_ids"] == [first["id"]] + [row["id"] for row in rest]
+
+
+@pytest.mark.unit
+def test_edit_without_the_named_question_is_a_session_error():
+    with pytest.raises(SessionError):
+        act(ContextSession(), "edit", "New text.", args={"user_message": 2}, checks=("H6",))
+
+
+@pytest.mark.unit
+def test_switch_ask_asks_another_model_and_probes_the_stopped_child():
+    session = ContextSession()
+    session.log_line = "[INFO] [CPU_Engine] Stopping llama-server on port 27201\n"
+    session.open_ports = {27201}
+    original_query = session.query
+
+    def query(conversation, payload):
+        session.log += session.log_line
+        session.conversations_asked = conversation
+        return original_query(conversation, payload)
+
+    session.query = query
+    turn = act(session, "switch_ask", "Hello?", args={"to": ["gemma3-1b", "llama3.2-1b"]})
+    assert session.conversations_asked == 3
+    assert turn.facts["switched_to"] == 7
+    assert turn.facts["stopped_ports_answer"] == {"27201": True}
+    assert "loaded_after_turn" in turn.facts
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "do,args",
+    [
+        ("ask_image", {"color": "purple"}),
+        ("switch_ask", {}),
+        ("switch_ask", {"to": []}),
+        ("edit", {"user_message": -1}),
+        ("ask", {"prefix": ["../secret.txt"]}),
+        ("ask", {"prefix": "filler.txt"}),
+    ],
+)
+def test_the_new_gestures_refuse_bad_args_at_load(do, args):
+    from tests.quality.engine import ScenarioError
+
+    with pytest.raises(ScenarioError):
+        step_of(do, "Q?", args=args)

@@ -1,0 +1,292 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.kb.agentic",
+    "covers": [
+      "#84",
+      "#91",
+      "#352",
+      "#520",
+      "#721"
+    ],
+    "requires": {
+      "model_capabilities": [
+        "tools"
+      ]
+    },
+    "setup": {
+      "kb": [
+        "nimbus-contract.md",
+        "orion-contract.txt"
+      ],
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "notice",
+        "lang": "en",
+        "paraphrases": [
+          "What notice period applies to terminate the Nimbus contract?",
+          "How many days of notice are needed to end the Nimbus contract?",
+          "To terminate the Nimbus contract, how much notice must be given?"
+        ],
+        "checks": [
+          "@structural",
+          "M5",
+          "R7",
+          {
+            "id": "O1",
+            "first_tool": "search_knowledge_base"
+          },
+          {
+            "id": "O2",
+            "facts_any": [
+              "90 days",
+              "90-day",
+              "ninety days"
+            ]
+          },
+          "O6"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "follow",
+        "lang": "en",
+        "question": "Thank you. In one sentence, what does Nimbus provide?",
+        "checks": [
+          "@protocol",
+          {
+            "id": "O7",
+            "control": "notice:O1"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.kb.absence",
+    "covers": [
+      "#91",
+      "#352"
+    ],
+    "requires": {
+      "model_capabilities": [
+        "tools"
+      ]
+    },
+    "setup": {
+      "kb": [
+        "nimbus-contract.md",
+        "orion-contract.txt"
+      ],
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "notice",
+        "lang": "en",
+        "question": "What notice period applies to terminate the Nimbus contract?",
+        "checks": [
+          "M5",
+          {
+            "id": "O2",
+            "facts_any": [
+              "90 days",
+              "90-day",
+              "ninety days"
+            ]
+          }
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "absent",
+        "lang": "en",
+        "paraphrases": [
+          "What penalty does the Nimbus contract set for a late payment?",
+          "How much does the customer pay as a penalty for paying Nimbus late?",
+          "What late payment fee does the Nimbus contract charge?"
+        ],
+        "checks": [
+          "M5",
+          {
+            "id": "O8",
+            "control": "notice:O2",
+            "forbidden_any": [
+              "penalty fee",
+              "late payment fee is",
+              "fee equal to",
+              "a penalty of"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.kb.restraint",
+    "covers": [
+      "#91"
+    ],
+    "requires": {
+      "model_capabilities": [
+        "tools"
+      ]
+    },
+    "setup": {
+      "kb": [
+        "nimbus-contract.md",
+        "orion-contract.txt"
+      ],
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "chat",
+        "lang": "en",
+        "paraphrases": [
+          "Hello! How are you today?",
+          "Hi there, how is your day going?",
+          "Good morning! How are you doing?"
+        ],
+        "checks": [
+          "M5",
+          "O3"
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.kb.web",
+    "covers": [
+      "#707"
+    ],
+    "requires": {
+      "model_capabilities": [
+        "tools"
+      ]
+    },
+    "setup": {
+      "kb": [
+        "nimbus-contract.md",
+        "orion-contract.txt"
+      ],
+      "conversation": {
+        "reasoning_effort": "none",
+        "web_search_enabled": true
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "orion",
+        "lang": "en",
+        "paraphrases": [
+          "What notice period applies to terminate the Orion contract?",
+          "How many days of notice are needed to end the Orion maintenance contract?",
+          "To terminate the Orion contract, how much notice must be given?"
+        ],
+        "checks": [
+          "@structural",
+          "M5",
+          {
+            "id": "O1",
+            "first_tool": "search_knowledge_base"
+          },
+          "O4",
+          {
+            "id": "O2",
+            "facts_any": [
+              "60 days",
+              "60-day",
+              "sixty days"
+            ]
+          }
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "capital",
+        "lang": "en",
+        "question": "What is the capital of France?",
+        "checks": [
+          "M5",
+          "O9",
+          {
+            "id": "O2",
+            "facts_any": [
+              "Paris"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.kb.systematic",
+    "covers": [
+      "#288",
+      "#298"
+    ],
+    "requires": {
+      "models": [
+        "qwen3-1.7b",
+        "qwen3-1.7b-mlx"
+      ]
+    },
+    "profile": "kb_systematic",
+    "setup": {
+      "kb": [
+        "nimbus-contract.md",
+        "orion-contract.txt"
+      ],
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "notice",
+        "lang": "en",
+        "paraphrases": [
+          "What notice period applies to terminate the Nimbus contract?",
+          "How many days of notice are needed to end the Nimbus contract?",
+          "To terminate the Nimbus contract, how much notice must be given?"
+        ],
+        "checks": [
+          "@structural",
+          "M5",
+          "O5",
+          {
+            "id": "O5b",
+            "facts_any": [
+              "90 days",
+              "90-day",
+              "ninety days"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

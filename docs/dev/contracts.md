@@ -242,8 +242,76 @@ the real server.
 A reasoning stream and a grammar-constrained tool call need a trained model: a
 model with random weights writes no reasoning marker, and llama-server's Qwen
 tool grammar is lazy (it constrains a call only once the model opens one, so
-`tool_choice: required` does not force a call). The quality layer's full
-real-server suites own both (P6, class Κ).
+`tool_choice: required` does not force a call). The full real-server suites
+own both (below).
+
+### The full real-server suites
+
+The mock suite's assertions, under the same test ids, against the real servers
+on small trained models, one suite per server:
+
+- `contract/test_real_llama_server_contract.py`: `llama-server` with the CPU
+  engine's argv on the pinned `qwen3-0.6b` GGUF (a reasoning model, the N1
+  matrix's pin), and the embedding child with its argv and its key in
+  `LLAMA_API_KEY` on the e5 Q8_0 GGUF the installers ship. Shared: every route
+  answers with the key and refuses without it (`/health` excepted), every
+  recorded body is answered, `/props` carries every field read, the stream
+  carries every field read (`reasoning_content` included), the over-window
+  error is the one `parse_context_overflow` reads. Beside them: the reasoning
+  stays out of the content, and the `cpu-vision` argv (`--mmproj`) starts the
+  server on the pinned vision GGUF and its projector (`qwen3.5-0.8b`) and
+  answers a turn with an image.
+- `contract/test_real_mlx_server_contract.py` (Apple Silicon):
+  `mlx_vlm.server` started the way the engine starts it (`run_mlx_vlm_server`
+  in a spawned process) on the contract's argv: the chat child on the pinned
+  `qwen3-0.6b-mlx`, the embedding child on the e5 snapshot. Shared: every route
+  (`/health` keyed, `/v1/cache/reset`, `/v1/settings` read and patched,
+  `/v1/chat/completions`, `/v1/embeddings`) answers with the key and refuses
+  without it, every recorded body is answered, the settings and the
+  embeddings carry every field read (384 dimensions), the stream carries both
+  reasoning fields. `/props` is llama-server's and is never asked.
+
+Both suites also report how many of three tool calls the server parsed
+(`tool_calls_parsed` in the junit properties, a warning below three): whether
+a small model calls a tool is a capacity, N1's to judge (O1, O6), never a
+failure of the wire contract.
+
+`_real_servers.SHARED_IDS` lists, per server, the mock suite's ids each suite
+carries; `contract/test_real_server_suites.py` (every leg, offline) holds the
+list to the mock suite and to each real suite, and the mock suite's server
+assertions to the union of both lists (its own, on flags, argv modes, the
+embedding double and the `kwargs` section, stay the mock's).
+
+They are not quality tests nor `mlx_only` ones: backend-ci and the MLX
+integration job collect and skip them. A suite runs when its variables are
+set, all of them (some set is a failure naming the missing ones, a path that
+does not exist a failure), on the runner of its server: `llama-server` on
+ubuntu and windows, `mlx_vlm.server` on macOS.
+
+| Variable | What |
+|---|---|
+| `ERUDI_REAL_LLAMA_SERVER` | the `llama-server` binary (the CPU build of the checkout, or a frozen backend's) |
+| `ERUDI_REAL_LLAMA_MODEL` | the chat GGUF, `qwen3-0.6b` pinned |
+| `ERUDI_REAL_LLAMA_EMBEDDING_MODEL` | the e5 Q8_0 GGUF, built by `scripts/dev/backend/build_e5_gguf.py` |
+| `ERUDI_REAL_LLAMA_VISION_MODEL`, `ERUDI_REAL_LLAMA_MMPROJ` | the vision GGUF and its projector, `qwen3.5-0.8b` pinned |
+| `ERUDI_REAL_SUITES_REQUIRED` | `1`: a suite whose variables are all unset fails instead of skipping (a workflow that means to run them sets it) |
+| `ERUDI_REAL_MLX_MODEL` | the chat snapshot, `qwen3-0.6b-mlx` pinned |
+| `ERUDI_REAL_MLX_EMBEDDING_MODEL` | the e5 snapshot, `intfloat/multilingual-e5-small` at the revision every knowledge base is embedded with |
+
+A workflow fetches the pinned models and sets the variables in two steps (the
+command prints one `NAME=value` per line, exit 1 on a pin that does not match,
+2 on a network failure):
+
+```bash
+cd backend
+python -m tests.contract.real_servers fetch --server mlx --dir <folder> >> "$GITHUB_ENV"
+python -m tests.contract.real_servers fetch --server llama --dir <folder> \
+  --llama-server <llama-server> --e5-gguf <multilingual-e5-small-q8_0.gguf> >> "$GITHUB_ENV"
+python -m pytest tests/contract/test_real_mlx_server_contract.py -q    # or the llama one
+```
+
+backend-ci never sets these variables; a run on a developer's machine sets
+them by hand, on models already on the disk.
 
 ### When the contract turns red
 

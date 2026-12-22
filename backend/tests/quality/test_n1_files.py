@@ -15,7 +15,15 @@ from pathlib import Path
 
 import pytest
 
-from tests.quality.engine import CHECKS, KAPPA, SIGMA, SIGMA_CAPACITY, ModelInfo, check_class
+from tests.quality.engine import (
+    ALERT,
+    CHECKS,
+    KAPPA,
+    SIGMA,
+    SIGMA_CAPACITY,
+    ModelInfo,
+    check_class,
+)
 from tests.quality.engine.scenario import LEGS, PROFILES, load_scenarios
 from tests.quality.n1 import plan as n1_plan
 from tests.quality.session.api import CORPUS_DIR
@@ -27,9 +35,44 @@ DATABASE = QUALITY.parents[1] / "src" / "database"
 SNAPSHOTS = {"gguf": "catalog_snapshot_gguf.json", "mlx": "catalog_snapshot_mlx.json"}
 LEG_FORMAT = {"ubuntu-cpu": "gguf", "windows-cpu": "gguf", "macos-mlx": "mlx"}
 LISTINGS = QUALITY / "fixtures" / "hub_listings.json"
-# The families of checks P5 owns (Σ): stream, form, reasoning, ingestion,
-# title, lifecycle, history, sentinel.
-N1_FAMILIES = {"S", "R", "T", "K", "L", "M", "H", "G"}
+# The families of checks: stream, form, reasoning, ingestion, title, lifecycle,
+# history, sentinel; tools and knowledge base, compaction, vision, edit.
+N1_FAMILIES = {"S", "R", "T", "K", "L", "M", "H", "G", "O", "C", "V", "B"}
+# The files of the structural scenarios: contracts only (Σ).
+STRUCTURAL_FILES = {
+    "format.json",
+    "thinking.json",
+    "history.json",
+    "title.json",
+    "engine.json",
+    "ingest.json",
+    "sentinels.json",
+}
+# The initial capacity gates (plan #739, 6.15), per leg: (model, check).
+PLANNED_CANDIDATES = {
+    "ubuntu-cpu": {
+        ("qwen3-1.7b", "O1"),
+        ("qwen3-1.7b", "O4"),
+        ("qwen3-1.7b", "O3"),
+        ("qwen3-1.7b", "O9"),
+        ("qwen3-1.7b", "R7"),
+        ("gemma3-1b", "R6"),
+        ("gemma3-1b", "R7"),
+        ("qwen3-1.7b", "B4"),
+    },
+    "macos-mlx": {
+        ("qwen3-1.7b-mlx", "O1"),
+        ("qwen3-1.7b-mlx", "O4"),
+        ("qwen3-1.7b-mlx", "O3"),
+        ("gemma3-1b-mlx", "R6"),
+        ("gemma3-1b-mlx", "R7"),
+        ("llama3.2-1b-mlx", "R7"),
+    },
+}
+PLANNED_CANDIDATES["windows-cpu"] = PLANNED_CANDIDATES["ubuntu-cpu"]
+# A capacity judged by an absence or after the context was rewritten means
+# nothing unless the model showed it first: these carry a positive control.
+NEEDS_CONTROL = {"B4", "O8", "O7"}
 
 
 def raw_models():
@@ -220,16 +263,171 @@ def test_the_scenarios_cover_the_structural_families(scenarios):
 
 
 @pytest.mark.unit
-def test_the_n1_structural_scenarios_hold_no_capacity_check(scenarios):
-    """P5's scenarios are contracts (Σ); the capacity checks (Κ) come with their
-    positive controls in their own files."""
-    small = ModelInfo(id="m", params_b=0.5)
-    big = ModelInfo(id="m", params_b=1.7, capabilities=frozenset({"tools"}))
+def test_the_scenarios_hold_every_capacity_and_the_remaining_contracts(scenarios):
+    """The capacities (Κ) with their controls and the contract families of P6:
+    tools and knowledge base, compaction, vision, two models, the golden."""
+    used = {spec.id for s in scenarios for step in s.steps for spec in step.checks}
+    capacities = {
+        "O1",
+        "O2",
+        "O3",
+        "O4",
+        "O5b",
+        "O8",
+        "O9",
+        "C3",
+        "C4b",
+        "V3",
+        "R5",
+        "R6",
+        "R7",
+        "B4",
+    }
+    contracts = {"O5", "O6", "O7", "O10", "C1", "C2", "C4", "C5", "V1", "V2", "V4", "M2", "G1"}
+    assert capacities | contracts | {"H6"} <= used
+    assert {cid for cid in used if CHECKS[cid].cls == KAPPA} <= capacities | {"R3", "O6"}
+
+
+@pytest.mark.unit
+def test_an_absence_is_judged_only_after_its_positive_control(scenarios):
+    """B4 (the edited fact is gone), O8 (no invented fact) and O7 (the child
+    kept after a tool turn) read an absence: each names the earlier check that
+    proved the model had the fact, or called the tool, in the same sample."""
+    seen = set()
     for scenario in scenarios:
         for step in scenario.steps:
             for spec in step.checks:
+                if spec.id in NEEDS_CONTROL:
+                    seen.add(spec.id)
+                    assert spec.control is not None, (scenario.id, step.label, spec.id)
+    assert seen == NEEDS_CONTROL
+
+
+@pytest.mark.unit
+def test_a_recall_after_a_compaction_has_its_control_before(scenarios):
+    """C3 after the compaction names the C3 that cited the fact before it."""
+    for scenario in scenarios:
+        compacted = False
+        for step in scenario.steps:
+            ids = {spec.id for spec in step.checks}
+            compacted = compacted or "C1" in ids or step.do == "compact"
+            for spec in step.checks:
+                if spec.id == "C3" and compacted:
+                    assert spec.control is not None, (scenario.id, step.label)
+                    label, check = spec.control
+                    assert check == "C3", (scenario.id, step.label)
+
+
+@pytest.mark.unit
+def test_every_capacity_scenario_runs_three_samples(scenarios):
+    for scenario in scenarios:
+        ids = {spec.id for step in scenario.steps for spec in step.checks}
+        if any(CHECKS[cid].cls == KAPPA for cid in ids):
+            assert scenario.samples >= 3, scenario.id
+
+
+@pytest.mark.unit
+def test_the_setup_and_prefix_documents_exist(scenarios):
+    for scenario in scenarios:
+        for name in scenario.setup.get("kb", []):
+            assert (CORPUS_DIR / name).is_file(), (scenario.id, name)
+        for step in scenario.steps:
+            for name in step.args.get("prefix", []):
+                assert (CORPUS_DIR / name).is_file(), (scenario.id, name)
+
+
+@pytest.mark.unit
+def test_a_vision_model_runs_on_every_leg(specs):
+    for leg in LEGS:
+        assert any("vision" in spec.capabilities for spec in n1_plan.leg_models(specs, leg)), leg
+
+
+# ---- gate candidates and goldens -------------------------------------------------
+
+
+@pytest.mark.unit
+def test_the_gate_candidates_are_the_planned_ones_and_none_is_armed(specs, scenarios):
+    """Plan #739 6.15: at most 8 capacity gates per leg, each a cell the plan
+    runs and a Κ check of its step; candidates, never armed until P8 writes
+    them into the ledger."""
+    candidates = n1_plan.load_candidates()
+    assert n1_plan.candidate_problems(candidates, specs, scenarios) == []
+    for leg, planned in PLANNED_CANDIDATES.items():
+        found = {(c["model"], c["check"]) for c in candidates if c["leg"] == leg}
+        assert found == planned, leg
+    ledger = json.loads(n1_plan.CALIBRATION_FILE.read_text(encoding="utf-8"))
+    assert armed_gates(ledger) == set()
+
+
+@pytest.mark.unit
+def test_a_candidate_off_the_plan_or_not_a_capacity_is_refused(specs, scenarios):
+    good = {
+        "leg": "ubuntu-cpu",
+        "model": "qwen3-1.7b",
+        "scenario": "n1.kb.agentic",
+        "step": "notice",
+        "check": "O1",
+    }
+    assert n1_plan.candidate_problems([good], specs, scenarios) == []
+    for change, needle in [
+        ({"check": "S1"}, "not a capacity"),
+        ({"model": "qwen3-0.6b"}, "does not run"),
+        ({"gate": True}, "never armed"),
+    ]:
+        problems = n1_plan.candidate_problems([{**good, **change}], specs, scenarios)
+        assert problems and needle in " ".join(problems), (change, problems)
+    nine = [{**good, "step": "notice"}] * 9
+    assert any("at most 8" in p for p in n1_plan.candidate_problems(nine, specs, scenarios))
+
+
+@pytest.mark.unit
+def test_an_alert_is_never_armed(specs, scenarios):
+    triplet = {
+        "leg": "ubuntu-cpu",
+        "model": "llama3.2-1b",
+        "scenario": "n1.sentinel.temperature_zero",
+        "step": "direct",
+        "check": "G1",
+        "gate": True,
+    }
+    problems = n1_plan.ledger_problems({"schema": 1, "triplets": [triplet]}, specs, scenarios)
+    assert problems and "alert" in problems[0]
+
+
+@pytest.mark.unit
+def test_the_golden_file_starts_empty_and_reads_by_leg_and_model(tmp_path):
+    assert json.loads(n1_plan.GOLDEN_FILE.read_text(encoding="utf-8")) == {
+        "schema": 1,
+        "goldens": [],
+    }
+    golden = tmp_path / "golden.json"
+    entry = {
+        "leg": "ubuntu-cpu",
+        "model": "llama3.2-1b",
+        "scenario": "n1.sentinel.temperature_zero",
+        "step": "direct",
+        "sha256": ["a" * 64],
+    }
+    golden.write_text(json.dumps({"schema": 1, "goldens": [entry]}), encoding="utf-8")
+    assert n1_plan.load_goldens("ubuntu-cpu", "llama3.2-1b", golden) == {
+        ("n1.sentinel.temperature_zero", "direct"): ("a" * 64,)
+    }
+    assert n1_plan.load_goldens("windows-cpu", "llama3.2-1b", golden) == {}
+
+
+@pytest.mark.unit
+def test_the_n1_structural_scenarios_hold_no_capacity_check(scenarios):
+    """The structural files are contracts (Σ); the capacity checks (Κ) come with
+    their positive controls in their own files."""
+    small = ModelInfo(id="m", params_b=0.5)
+    big = ModelInfo(id="m", params_b=1.7, capabilities=frozenset({"tools"}))
+    for scenario in scenarios:
+        if scenario.source not in STRUCTURAL_FILES:
+            continue
+        for step in scenario.steps:
+            for spec in step.checks:
                 assert CHECKS[spec.id].cls != KAPPA, (scenario.id, spec.id)
-                assert check_class(spec.id, big) in (SIGMA, SIGMA_CAPACITY)
+                assert check_class(spec.id, big) in (SIGMA, SIGMA_CAPACITY, ALERT)
 
 
 @pytest.mark.unit
@@ -310,12 +508,55 @@ def test_every_model_runs_something_under_each_of_its_profiles(specs, scenarios)
 
 @pytest.mark.unit
 def test_every_scenario_runs_somewhere(specs, scenarios):
+    """Every scenario but those waiting for a capability `coverage.json`
+    still plans (they run once it is active)."""
     ran = set()
     for leg in LEGS:
         for cell in n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios):
             if cell.status == "run":
                 ran.add(cell.scenario)
-    assert ran == {s.id for s in scenarios}
+    active = n1_plan.app_capabilities()
+    waiting = {s.id for s in scenarios if s.app_capabilities - active}
+    assert ran == {s.id for s in scenarios} - waiting
+
+
+@pytest.mark.unit
+def test_the_app_capabilities_are_the_active_ones_of_the_plan(tmp_path):
+    coverage = tmp_path / "coverage.json"
+    coverage.write_text(
+        json.dumps(
+            {
+                "capabilities": {
+                    "edit_message": {"status": "active"},
+                    "image_memory": {"status": "planned"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert n1_plan.app_capabilities(coverage) == {"edit_message"}
+    assert n1_plan.app_capabilities(coverage, include_planned=True) == {
+        "edit_message",
+        "image_memory",
+    }
+
+
+@pytest.mark.unit
+def test_the_edit_scenario_needs_its_capability(scenarios):
+    (edit,) = [s for s in scenarios if s.id == "n1.history.edit"]
+    assert edit.app_capabilities == {"edit_message"}
+
+
+@pytest.mark.unit
+def test_a_vision_model_plays_only_the_vision_scenarios(specs, scenarios):
+    for leg in LEGS:
+        for spec in n1_plan.leg_models(specs, leg):
+            if "vision" not in spec.capabilities:
+                continue
+            assert spec.scenarios == ("n1.vision.",), spec.key
+            cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
+            played = {c.scenario for c in cells if c.model == spec.key and c.status == "run"}
+            assert played and all(sid.startswith("n1.vision.") for sid in played), played
 
 
 @pytest.mark.unit
@@ -345,7 +586,7 @@ def test_every_n1_test_carries_a_timeout_from_its_scenario(specs, scenarios):
             assert case.scenario == scenario.id
             assert case.timeout_s == n1_plan.time_budget([scenario]), case
             longest = max(longest, case.timeout_s)
-    assert 600 < longest <= n1_plan.MAX_TEST_BUDGET_S <= 75 * 60, longest
+    assert 600 < longest <= n1_plan.MAX_TEST_BUDGET_S <= 120 * 60, longest
     assert n1_plan.FIRST_TURN_BOUND_S == 2 * 600 + n1_plan.LOCK_POLL_LIMIT_S
     assert n1_plan.TURN_BOUND_S == 2 * 300 + n1_plan.LOCK_POLL_LIMIT_S
 
@@ -372,10 +613,15 @@ def test_the_plan_command_prints_what_a_workflow_needs(specs, capsys):
     keys = capsys.readouterr().out.split()
     assert keys == [s.key for s in n1_plan.leg_models(specs, "ubuntu-cpu")]
     assert n1_plan.main(["--leg", "macos-mlx", "--profiles"]) == 0
-    assert capsys.readouterr().out.split() == ["default"]
+    assert capsys.readouterr().out.split() == ["default", "kb_systematic", "web_offline"]
     assert n1_plan.main(["--leg", "windows-cpu", "--json"]) == 0
     table = json.loads(capsys.readouterr().out)
     assert table["leg"] == "windows-cpu" and table["cells"]
+    assert len(table["candidates"]) == 8
+    assert all("gate" not in c for c in table["candidates"])
+    assert n1_plan.main(["--leg", "macos-mlx", "--candidates"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 6 and all(line.endswith("(not armed)") for line in lines)
 
 
 # ---- the quality tests that play them -------------------------------------------

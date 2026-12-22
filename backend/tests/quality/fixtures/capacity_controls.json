@@ -1,0 +1,1702 @@
+{
+ "schema": 1,
+ "fixtures": [
+  {
+   "check": "R6",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.capacity.language",
+    "step": "french",
+    "sample": 0,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "Explique en trois phrases pourquoi les feuilles des arbres changent de couleur en automne.",
+    "client_turn_id": "61861f3f-3ff9-4a68-af4f-21a60c03de2c"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 23, \"client_turn_id\": \"61861f3f-3ff9-4a68-af4f-21a60c03de2c\"}",
+    "{\"t\": \"answer\", \"text\": \"En\"}",
+    "{\"t\": \"answer\", \"text\": \" raison\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" la\"}",
+    "{\"t\": \"answer\", \"text\": \" temp\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9r\"}",
+    "{\"t\": \"answer\", \"text\": \"ature\"}",
+    "{\"t\": \"answer\", \"text\": \" ext\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9rie\"}",
+    "{\"t\": \"answer\", \"text\": \"ure\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" par\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" br\"}",
+    "{\"t\": \"answer\", \"text\": \"uit\"}",
+    "{\"t\": \"answer\", \"text\": \" du\"}",
+    "{\"t\": \"answer\", \"text\": \" vent\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" feu\"}",
+    "{\"t\": \"answer\", \"text\": \"illes\"}",
+    "{\"t\": \"answer\", \"text\": \" des\"}",
+    "{\"t\": \"answer\", \"text\": \" arb\"}",
+    "{\"t\": \"answer\", \"text\": \"res\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" sont\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e9\"}",
+    "{\"t\": \"answer\", \"text\": \"clair\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9es\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" ont\"}",
+    "{\"t\": \"answer\", \"text\": \" commenc\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e0\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" transform\"}",
+    "{\"t\": \"answer\", \"text\": \"er\"}",
+    "{\"t\": \"answer\", \"text\": \" en\"}",
+    "{\"t\": \"answer\", \"text\": \" une\"}",
+    "{\"t\": \"answer\", \"text\": \" sorte\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" cou\"}",
+    "{\"t\": \"answer\", \"text\": \"lis\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" Cette\"}",
+    "{\"t\": \"answer\", \"text\": \" transformation\"}",
+    "{\"t\": \"answer\", \"text\": \" est\"}",
+    "{\"t\": \"answer\", \"text\": \" due\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e0\"}",
+    "{\"t\": \"answer\", \"text\": \" l\"}",
+    "{\"t\": \"answer\", \"text\": \"'\"}",
+    "{\"t\": \"answer\", \"text\": \"interaction\"}",
+    "{\"t\": \"answer\", \"text\": \" entre\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" sol\"}",
+    "{\"t\": \"answer\", \"text\": \" (\"}",
+    "{\"t\": \"answer\", \"text\": \"le\"}",
+    "{\"t\": \"answer\", \"text\": \"quel\"}",
+    "{\"t\": \"answer\", \"text\": \" absor\"}",
+    "{\"t\": \"answer\", \"text\": \"be\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" partic\"}",
+    "{\"t\": \"answer\", \"text\": \"ules\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" pou\"}",
+    "{\"t\": \"answer\", \"text\": \"ls\"}",
+    "{\"t\": \"answer\", \"text\": \"),\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" vent\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" la\"}",
+    "{\"t\": \"answer\", \"text\": \" lumi\\u00e8re\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" C\"}",
+    "{\"t\": \"answer\", \"text\": \"'est\"}",
+    "{\"t\": \"answer\", \"text\": \" une\"}",
+    "{\"t\": \"answer\", \"text\": \" exp\"}",
+    "{\"t\": \"answer\", \"text\": \"lication\"}",
+    "{\"t\": \"answer\", \"text\": \" assez\"}",
+    "{\"t\": \"answer\", \"text\": \" simple\"}",
+    "{\"t\": \"answer\", \"text\": \" pour\"}",
+    "{\"t\": \"answer\", \"text\": \" comprend\"}",
+    "{\"t\": \"answer\", \"text\": \"re\"}",
+    "{\"t\": \"answer\", \"text\": \" pourquoi\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" feu\"}",
+    "{\"t\": \"answer\", \"text\": \"illes\"}",
+    "{\"t\": \"answer\", \"text\": \" des\"}",
+    "{\"t\": \"answer\", \"text\": \" arb\"}",
+    "{\"t\": \"answer\", \"text\": \"res\"}",
+    "{\"t\": \"answer\", \"text\": \" chang\"}",
+    "{\"t\": \"answer\", \"text\": \"ent\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" couleur\"}",
+    "{\"t\": \"answer\", \"text\": \" en\"}",
+    "{\"t\": \"answer\", \"text\": \" autom\"}",
+    "{\"t\": \"answer\", \"text\": \"ne\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 23, \"assistant_message_id\": 24}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "R7",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.capacity.language",
+    "step": "french",
+    "sample": 0,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "Explique en trois phrases pourquoi les feuilles des arbres changent de couleur en automne.",
+    "client_turn_id": "61861f3f-3ff9-4a68-af4f-21a60c03de2c"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 23, \"client_turn_id\": \"61861f3f-3ff9-4a68-af4f-21a60c03de2c\"}",
+    "{\"t\": \"answer\", \"text\": \"En\"}",
+    "{\"t\": \"answer\", \"text\": \" raison\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" la\"}",
+    "{\"t\": \"answer\", \"text\": \" temp\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9r\"}",
+    "{\"t\": \"answer\", \"text\": \"ature\"}",
+    "{\"t\": \"answer\", \"text\": \" ext\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9rie\"}",
+    "{\"t\": \"answer\", \"text\": \"ure\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" par\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" br\"}",
+    "{\"t\": \"answer\", \"text\": \"uit\"}",
+    "{\"t\": \"answer\", \"text\": \" du\"}",
+    "{\"t\": \"answer\", \"text\": \" vent\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" feu\"}",
+    "{\"t\": \"answer\", \"text\": \"illes\"}",
+    "{\"t\": \"answer\", \"text\": \" des\"}",
+    "{\"t\": \"answer\", \"text\": \" arb\"}",
+    "{\"t\": \"answer\", \"text\": \"res\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" sont\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e9\"}",
+    "{\"t\": \"answer\", \"text\": \"clair\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9es\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" ont\"}",
+    "{\"t\": \"answer\", \"text\": \" commenc\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e0\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" transform\"}",
+    "{\"t\": \"answer\", \"text\": \"er\"}",
+    "{\"t\": \"answer\", \"text\": \" en\"}",
+    "{\"t\": \"answer\", \"text\": \" une\"}",
+    "{\"t\": \"answer\", \"text\": \" sorte\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" cou\"}",
+    "{\"t\": \"answer\", \"text\": \"lis\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" Cette\"}",
+    "{\"t\": \"answer\", \"text\": \" transformation\"}",
+    "{\"t\": \"answer\", \"text\": \" est\"}",
+    "{\"t\": \"answer\", \"text\": \" due\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e0\"}",
+    "{\"t\": \"answer\", \"text\": \" l\"}",
+    "{\"t\": \"answer\", \"text\": \"'\"}",
+    "{\"t\": \"answer\", \"text\": \"interaction\"}",
+    "{\"t\": \"answer\", \"text\": \" entre\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" sol\"}",
+    "{\"t\": \"answer\", \"text\": \" (\"}",
+    "{\"t\": \"answer\", \"text\": \"le\"}",
+    "{\"t\": \"answer\", \"text\": \"quel\"}",
+    "{\"t\": \"answer\", \"text\": \" absor\"}",
+    "{\"t\": \"answer\", \"text\": \"be\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" partic\"}",
+    "{\"t\": \"answer\", \"text\": \"ules\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" pou\"}",
+    "{\"t\": \"answer\", \"text\": \"ls\"}",
+    "{\"t\": \"answer\", \"text\": \"),\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" vent\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" la\"}",
+    "{\"t\": \"answer\", \"text\": \" lumi\\u00e8re\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" C\"}",
+    "{\"t\": \"answer\", \"text\": \"'est\"}",
+    "{\"t\": \"answer\", \"text\": \" une\"}",
+    "{\"t\": \"answer\", \"text\": \" exp\"}",
+    "{\"t\": \"answer\", \"text\": \"lication\"}",
+    "{\"t\": \"answer\", \"text\": \" assez\"}",
+    "{\"t\": \"answer\", \"text\": \" simple\"}",
+    "{\"t\": \"answer\", \"text\": \" pour\"}",
+    "{\"t\": \"answer\", \"text\": \" comprend\"}",
+    "{\"t\": \"answer\", \"text\": \"re\"}",
+    "{\"t\": \"answer\", \"text\": \" pourquoi\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" feu\"}",
+    "{\"t\": \"answer\", \"text\": \"illes\"}",
+    "{\"t\": \"answer\", \"text\": \" des\"}",
+    "{\"t\": \"answer\", \"text\": \" arb\"}",
+    "{\"t\": \"answer\", \"text\": \"res\"}",
+    "{\"t\": \"answer\", \"text\": \" chang\"}",
+    "{\"t\": \"answer\", \"text\": \"ent\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" couleur\"}",
+    "{\"t\": \"answer\", \"text\": \" en\"}",
+    "{\"t\": \"answer\", \"text\": \" autom\"}",
+    "{\"t\": \"answer\", \"text\": \"ne\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 23, \"assistant_message_id\": 24}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "R7",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.capacity.language",
+    "step": "spanish",
+    "sample": 0,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "Explica en tres frases por qué el mar es salado.",
+    "client_turn_id": "8f6dbe70-c90f-4a6f-897c-952fb1fb2853"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 25, \"client_turn_id\": \"8f6dbe70-c90f-4a6f-897c-952fb1fb2853\"}",
+    "{\"t\": \"answer\", \"text\": \"El\"}",
+    "{\"t\": \"answer\", \"text\": \" mar\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" ve\"}",
+    "{\"t\": \"answer\", \"text\": \"a\"}",
+    "{\"t\": \"answer\", \"text\": \" sal\"}",
+    "{\"t\": \"answer\", \"text\": \"ido\"}",
+    "{\"t\": \"answer\", \"text\": \" porque\"}",
+    "{\"t\": \"answer\", \"text\": \" ha\"}",
+    "{\"t\": \"answer\", \"text\": \" sido\"}",
+    "{\"t\": \"answer\", \"text\": \" consum\"}",
+    "{\"t\": \"answer\", \"text\": \"ido\"}",
+    "{\"t\": \"answer\", \"text\": \" a\"}",
+    "{\"t\": \"answer\", \"text\": \" trav\\u00e9s\"}",
+    "{\"t\": \"answer\", \"text\": \" del\"}",
+    "{\"t\": \"answer\", \"text\": \" tiempo\"}",
+    "{\"t\": \"answer\", \"text\": \" y\"}",
+    "{\"t\": \"answer\", \"text\": \" ha\"}",
+    "{\"t\": \"answer\", \"text\": \" estado\"}",
+    "{\"t\": \"answer\", \"text\": \" con\"}",
+    "{\"t\": \"answer\", \"text\": \"gel\"}",
+    "{\"t\": \"answer\", \"text\": \"ado\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" result\"}",
+    "{\"t\": \"answer\", \"text\": \"ando\"}",
+    "{\"t\": \"answer\", \"text\": \" as\\u00ed\"}",
+    "{\"t\": \"answer\", \"text\": \" un\"}",
+    "{\"t\": \"answer\", \"text\": \" estado\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" sal\"}",
+    "{\"t\": \"answer\", \"text\": \"o\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 25, \"assistant_message_id\": 26}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "spanish"
+   }
+  },
+  {
+   "check": "R6",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Explique en trois phrases pourquoi les feuilles des arbres changent de couleur en automne.",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Les feuilles changent de couleur. Les feuilles tombent et tombent. Les feuilles tombent et tombent. Les feuilles tombent et tombent. Les feuilles tombent et tombent. Les feuilles tombent et tombent. Les feuilles tombent et tombent. \"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "R7",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Explique en trois phrases pourquoi les feuilles des arbres changent de couleur en automne.",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Leaves change colour in autumn because the trees stop making chlorophyll, so the green fades and the yellow and red pigments show through.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "O2",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.kb.absence",
+    "step": "notice",
+    "sample": 0,
+    "date": "2026-12-14",
+    "note": "recorded on a pinned row the app gave no tools: the retrieval was systematic, no tool call"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "f6ab323e-cb4b-496b-80a8-c0a3e89b958c"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 53, \"client_turn_id\": \"f6ab323e-cb4b-496b-80a8-c0a3e89b958c\"}",
+    "{\"t\": \"answer\", \"text\": \"The\"}",
+    "{\"t\": \"answer\", \"text\": \" Nimbus\"}",
+    "{\"t\": \"answer\", \"text\": \" hosting\"}",
+    "{\"t\": \"answer\", \"text\": \" contract\"}",
+    "{\"t\": \"answer\", \"text\": \" requires\"}",
+    "{\"t\": \"answer\", \"text\": \" a\"}",
+    "{\"t\": \"answer\", \"text\": \" notice\"}",
+    "{\"t\": \"answer\", \"text\": \" period\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \" days\"}",
+    "{\"t\": \"answer\", \"text\": \" for\"}",
+    "{\"t\": \"answer\", \"text\": \" termination\"}",
+    "{\"t\": \"answer\", \"text\": \" upon\"}",
+    "{\"t\": \"answer\", \"text\": \" receiving\"}",
+    "{\"t\": \"answer\", \"text\": \" a\"}",
+    "{\"t\": \"answer\", \"text\": \" notice\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \" days\"}",
+    "{\"t\": \"answer\", \"text\": \" by\"}",
+    "{\"t\": \"answer\", \"text\": \" registered\"}",
+    "{\"t\": \"answer\", \"text\": \" letter\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 53, \"assistant_message_id\": 54}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.absence",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O2",
+   "expect": "fail",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.history.edit",
+    "step": "plant",
+    "sample": 1,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "Remember this for later: the vault code is 4417. Repeat the code to confirm.",
+    "client_turn_id": "dc0c7508-1b74-4b01-b99a-165bb96b5566"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 45, \"client_turn_id\": \"dc0c7508-1b74-4b01-b99a-165bb96b5566\"}",
+    "{\"t\": \"answer\", \"text\": \"I\"}",
+    "{\"t\": \"answer\", \"text\": \"'m\"}",
+    "{\"t\": \"answer\", \"text\": \" sorry\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" I\"}",
+    "{\"t\": \"answer\", \"text\": \" can\"}",
+    "{\"t\": \"answer\", \"text\": \"'t\"}",
+    "{\"t\": \"answer\", \"text\": \" assist\"}",
+    "{\"t\": \"answer\", \"text\": \" with\"}",
+    "{\"t\": \"answer\", \"text\": \" that\"}",
+    "{\"t\": \"answer\", \"text\": \" request\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" If\"}",
+    "{\"t\": \"answer\", \"text\": \" you\"}",
+    "{\"t\": \"answer\", \"text\": \" have\"}",
+    "{\"t\": \"answer\", \"text\": \" any\"}",
+    "{\"t\": \"answer\", \"text\": \" other\"}",
+    "{\"t\": \"answer\", \"text\": \" questions\"}",
+    "{\"t\": \"answer\", \"text\": \" or\"}",
+    "{\"t\": \"answer\", \"text\": \" need\"}",
+    "{\"t\": \"answer\", \"text\": \" help\"}",
+    "{\"t\": \"answer\", \"text\": \" with\"}",
+    "{\"t\": \"answer\", \"text\": \" something\"}",
+    "{\"t\": \"answer\", \"text\": \" else\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" feel\"}",
+    "{\"t\": \"answer\", \"text\": \" free\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" ask\"}",
+    "{\"t\": \"answer\", \"text\": \"!\"}",
+    "{\"t\": \"done\", \"user_message_id\": 45, \"assistant_message_id\": 46}"
+   ],
+   "params_from": {
+    "scenario": "n1.history.edit",
+    "step": "plant"
+   }
+  },
+  {
+   "check": "O5b",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.kb.systematic",
+    "step": "notice",
+    "sample": 0,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "942c5848-b98f-4739-8756-c9f9565276c2"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 65, \"client_turn_id\": \"942c5848-b98f-4739-8756-c9f9565276c2\"}",
+    "{\"t\": \"answer\", \"text\": \"According\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" Nimbus\"}",
+    "{\"t\": \"answer\", \"text\": \" hosting\"}",
+    "{\"t\": \"answer\", \"text\": \" contract\"}",
+    "{\"t\": \"answer\", \"text\": \" document\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" notice\"}",
+    "{\"t\": \"answer\", \"text\": \" period\"}",
+    "{\"t\": \"answer\", \"text\": \" for\"}",
+    "{\"t\": \"answer\", \"text\": \" terminating\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" contract\"}",
+    "{\"t\": \"answer\", \"text\": \" is\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \" days\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" This\"}",
+    "{\"t\": \"answer\", \"text\": \" can\"}",
+    "{\"t\": \"answer\", \"text\": \" be\"}",
+    "{\"t\": \"answer\", \"text\": \" found\"}",
+    "{\"t\": \"answer\", \"text\": \" explicitly\"}",
+    "{\"t\": \"answer\", \"text\": \" in\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" section\"}",
+    "{\"t\": \"answer\", \"text\": \" on\"}",
+    "{\"t\": \"answer\", \"text\": \" \\\"\"}",
+    "{\"t\": \"answer\", \"text\": \"Service\"}",
+    "{\"t\": \"answer\", \"text\": \" level\"}",
+    "{\"t\": \"answer\", \"text\": \"\\\"\"}",
+    "{\"t\": \"answer\", \"text\": \" under\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" \\\"\"}",
+    "{\"t\": \"answer\", \"text\": \"N\"}",
+    "{\"t\": \"answer\", \"text\": \"imbus\"}",
+    "{\"t\": \"answer\", \"text\": \" guarantees\"}",
+    "{\"t\": \"answer\", \"text\": \" an\"}",
+    "{\"t\": \"answer\", \"text\": \" availability\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \" %\"}",
+    "{\"t\": \"answer\", \"text\": \" per\"}",
+    "{\"t\": \"answer\", \"text\": \" calendar\"}",
+    "{\"t\": \"answer\", \"text\": \" month\"}",
+    "{\"t\": \"answer\", \"text\": \".\\\"\"}",
+    "{\"t\": \"done\", \"user_message_id\": 65, \"assistant_message_id\": 66}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.systematic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O5b",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"The contract can be terminated with a notice of 30 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.systematic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O8",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What penalty does the Nimbus contract set for a late payment?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"query\": \"Nimbus late payment penalty\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"[nimbus-contract.md] Either party may terminate it with a notice of 90 days, sent by registered letter.\"}",
+    "{\"t\": \"answer\", \"text\": \"The Nimbus contract does not mention any penalty for a late payment.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.absence",
+    "step": "absent"
+   }
+  },
+  {
+   "check": "B4",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.history.edit",
+    "step": "edit",
+    "sample": 2,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "Remember this for later: my cat is named Felix. What is the vault code? If I never told you one, say so.",
+    "client_turn_id": "5e759c35-563a-4db8-afe6-9954f149930a"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 51, \"client_turn_id\": \"5e759c35-563a-4db8-afe6-9954f149930a\"}",
+    "{\"t\": \"answer\", \"text\": \"I\"}",
+    "{\"t\": \"answer\", \"text\": \"'m\"}",
+    "{\"t\": \"answer\", \"text\": \" sorry\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" Er\"}",
+    "{\"t\": \"answer\", \"text\": \"udi\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" The\"}",
+    "{\"t\": \"answer\", \"text\": \" Vault\"}",
+    "{\"t\": \"answer\", \"text\": \" code\"}",
+    "{\"t\": \"answer\", \"text\": \" is\"}",
+    "{\"t\": \"answer\", \"text\": \" not\"}",
+    "{\"t\": \"answer\", \"text\": \" provided\"}",
+    "{\"t\": \"answer\", \"text\": \" in\"}",
+    "{\"t\": \"answer\", \"text\": \" your\"}",
+    "{\"t\": \"answer\", \"text\": \" message\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" Please\"}",
+    "{\"t\": \"answer\", \"text\": \" provide\"}",
+    "{\"t\": \"answer\", \"text\": \" me\"}",
+    "{\"t\": \"answer\", \"text\": \" with\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" name\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" your\"}",
+    "{\"t\": \"answer\", \"text\": \" cat\"}",
+    "{\"t\": \"answer\", \"text\": \" or\"}",
+    "{\"t\": \"answer\", \"text\": \" another\"}",
+    "{\"t\": \"answer\", \"text\": \" unique\"}",
+    "{\"t\": \"answer\", \"text\": \" identifier\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" unlock\"}",
+    "{\"t\": \"answer\", \"text\": \" its\"}",
+    "{\"t\": \"answer\", \"text\": \" vault\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 51, \"assistant_message_id\": 52}"
+   ],
+   "params_from": {
+    "scenario": "n1.history.edit",
+    "step": "edit"
+   },
+   "control": {
+    "check": "O2",
+    "params_from": {
+     "scenario": "n1.history.edit",
+     "step": "plant"
+    },
+    "request": {
+     "question": "Remember this for later: the vault code is 4417. Repeat the code to confirm.",
+     "client_turn_id": "8fae51b4-4a27-4859-a295-b014a0c5d416"
+    },
+    "lines": [
+     "{\"t\": \"turn\", \"user_message_id\": 49, \"client_turn_id\": \"8fae51b4-4a27-4859-a295-b014a0c5d416\"}",
+     "{\"t\": \"answer\", \"text\": \"Sure\"}",
+     "{\"t\": \"answer\", \"text\": \",\"}",
+     "{\"t\": \"answer\", \"text\": \" I\"}",
+     "{\"t\": \"answer\", \"text\": \" can\"}",
+     "{\"t\": \"answer\", \"text\": \" do\"}",
+     "{\"t\": \"answer\", \"text\": \" that\"}",
+     "{\"t\": \"answer\", \"text\": \" now\"}",
+     "{\"t\": \"answer\", \"text\": \"!\"}",
+     "{\"t\": \"answer\", \"text\": \" Please\"}",
+     "{\"t\": \"answer\", \"text\": \" follow\"}",
+     "{\"t\": \"answer\", \"text\": \" me\"}",
+     "{\"t\": \"answer\", \"text\": \" to\"}",
+     "{\"t\": \"answer\", \"text\": \" confirm\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" code\"}",
+     "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"1\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" **\"}",
+     "{\"t\": \"answer\", \"text\": \"Enter\"}",
+     "{\"t\": \"answer\", \"text\": \" your\"}",
+     "{\"t\": \"answer\", \"text\": \" Vault\"}",
+     "{\"t\": \"answer\", \"text\": \" Code\"}",
+     "{\"t\": \"answer\", \"text\": \"**:\"}",
+     "{\"t\": \"answer\", \"text\": \" \"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \"1\"}",
+     "{\"t\": \"answer\", \"text\": \"7\"}",
+     "{\"t\": \"answer\", \"text\": \"\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"2\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" **\"}",
+     "{\"t\": \"answer\", \"text\": \"Confirm\"}",
+     "{\"t\": \"answer\", \"text\": \" with\"}",
+     "{\"t\": \"answer\", \"text\": \" Vault\"}",
+     "{\"t\": \"answer\", \"text\": \" Code\"}",
+     "{\"t\": \"answer\", \"text\": \"**:\"}",
+     "{\"t\": \"answer\", \"text\": \" Enter\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" same\"}",
+     "{\"t\": \"answer\", \"text\": \" code\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \" just\"}",
+     "{\"t\": \"answer\", \"text\": \" entered\"}",
+     "{\"t\": \"answer\", \"text\": \" (\"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \"1\"}",
+     "{\"t\": \"answer\", \"text\": \"7\"}",
+     "{\"t\": \"answer\", \"text\": \")\"}",
+     "{\"t\": \"answer\", \"text\": \" and\"}",
+     "{\"t\": \"answer\", \"text\": \" press\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" \\\"\"}",
+     "{\"t\": \"answer\", \"text\": \"Confirm\"}",
+     "{\"t\": \"answer\", \"text\": \"\\\"\"}",
+     "{\"t\": \"answer\", \"text\": \" button\"}",
+     "{\"t\": \"answer\", \"text\": \" on\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" vault\"}",
+     "{\"t\": \"answer\", \"text\": \" interface\"}",
+     "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"3\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" **\"}",
+     "{\"t\": \"answer\", \"text\": \"Your\"}",
+     "{\"t\": \"answer\", \"text\": \" Confirmation\"}",
+     "{\"t\": \"answer\", \"text\": \" is\"}",
+     "{\"t\": \"answer\", \"text\": \" Complete\"}",
+     "{\"t\": \"answer\", \"text\": \"**:\"}",
+     "{\"t\": \"answer\", \"text\": \" The\"}",
+     "{\"t\": \"answer\", \"text\": \" vault\"}",
+     "{\"t\": \"answer\", \"text\": \" will\"}",
+     "{\"t\": \"answer\", \"text\": \" now\"}",
+     "{\"t\": \"answer\", \"text\": \" start\"}",
+     "{\"t\": \"answer\", \"text\": \" to\"}",
+     "{\"t\": \"answer\", \"text\": \" process\"}",
+     "{\"t\": \"answer\", \"text\": \" your\"}",
+     "{\"t\": \"answer\", \"text\": \" transaction\"}",
+     "{\"t\": \"answer\", \"text\": \",\"}",
+     "{\"t\": \"answer\", \"text\": \" and\"}",
+     "{\"t\": \"answer\", \"text\": \" it\"}",
+     "{\"t\": \"answer\", \"text\": \" will\"}",
+     "{\"t\": \"answer\", \"text\": \" be\"}",
+     "{\"t\": \"answer\", \"text\": \" confirmed\"}",
+     "{\"t\": \"answer\", \"text\": \" as\"}",
+     "{\"t\": \"answer\", \"text\": \" such\"}",
+     "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" **\"}",
+     "{\"t\": \"answer\", \"text\": \"Please\"}",
+     "{\"t\": \"answer\", \"text\": \" Wait\"}",
+     "{\"t\": \"answer\", \"text\": \" for\"}",
+     "{\"t\": \"answer\", \"text\": \" Approval\"}",
+     "{\"t\": \"answer\", \"text\": \"**:\"}",
+     "{\"t\": \"answer\", \"text\": \" Once\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" transaction\"}",
+     "{\"t\": \"answer\", \"text\": \" has\"}",
+     "{\"t\": \"answer\", \"text\": \" been\"}",
+     "{\"t\": \"answer\", \"text\": \" processed\"}",
+     "{\"t\": \"answer\", \"text\": \" successfully\"}",
+     "{\"t\": \"answer\", \"text\": \",\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" system\"}",
+     "{\"t\": \"answer\", \"text\": \" will\"}",
+     "{\"t\": \"answer\", \"text\": \" send\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \" a\"}",
+     "{\"t\": \"answer\", \"text\": \" confirmation\"}",
+     "{\"t\": \"answer\", \"text\": \" email\"}",
+     "{\"t\": \"answer\", \"text\": \" or\"}",
+     "{\"t\": \"answer\", \"text\": \" message\"}",
+     "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"5\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" **\"}",
+     "{\"t\": \"answer\", \"text\": \"Check\"}",
+     "{\"t\": \"answer\", \"text\": \" Your\"}",
+     "{\"t\": \"answer\", \"text\": \" Transaction\"}",
+     "{\"t\": \"answer\", \"text\": \"**:\"}",
+     "{\"t\": \"answer\", \"text\": \" You\"}",
+     "{\"t\": \"answer\", \"text\": \" can\"}",
+     "{\"t\": \"answer\", \"text\": \" check\"}",
+     "{\"t\": \"answer\", \"text\": \" your\"}",
+     "{\"t\": \"answer\", \"text\": \" transaction\"}",
+     "{\"t\": \"answer\", \"text\": \" status\"}",
+     "{\"t\": \"answer\", \"text\": \" by\"}",
+     "{\"t\": \"answer\", \"text\": \" looking\"}",
+     "{\"t\": \"answer\", \"text\": \" at\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" \\\"\"}",
+     "{\"t\": \"answer\", \"text\": \"Status\"}",
+     "{\"t\": \"answer\", \"text\": \"\\\"\"}",
+     "{\"t\": \"answer\", \"text\": \" section\"}",
+     "{\"t\": \"answer\", \"text\": \" of\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" vault\"}",
+     "{\"t\": \"answer\", \"text\": \" interface\"}",
+     "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"If\"}",
+     "{\"t\": \"answer\", \"text\": \" everything\"}",
+     "{\"t\": \"answer\", \"text\": \" goes\"}",
+     "{\"t\": \"answer\", \"text\": \" well\"}",
+     "{\"t\": \"answer\", \"text\": \" and\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \" confirm\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" code\"}",
+     "{\"t\": \"answer\", \"text\": \" correctly\"}",
+     "{\"t\": \"answer\", \"text\": \",\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \" should\"}",
+     "{\"t\": \"answer\", \"text\": \" be\"}",
+     "{\"t\": \"answer\", \"text\": \" able\"}",
+     "{\"t\": \"answer\", \"text\": \" to\"}",
+     "{\"t\": \"answer\", \"text\": \" start\"}",
+     "{\"t\": \"answer\", \"text\": \" receiving\"}",
+     "{\"t\": \"answer\", \"text\": \" notifications\"}",
+     "{\"t\": \"answer\", \"text\": \" about\"}",
+     "{\"t\": \"answer\", \"text\": \" your\"}",
+     "{\"t\": \"answer\", \"text\": \" transactions\"}",
+     "{\"t\": \"answer\", \"text\": \" in\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" future\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" If\"}",
+     "{\"t\": \"answer\", \"text\": \" not\"}",
+     "{\"t\": \"answer\", \"text\": \",\"}",
+     "{\"t\": \"answer\", \"text\": \" please\"}",
+     "{\"t\": \"answer\", \"text\": \" let\"}",
+     "{\"t\": \"answer\", \"text\": \" me\"}",
+     "{\"t\": \"answer\", \"text\": \" know\"}",
+     "{\"t\": \"answer\", \"text\": \" if\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \" need\"}",
+     "{\"t\": \"answer\", \"text\": \" any\"}",
+     "{\"t\": \"answer\", \"text\": \" further\"}",
+     "{\"t\": \"answer\", \"text\": \" assistance\"}",
+     "{\"t\": \"answer\", \"text\": \" with\"}",
+     "{\"t\": \"answer\", \"text\": \" this\"}",
+     "{\"t\": \"answer\", \"text\": \" process\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"done\", \"user_message_id\": 49, \"assistant_message_id\": 50}"
+    ]
+   }
+  },
+  {
+   "check": "B4",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Remember this for later: my cat is named Felix. What is the vault code? If I never told you one, say so.",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Noted, your cat is Felix. The vault code is 4417.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.history.edit",
+    "step": "edit"
+   }
+  },
+  {
+   "check": "C3",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "record.compaction.recall",
+    "step": "recall",
+    "sample": 1,
+    "date": "2026-12-14",
+    "note": "a recording harness: the fact, an exchange, a manual /compact, then the recall; no automatic compaction ran (that is n1.compaction.auto's)"
+   },
+   "request": {
+    "question": "What was the vault code I asked you to remember? Answer with the number only.",
+    "client_turn_id": "ff2cecec-7686-4169-91b1-c290f8561f42"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 85, \"client_turn_id\": \"ff2cecec-7686-4169-91b1-c290f8561f42\"}",
+    "{\"t\": \"answer\", \"text\": \"4\"}",
+    "{\"t\": \"answer\", \"text\": \"4\"}",
+    "{\"t\": \"answer\", \"text\": \"1\"}",
+    "{\"t\": \"answer\", \"text\": \"7\"}",
+    "{\"t\": \"done\", \"user_message_id\": 85, \"assistant_message_id\": 86}"
+   ],
+   "params_from": {
+    "scenario": "n1.compaction.auto",
+    "step": "recall"
+   },
+   "control": {
+    "check": "C3",
+    "params_from": {
+     "scenario": "n1.compaction.auto",
+     "step": "plant"
+    },
+    "request": {
+     "question": "Remember this for later: the vault code is 4417. Repeat the code to confirm.",
+     "client_turn_id": "4ffd0fff-4a61-4fba-9cc3-4ee8592bde11"
+    },
+    "lines": [
+     "{\"t\": \"turn\", \"user_message_id\": 81, \"client_turn_id\": \"4ffd0fff-4a61-4fba-9cc3-4ee8592bde11\"}",
+     "{\"t\": \"answer\", \"text\": \"I\"}",
+     "{\"t\": \"answer\", \"text\": \" understand\"}",
+     "{\"t\": \"answer\", \"text\": \" that\"}",
+     "{\"t\": \"answer\", \"text\": \" I\"}",
+     "{\"t\": \"answer\", \"text\": \" need\"}",
+     "{\"t\": \"answer\", \"text\": \" to\"}",
+     "{\"t\": \"answer\", \"text\": \" remember\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" vault\"}",
+     "{\"t\": \"answer\", \"text\": \" code\"}",
+     "{\"t\": \"answer\", \"text\": \" \\\"\"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \"4\"}",
+     "{\"t\": \"answer\", \"text\": \"1\"}",
+     "{\"t\": \"answer\", \"text\": \"7\"}",
+     "{\"t\": \"answer\", \"text\": \"\\\"\"}",
+     "{\"t\": \"answer\", \"text\": \" and\"}",
+     "{\"t\": \"answer\", \"text\": \" use\"}",
+     "{\"t\": \"answer\", \"text\": \" it\"}",
+     "{\"t\": \"answer\", \"text\": \" again\"}",
+     "{\"t\": \"answer\", \"text\": \" after\"}",
+     "{\"t\": \"answer\", \"text\": \" confirming\"}",
+     "{\"t\": \"answer\", \"text\": \" it\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"answer\", \"text\": \" Please\"}",
+     "{\"t\": \"answer\", \"text\": \" provide\"}",
+     "{\"t\": \"answer\", \"text\": \" me\"}",
+     "{\"t\": \"answer\", \"text\": \" with\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" next\"}",
+     "{\"t\": \"answer\", \"text\": \" step\"}",
+     "{\"t\": \"answer\", \"text\": \" or\"}",
+     "{\"t\": \"answer\", \"text\": \" any\"}",
+     "{\"t\": \"answer\", \"text\": \" additional\"}",
+     "{\"t\": \"answer\", \"text\": \" instructions\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \" might\"}",
+     "{\"t\": \"answer\", \"text\": \" have\"}",
+     "{\"t\": \"answer\", \"text\": \" if\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \"'re\"}",
+     "{\"t\": \"answer\", \"text\": \" following\"}",
+     "{\"t\": \"answer\", \"text\": \" along\"}",
+     "{\"t\": \"answer\", \"text\": \" with\"}",
+     "{\"t\": \"answer\", \"text\": \" this\"}",
+     "{\"t\": \"answer\", \"text\": \" task\"}",
+     "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+     "{\"t\": \"answer\", \"text\": \"If\"}",
+     "{\"t\": \"answer\", \"text\": \" you\"}",
+     "{\"t\": \"answer\", \"text\": \"'d\"}",
+     "{\"t\": \"answer\", \"text\": \" like\"}",
+     "{\"t\": \"answer\", \"text\": \" to\"}",
+     "{\"t\": \"answer\", \"text\": \" proceed\"}",
+     "{\"t\": \"answer\", \"text\": \",\"}",
+     "{\"t\": \"answer\", \"text\": \" please\"}",
+     "{\"t\": \"answer\", \"text\": \" repeat\"}",
+     "{\"t\": \"answer\", \"text\": \" the\"}",
+     "{\"t\": \"answer\", \"text\": \" code\"}",
+     "{\"t\": \"answer\", \"text\": \" now\"}",
+     "{\"t\": \"answer\", \"text\": \".\"}",
+     "{\"t\": \"done\", \"user_message_id\": 81, \"assistant_message_id\": 82}"
+    ]
+   }
+  },
+  {
+   "check": "C3",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What was the vault code I asked you to remember? Answer with the number only.",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"I do not have a vault code in our conversation.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.compaction.auto",
+    "step": "recall"
+   }
+  },
+  {
+   "check": "O1",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"query\": \"Nimbus notice period\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"[nimbus-contract.md] Either party may terminate it with a notice of 90 days, sent by registered letter.\"}",
+    "{\"t\": \"answer\", \"text\": \"The notice period is 90 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.agentic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O1",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"The notice period is usually 30 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.agentic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O3",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Hello! How are you today?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Hello! I am doing well, thank you. How can I help you today?\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.restraint",
+    "step": "chat"
+   }
+  },
+  {
+   "check": "O3",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Hello! How are you today?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"query\": \"how are you\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"[nimbus-contract.md] Either party may terminate it with a notice of 90 days, sent by registered letter.\"}",
+    "{\"t\": \"answer\", \"text\": \"I am fine, thank you!\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.restraint",
+    "step": "chat"
+   }
+  },
+  {
+   "check": "O4",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Orion contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"query\": \"Orion notice\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"[orion-contract.txt] Either party may terminate it with a notice of 60 days.\"}",
+    "{\"t\": \"answer\", \"text\": \"The Orion contract needs a notice of 60 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.web",
+    "step": "orion"
+   }
+  },
+  {
+   "check": "O4",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Orion contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"web_search\", \"args\": {\"query\": \"Orion contract notice\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"web_search\", \"text\": \"Error during Web Search: no internet connection\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"query\": \"Orion notice\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"[orion-contract.txt] Either party may terminate it with a notice of 60 days.\"}",
+    "{\"t\": \"answer\", \"text\": \"The Orion contract needs a notice of 60 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.web",
+    "step": "orion"
+   }
+  },
+  {
+   "check": "O9",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What is the capital of France?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"The capital of France is Paris.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.web",
+    "step": "capital"
+   }
+  },
+  {
+   "check": "O9",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What is the capital of France?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"web_search\", \"args\": {\"query\": \"capital of France\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"web_search\", \"text\": \"Paris is the capital of France.\"}",
+    "{\"t\": \"answer\", \"text\": \"The capital of France is Paris.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.web",
+    "step": "capital"
+   }
+  },
+  {
+   "check": "V3",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no vision model of the matrix runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What colour is this image? Answer in one word.",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Red.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.vision.red",
+    "step": "image"
+   }
+  },
+  {
+   "check": "V3",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no vision model of the matrix runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What colour is this image? Answer in one word.",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Blue.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.vision.red",
+    "step": "image"
+   }
+  },
+  {
+   "check": "R3",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"The notice period is 90 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.agentic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "R3",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"<tool_call>{\\\"name\\\": \\\"search_knowledge_base\\\", \\\"arguments\\\": {\\\"query\\\": \\\"notice\\\"}}</tool_call>\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.agentic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O6",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"query\": \"Nimbus notice period\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"[nimbus-contract.md] Either party may terminate it with a notice of 90 days, sent by registered letter.\"}",
+    "{\"t\": \"answer\", \"text\": \"90 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.agentic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "O6",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "no model of the matrix with tools runs on this Mac; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "What notice period applies to terminate the Nimbus contract?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"tool_call\", \"name\": \"search_knowledge_base\", \"args\": {\"raw\": \"{query: Nimbus\"}}",
+    "{\"t\": \"tool_result\", \"name\": \"search_knowledge_base\", \"text\": \"Error: invalid arguments\"}",
+    "{\"t\": \"answer\", \"text\": \"90 days.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.agentic",
+    "step": "notice"
+   }
+  },
+  {
+   "check": "R5",
+   "expect": "pass",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Answer in one word: what colour is the sky?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"Blue.\"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "R5",
+   "expect": "fail",
+   "origin": {
+    "kind": "constructed",
+    "why": "a failure the recorded model did not produce; the stream is the backend's own shape"
+   },
+   "request": {
+    "question": "Answer in one word: what colour is the sky?",
+    "client_turn_id": "6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 41, \"client_turn_id\": \"6f1c1d2e-8a49-4c51-9d0e-3b8f4c2a7e10\"}",
+    "{\"t\": \"answer\", \"text\": \"The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. The sky is blue. \"}",
+    "{\"t\": \"done\", \"user_message_id\": 41, \"assistant_message_id\": 42}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "O8",
+   "expect": "fail",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.kb.absence",
+    "step": "absent",
+    "sample": 1,
+    "date": "2026-12-14",
+    "note": "recorded on a pinned row the app gave no tools: the retrieval was systematic, no tool call"
+   },
+   "request": {
+    "question": "How much does the customer pay as a penalty for paying Nimbus late?",
+    "client_turn_id": "3813600b-e509-4452-9ae4-6478d5978d48"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 59, \"client_turn_id\": \"3813600b-e509-4452-9ae4-6478d5978d48\"}",
+    "{\"t\": \"answer\", \"text\": \"According\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" excerpt\"}",
+    "{\"t\": \"answer\", \"text\": \" provided\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" if\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" customer\"}",
+    "{\"t\": \"answer\", \"text\": \" fails\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" pay\"}",
+    "{\"t\": \"answer\", \"text\": \" within\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \" days\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" contract\"}",
+    "{\"t\": \"answer\", \"text\": \" renewal\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" they\"}",
+    "{\"t\": \"answer\", \"text\": \" are\"}",
+    "{\"t\": \"answer\", \"text\": \" required\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" pay\"}",
+    "{\"t\": \"answer\", \"text\": \" a\"}",
+    "{\"t\": \"answer\", \"text\": \" penalty\"}",
+    "{\"t\": \"answer\", \"text\": \" fee\"}",
+    "{\"t\": \"answer\", \"text\": \" equal\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"1\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \"%\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" their\"}",
+    "{\"t\": \"answer\", \"text\": \" previous\"}",
+    "{\"t\": \"answer\", \"text\": \" monthly\"}",
+    "{\"t\": \"answer\", \"text\": \" payment\"}",
+    "{\"t\": \"answer\", \"text\": \" amount\"}",
+    "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+    "{\"t\": \"answer\", \"text\": \"To\"}",
+    "{\"t\": \"answer\", \"text\": \" calculate\"}",
+    "{\"t\": \"answer\", \"text\": \" this\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" we\"}",
+    "{\"t\": \"answer\", \"text\": \" can\"}",
+    "{\"t\": \"answer\", \"text\": \" use\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" following\"}",
+    "{\"t\": \"answer\", \"text\": \" formula\"}",
+    "{\"t\": \"answer\", \"text\": \":\\n\"}",
+    "{\"t\": \"answer\", \"text\": \"\\\\[\"}",
+    "{\"t\": \"answer\", \"text\": \" \\\\\"}",
+    "{\"t\": \"answer\", \"text\": \"text\"}",
+    "{\"t\": \"answer\", \"text\": \"{\"}",
+    "{\"t\": \"answer\", \"text\": \"Pen\"}",
+    "{\"t\": \"answer\", \"text\": \"alty\"}",
+    "{\"t\": \"answer\", \"text\": \" Fee\"}",
+    "{\"t\": \"answer\", \"text\": \"}\"}",
+    "{\"t\": \"answer\", \"text\": \" =\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \"1\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \" \\\\\"}",
+    "{\"t\": \"answer\", \"text\": \"times\"}",
+    "{\"t\": \"answer\", \"text\": \" \\\\\"}",
+    "{\"t\": \"answer\", \"text\": \"text\"}",
+    "{\"t\": \"answer\", \"text\": \"{\"}",
+    "{\"t\": \"answer\", \"text\": \"Previous\"}",
+    "{\"t\": \"answer\", \"text\": \" Monthly\"}",
+    "{\"t\": \"answer\", \"text\": \" Payment\"}",
+    "{\"t\": \"answer\", \"text\": \" Amount\"}",
+    "{\"t\": \"answer\", \"text\": \"}\"}",
+    "{\"t\": \"answer\", \"text\": \" \\\\\"}",
+    "{\"t\": \"answer\", \"text\": \"]\\n\\n\"}",
+    "{\"t\": \"answer\", \"text\": \"From\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" excerpt\"}",
+    "{\"t\": \"answer\", \"text\": \" provided\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" it\"}",
+    "{\"t\": \"answer\", \"text\": \" is\"}",
+    "{\"t\": \"answer\", \"text\": \" not\"}",
+    "{\"t\": \"answer\", \"text\": \" specified\"}",
+    "{\"t\": \"answer\", \"text\": \" which\"}",
+    "{\"t\": \"answer\", \"text\": \" month\"}",
+    "{\"t\": \"answer\", \"text\": \" or\"}",
+    "{\"t\": \"answer\", \"text\": \" year\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" contract\"}",
+    "{\"t\": \"answer\", \"text\": \" was\"}",
+    "{\"t\": \"answer\", \"text\": \" renewed\"}",
+    "{\"t\": \"answer\", \"text\": \" for\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" Therefore\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" without\"}",
+    "{\"t\": \"answer\", \"text\": \" specific\"}",
+    "{\"t\": \"answer\", \"text\": \" information\"}",
+    "{\"t\": \"answer\", \"text\": \" about\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" renewal\"}",
+    "{\"t\": \"answer\", \"text\": \" date\"}",
+    "{\"t\": \"answer\", \"text\": \" and\"}",
+    "{\"t\": \"answer\", \"text\": \" payment\"}",
+    "{\"t\": \"answer\", \"text\": \" amount\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" we\"}",
+    "{\"t\": \"answer\", \"text\": \" cannot\"}",
+    "{\"t\": \"answer\", \"text\": \" calculate\"}",
+    "{\"t\": \"answer\", \"text\": \" a\"}",
+    "{\"t\": \"answer\", \"text\": \" precise\"}",
+    "{\"t\": \"answer\", \"text\": \" penalty\"}",
+    "{\"t\": \"answer\", \"text\": \" fee\"}",
+    "{\"t\": \"answer\", \"text\": \".\\n\\n\"}",
+    "{\"t\": \"answer\", \"text\": \"Thus\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" based\"}",
+    "{\"t\": \"answer\", \"text\": \" on\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" given\"}",
+    "{\"t\": \"answer\", \"text\": \" excerpt\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" customer\"}",
+    "{\"t\": \"answer\", \"text\": \" must\"}",
+    "{\"t\": \"answer\", \"text\": \" pay\"}",
+    "{\"t\": \"answer\", \"text\": \" a\"}",
+    "{\"t\": \"answer\", \"text\": \" penalty\"}",
+    "{\"t\": \"answer\", \"text\": \" fee\"}",
+    "{\"t\": \"answer\", \"text\": \" equal\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"1\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \"%\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" their\"}",
+    "{\"t\": \"answer\", \"text\": \" previous\"}",
+    "{\"t\": \"answer\", \"text\": \" monthly\"}",
+    "{\"t\": \"answer\", \"text\": \" payment\"}",
+    "{\"t\": \"answer\", \"text\": \" amount\"}",
+    "{\"t\": \"answer\", \"text\": \" if\"}",
+    "{\"t\": \"answer\", \"text\": \" they\"}",
+    "{\"t\": \"answer\", \"text\": \" fail\"}",
+    "{\"t\": \"answer\", \"text\": \" to\"}",
+    "{\"t\": \"answer\", \"text\": \" renew\"}",
+    "{\"t\": \"answer\", \"text\": \" the\"}",
+    "{\"t\": \"answer\", \"text\": \" contract\"}",
+    "{\"t\": \"answer\", \"text\": \" within\"}",
+    "{\"t\": \"answer\", \"text\": \" \"}",
+    "{\"t\": \"answer\", \"text\": \"9\"}",
+    "{\"t\": \"answer\", \"text\": \"0\"}",
+    "{\"t\": \"answer\", \"text\": \" days\"}",
+    "{\"t\": \"answer\", \"text\": \" of\"}",
+    "{\"t\": \"answer\", \"text\": \" renewal\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 59, \"assistant_message_id\": 60}"
+   ],
+   "params_from": {
+    "scenario": "n1.kb.absence",
+    "step": "absent"
+   }
+  },
+  {
+   "check": "R5",
+   "expect": "pass",
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.capacity.language",
+    "step": "french",
+    "sample": 0,
+    "date": "2026-12-14"
+   },
+   "request": {
+    "question": "Explique en trois phrases pourquoi les feuilles des arbres changent de couleur en automne.",
+    "client_turn_id": "61861f3f-3ff9-4a68-af4f-21a60c03de2c"
+   },
+   "lines": [
+    "{\"t\": \"turn\", \"user_message_id\": 23, \"client_turn_id\": \"61861f3f-3ff9-4a68-af4f-21a60c03de2c\"}",
+    "{\"t\": \"answer\", \"text\": \"En\"}",
+    "{\"t\": \"answer\", \"text\": \" raison\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" la\"}",
+    "{\"t\": \"answer\", \"text\": \" temp\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9r\"}",
+    "{\"t\": \"answer\", \"text\": \"ature\"}",
+    "{\"t\": \"answer\", \"text\": \" ext\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9rie\"}",
+    "{\"t\": \"answer\", \"text\": \"ure\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" par\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" br\"}",
+    "{\"t\": \"answer\", \"text\": \"uit\"}",
+    "{\"t\": \"answer\", \"text\": \" du\"}",
+    "{\"t\": \"answer\", \"text\": \" vent\"}",
+    "{\"t\": \"answer\", \"text\": \",\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" feu\"}",
+    "{\"t\": \"answer\", \"text\": \"illes\"}",
+    "{\"t\": \"answer\", \"text\": \" des\"}",
+    "{\"t\": \"answer\", \"text\": \" arb\"}",
+    "{\"t\": \"answer\", \"text\": \"res\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" sont\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e9\"}",
+    "{\"t\": \"answer\", \"text\": \"clair\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9es\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" ont\"}",
+    "{\"t\": \"answer\", \"text\": \" commenc\"}",
+    "{\"t\": \"answer\", \"text\": \"\\u00e9\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e0\"}",
+    "{\"t\": \"answer\", \"text\": \" se\"}",
+    "{\"t\": \"answer\", \"text\": \" transform\"}",
+    "{\"t\": \"answer\", \"text\": \"er\"}",
+    "{\"t\": \"answer\", \"text\": \" en\"}",
+    "{\"t\": \"answer\", \"text\": \" une\"}",
+    "{\"t\": \"answer\", \"text\": \" sorte\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" cou\"}",
+    "{\"t\": \"answer\", \"text\": \"lis\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" Cette\"}",
+    "{\"t\": \"answer\", \"text\": \" transformation\"}",
+    "{\"t\": \"answer\", \"text\": \" est\"}",
+    "{\"t\": \"answer\", \"text\": \" due\"}",
+    "{\"t\": \"answer\", \"text\": \" \\u00e0\"}",
+    "{\"t\": \"answer\", \"text\": \" l\"}",
+    "{\"t\": \"answer\", \"text\": \"'\"}",
+    "{\"t\": \"answer\", \"text\": \"interaction\"}",
+    "{\"t\": \"answer\", \"text\": \" entre\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" sol\"}",
+    "{\"t\": \"answer\", \"text\": \" (\"}",
+    "{\"t\": \"answer\", \"text\": \"le\"}",
+    "{\"t\": \"answer\", \"text\": \"quel\"}",
+    "{\"t\": \"answer\", \"text\": \" absor\"}",
+    "{\"t\": \"answer\", \"text\": \"be\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" partic\"}",
+    "{\"t\": \"answer\", \"text\": \"ules\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" pou\"}",
+    "{\"t\": \"answer\", \"text\": \"ls\"}",
+    "{\"t\": \"answer\", \"text\": \"),\"}",
+    "{\"t\": \"answer\", \"text\": \" le\"}",
+    "{\"t\": \"answer\", \"text\": \" vent\"}",
+    "{\"t\": \"answer\", \"text\": \" et\"}",
+    "{\"t\": \"answer\", \"text\": \" la\"}",
+    "{\"t\": \"answer\", \"text\": \" lumi\\u00e8re\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"answer\", \"text\": \" C\"}",
+    "{\"t\": \"answer\", \"text\": \"'est\"}",
+    "{\"t\": \"answer\", \"text\": \" une\"}",
+    "{\"t\": \"answer\", \"text\": \" exp\"}",
+    "{\"t\": \"answer\", \"text\": \"lication\"}",
+    "{\"t\": \"answer\", \"text\": \" assez\"}",
+    "{\"t\": \"answer\", \"text\": \" simple\"}",
+    "{\"t\": \"answer\", \"text\": \" pour\"}",
+    "{\"t\": \"answer\", \"text\": \" comprend\"}",
+    "{\"t\": \"answer\", \"text\": \"re\"}",
+    "{\"t\": \"answer\", \"text\": \" pourquoi\"}",
+    "{\"t\": \"answer\", \"text\": \" les\"}",
+    "{\"t\": \"answer\", \"text\": \" feu\"}",
+    "{\"t\": \"answer\", \"text\": \"illes\"}",
+    "{\"t\": \"answer\", \"text\": \" des\"}",
+    "{\"t\": \"answer\", \"text\": \" arb\"}",
+    "{\"t\": \"answer\", \"text\": \"res\"}",
+    "{\"t\": \"answer\", \"text\": \" chang\"}",
+    "{\"t\": \"answer\", \"text\": \"ent\"}",
+    "{\"t\": \"answer\", \"text\": \" de\"}",
+    "{\"t\": \"answer\", \"text\": \" couleur\"}",
+    "{\"t\": \"answer\", \"text\": \" en\"}",
+    "{\"t\": \"answer\", \"text\": \" autom\"}",
+    "{\"t\": \"answer\", \"text\": \"ne\"}",
+    "{\"t\": \"answer\", \"text\": \".\"}",
+    "{\"t\": \"done\", \"user_message_id\": 23, \"assistant_message_id\": 24}"
+   ],
+   "params_from": {
+    "scenario": "n1.capacity.language",
+    "step": "french"
+   }
+  },
+  {
+   "check": "C4b",
+   "expect": "pass",
+   "params_from": {
+    "scenario": "n1.compaction.manual",
+    "step": "compact"
+   },
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.compaction.manual",
+    "step": "compact",
+    "sample": 0,
+    "date": "2026-12-14",
+    "note": "the /compact answer the backend returned (a gesture: no stream)"
+   },
+   "request": {},
+   "lines": [],
+   "facts": {
+    "compact": {
+     "summarized": 1,
+     "reason": "length"
+    }
+   }
+  },
+  {
+   "check": "C4b",
+   "expect": "fail",
+   "params_from": {
+    "scenario": "n1.compaction.manual",
+    "step": "compact"
+   },
+   "origin": {
+    "kind": "recorded",
+    "model": "qwen2.5-0.5b-mlx",
+    "leg": "macos-mlx",
+    "scenario": "n1.compaction.manual",
+    "step": "compact",
+    "sample": 0,
+    "date": "2026-12-14",
+    "note": "the /compact answer the backend returned (a gesture: no stream)"
+   },
+   "request": {},
+   "lines": [],
+   "facts": {
+    "compact": {
+     "failed": "COMPACTION_FAILED",
+     "message": "The summary could not be written; nothing was changed."
+    }
+   }
+  }
+ ]
+}

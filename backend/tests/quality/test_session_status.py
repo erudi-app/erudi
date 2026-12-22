@@ -553,3 +553,63 @@ def test_a_run_aborted_on_a_silent_backend_is_red():
     status = _matrix_status(state)
     assert status["status"] == GATE_RED
     assert any("aborted" in r and "no line" in r for r in status["reasons"])
+
+
+def _sentinel_result(status, alerts):
+    verdict = {
+        **_verdict("direct", "G1", status, cls="alert"),
+        "alerts": alerts,
+    }
+    sentinel = {"id": "n1.sentinel.temperature_zero", "source": "sentinels.json"}
+    entries = [
+        {**sentinel, "verdicts": [verdict, _verdict("direct", "G2", "pass")]},
+    ]
+    result = _result(entries=[])
+    result["scenarios"] = entries
+    result["summary"] = {"pass": 1, "fail": 0, "not_measured": 0, "alert": 1, "nothing_ran": False}
+    return result
+
+
+@pytest.mark.unit
+def test_a_golden_that_moved_is_an_alert_never_a_red():
+    """G1 (class alert): the sentinel's outputs are no longer the recorded
+    ones. The status names it under `alerts`, beside D1b's, and stays PASS."""
+    runs = [_run(_sentinel_result("alert", ["outputs ['ab12'] are not the recorded ['cd34']"]))]
+    status = _status(runs=runs)
+    assert status["status"] == PASS
+    assert status["probation_red"] == []
+    assert status["alerts"] == [
+        {
+            "check": "G1",
+            "model": "qwen3-0.6b",
+            "scenario": "n1.sentinel.temperature_zero",
+            "step": "direct",
+            "detail": "outputs ['ab12'] are not the recorded ['cd34']",
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_an_armed_gate_left_unmeasured_by_the_infra_is_infra_not_red():
+    """M2 on qwen3-0.6b needs llama3.2-1b, which the network kept out at its
+    provisioning: the switch is not measured because of the infra, and the
+    leg is INFRA, never GATE_RED for it."""
+    verdict = {**_verdict("switched", "M2", "not_measured"), "infra": "llama3.2-1b kept out"}
+    gate = (LEG, "qwen3-0.6b", "n1.format.hello", "switched", "M2")
+    state = _state(infra=[{"stage": "provision", "model": "llama3.2-1b", "detail": "HTTP 503"}])
+    status = _status(
+        state=state, runs=[_run(_result([verdict, _verdict("s0", "R1", "pass")]))], armed={gate}
+    )
+    assert status["status"] == INFRA, status
+    assert status["gates_red"] == []
+
+
+@pytest.mark.unit
+def test_a_capacity_that_fails_before_it_is_armed_is_reported_never_red():
+    """A Κ verdict counts only once calibration arms it (P8): until then a
+    failing one is listed under `probation_red`, with its class."""
+    runs = [_run(_result([_verdict("notice", "O1", "fail", cls="kappa")]))]
+    status = _status(runs=runs)
+    assert status["status"] == PASS
+    assert status["probation_red"][0]["check"] == "O1"
+    assert status["probation_red"][0]["class"] == "kappa"

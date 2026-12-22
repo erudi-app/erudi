@@ -7,7 +7,9 @@ describes the checks, their classes and how to add one.
 
 from .actions import ACTION_SPECS, ACTIONS
 from .checks import (
+    ALERT,
     CHECKS,
+    CLASSES,
     FAIL,
     GROUPS,
     KAPPA,
@@ -36,7 +38,7 @@ from .scenario import (
     question_for,
     skip_reason,
 )
-from .session_api import Session, SessionAborted, SessionError
+from .session_api import Session, SessionAborted, SessionError, SessionInfra
 from .special_tokens import (
     FIXED_SPECIAL_TOKENS,
     SpecialTokenError,
@@ -48,7 +50,9 @@ from .turn import ERROR_EVENTS, STREAM_EVENTS, Turn
 __all__ = [
     "ACTION_SPECS",
     "ACTIONS",
+    "ALERT",
     "CHECKS",
+    "CLASSES",
     "ERROR_EVENTS",
     "FAIL",
     "FIXED_SPECIAL_TOKENS",
@@ -73,6 +77,7 @@ __all__ = [
     "Session",
     "SessionAborted",
     "SessionError",
+    "SessionInfra",
     "SpecialTokenError",
     "Step",
     "Turn",

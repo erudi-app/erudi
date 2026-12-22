@@ -1,0 +1,58 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.capacity.language",
+    "covers": [
+      "#266",
+      "#750"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "french",
+        "lang": "fr",
+        "paraphrases": [
+          "Explique en trois phrases pourquoi les feuilles des arbres changent de couleur en automne.",
+          "En trois phrases, pourquoi les feuilles deviennent-elles rouges ou jaunes en automne ?",
+          "Pourquoi les arbres perdent-ils la couleur verte de leurs feuilles en automne ? Réponds en trois phrases."
+        ],
+        "checks": [
+          "@structural",
+          "M5",
+          {
+            "id": "R5",
+            "max_words": 150
+          },
+          "R6",
+          "R7"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "spanish",
+        "lang": "es",
+        "paraphrases": [
+          "Explica en tres frases por qué el mar es salado.",
+          "¿Por qué el agua del mar tiene sal? Responde en tres frases.",
+          "En tres frases, explica de dónde viene la sal del mar."
+        ],
+        "checks": [
+          "@structural",
+          "M5",
+          {
+            "id": "R5",
+            "max_words": 150
+          },
+          "R6",
+          "R7"
+        ]
+      }
+    ]
+  }
+]

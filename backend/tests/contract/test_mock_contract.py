@@ -44,6 +44,11 @@ from tests._inference_mock import (
     load,
     running,
 )
+from tests.contract._assertions import assert_reads as _assert_reads
+from tests.contract._assertions import body as _body
+from tests.contract._assertions import events as _events
+from tests.contract._assertions import paths as _paths
+from tests.contract._assertions import send as _send
 from tests.contract._wire import generator, stored
 
 pytestmark = pytest.mark.unit
@@ -149,58 +154,6 @@ def test_the_mock_only_options_are_its_own(mock, contract):
     }
     assert not set(mock.MOCK_FLAGS) & every_flag
     assert all(flag.startswith("--mock-") for flag in mock.MOCK_FLAGS)
-
-
-def _paths(value: Any, prefix: str = "", out: set | None = None) -> set:
-    """Every field path of a JSON value, in the contract's notation."""
-    out = set() if out is None else out
-    if isinstance(value, dict):
-        for key, item in value.items():
-            path = f"{prefix}.{key}" if prefix else key
-            out.add(path)
-            _paths(item, path, out)
-    elif isinstance(value, list):
-        for item in value:
-            _paths(item, f"{prefix}[]", out)
-    return out
-
-
-def _assert_reads(answer: Any, reads: List[str], who: str) -> None:
-    missing = sorted(set(reads) - _paths(answer))
-    assert not missing, f"{who} answers without {missing}, which the backend reads"
-
-
-def _body(request: Dict[str, Any], model_value: str) -> Any:
-    """A body the contract records, with its placeholders given values."""
-    if request["body"] is None:
-        return None
-    text = json.dumps(request["body"])
-    for placeholder in ("<alias>", "<model>"):
-        text = text.replace(f'"{placeholder}"', json.dumps(model_value))
-    return json.loads(text.replace('"<seed>"', "1").replace('"<ctx>"', "4096"))
-
-
-def _send(base: str, request: Dict[str, Any], model_value: str, **kwargs) -> requests.Response:
-    method, path = request["route"].split(" ", 1)
-    return requests.request(
-        method,
-        base + path,
-        json=_body(request, model_value),
-        headers={"Authorization": f"Bearer {KEY}"},
-        timeout=30,
-        **kwargs,
-    )
-
-
-def _events(answer: requests.Response) -> List[Any]:
-    assert answer.status_code == 200, answer.text
-    events = [
-        line[len("data: ") :]
-        for line in answer.iter_lines(decode_unicode=True)
-        if line and line.startswith("data: ")
-    ]
-    assert events[-1] == "[DONE]"
-    return [json.loads(event) for event in events[:-1]]
 
 
 def test_the_embedding_double_serves_the_embedding_spawn(contract, models):

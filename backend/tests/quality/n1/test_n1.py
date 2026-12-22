@@ -22,6 +22,8 @@ from tests.quality.n1.plan import (
     MODELS_FILE,
     SCENARIOS_DIR,
     PlannedModel,
+    app_capabilities,
+    load_goldens,
     load_models,
     n1_cases,
 )
@@ -39,7 +41,7 @@ def _cases():
     profile = run["profile"] if run else "default"
     declared = load_models(MODELS_FILE)
     planned = [
-        PlannedModel(key, state.model_info(key), declared[key].profiles)
+        PlannedModel(key, state.model_info(key), declared[key].profiles, declared[key].scenarios)
         for key in sorted(state.data["models"])
     ]
     params = []
@@ -58,7 +60,10 @@ def _cases():
 @pytest.mark.parametrize("model,scenario", _cases())
 def test_n1(quality_session, model, scenario):
     scenarios = [s for s in load_scenarios(SCENARIOS_DIR) if s.id == scenario]
-    result = run_model(quality_session, model, scenarios)
+    goldens = load_goldens(quality_session.leg, model)
+    result = run_model(
+        quality_session, model, scenarios, goldens=goldens, app_capabilities=app_capabilities()
+    )
     failing = [
         f"{entry['id']}:{v['step']}:{v['check']} {v['detail']}"
         for entry in result["scenarios"]

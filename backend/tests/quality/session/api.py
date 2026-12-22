@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from ..engine import Session, SessionAborted, SessionError
+from ..engine import Session, SessionAborted, SessionError, SessionInfra
 from ..engine.checks import DURATION_FIRST_LOAD_S
 
 QUALITY = Path(__file__).resolve().parents[1]
@@ -41,6 +41,9 @@ TITLE_TIMEOUT_S = 600.0
 EMBEDDING_LIMIT_S = 1200.0
 INGEST_LIMIT_S = 900.0
 INGEST_POLL_S = 2.0
+# A manual compaction writes a summary with the model, which may load first.
+COMPACT_TIMEOUT_S = 600.0
+PORT_PROBE_S = 1.0
 
 # A busy engine refuses the unload (409) while it holds the generation lock:
 # the session asks again every 2 s, for a minute.
@@ -90,9 +93,14 @@ class BackendApi:
             raise SessionError(f"{method} {path}: backend unreachable: {exc}") from exc
 
     def request(
-        self, method: str, path: str, body: Any = None, expect: tuple[int, ...] = (200,)
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        expect: tuple[int, ...] = (200,),
+        timeout: float | None = None,
     ) -> tuple[int, bytes]:
-        response = self._open(method, path, body, self.timeout)
+        response = self._open(method, path, body, timeout or self.timeout)
         try:
             payload = response.read()
         except OSError as exc:
@@ -105,8 +113,8 @@ class BackendApi:
             raise ApiError(f"{method} {path}: HTTP {status}: {excerpt}", status)
         return status, payload
 
-    def _json(self, method, path, body=None, expect=(200,)) -> Any:
-        _, payload = self.request(method, path, body, expect)
+    def _json(self, method, path, body=None, expect=(200,), timeout=None) -> Any:
+        _, payload = self.request(method, path, body, expect, timeout)
         try:
             return json.loads(payload)
         except ValueError as exc:
@@ -118,8 +126,14 @@ class BackendApi:
     def put_json(self, path: str, body: Any) -> Any:
         return self._json("PUT", path, body)
 
-    def post_json(self, path: str, body: Any, expect: tuple[int, ...] = (200, 201)) -> Any:
-        return self._json("POST", path, body, expect)
+    def post_json(
+        self,
+        path: str,
+        body: Any,
+        expect: tuple[int, ...] = (200, 201),
+        timeout: float | None = None,
+    ) -> Any:
+        return self._json("POST", path, body, expect, timeout)
 
     def post_text(self, path: str, body: Any, timeout: float) -> str:
         """POST `body` and return the whole text answer (a plain-text stream)."""
@@ -227,9 +241,15 @@ class LiveSession(Session):
     `model_dir` holds the model's files (the sentinel's server loads its GGUF);
     `llama_server` is the sentinel's server command; `corpus_dir` the documents
     an ingestion step names; `log_dir` where the sentinel's server writes its
-    output (the session folder)."""
+    output (the session folder); `others` the row ids of the other models the
+    session provisioned, by key (a switch to another model's weights, M2).
 
-    SETUP_KEYS = frozenset({"conversation"})
+    A scenario's `setup` holds `conversation` (the settings a new conversation
+    is created with) and `kb` (corpus documents: the conversation opens on a
+    knowledge-base assistant of the model built from them, once per backend
+    start and set of documents: `kb_cache`, which the runs of a start share)."""
+
+    SETUP_KEYS = frozenset({"conversation", "kb"})
 
     def __init__(
         self,
@@ -242,8 +262,16 @@ class LiveSession(Session):
         llama_server: list[str] | None = None,
         corpus_dir: Path = CORPUS_DIR,
         log_dir: Path | None = None,
+        others: dict[str, int] | None = None,
+        infra_models: set[str] | None = None,
+        kb_cache: dict[str, int] | None = None,
     ):
         self.api = api
+        self.others = dict(others or {})
+        self.infra_models = set(infra_models or ())
+        # The knowledge bases built on this backend start, by "<model row>|<documents>":
+        # shared by the runs (one per N1 test) of that start (`SessionState.kb_cache`).
+        self.kb_cache = {} if kb_cache is None else kb_cache
         self.llm_id = llm_id
         self.clock = clock
         self.sleep = sleep
@@ -316,10 +344,28 @@ class LiveSession(Session):
         settings = setup.get("conversation", {})
         if not isinstance(settings, dict):
             raise SessionError("setup.conversation must be an object")
+        llm_id = self.llm_id
+        if "kb" in setup:
+            documents = setup["kb"]
+            if not isinstance(documents, list) or not documents:
+                raise SessionError("setup.kb must list corpus documents")
+            llm_id = self._kb_assistant(list(documents))
         created = self.api.post_json(
-            "/erudi/conversations/", {"llm_id": self.llm_id, **settings}, expect=(201,)
+            "/erudi/conversations/", {"llm_id": llm_id, **settings}, expect=(201,)
         )
         return created["id"]
+
+    def _kb_assistant(self, documents: list[str]) -> int:
+        """The knowledge-base assistant of the model built from `documents`:
+        built by the first conversation of the backend start that names them,
+        reused after."""
+        key = "|".join([str(self.llm_id), *documents])
+        if key not in self.kb_cache:
+            status = self.ingest(documents)
+            if status.get("status") != "completed" or status.get("failed_files"):
+                raise SessionError(f"the knowledge base of {documents} failed: {status}")
+            self.kb_cache[key] = self.assistant_id
+        return self.kb_cache[key]
 
     def query(self, conversation: Any, payload: dict[str, Any]) -> Iterator[str]:
         return self.api.stream_lines(f"/erudi/conversations/{conversation}/query", payload)
@@ -446,6 +492,64 @@ class LiveSession(Session):
             INGEST_LIMIT_S,
             "the ingestion job",
         )
+
+    def corpus_text(self, name: str) -> str:
+        path = (self.corpus_dir / name).resolve()
+        if self.corpus_dir.resolve() not in path.parents:
+            raise SessionError(f"{name} is not a corpus document")
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SessionError(f"no corpus document {name}: {exc}") from exc
+
+    def compact(self, conversation: Any) -> dict[str, Any]:
+        """The compaction's answer; a summary the model could not write
+        (503 `COMPACTION_FAILED`: nothing changed) is an answer too,
+        `{"failed", "message"}`, which C4 judges."""
+        status, payload = self.api.request(
+            "POST",
+            f"/erudi/conversations/{conversation}/compact",
+            None,
+            expect=(200, 503),
+            timeout=COMPACT_TIMEOUT_S,
+        )
+        try:
+            body = json.loads(payload)
+        except ValueError as exc:
+            raise SessionError(f"/compact answered no JSON: {payload[:200]!r}") from exc
+        if status == 200:
+            return body
+        error = (body.get("error") or {}) if isinstance(body, dict) else {}
+        if error.get("type") != "COMPACTION_FAILED":
+            raise ApiError(f"POST /compact: HTTP 503: {payload[:300]!r}", status)
+        return {"failed": error["type"], "message": error.get("message")}
+
+    def context(self, conversation: Any) -> dict[str, Any]:
+        return self.api.get_json(f"/erudi/conversations/{conversation}/context")
+
+    def model_row(self) -> dict[str, Any]:
+        return self.api.get_json(f"/erudi/llms/{self.llm_id}")
+
+    def open_other_conversation(self, models: list[str], setup: dict[str, Any]) -> tuple[Any, Any]:
+        other = next((key for key in models if key in self.others), None)
+        if other is None:
+            kept_out = sorted(set(models) & self.infra_models)
+            if kept_out:
+                raise SessionInfra(f"{kept_out} kept out of the session by the infrastructure")
+            raise SessionError(f"none of {models} is provisioned in this session")
+        created = self.api.post_json(
+            "/erudi/conversations/",
+            {"llm_id": self.others[other], **setup.get("conversation", {})},
+            expect=(201,),
+        )
+        return created["id"], self.others[other]
+
+    def port_answers(self, port: int) -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=PORT_PROBE_S):
+                return True
+        except OSError:
+            return False
 
     def open_assistant_conversation(self, setup: dict[str, Any]) -> Any:
         if self.assistant_id is None:
