@@ -220,7 +220,7 @@ cd backend
 source venv/bin/activate
 pytest tests/                                            # full suite (local Mac)
 pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"    # exactly what backend-ci runs
-pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality" --platform-dependent-only  # the macOS leg outside release tags
+pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality" --platform-dependent-only  # the macOS leg on a pull request and in the merge queue
 pytest tests/ -m "mlx_only"                              # only MLX integration (Mac; CI: quality.yml)
 pytest tests/ -m "e2e"                                   # only full-stack e2e tests
 ```
@@ -385,10 +385,11 @@ cd ../tools/eval-harness
 pytest tests -q
 ```
 
-The Linux and Windows legs run the full backend suite. The macOS leg runs it on
-a release tag and on a manual dispatch; on a pull request, in the merge queue
-and on `main` it runs only the modules listed in
-`backend/tests/platform_dependent.txt` (`--platform-dependent-only`). A new
+The Linux and Windows legs run the full backend suite. On a pull request and
+in the merge queue the macOS leg runs only the modules listed in
+`backend/tests/platform_dependent.txt` (`--platform-dependent-only`); it runs
+the full suite after every merge (the push to `main`), on a release tag (before
+the draft is promoted) and on a manual dispatch. A new
 test module whose code reads, forces or depends on the platform (see the
 signals in `backend/tests/_platform_selection.py`) goes into that list, or
 `tests/test_platform_selection.py` fails.

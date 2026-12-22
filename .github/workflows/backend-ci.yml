@@ -18,11 +18,12 @@ name: Backend CI
 # never writes the server's cache, and its concurrency group is its own ref.
 #
 # The macOS leg runs only the tests whose behaviour depends on the platform
-# (backend/tests/platform_dependent.txt) on a pull request, in the merge queue
-# and on a push to main: hosted macOS runners are scarce, and that leg took
-# close to an hour for the full suite. A release tag and `workflow_dispatch`
-# run the full suite there, so a Mac-only defect is caught before a release;
-# the Linux and Windows legs always run the full suite.
+# (backend/tests/platform_dependent.txt) on a pull request and in the merge
+# queue: hosted macOS runners are scarce, and that leg took close to an hour
+# for the full suite. Every other run of it runs the full suite: a push to main
+# (after every merge, blocking nothing), a release tag (before the draft is
+# promoted; release.yml does not wait for this workflow) and
+# `workflow_dispatch`. The Linux and Windows legs always run the full suite.
 on:
   push:
     branches: [main]
@@ -32,9 +33,11 @@ on:
   workflow_dispatch:
 
 # A superseded run teaches us nothing: cancel it when a new commit arrives.
-# Never on main or in the queue, where every run must complete.
+# Never on main or in the queue, where every run must complete. A dispatch has
+# a group of its own (its run id), so it never cancels, waits behind or is
+# cancelled by a push run of the same ref.
 concurrency:
-  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  group: backend-ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -44,8 +47,8 @@ jobs:
     # The legs usually take 12 to 14 (ubuntu) and 20 to 24 (windows) minutes,
     # and the ubuntu leg adds about 6 when it compiles the contract's
     # llama-server; the full suite has taken 50 minutes on a hosted macOS
-    # runner (a release tag, a dispatch). A run past 90 minutes is hung, not
-    # slow.
+    # runner (a push to main, a release tag, a dispatch). A run past 90
+    # minutes is hung, not slow.
     timeout-minutes: 90
     permissions:
       contents: read
@@ -159,21 +162,22 @@ jobs:
       # dispatch. That job is not a required check; this one stays the gate on
       # the shared suite.
       #
-      # On the macOS leg `--platform-dependent-only` (tests/conftest.py) keeps
-      # the modules listed in tests/platform_dependent.txt, which
+      # On the macOS leg, on a pull request and in the merge queue only,
+      # `--platform-dependent-only` (tests/conftest.py) keeps the modules
+      # listed in tests/platform_dependent.txt, which
       # tests/test_platform_selection.py holds to every module whose code
-      # reads, forces or depends on the platform; a release tag and
-      # `workflow_dispatch` drop it and run the full suite there.
+      # reads, forces or depends on the platform. Any other event (a push to
+      # main, a tag, a dispatch) runs the full suite there.
       # `--durations=25` prints the slowest tests of each leg: on macOS the
       # process-driving tests (real children, launchers, process listings) take
       # most of the step, far more than on the other runners.
       - name: Tests
         env:
-          PLATFORM_SELECTION: ${{ matrix.platform_dependent_only && github.ref_type != 'tag' && github.event_name != 'workflow_dispatch' && '--platform-dependent-only' || '' }}
+          PLATFORM_SELECTION: ${{ matrix.platform_dependent_only && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--platform-dependent-only' || '' }}
         run: |
           cd backend
           if [ -n "$PLATFORM_SELECTION" ]; then
-            echo "Backend tests on ${{ matrix.os }}: the platform-dependent modules only (tests/platform_dependent.txt); the full suite runs on a release tag and on dispatch." >> "$GITHUB_STEP_SUMMARY"
+            echo "Backend tests on ${{ matrix.os }}: the platform-dependent modules only (tests/platform_dependent.txt); the full suite runs on every push to main, on a release tag and on dispatch." >> "$GITHUB_STEP_SUMMARY"
           fi
           venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --ignore=tests/e2e -m "not mlx_only and not quality" --durations=25 ${PLATFORM_SELECTION:+"$PLATFORM_SELECTION"}
 
@@ -217,7 +221,8 @@ jobs:
       #    contract and its generator, the real-server test and its helpers,
       #    the inference mock, the server's build script, that script and
       #    this workflow), compared with the base commit, and on every
-      #    release tag. A base that cannot be read runs it: doubt never skips.
+      #    release tag. A base that cannot be read runs it: doubt never skips,
+      #    so a `workflow_dispatch` (which has no base) runs it too.
       #    When it does not run, the job summary says so.
       #
       #    When it runs, a failure is a failure: the submodule is fetched in
