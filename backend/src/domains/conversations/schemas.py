@@ -132,13 +132,10 @@ class MessageResponse(MessageBase):
             (``ConversationQuery.client_turn_id``); None otherwise.
         attachments: What a user row's question carried, as sent
             (``messages.attachments``: ``{"question", "image_paths",
-            "attachments"}``, plus ``"mid_turn": true`` on a slipped-in row):
+            "attachments"}``):
             what the edit composer prefills from and what a take-back puts
             back in the input. None on an assistant row and on rows stored
             before 1.4.0.
-        mid_turn: Whether the row is a message that slipped into an answer
-            at a tool boundary (its record carries ``"mid_turn": true``); an
-            ordinary message everywhere, told apart for display only.
         summarized: Whether the row is in the conversation's summarized
             zone (``truncation.in_summarized_zone``, the rule the edit, the
             regenerate and the take-back refusals apply): what an interface
@@ -171,13 +168,6 @@ class MessageResponse(MessageBase):
             "stored before 1.4.0"
         ),
     )
-    mid_turn: bool = Field(
-        default=False,
-        description=(
-            "Whether the message slipped into an answer at a tool boundary "
-            "(read from its record); an ordinary message everywhere else"
-        ),
-    )
     summarized: bool = Field(
         default=False,
         description=(
@@ -192,12 +182,6 @@ class MessageResponse(MessageBase):
             "the gestures apply"
         ),
     )
-
-    @model_validator(mode="after")
-    def _read_mid_turn(self):
-        if not self.mid_turn and isinstance(self.attachments, dict):
-            self.mid_turn = bool(self.attachments.get("mid_turn"))
-        return self
 
     class Config:
         from_attributes = True

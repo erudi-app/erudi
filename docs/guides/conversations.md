@@ -1454,9 +1454,7 @@ Each `MessageResponse` carries `id`, `conversation_id`, `sender` (`user`, `assis
 turn's name, on its user row), `attachments` (what the question carried, as sent — the record of
 [Attached documents](#attached-documents): the words as typed, the images' paths, the documents'
 paths; what an [edit](#edit-a-message) prefills from and what a take-back puts back in the input;
-`null` on assistant rows and on rows stored before 1.4.0), `mid_turn` (whether the message
-slipped into an answer at a tool boundary, read from that record; an ordinary message everywhere
-else) and `summarized` (whether the row is in the conversation's
+`null` on assistant rows and on rows stored before 1.4.0) and `summarized` (whether the row is in the conversation's
 [summarized zone](#edit-a-message): the gestures are refused there, and the field is what an
 interface hides Edit, Regenerate and the take-back by, without re-reading the compaction markers.
 An answer takes its question's value — the gesture an answer offers, regenerating it, is decided

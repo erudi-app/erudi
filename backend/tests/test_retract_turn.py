@@ -752,7 +752,7 @@ class TestWhatGoesWithIt:
         self, test_db_session, mock_llm, engine
     ):
         """Guard: the take-back anchors on the conversation's last user row,
-        a ``mid_turn`` one included -- the tool steps before it stay in the
+        a slipped-in one included -- the tool steps before it stay in the
         thread, the row and everything after it leave both stores."""
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
@@ -774,7 +774,7 @@ class TestWhatGoesWithIt:
             sender="user",
             content="slipped",
             client_turn_id=TURN_2,
-            attachments={"question": "slipped", "mid_turn": True},
+            attachments={"question": "slipped"},
         )
         _seed_rows(service, conversation.id, [("llm", "a1", None, None)])
 
