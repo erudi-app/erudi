@@ -929,8 +929,10 @@ async def retract_turn(
     retract waits for the conversation's open work to end (the stopped turn
     persisting its answer), then removes the turn's question and everything after it from
     the checkpointer thread and from the messages table -- the messages that
-    slipped into its answer at its tool boundaries included (#798); a query
-    sent meanwhile waits for it. A conversation left empty takes the default name
+    slipped into its answer at its tool boundaries included (#798), and any
+    user rows with no answer between them and the turn (through the API
+    alone, the messages a settle put back after a turn a killed process left
+    unanswered); a query sent meanwhile waits for it. A conversation left empty takes the default name
     back; the pasted images of the removed question are deleted.
 
     Returns ``{"removed": bool, "title_reset": bool}`` (``removed`` False:

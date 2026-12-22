@@ -1987,7 +1987,10 @@ back: a turn followed by another question, in either store, is a 409 (`STATE_CON
 `detail.reason: "not_last_turn"`) and nothing is written. A later question is a user message after
 an answer of the turn: the messages that [slipped into its answer](#messages-that-slip-into-the-answer)
 lie between its question and its answer, in both stores, and go with it, so taking back the live
-turn gives back its question and every message that slipped into it. A turn above the summarized-zone
+turn gives back its question and every message that slipped into it. Any user message with no
+answer between it and the turn goes with it the same way: through the API alone, that is also the
+messages a settle put back after a turn whose answer was never written (the process was killed);
+the window only ever takes back the live turn or the last user message. A turn above the summarized-zone
 boundary — the rule the [edit](#edit-a-message) defines, shared by the three gestures — is a 409
 (`detail.reason: "summarized_zone"`) and nothing is written: a summary holds its question, and
 removing the rows would make the screen forget what the model still remembers. Taking back

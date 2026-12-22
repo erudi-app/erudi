@@ -689,7 +689,11 @@ class ConversationService:
         questions: they lie between the question and its answer, in both
         stores, and go with the turn -- a live take-back gives back the
         question and every message that slipped in. A later question is a
-        user message after an answer of the tail (``_later_question``). A turn above the
+        user message after an answer of the tail (``_later_question``), so
+        any user rows with no answer between them and the turn go with it --
+        also, through the API alone, the messages a settle put back after a
+        turn whose answer was never written (a killed process): the window
+        only ever takes back the live turn or the last user row. A turn above the
         summarized-zone boundary -- its question absorbed by a summary, or a
         marker that cannot say (``truncation.in_summarized_zone``) -- is a
         409 (``reason: summarized_zone``) and nothing is written: the thread
