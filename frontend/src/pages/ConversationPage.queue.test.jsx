@@ -586,13 +586,40 @@ describe("the notice near the composer", () => {
 });
 
 describe("an ephemeral conversation's queue", () => {
-  it("is never mirrored", async () => {
+  // Mirrored like any other: the backend takes a message into the answer
+  // being written from its queue. Its rows go with the conversation when the
+  // user leaves it, and the settle drops them.
+  it("is mirrored, and the message is sent naming its row", async () => {
     detailExtra = { ephemeral: true };
     await renderPage();
     await startLive();
-    sendFromComposer("not kept");
-    await waitFor(() => expect(getSnapshot("7").queue).toHaveLength(1));
+    sendFromComposer("queued here");
+    await waitFor(() => expect(mirrors).toHaveLength(1));
+    expect(mirrors[0].question).toBe("queued here");
+
+    act(() => {
+      queriesOf("7")[0].stream.push({ t: "done" });
+      queriesOf("7")[0].stream.end();
+    });
+
+    await waitFor(() => expect(queriesOf("7")).toHaveLength(2));
+    expect(queriesOf("7")[1].body.queue_id).toBe(mirrors[0].queue_id);
+  });
+
+  it("gives back on Stop only what the backend still held", async () => {
+    detailExtra = { ephemeral: true };
+    await renderPage();
+    await startLive();
+    sendFromComposer("still queued");
+    sendFromComposer("slipped in");
+    await waitFor(() => expect(mirrors).toHaveLength(2));
+    slippedIds = [mirrors[1].queue_id];
+
+    fireEvent.click(screen.getByTestId("composer-stop"));
+
+    await waitFor(() => expect(deletes).toHaveLength(2));
+    await waitFor(() => expect(box().value).toBe("still queued"));
     await act(async () => {});
-    expect(mirrors).toHaveLength(0);
+    expect(box().value).toBe("still queued");
   });
 });

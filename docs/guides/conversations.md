@@ -1128,14 +1128,16 @@ once shows as queued and is mirrored (below).
   in the thread. A take-back gives the message back through the page, and a Stop before the
   backend named it still sends it (saved as interrupted).
 
-**Kept across a restart.** Each queued message of a conversation that is not ephemeral is written
+**Kept across a restart.** Each queued message is written
 to the backend's queue (`POST /erudi/conversations/{id}/queue` with a `queue_id` the renderer
 generates, see [Queued messages](#queued-messages)) before it can be sent, and its `/query` then
 carries that `queue_id`, so the backend deletes the row in the transaction that writes the
 question. The writes of one conversation go one after the other, so the rows keep the order the
 messages were sent in; a write waits for the settle below and for a backend restart to end. A
-message that starts at once is never written there, nor is any message of an ephemeral
-conversation. A write that fails keeps the message queued for this session, with one WARNING: it is
+message that starts at once is never written there. An ephemeral conversation's messages are
+written too: the backend takes a message into the answer being written from that queue (see
+[Messages that slip into the answer](#messages-that-slip-into-the-answer)), and the rows go with
+the conversation when the user leaves it, or are dropped by the settle. A write that fails keeps the message queued for this session, with one WARNING: it is
 then lost if the window closes before it is sent.
 
 The row is deleted (`DELETE /erudi/conversations/queue/{queue_id}`) when the message leaves the
@@ -1147,8 +1149,7 @@ backend restarts, is asked again when the backend is ready and before the next m
 
 **The backend decides what comes back.** A message taken out of the queue for the composer (a click
 on it, Arrow Up, Stop, a failed answer) comes back only when the backend answers its DELETE with
-`{"deleted": true}`, or when it was never written to the backend's queue (an ephemeral
-conversation, a write that failed). `{"deleted": false}` means the backend no longer held it: it was
+`{"deleted": true}`, or when it was never written to the backend's queue (a write that failed). `{"deleted": false}` means the backend no longer held it: it was
 already in the conversation (sent, or slipped into the answer being written, see
 [Messages that slip into the answer](#messages-that-slip-into-the-answer)). It does not come back,
 no notice is shown, and the page reads the conversation again, where the message is an ordinary

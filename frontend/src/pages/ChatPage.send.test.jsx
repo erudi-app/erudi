@@ -158,8 +158,6 @@ describe("ChatPage send flow", () => {
       // A just-created conversation has no rows: every persisted row is the
       // turn's own (#303 coverage baseline).
       baselineRowId: 0,
-      // Not ephemeral: queued behind another answer, it is kept for a restart.
-      ephemeral: false,
     });
     // Nor remembered as ephemeral: leaving it keeps it.
     expect(isEphemeral(123)).toBe(false);

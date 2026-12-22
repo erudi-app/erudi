@@ -543,3 +543,27 @@ async def test_a_message_that_cannot_be_prepared_waits_for_its_own_turn(
     assert [c.queue_id for c in candidates] == [G0]
     (record,) = [r for r in caplog.records if "failed" in r.getMessage()]
     assert record.levelno == logging.WARNING and record.exc_info is not None
+
+
+async def test_an_ephemeral_conversation_s_message_slips_in_and_its_queue_goes_with_it(
+    test_db_session, mock_llm, monkeypatch, drain, tools_turn
+):
+    """Its queue is mirrored like any other: a message sent during its
+    answer slips in, and what is still queued goes with the conversation."""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    checkpointer = InMemorySaver()
+    service = ConversationService(test_db_session, checkpointer)
+    conversation = service.create_conversation(llm_id=mock_llm.id, ephemeral=True)
+    queue = ConversationQueueService(test_db_session, checkpointer)
+
+    def sent_meanwhile():
+        queue.add(conversation.id, G1, "slips in")
+
+    _model(monkeypatch, _tool_then(), {0: sent_meanwhile})
+    await _send(service, conversation.id)
+    queue.add(conversation.id, G2, "still queued")
+
+    assert [r.content for r in _rows(service, conversation.id)] == ["q", "slips in", "Done."]
+    await service.delete_conversation(conversation.id)
+    assert test_db_session.get(ConversationQueueItem, G2) is None

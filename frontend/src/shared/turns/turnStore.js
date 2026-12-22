@@ -313,9 +313,10 @@ const sayQueue = (record, kind) => {
 
 // ---------------------------------------------------------------------------
 // The queue's mirror (docs/guides/conversations.md, "Queued messages"): each
-// message queued in a conversation that is not ephemeral is written to the
-// backend before it can be sent, so a reload, a closed window or a quit finds
-// it again (the backend's settle puts it back in its conversation). The
+// queued message is written to the backend before it can be sent, so a
+// reload, a closed window or a quit finds it again (the backend's settle puts
+// it back in its conversation, or drops it for an ephemeral one), and the
+// backend can take it into the answer being written at a tool step. The
 // renderer keeps the order; the mirror only survives it. A message that
 // leaves the queue without being sent has its row deleted; one that is sent
 // names its row on /query (`queue_id`), and the backend deletes it in the
@@ -1483,8 +1484,7 @@ async function dispatch(record, item) {
  * "queuedBehind" (another conversation holds the engine),
  * "queuedBehindArena", or "waiting" (the previous page's settle or a backend
  * restart: no notice). Every message that does not start at once shows as
- * queued and, in a conversation that is not `ephemeral`, is mirrored to the
- * backend before it can be sent.
+ * queued and is mirrored to the backend before it can be sent.
  */
 export function send(
   id,
@@ -1494,7 +1494,6 @@ export function send(
     imagePaths = [],
     attachments = [],
     baselineRowId = null,
-    ephemeral = false,
   } = {}
 ) {
   const record = ensureRecord(id);
@@ -1542,9 +1541,7 @@ export function send(
     if (placement !== "waiting") {
       sayQueue(record, placement);
     }
-    if (!ephemeral) {
-      mirrorQueuedItem(record, item);
-    }
+    mirrorQueuedItem(record, item);
   }
   publish(record.id);
   dispatch(record, item);
