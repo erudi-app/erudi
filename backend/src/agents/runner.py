@@ -369,12 +369,14 @@ SUMMARY_STALE_NOVEL_SHARE = 0.05
 # ends the pause.
 COMPACTION_PAUSE_MESSAGES = 4
 COMPACTION_PAUSE_KEY = "erudi_compaction_paused_at"
-# An edit's truncation writes the thread first, the table second
-# (``ConversationService``). This key, a channel of the thread state set in
-# the same checkpoint as the removal (``AgentRunner.atruncate_thread``) and
-# cleared once the table commits, carries the identity of the edited row
-# (``{"message_id", "client_turn_id"}``) across a failure between the two
-# writes: the next gesture or turn finishes the table truncation from it
+# A truncation (an edit, a regenerate) writes the thread first, the table
+# second (``ConversationService``). This key, a channel of the thread state
+# set in the same checkpoint as the removal (``AgentRunner.atruncate_thread``)
+# and cleared once the table commits, carries the identity of the truncated
+# row and the repair's ceiling, the conversation's greatest row id at the
+# thread write (``{"message_id", "client_turn_id", "ceiling"}``), across a
+# failure between the two writes: the next gesture or turn finishes the
+# table truncation from it, deleting no row above the ceiling
 # (``ConversationService._settle_pending_truncation``).
 PENDING_TRUNCATION_KEY = "erudi_pending_truncation"
 # How long clearing the pending key may take inside a gesture's exclusive
@@ -386,7 +388,7 @@ PENDING_TRUNCATION_KEY = "erudi_pending_truncation"
 # key's target is gone, so the next gesture or turn clears it and deletes
 # nothing.
 PENDING_CLEAR_TIMEOUT_S = 2.0
-# How long the clear after an edit's commit may take, out of the section:
+# How long the clear after a truncation's commit may take, out of the section:
 # nothing waits on it, so it affords queuing behind two #815 prune batches
 # (1 s statement timeout each) plus its own write.
 PENDING_CLEAR_SETTLED_TIMEOUT_S = 5.0
@@ -4026,16 +4028,18 @@ class AgentRunner:
         )
 
     async def atruncate_thread(
-        self, thread_id: str, anchor_id: str, *, pending: Optional[dict]
+        self, thread_id: str, anchor_id: str, *, pending: Optional[dict], failure: str
     ) -> int:
-        """Truncate the thread from the question ``anchor_id`` (an edit): the
-        ``HumanMessage`` of that id and every message after it leave, later
-        questions included -- the one difference with ``aremove_turn``, whose
-        guard protects the take-back of the last exchange only. ``pending``
-        (``PENDING_TRUNCATION_KEY``) is written in the same checkpoint: the
-        caller writes the table next and clears it then
-        (``aclear_pending_truncation``); a failure between the two leaves the
-        key for the next gesture or turn to finish the table truncation.
+        """Truncate the thread from the question ``anchor_id`` (an edit, a
+        regenerate): the ``HumanMessage`` of that id and every message after
+        it leave, later questions included -- the one difference with
+        ``aremove_turn``, whose guard protects the take-back of the last
+        exchange only. ``pending`` (``PENDING_TRUNCATION_KEY``) is written in
+        the same checkpoint: the caller writes the table next and clears it
+        then (``aclear_pending_truncation``); a failure between the two
+        leaves the key for the next gesture or turn to finish the table
+        truncation. ``failure`` is what the gesture did not do, said in the
+        error of a write past its bound ("the message was not edited").
         Everything else is ``aremove_turn``: found by identity on the
         committed checkpoint (0 and no write at all when the question never
         reached the thread -- the caller then truncates the table alone, and
@@ -4047,7 +4051,7 @@ class AgentRunner:
             anchor_id,
             refuse_later_questions=False,
             pending=pending,
-            failure="the message was not edited",
+            failure=failure,
         )
 
     async def _truncate_committed(
@@ -4156,11 +4160,12 @@ class AgentRunner:
         self, thread_id: str, *, timeout: Optional[float] = None
     ) -> None:
         """Clear the thread's pending truncation, once the table side of the
-        edit is committed (or found already done). Bounded (``timeout``;
-        default ``PENDING_CLEAR_TIMEOUT_S``, the short bound of the repair
-        inside a gesture's exclusive section, whose budget stays under
-        ``turns.SECTION_WAIT_S``; the clear after an edit's commit, out of
-        the section, passes ``PENDING_CLEAR_SETTLED_TIMEOUT_S``); a failure
+        truncation (an edit's, a regenerate's) is committed (or found already
+        done). Bounded (``timeout``; default ``PENDING_CLEAR_TIMEOUT_S``, the
+        short bound of the repair inside a gesture's exclusive section, whose
+        budget stays under ``turns.SECTION_WAIT_S``; the clear after a
+        truncation's commit, out of the section, passes
+        ``PENDING_CLEAR_SETTLED_TIMEOUT_S``); a failure
         raises -- the caller tolerates it, the key is cleared at the next
         gesture or turn (``_settle_pending_truncation``).
 

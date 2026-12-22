@@ -47,8 +47,9 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 
 - **Responsibility**: chat sessions, streaming generation, message persistence
 - **Endpoints**: `POST /erudi/conversations/`, `GET /erudi/conversations/`,
-  `POST /erudi/conversations/{id}/query` (`regenerate: true` answers the named last question
-  again, rebuilt from its stored row), `PATCH /erudi/conversations/{id}`,
+  `POST /erudi/conversations/{id}/query` (`regenerate: true` answers the named message again,
+  rebuilt from its stored row, once it and everything after it left both stores),
+  `PATCH /erudi/conversations/{id}`,
   `GET /erudi/conversations/{id}/fetch_messages`,
   `POST /erudi/conversations/{id}/generate_title`,
   `POST /erudi/conversations/{id}/compact`, `GET /erudi/conversations/{id}/context`,

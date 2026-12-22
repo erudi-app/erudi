@@ -30,7 +30,7 @@ class CompactionState(AgentState):
     compaction pause (``src.agents.runner.COMPACTION_PAUSE_KEY``), the id of
     the user message whose automatic compaction failed, and the pending
     truncation (``src.agents.runner.PENDING_TRUNCATION_KEY``), the identity
-    of the user row an edit removed from the thread whose table write has
+    of the user row an edit or a regenerate removed from the thread whose table write has
     not committed yet. Private to the middleware, persisted with the thread
     by the checkpointer."""
 
