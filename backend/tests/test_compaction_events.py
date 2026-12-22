@@ -158,6 +158,46 @@ async def test_done_carries_the_count_and_the_summary():
     assert "summary_lost" not in done
 
 
+async def test_done_names_the_first_user_message_the_compaction_kept():
+    """``kept_from``: the summarized-zone boundary
+    (``src.domains.conversations.truncation``) and where PR-5 draws the
+    separator. With the cutoff never passing the current question, that is
+    the question of the turn the compaction fired in, which stays
+    editable."""
+    summary = _ProbeSummaryModel(messages=iter([]), script=[SUMMARY])
+    # A window so tight the compaction keeps as little as it can: the answer
+    # before the current question, then the question itself.
+    mw = _middleware(summary, window=2_000)
+
+    result = await mw.abefore_model({"messages": _compacting_state()}, _runtime(summary.written))
+
+    done = summary.written[-1]
+    assert done["kept_from"] == "q1"
+    kept = _after(result)
+    assert next(m.id for m in kept if m.type == "human" and "summary" not in m.content) == "q1"
+    # The event records what was REALLY kept: the first kept user message.
+    assert next(m.id for m in kept[1:] if m.type == "human") == done["kept_from"]
+
+
+async def test_a_compaction_at_a_tool_hop_never_absorbs_the_turns_question():
+    """Mid-turn (a tool round after the current question), the cutoff still
+    keeps the question (``compaction_cutoff`` rules 2-3): ``kept_from`` names
+    it and the kept tail carries it with its whole tool round."""
+    summary = _ProbeSummaryModel(messages=iter([]), script=[SUMMARY])
+    mw = _middleware(summary, window=10_000)
+    state = _alternating(14, 950) + [
+        HumanMessage("the turn's question", id="qk"),
+        AIMessage("", id="call", tool_calls=[{"name": "lookup", "args": {}, "id": "c1"}]),
+        ToolMessage(_text(900), tool_call_id="c1", id="t1"),
+    ]
+
+    result = await mw.abefore_model({"messages": state}, _runtime(summary.written))
+
+    assert summary.written[-1]["kept_from"] == "qk"
+    kept_ids = [m.id for m in _after(result)]
+    assert {"qk", "call", "t1"} <= set(kept_ids)
+
+
 async def test_a_summary_written_with_inline_thinking_keeps_only_its_answer():
     """A model that thinks in its content even at effort "none": the stored
     summary and the marker carry the answer part alone."""
