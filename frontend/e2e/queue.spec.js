@@ -174,8 +174,16 @@ test("Stop with messages queued hands them back to the composer, in order, and s
   await appPage.getByTestId("composer-stop").click();
   await expect(appPage.getByTestId("composer-send")).toBeVisible();
   await expect(queuedBubbles(appPage)).toHaveCount(0);
-  // The queued messages come back in order, the first above the second.
-  const restored = await appPage.getByTestId("composer-input").inputValue();
+  // The queued messages come back in order, the first above the second, once
+  // the backend has answered their DELETEs (it decides what comes back).
+  const input = appPage.getByTestId("composer-input");
+  await expect
+    .poll(async () => {
+      const value = await input.inputValue();
+      return value.includes(second) && value.includes(third);
+    })
+    .toBe(true);
+  const restored = await input.inputValue();
   expect(restored).toContain(second);
   expect(restored).toContain(third);
   expect(restored.indexOf(second)).toBeLessThan(restored.indexOf(third));
