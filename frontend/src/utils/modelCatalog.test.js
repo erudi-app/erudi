@@ -163,4 +163,28 @@ describe("installed-model join (#348)", () => {
     ]);
     expect(isInstalledIn(baseCard, keys)).toBe(true);
   });
+
+  it("leaves a card downloadable when the row naming it has lost its weights", () => {
+    // An orphaned assistant (its base deleted) and a row whose folder is gone
+    // keep their copied metadata; the card's download is how the user gets
+    // the weights back, so it must stay offered.
+    const metadata = {
+      model_id: "Qwen/Qwen2.5-7B-Instruct",
+      source_repo: "Qwen/Qwen2.5-7B-Instruct-GGUF",
+    };
+    const keys = installedRepoKeys([
+      {
+        name: "Nimbus Docs Assistant",
+        kb_id: 9,
+        is_attached_to_kb: true,
+        link: "/data/models/7",
+        weights_available: false,
+        metadata,
+      },
+      { name: "Qwen2.5 7B Instruct", link: "/data/models/7", weights_available: false, metadata },
+    ]);
+    expect(keys.size).toBe(0);
+    expect(isInstalledIn(baseCard, keys)).toBe(false);
+    expect(isInstalledIn(quantHit, keys)).toBe(false);
+  });
 });

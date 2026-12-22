@@ -57,10 +57,15 @@ export function modelRepoKeys(model) {
  * The set of repo keys the user already has on disk, for marking cards.
  * KB assistants are included deliberately: they run the weights of a base that
  * IS installed, so the base's catalog card should read as installed too.
+ * A row whose weights are gone (`weights_available === false`: an orphaned
+ * assistant whose base was deleted, a folder removed by hand) keeps its copied
+ * metadata but contributes no key: the card's download is how the user gets
+ * those weights back.
  */
 export function installedRepoKeys(localModels) {
   const keys = new Set();
   for (const model of localModels || []) {
+    if (model.weights_available === false) continue;
     for (const key of modelRepoKeys(model)) keys.add(key);
   }
   return keys;

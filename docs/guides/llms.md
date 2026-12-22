@@ -360,7 +360,10 @@ case-insensitively). Each side answers to several repositories:
 So a curated base installed from the catalog marks its catalog card and the search card of the
 quant it downloaded, and a quant downloaded by link marks its search card and the catalog card that
 downloads that quant. A KB assistant carries a copy of its base's metadata, so its base's cards
-read installed too.
+read installed too. A row whose weights are gone (`weights_available` is `false`: an orphaned KB
+assistant, a model folder removed by hand) marks no card, so the download that brings the weights
+back stays offered. A model installed before the `Model ID:` line of by-link downloads and the
+`Source Repo:` line were written carries neither of them, and is not backfilled.
 
 KB assistants are ordinary rows flagged with `is_attached_to_kb` and a `kb_id`. They carry a **copy**
 of their base model's `link`, so they share the weights on disk.
