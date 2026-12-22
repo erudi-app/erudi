@@ -85,6 +85,7 @@ from src.agents.chat_model import (
 from src.agents.image_costs import IMAGE_COSTS_KWARG, ImagePricer, cost_entries
 from src.engines.image_tokens import UNKNOWN_RULE, ImageTokenRule
 from src.agents.isolated_stream import isolated_stream
+from src.agents.mid_turn import bounds_a_turn
 from src.agents.model_factory import build_chat_model
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
 from src.agents.overflow import ContextOverflow, parse_context_overflow
@@ -219,7 +220,7 @@ def build_summary_prompt(messages: list, template: str = SUMMARY_PROMPT) -> str:
     users = [
         m.content
         for m in messages
-        if getattr(m, "type", None) == "human"
+        if bounds_a_turn(m)
         and isinstance(m.content, str)
         and not _is_previous_summary(m)
         and not m.content.startswith(SUMMARY_MESSAGE_PREFIX)
@@ -1305,7 +1306,7 @@ def first_kept_turn_id(preserved: list) -> Optional[str]:
     (``compaction_cutoff``, rules 2-3). Recorded from what was REALLY kept,
     never assumed."""
     for message in preserved:
-        if getattr(message, "type", None) == "human" and not _is_previous_summary(message):
+        if bounds_a_turn(message) and not _is_previous_summary(message):
             return getattr(message, "id", None)
     return None
 
@@ -1319,7 +1320,7 @@ def summarized_message_count(messages: list) -> int:
     count = 0
     for message in messages:
         kind = getattr(message, "type", None)
-        if kind == "human" and not _is_previous_summary(message):
+        if bounds_a_turn(message) and not _is_previous_summary(message):
             count += 1
         elif kind == "ai" and not getattr(message, "tool_calls", None):
             count += 1
@@ -1546,9 +1547,7 @@ def _compaction_paused(messages: list, paused_at: Optional[str]) -> bool:
     for index, message in enumerate(messages):
         if getattr(message, "id", None) == paused_at:
             later = sum(
-                1
-                for m in messages[index + 1 :]
-                if getattr(m, "type", None) == "human" and not _is_previous_summary(m)
+                1 for m in messages[index + 1 :] if bounds_a_turn(m) and not _is_previous_summary(m)
             )
             return later <= COMPACTION_PAUSE_MESSAGES
     return False

@@ -91,6 +91,8 @@ from typing import Any, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from langchain_core.messages.utils import count_tokens_approximately
 
+from src.agents.mid_turn import bounds_a_turn
+
 from src.agents.image_costs import (
     ESTIMATOR_IMAGE_TOKENS,
     REQUEST_IMAGE_EST_KEY,
@@ -153,9 +155,11 @@ DEFAULT_PRICER = ImagePricer()
 
 
 def last_human_index(messages: Sequence[Any]) -> Optional[int]:
-    """Index of the last user message, or ``None``."""
+    """Index of the last user message that bounds a turn, or ``None``: the
+    last user message, except the ones slipped into the turn being run,
+    whose bounds are its question's (``src.agents.mid_turn.bounds_a_turn``)."""
     for i in range(len(messages) - 1, -1, -1):
-        if getattr(messages[i], "type", None) == "human":
+        if bounds_a_turn(messages[i]):
             return i
     return None
 
