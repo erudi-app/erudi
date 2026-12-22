@@ -238,7 +238,7 @@ def test_the_search_finds_the_runnable_fixtures_of_the_requested_format(api, hf)
     assert hf.REFERENCE_REPO in gguf and hf.SLOW_REPO in gguf and hf.VISION_REPO in gguf
     assert hf.MLX_REPO not in gguf and hf.E5_REPO not in gguf
     mlx = [m.id for m in api.list_models(filter="mlx", search="fixture", expand=expand)]
-    assert mlx == [hf.MLX_REPO]
+    assert sorted(mlx) == sorted([hf.MLX_REPO, hf.MLX_ONE_IMAGE_REPO])
     assert [m.id for m in api.list_models(filter="gguf", search="no such words")] == []
 
 
@@ -682,6 +682,7 @@ def test_the_e2e_helper_names_the_repositories_the_mock_serves(hf):
         "SLOW_REPO",
         "RATE_LIMITED_REPO",
         "MLX_REPO",
+        "MLX_ONE_IMAGE_REPO",
     ):
         assert f'link: "{getattr(hf, name)}"' in text, name
     assert f'"{hf.SLOW_HOLD_TOKEN}"' in text

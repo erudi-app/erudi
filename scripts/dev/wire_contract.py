@@ -789,6 +789,58 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
     return client if title else client.bind_tools([CALCULATOR_TOOL])
 
 
+def summary_client(engine_cls, handle: Dict[str, Any]):
+    """The client a compaction's summary is written with
+    (``AgentRunner._compaction_setup``): no reasoning, a bounded answer, no
+    automatic output budget and no preflight retry."""
+    from src.agents import model_factory
+    from src.agents.reasoning_effort import NO_REASONING_PLAN
+
+    class _Engine:
+        _translate_payload_kwargs = engine_cls._translate_payload_kwargs
+        _payload_model_value = staticmethod(engine_cls._payload_model_value)
+
+        @staticmethod
+        def get_model_and_tokenizer(_llm_id, _link):
+            return handle, None
+
+    with (
+        mock.patch.object(model_factory.config, "LLM_Engine", _Engine),
+        mock.patch.object(model_factory, "working_context_tokens", return_value=None),
+        mock.patch.object(model_factory, "budget_digit_tokens", return_value=1.0),
+    ):
+        return model_factory.build_chat_model(
+            SimpleNamespace(id=1, link="<link>"),
+            temperature=0.7,
+            top_p=0.9,
+            max_tokens=16,
+            effort_plan=NO_REASONING_PLAN,
+            auto_output_budget=False,
+            preflight_retry=False,
+        )
+
+
+#: The image of the summary request that carries one: a 1 x 1 PNG.
+SUMMARY_IMAGE_URL = (
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4"
+    "//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+)
+
+
+def summary_pool(images: bool) -> List[Any]:
+    """The part of a conversation a compaction summarizes: a question and
+    its answer, the question carrying an image when ``images``."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    question: Any = "my name is Ada, what is 6*7?"
+    if images:
+        question = [
+            {"type": "text", "text": "my name is Ada, what is in this picture?"},
+            {"type": "image_url", "image_url": {"url": SUMMARY_IMAGE_URL}},
+        ]
+    return [HumanMessage(question, id="h1"), AIMessage("42, Ada.", id="a1")]
+
+
 def _normalized_body(value: Any, norm: "_Normalizer", key: str = "") -> Any:
     """A recorded body with its machine and random values as placeholders:
     a string that is a known machine value, in any of its forms, and the
@@ -841,12 +893,29 @@ def _chat_requests(engine_cls, model_field: str) -> Dict[str, Dict[str, Any]]:
 
         return action
 
+    def summary(images: bool):
+        def action(base: str) -> None:
+            from src.agents.runner import summary_request
+
+            handle = {
+                "base_url": base,
+                "alias": ALIAS,
+                "model_path": MODEL_PATH,
+                "api_key": API_KEY,
+            }
+            client = summary_client(engine_cls, handle)
+            asyncio.run(client.ainvoke(summary_request(summary_pool(images))))
+
+        return action
+
     def ping(base: str) -> None:
         engine_cls._probe_ready(base, model_field=model_field, api_key=API_KEY, probe_timeout_s=10)
 
     return {
         "chat-turn": _one(turn(False)),
         "title": _one(turn(True)),
+        "summary": _one(summary(False)),
+        "summary-images": _one(summary(True)),
         "ping": _one(ping),
     }
 
@@ -1011,6 +1080,9 @@ NOT_WIRE_DECODERS: Dict[str, str] = {
     ),
     "backend/src/engines/memory_observations.py::_read": "Erudi's own observations file",
     "backend/src/engines/mlx_engine.py::MLX_Engine.model_supports_vision": (
+        "the model's config.json on disk"
+    ),
+    "backend/src/engines/mlx_engine.py::MLX_Engine.model_reads_one_image": (
         "the model's config.json on disk"
     ),
     "backend/src/engines/mlx_engine.py::MLX_Engine._detect_apple_silicon_chip": (

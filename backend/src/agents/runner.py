@@ -289,12 +289,13 @@ def summary_request(messages: list, template: str = SUMMARY_PROMPT) -> Any:
     transcript, one line per message (``get_buffer_string``'s), substituted
     last so a "{...}" in it stays text. A plain string when no message
     carries an image part (every summary before images stayed). Otherwise
-    the content parts of ONE user message: the text up to the line of each
+    ONE user message whose content parts are the text up to the line of each
     message that carries images, then those images, so each image rides the
     message it came with, and the image line asks for one sentence per
-    image; the parts carry the stored costs of those images, in order
-    (``IMAGE_COSTS_KWARG``), for the chat client's budgets: ``(parts,
-    costs)``."""
+    image; it carries the stored costs of those images, in order
+    (``IMAGE_COSTS_KWARG``), for the chat client's budgets: ``[message]``."""
+    from langchain_core.messages import HumanMessage
+
     images = any(_has_image_part(m) for m in messages)
     prompt = build_summary_prompt(messages, template, images=images)
     head, _sep, tail = prompt.partition("{messages}")
@@ -319,7 +320,8 @@ def summary_request(messages: list, template: str = SUMMARY_PROMPT) -> Any:
     text = (text + tail).rstrip()
     if text:
         parts.append({"type": "text", "text": text})
-    return parts, costs
+    kwargs = {IMAGE_COSTS_KWARG: costs} if costs else {}
+    return [HumanMessage(content=parts, additional_kwargs=kwargs)]
 
 
 def _summary_pool(pool: list, *, vision: bool, single_image: bool) -> list:
@@ -2296,14 +2298,8 @@ def _summarization_middleware_class():
         async def _summarize(self, previous, bounded, *, attempt):
             """One summary call; the text, or None after a deterministic
             failure (logged). A transient failure propagates."""
-            from langchain_core.messages import HumanMessage
-
             messages = ([previous] if previous is not None else []) + list(bounded)
             request = summary_request(messages, self.summary_prompt)
-            if not isinstance(request, str):
-                parts, costs = request
-                kwargs = {IMAGE_COSTS_KWARG: costs} if costs else {}
-                request = [HumanMessage(content=parts, additional_kwargs=kwargs)]
             try:
                 response = await self.model.ainvoke(
                     request, config={"metadata": {"lc_source": SUMMARY_SOURCE_MARKER}}

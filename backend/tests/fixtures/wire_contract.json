@@ -411,6 +411,65 @@
           }
         }
       },
+      "summary": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "Summarize the conversation below for the assistant's own memory. FIRST, list every concrete fact the user stated about themselves or their world (names, numbers, dates, preferences, decisions), each on its own line, exactly as stated -- these lines are the summary's most important content and must never be dropped or generalized. If the conversation contains search results, NEXT list their key facts and sources (document or URL). THEN describe in a few sentences what was discussed and what the assistant did. Do not invent anything; omit nothing the user asked to remember. Use no headings and no labels, only those lines and then plain sentences. Write the whole summary in English, the language of the user's messages.\n\nConversation:\nHuman: my name is Ada, what is 6*7?\nAI: 42, Ada.",
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 16,
+          "reasoning_effort": "none",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64
+        }
+      },
+      "summary-images": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Summarize the conversation below for the assistant's own memory. FIRST, list every concrete fact the user stated about themselves or their world (names, numbers, dates, preferences, decisions), each on its own line, exactly as stated -- these lines are the summary's most important content and must never be dropped or generalized. If the conversation contains search results, NEXT list their key facts and sources (document or URL). For EACH image attached below, write ONE sentence that describes it, attached to the user message it came with; keep each [image] mention as it is. THEN describe in a few sentences what was discussed and what the assistant did. Do not invent anything; omit nothing the user asked to remember. Use no headings and no labels, only those lines and then plain sentences. Write the whole summary in the same language as the user's messages.\n\nConversation:\nHuman: my name is Ada, what is in this picture?"
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": "\nAI: 42, Ada."
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 16,
+          "reasoning_effort": "none",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64
+        }
+      },
       "ping": {
         "route": "POST /v1/chat/completions",
         "body": {
@@ -523,6 +582,67 @@
           "repetition_penalty": 1.1,
           "repetition_context_size": 64,
           "enable_thinking": false,
+          "seed": "<seed>"
+        }
+      },
+      "summary": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "Summarize the conversation below for the assistant's own memory. FIRST, list every concrete fact the user stated about themselves or their world (names, numbers, dates, preferences, decisions), each on its own line, exactly as stated -- these lines are the summary's most important content and must never be dropped or generalized. If the conversation contains search results, NEXT list their key facts and sources (document or URL). THEN describe in a few sentences what was discussed and what the assistant did. Do not invent anything; omit nothing the user asked to remember. Use no headings and no labels, only those lines and then plain sentences. Write the whole summary in English, the language of the user's messages.\n\nConversation:\nHuman: my name is Ada, what is 6*7?\nAI: 42, Ada.",
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 16,
+          "reasoning_effort": "none",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
+          "seed": "<seed>"
+        }
+      },
+      "summary-images": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Summarize the conversation below for the assistant's own memory. FIRST, list every concrete fact the user stated about themselves or their world (names, numbers, dates, preferences, decisions), each on its own line, exactly as stated -- these lines are the summary's most important content and must never be dropped or generalized. If the conversation contains search results, NEXT list their key facts and sources (document or URL). For EACH image attached below, write ONE sentence that describes it, attached to the user message it came with; keep each [image] mention as it is. THEN describe in a few sentences what was discussed and what the assistant did. Do not invent anything; omit nothing the user asked to remember. Use no headings and no labels, only those lines and then plain sentences. Write the whole summary in the same language as the user's messages.\n\nConversation:\nHuman: my name is Ada, what is in this picture?"
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": "\nAI: 42, Ada."
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 16,
+          "reasoning_effort": "none",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
           "seed": "<seed>"
         }
       },

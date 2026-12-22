@@ -14,11 +14,17 @@ The folder passes every check Erudi runs on an MLX model before it spawns
 * the provenance an MLX repository carries: the model card's
   ``library_name: mlx`` and the weights' ``"format": "mlx"`` metadata.
 
+Two variants: ``text``, a ``qwen2`` text model, and ``one-image``, the same
+snapshot declared a LLaVA 1.6 (``model_type: llava_next`` and a
+``vision_config``): it reads as vision-capable, and mlx-vlm serves that family
+one image per request (its ``SINGLE_IMAGE_ONLY_MODELS``), which the inference
+mock reproduces.
+
 The weights are zeros: only the mock ever "loads" them. Standard library
 only, and deterministic: the same bytes on every run and every OS.
 
-Usage: ``python make_fixture_mlx.py <out-dir>`` writes the snapshot into
-``<out-dir>``.
+Usage: ``python make_fixture_mlx.py <out-dir> [variant]`` writes the snapshot
+(``text`` when no variant is named) into ``<out-dir>``.
 """
 
 from __future__ import annotations
@@ -32,6 +38,10 @@ from typing import Iterable
 
 HIDDEN_SIZE = 64
 CONTEXT_LENGTH = 4096
+VARIANTS = ("text", "one-image")
+#: The model type of the ``one-image`` variant: a family mlx-vlm serves one
+#: image per request.
+ONE_IMAGE_MODEL_TYPE = "llava_next"
 
 _SPECIAL = ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<tool_call>", "</tool_call>"]
 _WORDS = ["hello", "world", "the", "mock", "answer", "tok", "a", "b", "c", "d"]
@@ -53,7 +63,14 @@ def _json(payload) -> bytes:
     )
 
 
-def config() -> dict:
+def config(variant: str = "text") -> dict:
+    if variant == "one-image":
+        return {
+            **config("text"),
+            "architectures": ["LlavaNextForConditionalGeneration"],
+            "model_type": ONE_IMAGE_MODEL_TYPE,
+            "vision_config": {"hidden_size": HIDDEN_SIZE, "patch_size": 14, "image_size": 336},
+        }
     return {
         "architectures": ["Qwen2ForCausalLM"],
         "model_type": "qwen2",
@@ -152,11 +169,13 @@ A generated test model for Erudi's end-to-end suites. Its weights are zeros.
 """
 
 
-def build(out_dir) -> Path:
-    """Write the snapshot into ``out_dir``; return it."""
+def build(out_dir, variant: str = "text") -> Path:
+    """Write the ``variant`` snapshot into ``out_dir``; return it."""
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}: one of {', '.join(VARIANTS)}")
     folder = Path(out_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "config.json").write_bytes(_json(config()))
+    (folder / "config.json").write_bytes(_json(config(variant)))
     (folder / "tokenizer.json").write_bytes(_json(tokenizer()))
     (folder / "tokenizer_config.json").write_bytes(_json(tokenizer_config()))
     (folder / "model.safetensors").write_bytes(safetensors())
@@ -166,10 +185,13 @@ def build(out_dir) -> Path:
 
 def main(argv: Iterable[str]) -> int:
     args = list(argv)
-    if len(args) != 1:
-        print("usage: python make_fixture_mlx.py <out-dir>", file=sys.stderr)
+    if len(args) not in (1, 2) or (len(args) == 2 and args[1] not in VARIANTS):
+        print(
+            f"usage: python make_fixture_mlx.py <out-dir> [{'|'.join(VARIANTS)}]",
+            file=sys.stderr,
+        )
         return 2
-    print(build(args[0]))
+    print(build(*args))
     return 0
 
 

@@ -561,13 +561,9 @@ class TestSignals:
         assert plan.kind == "text" and len(plan.content) == 3
 
     def _summary_prompt(self, messages):
-        from src.agents.runner import SUMMARY_PROMPT, build_summary_prompt
+        from src.agents.runner import summary_request
 
-        return (
-            build_summary_prompt(messages, SUMMARY_PROMPT)
-            .replace("{messages}", get_buffer_string(messages))
-            .rstrip()
-        )
+        return summary_request(messages)
 
     def test_echo_summary_echoes_the_pool_of_a_compaction(self, mock):
         from src.agents.runner import summary_rejection
@@ -722,6 +718,149 @@ class TestEchoAndUsage:
             "completion_tokens": 3,
             "total_tokens": 14,
         }
+
+
+# ====================== images ======================
+
+
+def _png_url(width: int, height: int) -> str:
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (10, 120, 200)).save(buffer, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _jpeg_url(width: int, height: int) -> str:
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (200, 120, 10)).save(buffer, "JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _image_part(url: str) -> dict:
+    return {"type": "image_url", "image_url": {"url": url}}
+
+
+class TestImages:
+    """What the mock does with the images of a request: the summary's echo
+    shows each where it rides, the usage counts each at the formula of the
+    vision fixture's Qwen projector (the backend's own), and a model mlx-vlm
+    serves one image per request refuses a second as mlx-vlm does."""
+
+    #: Sizes around the formula's corners: a half cell, the floor of 8
+    #: tokens, the ceiling of 4096, an odd ratio.
+    SIZES = [(448, 336), (14, 14), (29, 43), (5000, 3000), (1023, 77)]
+
+    def _vision(self, mock, fixtures):
+        mmproj = next(fixtures["vision"].glob("mmproj-*.gguf"))
+        model = next(p for p in fixtures["vision"].glob("*.gguf") if p != mmproj)
+        config = mock.parse_argv(_llama_args(model, "--mmproj", str(mmproj)))
+        return mock.image_model(config), mmproj
+
+    def test_the_vision_fixture_counts_images_with_the_backend_s_qwen_formula(self, mock, fixtures):
+        from src.engines.gguf_header import read_header
+        from src.engines.image_tokens import GRID, rule_from_mmproj
+
+        images, mmproj = self._vision(mock, fixtures)
+        rule = rule_from_mmproj(read_header(mmproj).fields)
+        assert rule.kind == GRID and rule.family == "gguf:qwen2vl_merger:grid:28:8:4096"
+        for width, height in self.SIZES:
+            assert images.tokens(width, height) == rule.tokens(width, height), (width, height)
+
+    def test_the_mock_s_qwen_projectors_are_the_backend_s(self, mock):
+        from src.engines import image_tokens
+
+        backend = {k: v for k, v in image_tokens._LLAMA_GRID.items() if k.startswith("qwen")}
+        assert mock.QWEN_PROJECTORS == backend
+
+    def test_usage_counts_each_image_at_its_formula_on_top_of_the_text(self, mock, fixtures):
+        images, _mmproj = self._vision(mock, fixtures)
+        text = _chat([_user("what is this?")])
+        photo = _chat(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "what is this?"},
+                        _image_part(_png_url(448, 336)),
+                        _image_part(_jpeg_url(1023, 77)),
+                    ],
+                }
+            ]
+        )
+        expected = images.tokens(448, 336) + images.tokens(1023, 77)
+        assert expected == 16 * 12 + 37 * 3
+        assert (
+            mock.usage_for(photo, 1, images)["prompt_tokens"]
+            == mock.usage_for(text, 1, images)["prompt_tokens"] + expected
+        )
+        # A model without a Qwen projector counts the text only.
+        assert mock.usage_for(photo, 1)["prompt_tokens"] == mock.usage_for(text, 1)["prompt_tokens"]
+
+    def test_echo_summary_shows_each_image_after_the_line_of_its_message(self, mock):
+        from src.agents.runner import summary_request
+
+        pool = [
+            HumanMessage(
+                [{"type": "text", "text": "a cat [MOCK:echo-summary]"}, _image_part(_URL_A)]
+            ),
+            AIMessage("A grey cat."),
+            HumanMessage([{"type": "text", "text": "and this one"}, _image_part(_URL_B)]),
+            AIMessage("A brown dog."),
+        ]
+        (request,) = summary_request(pool)
+        plan = mock.plan_request(_chat([{"role": "user", "content": request.content}]))
+        summary = "".join(plan.content)
+        assert plan.kind == "summary" and summary.startswith("[echo-summary]\n")
+        assert summary.endswith(
+            "Human: a cat [mock:echo-summary]\n<image_url>\nAI: A grey cat.\n"
+            "Human: and this one\n<image_url>\nAI: A brown dog."
+        )
+
+    def test_a_one_image_model_refuses_a_second_image_as_mlx_vlm_does(self, mock, tmp_path):
+        snapshot = tmp_path / "llava"
+        snapshot.mkdir()
+        (snapshot / "config.json").write_text(json.dumps({"model_type": "llava_next"}))
+        images = mock.image_model(mock.parse_argv(_mlx_args(snapshot)))
+        assert images.single_image
+        two = _chat([{"role": "user", "content": [_image_part(_URL_A), _image_part(_URL_B)]}])
+        plan = mock.plan_request(two, images)
+        assert (plan.kind, plan.status) == ("error", 400)
+        assert plan.message == (
+            "Model llava_next does not support multi-image chat. Please only use 1 image."
+        )
+        one = _chat(
+            [{"role": "user", "content": [{"type": "text", "text": "hi"}, _image_part(_URL_A)]}]
+        )
+        assert mock.plan_request(one, images).kind == "text"
+        # Every other model reads them all.
+        assert mock.plan_request(two, mock.ImageModel()).kind == "text"
+
+    def test_the_one_image_fixture_reads_as_a_one_image_vision_model(self, mock, tmp_path):
+        from src.engines.mlx_engine import MLX_Engine
+
+        snapshot = load(MAKE_FIXTURE_MLX).build(tmp_path / "one-image", "one-image")
+        assert mock.image_model(mock.parse_argv(_mlx_args(snapshot))).single_image
+        assert MLX_Engine.model_supports_vision(snapshot) is True
+        if MLX_Engine.model_reads_one_image(snapshot) is not True:
+            pytest.importorskip("mlx_vlm.prompt_utils")
+            pytest.fail("mlx-vlm serves llava_next one image per request")
+
+    def test_the_one_image_model_types_are_mlx_vlm_s(self, mock):
+        prompt_utils = pytest.importorskip("mlx_vlm.prompt_utils")
+        assert mock.SINGLE_IMAGE_MODEL_TYPES == frozenset(prompt_utils.SINGLE_IMAGE_ONLY_MODELS)
+
+
+_URL_A = "data:image/png;base64,AAAA"
+_URL_B = "data:image/png;base64,BBBB"
 
 
 # ====================== HTTP ======================

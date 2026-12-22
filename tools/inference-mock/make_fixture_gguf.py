@@ -14,7 +14,11 @@ weights are zeros, since only the inference mock ever "loads" them.
   in a row (the runner then inserts an empty assistant message) and any
   tool-call id that is not 9 characters;
 * ``vision``: the ``template`` model plus an ``mmproj-*.gguf`` projector
-  beside it, so the model reads as vision-capable.
+  beside it, so the model reads as vision-capable; the projector declares a
+  Qwen2-VL projector type and its patch size (``PROJECTOR_TYPE``,
+  ``PATCH_SIZE``), so an image costs the exact tokens of llama.cpp's Qwen
+  formula (``image_tokens.rule_from_mmproj`` in the backend, ``usage`` in the
+  mock), never the unknown fallback.
 
 Standard library only (the ``gguf`` package is not installed everywhere the
 suites run), and deterministic: the same bytes on every run and every OS.
@@ -31,6 +35,12 @@ from pathlib import Path
 from typing import Iterable, List, Sequence, Tuple
 
 VARIANTS = ("template", "no-template", "mistral", "vision")
+
+#: The vision projector's type and patch size (``clip.*``): llama.cpp's Qwen2-VL
+#: merger, 14-pixel patches merged 2 x 2 (its default), so one token per
+#: 28 x 28 cell, 8 to 4096 tokens per image.
+PROJECTOR_TYPE = "qwen2vl_merger"
+PATCH_SIZE = 14
 
 ARCHITECTURE = "qwen2"
 CONTEXT_LENGTH = 4096
@@ -297,12 +307,15 @@ def model_tensors(variant: str) -> List[Tuple[str, Sequence[int]]]:
 
 
 def projector_bytes() -> bytes:
-    """The vision projector: a CLIP GGUF (its ``clip.*`` metadata is the
-    image support's to define)."""
+    """The vision projector: a CLIP GGUF with the ``clip.*`` metadata that
+    picks the image formula (its projector type and patch size)."""
     kvs: List[KV] = [
         ("general.architecture", _STRING, "clip"),
         ("general.name", _STRING, "Erudi fixture (projector)"),
         ("general.file_type", _UINT32, _FILE_TYPE_F16),
+        ("clip.has_vision_encoder", _BOOL, True),
+        ("clip.projector_type", _STRING, PROJECTOR_TYPE),
+        ("clip.vision.patch_size", _UINT32, PATCH_SIZE),
     ]
     return gguf_bytes(kvs, [("v.patch_embd.weight", (16, 16))])
 

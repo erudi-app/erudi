@@ -39,6 +39,8 @@ restarted mock has no phantom hold.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import errno
 import hashlib
 import importlib.util
@@ -117,6 +119,34 @@ SUMMARY_MESSAGE_PREFIX = "Here is a summary of the conversation to date:\n\n"
 
 #: The answer to a title request.
 TITLE_TEXT = "Mock Title"
+
+#: How an image part is written in an echo (``echo-history``, ``echo-summary``).
+IMAGE_ECHO = "<image_url>"
+
+#: llama.cpp's Qwen-VL projectors (``clip.cpp``): merge size, and the tokens
+#: an image costs at least and at most. Held to the backend's own table
+#: (``src.engines.image_tokens``) by ``backend/tests/test_inference_mock.py``.
+QWEN_PROJECTORS = {
+    "qwen2vl_merger": (2, 8, 4096),
+    "qwen2.5vl_merger": (2, 8, 4096),
+    "qwen3vl_merger": (2, 8, 4096),
+}
+
+#: The model types mlx-vlm serves one image per request (its
+#: ``prompt_utils.SINGLE_IMAGE_ONLY_MODELS``, which raises on a second image):
+#: held to the installed mlx-vlm by ``backend/tests/test_inference_mock.py``
+#: where mlx-vlm is installed (macOS).
+SINGLE_IMAGE_MODEL_TYPES = frozenset(
+    {
+        "bunny-llama",
+        "falcon_ocr",
+        "llava-qwen2",
+        "llava_next",
+        "mllama",
+        "multi_modality",
+        "paligemma",
+    }
+)
 
 #: The tool ``tool-hold`` calls when the message names none with ``tool=``.
 DEFAULT_HOLD_TOOL = "calculator"
@@ -314,7 +344,7 @@ def _content_repr(content: Any) -> str:
             if kind == "text":
                 parts.append(json.dumps(part.get("text", ""), ensure_ascii=False))
             else:
-                parts.append(f"<{kind}>")
+                parts.append(f"<{kind}>")  # an image part reads IMAGE_ECHO
         return " + ".join(parts) if parts else "[]"
     return json.dumps(content, ensure_ascii=False)
 
@@ -347,6 +377,23 @@ def summary_pool(prompt: str) -> str:
     return pool if sep else prompt
 
 
+def summary_text(content: Any) -> str:
+    """A compaction request as the summarizer reads it: its text, each image
+    part written ``<image_url>`` on its own line where it rides (after the
+    line of the message it came with)."""
+    if not isinstance(content, list):
+        return content_text(content)
+    pieces = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
+            pieces.append(part["text"])
+        elif part.get("type") in ("image_url", "image"):
+            pieces.append("\n" + IMAGE_ECHO)
+    return "".join(pieces)
+
+
 def default_summary(pool: str) -> str:
     """A summary that stands for the pool it read: one line per message."""
     lines = [line.strip() for line in pool.splitlines() if line.strip()]
@@ -355,11 +402,119 @@ def default_summary(pool: str) -> str:
     )
 
 
-def usage_for(body: Dict[str, Any], completion_tokens: int) -> Dict[str, int]:
+def image_size(url: Any) -> Optional[Tuple[int, int]]:
+    """``(width, height)`` of a PNG or JPEG data URL, from its header; ``None``
+    for anything else."""
+    if not isinstance(url, str) or not url.startswith("data:") or "," not in url:
+        return None
+    try:
+        data = base64.b64decode(url.split(",", 1)[1], validate=False)
+    except (binascii.Error, ValueError):
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data[:2] == b"\xff\xd8":
+        at = 2
+        while at + 9 <= len(data):
+            if data[at] != 0xFF:
+                return None
+            marker = data[at + 1]
+            (length,) = struct.unpack(">H", data[at + 2 : at + 4])
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                height, width = struct.unpack(">HH", data[at + 5 : at + 9])
+                return width, height
+            at += 2 + length
+    return None
+
+
+@dataclass(frozen=True)
+class ImageModel:
+    """What the served model does with images: llama mode's projector, when
+    it is a Qwen-VL one (``factor``: pixels per token side; ``low``/``high``:
+    the tokens an image costs at least and at most), and mlx mode's model
+    type (``single_image``: mlx-vlm serves it one image per request)."""
+
+    factor: int = 0
+    low: int = 0
+    high: int = 0
+    model_type: str = ""
+    single_image: bool = False
+
+    def tokens(self, width: int, height: int) -> int:
+        """llama.cpp's Qwen-VL count (``clip.cpp``): the image resized to a
+        multiple of ``factor`` keeping its ratio (half away from zero, at
+        least one cell), within ``[low, high]`` cells; 0 without a Qwen
+        projector."""
+        f = self.factor
+        if f <= 0 or width <= 0 or height <= 0:
+            return 0
+        w_bar = max(f, int(math.floor(width / f + 0.5)) * f)
+        h_bar = max(f, int(math.floor(height / f + 0.5)) * f)
+        max_pixels, min_pixels = self.high * f * f, self.low * f * f
+        if w_bar * h_bar > max_pixels:
+            beta = math.sqrt(width * height / max_pixels)
+            w_bar = max(f, math.floor(width / beta / f) * f)
+            h_bar = max(f, math.floor(height / beta / f) * f)
+        elif w_bar * h_bar < min_pixels:
+            beta = math.sqrt(min_pixels / (width * height))
+            w_bar = math.ceil(width * beta / f) * f
+            h_bar = math.ceil(height * beta / f) * f
+        return (w_bar // f) * (h_bar // f)
+
+
+def image_model(config: "Config") -> ImageModel:
+    """The ``ImageModel`` of the served model: the ``--mmproj`` projector's
+    header in llama mode, the snapshot's ``config.json`` in mlx mode."""
+    if config.mode == "llama" and config.flags.get("--mmproj"):
+        try:
+            fields = read_gguf_metadata(Path(config.flags["--mmproj"] or ""))
+        except (OSError, ValueError, KeyError, struct.error):
+            return ImageModel()
+        projector = fields.get("clip.vision.projector_type") or fields.get("clip.projector_type")
+        patch = fields.get("clip.vision.patch_size")
+        if projector in QWEN_PROJECTORS and isinstance(patch, int) and patch > 0:
+            merge, low, high = QWEN_PROJECTORS[projector]
+            merge = fields.get("clip.vision.spatial_merge_size") or merge
+            return ImageModel(factor=patch * merge, low=low, high=high)
+        return ImageModel()
+    if config.mode == "mlx" and config.flags.get("--model"):
+        try:
+            snapshot = json.loads(
+                (Path(config.flags["--model"] or "") / "config.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return ImageModel()
+        model_type = str(snapshot.get("model_type") or "").lower()
+        return ImageModel(
+            model_type=model_type, single_image=model_type in SINGLE_IMAGE_MODEL_TYPES
+        )
+    return ImageModel()
+
+
+def image_urls(body: Dict[str, Any]) -> List[str]:
+    """The URL of every image part of a request, in order."""
+    urls = []
+    for message in body.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                value = part.get("image_url")
+                urls.append(value.get("url") if isinstance(value, dict) else value)
+    return urls
+
+
+def usage_for(
+    body: Dict[str, Any], completion_tokens: int, images: Optional[ImageModel] = None
+) -> Dict[str, int]:
     """Deterministic usage: per message ``ceil(chars / 4) + 4`` of its text,
-    plus ``ceil(chars / 4)`` of the tool schemas, as the prompt; the
-    completion is the number of chunks the answer streamed."""
+    plus ``ceil(chars / 4)`` of the tool schemas, plus each image at the
+    served model's formula (``ImageModel.tokens``, on the size its header
+    gives), as the prompt; the completion is the number of chunks the answer
+    streamed."""
     prompt = 0
+    for url in image_urls(body) if images is not None else []:
+        size = image_size(url)
+        prompt += images.tokens(*size) if size else 0
     for message in body.get("messages") or []:
         prompt += math.ceil(len(content_text(message.get("content"))) / 4) + 4
     tools = body.get("tools")
@@ -402,20 +557,29 @@ def _lines(text: str) -> List[str]:
     return [line + "\n" for line in text.split("\n")[:-1]] + [text.split("\n")[-1]]
 
 
-def plan_request(body: Dict[str, Any]) -> Plan:
-    """The answer to a ``/v1/chat/completions`` body. Pure: the same body
-    always gets the same plan."""
+def plan_request(body: Dict[str, Any], images: Optional[ImageModel] = None) -> Plan:
+    """The answer to a ``/v1/chat/completions`` body for a model that does
+    ``images`` with images. Pure: the same body always gets the same plan."""
     messages = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
     if body.get("max_tokens") == PING_MAX_TOKENS and messages == PING_MESSAGES:
         return Plan("ping", content=["ok"])
+    if images is not None and images.single_image and len(image_urls(body)) > 1:
+        # mlx-vlm's MessageFormatter, word for word.
+        return Plan(
+            "error",
+            status=400,
+            message=f"Model {images.model_type} does not support multi-image chat. "
+            f"Please only use 1 image.",
+        )
     if _is_single_user(messages):
         text = content_text(messages[0].get("content"))
         if any(marker in text for marker in TITLE_MARKERS):
             return Plan("title", content=[TITLE_TEXT])
         if SUMMARY_SIGNAL in text:
             # A previous summary in the pool has its directives written
-            # inert: echo-summary counts only where the user wrote it.
-            pool = summary_pool(text)
+            # inert: echo-summary counts only where the user wrote it. The
+            # pool is read with its images, each where it rides.
+            pool = summary_pool(summary_text(messages[0].get("content")))
             if "[MOCK:echo-summary]" in pool:
                 return Plan("summary", content=_lines(inert("[echo-summary]\n" + pool)))
             return Plan("summary", content=_lines(default_summary(pool)))
@@ -801,6 +965,8 @@ class MockServer(ThreadingHTTPServer):
     def __init__(self, config: Config, journal: Optional[Journal] = None):
         self.config = config
         self.journal = journal or Journal(config.mode)
+        #: What the served model does with images (its projector, its type).
+        self.images = image_model(config)
         self.started = time.monotonic()
         self.max_kv_size: Optional[int] = (
             int(config.flags["--max-kv-size"]) if config.flags.get("--max-kv-size") else None
@@ -1028,7 +1194,7 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "mlx" and not body.get("model"):
             self._error(400, "model is required", "invalid_request_error")
             return
-        plan = plan_request(body)
+        plan = plan_request(body, self.server.images)
         journal.write("request", path=self.path, body=body, plan=plan.kind, hold=plan.hold)
         if plan.kind in ("error", "oom"):
             kind = "invalid_request_error" if plan.status == 400 else "server_error"
@@ -1081,7 +1247,7 @@ class Handler(BaseHTTPRequestHandler):
             journal.write("response", plan="overflow", status=400, message=message)
             return
         n_ctx = props_for(self.server.config)["default_generation_settings"]["n_ctx"]
-        n_prompt = max(usage_for(body, 0)["prompt_tokens"], n_ctx + 1)
+        n_prompt = max(usage_for(body, 0, self.server.images)["prompt_tokens"], n_ctx + 1)
         message = (
             f"request ({n_prompt} tokens) exceeds the available context size "
             f"({n_ctx} tokens), try increasing it"
@@ -1192,7 +1358,7 @@ class Handler(BaseHTTPRequestHandler):
                         "created": 0,
                         "model": model,
                         "choices": [],
-                        "usage": usage_for(body, plan.completion_tokens),
+                        "usage": usage_for(body, plan.completion_tokens, self.server.images),
                     }
                 )
             self._event("[DONE]")
@@ -1224,7 +1390,7 @@ class Handler(BaseHTTPRequestHandler):
                 "created": 0,
                 "model": model,
                 "choices": [{"index": 0, "message": message, "finish_reason": finish}],
-                "usage": usage_for(body, plan.completion_tokens),
+                "usage": usage_for(body, plan.completion_tokens, self.server.images),
             },
         )
         self.server.journal.write("response", plan=plan.kind, status=200, stream=False)

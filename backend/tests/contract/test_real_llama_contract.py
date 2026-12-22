@@ -20,9 +20,10 @@ the per-PR contract can prove without a trained model:
 - the stream has the shape the mock reproduces: every field the mock emits,
   the real server emits too;
 - every body the contract records for llama-server (a chat turn with every
-  sampling field, a reasoning effort and a tool; a title; the readiness ping;
-  the embedding probe and batch) is answered, and the embedding answer
-  carries every field the backend reads;
+  sampling field, a reasoning effort and a tool; a title; a compaction's
+  summary; the readiness ping; the embedding probe and batch) is answered,
+  but the summary that reads an image (no projector is generated), and the
+  embedding answer carries every field the backend reads;
 - a prompt over the window is refused with the error the backend parses.
 
 Not here: a reasoning stream and a tool call. A model with random weights
@@ -324,7 +325,8 @@ def test_the_backend_reads_its_window_and_template_from_props(server):
 # ----------------------------------------------------------------- bodies
 
 
-@pytest.mark.parametrize("name", ["chat-turn", "title", "ping"])
+# ``summary-images`` needs a projector, which the suite does not generate.
+@pytest.mark.parametrize("name", ["chat-turn", "title", "summary", "ping"])
 def test_every_chat_body_the_contract_records_is_answered(server, contract, name):
     request = contract["requests"]["llama-chat"][name]
     method, path = request["route"].split(" ", 1)
