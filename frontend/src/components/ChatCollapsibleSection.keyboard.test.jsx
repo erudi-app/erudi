@@ -56,7 +56,7 @@ describe("ChatCollapsibleSection keyboard access (#766)", () => {
     render(<ChatCollapsibleSection title="Previous Chats" items={items} onRefresh={onRefresh} />);
     screen.getByRole("button", { name: "Refresh conversations" }).focus();
     await user.keyboard(" ");
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
     expect(toggleButton().getAttribute("aria-expanded")).toBe("true");
   });
 
