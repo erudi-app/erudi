@@ -791,8 +791,9 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
 
 def summary_client(engine_cls, handle: Dict[str, Any]):
     """The client a compaction's summary is written with
-    (``AgentRunner._compaction_setup``): no reasoning, a bounded answer, no
-    automatic output budget and no preflight retry."""
+    (``AgentRunner._compaction_setup``): the conversation's sampling profile
+    (the chat turn's), no reasoning, a bounded answer, no automatic output
+    budget and no preflight retry."""
     from src.agents import model_factory
     from src.agents.reasoning_effort import NO_REASONING_PLAN
 
@@ -814,6 +815,7 @@ def summary_client(engine_cls, handle: Dict[str, Any]):
             temperature=0.7,
             top_p=0.9,
             max_tokens=16,
+            sampling=_sampling(),
             effort_plan=NO_REASONING_PLAN,
             auto_output_budget=False,
             preflight_retry=False,
@@ -1082,9 +1084,7 @@ NOT_WIRE_DECODERS: Dict[str, str] = {
     "backend/src/engines/mlx_engine.py::MLX_Engine.model_supports_vision": (
         "the model's config.json on disk"
     ),
-    "backend/src/engines/mlx_engine.py::_read_snapshot_config": (
-        "the model's config.json on disk"
-    ),
+    "backend/src/engines/mlx_engine.py::_read_snapshot_config": ("the model's config.json on disk"),
     "backend/src/engines/mlx_engine.py::MLX_Engine._detect_apple_silicon_chip": (
         "system_profiler's output"
     ),
