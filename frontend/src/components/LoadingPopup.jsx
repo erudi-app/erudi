@@ -22,8 +22,19 @@ export default function HardwareLoadingPopup({ show, loading, onClose }) {
             <h3 className="text-xl font-bold text-white flex items-center gap-3">
               {t("downloads:hardwareWait.title")}
             </h3>
-            <button onClick={onClose} className="text-gray-400 hover:text-white transition-colors">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("common:actions.close")}
+              className="text-gray-400 hover:text-white transition-colors"
+            >
+              <svg
+                aria-hidden="true"
+                className="w-5 h-5"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"

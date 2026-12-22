@@ -24,8 +24,9 @@ describe("HardwareLoadingPopup", () => {
   it("closes from both the header icon and the footer button", () => {
     const onClose = vi.fn();
     render(<HardwareLoadingPopup show loading onClose={onClose} />);
+    const headerClose = screen.getAllByRole("button", { name: "Close" })[0];
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(2);
     fireEvent.click(screen.getByText("Close"));
-    const headerClose = document.querySelector("svg").closest("button");
     fireEvent.click(headerClose);
     expect(onClose).toHaveBeenCalledTimes(2);
   });
