@@ -6,7 +6,9 @@ the capability plan and the wire format of the inference children. A change to o
 until the matching file changes in the same pull request. This page lists each
 file, what turns it red, and how to update it when the change is intended.
 
-All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg.
+All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg,
+except the Hugging Face mock's contract against the real Hub, which needs the
+network ([below](#hugging-face-mock-contract)).
 
 | File | Holds | Test | Updated by |
 |---|---|---|---|
@@ -254,37 +256,46 @@ the contract differ. The hash is the sha256 of the contract's canonical JSON
 
 ### The real server in CI
 
-backend-ci's ubuntu leg fetches the llama.cpp submodule on every run
-(`--depth 1`, three tries), restores the CPU `llama-server` from the Actions
-cache (key: the submodule's commit from `git ls-tree` and the hash of
-`build-llamacpp-cpu-linux.sh`), checks a restored binary against the sha256
+The real server matters when llama.cpp is bumped or when the exchange code
+changes (`wire_contract.json` is then regenerated), so backend-ci's ubuntu
+leg runs this suite only when the change touches one of its inputs
+(`INPUT_PATHS` of `scripts/ci/llama_contract_infra.py`): the submodule pin
+(`backend/forks/llama-cpp`), `backend/tests/fixtures/wire_contract.json` and
+its generator `scripts/dev/wire_contract.py`, `test_real_llama_contract.py`
+and its helpers `_real_llama.py` and `_wire.py`, the inference mock the test
+runs against the real server (`tools/inference-mock/mock_server.py`,
+`backend/tests/_inference_mock.py`),
+`scripts/dev/backend/build-llamacpp-cpu-linux.sh`, the script itself and
+`.github/workflows/backend-ci.yml`. The
+`inputs-changed` command compares `HEAD` with the base (the pull request's
+base, the merge group's base, or the commit before a push to `main`, fetched
+with `--depth 1` when the checkout lacks it). A release tag (`v*`, which
+backend-ci runs on) always runs it: that run is the systematic real-server
+contract run. `release.yml` does not wait on it, so the maintainer reads the
+tag's backend-ci run before promoting the draft
+(`docs/dev/release-qa-checklist.md`). The changed paths come from
+`git diff --name-only --no-renames --ignore-submodules=none`, so a pin bump is
+never hidden by a `.gitmodules` `ignore` setting; the stderr of a failed git
+call is printed in the step's log. A base that is missing, all zeros (a new
+branch) or cannot be fetched runs it too: doubt never skips. When it does not
+run, the job summary carries one line saying the contract was not needed.
+
+When it runs, the leg fetches the llama.cpp submodule (`--depth 1`, three
+tries, the step fails after the third), restores the CPU `llama-server` from
+the Actions cache (key: the submodule's commit from `git ls-tree` and the hash
+of `build-llamacpp-cpu-linux.sh`), checks a restored binary against the sha256
 stored beside it (a mismatch fails the job), or compiles it with that script
 on a miss (about 6 minutes on a hosted runner), and runs the suite with
 `ERUDI_LLAMA_CONTRACT_SERVER` pointing at it. Only pushes to `main` write the
-cache entry, with the digest: a pull request restores it and never writes
-one, so a pull request that bumps the submodule compiles the server.
+cache entry, with the digest: a pull request or a tag restores it and never
+writes one, so a pull request that bumps the submodule compiles the server.
 
-A miss is never a skip. A submodule that cannot be fetched
-(`scripts/ci/llama_contract_infra.py classify`) is:
-
-- a failure when the change moves the pin away from its base's (the pull
-  request's base, the merge group's base, or the commit before a push), or
-  when the base's pin cannot be read: a pin nobody can fetch is the change's
-  defect;
-- otherwise an infrastructure skip: the contract step is skipped, and
-  `llama_contract_infra.py bound` annotates it (`INFRA`), then reads the
-  Actions API, page by page and skipping cancelled runs, for the last run
-  whose ubuntu job passed the step `Real llama-server contract`. It fails the
-  job when that run started more than seven days ago, when there is none, or
-  when the API cannot be reached.
-
-The time guard fails closed on the required ubuntu leg: past the bound, every
-run of the leg is red until the submodule can be fetched again. It opens no
-issue (a pull request's token has no `issues: write`); the red job is the
-signal. A server given without its submodule (the vocabulary missing) or
-built from another commit fails the suite by name. The Windows and macOS legs
-skip the suite (the variable is unset). The job is bounded at 90 minutes, and
-each of the contract's steps has its own bound.
+A miss is never a skip, and a failure is a failure: no step is skipped for
+infrastructure, and a submodule that cannot be fetched fails the job. A server
+given without its submodule (the vocabulary missing) or built from another
+commit fails the suite by name. The Windows and macOS legs skip the suite (the
+variable is unset). The job is bounded at 90 minutes, and each of the
+contract's steps has its own bound.
 
 To run it locally, point the variable at a compiled server; from a worktree
 whose submodule is not initialised, `ERUDI_LLAMA_CONTRACT_SOURCE` names a
@@ -296,3 +307,37 @@ cd backend
 ERUDI_LLAMA_CONTRACT_SERVER=artifacts/llama-cpp/cpu/bin/llama-server \
   pytest tests/contract/test_real_llama_contract.py -rs
 ```
+
+## Hugging Face mock contract
+
+The end-to-end suite downloads its models from the Hugging Face mock
+(`tools/inference-mock/hf_mock_server.py`, its README's "The Hugging Face
+mock") instead of the Hub. Three tests hold it:
+
+| Test | Holds | Runs |
+|---|---|---|
+| `test_hf_mock.py` | the mock's routes, pagination, ranges, `ETag`, 429, holds, journal, strict 404, and the repositories `frontend/e2e/helpers/hfFixtures.js` names | backend-ci |
+| `test_hf_endpoint.py` | every Hub entry point of the backend (the search, the download, its cancel, a 429, the sampling hints, the e5 snapshot) sends its requests to `HF_ENDPOINT`: run in a fresh interpreter, every non-loopback name resolution refused, no route the mock does not know | backend-ci |
+| `contract/test_hf_mock_contract.py` | the mock answers the same calls as the real Hub with the same shapes: every JSON key it sends is the Hub's with the same type, the headers `huggingface_hub` reads are there in the same form, and `huggingface_hub` reads the same fields from both | `quality.yml`, job `hf-mock-contract` (below) |
+
+The contract is marked `network` and opt-in: it talks to the real Hub,
+anonymously, about `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (metadata, headers, one
+10-byte range of a text file; never weights). The `hf-mock-contract` job of
+`quality.yml` runs it on Ubuntu at every release tag, on dispatch, and on a
+pull request whose diff adds or removes a line naming `huggingface_hub` in
+`backend/requirements/` or changes the mock, its contract test or
+`scripts/ci/hf_surface.py` (which decides). It is advisory: a failure is a
+warning annotation and a line in the job summary, never a red check, and the
+job never runs in the merge queue nor at night.
+
+When it fails, read which call drifted. A Hub that changed a shape the app
+reads: update the mock (and its unit tests) to the Hub's new answer in the
+pull request that meets it. A `huggingface_hub` upgrade that calls a route the
+mock does not serve shows first in `test_hf_endpoint.py` (an `unknown_route`
+in the journal), in backend-ci. Locally:
+
+```bash
+cd backend
+ERUDI_TEST_NETWORK=1 pytest tests/contract/test_hf_mock_contract.py -m network -rs
+```
+

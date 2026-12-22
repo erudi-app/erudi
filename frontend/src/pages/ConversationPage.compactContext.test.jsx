@@ -242,13 +242,6 @@ describe("/compact asks first", () => {
     expect(tracedFetchMock.mock.calls.some(([u]) => String(u).includes("/query"))).toBe(false);
   });
 
-  it("opens from the header's Compact button too", async () => {
-    await renderPage();
-    openSettings();
-    fireEvent.click(screen.getByRole("button", { name: /^Compact/ }));
-    expect(await screen.findByRole("dialog", { name: "Summarize earlier messages?" })).toBeTruthy();
-  });
-
   it("posts once confirmed, through tracedFetch with its own ceiling, not the 30 s one", async () => {
     await renderPage();
     await confirmCompact();
@@ -453,22 +446,6 @@ describe("/context", () => {
     expect(tracedFetchMock.mock.calls.some(([u]) => String(u).includes("/query"))).toBe(false);
   });
 
-  it("opens from the header's Context button too", async () => {
-    await renderPage();
-    openSettings();
-    fireEvent.click(screen.getByRole("button", { name: /^Context/ }));
-    expect(await screen.findByRole("region", { name: "Context usage" })).toBeTruthy();
-  });
-
-  it("is gone once the conversation is re-read after the next turn", async () => {
-    await renderPage();
-    typeAndEnter("/context");
-    await screen.findByRole("region", { name: "Context usage" });
-    typeAndEnter("And now?");
-    await waitFor(() => expect(contextPanel()).toBeNull());
-    expect(screen.getByText("And now?")).toBeTruthy();
-  });
-
   it("is gone when another conversation opens", async () => {
     const { rerender } = render(<ConversationPage />);
     await screen.findByText("Lyon is lovely.");
@@ -521,10 +498,9 @@ describe("/context", () => {
 });
 
 describe("an orphaned conversation", () => {
-  it.each([
-    ["deleted", null],
-    ["an assistant whose weights are missing", 3],
-  ])(
+  // One row: an assistant whose weights are missing is the same `isModelOrphaned`
+  // flag, pinned by ConversationPage.commands.test.jsx ("is blocked when…").
+  it.each([["deleted", null]])(
     "says to pick a model first for /compact and /context when its model is %s, asking nothing",
     async (_label, llmId) => {
       detail = { ...DETAIL, llm_id: llmId };
@@ -655,6 +631,7 @@ describe("a /compact already running", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(false)
     );
+    // The header's Compact button asks first, like /compact typed.
     fireEvent.click(screen.getByRole("button", { name: /^Compact/ }));
     const dialog = await screen.findByRole("dialog", { name: "Summarize earlier messages?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Summarize" }));
@@ -960,6 +937,7 @@ describe("/context while an answer streams", () => {
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
     );
     await renderPage();
+    // Opened from the header's Context button, like /context typed.
     openSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Context/ }));
     await screen.findByRole("region", { name: "Context usage" });

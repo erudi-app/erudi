@@ -38,22 +38,17 @@ describe("the export bridge (preload)", () => {
     expect(Object.keys(exposed.exportAPI)).toEqual(["saveMarkdown"]);
   });
 
-  it("sends the title and the text on the export channel and returns main's status", async () => {
+  it("sends only the title and the text on the export channel and returns main's status", async () => {
     const { exposed, invoke } = runPreload();
-    const result = await exposed.exportAPI.saveMarkdown({ title: "T", text: "body" });
-    expect(invoke).toHaveBeenCalledWith("conversation:saveMarkdown", { title: "T", text: "body" });
-    expect(result).toEqual({ status: "saved" });
-  });
-
-  it("drops every other field the page passes, a path included", async () => {
-    const { exposed, invoke } = runPreload();
-    await exposed.exportAPI.saveMarkdown({
+    // Every other field the page passes is dropped, a path included.
+    const result = await exposed.exportAPI.saveMarkdown({
       title: "T",
       text: "body",
       path: "/etc/passwd",
       defaultPath: "/etc/passwd",
     });
-    expect(invoke.mock.calls[0][1]).toEqual({ title: "T", text: "body" });
+    expect(invoke).toHaveBeenCalledWith("conversation:saveMarkdown", { title: "T", text: "body" });
+    expect(result).toEqual({ status: "saved" });
   });
 });
 

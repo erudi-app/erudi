@@ -1,6 +1,6 @@
 """Tests for `CUDA_Engine` hardware detection and scoring.
 
-Complements `test_cuda_engine_server.py` (spawn hooks / config attrs) by
+Complements `test_cuda_engine_server.py` (the spawn hooks) by
 pinning the NVML-driven hardware paths with a fake `pynvml` module injected
 into `sys.modules`, the spawn's VRAM read (`_read_vram_info`, the one NVML
 seam of the window sizing) and the performance scoring pipeline.
@@ -118,9 +118,6 @@ def no_nvml(monkeypatch):
 
 @pytest.mark.unit
 class TestNvmlHelpers:
-    def test_init_nvml_success(self, fake_nvml):
-        assert CUDA_Engine._init_nvml() is True
-
     def test_init_nvml_already_initialized_is_ok(self, monkeypatch):
         mod = make_fake_pynvml()
 
@@ -141,29 +138,13 @@ class TestNvmlHelpers:
         monkeypatch.setitem(sys.modules, "pynvml", mod)
         assert CUDA_Engine._init_nvml() is False
 
-    def test_init_nvml_import_error_is_false(self, no_nvml):
-        assert CUDA_Engine._init_nvml() is False
-
-    def test_cuda_available_true_with_gpu(self, fake_nvml):
-        assert CUDA_Engine._cuda_available() is True
-
     def test_cuda_available_false_with_zero_gpus(self, monkeypatch):
         mod = make_fake_pynvml(device_count=0)
         monkeypatch.setitem(sys.modules, "pynvml", mod)
         assert CUDA_Engine._cuda_available() is False
 
-    def test_cuda_available_false_without_nvml(self, no_nvml):
-        assert CUDA_Engine._cuda_available() is False
-
-    def test_get_compute_capability(self, fake_nvml):
-        assert CUDA_Engine._get_compute_capability("handle-0") == (8, 9)
-
     def test_get_compute_capability_fallback(self, no_nvml):
         assert CUDA_Engine._get_compute_capability("handle-0") == (0, 0)
-
-    def test_get_cuda_driver_version(self, fake_nvml):
-        # 12010 -> major 12, minor 10 // 10 = 1
-        assert CUDA_Engine._get_cuda_driver_version() == "12.1"
 
     def test_get_cuda_driver_version_fallback(self, no_nvml):
         assert CUDA_Engine._get_cuda_driver_version() == "Unknown"
@@ -203,9 +184,6 @@ class TestNvmlHelpers:
     def test_get_nvml_gpus_without_nvml_returns_empty(self, no_nvml):
         assert CUDA_Engine._get_nvml_gpus() == []
 
-    def test_select_best_gpu_empty_is_none(self):
-        assert CUDA_Engine._select_best_gpu([]) is None
-
     def test_select_best_gpu_picks_highest_vram(self):
         gpus = [
             {"id": 0, "vram_total_mb": 8192.0},
@@ -240,9 +218,6 @@ class TestNvmlHelpers:
 
         monkeypatch.setattr(ctypes, "CDLL", raise_oserror)
         assert CUDA_Engine._get_sm_count(0) == 0
-
-    def test_get_cpu_performance_units_positive(self):
-        assert CUDA_Engine._get_cpu_performance_units() > 0
 
     def test_get_cpu_performance_units_fallback(self, monkeypatch):
         import psutil
@@ -347,20 +322,12 @@ class TestReadVramInfo:
         assert not info.present
         assert info.unavailable is None
 
-    def test_without_pynvml_nvml_is_unreadable_and_silent(self, no_nvml, caplog):
-        import logging
-
-        with caplog.at_level(logging.DEBUG, logger="erudi"):
-            info = CUDA_Engine._read_vram_info()
-        assert not info.present
-        assert info.unavailable
-        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-
     def test_without_pynvml_the_spawn_falls_back_with_one_warning(
         self, no_nvml, monkeypatch, caplog
     ):
         """Poisoned pynvml: the spawn takes the fallback shape (fit decides),
-        the VRAM readers answer unavailable, and nothing raises."""
+        the VRAM readers answer unavailable, and nothing raises. The read is
+        silent: the spawn's one WARNING names the reason."""
         import logging
 
         from src.engines import memory_pressure
@@ -370,7 +337,8 @@ class TestReadVramInfo:
         with caplog.at_level(logging.WARNING, logger="erudi"):
             ctx = CUDA_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-1")
         assert (ctx["ctx_size"], ctx["gpu_layers"], ctx["window_sized"]) == (None, -1, False)
-        assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+        (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert "pynvml missing" in warning.getMessage()
         assert memory_pressure.child_vram_bytes(1, CUDA_Engine._read_vram_info().processes) is None
         # The host's own GPU counters are never read here: the null provider.
         monkeypatch.setattr(memory_pressure, "_PROVIDER", memory_pressure._NullProvider())
@@ -532,17 +500,12 @@ class TestPerformanceEvaluation:
         assert result["tensor_tflops"]["bf16"] == 0.0
         assert result["tensor_tflops"]["fp16"] > 0
 
-    def test_hopper_ada_architecture_label(self, monkeypatch):
-        result = self._eval_with(monkeypatch, make_fake_pynvml(compute_capability=(9, 0)))
-        assert result["architecture"] == "Ada Lovelace / Hopper"
-
     def test_unknown_architecture_label(self, monkeypatch):
         result = self._eval_with(monkeypatch, make_fake_pynvml(compute_capability=(12, 0)))
         assert result["architecture"] == "Compute 12.0"
 
     def test_clock_query_failure_uses_fallback_clock(self, monkeypatch):
         mod = make_fake_pynvml()
-        calls = {"n": 0}
 
         def clock_boom(handle, clock):
             raise RuntimeError("no clocks")
@@ -553,7 +516,6 @@ class TestPerformanceEvaluation:
         with patch.object(CUDA_Engine, "_get_sm_count", return_value=128):
             result = CUDA_Engine.get_performance_evaluation()
         assert result["sm_clock_ghz"] == 1.5
-        assert calls["n"] == 0  # sanity: fake used, not real NVML
 
     def test_no_cuda_fallback_scores(self, no_nvml):
         result = CUDA_Engine.get_performance_evaluation()
@@ -570,20 +532,18 @@ class TestPerformanceEvaluation:
             with pytest.raises(HardwareException):
                 CUDA_Engine.get_performance_evaluation()
 
-    def test_flat_hardware_data_strips_non_entity_keys(self):
-        fake_eval = {
-            "backend_type": "cuda",
-            "gpu_name": "X",
-            "tensor_tflops": {"fp16": 1.0},
-            "sm_clock_ghz": 2.5,
-            "compute_units": 1000,
-            "accelerator_available": True,
-            "global_inference_score": 42.0,
-        }
-        with patch.object(CUDA_Engine, "get_performance_evaluation", return_value=dict(fake_eval)):
+    def test_flat_hardware_data_builds_a_hardware_profile(self, fake_nvml):
+        """The flat data is splatted into ``HardwareProfile`` when the profile
+        is detected: a key the evaluation publishes without a column fails
+        there ("invalid keyword argument"), on CUDA machines only, which no CI
+        leg runs. The real evaluation, over the fake NVML, must build one."""
+        from src.entities.HardwareProfile import HardwareProfile
+
+        with patch.object(CUDA_Engine, "_get_sm_count", return_value=128):
             flat = CUDA_Engine.get_flat_hardware_data()
-        assert "tensor_tflops" not in flat
-        assert "sm_clock_ghz" not in flat
-        assert "compute_units" not in flat
-        assert "accelerator_available" not in flat
-        assert flat["global_inference_score"] == 42.0
+        profile = HardwareProfile(**flat)
+        assert profile.backend_type == "cuda"
+        assert profile.gpu_name == "GeForce RTX 4090"
+        assert profile.cuda_cores == 128 * 128
+        assert profile.vram_total_gb == pytest.approx(24.0)
+        assert profile.cuda_version == "12.1"

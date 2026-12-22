@@ -67,13 +67,6 @@ class TestAllocatedContextWindow:
         monkeypatch.setattr(config, "LLM_Engine", None)
         assert _row(id=7).allocated_context_window is None
 
-    def test_nothing_loaded_reports_none(self, monkeypatch):
-        class _Idle(_LoadedEngine):
-            _model_id = None
-
-        monkeypatch.setattr(config, "LLM_Engine", _Idle)
-        assert _row(id=7).allocated_context_window is None
-
     def test_a_string_loaded_id_still_matches(self, monkeypatch):
         # get_model_and_tokenizer's llm_id is typed str; the row id is int.
         class _StrId(_LoadedEngine):

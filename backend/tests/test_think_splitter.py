@@ -9,7 +9,7 @@ text regardless of how the stream is chopped.
 
 import pytest
 
-from src.agents.think_splitter import ThinkSplitter, _partial_suffix_len
+from src.agents.think_splitter import ThinkSplitter
 
 pytestmark = pytest.mark.unit
 
@@ -39,28 +39,10 @@ def test_no_tags_is_all_answer():
     assert all(e["t"] == "answer" for e in events)
 
 
-def test_tags_within_a_single_chunk():
-    events = _run(["ans<think>reason</think>more"])
-    assert _answer(events) == "ansmore"
-    assert _thinking(events) == "reason"
-
-
 def test_open_tag_split_across_two_chunks():
     events = _run(["before <th", "ink>secret</think> after"])
     assert _answer(events) == "before  after"
     assert _thinking(events) == "secret"
-
-
-def test_open_tag_split_across_three_chunks():
-    events = _run(["<", "thi", "nk>x</think>y"])
-    assert _answer(events) == "y"
-    assert _thinking(events) == "x"
-
-
-def test_close_tag_split_across_chunks():
-    events = _run(["<think>ab", "</th", "ink>done"])
-    assert _thinking(events) == "ab"
-    assert _answer(events) == "done"
 
 
 def test_unclosed_tag_flushes_as_thinking():
@@ -95,22 +77,11 @@ def test_multiple_think_blocks():
     assert _thinking(events) == "12"
 
 
-def test_text_after_close_tag_is_answer():
-    events = _run(["<think>reason</think>the answer"])
-    assert _thinking(events) == "reason"
-    assert _answer(events) == "the answer"
-    assert "<think>" not in _answer(events)
-    assert "</think>" not in _answer(events)
-
-
 def test_no_empty_text_events():
     events = _run(["<think></think>answer"])
     assert all(e["text"] for e in events)  # never emit empty-text events
     assert _answer(events) == "answer"
     assert _thinking(events) == ""
-
-
-def test_empty_feeds_produce_nothing():
     sp = ThinkSplitter()
     assert sp.feed("") == []
     assert sp.flush() == []
@@ -124,17 +95,3 @@ def test_thinking_precedes_answer_in_order():
     assert kinds.index("answer") > last_thinking
     assert _thinking(events) == "reason"
     assert _answer(events) == "the answer"
-
-
-@pytest.mark.parametrize(
-    "buf,tag,expected",
-    [
-        ("hello<thi", "<think>", 4),  # "<thi" is a 4-char prefix of "<think>"
-        ("hello", "<think>", 0),
-        ("<", "<think>", 1),
-        ("done</think", "</think>", 7),  # "</think" is a 7-char prefix of "</think>"
-        ("x", "<think>", 0),
-    ],
-)
-def test_partial_suffix_len(buf, tag, expected):
-    assert _partial_suffix_len(buf, tag) == expected

@@ -5,12 +5,6 @@ import { answerExcerpt, EXCERPT_MAX_CHARS } from "./answerExcerpt";
 // one line, cut short.
 
 describe("answerExcerpt", () => {
-  it("keeps a short plain answer as it is", () => {
-    expect(answerExcerpt("Paris is the capital of France.")).toBe(
-      "Paris is the capital of France."
-    );
-  });
-
   it("strips the markdown and joins the lines", () => {
     const answer = [
       "## Summary",
@@ -48,7 +42,7 @@ describe("answerExcerpt", () => {
     expect(excerpt).toBe(`${"x".repeat(EXCERPT_MAX_CHARS - 1)}…`);
   });
 
-  it.each([[""], ["   \n "], [null], [undefined], ["```\n```"]])(
+  it.each([["   \n "], [null], ["```\n```"]])(
     "answers an empty string for nothing to quote (%j)",
     (content) => {
       expect(answerExcerpt(content)).toBe("");

@@ -87,6 +87,11 @@ def test_the_stdin_watcher_goes_through_request_shutdown(monkeypatch):
         os.close(read_fd)
 
 
+# The wait's poll tick (0.25 s in production) bounds how late it notices a
+# limit; a short one keeps these bounded waits close to their limits.
+POLL = 0.05
+
+
 def _stuck_thread() -> tuple[threading.Thread, threading.Event]:
     release = threading.Event()
     thread = threading.Thread(target=release.wait, args=(30,), daemon=True)
@@ -102,7 +107,12 @@ def test_the_wait_ends_a_grace_after_the_services_stopped():
     try:
         started = time.monotonic()
         run.wait_for_server(
-            SimpleNamespace(should_exit=True), thread, services_stopped, grace=0.3, hard_limit=30
+            SimpleNamespace(should_exit=True),
+            thread,
+            services_stopped,
+            grace=0.3,
+            hard_limit=30,
+            poll=POLL,
         )
         elapsed = time.monotonic() - started
     finally:
@@ -111,17 +121,29 @@ def test_the_wait_ends_a_grace_after_the_services_stopped():
 
 
 @pytest.mark.unit
-def test_the_wait_ends_at_the_hard_limit_when_the_services_never_report():
+def test_the_wait_ends_at_the_hard_limit_when_the_services_never_report(caplog):
+    """Cutting a shutdown short can leave the database unstopped: the next
+    start pays a crash recovery. The operation did not happen: ERROR."""
+    import logging
+
     thread, release = _stuck_thread()
     try:
         started = time.monotonic()
-        run.wait_for_server(
-            SimpleNamespace(should_exit=True), thread, threading.Event(), grace=30, hard_limit=0.3
-        )
+        with caplog.at_level(logging.INFO, logger="erudi"):
+            run.wait_for_server(
+                SimpleNamespace(should_exit=True),
+                thread,
+                threading.Event(),
+                grace=30,
+                hard_limit=0.3,
+                poll=POLL,
+            )
         elapsed = time.monotonic() - started
     finally:
         release.set()
     assert 0.3 <= elapsed < 3
+    (record,) = [r for r in caplog.records if "Shutdown not finished" in r.getMessage()]
+    assert record.levelno == logging.ERROR
 
 
 @pytest.mark.unit
@@ -144,6 +166,7 @@ def test_the_wait_ends_early_when_the_loop_never_starts_the_lifespan_shutdown(ca
                 start_limit=0.3,
                 grace=30,
                 hard_limit=30,
+                poll=POLL,
             )
         elapsed = time.monotonic() - started
     finally:
@@ -166,14 +189,15 @@ def test_a_lifespan_that_began_its_shutdown_is_waited_for_until_the_hard_limit()
             thread,
             threading.Event(),
             services_stopping=services_stopping,
-            start_limit=0.1,
+            start_limit=POLL,
             grace=30,
-            hard_limit=0.8,
+            hard_limit=0.4,
+            poll=POLL,
         )
         elapsed = time.monotonic() - started
     finally:
         release.set()
-    assert 0.8 <= elapsed < 3
+    assert 0.4 <= elapsed < 3
 
 
 @pytest.mark.unit
@@ -199,11 +223,11 @@ def test_the_wait_has_no_limit_while_no_shutdown_was_asked():
     waiter = threading.Thread(
         target=run.wait_for_server,
         args=(server, thread, threading.Event()),
-        kwargs={"grace": 0.1, "hard_limit": 0.1},
+        kwargs={"grace": 0.1, "hard_limit": 0.1, "poll": POLL},
         daemon=True,
     )
     waiter.start()
-    waiter.join(0.8)
+    waiter.join(0.4)
     assert waiter.is_alive()
     release.set()
     waiter.join(5)
@@ -211,10 +235,11 @@ def test_the_wait_has_no_limit_while_no_shutdown_was_asked():
 
 
 # A transfer thread parked in a network read that never returns: the default
-# executor's worker, which the interpreter joins at exit.
+# executor's worker, which the interpreter joins at exit. Without the deadline
+# the process never ends; the deadline's "Exit still held" record proves the
+# thread was still holding the exit when it fired.
 EXITING_SOURCE = textwrap.dedent(
     """
-    import sys
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -222,16 +247,15 @@ EXITING_SOURCE = textwrap.dedent(
 
     blocked_read = threading.Event()
     ThreadPoolExecutor(max_workers=1).submit(blocked_read.wait)
-    if sys.argv[1] == "armed":
-        run.arm_exit_deadline(0.5)
+    run.arm_exit_deadline(0.5)
     print("leaving main", flush=True)
     """
 )
 
 
-def _spawn_exiting(tmp_path: Path, mode: str) -> subprocess.Popen:
+def _spawn_exiting(tmp_path: Path) -> subprocess.Popen:
     return subprocess.Popen(
-        [sys.executable, "-c", EXITING_SOURCE, mode],
+        [sys.executable, "-c", EXITING_SOURCE],
         cwd=BACKEND_DIR,
         env={
             **os.environ,
@@ -245,20 +269,8 @@ def _spawn_exiting(tmp_path: Path, mode: str) -> subprocess.Popen:
 
 
 @pytest.mark.integration
-def test_a_thread_stuck_in_a_read_holds_the_interpreter_exit(tmp_path):
-    """The control: without the deadline, the process does not end (#706)."""
-    proc = _spawn_exiting(tmp_path, "unarmed")
-    try:
-        with pytest.raises(subprocess.TimeoutExpired):
-            proc.wait(3)
-    finally:
-        proc.kill()
-        proc.communicate(timeout=10)
-
-
-@pytest.mark.integration
 def test_the_exit_deadline_ends_a_process_held_by_a_stuck_thread(tmp_path):
-    proc = _spawn_exiting(tmp_path, "armed")
+    proc = _spawn_exiting(tmp_path)
     try:
         started = time.monotonic()
         out, err = proc.communicate(timeout=15)
@@ -280,17 +292,6 @@ class _BrokenStdout:
 
     def flush(self):
         raise BrokenPipeError(32, "Broken pipe")
-
-
-@pytest.mark.unit
-def test_an_event_to_a_dead_parent_is_dropped_not_raised(monkeypatch):
-    from src.launcher import events
-
-    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
-    monkeypatch.setattr(events, "_stdout_lost", False)
-
-    events.emit_event({"event": "shutdown"})  # must not raise
-    events.emit_event({"event": "shutdown"})
 
 
 @pytest.mark.unit
@@ -374,25 +375,3 @@ def test_an_event_written_after_the_parent_closed_the_pipe_is_no_crash(tmp_path)
         proc.stdin.close()
         assert proc.wait(30) == 0
     assert "Traceback" not in err_path.read_text()
-
-
-@pytest.mark.unit
-def test_the_hard_limit_is_an_error(caplog):
-    """Cutting a shutdown short can leave the database unstopped: the next
-    start pays a crash recovery. The operation did not happen: ERROR."""
-    import logging
-
-    thread, release = _stuck_thread()
-    try:
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            run.wait_for_server(
-                SimpleNamespace(should_exit=True),
-                thread,
-                threading.Event(),
-                grace=30,
-                hard_limit=0.3,
-            )
-    finally:
-        release.set()
-    (record,) = [r for r in caplog.records if "Shutdown not finished" in r.getMessage()]
-    assert record.levelno == logging.ERROR

@@ -14,7 +14,7 @@ vi.mock("../../services/api/client", () => ({
 }));
 
 import ConfigPopup from "../../components/modals/ConfigPopup.jsx";
-import useConversationSettings from "./useConversationSettings";
+import useConversationSettings, { SAMPLING_SAVE_DELAY_MS } from "./useConversationSettings";
 
 const conversation = (id) => ({
   id,
@@ -58,10 +58,14 @@ beforeEach(() => {
   getMock.mockReset();
   patchMock.mockImplementation(async (_path, body) => body);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("useConversationSettings: switching conversation", () => {
   it("never saves an unsaved instructions edit onto the conversation switched to", async () => {
+    vi.useFakeTimers();
     const { rerender } = render(<Page id={7} />);
     fireEvent.click(screen.getByTestId("adopt"));
     const opener = screen.getByTestId("opener");
@@ -74,8 +78,9 @@ describe("useConversationSettings: switching conversation", () => {
 
     // The id changes with the popup still focused: closing it blurs the editor.
     rerender(<Page id={8} />);
+    // Past the slider delay too: no save, immediate or delayed, reaches 8.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      vi.advanceTimersByTime(SAMPLING_SAVE_DELAY_MS + 100);
     });
 
     const toEight = patchMock.mock.calls.filter(([path]) => path === "/conversations/8");

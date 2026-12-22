@@ -91,9 +91,5 @@
       "window": "Votre machine fait tourner confortablement les modèles de {{min}}B à {{max}}B."
     },
     "getStarted": "Commencer"
-  },
-  "comingSoon": {
-    "title": "Bientôt disponible",
-    "body": "La fonctionnalité <feature>{{name}}</feature> est en cours de développement et sera disponible dans une prochaine mise à jour."
   }
 }

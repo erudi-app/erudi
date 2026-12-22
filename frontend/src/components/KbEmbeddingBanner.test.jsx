@@ -30,13 +30,6 @@ describe("KbEmbeddingBanner", () => {
     expect(getMock).not.toHaveBeenCalled();
   });
 
-  it("renders nothing while the model is present", async () => {
-    getMock.mockResolvedValue({ available: true, downloading: false, error: null });
-    const { container } = render(<KbEmbeddingBanner active={true} />);
-    await waitFor(() => expect(getMock).toHaveBeenCalled());
-    expect(container.firstChild).toBeNull();
-  });
-
   it("shows the missing state with a download action when the model is absent", async () => {
     getMock.mockResolvedValue({ available: false, downloading: false, error: null });
     render(<KbEmbeddingBanner active={true} />);
@@ -57,10 +50,11 @@ describe("KbEmbeddingBanner", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("re-checks the status when the window regains focus", async () => {
+  it("renders nothing while the model is present, and re-checks when the window regains focus", async () => {
     getMock.mockResolvedValue({ available: true, downloading: false, error: null });
-    render(<KbEmbeddingBanner active={true} />);
+    const { container } = render(<KbEmbeddingBanner active={true} />);
     await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    expect(container.firstChild).toBeNull();
     // The model was deleted while the app was in the background: coming back
     // must surface the state without a remount.
     getMock.mockResolvedValue({ available: false, downloading: false, error: null });

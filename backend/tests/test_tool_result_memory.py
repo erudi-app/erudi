@@ -27,7 +27,6 @@ from pydantic import Field
 from src.agents import runner as runner_module
 from src.agents.middleware import (
     _KbContextMiddleware,
-    _StripStaleToolResults,
     past_tool_result_ids,
     strip_stale_tool_results,
 )
@@ -172,11 +171,12 @@ def test_an_empty_kb_search_keeps_the_fact_and_drops_the_order_to_the_user():
     assert _past(KB, KB_NO_EXCERPTS_TEXT) == KB_NO_EXCERPTS_FACT
 
 
-@pytest.mark.parametrize("name", [KB, WEB])
-def test_a_failed_search_call_is_a_plain_fact_on_a_later_turn(name):
+def test_a_failed_search_call_is_a_plain_fact_on_a_later_turn():
     """A call the tool node rejected (bad arguments, a raised tool) carries
     LangGraph's "Please fix the error and try again.": on a later turn that
-    order would be about a call already answered."""
+    order would be about a call already answered. Both search tools take the
+    same ``status="error"`` branch (``past_result_text``)."""
+    name = KB
     error = "Error: 1 validation error for query\n Please fix the error and try again."
     state = [
         HumanMessage("question 1", id="q1"),
@@ -284,21 +284,6 @@ async def test_the_summarizer_counts_its_light_pool_as_it_is(monkeypatch):
     light = seen["pool"][2]
     assert light.content.endswith("Answer in English.")
     assert seen["counter"]([light]) == real_token_count([light], mw._weights)
-
-
-def test_the_middleware_sends_what_the_pure_function_returns():
-    class _Request:
-        def __init__(self, messages):
-            self.messages = messages
-
-        def override(self, messages):
-            return _Request(messages)
-
-    state = _round(KB, format_kb_tool_result(EXCERPTS, QUERY_FR)) + [HumanMessage("next")]
-
-    sent = _StripStaleToolResults()._strip(_Request(state)).messages
-
-    assert [m.content for m in sent] == [m.content for m in strip_stale_tool_results(state)]
 
 
 # ===================== the requests of a real conversation =====================

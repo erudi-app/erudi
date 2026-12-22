@@ -91,9 +91,5 @@
       "window": "Tu equipo ejecuta cómodamente modelos de {{min}}B a {{max}}B."
     },
     "getStarted": "Empezar"
-  },
-  "comingSoon": {
-    "title": "Próximamente",
-    "body": "La función <feature>{{name}}</feature> está en desarrollo y estará disponible en una futura actualización."
   }
 }

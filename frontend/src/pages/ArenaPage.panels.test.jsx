@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
 // Panel lifecycle and per-panel failure isolation of the arena: a failing
 // model shows an error bubble in ITS panel only while the other panel keeps
@@ -176,18 +176,19 @@ describe("ArenaPage panel management", () => {
     await renderArena([{ id: 1, name: "m1", supports_vision: false }]);
     expect(screen.getAllByText(/^panel:/)).toHaveLength(2);
 
-    const [firstDelete] = screen.getAllByTitle("Delete this panel");
-    fireEvent.click(firstDelete);
-    await waitFor(() => expect(screen.getAllByText(/^panel:/)).toHaveLength(1), {
-      timeout: 2000,
-    });
+    vi.useFakeTimers();
+    try {
+      const [firstDelete] = screen.getAllByTitle("Delete this panel");
+      fireEvent.click(firstDelete);
+      // The panel leaves once its exit animation (300 ms) has played.
+      act(() => vi.advanceTimersByTime(300));
+      expect(screen.getAllByText(/^panel:/)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // The survivor cannot be deleted.
-    const lastDelete = screen.getByTitle("Cannot delete the last panel");
-    expect(lastDelete.disabled).toBe(true);
-    fireEvent.click(lastDelete);
-    await new Promise((r) => setTimeout(r, 350));
-    expect(screen.getAllByText(/^panel:/)).toHaveLength(1);
+    expect(screen.getByTitle("Cannot delete the last panel").disabled).toBe(true);
   });
 });
 

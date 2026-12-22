@@ -40,17 +40,13 @@ const setup = () => {
 };
 
 describe("HeaderBar model dropdown keyboard access (#766)", () => {
-  it("is a button announcing its expanded state", () => {
-    const { trigger } = setup();
-    expect(trigger.tagName).toBe("BUTTON");
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("opens with Enter, picks an entry with Enter, and closes", async () => {
+  it("opens with Enter, announcing it, picks an entry with Enter, and closes", async () => {
     const user = userEvent.setup();
     const { trigger, onModelChange } = setup();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
     trigger.focus();
     await user.keyboard("{Enter}");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const items = entries();
     expect(items.map((i) => i.tagName)).toEqual(["BUTTON", "BUTTON"]);
     await user.tab();

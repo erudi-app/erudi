@@ -12,15 +12,13 @@ describe("HardwareLoadingPopup", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("reports the evaluation as in progress while loading", () => {
-    render(<HardwareLoadingPopup show loading />);
+  it("reports the evaluation as in progress while loading, then complete", () => {
+    const { rerender } = render(<HardwareLoadingPopup show loading />);
     expect(screen.getByText("Evaluating Hardware")).toBeTruthy();
     expect(screen.getByText(/Loading\.\.\./)).toBeTruthy();
-  });
-
-  it("reports the evaluation as complete once loading ends", () => {
-    render(<HardwareLoadingPopup show loading={false} />);
+    rerender(<HardwareLoadingPopup show loading={false} />);
     expect(screen.getByText(/Complete/)).toBeTruthy();
+    expect(screen.queryByText(/Loading\.\.\./)).toBeNull();
   });
 
   it("closes from both the header icon and the footer button", () => {

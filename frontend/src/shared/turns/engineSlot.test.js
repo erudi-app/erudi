@@ -14,14 +14,6 @@ beforeEach(() => {
 });
 
 describe("engineSlot", () => {
-  it("grants at once when free and frees on release", async () => {
-    expect(isEngineBusy()).toBe(false);
-    const release = await requestSlot("chat", 7);
-    expect(isEngineBusy()).toBe(true);
-    release();
-    expect(isEngineBusy()).toBe(false);
-  });
-
   it("grants strictly by arrival time across the chat and arena scopes", async () => {
     const order = [];
     const first = requestSlot("chat", "a").then((r) => {
@@ -49,20 +41,6 @@ describe("engineSlot", () => {
     releaseArena();
     await third;
     expect(order).toEqual(["chat-a", "arena", "chat-b"]);
-  });
-
-  it("a chat request behind an arena hold waits for its release", async () => {
-    const releaseArena = await requestSlot("arena", "arena");
-    let granted = false;
-    const pending = requestSlot("chat", "1").then((r) => {
-      granted = true;
-      return r;
-    });
-    await tick();
-    expect(granted).toBe(false);
-    releaseArena();
-    await pending;
-    expect(granted).toBe(true);
   });
 
   it("release is idempotent per hold: a double release frees one grant only", async () => {

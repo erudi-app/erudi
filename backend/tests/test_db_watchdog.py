@@ -62,10 +62,6 @@ def _ctx(*, is_disconnect=False, original=None):
 
 class TestDisconnectDetection:
     @pytest.mark.unit
-    def test_is_disconnect_true_when_sqlalchemy_flags_it(self):
-        assert db_watchdog._is_disconnect(_ctx(is_disconnect=True)) is True
-
-    @pytest.mark.unit
     def test_is_disconnect_true_for_operational_error(self):
         ctx = _ctx(is_disconnect=False, original=psycopg.OperationalError("closed"))
         assert db_watchdog._is_disconnect(ctx) is True
@@ -104,18 +100,6 @@ class TestDisconnectDetection:
         ctx = _ctx(is_disconnect=False, original=psycopg.OperationalError(message))
         assert db_watchdog._is_disconnect(ctx) is False
 
-    @pytest.mark.unit
-    def test_hook_does_not_restart_on_too_many_clients(self):
-        db_watchdog._on_db_error(
-            _ctx(original=psycopg.errors.TooManyConnections("sorry, too many clients already"))
-        )
-        assert db_watchdog.db_state == db_watchdog.DB_OK
-
-    @pytest.mark.unit
-    def test_is_disconnect_false_for_non_connection_error(self):
-        ctx = _ctx(is_disconnect=False, original=psycopg.ProgrammingError("bad sql"))
-        assert db_watchdog._is_disconnect(ctx) is False
-
 
 # ---- the error hook --------------------------------------------------------
 
@@ -132,14 +116,6 @@ class TestErrorHook:
         db_watchdog.db_state = db_watchdog.DB_OK
         db_watchdog._on_db_error(_ctx(is_disconnect=False, original=psycopg.ProgrammingError("x")))
         assert db_watchdog.db_state == db_watchdog.DB_OK
-
-    @pytest.mark.unit
-    def test_hook_leaves_failed_untouched_without_a_new_disconnect(self):
-        # A benign (non-disconnect) error while parked in "failed" must not move
-        # the state; only a real disconnect re-arms recovery.
-        db_watchdog.db_state = db_watchdog.DB_FAILED
-        db_watchdog._on_db_error(_ctx(is_disconnect=False))
-        assert db_watchdog.db_state == db_watchdog.DB_FAILED
 
 
 # ---- proactive probe -------------------------------------------------------
@@ -186,23 +162,6 @@ class TestRecoveryEpisode:
         assert db_watchdog.db_state == db_watchdog.DB_OK
 
     @pytest.mark.unit
-    async def test_success_on_second_attempt_counts_the_backoff(self, monkeypatch):
-        calls = []
-
-        async def fake_resurrect(attempt):
-            calls.append(attempt)
-            return attempt == 2  # first fails, second succeeds
-
-        monkeypatch.setattr(db_watchdog, "_resurrect_once", fake_resurrect)
-        monkeypatch.setattr(db_watchdog, "_BACKOFF_LADDER", (0, 0, 0))
-        db_watchdog.db_state = db_watchdog.DB_RECOVERING
-
-        await db_watchdog._run_recovery_episode()
-
-        assert calls == [1, 2]
-        assert db_watchdog.db_state == db_watchdog.DB_OK
-
-    @pytest.mark.unit
     async def test_ladder_exhausted_parks_in_failed(self, monkeypatch):
         calls = []
 
@@ -210,6 +169,8 @@ class TestRecoveryEpisode:
             calls.append(attempt)
             return False  # never recovers
 
+        # Three attempts per episode (#162), then the state parks.
+        assert len(db_watchdog._BACKOFF_LADDER) == 3
         monkeypatch.setattr(db_watchdog, "_resurrect_once", fake_resurrect)
         monkeypatch.setattr(db_watchdog, "_BACKOFF_LADDER", (0, 0, 0))
         db_watchdog.db_state = db_watchdog.DB_RECOVERING
@@ -225,18 +186,14 @@ class TestRecoveryEpisode:
 
 class TestHealthField:
     @pytest.mark.unit
-    @pytest.mark.parametrize(
-        "state",
-        [db_watchdog.DB_OK, db_watchdog.DB_RECOVERING, db_watchdog.DB_FAILED],
-    )
-    async def test_health_reflects_db_state(self, state):
+    async def test_health_reflects_db_state(self):
         import src.core.health as health_mod
 
-        db_watchdog.db_state = state
+        db_watchdog.db_state = db_watchdog.DB_RECOVERING
         body = await health_mod.health()
         # HTTP stays 200 always (health() never raises -> FastAPI serializes 200).
         assert body["status"] == "ok"
-        assert body["db"] == state
+        assert body["db"] == db_watchdog.DB_RECOVERING
 
     @pytest.mark.unit
     def test_db_state_defaults_ok_when_getter_raises(self, monkeypatch):

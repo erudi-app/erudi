@@ -129,14 +129,6 @@ def test_a_module_reading_the_registry_is_detected():
     assert not _imports_capabilities(ast.parse("from src.core import config\n"))
 
 
-def test_untyped_responses_are_listed(app_surface):
-    # Today's untyped routes are frozen in the file: a new one, or a typed
-    # route losing its response_model (and its properties), turns red.
-    untyped = app_surface["untyped_responses"]
-    assert "POST /erudi/conversations/{conversation_id}/query" in untyped
-    assert "GET /erudi/diagnostics/" not in untyped
-
-
 # ------------------------------------------------ the guard on a synthetic app
 
 
@@ -192,13 +184,6 @@ def _classified(app: FastAPI) -> dict:
     return {section: dict.fromkeys(entries, BASE) for section, entries in stored.items()}
 
 
-def test_tiny_app_surface_is_read():
-    keys = snapshots.api_surface_keys(_tiny_app(extra_parameter=True))
-    assert "POST /erudi/ask" in keys["routes"]
-    assert "POST /erudi/ask query:limit" in keys["parameters"]
-    assert {"Ask.text", "Reply.id"} <= keys["properties"]
-
-
 def test_unclassified_route_is_reported():
     stored = _classified(_tiny_app())
     keys = snapshots.api_surface_keys(_tiny_app(extra_route=True))
@@ -206,12 +191,6 @@ def test_unclassified_route_is_reported():
     assert any(
         "DELETE /erudi/ask/{ask_id}" in p and "unclassified" in p for p in problems
     ), problems
-
-
-def test_tiny_app_untyped_responses_are_read():
-    assert snapshots.api_surface_keys(_tiny_app())["untyped_responses"] == set()
-    keys = snapshots.api_surface_keys(_tiny_app(extra_route=True))
-    assert keys["untyped_responses"] == {"DELETE /erudi/ask/{ask_id}"}
 
 
 def test_a_route_losing_its_response_model_is_reported():

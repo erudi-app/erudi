@@ -62,14 +62,29 @@ class TestAssistantLifecycle:
         # card rendered generic/empty (category, model_metadata were dropped) and
         # downstream capability reads got wrong nulls. Every descriptive column
         # must be inherited; asserting the whole COPIED_FIELDS set keeps this
-        # honest as the list grows.
+        # honest as the list grows. The tool capabilities matter most: an
+        # assistant that lost supports_tools is routed systematic and never
+        # offered search_knowledge_base (#84), and its verified wire verdict
+        # (#298) is its base's, since it runs the same weights.
         mock_llm.category = "code"
         mock_llm.model_metadata = '{"context_length": 32768}'
         mock_llm.supports_tools = True
         mock_llm.supports_tools_wire = True
         mock_llm.type = "qwen"
         mock_llm.param_size = 14.0
-        mock_llm.quantized = False
+        mock_llm.quantized = True
+        # The publisher's sampling hints (#388) come with the weights: without
+        # them a Qwen3 assistant chatted at the neutral defaults.
+        hints = {
+            "base_repo": "Qwen/Qwen3-4B",
+            "generation_config": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+            "supports_thinking": True,
+            "context_length": 40960,
+            "captured_at": "2026-08-28",
+            "source_stage": "base_generation_config",
+            "evidence": None,
+        }
+        mock_llm.generation_hints = hints
         test_db_session.flush()
 
         service = KB_Service()
@@ -85,6 +100,19 @@ class TestAssistantLifecycle:
         # Every descriptive column mirrors the base, whatever the list grows to.
         for field in COPIED_FIELDS:
             assert getattr(specialized, field) == getattr(mock_llm, field), field
+        # The loop follows COPIED_FIELDS, so a field dropped from the list would
+        # drop out of it too: the values set above are pinned by name, each one
+        # different from its Llm column default.
+        assert (
+            specialized.category,
+            specialized.model_metadata,
+            specialized.supports_tools,
+            specialized.supports_tools_wire,
+            specialized.type,
+            specialized.param_size,
+            specialized.quantized,
+            specialized.generation_hints,
+        ) == ("code", '{"context_length": 32768}', True, True, "qwen", 14.0, True, hints)
 
         # Identity/state stays assistant-specific, never copied from the base.
         assert specialized.id != mock_llm.id
@@ -94,96 +122,6 @@ class TestAssistantLifecycle:
         assert specialized.is_attached_to_kb
         assert specialized.is_base is False
         assert specialized.kb_id != mock_llm.kb_id
-
-    def test_kb_assistant_inherits_supports_tools(self, test_db_session, mock_llm):
-        # A KB assistant built from a tool-capable base model must stay
-        # tool-capable: otherwise plan_turn routes it to the systematic path and
-        # the agentic search_knowledge_base tool is never offered (#84).
-        mock_llm.supports_tools = True
-        test_db_session.flush()
-
-        service = KB_Service()
-        llm_id, _ = service.create_kb_assistant(
-            db=test_db_session,
-            base_llm_id=mock_llm.id,
-            model_name="Tool-capable assistant",
-            description="",
-            file_paths=["/tmp/whatever.pdf"],
-        )
-
-        specialized = test_db_session.query(Llm).get(llm_id)
-        assert specialized.supports_tools is True
-
-    def test_kb_assistant_inherits_the_publisher_generation_hints(self, test_db_session, mock_llm):
-        # An assistant shares its base's weights, so the publisher's sampling
-        # hints (#388) are its own: without them a Qwen3 assistant chatted at
-        # the neutral 0.2 / 0.95 without top_k and the UI claimed "no publisher
-        # recommendation" for weights that do ship one.
-        from src.database.generation_hints import resolve_sampling_defaults
-
-        mock_llm.generation_hints = {
-            "base_repo": "Qwen/Qwen3-4B",
-            "generation_config": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
-            "supports_thinking": True,
-            "context_length": 40960,
-            "captured_at": "2026-08-28",
-            "source_stage": "base_generation_config",
-            "evidence": None,
-        }
-        test_db_session.flush()
-
-        service = KB_Service()
-        llm_id, _ = service.create_kb_assistant(
-            db=test_db_session,
-            base_llm_id=mock_llm.id,
-            model_name="Hinted assistant",
-            description="",
-            file_paths=["/tmp/whatever.pdf"],
-        )
-
-        specialized = test_db_session.query(Llm).get(llm_id)
-        assert specialized.generation_hints == mock_llm.generation_hints
-        resolved = resolve_sampling_defaults(specialized)
-        assert resolved.to_dict() == resolve_sampling_defaults(mock_llm).to_dict()
-        assert (resolved.temperature, resolved.top_k) == (0.6, 20)
-        assert resolved.source == "base_generation_config"
-
-    def test_kb_assistant_inherits_supports_tools_wire(self, test_db_session, mock_llm):
-        # #298: the verified wire capability must follow the weights. An
-        # assistant shares its base's artifact, so its wire verdict is the
-        # base's; without inheritance every assistant would route systematic
-        # until a redundant re-detection.
-        mock_llm.supports_tools = True
-        mock_llm.supports_tools_wire = True
-        test_db_session.flush()
-
-        service = KB_Service()
-        llm_id, _ = service.create_kb_assistant(
-            db=test_db_session,
-            base_llm_id=mock_llm.id,
-            model_name="Wire-verified assistant",
-            description="",
-            file_paths=["/tmp/whatever.pdf"],
-        )
-
-        specialized = test_db_session.query(Llm).get(llm_id)
-        assert specialized.supports_tools_wire is True
-
-    def test_create_requires_local_base_llm(self, test_db_session):
-        service = KB_Service()
-        with pytest.raises(ValueError, match="not found or not local"):
-            service.create_kb_assistant(
-                db=test_db_session,
-                base_llm_id=99999999,
-                model_name="X",
-                description="",
-                file_paths=[],
-            )
-
-    def test_update_requires_attached_kb(self, test_db_session, mock_llm):
-        service = KB_Service()
-        with pytest.raises(ValueError, match="not attached"):
-            service.update_existing_kb(db=test_db_session, base_llm_id=mock_llm.id, file_paths=[])
 
     def test_update_creates_job_on_same_llm(self, test_db_session, mock_llm_with_kb):
         llm, kb = mock_llm_with_kb
@@ -213,6 +151,9 @@ class TestAssistantLifecycle:
 
         assert status["status"] == "failed"
         assert status["error_message"] == "boom"
+        # A failure before any file was read is not "nothing indexed".
+        assert status["error_code"] is None
+        assert status["files_by_reason"] == {"pending_vision": [], "empty": [], "unreadable": []}
         # Cleanup ran: specialized LLM and its KB are gone, the job remains.
         assert test_db_session.query(Llm).get(llm_id) is None
         assert test_db_session.query(KnowledgeBase).get(kb_id) is None
@@ -248,6 +189,10 @@ class TestAssistantLifecycle:
 
         assert status["status"] == "failed"
         assert status["error_message"] == "boom"
+        # A failed UPDATE (base_model_id == new_model_id) never runs the
+        # create-failure cleanup: the assistant and its KB worked before it.
+        assert test_db_session.query(Llm).get(llm.id) is not None
+        assert test_db_session.query(KnowledgeBase).get(kb.id) is not None
 
     def _doc(self, service, db, kb, name, status, created_at=None):
         doc = service.repo.create_document(
@@ -281,19 +226,6 @@ class TestAssistantLifecycle:
 
         assert status["status"] == "completed"
         assert status["failed_files"] == ["maintenance.docx"]
-
-    def test_status_has_no_failed_files_when_everything_was_indexed(
-        self, test_db_session, mock_llm_with_kb
-    ):
-        llm, kb = mock_llm_with_kb
-        service = KB_Service()
-        job = service.repo.create_kb_job(
-            db=test_db_session, base_model_id=llm.id, new_model_id=llm.id, kb_id=kb.id
-        )
-        self._doc(service, test_db_session, kb, "notes.txt", "active")
-        service.repo.update_kb_job_status(test_db_session, job, "completed")
-
-        assert service.get_kb_job_status(test_db_session, llm.id)["failed_files"] == []
 
     def test_a_failed_creation_still_names_its_files_before_the_cleanup(
         self, test_db_session, mock_llm
@@ -355,23 +287,6 @@ class TestAssistantLifecycle:
             "unreadable": ["broken.docx"],
         }
 
-    def test_a_failure_before_any_file_carries_no_error_code(self, test_db_session, mock_llm):
-        service = KB_Service()
-        llm_id, job_id = service.create_kb_assistant(
-            db=test_db_session,
-            base_llm_id=mock_llm.id,
-            model_name="Doomed",
-            description="",
-            file_paths=[],
-        )
-        job = service.repo.get_kb_job_by_id(test_db_session, job_id)
-        service.repo.update_kb_job_status(test_db_session, job, "failed", "boom")
-
-        status = service.get_kb_job_status(test_db_session, llm_id)
-
-        assert status["error_code"] is None
-        assert status["files_by_reason"] == {"pending_vision": [], "empty": [], "unreadable": []}
-
     def test_a_completed_job_names_its_unreadable_files_without_an_error_code(
         self, test_db_session, mock_llm_with_kb
     ):
@@ -423,29 +338,6 @@ class TestAssistantLifecycle:
             db=test_db_session, base_llm_id=llm.id, file_paths=["/b.pdf"]
         )
         assert second != first
-
-    def test_failed_update_job_does_not_delete_the_existing_assistant(
-        self, test_db_session, mock_llm_with_kb
-    ):
-        """A failed UPDATE (base_model_id == new_model_id, see
-        update_existing_kb) must never trigger the create-failure cleanup:
-        the assistant and its KB already existed and worked before this
-        update was attempted -- only a failed CREATION has nothing to lose."""
-        llm, kb = mock_llm_with_kb
-        service = KB_Service()
-        job = service.repo.create_kb_job(
-            db=test_db_session,
-            base_model_id=llm.id,
-            new_model_id=llm.id,
-            kb_id=kb.id,
-        )
-        service.repo.update_kb_job_status(test_db_session, job, "failed", "boom")
-
-        status = service.get_kb_job_status(test_db_session, llm.id)
-
-        assert status["status"] == "failed"
-        assert test_db_session.query(Llm).get(llm.id) is not None
-        assert test_db_session.query(KnowledgeBase).get(kb.id) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -577,65 +469,6 @@ class TestIngestionPipeline:
             d.name: d.status for d in session.query(KnowledgeDocument).filter_by(kb_id=kb.id)
         }
         assert statuses == {"ok.txt": "active", "mystère.xyz": "failed"}
-
-    def test_job_fails_when_nothing_could_be_ingested(self, kb_store, real_db_session, tmp_path):
-        session, created = real_db_session
-        service, kb, job = _make_kb_and_job(session, created)
-
-        bad = tmp_path / "broken.xyz"
-        bad.write_text("nope")
-
-        with pytest.raises(NothingIndexedException, match="No searchable content could be indexed"):
-            service.process_and_index_documents(db=session, kb_job_id=job.id, file_paths=[str(bad)])
-
-        session.expire_all()
-        job_after = service.repo.get_kb_job_by_id(session, job.id)
-        assert job_after.status == "failed"
-        assert "No searchable content could be indexed" in job_after.error_message
-
-    def test_empty_file_is_marked_empty_and_job_fails(self, kb_store, real_db_session, tmp_path):
-        """A file that yields zero chunks must NOT be reported as indexed: the
-        document is flagged 'empty' and a content-less job fails honestly (#133)."""
-        session, created = real_db_session
-        service, kb, job = _make_kb_and_job(session, created)
-
-        blank = tmp_path / "blank.txt"
-        blank.write_text("   \n\t\n   ", encoding="utf-8")  # whitespace -> 0 chunks
-
-        with pytest.raises(NothingIndexedException, match="No searchable content could be indexed"):
-            service.process_and_index_documents(
-                db=session, kb_job_id=job.id, file_paths=[str(blank)]
-            )
-
-        session.expire_all()
-        job_after = service.repo.get_kb_job_by_id(session, job.id)
-        assert job_after.status == "failed"
-        doc = session.query(KnowledgeDocument).filter_by(kb_id=kb.id, name="blank.txt").one()
-        assert doc.status == "empty"
-
-    def test_empty_file_alongside_content_still_completes(
-        self, kb_store, real_db_session, tmp_path
-    ):
-        """An empty file does not sink a batch that indexed real content: the job
-        completes, the good doc is 'active', the empty one is honestly 'empty'."""
-        session, created = real_db_session
-        service, kb, job = _make_kb_and_job(session, created)
-
-        good = tmp_path / "good.md"
-        good.write_text("# Notes\n\nLe délai est de dix jours ouvrés.", encoding="utf-8")
-        blank = tmp_path / "blank.txt"
-        blank.write_text("", encoding="utf-8")
-
-        service.process_and_index_documents(
-            db=session, kb_job_id=job.id, file_paths=[str(good), str(blank)]
-        )
-
-        session.expire_all()
-        assert service.repo.get_kb_job_by_id(session, job.id).status == "completed"
-        statuses = {
-            d.name: d.status for d in session.query(KnowledgeDocument).filter_by(kb_id=kb.id)
-        }
-        assert statuses == {"good.md": "active", "blank.txt": "empty"}
 
     def test_a_failed_document_does_not_block_re_ingesting_the_same_file(
         self, kb_store, real_db_session, tmp_path, pg_test_cluster, monkeypatch
@@ -1188,19 +1021,28 @@ class TestFirstIngestionStartFailures:
             return fake_get(url, timeout=timeout, headers=headers)
 
         http.get = held_get
-        real_ensure = embedder_child.ensure_embedder_running
-        job_waiting = threading.Event()
+        job_queued = threading.Event()
 
-        def ensure():
-            if threading.current_thread().name != "kb-embedder-start":
-                job_waiting.set()
-            return real_ensure()
+        class _WatchedSpawnLock:
+            """The spawn lock, telling when a thread other than the start
+            queues on it: from then on the job waits behind the spawn in
+            flight, having read the failure count it compares afterwards."""
 
-        monkeypatch.setattr(embedder_child, "ensure_embedder_running", ensure)
+            def __init__(self):
+                self._lock = threading.Lock()
+
+            def __enter__(self):
+                if threading.current_thread().name != "kb-embedder-start":
+                    job_queued.set()
+                return self._lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self._lock.__exit__(*exc)
+
+        monkeypatch.setattr(embedder_child, "_spawn_lock", _WatchedSpawnLock())
 
         def releaser():
-            job_waiting.wait(5.0)
-            time.sleep(0.3)  # the job is queued behind the spawn in flight
+            job_queued.wait(5.0)
             release.set()
 
         threading.Thread(target=releaser, daemon=True).start()

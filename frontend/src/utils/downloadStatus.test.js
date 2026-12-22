@@ -23,7 +23,8 @@ describe("deriveDownloadPhase (#292)", () => {
   it("maps the terminal statuses one-to-one", () => {
     expect(deriveDownloadPhase({ status: "completed", progress: 100 })).toBe("completed");
     expect(deriveDownloadPhase({ status: "failed", progress: 10 })).toBe("failed");
-    expect(deriveDownloadPhase({ status: DOWNLOAD_CANCELLED, progress: 10 })).toBe("cancelled");
+    // The backend's own status string for a cancelled job.
+    expect(deriveDownloadPhase({ status: "cancelled", progress: 10 })).toBe("cancelled");
     expect(deriveDownloadPhase({ status: DOWNLOAD_STALLED, progress: 100 })).toBe("stalled");
   });
 
@@ -43,18 +44,7 @@ describe("deriveDownloadPhase (#292)", () => {
   });
 });
 
-describe("DOWNLOAD_CANCELLED", () => {
-  it("matches the status string the poll/cancel path uses", () => {
-    expect(DOWNLOAD_CANCELLED).toBe("cancelled");
-  });
-});
-
 describe("DOWNLOAD_STALLED (#315)", () => {
-  it("is a distinct client-side status, never one of the backend terminal states", () => {
-    expect(DOWNLOAD_STALLED).toBe("stalled");
-    expect(DOWNLOAD_STALLED).not.toBe(DOWNLOAD_CANCELLED);
-  });
-
   it("maps to the finalizing message, NOT the generic download-failed one", () => {
     // The bytes are on disk; only the finalization bookkeeping did not finish
     // (#291). Reporting "Download failed. Please try again." would be wrong and

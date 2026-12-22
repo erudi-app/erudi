@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 // The conversation header (#585, #704): a line naming the model, whose name
@@ -27,21 +27,6 @@ const openPanel = () =>
   fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
 
 describe("ConversationHeader", () => {
-  it("reads a line naming the model, on a button that opens the installed models", () => {
-    render(
-      <ConversationHeader
-        models={MODELS}
-        onPickModel={noop}
-        modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
-      />
-    );
-    expect(screen.getByRole("heading").textContent).toBe("You are chatting with Qwen3-4B");
-    expect(screen.getByRole("heading").querySelector("button")).toBeTruthy();
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
-
   it("picks a model from the name, through onPickModel", () => {
     const onPickModel = vi.fn();
     render(
@@ -59,7 +44,7 @@ describe("ConversationHeader", () => {
     expect(onPickModel).toHaveBeenCalledWith(MODELS[1]);
   });
 
-  it("locks the name picker with the Model command", () => {
+  it("locks the name picker and the panel's Model button when the page says Model is unavailable", () => {
     render(
       <ConversationHeader
         modelName="Qwen3-4B"
@@ -71,6 +56,8 @@ describe("ConversationHeader", () => {
       />
     );
     expect(screen.getByRole("button", { name: /Qwen3-4B/ }).disabled).toBe(true);
+    openPanel();
+    expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(true);
   });
 
   it("shows no slash command name in the panel", () => {
@@ -113,41 +100,12 @@ describe("ConversationHeader", () => {
       [{ name: "compact", arg: null }],
       [{ name: "context", arg: null }],
     ]);
-  });
-
-  it("orders the panel's buttons Model, Config, Effort, Compact, Context", () => {
-    render(
-      <ConversationHeader
-        models={MODELS}
-        onPickModel={noop}
-        modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
-      />
-    );
-    openPanel();
+    // In this order: Model, Config, Effort, Compact, Context.
     const labels = screen
       .getAllByRole("button")
       .map((b) => b.textContent)
       .filter((text) => ["Model", "Config", "Effort", "Compact", "Context"].includes(text));
     expect(labels).toEqual(["Model", "Config", "Effort", "Compact", "Context"]);
-  });
-
-  it("disables a command the page says is unavailable", () => {
-    const onCommand = vi.fn();
-    render(
-      <ConversationHeader
-        models={MODELS}
-        onPickModel={noop}
-        modelName="Qwen3-4B"
-        commands={COMMANDS}
-        disabledCommands={["model"]}
-        onCommand={onCommand}
-      />
-    );
-    openPanel();
-    const model = screen.getByRole("button", { name: /^Model/ });
-    expect(model.disabled).toBe(true);
   });
 
   it("shows the red attention state for an orphaned conversation, its Model button still working", () => {
@@ -168,22 +126,6 @@ describe("ConversationHeader", () => {
     expect(onCommand).toHaveBeenCalledWith({ name: "model", arg: null });
   });
 
-  it("renders what the page adds to the panel after the command buttons", () => {
-    render(
-      <ConversationHeader
-        models={MODELS}
-        onPickModel={noop}
-        modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
-      >
-        <button>extra action</button>
-      </ConversationHeader>
-    );
-    openPanel();
-    expect(screen.getByText("extra action")).toBeTruthy();
-  });
-
   it("shows a failed save", () => {
     render(
       <ConversationHeader
@@ -198,7 +140,7 @@ describe("ConversationHeader", () => {
     expect(screen.getByRole("alert").textContent).toBe("Your change could not be saved.");
   });
 
-  it("renders the open list outside the heading, which keeps its accessible name", () => {
+  it("reads a line naming the model, whose name opens the list outside the heading", () => {
     render(
       <ConversationHeader
         models={MODELS}
@@ -209,7 +151,9 @@ describe("ConversationHeader", () => {
         onCommand={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /Qwen3-4B/ }));
+    expect(screen.getByRole("heading").textContent).toBe("You are chatting with Qwen3-4B");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.click(within(screen.getByRole("heading")).getByRole("button", { name: /Qwen3-4B/ }));
     const listbox = screen.getByRole("listbox");
     expect(listbox.closest("h3")).toBeNull();
     expect(screen.getByRole("heading").textContent).toBe("You are chatting with Qwen3-4B");

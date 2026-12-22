@@ -82,7 +82,6 @@
     "namePlaceholder": "Escribe el nombre del modelo...",
     "selectFirst": "Selecciona primero un modelo"
   },
-  "attachKnowledgeBase": "Adjuntar una base de conocimiento",
   "machine": {
     "readingHardware": "leyendo el hardware…",
     "yourMachine": "Tu equipo",

@@ -28,25 +28,11 @@ pytestmark = pytest.mark.unit
 
 
 class TestLogErrors:
-    def test_a_clean_log_passes(self, tmp_path):
-        log = tmp_path / "backend.log"
-        log.write_text("INFO boot\nINFO ready\n", encoding="utf-8")
-        assert smoke.log_errors(log, ["inference mock active"]) == []
-
-    def test_a_forbidden_line_fails(self, tmp_path):
-        log = tmp_path / "backend.log"
-        log.write_text("WARNING inference mock active: ERUDI_MOCK_INFERENCE_ARGV\n")
-        (error,) = smoke.log_errors(log, ["inference mock active"])
-        assert "inference mock active" in error
-
+    # A clean log, a forbidden line and a present required line are read by
+    # ``test_main_reads_the_log_after_ready`` through ``main``.
     def test_a_missing_log_fails(self, tmp_path):
         (error,) = smoke.log_errors(tmp_path / "backend.log", ["inference mock active"])
         assert "not found" in error
-
-    def test_a_required_line_passes_when_present(self, tmp_path):
-        log = tmp_path / "backend.log"
-        log.write_text("INFO seam variable set but seam inactive: ERUDI_MOCK_MLX_SERVER\n")
-        assert smoke.log_errors(log, [], ["seam variable set but seam inactive"]) == []
 
     def test_a_required_line_fails_when_absent(self, tmp_path):
         log = tmp_path / "backend.log"
@@ -54,25 +40,11 @@ class TestLogErrors:
         (error,) = smoke.log_errors(log, [], ["seam variable set but seam inactive"])
         assert "does not contain" in error and "seam variable set but seam inactive" in error
 
-    def test_a_missing_log_fails_a_requirement_too(self, tmp_path):
-        (error,) = smoke.log_errors(tmp_path / "backend.log", [], ["anything"])
-        assert "not found" in error
 
-
-def test_the_log_options_are_optional():
-    args = smoke.parse_args(["backend/dist/backend/backend"])
-    assert args.port == "27182"
-    assert args.log_file is None
-    assert args.forbid_in_log == []
-    assert args.require_in_log == []
-
-
-def test_forbidding_a_line_requires_the_log_file():
+def test_a_log_check_without_the_log_file_is_refused():
+    """A canary that forgot ``--log-file`` would otherwise pass without reading anything."""
     with pytest.raises(SystemExit):
         smoke.parse_args(["exe", "--forbid-in-log", "inference mock active"])
-
-
-def test_requiring_a_line_requires_the_log_file():
     with pytest.raises(SystemExit):
         smoke.parse_args(["exe", "--require-in-log", "seam variable set but seam inactive"])
 
@@ -82,7 +54,6 @@ def test_requiring_a_line_requires_the_log_file():
     ("log_text", "expected", "verdict"),
     [
         ("INFO seam variable set but seam inactive: X\n", 0, "SMOKE PASS"),
-        ("INFO boot\n", 1, "does not contain 'seam variable set but seam inactive'"),
         (
             "INFO seam variable set but seam inactive: X\nWARNING inference mock active: X\n",
             1,

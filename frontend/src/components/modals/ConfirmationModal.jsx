@@ -74,6 +74,7 @@ export default function ConfirmationModal({ text, isOpen, onConfirm, onCancel })
                     {t("common:actions.cancel")}
                   </button>
                   <button
+                    data-testid="confirmation-confirm"
                     onClick={onConfirm}
                     className={[
                       "rounded-full px-5 py-2 text-sm font-semibold",

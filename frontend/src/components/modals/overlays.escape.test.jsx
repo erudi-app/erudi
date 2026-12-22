@@ -18,7 +18,6 @@ vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 import ErrorModal from "./ErrorModal";
 import ConfirmationModal from "./ConfirmationModal";
 import DeleteModelModal from "./DeleteModelModal";
-import ComingSoonModal from "./ComingSoonModal";
 import CustomizePromptModal from "./CustomizePromptModal";
 import MessageModal from "./MessageModal";
 import WelcomeModal from "./WelcomeModal";
@@ -53,10 +52,6 @@ const cases = [
         dependents={{ assistants: [], total_conversation_count: 0 }}
       />
     ),
-  ],
-  [
-    "ComingSoonModal",
-    (close) => <ComingSoonModal showComingSoonModal featureName="x" onClose={close} />,
   ],
   [
     "CustomizePromptModal",

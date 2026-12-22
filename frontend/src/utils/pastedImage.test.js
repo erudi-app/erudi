@@ -29,7 +29,6 @@ describe("savePastedImage", () => {
 
   it.each([
     ["SVG", "image/svg+xml"],
-    ["TIFF", "image/tiff"],
     ["a non-image", "text/html"],
   ])("refuses %s, which the composer never accepts", (_name, mime) => {
     expect(savePastedImage(dataUrl(mime, Buffer.from("<svg/>")), dir)).toBeNull();

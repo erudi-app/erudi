@@ -4,7 +4,8 @@ Currently exposes platform detection helpers used by both `conftest.py`
 fixtures and per-file `pytest.mark.skipif` guards. Mirrors the dispatch
 logic of `src.engines.base_engine.BaseEngine.get_engine()` without
 re-evaluating it on every call site. Also runs code in a fresh interpreter
-without ``transformers`` (``run_without_transformers``).
+without ``transformers`` (``run_without_transformers``), and keeps an
+in-process MLX runner call from leaking into pytest (``isolate_mlx_runner``).
 
 Imported explicitly by test files (not auto-discovered by pytest).
 """
@@ -185,3 +186,29 @@ def run_without_transformers(body: str, stdin: str = "") -> dict:
     )
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def isolate_mlx_runner(monkeypatch, *, real_buffer_cache: bool = False) -> None:
+    """Keep an in-process ``run_mlx_vlm_server`` call inside its test.
+
+    The runner is a child-process entry: it sets ``sys.argv``, writes the APC
+    and ``MLX_VLM_*`` knobs into ``os.environ``, installs a logging record
+    factory, applies the in-child mlx-vlm patches and bounds MLX's buffer
+    cache. Run in the pytest process, each of those would outlive the test
+    (on a Mac the patches and the cache limit act on the real mlx-vlm), so
+    each is stubbed or restored here through ``monkeypatch``. A test that
+    checks one of them stubs it again after this call; ``real_buffer_cache``
+    keeps the real ``_bound_buffer_cache`` for the tests that fake
+    ``mlx.core`` themselves."""
+    import os
+    import sys
+
+    from src.engines import _mlx_vlm_server_runner as runner
+
+    monkeypatch.setattr(runner.os, "environ", dict(os.environ))
+    monkeypatch.setattr(runner, "install_data_url_record_factory", lambda: None)
+    if not real_buffer_cache:
+        monkeypatch.setattr(runner, "_bound_buffer_cache", lambda: None)
+    for name in runner._IN_CHILD_PATCHES:
+        monkeypatch.setattr(runner, name, lambda: True)
+    monkeypatch.setattr(sys, "argv", list(sys.argv))

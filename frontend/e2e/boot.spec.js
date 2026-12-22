@@ -1,7 +1,7 @@
 /**
  * boot: the packaged app starts on a fresh data root, reaches `ready` and
- * shows the Models page from what it ships, offline (the Hugging Face hub is
- * out of reach under the launcher's --e2e). Its steps follow one another on
+ * shows the Models page from what it ships, before any Hugging Face request
+ * (the launcher's --e2e points them all at the Hugging Face mock). Its steps follow one another on
  * the same window, so they run in order and stop at the first failure.
  */
 import fs from "node:fs";

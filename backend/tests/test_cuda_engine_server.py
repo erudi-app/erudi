@@ -1,7 +1,7 @@
 """Tests for `CUDA_Engine` post-migration to `BaseLlamaCppEngine`.
 
 Covers the CUDA-specific hooks (`_build_spawn_argv`, `_prepare_spawn_context`,
-`_build_spawn_env` with CUDA PATH) and config attrs. The shared subprocess
+`_build_spawn_env` with CUDA PATH). The shared subprocess
 + SSE lifecycle is covered by `test_base_chat_server_engine.py`; the
 GGUF picker / kwarg translation by `test_cpu_engine_server.py` (same
 implementation, inherited from `BaseLlamaCppEngine`).
@@ -25,32 +25,6 @@ from src.engines import cuda_memory, gguf_memory, memory_pressure
 from src.engines.cuda_engine import CUDA_Engine
 from src.engines.gguf_memory import shape_from_fields
 from src.engines.memory_brake import BrakeOutcome
-
-
-# =====================================================================
-# UNIT — hierarchy & config
-# =====================================================================
-
-
-@pytest.mark.unit
-class TestCudaEngineHierarchy:
-    def test_mro_includes_base_llama_cpp_and_chat_server(self):
-        names = [c.__name__ for c in CUDA_Engine.__mro__]
-        assert "BaseLlamaCppEngine" in names
-        assert "BaseChatServerEngine" in names
-        assert "BaseEngine" in names
-
-    def test_uses_cuda_build_artifact_dir(self):
-        assert CUDA_Engine._use_cuda_build is True
-        # The default install dir should now point at the cuda flavour.
-        assert "cuda" in str(CUDA_Engine._default_install_dir())
-
-    def test_server_name_and_tokenizer_provider(self):
-        assert CUDA_Engine._server_name == "llama-server"
-        assert CUDA_Engine._tokenizer_provider == "llama-server-cuda"
-
-    def test_payload_model_value_returns_handle_alias(self):
-        assert CUDA_Engine._payload_model_value({"alias": "erudi-x"}) == "erudi-x"
 
 
 # =====================================================================
@@ -231,16 +205,6 @@ class TestSpawnContextAndArgv:
         assert (ctx["ctx_size"], ctx["window_sized"]) == (None, False)
         assert "MLA" in _warnings(caplog)[0].getMessage()
 
-    def test_unreadable_nvml_falls_back(self, gpu, caplog):
-        gpu.device = cuda_memory.DeviceMemory(
-            index=None, uuid=None, total_bytes=0, free_bytes=0, unavailable="pynvml missing"
-        )
-        with caplog.at_level(logging.WARNING, logger="erudi"):
-            ctx = CUDA_Engine._prepare_spawn_context(Path("/m.gguf"), "erudi-9")
-        assert (ctx["ctx_size"], ctx["gpu_layers"], ctx["window_sized"]) == (None, -1, False)
-        assert len(_warnings(caplog)) == 1
-        assert "pynvml missing" in _warnings(caplog)[0].getMessage()
-
     def test_no_gpu_runs_on_the_processor(self, gpu, caplog):
         gpu.device = cuda_memory.DeviceMemory(index=None, uuid=None, total_bytes=0, free_bytes=0)
         with caplog.at_level(logging.WARNING, logger="erudi"):
@@ -312,35 +276,6 @@ class TestSpawnContextAndArgv:
         assert info.levelno == logging.INFO
         assert "-c" not in _argv(**ctx)
 
-    def test_build_spawn_argv_emits_required_flags(self):
-        llama_server = Path("/bin/llama-server")
-        model_gguf = Path("/m.gguf")
-        argv = CUDA_Engine._build_spawn_argv(
-            llama_server=llama_server,
-            model_gguf=model_gguf,
-            alias="erudi-9",
-            port=8456,
-            ctx_size=4096,
-            gpu_layers=-1,
-        )
-        joined = " ".join(str(x) for x in argv)
-        # str(Path(...)) uses the OS-native separator (backslash on Windows),
-        # so the expected substrings must go through the same conversion
-        # rather than hardcoding POSIX slashes (#357 CI finding).
-        assert str(llama_server) in joined
-        assert f"-m {model_gguf}" in joined
-        assert "--port 8456" in joined
-        assert "--alias erudi-9" in joined
-        assert "-c 4096" in joined
-        assert "-ngl -1" in joined
-        assert "-fitt 1024" in joined
-
-    def test_build_spawn_argv_omits_c_without_a_window(self):
-        """No window (the fallback shape) -> no ``-c``: llama-server's fit
-        (ON by default in the pinned b10883) resolves the window and the
-        layers at load."""
-        assert "-c" not in _argv(ctx_size=None, gpu_layers=-1)
-
     @pytest.mark.parametrize(
         "case", ["sized", "floor", "pinned", "no_gpu", "brake_respawn", "windows_floor"]
     )
@@ -385,23 +320,6 @@ class TestSpawnContextAndArgv:
         argv = _argv(**ctx)
         assert "threads" not in ctx
         assert "--threads" not in argv and "-t" not in argv
-
-    def test_build_spawn_argv_keeps_native_reasoning_extraction_on(self):
-        """#554: no ``--reasoning-format`` override. llama-server's default
-        (``auto``) extracts each family's chain-of-thought into the dedicated
-        ``delta.reasoning_content`` field, which ``Erudi_Chat_OpenAI`` carries
-        to the runner's ``thinking`` events -- overriding it to ``none`` would
-        put the raw tags back into the answer stream."""
-        argv = [
-            str(x)
-            for x in CUDA_Engine._build_spawn_argv(
-                llama_server=Path("/bin/llama-server"),
-                model_gguf=Path("/m.gguf"),
-                alias="erudi-9",
-                port=8456,
-            )
-        ]
-        assert "--reasoning-format" not in argv
 
 
 # =====================================================================

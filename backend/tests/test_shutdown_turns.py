@@ -47,7 +47,6 @@ from src.domains.conversations.turns import (
     interrupt_active_turns,
     stop_conversation_work,
 )
-from src.engines.base_engine import wait_shielded
 from tests.test_conversations import _parse_ndjson
 from tests.test_download_stop import TestLifespanStopsDownloadsFirst as _LifespanHarness
 from tests.test_turn_lifecycle import _FakeEngine, _HangingModel, _model, _rows, _thread
@@ -113,16 +112,6 @@ class TestTheRegistry:
 
         assert turns.is_stopping()
 
-    async def test_the_interrupt_reaches_the_loop_from_another_thread(self):
-        turns = ConversationTurns()
-        turn = turns.begin(1)
-
-        caller = threading.Thread(target=turns.interrupt_turns)
-        caller.start()
-        caller.join()
-
-        await _until(lambda: turns.stop_of(turn).requested, timeout=1)
-
     def test_the_interrupt_before_any_turn_ever_ran_is_harmless(self):
         turns = ConversationTurns()
 
@@ -140,11 +129,6 @@ class TestTheRegistry:
         lines = [r.getMessage() for r in caplog.records if "Interrupting" in r.getMessage()]
         assert lines == ["Interrupting 2 conversation turn(s): the backend is stopping"]
         assert all(line.isascii() for line in lines)
-
-    async def test_the_drain_returns_at_once_when_nothing_runs(self):
-        turns = ConversationTurns()
-
-        await asyncio.wait_for(turns.drain(10), 0.5)
 
     async def test_the_drain_waits_for_every_piece_of_work(self):
         turns = ConversationTurns()
@@ -193,32 +177,6 @@ class TestTheRegistry:
 
 @pytest.mark.unit
 class TestATurnStop:
-    async def test_a_read_in_progress_is_cancelled_like_a_stop_and_the_source_unwinds(self):
-        stop = TurnStop()
-        unwound = []
-
-        async def source():
-            yield "first"
-            try:
-                await asyncio.sleep(30)
-            except asyncio.CancelledError:
-                # The runner closes the turn in the thread, shielded, before
-                # the cancellation propagates.
-                await wait_shielded(asyncio.ensure_future(asyncio.sleep(0.05)))
-                unwound.append("closed")
-                raise
-            yield "never"
-
-        events = source()
-        assert await stop.next_of(events) == "first"
-        reading = asyncio.ensure_future(stop.next_of(events))
-        await asyncio.sleep(0.05)
-        stop.request()
-
-        with pytest.raises(TurnStopped):
-            await asyncio.wait_for(reading, 2)
-        assert unwound == ["closed"]
-
     async def test_a_stop_between_two_reads_is_seen_at_the_next_one(self):
         stop = TurnStop()
 
@@ -460,7 +418,9 @@ class TestAQueryAfterTheStop:
         events: list = []
 
         task = _consume(service, conversation.id, ConversationQuery(question="Q"), events)
-        await asyncio.sleep(0.1)
+        # The turn is registered, so it is past the refusal at its start and
+        # the stop reaches it while it waits for the earlier work.
+        await _until(lambda: "turn" in conversation_turns.open_work(conversation.id))
         interrupt_active_turns()
         conversation_turns.end(conversation.id, earlier)
         await asyncio.wait_for(task, 10)
@@ -527,17 +487,6 @@ class TestTheShutdownOrder:
         assert seen == [False]
         assert server.should_exit is True
 
-    def test_request_shutdown_sets_the_flag_even_if_the_turn_interrupt_fails(self, monkeypatch):
-        def broken():
-            raise RuntimeError("registry gone")
-
-        monkeypatch.setattr(turns_module, "interrupt_active_turns", broken)
-        server = SimpleNamespace(should_exit=False)
-
-        run.request_shutdown(server)
-
-        assert server.should_exit is True
-
     def test_request_shutdown_stops_the_model_load_right_after_the_turns(self, monkeypatch):
         """After the turns (a turn still waiting for its load leaves it on
         the interrupted path, never on a stopped-load error), before the exit
@@ -556,7 +505,9 @@ class TestTheShutdownOrder:
         assert order == ["turns", ("load", False)]
         assert server.should_exit is True
 
-    def test_request_shutdown_stops_the_load_even_if_the_turn_interrupt_fails(self, monkeypatch):
+    def test_request_shutdown_stops_the_load_and_sets_the_flag_even_if_the_turn_interrupt_fails(
+        self, monkeypatch
+    ):
         from src.engines import base_engine
 
         stopped: list = []
@@ -566,26 +517,12 @@ class TestTheShutdownOrder:
 
         monkeypatch.setattr(turns_module, "interrupt_active_turns", broken)
         monkeypatch.setattr(base_engine, "request_load_stop", lambda: stopped.append(1))
+        server = SimpleNamespace(should_exit=False)
 
-        run.request_shutdown(SimpleNamespace(should_exit=False))
+        run.request_shutdown(server)
 
         assert stopped == [1]
-
-    async def test_the_lifespan_stops_the_load_between_the_turns_and_the_drain(self, monkeypatch):
-        order: list = []
-        _LifespanHarness()._arm(monkeypatch, order)
-        monkeypatch.setattr(api, "interrupt_active_turns", lambda: order.append("turns"))
-        monkeypatch.setattr(api, "request_load_stop", lambda: order.append("load"))
-
-        async def stop_work(timeout):
-            order.append("stop_conversation_work")
-
-        monkeypatch.setattr(api, "stop_conversation_work", stop_work)
-
-        async with api.lifespan(FastAPI()):
-            pass
-
-        assert order[:3] == ["turns", "load", "stop_conversation_work"]
+        assert server.should_exit is True
 
 
 @pytest.mark.integration

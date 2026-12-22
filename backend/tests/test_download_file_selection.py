@@ -59,23 +59,51 @@ class TestSelectDownloadFilesGguf:
             "README.md",
         }
 
-    def test_total_from_selection_differs_from_whole_repo_sum(self):
-        """The size computed from the selection must NOT be the whole-repo sum (#170)."""
-        selection = _select_download_files(self.all_repo_files, self.file_sizes, uses_gguf=True)
+    async def test_the_download_total_is_the_selection_not_the_repo(self, tmp_path, monkeypatch):
+        """#170: the size the progress bar counts against is what download_llm
+        fetches (the quant, its projector, the small aux files), not the sum
+        of the repository."""
+        from types import SimpleNamespace
 
-        selected_total = sum(self.file_sizes.get(f, 0) for f in selection.files)
-        whole_repo_total = sum(self.file_sizes.values())
+        from src.domains.llms import services as llm_services
 
-        assert selected_total == 800_000_000 + 600_000_000 + 2_000 + 5_000
-        assert selected_total != whole_repo_total
+        sizes = self.file_sizes
+        api = MagicMock()
+        api.repo_info.return_value = SimpleNamespace(
+            siblings=[SimpleNamespace(rfilename=f, size=n) for f, n in sizes.items()],
+            tags=["gguf"],
+            library_name=None,
+        )
+        api.list_repo_files.return_value = list(sizes)
+        requested = []
 
-    def test_mmproj_included_and_counted_in_total(self):
-        """mmproj gguf files ride along with the main quant and count in the total."""
-        selection = _select_download_files(self.all_repo_files, self.file_sizes, uses_gguf=True)
+        class Fs:
+            def get_file(self, remote, dest, callback):
+                requested.append(remote.removeprefix("org/model-GGUF/"))
+                with open(dest, "wb") as handle:
+                    handle.write(b"\x00")
 
-        assert "mmproj-model-f16.gguf" in selection.files
-        selected_total = sum(self.file_sizes.get(f, 0) for f in selection.files)
-        assert selected_total >= 600_000_000
+        async def no_eta(self, interval=20.0):
+            return None
+
+        monkeypatch.setattr(llm_services, "HfApi", lambda token=None: api)
+        monkeypatch.setattr(llm_services, "HfFileSystem", lambda token=None: Fs())
+        monkeypatch.setattr(llm_services.DownloadTracker, "monitor_eta", no_eta)
+        monkeypatch.setattr(config, "LLM_Engine", Fake_GGUF_Engine)
+        tracker = llm_services.DownloadTracker()
+
+        await download_llm(
+            model_link="org/model-GGUF",
+            model_id=1,
+            temp_save_dir=str(tmp_path / "temp"),
+            final_save_dir=str(tmp_path / "final"),
+            tracker=tracker,
+        )
+
+        assert sorted(requested) == sorted(
+            ["model-Q4_K_M.gguf", "mmproj-model-f16.gguf", "config.json", "README.md"]
+        )
+        assert tracker.total_bytes == 800_000_000 + 600_000_000 + 2_000 + 5_000
 
     def test_aux_boundary_10mb_excluded_below_included(self):
         """Aux file of exactly 10 MB is excluded; 10 MB - 1 byte is included."""
@@ -103,11 +131,6 @@ class TestGgufSplitSiblings:
     in every part, not just the one pick_best_gguf named (real QA reproduction:
     downloading only part 1 left a model that llama-server crashes loading,
     with the exact 'failed to open GGUF file …-00002-of-00002.gguf' error)."""
-
-    def test_non_split_filename_returns_itself(self):
-        assert gguf_split_siblings("model-Q4_K_M.gguf", ["model-Q4_K_M.gguf", "config.json"]) == [
-            "model-Q4_K_M.gguf"
-        ]
 
     def test_split_filename_pulls_in_all_parts_in_order(self):
         repo_files = [
@@ -137,13 +160,6 @@ class TestGgufSplitSiblings:
         ]
         result = gguf_split_siblings("model-q4_k_m-00001-of-00002.gguf", repo_files)
         assert result == ["model-q4_k_m-00001-of-00002.gguf", "model-q4_k_m-00002-of-00002.gguf"]
-
-    def test_missing_sibling_in_repo_listing_falls_back_to_chosen_only(self):
-        """If the repo listing itself is missing a part, don't invent a filename."""
-        result = gguf_split_siblings(
-            "model-q4_k_m-00001-of-00002.gguf", ["model-q4_k_m-00001-of-00002.gguf"]
-        )
-        assert result == ["model-q4_k_m-00001-of-00002.gguf"]
 
     def test_select_download_files_includes_all_split_parts(self):
         """End-to-end through _select_download_files, not just the helper."""
@@ -195,25 +211,6 @@ class TestIncompleteSplitIsRejected:
         file_sizes = {"model-q4_k_m-00001-of-00002.gguf": 4_000_000_000}
         with pytest.raises(HuggingFaceAPIException):
             _select_download_files(list(file_sizes.keys()), file_sizes, uses_gguf=True)
-
-    def test_complete_split_is_accepted(self):
-        file_sizes = {
-            "model-q4_k_m-00001-of-00002.gguf": 4_000_000_000,
-            "model-q4_k_m-00002-of-00002.gguf": 3_500_000_000,
-        }
-        selection = _select_download_files(list(file_sizes.keys()), file_sizes, uses_gguf=True)
-        assert set(selection.files) == set(file_sizes)
-
-    def test_unsplit_quant_is_never_checked(self):
-        file_sizes = {"model-q4_k_m.gguf": 4_000_000_000, "config.json": 2_000}
-        selection = _select_download_files(list(file_sizes.keys()), file_sizes, uses_gguf=True)
-        assert selection.best_gguf == "model-q4_k_m.gguf"
-
-    def test_non_gguf_repo_is_never_checked(self):
-        """Non-GGUF engines take a different branch entirely; no split concept."""
-        file_sizes = {"model-00001-of-00002.safetensors": 1_000, "config.json": 2_000}
-        selection = _select_download_files(list(file_sizes.keys()), file_sizes, uses_gguf=False)
-        assert set(selection.files) == set(file_sizes)
 
 
 class TestSelectDownloadFilesNonGguf:

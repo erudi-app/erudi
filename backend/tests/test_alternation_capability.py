@@ -76,9 +76,9 @@ class _Stub:
 
 @pytest.mark.unit
 class TestProbe:
-    @pytest.mark.parametrize("name", ["gemma-3.jinja", "mistral-instruct.jinja"])
-    def test_a_template_that_rejects_two_user_messages_is_strict(self, name):
-        assert tokenizer_requires_alternation(_template(name)) is True
+    def test_a_template_that_rejects_two_user_messages_is_strict(self):
+        # Gemma's verdict is the end-to-end test's below.
+        assert tokenizer_requires_alternation(_template("mistral-instruct.jinja")) is True
 
     @pytest.mark.parametrize("name", ["qwen2.5-instruct.jinja", "llama-3-instruct.jinja"])
     def test_a_template_that_renders_them_is_not(self, name):
@@ -91,13 +91,6 @@ class TestProbe:
         """Inserting an empty answer would change the prompt for nothing."""
         stub = _Stub(fails=[("user", "user"), ("user", "assistant", "user")])
         assert tokenizer_requires_alternation(stub) is False
-
-    def test_the_differential_rule(self):
-        assert tokenizer_requires_alternation(_Stub(fails=[("user", "user")])) is True
-        assert tokenizer_requires_alternation(_Stub()) is False
-
-    def test_no_model_path_is_not_strict(self):
-        assert model_requires_alternation(None) is False
 
     def test_a_model_it_cannot_probe_is_not_strict(self, monkeypatch, caplog):
         class _Unreadable(BaseEngine):
@@ -316,11 +309,13 @@ async def test_a_strict_model_answers_after_a_settle_without_a_template_error(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", ["qwen2.5-instruct.jinja", "llama-3-instruct.jinja"])
 async def test_a_permissive_model_receives_the_messages_exactly_as_sent(
-    test_db_session, mock_llm, monkeypatch, name
+    test_db_session, mock_llm, monkeypatch
 ):
-    events, seen, _thread = await _turn_after_a_settle(test_db_session, mock_llm, monkeypatch, name)
+    """Llama 3's template takes the same verdict (``TestProbe``)."""
+    events, seen, _thread = await _turn_after_a_settle(
+        test_db_session, mock_llm, monkeypatch, "qwen2.5-instruct.jinja"
+    )
 
     assert [e["t"] for e in events if e["t"] in ("answer", "error")] == ["answer"]
     assert [(role, content) for role, content in seen[-1] if role != "system"] == [

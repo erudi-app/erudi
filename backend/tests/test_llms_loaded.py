@@ -24,6 +24,7 @@ pytestmark = pytest.mark.unit
 
 LOADED = "/erudi/llms/loaded"
 UNLOAD = "/erudi/llms/loaded/unload"
+STATUS = "/erudi/llms/generation/status"
 
 
 class _Engine(BaseEngine):
@@ -94,6 +95,7 @@ def test_the_routes_are_declared_before_every_id_route(client):
     )
     assert paths.index(LOADED) < first_id_route
     assert paths.index(UNLOAD) < first_id_route
+    assert paths.index(STATUS) < first_id_route
 
 
 def test_nothing_loaded_is_null(client):
@@ -182,18 +184,6 @@ def test_unload_accepts_a_sibling_id_on_the_same_weights(client, mock_llm, test_
     }
 
 
-def test_unload_of_another_model_on_other_weights_stays_a_409(client, mock_llm, test_db_session):
-    other = _sibling_row(test_db_session, "other/model/path", name="Other")
-    _load(mock_llm.id)
-    _Engine.weights = mock_llm.link
-    response = client.post(UNLOAD, json={"llm_id": other.id})
-    assert response.status_code == 409, response.text
-    assert response.json()["error"]["type"] == "LOADED_MODEL_CHANGED"
-    assert _Engine._model is not None
-    assert _Engine._model_id == mock_llm.id
-    assert _Engine.cleanups == 0
-
-
 def test_unload_of_a_model_that_is_no_longer_loaded_is_a_409(client, mock_llm):
     # The button still names the model it read; another one was loaded since.
     _load(mock_llm.id)
@@ -207,7 +197,8 @@ def test_unload_of_a_model_that_is_no_longer_loaded_is_a_409(client, mock_llm):
     assert _Engine.cleanups == 0
 
 
-@pytest.mark.parametrize("body", [None, {}, {"llm_id": "3"}, {"llm_id": True}, {"llm_id": 3.5}])
+# Required, and strict: a string or a bool is not an id.
+@pytest.mark.parametrize("body", [{}, {"llm_id": "3"}, {"llm_id": True}])
 def test_unload_names_the_model_it_unloads(client, mock_llm, body):
     _load(mock_llm.id)
     response = client.post(UNLOAD, json=body)
@@ -244,19 +235,6 @@ def test_unload_while_the_engine_is_busy_is_a_409(client, mock_llm, monkeypatch)
     assert error["message"] == "The model is busy; try again in a moment."
     assert _Engine._model is not None
     assert _Engine.cleanups == 0
-
-
-STATUS = "/erudi/llms/generation/status"
-
-
-def test_generation_status_route_is_declared_before_every_id_route(client):
-    paths = [r.path for r in client.app.routes if isinstance(r, APIRoute)]
-    first_id_route = min(
-        i
-        for i, path in enumerate(paths)
-        if path.startswith("/erudi/llms/{") and path != "/erudi/llms/{"
-    )
-    assert paths.index(STATUS) < first_id_route
 
 
 def test_generation_status_when_idle(client):

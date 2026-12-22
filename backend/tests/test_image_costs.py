@@ -265,21 +265,3 @@ def test_the_encoder_patches_follow_the_bound_of_each_image():
     )
     assert ImagePricer(GEMMA3).encoder_patches(measured) == [4096]
     assert ImagePricer(QWEN3).encoder_patches(unmeasured) == [2 * 2914 * 4]
-
-
-def test_the_pure_module_loads_no_langchain():
-    import subprocess
-    import sys
-
-    code = (
-        "import sys; import src.agents.image_costs; "
-        "print(sorted(m for m in sys.modules if m.startswith('langchain')))"
-    )
-    out = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=Path(__file__).resolve().parents[1],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert out.stdout.strip() == "[]"

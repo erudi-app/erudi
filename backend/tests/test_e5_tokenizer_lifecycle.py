@@ -128,12 +128,6 @@ class _CountingLoader:
 
 
 class TestShortCircuit:
-    def test_a_short_query_does_not_load_the_tokenizer(self, monkeypatch):
-        _forbid_loading(monkeypatch)
-        text = "query: Quel est le préavis de résiliation prévu par le contrat Nimbus ?"
-        assert chunking.truncate_to_tokens(text) is text
-        assert not chunking.tokenizer_loaded()
-
     def test_a_text_near_the_bound_in_characters_does_not_load_it(self, monkeypatch):
         _forbid_loading(monkeypatch)
         text = "query: " + "mot " * 120
@@ -187,18 +181,15 @@ class TestShortCircuit:
         assert chunking._token_upper_bound("a <mask> b") is None
         assert chunking._token_upper_bound("</s>") is None
 
-    def test_a_long_text_loads_it_and_truncates_as_before(self, frozen_tokenizer):
-        long_text = "query: " + _long_text()
-        truncated = chunking.truncate_to_tokens(long_text)
-        assert chunking.tokenizer_loaded()
-        assert truncated == _reference_truncate(frozen_tokenizer, long_text, 510)
-        assert len(truncated) < len(long_text)
-
-    @pytest.mark.parametrize("max_tokens", [1, 5, 17, 50, 180, 510])
-    def test_output_is_identical_to_the_resident_implementation(self, frozen_tokenizer, max_tokens):
-        for text in _corpus():
-            expected = _reference_truncate(frozen_tokenizer, text, max_tokens)
-            assert chunking.truncate_to_tokens(text, max_tokens=max_tokens) == expected
+    def test_output_is_identical_to_the_resident_implementation(self, frozen_tokenizer):
+        # The bounds in one test: each parametrized case reloaded the tokenizer.
+        for max_tokens in (1, 5, 17, 50, 180, 510):
+            for text in _corpus():
+                expected = _reference_truncate(frozen_tokenizer, text, max_tokens)
+                assert chunking.truncate_to_tokens(text, max_tokens=max_tokens) == expected, (
+                    max_tokens,
+                    text[:60],
+                )
 
 
 class TestIdleRelease:

@@ -108,11 +108,7 @@ describe("DiagnosticsPanel — backend up", () => {
       expect(screen.getByText("mlx-community/Qwen3-4B-4bit")).toBeTruthy();
       expect(screen.getByText("3.12.9")).toBeTruthy();
     });
-  });
-
-  it("does not show the log-path rows, nor a text preview", async () => {
-    render(<DiagnosticsPanel />);
-    await waitFor(() => expect(screen.getByText("MLX_Engine")).toBeTruthy());
+    // The log paths go in the copied report only; no text preview.
     expect(screen.queryByText("/Users/x/Library/Logs/erudi/backend.log")).toBeNull();
     expect(screen.queryByText("/tmp/erudi-backend.log")).toBeNull();
     expect(document.querySelector("textarea")).toBeNull();
@@ -126,11 +122,7 @@ describe("DiagnosticsPanel — backend up", () => {
       expect(screen.getAllByText(/slow boot/).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/render blew up/).length).toBeGreaterThan(0);
     });
-  });
-
-  it("lists the entries rather than the quiet state when there is something to show", async () => {
-    render(<DiagnosticsPanel />);
-    await waitFor(() => expect(screen.getAllByText(/engine refused to start/)).toHaveLength(1));
+    // The entries, not the quiet state.
     expect(screen.queryByText("No warning or error recorded.")).toBeNull();
     expect(document.querySelector(".lucide-circle-check")).toBeNull();
   });
@@ -150,19 +142,9 @@ describe("DiagnosticsPanel — backend up", () => {
     expect(copiedText).toContain("be-1f2e3d4c");
     expect(copiedText).toContain("/Users/x/Library/Logs/erudi/backend.log");
     expect(copiedText).toContain("/tmp/erudi-backend.log");
-  });
-
-  it("offers the GitHub report route and the contact page alongside the copy button", async () => {
-    render(<DiagnosticsPanel />);
-    await screen.findByRole("button", { name: "Copy the full report" });
+    // Alongside it: the GitHub report route and the contact page.
     expect(screen.getByRole("button", { name: "Report on GitHub" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Write to us on the contact page" })).toBeTruthy();
-  });
-
-  it("reveals the log folder through the bridge", async () => {
-    render(<DiagnosticsPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open log folder" }));
-    await waitFor(() => expect(revealLog).toHaveBeenCalled());
   });
 });
 
@@ -171,18 +153,12 @@ describe("DiagnosticsPanel — backend down", () => {
     getMock.mockRejectedValue(new Error("ECONNREFUSED"));
   });
 
-  it("still shows what the app knows about itself", async () => {
+  it("still shows what the app knows about itself, and the app-side errors", async () => {
+    recordSessionError({ origin: "window.onerror", message: "render blew up" });
     render(<DiagnosticsPanel />);
     await waitFor(() => {
       expect(screen.getByText("The backend did not answer")).toBeTruthy();
       expect(screen.getByText("1.0.0")).toBeTruthy();
-    });
-  });
-
-  it("still shows the app-side errors", async () => {
-    recordSessionError({ origin: "window.onerror", message: "render blew up" });
-    render(<DiagnosticsPanel />);
-    await waitFor(() => {
       expect(screen.getAllByText(/slow boot/).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/render blew up/).length).toBeGreaterThan(0);
     });
@@ -210,25 +186,16 @@ describe("DiagnosticsPanel — nothing recorded", () => {
     appLogTail.mockResolvedValue({ ok: true, records: [] });
   });
 
-  it("says so in one quiet line, with nothing else in the errors area", async () => {
+  it("says so in one quiet line, with no copy button, still offering the report route and the log folder", async () => {
     render(<DiagnosticsPanel />);
     const empty = await screen.findByText("No warning or error recorded.");
     // A check mark, not a warning: nothing happened and nothing is asked.
     expect(empty.parentElement.querySelector(".lucide-circle-check")).not.toBeNull();
     expect(document.querySelector("ul")).toBeNull();
     expect(document.querySelector("pre")).toBeNull();
-  });
-
-  it("shows no copy button and nothing about handling errors", async () => {
-    render(<DiagnosticsPanel />);
-    await screen.findByText("No warning or error recorded.");
     expect(screen.queryByRole("button", { name: /copy/i })).toBeNull();
     expect(screen.queryByText(/Paste the report/)).toBeNull();
-  });
-
-  it("still offers the report route and the log folder", async () => {
-    render(<DiagnosticsPanel />);
-    expect(await screen.findByText("Report a problem")).toBeTruthy();
+    expect(screen.getByText("Report a problem")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Report on GitHub" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open log folder" })).toBeTruthy();
   });

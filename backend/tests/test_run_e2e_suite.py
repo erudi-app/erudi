@@ -333,8 +333,11 @@ def test_the_e2e_step_timeout_covers_the_worst_case_of_every_group():
     # the step never cuts the launcher short of its own report.
     groups = suite.load_groups(GROUPS_FILE)
     worst = suite.worst_case_seconds(len(groups))
-    assert worst <= _step("e2e")["timeout-minutes"] * 60, worst
-    assert _step("e2e")["timeout-minutes"] == 25
+    timeout = _step("e2e")["timeout-minutes"]
+    assert worst <= timeout * 60, worst
+    # And no more than the next whole minute: a step the run cannot fill
+    # would hide a hang for nothing.
+    assert timeout == -(-worst // 60), (timeout, worst)
 
 
 def test_no_step_runs_the_e2e_suite_on_macos():

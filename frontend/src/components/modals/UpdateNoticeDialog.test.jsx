@@ -65,6 +65,8 @@ describe("UpdateNoticeDialog", () => {
 
     expect(screen.getByText(/release page/)).toBeDefined();
     expect(screen.getByRole("link", { name: "Read the release notes" })).toBeDefined();
+    // A later update does not explain the opt-ins again.
+    expect(document.body.textContent).not.toMatch(/separate choices/);
   });
 
   it("explains that downloading and installing are now two choices, both off", () => {
@@ -88,17 +90,6 @@ describe("UpdateNoticeDialog", () => {
       const common = (await import(`../../locales/${lang}/common.json`)).default;
       expect(common.updateNotice.optIns, lang).not.toMatch(/bandeau|aviso|横幅/);
     }
-  });
-
-  it("does not explain the opt-ins on a later update", () => {
-    render(
-      <UpdateNoticeDialog
-        notice={{ version: "1.1.5", lines: null, explainOptIns: false }}
-        onDismiss={vi.fn()}
-      />
-    );
-
-    expect(document.body.textContent).not.toMatch(/separate choices/);
   });
 
   it("is dismissed by its button and by Escape, with the focus on the button at open", () => {
