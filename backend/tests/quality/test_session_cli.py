@@ -64,7 +64,10 @@ def _assert_orphans_ended(folder, marker, why):
 
     On POSIX one leak is one process. On Windows it shows as several: a
     venv's `python.exe` is a redirector that starts the base interpreter (both
-    carry the marker), and a console program gets its `conhost.exe`."""
+    carry the marker), and a console program gets its `conhost.exe`; a
+    process caught while it starts or ends can list without a command line
+    (Win32_Process.CommandLine is null then), and is still a descendant the
+    snapshots saw."""
     state = SessionState.load(folder)
     run = state.current_run()
     orphans = run["stop"]["orphans"]
@@ -76,7 +79,7 @@ def _assert_orphans_ended(folder, marker, why):
     if sys.platform == "win32":
         for orphan in orphans:
             command = orphan["command"].lower()
-            assert marker.lower() in command or "conhost.exe" in command, orphan
+            assert marker.lower() in command or "conhost.exe" in command or not command, orphan
     else:
         assert len(orphans) == 1, orphans
     alive = {(p.pid, p.command[:500]) for p in list_processes()}
