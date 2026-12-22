@@ -280,20 +280,9 @@ describe("ConfigPopup", () => {
     );
   });
 
-  // #570: the exact backend gate (kb_mode.py) is supports_tools AND
-  // supports_tools_wire === true; an unknown model (orphaned) claims nothing.
-  it.each([
-    ["both flags true", { supports_tools: true, supports_tools_wire: true }, false],
-    ["supports_tools false", { supports_tools: false, supports_tools_wire: true }, true],
-    ["wire false", { supports_tools: true, supports_tools_wire: false }, true],
-    ["wire unknown", { supports_tools: true, supports_tools_wire: null }, true],
-    ["tools unknown", { supports_tools: null, supports_tools_wire: null }, true],
-  ])("web search with %s: disabled = %s", async (_label, flags, disabled) => {
-    render(<Harness model={{ ...TOOL_MODEL, ...flags }} />);
-    await settle();
-    expect(screen.getByRole("switch", { name: "Web search" }).disabled).toBe(disabled);
-  });
-
+  // #570: which flags gate web search (the backend's exact gate) is
+  // webSearchUnavailabilityReason's table, utils/modelCapabilities.test.js; the
+  // two cases above and the switch the save test clicks are the popup's wiring.
   it("keeps web search enabled when the model is unknown (orphaned)", async () => {
     render(<Harness model={null} />);
     await settle();

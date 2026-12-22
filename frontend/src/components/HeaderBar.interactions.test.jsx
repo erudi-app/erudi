@@ -3,10 +3,10 @@ import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
 
-// Interactive surface of HeaderBar beyond the bounds already pinned in
-// HeaderBar.test.jsx: the model dropdown (open/select/outside-close/disabled),
-// the Apply commit, the diversity slider live edit, and the width-tier
-// responsive classes driven by ResizeObserver.
+// Interactive surface of HeaderBar beyond the bounds and live edits pinned in
+// HeaderBar.test.jsx and the keyboard picks of HeaderBar.keyboard.test.jsx:
+// the model dropdown (outside-close/disabled/placeholder), the Apply commit,
+// and the width-tier responsive classes driven by ResizeObserver.
 
 // Capture the ResizeObserver callback so tests can feed synthetic widths.
 let resizeCallback = null;
@@ -40,17 +40,6 @@ afterEach(() => {
 });
 
 describe("HeaderBar model dropdown", () => {
-  it("opens on click, reports the picked model and closes", () => {
-    const onModelChange = vi.fn();
-    renderBar({ models: MODELS, currentModel: "Alpha", onModelChange });
-
-    fireEvent.click(screen.getByLabelText("Select model"));
-    fireEvent.click(screen.getByText("Beta"));
-
-    expect(onModelChange).toHaveBeenCalledWith("Beta");
-    expect(screen.queryByText("Beta")).toBeNull(); // list closed
-  });
-
   it("closes on an outside mousedown without changing the model", () => {
     const onModelChange = vi.fn();
     renderBar({ models: MODELS, currentModel: "Alpha", onModelChange });
@@ -93,18 +82,6 @@ describe("HeaderBar apply and live edits", () => {
     await waitFor(() => expect(screen.queryByText("Apply")).toBeNull());
   });
 
-  it("pushes diversity edits live through onLiveChange", async () => {
-    const onLiveChange = vi.fn();
-    renderBar({ onLiveChange, initialTemperature: 0.2 });
-    openSettings();
-
-    const [, topP] = await screen.findAllByRole("slider");
-    fireEvent.change(topP, { target: { value: "0.33" } });
-
-    expect(onLiveChange).toHaveBeenLastCalledWith({ temperature: 0.2, topP: 0.33 });
-    expect(screen.getByText("0.33")).toBeTruthy();
-  });
-
   it("forwards the Customize Prompt click", async () => {
     const onCustomizePrompt = vi.fn();
     renderBar({ onCustomizePrompt });
@@ -132,12 +109,8 @@ describe("HeaderBar width tiers", () => {
 
     act(() => resizeCallback([{ contentRect: { width: 800 } }]));
     expect(rootOf(container).className).toContain("hb-lg");
-  });
 
-  it("falls back to the element width when the entry has no contentRect", () => {
-    const { container } = renderBar();
-
-    // jsdom reports offsetWidth 0 -> the xs tier.
+    // No contentRect: the element's own width (0 in jsdom) -> the xs tier.
     act(() => resizeCallback([]));
     expect(rootOf(container).className).toContain("hb-xs");
   });

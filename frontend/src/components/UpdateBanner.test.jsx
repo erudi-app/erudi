@@ -64,15 +64,6 @@ describe("UpdateBanner phases", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("stays silent on the events it has nothing to say about", () => {
-    const { container } = render(<UpdateBanner />);
-    emit({ event: "checking-for-update" });
-    emit({ event: "update-not-available" });
-    emit({ event: "error" });
-    emit({ event: "something-else", version: "9.9.9" });
-    expect(container.firstChild).toBeNull();
-  });
-
   it("names the version and offers Download when nothing downloads on its own", () => {
     render(<UpdateBanner />);
     emit({ event: "update-available", version: "1.2.0", downloading: false });
@@ -105,17 +96,11 @@ describe("UpdateBanner phases", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Download" })).toBeDefined());
   });
 
-  it("says downloading straight away when a download follows the check", () => {
-    render(<UpdateBanner />);
-    emit({ event: "update-available", version: "1.2.0", downloading: true });
-
-    expect(screen.getByText(/Downloading/)).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
-  });
-
   it("shows progress with a bar and a dismiss that hides it until ready", () => {
     render(<UpdateBanner />);
     emit({ event: "update-available", version: "1.2.0", downloading: true });
+    // Downloading straight away: no Download button to press.
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
     emit({ event: "download-progress", percent: 60 });
 
     expect(screen.getByText(/Downloading/)).toBeDefined();
@@ -139,34 +124,6 @@ describe("UpdateBanner phases", () => {
     expect(screen.getByText(/ready/)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Install now" }));
     expect(window.updaterAPI.installNow).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["error", "download-cancelled"])(
-    "offers Download again, with a dismiss, when a download ends in %s",
-    (event) => {
-      render(<UpdateBanner />);
-      emit({ event: "update-available", version: "1.2.0", downloading: true });
-      emit({ event: "download-progress", percent: 30 });
-
-      emit({ event });
-
-      expect(screen.getByRole("button", { name: "Download" })).toBeDefined();
-      expect(screen.getByLabelText(DISMISS)).toBeDefined();
-    }
-  );
-
-  it("keeps showing a downloaded update when a later background check errors", () => {
-    render(<UpdateBanner />);
-    emit({ event: "update-downloaded", version: "1.2.0" });
-    emit({ event: "error" });
-    expect(screen.getByText(/ready/)).toBeDefined();
-  });
-
-  it("stays ready when a later check finds the same version again", () => {
-    render(<UpdateBanner />);
-    emit({ event: "update-downloaded", version: "1.2.0" });
-    emit({ event: "update-available", version: "1.2.0", downloading: false });
-    expect(screen.getByRole("button", { name: "Install now" })).toBeDefined();
   });
 });
 

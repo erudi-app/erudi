@@ -48,6 +48,15 @@ import run as _run
 _run.set_event_loop_policy()
 
 import os
+
+# The app hard-sets this in run.configure_library_env, which the suite never
+# calls. Without it huggingface_hub fetches its agent registry from
+# huggingface.co once a day, from inside the first Hub call any test makes.
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+import huggingface_hub.constants as _hf_constants  # noqa: E402
+
+_hf_constants.HF_HUB_DISABLE_TELEMETRY = True
+
 import sys
 import pytest
 from typing import Generator
@@ -79,6 +88,52 @@ def _no_gc_freeze(monkeypatch):
     import gc
 
     monkeypatch.setattr(gc, "freeze", lambda: None)
+
+
+_LOCAL_HOSTS = frozenset({"localhost", "0.0.0.0", "::1", "", None})
+
+
+@pytest.fixture(autouse=True)
+def _no_remote_network(request):
+    """A test resolves no host but this machine unless it is marked
+    ``network`` (the live Hugging Face API, opt-in) or ``mlx_only`` (the real
+    MLX fixture model). Any other lookup through Python's resolver is refused
+    and the test fails at teardown naming the host: a test that reaches
+    huggingface.co by accident turns every CI leg red the day the Hub is slow
+    (#457).
+
+    Loopback stays open (the test's own servers, the throwaway Postgres). What
+    this cannot see: child processes, and clients that resolve names in native
+    code (ddgs's Rust HTTP client, hf_xet); those are stubbed by the tests that
+    reach them. It holds its own MonkeyPatch, so a test calling
+    ``monkeypatch.undo()`` does not lift it.
+    """
+    import socket
+
+    if request.node.get_closest_marker("network") or request.node.get_closest_marker("mlx_only"):
+        yield
+        return
+    real_getaddrinfo = socket.getaddrinfo
+    reached = []
+
+    def _local_only(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name in _LOCAL_HOSTS or (isinstance(name, str) and name.startswith("127.")):
+            return real_getaddrinfo(host, *args, **kwargs)
+        reached.append(name)
+        raise socket.gaierror(socket.EAI_NONAME, f"test resolved a remote host: {name}")
+
+    guard = pytest.MonkeyPatch()
+    guard.setattr(socket, "getaddrinfo", _local_only)
+    try:
+        yield
+    finally:
+        guard.undo()
+    if reached:
+        pytest.fail(
+            f"the test tried to reach {sorted(set(reached))}: stub the call, "
+            "or mark the test `network` if it is meant to hit the live service"
+        )
 
 
 @pytest.fixture(autouse=True)

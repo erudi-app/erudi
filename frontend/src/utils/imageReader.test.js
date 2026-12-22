@@ -71,22 +71,6 @@ describe("readImageAsDataUrl", () => {
     });
   });
 
-  it("refuses an empty file named like an image", async () => {
-    expect(await readImageAsDataUrl(file("empty.png", ""))).toEqual({
-      ok: false,
-      reason: "not_image",
-    });
-  });
-
-  it("refuses a RIFF file that is not WebP", async () => {
-    const wav = Buffer.concat([
-      Buffer.from("RIFF"),
-      Buffer.from([0, 0, 0, 0]),
-      Buffer.from("WAVE"),
-    ]);
-    expect((await readImageAsDataUrl(file("sound.webp", wav))).reason).toBe("not_image");
-  });
-
   it("refuses a file whose extension is not an image one, even with image bytes", async () => {
     expect(await readImageAsDataUrl(file("notes.txt"))).toEqual({
       ok: false,

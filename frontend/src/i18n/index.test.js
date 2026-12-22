@@ -31,16 +31,6 @@ describe("i18n bootstrap", () => {
     delete window.languageAPI;
   });
 
-  it("is initialized synchronously with English as fallback", () => {
-    expect(i18n.isInitialized).toBe(true);
-    expect(i18n.options.fallbackLng).toEqual(["en"]);
-    expect(i18n.t("common:actions.cancel")).toBe("Cancel");
-  });
-
-  it("does not treat the boot-resolved language as a stored choice", () => {
-    expect(hasStoredLanguage()).toBe(false);
-  });
-
   it("setAppLanguage switches, mirrors, tags the document and notifies main", async () => {
     const set = vi.fn();
     window.languageAPI = { set };

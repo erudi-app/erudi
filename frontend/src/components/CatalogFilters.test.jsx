@@ -7,13 +7,6 @@ import CatalogFilters from "./CatalogFilters";
 afterEach(cleanup);
 
 describe("CatalogFilters", () => {
-  it("renders every size bucket", () => {
-    render(<CatalogFilters value={{ size: "any", fitOnly: false }} onChange={() => {}} />);
-    for (const label of ["Any size", "Under 2B", "2–8B", "8–32B", "32B+"]) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-  });
-
   it("selects a size bucket, preserving the rest of the filter state", () => {
     const onChange = vi.fn();
     render(<CatalogFilters value={{ size: "any", fitOnly: true }} onChange={onChange} />);

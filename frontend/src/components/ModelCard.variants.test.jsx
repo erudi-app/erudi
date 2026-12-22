@@ -6,7 +6,8 @@ import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 // Card variants beyond the basic local actions: the "add" tile, the base-card
 // download flow through the download modal, hardware gating, the orphaned KB
 // assistant (weights missing -> Chat blocked, re-bind picker) and the
-// metadata branches per card type.
+// metadata branches per card type, the very small model note (#381) and the
+// weights missing badge beside a long name.
 
 const { openMock } = vi.hoisted(() => ({ openMock: vi.fn() }));
 vi.mock("../contexts/DownloadModalContext", () => ({
@@ -107,10 +108,11 @@ describe("ModelCard base card", () => {
 });
 
 describe("ModelCard local card", () => {
-  it("shows local metadata and calls onDelete / onChat / onKnowledgeBase", () => {
+  it("shows local metadata and calls onDelete / onChat / onKnowledgeBase / onInfo", () => {
     const onDelete = vi.fn();
     const onChat = vi.fn();
     const onKnowledgeBase = vi.fn();
+    const onInfo = vi.fn();
     const model = {
       id: 1,
       name: "Local Model",
@@ -125,6 +127,7 @@ describe("ModelCard local card", () => {
         onDelete={onDelete}
         onChat={onChat}
         onKnowledgeBase={onKnowledgeBase}
+        onInfo={onInfo}
       />
     );
 
@@ -138,12 +141,21 @@ describe("ModelCard local card", () => {
     expect(onChat).toHaveBeenCalledWith(model);
     fireEvent.click(screen.getByTitle("Knowledge Base"));
     expect(onKnowledgeBase).toHaveBeenCalledWith(model);
+    fireEvent.click(screen.getByTitle("Info"));
+    expect(onInfo).toHaveBeenCalledTimes(1);
+    expect(onInfo).toHaveBeenCalledWith(model);
   });
 
   it("describes a healthy assistant as using its base model's weights", () => {
     render(
       <ModelCard
-        model={{ id: 2, name: "Helper", kb_id: 1, weights_available: true }}
+        model={{
+          id: 2,
+          name: "Helper",
+          kb_id: 1,
+          weights_available: true,
+          publishedAt: "2026-03-04T10:00:00+00:00",
+        }}
         type="local"
         baseModelName="Qwen3 0.6B"
       />
@@ -151,6 +163,8 @@ describe("ModelCard local card", () => {
 
     expect(screen.getByText("Uses the weights of Qwen3 0.6B")).toBeTruthy();
     expect(screen.queryByText(/Size:/)).toBeNull();
+    // The publication date is the base model's, not the assistant's.
+    expect(screen.queryByText(/Published/)).toBeNull();
   });
 });
 
@@ -168,24 +182,6 @@ describe("ModelCard orphaned assistant (#225/#208)", () => {
     expect(onChat).not.toHaveBeenCalled();
   });
 
-  it("re-binds through the picker and reports the chosen target", () => {
-    const onRebind = vi.fn();
-    const targets = [
-      { id: 1, name: "Base A" },
-      { id: 2, name: "Base B" },
-    ];
-    render(
-      <ModelCard model={orphanAssistant} type="local" rebindTargets={targets} onRebind={onRebind} />
-    );
-
-    fireEvent.click(screen.getByTitle("Re-bind to another installed model"));
-    fireEvent.click(screen.getByText("Base B"));
-
-    expect(onRebind).toHaveBeenCalledWith(orphanAssistant, targets[1]);
-    // Picking a target closes the picker.
-    expect(screen.queryByText("Base A")).toBeNull();
-  });
-
   it("explains when no installed base model is available to re-bind to", () => {
     render(<ModelCard model={orphanAssistant} type="local" rebindTargets={[]} />);
 
@@ -195,15 +191,57 @@ describe("ModelCard orphaned assistant (#225/#208)", () => {
 });
 
 describe("ModelCard publication date (#561)", () => {
-  it("shows the month and year on a catalog card", () => {
+  it("shows the month and year on an installed card", () => {
     render(
-      <ModelCard model={{ ...baseModel, publishedAt: "2026-03-04T10:00:00+00:00" }} type="base" />
+      <ModelCard
+        model={{ id: 1, name: "Local Model", publishedAt: "2026-03-04T10:00:00+00:00" }}
+        type="local"
+      />
     );
     expect(screen.getByText("Published March 2026")).toBeTruthy();
   });
+});
 
-  it("shows nothing when the date is unknown", () => {
-    render(<ModelCard model={{ ...baseModel, publishedAt: null }} type="base" />);
-    expect(screen.queryByText(/Published/)).toBeNull();
+const LONG_NAME =
+  "Qwen2.5-Coder-32B-Instruct-Abliterated-Distilled-Reasoning-Edition-GGUF-Q4_K_M-Extra-Long";
+
+describe("weights missing badge beside a long model name", () => {
+  it("cuts the title with an ellipsis, exposes the full name on hover and keeps the badge beside it", () => {
+    render(<ModelCard model={{ id: 3, name: LONG_NAME, weights_available: false }} type="local" />);
+    const title = screen.getByRole("heading", { level: 3 });
+    expect(title.textContent).toBe(LONG_NAME);
+    expect(title.getAttribute("title")).toBe(LONG_NAME);
+    expect(title.className).toContain("truncate");
+    expect(title.className).toContain("min-w-0");
+    const badge = screen.getByText("Weights missing");
+    expect(badge.className).toContain("flex-shrink-0");
+    // The title sits in its own block; the badge is a sibling of that block.
+    expect(badge.parentElement).toBe(title.parentElement.parentElement);
+  });
+});
+
+// Very small models (#381): the card says on its face that tool use,
+// knowledge-base search and multi-step reasoning are unreliable. Which sizes
+// count is isVerySmallModel's table (utils/modelCapabilities.test.js); the
+// card only shows or hides the note.
+describe("ModelCard very small model note (#381)", () => {
+  const sized = (parameters) => ({ id: 7, name: "Qwen3", size: "0.5 GB", parameters });
+
+  it("shows the note for an installed 0.6B model", () => {
+    render(<ModelCard model={sized("0.6B")} type="local" />);
+    const note = screen.getByTestId("small-model-note");
+    expect(note.textContent).toMatch(/Very small model/);
+    expect(note.textContent).toMatch(/tool use, knowledge-base search and multi-step reasoning/);
+    expect(note.textContent).toMatch(/below ~4B/);
+  });
+
+  it("does not show the note for a 4B model", () => {
+    render(<ModelCard model={sized("4B")} type="local" />);
+    expect(screen.queryByTestId("small-model-note")).toBeNull();
+  });
+
+  it("also flags a very small model on the base (catalog) variant", () => {
+    render(<ModelCard model={sized("0.6B")} type="base" />);
+    expect(screen.getByTestId("small-model-note")).toBeTruthy();
   });
 });

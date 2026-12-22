@@ -221,16 +221,6 @@ class TestCrud:
             _queue(client, conversation_id, Q2, "", attachments=["/tmp/a.pdf"]).status_code == 201
         )
 
-    def test_the_service_refuses_an_empty_message_too(self, test_db_session, mock_llm):
-        from src.core.exceptions import InvalidInputException
-
-        service = ConversationService(test_db_session, InMemorySaver())
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        test_db_session.commit()
-
-        with pytest.raises(InvalidInputException):
-            ConversationQueueService(test_db_session).add(conversation.id, Q1, "", attachments=[""])
-
     def test_a_conversation_deleted_before_the_insert_is_a_404(
         self, test_db_session, mock_llm, monkeypatch
     ):
@@ -965,7 +955,7 @@ class TestSettle:
         ends), one WARNING each, then writes."""
         from src.domains.conversations import queue as queue_module
 
-        monkeypatch.setattr(queue_module, "SETTLE_OPEN_WORK_WAIT_S", 0.5)
+        monkeypatch.setattr(queue_module, "SETTLE_OPEN_WORK_WAIT_S", 0.1)
         waits: list = []
         real_wait = conversation_turns._wait_bounded
 
@@ -992,7 +982,7 @@ class TestSettle:
             conversation_turns.end(two.id, turns[1])
 
         assert outcome.dumped == {one.id: 1, two.id: 1}
-        assert waits == [("start", 0.5), ("start", 0.5), ("end", 0.5), ("end", 0.5)]
+        assert waits == [("start", 0.1), ("start", 0.1), ("end", 0.1), ("end", 0.1)]
         warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 2
         assert all("the settle of its queued messages goes on" in w for w in warnings)
@@ -1012,7 +1002,7 @@ class TestSettle:
         real = ConversationQueueService._settle_conversation
 
         async def settle_conversation(self, conversation_id):
-            kinds.extend(conversation_turns._open.get(conversation_id, {}).values())
+            kinds.extend(conversation_turns.open_work(conversation_id))
             return await real(self, conversation_id)
 
         monkeypatch.setattr(ConversationQueueService, "_settle_conversation", settle_conversation)

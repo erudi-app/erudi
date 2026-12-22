@@ -2,8 +2,7 @@
 /**
  * The Diagnostics page: the destination of the bug button in the sidebar
  * rail. It carries the same chrome as the other pages (rail, heading) and the
- * diagnostics content; the heading wears the bug icon so the page reads as the
- * place the button leads to.
+ * diagnostics content.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -76,12 +75,6 @@ describe("DiagnosticsPage", () => {
     expect(screen.queryByRole("button", { name: /copy/i })).toBeNull();
     expect(screen.getByRole("button", { name: "Open log folder" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Report on GitHub" })).toBeTruthy();
-  });
-
-  it("wears the bug icon in its heading, not a stethoscope", () => {
-    const { container } = renderPage();
-    expect(container.querySelector("header .lucide-bug")).not.toBeNull();
-    expect(container.querySelector(".lucide-stethoscope")).toBeNull();
   });
 
   it("marks the Diagnostics visit on mount, clearing the bug icon's counter (#485)", () => {

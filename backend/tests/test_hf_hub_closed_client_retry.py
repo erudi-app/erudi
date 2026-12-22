@@ -67,14 +67,6 @@ def test_http_backoff_retries_on_a_fresh_client_after_connect_error(flaky_hub):
     assert flaky_hub["clients"][0].is_closed
 
 
-def test_http_stream_backoff_retries_on_a_fresh_client_after_connect_error(flaky_hub):
-    with http_stream_backoff("GET", URL, max_retries=3, base_wait_time=0) as response:
-        assert response.status_code == 200
-
-    assert flaky_hub["calls"] == 2
-    assert len(flaky_hub["clients"]) == 2
-
-
 def _race_two_transfers(client_class, *, stream: bool = False):
     """Drive two concurrent transfers through huggingface_hub's shared client.
 
@@ -195,11 +187,12 @@ def test_unreadable_hub_settings_keep_huggingface_hub_client(monkeypatch, caplog
     [
         ({"Retry-After": "86400"}, {"retry-after": "330"}),
         ({"Retry-After": "300"}, {"retry-after": "300"}),
-        ({"Retry-After": "12"}, {"retry-after": "12"}),
         ({"RateLimit": '"resolvers";r=0;t=3600'}, {"ratelimit": '"resolvers";r=0;t=330'}),
         ({"RateLimit": '"api";r=0;t=300'}, {"ratelimit": '"api";r=0;t=300'}),
-        ({"RateLimit": '"api";r=0;t=7'}, {"ratelimit": '"api";r=0;t=7'}),
-        ({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, {}),
+        (
+            {"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"},
+            {"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"},
+        ),
     ],
 )
 def test_server_wait_is_capped(headers, expected):

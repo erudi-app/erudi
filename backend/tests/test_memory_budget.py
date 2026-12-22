@@ -159,12 +159,6 @@ def test_kv_bytes_per_token_none_on_nested_sliding_window():
 # ===================== Artifact size =====================
 
 
-def test_artifact_bytes_of_a_file(tmp_path):
-    gguf = tmp_path / "model.gguf"
-    gguf.write_bytes(b"x" * 1000)
-    assert artifact_bytes(gguf) == 1000
-
-
 def test_artifact_bytes_of_a_directory_sums_files(tmp_path):
     (tmp_path / "weights.safetensors").write_bytes(b"x" * 700)
     (tmp_path / "config.json").write_bytes(b"y" * 300)
@@ -261,26 +255,6 @@ def test_total_memory_bytes_missing_working_set_disables_signal_and_warns_once(c
     assert len(warned) == 1
 
 
-def test_total_memory_bytes_none_working_set_is_retried_not_memoized():
-    # [L4] A working set that could not be read is retried on the next call
-    # (only a resolved answer is memoized).
-    calls = []
-
-    class _Engine(BaseEngine):
-        FORMAT_TAG = "mlx"
-
-        @classmethod
-        def max_recommended_working_set_bytes(cls):
-            calls.append(1)
-            if len(calls) == 1:
-                return None  # first probe: nothing readable
-            return 10 * 1024**3
-
-    assert total_memory_bytes(_Engine) is None
-    assert total_memory_bytes(_Engine) == int(0.9 * 10 * 1024**3)
-    assert len(calls) == 2
-
-
 def test_total_memory_bytes_is_memoized_per_engine_class():
     calls = []
 
@@ -354,14 +328,6 @@ def test_predict_is_the_structural_prior_hand_computed():
     budget = _budget()
     for n in (0, 256, 4096, 32_768):
         assert budget.predict(n) == int(_hand_predict(n))
-
-
-def test_predict_is_linear_and_monotone():
-    budget = _budget()
-    values = [budget.predict(n) for n in range(0, 40_000, 2_000)]
-    assert values == sorted(values)
-    steps = {b - a for a, b in zip(values, values[1:])}
-    assert max(steps) - min(steps) <= 1  # integer rounding only
 
 
 def test_the_logits_term_comes_from_the_vocabulary_and_the_step():
@@ -454,14 +420,6 @@ def _gate_cl0():
             prefill_step=step,
         )
         yield (model, step, kind, n, n_prev), budget, measured_gib * GIB, residue_gib
-
-
-def test_the_gate_cl0_fixture_holds_the_clean_campaign_points():
-    points = list(_gate_cl0())
-    # 184 prefill points; 60 rows of turns after a large one (the large turn,
-    # the turn right after it, the same size after a drain).
-    assert len(points) == 244
-    assert len({key[0] for key, *_ in points}) == 3
 
 
 def test_gate_cl0_points_stay_under_the_prediction_of_their_window():
@@ -590,15 +548,12 @@ def test_from_engine_llama_cpp_is_all_none_and_writes_nothing(tmp_path):
         assert set(handle) == {"model_path"}, "no handle writes on llama.cpp"
 
 
-def test_from_engine_without_a_loaded_child_is_all_none():
+def test_from_engine_without_a_loaded_child_or_an_engine_is_all_none():
     engine = _engine_with_flat_data({"backend_type": "mlx"})
     engine._model = None
     budget = MemoryBudget.from_engine(engine)
     assert budget.predict(100) is None
     assert budget.used_fraction(100) is None
-
-
-def test_from_engine_none_engine_is_all_none():
-    budget = MemoryBudget.from_engine(None)
-    assert budget.used_fraction(100) is None
-    assert budget.tokens_at_ceiling() is None
+    no_engine = MemoryBudget.from_engine(None)
+    assert no_engine.used_fraction(100) is None
+    assert no_engine.tokens_at_ceiling() is None

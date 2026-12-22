@@ -115,28 +115,13 @@ class TestReconcileCatalogFromSnapshot:
         assert row.name == "New Name"
         assert row.param_size == 1.5
 
-    def test_local0_row_absent_from_snapshot_is_deleted(self, test_db_session, monkeypatch):
-        db = test_db_session
-        db.add_all(
-            [
-                _llm(name="Stays", local=0, link="org/base-GGUF"),
-                _llm(name="Vanished", local=0, link="stale/gone-GGUF"),
-            ]
-        )
-        db.commit()
-
-        _use_snapshot(monkeypatch, [_entry("org/base-GGUF")])
-        Database_Seeder().reconcile_catalog_from_snapshot(db)
-
-        links = {r.link for r in db.query(Llm).filter(Llm.local == 0).all()}
-        assert links == {"org/base-GGUF"}
-
     def test_gated_row_disappears_once_snapshot_drops_it(self, test_db_session, monkeypatch):
-        # The resolver used to pick google/gemma-2b-it (gated: manual) as the GGUF
-        # quant of its own base, so shipped snapshots carried it. Once a refreshed
-        # snapshot no longer lists it, the boot reconcile must drop the catalog row
-        # -- and only that one: a user's installed copy of the same model (local=1)
-        # is theirs and stays.
+        # A local=0 row the snapshot no longer lists is deleted. The resolver
+        # used to pick google/gemma-2b-it (gated: manual) as the GGUF quant of
+        # its own base, so shipped snapshots carried it. Once a refreshed
+        # snapshot no longer lists it, the boot reconcile must drop the catalog
+        # row -- and only that one: the row the snapshot still lists stays, and
+        # a user's installed copy of the same model (local=1) is theirs.
         db = test_db_session
         db.add_all(
             [
@@ -212,17 +197,6 @@ class TestReconcileCatalogFromSnapshot:
         sv = db.query(StartupVariables).first()
         assert sv.offline_mode is False  # cleared with the other stamps
 
-    def test_successful_reconcile_without_startup_vars_row_does_not_crash(
-        self, test_db_session, monkeypatch
-    ):
-        db = test_db_session
-        assert db.query(StartupVariables).count() == 0  # no singleton row yet
-
-        _use_snapshot(monkeypatch, [_entry("org/base-GGUF")])
-        res = Database_Seeder().reconcile_catalog_from_snapshot(db)
-
-        assert res["resynced"] is True  # stamping is guarded, no crash
-
     def test_reconcile_makes_zero_network_calls(self, test_db_session, monkeypatch):
         """ZERO NETWORK guarantee: the reconcile path must never construct an HF
         client nor probe connectivity."""
@@ -253,6 +227,7 @@ class TestCategoryReconcileFromSnapshot:
     entries still land on the default bucket."""
 
     def test_entry_without_category_key_keeps_existing_category(self, test_db_session, monkeypatch):
+        # An explicit null reads the same (``dict_to_llm`` uses ``entry.get``).
         db = test_db_session
         db.add(_llm(name="Coder", local=0, link="org/coder-GGUF", category="code"))
         db.commit()
@@ -341,34 +316,6 @@ class TestCategoryReconcileFromSnapshot:
         Database_Seeder().reconcile_catalog_from_snapshot(db)
         row = db.query(Llm).filter(Llm.link == "org/q-GGUF").one()
         assert row.artifact_size_bytes == 3_090_000_000
-
-    def test_downloaded_row_hints_never_touched_by_snapshot(self, test_db_session, monkeypatch):
-        db = test_db_session
-        hints = {
-            "base_repo": "org/q",
-            "generation_config": {"temperature": 0.6},
-            "supports_thinking": False,
-            "context_length": 8192,
-            "captured_at": "d",
-        }
-        db.add(_llm(name="Local Q", local=1, link="/models/7", generation_hints=hints))
-        db.commit()
-
-        _use_snapshot(monkeypatch, [_entry("org/base-GGUF")])
-        Database_Seeder().reconcile_catalog_from_snapshot(db)
-
-        assert db.query(Llm).filter(Llm.link == "/models/7").one().generation_hints == hints
-
-    def test_entry_with_null_category_keeps_existing_category(self, test_db_session, monkeypatch):
-        db = test_db_session
-        db.add(_llm(name="Coder", local=0, link="org/coder-GGUF", category="code"))
-        db.commit()
-
-        _use_snapshot(monkeypatch, [_entry("org/coder-GGUF", category=None)])
-        Database_Seeder().reconcile_catalog_from_snapshot(db)
-
-        row = db.query(Llm).filter(Llm.link == "org/coder-GGUF").one()
-        assert row.category == "code"
 
     def test_classified_entry_updates_category(self, test_db_session, monkeypatch):
         # A release whose snapshot reclassifies a model must still propagate it.

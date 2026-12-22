@@ -1,7 +1,11 @@
 """Alembic migration guards (#96).
 
 These spin their OWN throwaway pgserver cluster because they mutate the schema
-(the session-scoped cluster is shared and migrated to head once). Two guarantees:
+(the session-scoped cluster is shared and migrated to head once). The module
+starts one cluster, and every test gets a database of its own on it, created
+empty (no ``alembic_version``) with the ``vector`` extension, as
+``start_postgres`` leaves the ``erudi`` database, and a backups folder of its
+own. Two guarantees:
 
 1. ``run_migrations`` on a fresh DB brings it to head AND the migration chain
    stays in sync with the SQLAlchemy models (``alembic check`` finds no diff).
@@ -10,9 +14,12 @@ These spin their OWN throwaway pgserver cluster because they mutate the schema
    the baseline's CREATE TABLEs (which would collide) and must keep the data.
 """
 
+import itertools
 import logging
 import subprocess
+from dataclasses import replace
 
+import psycopg
 import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
@@ -31,7 +38,7 @@ from src.database.migrations import (
     _head_revision,
     run_migrations,
 )
-from src.launcher.postgres_runtime import start_postgres, stop_postgres
+from src.launcher.postgres_runtime import _uri_for_db, start_postgres, stop_postgres
 
 
 def _alembic_version(url: str) -> str | None:
@@ -45,16 +52,41 @@ def _alembic_version(url: str) -> str | None:
         engine.dispose()
 
 
-@pytest.fixture
-def fresh_cluster(tmp_path_factory):
-    # Nest the data dir one level down so backups_dir_for (data_dir.parent/db-backups)
-    # is unique per test — mktemp dirs otherwise share a parent and leak snapshots.
-    base = tmp_path_factory.mktemp("pg-migrations")
-    handle = start_postgres(base / "data")
+_DATABASE_NUMBERS = itertools.count()
+
+
+@pytest.fixture(scope="module")
+def migrations_cluster(tmp_path_factory):
+    handle = start_postgres(tmp_path_factory.mktemp("pg-migrations") / "data")
     try:
         yield handle
     finally:
         stop_postgres(handle)
+
+
+@pytest.fixture
+def fresh_cluster(migrations_cluster, tmp_path):
+    """A handle on an empty database of this test's own, on the module cluster.
+
+    ``data_dir`` is a folder of this test's own as well: ``backups_dir_for``
+    (data_dir.parent/db-backups) is the only thing the migrations and the
+    backups read from it, so each test gets its own snapshots folder.
+    """
+    name = f"mig_{next(_DATABASE_NUMBERS)}"
+    with psycopg.connect(migrations_cluster.psycopg_url, autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    psycopg_url = _uri_for_db(migrations_cluster.psycopg_url, name)
+    # Extensions are per database: the same as start_postgres gives `erudi`.
+    with psycopg.connect(psycopg_url, autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    yield replace(
+        migrations_cluster,
+        data_dir=data_dir,
+        psycopg_url=psycopg_url,
+        sqlalchemy_url=psycopg_url.replace("postgresql://", "postgresql+psycopg://", 1),
+    )
 
 
 @pytest.mark.integration
@@ -62,6 +94,10 @@ def test_fresh_db_upgrades_to_head_and_matches_models(fresh_cluster):
     url = fresh_cluster.sqlalchemy_url
 
     run_migrations(fresh_cluster)
+
+    # Nothing to lose on a fresh install: run_migrations takes no snapshot.
+    backups = backups_dir_for(fresh_cluster.data_dir)
+    assert not backups.exists() or not list(backups.glob("*.dump"))
 
     engine = create_engine(url)
     try:
@@ -997,15 +1033,6 @@ def test_alembic_config_survives_a_percent_sign_in_the_url():
     # password must round-trip unchanged (Alembic documents the %% escape).
     url = "postgresql+psycopg://postgres:a%2Fb@127.0.0.1:1/erudi"
     assert _alembic_config(url).get_main_option("sqlalchemy.url") == url
-
-
-@pytest.mark.integration
-def test_fresh_db_migration_takes_no_backup(fresh_cluster):
-    # Nothing to lose on a fresh install -> run_migrations must not snapshot.
-    run_migrations(fresh_cluster)
-
-    backups = backups_dir_for(fresh_cluster.data_dir)
-    assert not backups.exists() or not list(backups.glob("*.dump"))
 
 
 @pytest.mark.unit

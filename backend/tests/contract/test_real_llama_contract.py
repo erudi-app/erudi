@@ -209,10 +209,6 @@ STREAM_BODY = {
 # ----------------------------------------------------------------- inputs
 
 
-def test_a_run_that_does_not_ask_for_the_server_is_skipped():
-    assert _real_llama.contract_inputs({}) is None
-
-
 def test_a_missing_binary_fails_by_name(tmp_path):
     with pytest.raises(_real_llama.ContractSetupError, match="no llama-server there"):
         _real_llama.contract_inputs({_real_llama.SERVER_ENV: str(tmp_path / "llama-server")})

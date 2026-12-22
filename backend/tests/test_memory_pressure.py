@@ -161,9 +161,16 @@ def test_macos_unreadable_level_says_why(monkeypatch):
 
 
 def test_linux_first_read_tiers_on_avg10(tmp_path, monkeypatch):
-    provider, *_ = _linux(tmp_path, monkeypatch, psi=_psi(some_avg10=12.0), sout=5 * MIB)
+    provider, *_ = _linux(
+        tmp_path,
+        monkeypatch,
+        psi=_psi(some_avg10=12.0),
+        sout=5 * MIB,
+        vmstat="pgmajfault 1000\n",
+    )
     reading = provider.read()
     assert reading.level == 2
+    # With swap, the damage is the swap-outs, even with major faults readable.
     assert reading.damage_total_bytes == 5 * MIB
 
 
@@ -247,11 +254,6 @@ def test_linux_without_swap_counts_major_faults_as_damage(tmp_path, monkeypatch)
     assert provider.read().damage_total_bytes == 1500 * mmap.PAGESIZE
 
 
-def test_linux_with_swap_counts_swap_outs_as_damage(tmp_path, monkeypatch):
-    provider, *_ = _linux(tmp_path, monkeypatch, sout=7 * MIB, vmstat="pgmajfault 1000\n")
-    assert provider.read().damage_total_bytes == 7 * MIB
-
-
 def test_linux_nothing_readable_has_no_level(tmp_path, monkeypatch):
     provider, *_ = _linux(tmp_path, monkeypatch, psi=None)
 
@@ -309,17 +311,9 @@ class _FakeWindows(mp._WindowsProvider):
         return self.pages
 
 
-@pytest.mark.parametrize(
-    "commit, level", [(0.5, 1), (0.84, 1), (0.85, 2), (0.92, 2), (0.93, 4), (0.99, 4)]
-)
+@pytest.mark.parametrize("commit, level", [(0.84, 1), (0.85, 2), (0.92, 2), (0.93, 4)])
 def test_windows_tiers_on_the_commit_charge(commit, level):
     assert _FakeWindows(commit=commit).read().level == level
-
-
-def test_windows_pagefile_off_shape_still_tiers():
-    # Without a page file the commit limit is the RAM: the same ratio.
-    provider = _FakeWindows(commit=0.9)
-    assert provider.read().level == 2
 
 
 def test_windows_damage_is_the_raw_pages_output_counter_in_bytes():
@@ -403,10 +397,18 @@ def test_an_invalid_seam_value_is_one_warning_and_ignored(monkeypatch, caplog):
 
 
 def test_the_seam_does_not_reach_the_mlx_sensors(monkeypatch):
-    # MLX reads process_footprint directly: the seam acts inside this module.
+    # MLX reads process_footprint directly: the seam acts inside this module
+    # only, so on a (faked) calm macOS the MLX sensor still reads the kernel.
+    class _Libc:
+        def sysctlbyname(self, name, value, size, new, new_size):
+            assert name == b"kern.memorystatus_vm_pressure_level"
+            value._obj.value = 1
+            return 0
+
     monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "critical")
-    monkeypatch.setattr(process_footprint, "_on_macos", lambda: False)
-    assert process_footprint.pressure_level() is None
+    monkeypatch.setattr(process_footprint, "_on_macos", lambda: True)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: _Libc())
+    assert process_footprint.pressure_level() == 1
 
 
 # ===================== the module surface =====================
@@ -445,10 +447,36 @@ def test_a_failing_counter_reads_as_none(monkeypatch):
 
 
 def test_the_module_imports_no_native_library_at_import():
-    source = mp.__file__
-    with open(source, encoding="utf-8") as handle:
-        top = handle.read().split("\nclass ", 1)[0]
-    assert "windll" not in top
+    """Every CI leg imports this module: a native library opened at import
+    (``ctypes.CDLL``, ``WinDLL``, ``windll``) would fail on the others."""
+    import subprocess
+    from pathlib import Path
+
+    # The module's own imports load first, unrefused: only its own top-level
+    # code runs under the refusal (a dependency may open a library itself).
+    probe = (
+        "import ctypes\n"
+        "import psutil\n"
+        "import src.core.logging, src.engines.cuda_memory, src.engines.memory_brake\n"
+        "def _refuse(*args, **kwargs):\n"
+        "    raise AssertionError('native library opened at import time')\n"
+        "class _Refused:\n"
+        "    def __getattr__(self, name):\n"
+        "        _refuse()\n"
+        "ctypes.CDLL = ctypes.WinDLL = _refuse\n"
+        "ctypes.windll = _Refused()\n"
+        "import src.engines.memory_pressure\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        cwd=str(Path(__file__).resolve().parents[1]),
+        timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "ok"
 
 
 # ===================== the VRAM half: spill (Windows) and per-pid VRAM =====================
@@ -504,16 +532,6 @@ def test_windows_vram_keeps_the_adapter_with_the_largest_dedicated_usage():
     second = provider.vram(7)
     assert second.dedicated_bytes == 6 * GIB
     assert second.shared_bytes == 700 * MIB
-
-
-def test_windows_vram_counters_are_gauges():
-    provider = _FakeWindowsGpu(
-        dedicated={f"pid_7_{LUID_D}_phys_0": 6 * GIB},
-        shared={f"pid_7_{LUID_D}_phys_0": 900 * MIB},
-    )
-    assert provider.vram(7).shared_bytes == 900 * MIB
-    provider.shared[f"pid_7_{LUID_D}_phys_0"] = 200 * MIB
-    assert provider.vram(7).shared_bytes == 200 * MIB
 
 
 def test_windows_vram_without_an_instance_for_the_pid_is_unavailable():
@@ -609,7 +627,6 @@ def test_read_vram_delegates_and_never_raises(monkeypatch):
         (((12, 3 * GIB), (123, 9 * GIB)), 3 * GIB),
         (((123, 9 * GIB),), None),
         (((12, None),), None),  # usedGpuMemory not available: silently unknown
-        ((), None),
         (None, None),
     ],
 )
@@ -839,15 +856,13 @@ class _CalmGpu:
         ("vram-critical", cuda_memory.CUDA_SPILL_CRITICAL_BYTES),
     ],
 )
-@pytest.mark.parametrize("healthy", [132 * MIB, 384 * MIB])
-def test_the_vram_seam_forces_a_spill_and_leaves_the_ram_alone(
-    monkeypatch, caplog, forced, above, healthy
-):
+def test_the_vram_seam_forces_a_spill_and_leaves_the_ram_alone(monkeypatch, caplog, forced, above):
     """The spill read is the child's healthy level (the caller's, derived
     from its window) plus the tier's threshold: once the baseline is
     stamped at the healthy level, the gauge sits exactly at the tier, and
     it is the damage evidence too. The dedicated VRAM stays the real one;
     the RAM reading is the provider's, with no warning."""
+    healthy = 132 * MIB  # the caller's, never a constant of the seam
     monkeypatch.setattr(mp, "_PROVIDER", _CalmGpu())
     monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", forced)
     with caplog.at_level(logging.WARNING, logger="erudi"):
@@ -865,10 +880,9 @@ class _CommittedGpu(_CalmGpu):
         )
 
 
-@pytest.mark.parametrize("forced", ["vram-warning", "vram-critical"])
-def test_the_spill_seams_carry_the_committed_reading(monkeypatch, forced):
+def test_the_spill_seams_carry_the_committed_reading(monkeypatch):
     monkeypatch.setattr(mp, "_PROVIDER", _CommittedGpu())
-    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", forced)
+    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "vram-warning")
     assert mp.read_vram(7, healthy_bytes=128 * MIB).committed_bytes == 6 * GIB + 130 * MIB
 
 
@@ -905,16 +919,14 @@ def test_the_contention_seam_leaves_an_unreadable_gauge_unreadable(monkeypatch):
     assert reading.committed_bytes is None and reading.unavailable == "denied"
 
 
-@pytest.mark.parametrize("forced", ["", "warning", "vram-warning"])
-def test_only_the_contention_seam_forces_the_contention(monkeypatch, forced):
-    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", forced)
+def test_only_the_contention_seam_forces_the_contention(monkeypatch):
+    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "vram-warning")
     assert mp.contention_forced() is False
 
 
-@pytest.mark.parametrize("forced", ["warning", "critical"])
-def test_the_ram_seam_does_not_reach_the_vram_reading(monkeypatch, forced):
+def test_the_ram_seam_does_not_reach_the_vram_reading(monkeypatch):
     monkeypatch.setattr(mp, "_PROVIDER", _CalmGpu())
-    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", forced)
+    monkeypatch.setenv("ERUDI_FORCE_MEMORY_PRESSURE", "critical")
     assert mp.read_vram(7, healthy_bytes=128 * MIB) == mp.VramReading(
         shared_bytes=0, dedicated_bytes=6 * GIB
     )

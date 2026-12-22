@@ -235,8 +235,9 @@ Pytest markers (declared in `backend/pytest.ini`):
   required check), on pull requests that touch the MLX surface
   (`scripts/ci/mlx_surface.py`), on release tags and on dispatch
 - `e2e` — full-stack via FastAPI TestClient + real model
-- `network` — hits the live Hugging Face API; opt-in via `ERUDI_TEST_NETWORK=1`
-  and skipped in CI
+- `network` — hits the live Hugging Face API; opt-in via `ERUDI_TEST_NETWORK=1`.
+  backend-ci skips it; the `hf-mock-contract` job of `quality.yml` runs the
+  Hugging Face mock's contract (`tests/contract/test_hf_mock_contract.py`)
 - `quality` — drives a real backend and a real model through the quality engine
   (`tests/quality/`); deselected in CI, see `docs/dev/quality-gates.md`
 
@@ -421,6 +422,15 @@ request does not run it. If it shows as cancelled, it did not run (only one
 such macOS job runs at a time across pull requests): re-run it by hand. It also
 runs on every release tag and on demand (`workflow_dispatch`). To run it
 locally on an Apple Silicon Mac: `cd backend && pytest tests/ -m mlx_only`.
+
+If your change touches `huggingface_hub` in `backend/requirements/`, or the
+Hugging Face mock of the end-to-end suite (`tools/inference-mock/hf_mock_server.py`,
+its contract test, `scripts/ci/hf_surface.py`), **`quality.yml`** also runs
+`hf-mock-contract (ubuntu)`: the mock's answers held to the real Hub's
+(`docs/dev/contracts.md`, "Hugging Face mock contract"). It is advisory: a
+drift is a warning annotation, not a red check; read it, and update the mock
+in the same pull request. It also runs on every release tag and on demand.
+Locally: `cd backend && ERUDI_TEST_NETWORK=1 pytest tests/contract/test_hf_mock_contract.py -m network`.
 
 If your change touches `scripts/dev/backend/build-llamacpp-*` or the llama.cpp
 submodule, **`llamacpp-build.yml`** will compile the inference binary for you and

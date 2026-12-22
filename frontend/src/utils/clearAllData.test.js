@@ -339,11 +339,12 @@ describe("finishPending (next start)", () => {
     own("logs");
   });
 
-  it("does nothing without a marker", async () => {
-    const { flow, order } = makeFlow();
+  it("does nothing, and logs nothing, without a marker", async () => {
+    const { flow, order, deps } = makeFlow();
     await flow.finishPending();
     expect(order).toEqual([]);
     expect(exists("data")).toBe(true);
+    expect(deps.logWarn).not.toHaveBeenCalled();
   });
 
   it.skipIf(!canHoldFiles)(

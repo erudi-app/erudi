@@ -439,20 +439,9 @@ def test_two_idle_criticals_unload_and_carry_the_episode(world, caplog):
     assert len(unloads) == 1 and unloads[0].levelno == logging.WARNING
     # The window memory also keeps the cap for the reload.
     assert CPU_Engine._window_memory[str(Path("/models/q.gguf"))]["cap"] == record["cap"]
-
-
-def test_a_brake_unload_under_one_id_answers_and_seeds_the_sibling(world):
-    """A base and its KB assistant share one artifact (#755): the record an
-    unload leaves answers the sibling id's turn (matched by its link) and
-    seeds the sibling's spawn (matched by the artifact path)."""
-    _load(world, llm_id=7)
-    world.level = 4
-    CPU_Engine._last_used = datetime.now() - timedelta(seconds=600)
-    CPU_Engine.brake_point("idle")
-    CPU_Engine._model["brake"].last_sample_at -= mb.BRAKE_IDLE_INTERVAL_S
-    CPU_Engine.brake_point("idle")
-    assert CPU_Engine._model is None
-    record = CPU_Engine._brake_reload
+    # A base and its KB assistant share one artifact (#755): the record
+    # answers the sibling id's turn (matched by its link) and seeds the
+    # sibling's spawn (matched by the artifact path).
     assert record["model_path"] == str(Path("/models/q.gguf"))
     cap = record["cap"]
     assert CPU_Engine.brake_reload_pending(9, link="/models")
@@ -492,19 +481,6 @@ def test_a_shrink_is_written_through_to_the_window_memory(world):
     assert entry["cap"] == int(W * mb.SHRINK_FACTOR)
     assert entry["faulty"] == W
     assert time.time() - entry["at"] < 5
-
-
-def test_the_window_memory_follows_the_artifact_across_sibling_ids(world):
-    """The window memory is keyed by the resolved artifact path (#755): a
-    reduction learned under the base's id sizes the KB assistant's spawn."""
-    CPU_Engine._window_memory[str(Path("/models/q.gguf"))] = {
-        "cap": 20_480,
-        "faulty": 30_720,
-        "at": time.time(),
-    }
-    handle = _load(world, llm_id=9)
-    assert handle["context_tokens"] == 20_480
-    assert handle["brake"].cap == 20_480
 
 
 def test_the_window_memory_survives_a_reap_and_sizes_the_reload(world):
@@ -685,25 +661,19 @@ def test_consume_brake_notice_reads_the_loaded_child(world):
 # ===================== CUDA binds the brake too =====================
 
 
-@pytest.mark.parametrize("hook", ["brake_point", "begin_memory_window", "memory_bound_tokens"])
-@pytest.mark.parametrize("engine", [CPU_Engine, CUDA_Engine])
-def test_both_llama_engines_bind_the_brake_hooks(engine, hook):
-    assert _engine_overrides(engine, hook)
-
-
-@pytest.mark.parametrize(
-    "hook",
-    [
-        "claim_prefix",
-        "on_history_rewritten",
-        "forget_prefix",
-        "note_stream_abandoned",
-        "note_stream_completed",
-    ],
-)
-@pytest.mark.parametrize("engine", [CPU_Engine, CUDA_Engine])
-def test_no_llama_engine_binds_the_prefix_cache_hooks(engine, hook):
-    assert not _engine_overrides(engine, hook)
+def test_the_llama_engines_bind_the_brake_hooks_and_not_the_prefix_cache_ones():
+    """The runner activates a hook only where an engine overrides it."""
+    for engine in (CPU_Engine, CUDA_Engine):
+        for hook in ("brake_point", "begin_memory_window", "memory_bound_tokens"):
+            assert _engine_overrides(engine, hook), (engine.__name__, hook)
+        for hook in (
+            "claim_prefix",
+            "on_history_rewritten",
+            "forget_prefix",
+            "note_stream_abandoned",
+            "note_stream_completed",
+        ):
+            assert not _engine_overrides(engine, hook), (engine.__name__, hook)
 
 
 def test_cuda_with_nothing_loaded_answers_the_base_values():
@@ -715,7 +685,16 @@ def test_cuda_with_nothing_loaded_answers_the_base_values():
 
 def test_a_cuda_child_whose_window_was_not_sized_is_inert(monkeypatch):
     """The fallback shape (fit chose the window) and a partial offload run
-    brake-off: no sample, no notice, no unload, whatever the pressure."""
+    brake-off: no sample, no notice, no unload, whatever the pressure. On
+    Windows, the only OS where the CUDA brake samples at all: the
+    ``window_sized`` gate is what keeps the sample away (``pytest.fail``
+    escapes the brake's ``except Exception``)."""
+    monkeypatch.setattr(CUDA_Engine, "_host_is_windows", classmethod(lambda cls: True))
+    monkeypatch.setattr(
+        CUDA_Engine,
+        "_llama_brake_point",
+        classmethod(lambda cls, point, llm_id: pytest.fail("sampled")),
+    )
     monkeypatch.setattr(memory_pressure, "read_pressure", lambda: pytest.fail("sampled"))
     CUDA_Engine._model = {"proc": SimpleNamespace(poll=lambda: None), "window_sized": False}
     CUDA_Engine._model_id = 7

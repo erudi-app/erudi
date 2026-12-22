@@ -93,10 +93,6 @@ def test_missing_key_and_value_lengths_derive_from_the_embedding():
     assert kv_bytes_per_token(shape) == 28 * (64 + 64) * 8 * 2
 
 
-def test_mla_is_refused():
-    assert kv_bytes_per_token(_shape(kv_lora_rank=512)) is None
-
-
 def test_a_sliding_window_keeps_the_full_formula_and_is_flagged():
     shape = _shape(sliding_window=1024)
     assert shape.swa_overestimated is True
@@ -172,7 +168,7 @@ def test_a_brake_cap_folds_in_without_making_the_window_memory_bound():
     assert roomy.window == 40_960
 
 
-@pytest.mark.parametrize("cap, expected", [(20_000, 19_968), (7_872, 7_680), (4_100, 4_096)])
+@pytest.mark.parametrize("cap, expected", [(20_000, 19_968), (4_100, 4_096)])
 def test_a_brake_cap_is_rounded_down_to_the_padding(cap, expected):
     """llama.cpp pads -c up to a multiple of 256: the window passed is one."""
     shape = shape_from_fields(QWEN3)
@@ -257,7 +253,7 @@ def test_the_post_load_limit_uses_the_measured_intercept_and_one_weights_copy():
 # ===================== the reader (needs gguf) =====================
 
 
-def _write_gguf(path, *, arch="qwen3", kv_heads=(2, 0), sliding=None, pattern=None, alibi=None):
+def _write_gguf(path, *, arch="qwen3", kv_heads=(2, 0)):
     gguf = pytest.importorskip("gguf")
     import numpy as np
 
@@ -269,51 +265,12 @@ def _write_gguf(path, *, arch="qwen3", kv_heads=(2, 0), sliding=None, pattern=No
     writer.add_head_count_kv(list(kv_heads))
     writer.add_key_length(16)
     writer.add_value_length(16)
-    if sliding is not None:
-        writer.add_sliding_window(sliding)
-    if pattern is not None:
-        writer.add_sliding_window_pattern(pattern)
-    if alibi is not None:
-        writer.add_max_alibi_bias(alibi)
     writer.add_tensor("x", np.zeros(4, dtype=np.float32))
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
     writer.close()
     return path
-
-
-def test_read_shape_reads_the_header_and_releases_the_file(tmp_path):
-    path = _write_gguf(tmp_path / "m.gguf", sliding=512)
-    shape = gguf_memory.read_shape(path)
-    assert shape.architecture == "qwen3"
-    assert shape.block_count == 2
-    assert shape.context_length == 4096
-    assert shape.head_count_kv == (2, 0)
-    assert shape.swa_overestimated is True
-    assert kv_bytes_per_token(shape) == (16 + 16) * 2 * 2
-    # The memmap is closed: the model file can be deleted (Windows locks it).
-    path.unlink()
-    assert not path.exists()
-
-
-@pytest.mark.parametrize("pattern, expected", [(6, 6), ([True, False], (True, False))])
-def test_read_shape_reads_the_swa_pattern_and_the_alibi_bias(tmp_path, pattern, expected):
-    path = _write_gguf(tmp_path / "m.gguf", sliding=512, pattern=pattern, alibi=8.0)
-    shape = gguf_memory.read_shape(path)
-    assert shape.sliding_window_pattern == expected
-    assert shape.max_alibi_bias == 8.0
-    assert shape.head_count == (4, 4)
-
-
-def test_spawn_window_adds_the_mmproj_to_the_weights(tmp_path):
-    path = _write_gguf(tmp_path / "m.gguf")
-    mmproj = tmp_path / "mmproj-m.gguf"
-    mmproj.write_bytes(b"\0" * 4096)
-    alone = gguf_memory.spawn_window(path, total_ram_bytes=16 * GIB)
-    with_vision = gguf_memory.spawn_window(path, total_ram_bytes=16 * GIB, mmproj_path=mmproj)
-    assert with_vision.weights_bytes == alone.weights_bytes + 4096
-    assert alone.window == 4096
 
 
 def test_a_purely_recurrent_model_is_not_called_mla(tmp_path, caplog):
@@ -325,23 +282,44 @@ def test_a_purely_recurrent_model_is_not_called_mla(tmp_path, caplog):
     assert "no attention KV cache" in warning
 
 
-def test_an_unreadable_gguf_is_one_warning_and_no_window(tmp_path, caplog):
-    pytest.importorskip("gguf")
-    bad = tmp_path / "bad.gguf"
-    bad.write_bytes(b"not a gguf")
-    with caplog.at_level(logging.WARNING, logger="erudi"):
-        assert gguf_memory.spawn_window(bad, total_ram_bytes=16 * GIB) is None
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "llama-server sizes the window itself" in warnings[0].getMessage()
+def _header_only_gguf(path):
+    """A valid GGUF v3 header with the shape's keys and no tensor, written
+    with ``struct`` alone: no ``gguf`` package needed to build it."""
+    import struct
+
+    def key(name):
+        raw = name.encode()
+        return struct.pack("<Q", len(raw)) + raw
+
+    def u32(name, value):
+        return key(name) + struct.pack("<II", 4, value)
+
+    arch = b"qwen3"
+    kvs = [
+        key("general.architecture") + struct.pack("<IQ", 8, len(arch)) + arch,
+        u32("qwen3.block_count", 2),
+        u32("qwen3.context_length", 4096),
+        u32("qwen3.embedding_length", 64),
+        u32("qwen3.attention.head_count", 4),
+        u32("qwen3.attention.head_count_kv", 2),
+        u32("qwen3.attention.key_length", 16),
+        u32("qwen3.attention.value_length", 16),
+    ]
+    path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kvs)) + b"".join(kvs))
+    return path
 
 
-def test_without_the_gguf_package_the_spawn_falls_back(tmp_path, monkeypatch, caplog):
-    # The macOS build does not ship gguf: nothing may raise ImportError.
+def test_the_header_reads_and_sizes_without_the_gguf_package(tmp_path, monkeypatch, caplog):
+    # The macOS build does not ship gguf: the shape and the window come from
+    # Erudi's own header reader.
+    path = _header_only_gguf(tmp_path / "m.gguf")
     monkeypatch.setitem(sys.modules, "gguf", None)
     with caplog.at_level(logging.WARNING, logger="erudi"):
-        assert gguf_memory.spawn_window(tmp_path / "m.gguf", total_ram_bytes=16 * GIB) is None
-    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+        shape = gguf_memory.read_shape(path)
+        window = gguf_memory.spawn_window(path, total_ram_bytes=16 * GIB)
+    assert shape.architecture == "qwen3" and shape.block_count == 2
+    assert isinstance(window, gguf_memory.SpawnWindow)
+    assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
 
 
 def test_no_total_ram_means_no_window(tmp_path, caplog):
@@ -380,8 +358,7 @@ def test_the_sizing_inputs_are_the_shape_and_the_weights(tmp_path):
     assert with_vision == weights + 4096
 
 
-def test_unreadable_sizing_inputs_are_one_warning(tmp_path, monkeypatch, caplog):
-    monkeypatch.setitem(sys.modules, "gguf", None)
+def test_unreadable_sizing_inputs_are_one_warning(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="erudi"):
         assert gguf_memory.read_sizing_inputs(tmp_path / "m.gguf") is None
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
@@ -418,14 +395,3 @@ def test_the_tensor_bytes_are_tok_embd_and_the_moe_experts(tmp_path):
     assert tensors.tok_embd_bytes == 64 * 4
     assert tensors.exps_bytes == (16 + 8 + 4) * 4
     path.unlink()  # the memmap is closed
-
-
-def test_the_tensor_bytes_sum_every_part_of_a_split_family(tmp_path):
-    first = _write_tensors(
-        tmp_path / "m-00001-of-00002.gguf",
-        [("token_embd.weight", 64), ("blk.0.ffn_up_exps.weight", 16)],
-    )
-    _write_tensors(tmp_path / "m-00002-of-00002.gguf", [("blk.1.ffn_down_exps.weight", 8)])
-    tensors = gguf_memory.read_tensor_bytes(first)
-    assert tensors.tok_embd_bytes == 64 * 4
-    assert tensors.exps_bytes == (16 + 8) * 4

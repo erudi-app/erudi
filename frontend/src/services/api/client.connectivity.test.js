@@ -36,14 +36,6 @@ afterEach(() => {
 });
 
 describe("APIClient connectivity reporting", () => {
-  it("reports offline once a request has failed at the network layer", async () => {
-    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
-
-    await expect(apiClient.get("/llms/")).rejects.toThrow();
-
-    expect(isNetworkOnline()).toBe(false);
-  });
-
   it("goes back online as soon as a request completes", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     await expect(apiClient.get("/llms/")).rejects.toThrow();

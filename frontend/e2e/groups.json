@@ -3,6 +3,10 @@
     "fresh-install": {
       "description": "A first launch on an empty data root: the welcome dialog, no model installed, the shipped catalog.",
       "specs": ["boot.spec.js"]
+    },
+    "downloads": {
+      "description": "Models downloaded from the Hugging Face mock through the app's real path: the search, a cancel, an install, a rate-limited transfer, the provisioning helper, the embedding model.",
+      "specs": ["download.spec.js"]
     }
   }
 }

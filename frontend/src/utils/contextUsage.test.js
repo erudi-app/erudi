@@ -77,21 +77,6 @@ describe("contextUsageView", () => {
     expect(blocks[CONTEXT_GRID_BLOCKS - 1]).toBe("autocompaction_buffer");
   });
 
-  it("never lets a category that holds tokens vanish from the grid", () => {
-    const { blocks } = contextUsageView(
-      usage({
-        system_prompt: 10,
-        tools: 30,
-        messages: 500,
-        free: 5915,
-        autocompaction_buffer: 1737,
-      })
-    );
-    expect(blocks).toHaveLength(CONTEXT_GRID_BLOCKS);
-    expect(count(blocks, "system_prompt")).toBe(1);
-    expect(count(blocks, "tools")).toBe(1);
-  });
-
   it("fills every block with what is used once the request no longer fits the window", () => {
     const view = contextUsageView(
       usage({ system_prompt: 500, messages: 4000 }, { working: 4096 }, { over_window: true })

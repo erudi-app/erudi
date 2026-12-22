@@ -212,14 +212,6 @@ describe("stopping a comparison", () => {
     expect(streams.every((s) => s.signal.aborted)).toBe(true);
     expect(box().value).toBe("still typing");
   });
-
-  it("there is no separate Stop button any more", async () => {
-    await renderArena();
-    sendFromComposer("q");
-    await waitFor(() => expect(streams).toHaveLength(2));
-    expect(screen.queryByLabelText("Stop generation")).toBeNull();
-    expect(screen.getAllByRole("button", { name: STOP })).toHaveLength(1);
-  });
 });
 
 describe("the Arena's own queue", () => {

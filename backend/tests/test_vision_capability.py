@@ -13,47 +13,37 @@ import pytest
 from src.engines.vision_capability import config_declares_vision
 
 
-@pytest.mark.unit
-def test_vision_config_subdict_is_vision():
-    cfg = {
-        "model_type": "gemma3",
-        "architectures": ["Gemma3ForConditionalGeneration"],
-        "vision_config": {"hidden_size": 1152},
-    }
-    assert config_declares_vision(cfg) is True
+pytestmark = pytest.mark.unit
 
 
-@pytest.mark.unit
-def test_vision_tower_marker_is_vision():
-    assert config_declares_vision({"mm_vision_tower": "openai/clip-vit"}) is True
+def test_vision_signals_are_detected():
+    vision_configs = [
+        # The near-universal sub-config (Gemma3, Qwen-VL, Llava, Mllama...).
+        {
+            "model_type": "gemma3",
+            "architectures": ["Gemma3ForConditionalGeneration"],
+            "vision_config": {"hidden_size": 1152},
+        },
+        # Llava-style tower and token-index variants.
+        {"mm_vision_tower": "openai/clip-vit"},
+        {"model_type": "qwen2_vl", "image_token_index": 151655},
+        # An explicit vision architecture without any of those keys.
+        {"architectures": ["MllamaForConditionalGeneration"]},
+        {"architectures": ["LlavaForConditionalGeneration"]},
+    ]
+    for cfg in vision_configs:
+        assert config_declares_vision(cfg) is True, cfg
 
 
-@pytest.mark.unit
-def test_image_token_index_is_vision():
-    assert config_declares_vision({"model_type": "qwen2_vl", "image_token_index": 151655}) is True
-
-
-@pytest.mark.unit
-def test_explicit_vision_architecture_is_vision():
-    assert config_declares_vision({"architectures": ["MllamaForConditionalGeneration"]}) is True
-    assert config_declares_vision({"architectures": ["LlavaForConditionalGeneration"]}) is True
-
-
-@pytest.mark.unit
-def test_plain_text_model_is_not_vision():
-    cfg = {"model_type": "qwen2", "architectures": ["Qwen2ForCausalLM"]}
-    assert config_declares_vision(cfg) is False
-
-
-@pytest.mark.unit
-def test_seq2seq_text_conditionalgeneration_is_not_vision():
-    # T5 et co. sont ForConditionalGeneration mais texte pur — ne doit pas matcher.
-    cfg = {"model_type": "t5", "architectures": ["T5ForConditionalGeneration"]}
-    assert config_declares_vision(cfg) is False
-
-
-@pytest.mark.unit
-def test_non_dict_or_empty_is_not_vision():
-    assert config_declares_vision({}) is False
-    assert config_declares_vision(None) is False
-    assert config_declares_vision("nope") is False
+def test_text_models_and_unreadable_configs_are_not_vision():
+    not_vision = [
+        {"model_type": "qwen2", "architectures": ["Qwen2ForCausalLM"]},
+        # T5 and co. are ForConditionalGeneration but text only: that suffix
+        # must not match.
+        {"model_type": "t5", "architectures": ["T5ForConditionalGeneration"]},
+        {},
+        None,
+        "nope",
+    ]
+    for cfg in not_vision:
+        assert config_declares_vision(cfg) is False, cfg

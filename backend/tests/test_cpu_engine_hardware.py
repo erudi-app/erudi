@@ -61,7 +61,7 @@ class TestGetHardwareInfo:
 
 
 # =====================================================================
-# UNIT - get_performance_evaluation / get_flat_hardware_data
+# UNIT - get_performance_evaluation
 # =====================================================================
 
 
@@ -132,8 +132,3 @@ class TestPerformanceEvaluation:
         assert result["cpu_performance_units"] >= 1
         assert result["total_memory_gb"] is None
         assert result["memory_score"] == 0.0
-
-    def test_flat_hardware_data_delegates_to_evaluation(self):
-        sentinel = {"backend_type": "cpu", "cpu_score": 12.0}
-        with patch.object(CPU_Engine, "get_performance_evaluation", return_value=sentinel):
-            assert CPU_Engine.get_flat_hardware_data() is sentinel

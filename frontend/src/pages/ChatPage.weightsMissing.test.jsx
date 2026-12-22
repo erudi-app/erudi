@@ -85,15 +85,8 @@ describe("ChatPage picker and a weights-missing assistant (#376)", () => {
     const selected = await screen.findByTitle("Beta Model");
     expect(selected.textContent).toBe("Beta Model");
     expect(screen.getByTestId("composer").getAttribute("data-disabled")).toBe("false");
-  });
-
-  it("shows the guided empty state, no composer, when the orphan is the only model (#690)", async () => {
-    useModels([ORPHAN]);
-    renderAt();
-
-    expect(await screen.findByText(/was deleted/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Please select a model" })).toBeNull();
-    expect(screen.queryByTestId("composer")).toBeNull();
+    // A selectable model beside the orphan: today's page, no guidance (#690).
+    expect(screen.queryByText(/was deleted/)).toBeNull();
   });
 
   it("ignores a ?model= deep link that points at the orphan", async () => {

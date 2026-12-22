@@ -91,9 +91,5 @@
       "window": "Your machine handles models from {{min}}B to {{max}}B comfortably."
     },
     "getStarted": "Get Started"
-  },
-  "comingSoon": {
-    "title": "Coming Soon",
-    "body": "The <feature>{{name}}</feature> feature is currently under development and will be available in a future update."
   }
 }

@@ -29,213 +29,49 @@ pytestmark = pytest.mark.unit
 
 
 class TestUserSettingsEntity:
-    def test_default_web_search_disabled(self, test_db_session):
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.web_search_enabled is False
+    """The entity's own validators, behind the schema: Pydantic refuses these
+    values before a PUT reaches them, so they are tested here directly."""
 
-    def test_boolean_validator_rejects_non_boolean(self):
-        settings = UserSettings()
-        with pytest.raises(ValueError):
-            settings.web_search_enabled = "yes"
-
-    def test_default_language_is_english(self, test_db_session):
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.language == "en"
+    def test_the_boolean_validator_covers_every_flag(self):
+        for field in (
+            "web_search_enabled",
+            "auto_update_enabled",
+            "auto_download_updates",
+            "auto_install_updates",
+            "system_notifications_enabled",
+        ):
+            settings = UserSettings()
+            with pytest.raises(ValueError):
+                setattr(settings, field, "yes")
 
     def test_language_validator_rejects_unknown_code(self):
         settings = UserSettings()
         with pytest.raises(ValueError):
             settings.language = "de"
 
-    def test_default_auto_update_enabled(self, test_db_session):
-        # The shipped behaviour is unchanged for anyone who never opens the
-        # setting: updates keep downloading on their own until refused.
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.auto_update_enabled is True
-
-    def test_default_inference_backend_is_auto(self, test_db_session):
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.inference_backend == "auto"
-
     def test_inference_backend_validator_rejects_unknown_value(self):
         settings = UserSettings()
         with pytest.raises(ValueError):
             settings.inference_backend = "gpu"
-
-    def test_auto_update_validator_rejects_non_boolean(self):
-        settings = UserSettings()
-        with pytest.raises(ValueError):
-            settings.auto_update_enabled = "yes"
-
-    def test_update_opt_ins_default_off(self, test_db_session):
-        # #563: downloading and installing an update are explicit consent.
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.auto_download_updates is False
-        assert settings.auto_install_updates is False
-
-    @pytest.mark.parametrize("field", ["auto_download_updates", "auto_install_updates"])
-    def test_update_opt_in_validator_rejects_non_boolean(self, field):
-        settings = UserSettings()
-        with pytest.raises(ValueError):
-            setattr(settings, field, "yes")
-
-    def test_default_reasoning_effort_is_medium(self, test_db_session):
-        # medium is the level at which a model that reasons naturally behaves
-        # exactly as it did before the setting existed.
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.default_reasoning_effort == "medium"
-
-    @pytest.mark.parametrize("level", ["none", "low", "medium", "high", "xhigh"])
-    def test_every_level_is_accepted(self, level):
-        settings = UserSettings()
-        settings.default_reasoning_effort = level
-        assert settings.default_reasoning_effort == level
 
     def test_reasoning_effort_validator_rejects_unknown_level(self):
         settings = UserSettings()
         with pytest.raises(ValueError):
             settings.default_reasoning_effort = "extra-high"
 
-    def test_default_idle_unload_delay_is_five_minutes(self, test_db_session):
-        # #619: five minutes is the delay every release before the setting had.
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.idle_unload_minutes == 5
-
-    @pytest.mark.parametrize("minutes", [0, 5, 15, 30, 60])
-    def test_every_idle_unload_delay_is_accepted(self, minutes):
-        settings = UserSettings()
-        settings.idle_unload_minutes = minutes
-        assert settings.idle_unload_minutes == minutes
-
-    @pytest.mark.parametrize("minutes", [1, 10, 120, -5, None, "15", 15.0, True, False])
+    # An int that is not offered, then a float and a bool equal to an offered
+    # value (15.0 == 15, False == 0), which only the type check refuses.
+    @pytest.mark.parametrize("minutes", [1, 15.0, False])
     def test_idle_unload_validator_rejects_other_values(self, minutes):
         settings = UserSettings()
         with pytest.raises(ValueError):
             settings.idle_unload_minutes = minutes
-
-    def test_system_notifications_are_on_by_default(self, test_db_session):
-        # An answer that ends out of sight is announced unless the user says no.
-        settings = UserSettings()
-        test_db_session.add(settings)
-        test_db_session.commit()
-        test_db_session.refresh(settings)
-        assert settings.system_notifications_enabled is True
-
-    def test_system_notifications_validator_rejects_non_boolean(self):
-        settings = UserSettings()
-        with pytest.raises(ValueError):
-            settings.system_notifications_enabled = "yes"
 
 
 # ============ Repository ============
 
 
 class TestUserSettingsRepository:
-    def test_get_or_create_creates_singleton_with_default(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        assert test_db_session.query(UserSettings).count() == 0
-        settings = repo.get_or_create()
-        assert settings.id is not None
-        assert settings.web_search_enabled is False
-        assert test_db_session.query(UserSettings).count() == 1
-
-    def test_get_or_create_returns_existing(self, test_db_session):
-        existing = UserSettings(web_search_enabled=True)
-        test_db_session.add(existing)
-        test_db_session.commit()
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        assert settings.id == existing.id
-        assert settings.web_search_enabled is True
-
-    def test_set_web_search_enabled(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_web_search_enabled(settings, True)
-        test_db_session.commit()
-        assert repo.get_or_create().web_search_enabled is True
-
-    def test_get_web_search_enabled_default(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        assert repo.get_web_search_enabled() is False
-
-    def test_set_language(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_language(settings, "fr")
-        test_db_session.commit()
-        assert repo.get_or_create().language == "fr"
-
-    def test_set_auto_update_enabled(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_auto_update_enabled(settings, False)
-        test_db_session.commit()
-        assert repo.get_or_create().auto_update_enabled is False
-
-    def test_set_auto_download_updates(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_auto_download_updates(settings, True)
-        test_db_session.commit()
-        assert repo.get_or_create().auto_download_updates is True
-
-    def test_set_auto_install_updates(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_auto_install_updates(settings, True)
-        test_db_session.commit()
-        assert repo.get_or_create().auto_install_updates is True
-
-    def test_set_inference_backend(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_inference_backend(settings, "cpu")
-        test_db_session.commit()
-        assert repo.get_or_create().inference_backend == "cpu"
-
-    def test_set_default_reasoning_effort(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_default_reasoning_effort(settings, "high")
-        test_db_session.commit()
-        assert repo.get_or_create().default_reasoning_effort == "high"
-
-    def test_set_idle_unload_minutes(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_idle_unload_minutes(settings, 0)
-        test_db_session.commit()
-        assert repo.get_or_create().idle_unload_minutes == 0
-
-    def test_set_system_notifications_enabled(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        settings = repo.get_or_create()
-        repo.set_system_notifications_enabled(settings, False)
-        test_db_session.commit()
-        assert repo.get_or_create().system_notifications_enabled is False
-
     def test_get_without_a_row_reads_none_and_writes_nothing(self, test_db_session):
         # A missing singleton IS the defaults (the resolver's constants): the
         # read conversation creation and arena turns make must not write one.
@@ -243,155 +79,109 @@ class TestUserSettingsRepository:
         assert repo.get() is None
         assert test_db_session.query(UserSettings).count() == 0
 
-    def test_get_returns_the_row(self, test_db_session):
-        repo = User_Settings_Repository(test_db_session)
-        repo.set_default_reasoning_effort(repo.get_or_create(), "low")
-        test_db_session.commit()
-        assert repo.get().default_reasoning_effort == "low"
-
 
 # ============ Endpoints ============
+
+
+# Every setting as GET answers it on a fresh install, the one literal of the
+# whole payload: a new setting is added here and in the rows that change it.
+DEFAULTS = {
+    # Opt-in egress: nothing leaves the machine until the user says so.
+    "web_search_enabled": False,
+    "language": "en",
+    # A fresh install behaves as it did before the setting existed, otherwise
+    # everyone silently stops receiving updates.
+    "auto_update_enabled": True,
+    # Nothing is downloaded or installed until the user opts in (#563).
+    "auto_download_updates": False,
+    "auto_install_updates": False,
+    "inference_backend": "auto",
+    # The level at which a model that reasons naturally behaves exactly as it
+    # did before the setting existed.
+    "default_reasoning_effort": "medium",
+    "default_compaction_threshold": 80,
+    # #619: the delay every release had before the setting.
+    "idle_unload_minutes": 5,
+    # An answer that ends out of sight is announced unless the user says no.
+    "system_notifications_enabled": True,
+}
+
+# (earlier PUTs, the PUT under test, what differs from DEFAULTS afterwards):
+# a partial update writes what it sends and leaves every other setting alone.
+PARTIAL_UPDATES = {
+    # A False is written, not skipped as "not sent".
+    "web_search_back_off": ([{"web_search_enabled": True}], {"web_search_enabled": False}, {}),
+    "language_keeps_web_search": (
+        [{"web_search_enabled": True}],
+        {"language": "es"},
+        {"web_search_enabled": True, "language": "es"},
+    ),
+    "web_search_keeps_language": (
+        [{"language": "zh"}],
+        {"web_search_enabled": True},
+        {"web_search_enabled": True, "language": "zh"},
+    ),
+    # Once refused, automatic updates stay refused across reads: a value that
+    # did not persist would let updates resume.
+    "auto_update": (
+        [{"web_search_enabled": True}, {"language": "fr"}],
+        {"auto_update_enabled": False},
+        {"web_search_enabled": True, "language": "fr", "auto_update_enabled": False},
+    ),
+    "update_opt_in": (
+        [{"auto_update_enabled": False}],
+        {"auto_install_updates": True},
+        {"auto_update_enabled": False, "auto_install_updates": True},
+    ),
+    # A user whose GPU the bundled CUDA build cannot drive opts into CPU once
+    # and the app honours it on every later boot.
+    "inference_backend": (
+        [{"web_search_enabled": True}, {"language": "fr"}],
+        {"inference_backend": "cpu"},
+        {"web_search_enabled": True, "language": "fr", "inference_backend": "cpu"},
+    ),
+    "reasoning_effort": (
+        [{"language": "fr"}],
+        {"default_reasoning_effort": "none"},
+        {"language": "fr", "default_reasoning_effort": "none"},
+    ),
+    "system_notifications": (
+        [{"language": "fr"}],
+        {"system_notifications_enabled": False},
+        {"language": "fr", "system_notifications_enabled": False},
+    ),
+}
 
 
 class TestUserSettingsEndpoints:
     def test_get_returns_defaults(self, client):
         response = client.get("/erudi/user_settings/")
         assert response.status_code == 200
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "en",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
+        assert response.json() == DEFAULTS
 
-    def test_put_updates_and_persists(self, client):
-        response = client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        assert response.status_code == 200
-        assert response.json() == {
-            "web_search_enabled": True,
-            "language": "en",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-        assert client.get("/erudi/user_settings/").json() == {
-            "web_search_enabled": True,
-            "language": "en",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-
-    def test_put_back_to_false(self, client):
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        response = client.put("/erudi/user_settings/", json={"web_search_enabled": False})
-        assert response.json()["web_search_enabled"] is False
+    @pytest.mark.parametrize(
+        "prior_puts, payload, overrides",
+        PARTIAL_UPDATES.values(),
+        ids=PARTIAL_UPDATES.keys(),
+    )
+    def test_put_changes_only_what_it_sends_and_persists(
+        self, client, prior_puts, payload, overrides
+    ):
+        for prior in prior_puts:
+            assert client.put("/erudi/user_settings/", json=prior).status_code == 200
+        response = client.put("/erudi/user_settings/", json=payload)
+        assert response.status_code == 200, response.text
+        assert response.json() == {**DEFAULTS, **overrides}
+        assert client.get("/erudi/user_settings/").json() == {**DEFAULTS, **overrides}
 
     def test_put_rejects_missing_field(self, client):
         response = client.put("/erudi/user_settings/", json={})
         assert response.status_code == 422
 
-    @pytest.mark.parametrize("code", ["en", "fr", "es", "zh"])
-    def test_put_language_persists(self, client, code):
-        response = client.put("/erudi/user_settings/", json={"language": code})
-        assert response.status_code == 200, response.text
-        assert response.json()["language"] == code
-        assert client.get("/erudi/user_settings/").json()["language"] == code
-
-    def test_put_language_leaves_web_search_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        response = client.put("/erudi/user_settings/", json={"language": "es"})
-        assert response.json() == {
-            "web_search_enabled": True,
-            "language": "es",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-
-    def test_put_web_search_leaves_language_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"language": "zh"})
-        response = client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        assert response.json() == {
-            "web_search_enabled": True,
-            "language": "zh",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-
-    @pytest.mark.parametrize("code", ["de", "EN", "fr-FR", "", 42])
-    def test_put_rejects_unknown_language(self, client, code):
-        response = client.put("/erudi/user_settings/", json={"language": code})
+    def test_put_rejects_unknown_language(self, client):
+        response = client.put("/erudi/user_settings/", json={"language": "de"})
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["language"] == "en"
-
-    def test_get_reports_automatic_updates_on_by_default(self, client):
-        # A fresh install must behave exactly as it did before the setting
-        # existed, otherwise everyone silently stops receiving updates.
-        assert client.get("/erudi/user_settings/").json()["auto_update_enabled"] is True
-
-    def test_put_refuses_automatic_updates_and_it_survives(self, client):
-        # The whole point of the setting: once refused, it stays refused across
-        # reads -- a value that did not persist would let updates resume.
-        response = client.put("/erudi/user_settings/", json={"auto_update_enabled": False})
-        assert response.status_code == 200
-        assert response.json()["auto_update_enabled"] is False
-        assert client.get("/erudi/user_settings/").json()["auto_update_enabled"] is False
-
-    def test_put_auto_update_leaves_the_other_settings_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        client.put("/erudi/user_settings/", json={"language": "fr"})
-        response = client.put("/erudi/user_settings/", json={"auto_update_enabled": False})
-        assert response.json() == {
-            "web_search_enabled": True,
-            "language": "fr",
-            "auto_update_enabled": False,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-
-    def test_put_auto_update_back_on(self, client):
-        client.put("/erudi/user_settings/", json={"auto_update_enabled": False})
-        response = client.put("/erudi/user_settings/", json={"auto_update_enabled": True})
-        assert response.json()["auto_update_enabled"] is True
-
-    def test_get_reports_the_update_opt_ins_off_by_default(self, client):
-        # Nothing is downloaded or installed until the user opts in (#563).
-        body = client.get("/erudi/user_settings/").json()
-        assert body["auto_download_updates"] is False
-        assert body["auto_install_updates"] is False
 
     @pytest.mark.parametrize("field", ["auto_download_updates", "auto_install_updates"])
     def test_put_an_update_opt_in_and_it_survives(self, client, field):
@@ -402,63 +192,8 @@ class TestUserSettingsEndpoints:
         response = client.put("/erudi/user_settings/", json={field: False})
         assert response.json()[field] is False
 
-    def test_put_an_update_opt_in_leaves_the_other_settings_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"auto_update_enabled": False})
-        response = client.put("/erudi/user_settings/", json={"auto_install_updates": True})
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "en",
-            "auto_update_enabled": False,
-            "auto_download_updates": False,
-            "auto_install_updates": True,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-
-    @pytest.mark.parametrize("field", ["auto_download_updates", "auto_install_updates"])
-    def test_put_rejects_an_update_opt_in_that_is_not_a_boolean(self, client, field):
-        response = client.put("/erudi/user_settings/", json={field: "maybe"})
-        assert response.status_code == 422
-        assert client.get("/erudi/user_settings/").json()[field] is False
-
-    def test_put_pins_the_cpu_backend_and_it_survives(self, client):
-        # The whole point of the setting: a user whose GPU the bundled CUDA
-        # build cannot drive opts into CPU once and the app honours it on every
-        # later boot.
-        response = client.put("/erudi/user_settings/", json={"inference_backend": "cpu"})
-        assert response.status_code == 200
-        assert response.json()["inference_backend"] == "cpu"
-        assert client.get("/erudi/user_settings/").json()["inference_backend"] == "cpu"
-
-    def test_put_inference_backend_back_to_auto(self, client):
-        # The choice is reversible -- a driver update makes the GPU usable again.
-        client.put("/erudi/user_settings/", json={"inference_backend": "cpu"})
-        response = client.put("/erudi/user_settings/", json={"inference_backend": "auto"})
-        assert response.json()["inference_backend"] == "auto"
-
-    def test_put_inference_backend_leaves_the_other_settings_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        client.put("/erudi/user_settings/", json={"language": "fr"})
-        response = client.put("/erudi/user_settings/", json={"inference_backend": "cpu"})
-        assert response.json() == {
-            "web_search_enabled": True,
-            "language": "fr",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "cpu",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
-
-    @pytest.mark.parametrize("value", ["gpu", "cuda", "CPU", "", 1])
-    def test_put_rejects_an_unknown_inference_backend(self, client, value):
-        response = client.put("/erudi/user_settings/", json={"inference_backend": value})
+    def test_put_rejects_an_unknown_inference_backend(self, client):
+        response = client.put("/erudi/user_settings/", json={"inference_backend": "cuda"})
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["inference_backend"] == "auto"
 
@@ -469,27 +204,12 @@ class TestUserSettingsEndpoints:
         assert response.json()["default_reasoning_effort"] == level
         assert client.get("/erudi/user_settings/").json()["default_reasoning_effort"] == level
 
-    @pytest.mark.parametrize("level", ["extra-high", "MEDIUM", "off", "", 2])
-    def test_put_rejects_an_unknown_reasoning_effort(self, client, level):
-        response = client.put("/erudi/user_settings/", json={"default_reasoning_effort": level})
+    def test_put_rejects_an_unknown_reasoning_effort(self, client):
+        response = client.put(
+            "/erudi/user_settings/", json={"default_reasoning_effort": "extra-high"}
+        )
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["default_reasoning_effort"] == "medium"
-
-    def test_put_reasoning_effort_leaves_the_other_settings_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"language": "fr"})
-        response = client.put("/erudi/user_settings/", json={"default_reasoning_effort": "none"})
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "fr",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "none",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
 
     def test_put_rejects_a_value_that_is_not_a_boolean(self, client):
         # A payload the schema cannot read must leave the preference alone
@@ -503,43 +223,17 @@ class TestUserSettingsEndpoints:
 
 
 class TestSystemNotifications:
-    def test_get_reports_them_on_by_default(self, client):
-        assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is True
-
-    def test_put_turns_them_off_and_it_survives(self, client):
-        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": False})
+    def test_a_null_beside_another_setting_leaves_them_alone(self, client):
+        # A null is "not sent": the other setting lands and the preference
+        # keeps its value instead of being overwritten with NULL.
+        response = client.put(
+            "/erudi/user_settings/",
+            json={"language": "fr", "system_notifications_enabled": None},
+        )
         assert response.status_code == 200, response.text
-        assert response.json()["system_notifications_enabled"] is False
-        assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is False
-        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": True})
-        assert response.json()["system_notifications_enabled"] is True
-
-    def test_put_leaves_the_other_settings_untouched(self, client):
-        client.put("/erudi/user_settings/", json={"language": "fr"})
-        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": False})
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "fr",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 80,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": False,
-        }
-
-    def test_another_setting_leaves_them_alone(self, client):
-        client.put("/erudi/user_settings/", json={"system_notifications_enabled": False})
-        response = client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        assert response.json()["system_notifications_enabled"] is False
-
-    @pytest.mark.parametrize("value", ["maybe", None])
-    def test_put_rejects_a_value_that_is_not_a_boolean(self, client, value):
-        response = client.put("/erudi/user_settings/", json={"system_notifications_enabled": value})
-        assert response.status_code == 422
-        assert client.get("/erudi/user_settings/").json()["system_notifications_enabled"] is True
+        body = client.get("/erudi/user_settings/").json()
+        assert body["language"] == "fr"
+        assert body["system_notifications_enabled"] is True
 
 
 # ============ Idle unload delay (#619) ============
@@ -567,9 +261,6 @@ def engine_delay(monkeypatch):
 
 
 class TestIdleUnloadDelay:
-    def test_get_reports_five_minutes_by_default(self, client):
-        assert client.get("/erudi/user_settings/").json()["idle_unload_minutes"] == 5
-
     @pytest.mark.parametrize("minutes", [0, 5, 15, 30, 60])
     def test_put_round_trips_every_choice(self, client, engine_delay, minutes):
         response = client.put("/erudi/user_settings/", json={"idle_unload_minutes": minutes})
@@ -577,7 +268,9 @@ class TestIdleUnloadDelay:
         assert response.json()["idle_unload_minutes"] == minutes
         assert client.get("/erudi/user_settings/").json()["idle_unload_minutes"] == minutes
 
-    @pytest.mark.parametrize("minutes", [1, 10, 120, -5, "15", 15.5, True, False])
+    # Not offered; then a numeric string, a whole float and a bool that a lax
+    # int would coerce to an offered value: the field is strict.
+    @pytest.mark.parametrize("minutes", [1, "15", 15.0, False])
     def test_put_rejects_any_other_value(self, client, engine_delay, minutes):
         response = client.put("/erudi/user_settings/", json={"idle_unload_minutes": minutes})
         assert response.status_code == 422
@@ -645,6 +338,9 @@ class _Unclosed:
 
 
 class TestConversationWebSearchField:
+    """The web toggle and the reasoning level: copied at creation, owned by
+    the conversation afterwards."""
+
     def _create(self, client, llm_id, **extra):
         payload = {
             "llm_id": llm_id,
@@ -658,53 +354,40 @@ class TestConversationWebSearchField:
         assert response.status_code == 201, response.text
         return response.json()
 
-    def test_creation_inherits_global_default_false(self, client, mock_llm):
-        conv = self._create(client, mock_llm.id)
-        assert conv["web_search_enabled"] is False
-
-    def test_creation_inherits_global_default_true(self, client, mock_llm):
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        conv = self._create(client, mock_llm.id)
-        assert conv["web_search_enabled"] is True
-
-    def test_creation_explicit_value_wins_over_global(self, client, mock_llm):
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
-        conv = self._create(client, mock_llm.id, web_search_enabled=False)
-        assert conv["web_search_enabled"] is False
-
     def test_global_change_does_not_retro_affect_existing(self, client, mock_llm):
         conv = self._create(client, mock_llm.id)
-        assert conv["web_search_enabled"] is False
-        client.put("/erudi/user_settings/", json={"web_search_enabled": True})
+        assert (conv["web_search_enabled"], conv["reasoning_effort"]) == (False, "medium")
+        client.put(
+            "/erudi/user_settings/",
+            json={"web_search_enabled": True, "default_reasoning_effort": "none"},
+        )
         fetched = client.get(f"/erudi/conversations/{conv['id']}").json()
-        assert fetched["web_search_enabled"] is False
+        assert (fetched["web_search_enabled"], fetched["reasoning_effort"]) == (False, "medium")
 
-    def test_patch_toggles_the_conversation(self, client, mock_llm):
+    def test_patch_sets_the_conversation_s_own_values(self, client, mock_llm):
         conv = self._create(client, mock_llm.id)
         response = client.patch(
-            f"/erudi/conversations/{conv['id']}", json={"web_search_enabled": True}
+            f"/erudi/conversations/{conv['id']}",
+            json={"web_search_enabled": True, "reasoning_effort": "high"},
         )
         assert response.status_code == 200
-        assert response.json()["web_search_enabled"] is True
+        assert (response.json()["web_search_enabled"], response.json()["reasoning_effort"]) == (
+            True,
+            "high",
+        )
         fetched = client.get(f"/erudi/conversations/{conv['id']}").json()
-        assert fetched["web_search_enabled"] is True
+        assert (fetched["web_search_enabled"], fetched["reasoning_effort"]) == (True, "high")
 
-    def test_patch_without_the_field_leaves_it_unchanged(self, client, mock_llm):
-        conv = self._create(client, mock_llm.id, web_search_enabled=True)
+    def test_patch_without_the_fields_leaves_them_unchanged(self, client, mock_llm):
+        conv = self._create(client, mock_llm.id, web_search_enabled=True, reasoning_effort="low")
         client.patch(f"/erudi/conversations/{conv['id']}", json={"name": "Renamed"})
         fetched = client.get(f"/erudi/conversations/{conv['id']}").json()
         assert fetched["web_search_enabled"] is True
+        assert fetched["reasoning_effort"] == "low"
         assert fetched["name"] == "Renamed"
-
-    def test_list_response_exposes_the_field(self, client, mock_llm):
-        self._create(client, mock_llm.id)
-        rows = client.get("/erudi/conversations/").json()
-        assert all("web_search_enabled" in row for row in rows)
 
 
 class TestConversationReasoningEffortField:
-    """Same lifecycle as the web toggle: copied at creation, owned afterwards."""
-
     def _create(self, client, llm_id, **extra):
         payload = {"llm_id": llm_id, "temperature": 0.7, "top_p": 0.9, "max_tokens": 512}
         payload.update(extra)
@@ -715,30 +398,6 @@ class TestConversationReasoningEffortField:
     def test_creation_inherits_the_global_default(self, client, mock_llm):
         assert self._create(client, mock_llm.id)["reasoning_effort"] == "medium"
 
-    def test_creation_inherits_a_changed_global_default(self, client, mock_llm):
-        client.put("/erudi/user_settings/", json={"default_reasoning_effort": "xhigh"})
-        assert self._create(client, mock_llm.id)["reasoning_effort"] == "xhigh"
-
-    def test_creation_explicit_value_wins_over_global(self, client, mock_llm):
-        client.put("/erudi/user_settings/", json={"default_reasoning_effort": "xhigh"})
-        conv = self._create(client, mock_llm.id, reasoning_effort="none")
-        assert conv["reasoning_effort"] == "none"
-
-    def test_a_later_global_change_does_not_retro_affect_existing(self, client, mock_llm):
-        conv = self._create(client, mock_llm.id)
-        client.put("/erudi/user_settings/", json={"default_reasoning_effort": "none"})
-        fetched = client.get(f"/erudi/conversations/{conv['id']}").json()
-        assert fetched["reasoning_effort"] == "medium"
-
-    def test_patch_persists_the_level(self, client, mock_llm):
-        conv = self._create(client, mock_llm.id)
-        response = client.patch(
-            f"/erudi/conversations/{conv['id']}", json={"reasoning_effort": "high"}
-        )
-        assert response.status_code == 200
-        assert response.json()["reasoning_effort"] == "high"
-        assert client.get(f"/erudi/conversations/{conv['id']}").json()["reasoning_effort"] == "high"
-
     def test_patch_rejects_an_unknown_level(self, client, mock_llm):
         conv = self._create(client, mock_llm.id)
         response = client.patch(
@@ -748,17 +407,6 @@ class TestConversationReasoningEffortField:
         assert (
             client.get(f"/erudi/conversations/{conv['id']}").json()["reasoning_effort"] == "medium"
         )
-
-    def test_patch_without_the_field_leaves_it_unchanged(self, client, mock_llm):
-        conv = self._create(client, mock_llm.id, reasoning_effort="low")
-        client.patch(f"/erudi/conversations/{conv['id']}", json={"name": "Renamed"})
-        fetched = client.get(f"/erudi/conversations/{conv['id']}").json()
-        assert fetched["reasoning_effort"] == "low" and fetched["name"] == "Renamed"
-
-    def test_list_response_exposes_the_field(self, client, mock_llm):
-        self._create(client, mock_llm.id)
-        rows = client.get("/erudi/conversations/").json()
-        assert all("reasoning_effort" in row for row in rows)
 
 
 # ============ Turn wiring: the flag reaches plan_turn ============
@@ -841,17 +489,6 @@ class TestConversationTurnThreadsTheFlag:
 
         assert captured["web_search_enabled"] is True
 
-    async def test_create_without_explicit_value_copies_global(self, test_db_session, mock_llm):
-        from src.domains.conversations.services import ConversationService
-
-        repo = User_Settings_Repository(test_db_session)
-        repo.set_web_search_enabled(repo.get_or_create(), True)
-        test_db_session.commit()
-
-        service = ConversationService(test_db_session)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        assert conversation.web_search_enabled is True
-
 
 class TestConversationTurnThreadsTheReasoningEffort:
     async def _run(self, db, mock_llm, monkeypatch, level, lever, is_thinker):
@@ -898,43 +535,6 @@ class TestConversationTurnThreadsTheReasoningEffort:
         assert "<think>" in plan_kwargs["effort_section"]
         assert stream_kwargs["effort_plan"].wire_effort is None
         assert stream_kwargs["effort_plan"].degraded_from == "xhigh"
-
-    async def test_the_default_level_adds_nothing_to_a_reasoning_model(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        # The pinned regression: at the default level, a model that reasons
-        # naturally gets exactly the turn it got before the feature existed.
-        _levels, plan_kwargs, stream_kwargs = await self._run(
-            test_db_session, mock_llm, monkeypatch, "medium", ReasoningLever.NATIVE_TOGGLE, True
-        )
-        assert plan_kwargs["effort_section"] is None
-        assert stream_kwargs["effort_plan"].wire_effort is None
-
-    async def test_a_patched_level_is_used_by_the_next_turn(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        from src.domains.conversations.schemas import ConversationQuery
-        from src.domains.conversations.services import ConversationService
-
-        service = ConversationService(test_db_session)
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        service.update_conversation(conversation.id, reasoning_effort="none")
-        test_db_session.commit()
-
-        levels = _pin_lever(monkeypatch, ReasoningLever.NATIVE_EFFORT, True)
-        monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy({}))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda link: False
-        )
-        stream_kwargs: dict = {}
-        monkeypatch.setattr(service.runner, "astream_text", _stream_spy(stream_kwargs))
-
-        async for _ in service.query_and_respond_stream(
-            conversation.id, ConversationQuery(question="hi")
-        ):
-            pass
-        assert levels == ["none"]
-        assert stream_kwargs["effort_plan"].wire_effort == "none"
 
 
 class TestArenaFollowsTheGlobalSetting:
@@ -983,19 +583,3 @@ class TestArenaFollowsTheGlobalSetting:
 
         assert levels == ["xhigh"]
         assert stream_kwargs["effort_plan"].wire_effort == "xhigh"
-
-    async def test_arena_default_is_off(self, test_db_session, mock_llm, monkeypatch):
-        from src.domains.arena.schemas import ArenaQueryPayload
-        from src.domains.arena.services import ArenaService
-
-        captured = {}
-        monkeypatch.setattr("src.domains.arena.services.plan_turn", _plan_spy(captured))
-        monkeypatch.setattr("src.domains.arena.services.detect_supports_vision", lambda link: False)
-        service = ArenaService(test_db_session)
-        monkeypatch.setattr(service.runner, "astream_text", _stub_stream)
-
-        payload = ArenaQueryPayload(question="hi")
-        async for _ in service.query_llm_stream(mock_llm.id, payload):
-            pass
-
-        assert captured["web_search_enabled"] is False

@@ -158,7 +158,10 @@ describe("ModelPicker", () => {
     setup({ models: [MODELS[2]], modelName: "", attention: true });
     await user.click(screen.getByRole("button", { name: "Please select a model" }));
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(screen.getByText(/Open Models to download one/)).toBeTruthy();
+    // It points to Models, not to a re-bind.
+    expect(
+      screen.getByText("No installed model can be used. Open Models to download one.")
+    ).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByText(/Open Models to download one/)).toBeNull();
   });
@@ -204,14 +207,6 @@ describe("ModelPicker", () => {
     );
     expect(document.activeElement).toBe(fallback.current);
   });
-
-  it("points to Models, not to a re-bind, when nothing can be offered", () => {
-    setup({ models: [MODELS[2]], modelName: "", attention: true, currentId: null });
-    fireEvent.click(screen.getByRole("button", { name: "Please select a model" }));
-    expect(
-      screen.getByText("No installed model can be used. Open Models to download one.")
-    ).toBeTruthy();
-  });
 });
 
 describe("ModelPicker name layout (#754)", () => {
@@ -228,13 +223,5 @@ describe("ModelPicker name layout (#754)", () => {
     // its content (the measured cause of the ellipsis).
     expect(trigger().className).not.toContain("max-w-full");
     expect(trigger().parentElement.className).not.toContain("max-w-full");
-  });
-
-  it("does the same in the attention state", () => {
-    setup({ attention: true });
-    const nameSpan = screen.getByText("Please select a model", { selector: "button span" });
-    expect(nameSpan.className).not.toContain("truncate");
-    expect(nameSpan.className).toContain("break-words");
-    expect(nameSpan.className).toContain("text-red-400");
   });
 });

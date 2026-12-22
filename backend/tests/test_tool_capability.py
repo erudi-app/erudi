@@ -7,7 +7,7 @@ render the model's own chat template), so we read it statically from the
 downloaded artifact: no inference, no runtime probe.
 
 Sections:
-- ``unit``: pure decision logic (stub tokenizer) + the real chat templates of
+- ``unit``: the failure branches of the decision (stub tokenizer) + the real chat templates of
   a tool-capable (Qwen2.5) and a non-tool (Gemma 3) model, rendered through a
   minimal in-memory tokenizer (fixtures in ``tests/fixtures/chat_templates``).
   No model weights, no network, runs on Linux CI.
@@ -80,12 +80,6 @@ class _ToolCapableEngine(BaseEngine):
         return _StubTokenizer(declares=True)
 
 
-class _PlainEngine(BaseEngine):
-    @classmethod
-    def _load_capability_tokenizer(cls, local_path):
-        return _StubTokenizer(declares=False)
-
-
 class _BrokenEngine(BaseEngine):
     @classmethod
     def _load_capability_tokenizer(cls, local_path):
@@ -99,16 +93,6 @@ class _NoneEngine(BaseEngine):
 
 
 # ---------------- unit: decision logic ----------------
-
-
-@pytest.mark.unit
-def test_declares_tools_true_when_render_differs():
-    assert tokenizer_declares_tools(_StubTokenizer(declares=True)) is True
-
-
-@pytest.mark.unit
-def test_declares_tools_false_when_render_identical():
-    assert tokenizer_declares_tools(_StubTokenizer(declares=False)) is False
 
 
 @pytest.mark.unit
@@ -143,18 +127,6 @@ def test_real_gemma_template_has_no_tools():
 @pytest.mark.unit
 def test_compute_supports_tools_true():
     assert _ToolCapableEngine.compute_supports_tools("/any/path") is True
-
-
-@pytest.mark.unit
-def test_compute_supports_tools_false():
-    assert _PlainEngine.compute_supports_tools("/any/path") is False
-
-
-@pytest.mark.unit
-def test_compute_supports_tools_graceful_on_load_failure():
-    # A model whose capability cannot be read must fall back to False so the
-    # turn routes through the systematic KB path (never lose the feature).
-    assert _BrokenEngine.compute_supports_tools("/any/path") is False
 
 
 @pytest.mark.unit

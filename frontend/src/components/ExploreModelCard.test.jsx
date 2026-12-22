@@ -105,43 +105,23 @@ describe("ExploreModelCard installed state (#348)", () => {
     expect(onDownload).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   });
-
-  it("still offers Download for a model that is not installed", () => {
-    const onDownload = vi.fn();
-    render(<ExploreModelCard model={baseModel} onDownload={onDownload} />);
-
-    const button = screen.getByRole("button", { name: "Download" });
-    expect(button.disabled).toBe(false);
-    fireEvent.click(button);
-    expect(onDownload).toHaveBeenCalledWith(baseModel);
-  });
 });
 
+// Which sizes count as very small is utils/modelCapabilities.test.js's
+// (isVerySmallModel); the card only shows or hides the note.
 describe("ExploreModelCard very small model note (#381)", () => {
   const noteId = "small-model-note";
 
-  it.each([0.6, 1.7, 0.27])("shows the note for a %sB catalog model", (paramSize) => {
-    render(<ExploreModelCard model={{ ...baseModel, param_size: paramSize }} />);
+  it("shows the note for a 0.6B catalog model", () => {
+    render(<ExploreModelCard model={{ ...baseModel, param_size: 0.6 }} />);
     const note = screen.getByTestId(noteId);
     expect(note.textContent).toMatch(/Very small model/);
     expect(note.textContent).toMatch(/tool use, knowledge-base search and multi-step reasoning/);
     expect(note.textContent).toMatch(/below ~4B/);
   });
 
-  it("falls back to the parameters string when param_size is unmeasured", () => {
-    render(
-      <ExploreModelCard model={{ ...baseModel, param_size: undefined, parameters: "0.6B" }} />
-    );
-    expect(screen.getByTestId(noteId)).toBeTruthy();
-  });
-
-  it.each([4, 7])("does not show the note for a %sB model", (paramSize) => {
-    render(<ExploreModelCard model={{ ...baseModel, param_size: paramSize }} />);
-    expect(screen.queryByTestId(noteId)).toBeNull();
-  });
-
-  it("does not show the note when the size is unknown", () => {
-    render(<ExploreModelCard model={{ ...baseModel, param_size: undefined }} />);
+  it("does not show the note for a 4B model", () => {
+    render(<ExploreModelCard model={{ ...baseModel, param_size: 4 }} />);
     expect(screen.queryByTestId(noteId)).toBeNull();
   });
 });
@@ -150,10 +130,5 @@ describe("ExploreModelCard publication date (#561)", () => {
   it("shows the month and year when the date is known", () => {
     render(<ExploreModelCard model={{ ...baseModel, publishedAt: "2026-03-04T10:00:00+00:00" }} />);
     expect(screen.getByText("Published March 2026")).toBeTruthy();
-  });
-
-  it("shows nothing when the date is unknown", () => {
-    render(<ExploreModelCard model={{ ...baseModel, publishedAt: null }} />);
-    expect(screen.queryByText(/Published/)).toBeNull();
   });
 });

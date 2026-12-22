@@ -7,18 +7,12 @@ import LoadingScreen from "./LoadingScreen.jsx";
 afterEach(cleanup);
 
 describe("LoadingScreen", () => {
-  it("shows a human label for the current phase", () => {
-    render(<LoadingScreen phase="preparing_database" firstRun={false} />);
+  // The phase names the backend emits (backend/run.py, the lifespan); the
+  // generic "Starting" line for an absent phase: App.test.jsx.
+  it("shows a human label for the current phase, crash recovery included", () => {
+    const { rerender } = render(<LoadingScreen phase="preparing_database" firstRun={false} />);
     expect(screen.getByText(/Preparing the database/i)).toBeTruthy();
-  });
-
-  it("falls back to a generic label for an unknown/absent phase", () => {
-    render(<LoadingScreen phase={null} firstRun={false} />);
-    expect(screen.getByText(/Starting Erudi/i)).toBeTruthy();
-  });
-
-  it("labels the crash-recovery phase", () => {
-    render(<LoadingScreen phase="recovering_database" firstRun={false} />);
+    rerender(<LoadingScreen phase="recovering_database" firstRun={false} />);
     expect(screen.getByText(/Recovering the database/i)).toBeTruthy();
   });
 

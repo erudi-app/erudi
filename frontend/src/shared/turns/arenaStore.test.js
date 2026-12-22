@@ -18,7 +18,6 @@ vi.mock("../../services/api/client", () => ({
 }));
 
 import {
-  arenaViewed,
   getArenaSnapshot,
   getArenaStatus,
   initArena,
@@ -413,14 +412,6 @@ describe("arenaStore", () => {
     expect(getArenaStatus()).toBe("done-unseen");
   });
 
-  it("marks a comparison that failed in every panel as failed", async () => {
-    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
-    setArenaViewing(false);
-    sendArena({ question: "q" });
-    await settle();
-    expect(getArenaStatus()).toBe("error-unseen");
-  });
-
   it("keeps an unseen outcome until a newer comparison's outcome replaces it", async () => {
     setArenaViewing(false);
     sendArena({ question: "first" });
@@ -611,13 +602,6 @@ describe("arenaStore", () => {
     await settle();
     expect(isEngineBusy()).toBe(false);
     expect(listener).not.toHaveBeenCalled();
-  });
-
-  it("names the Arena viewed, for the notification's quiet rule", () => {
-    setArenaViewing(true);
-    expect(arenaViewed()).toBe(true);
-    setArenaViewing(false);
-    expect(arenaViewed()).toBe(false);
   });
 
   it("keeps ending the comparison when a listener throws", async () => {

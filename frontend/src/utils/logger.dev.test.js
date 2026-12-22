@@ -3,8 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Dev-only logger behavior needs NODE_ENV=development at module load, so the
-// module is re-imported fresh per test. Also pins the last-resort
-// "[unserializable]" path (data whose JSON AND String conversions both throw).
+// module is re-imported fresh per test.
 
 let sendSpy;
 
@@ -36,25 +35,5 @@ describe("logger in development", () => {
     expect(console.log).toHaveBeenCalledWith("[DevNS] info message");
     const debugEntry = sendSpy.mock.calls.map(([e]) => e).find((e) => e.level === "debug");
     expect(debugEntry).toMatchObject({ ns: "DevNS", msg: "debug message" });
-  });
-});
-
-describe("logger serialization last resort", () => {
-  it("labels data that can be neither JSON- nor String-serialized", async () => {
-    const { createLogger } = await import("./logger.js");
-    const log = createLogger("NS");
-
-    const evil = {
-      toJSON() {
-        throw new Error("no json");
-      },
-      toString() {
-        throw new Error("no string");
-      },
-    };
-    log.error("bad data", evil);
-
-    const entry = sendSpy.mock.calls.map(([e]) => e).find((e) => e.msg === "bad data");
-    expect(entry.data).toBe("[unserializable]");
   });
 });

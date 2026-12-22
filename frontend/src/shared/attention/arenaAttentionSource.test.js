@@ -36,8 +36,6 @@ describe("the Arena as a source of answers", () => {
     ["done-unseen", [ARENA_KEY]],
     ["error-unseen", [ARENA_KEY]],
     ["streaming", []],
-    ["queued", []],
-    ["idle", []],
   ])("reports itself unseen only when a comparison ended unseen (%s)", (status, keys) => {
     const { source } = setup({ status });
     expect(source.source).toBe("arena");

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import i18n from "../i18n";
-import { displayModelSize, parseSizeGb } from "./modelSize";
+import { displayModelSize } from "./modelSize";
 
 // The size line on installed cards and in the details modal comes from the
 // backend's metadata string ("Size: ~0.7 GB"), which is English regardless of
@@ -13,27 +13,6 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await i18n.changeLanguage("en");
-});
-
-describe("parseSizeGb", () => {
-  it("reads a precise and an approximate size", () => {
-    expect(parseSizeGb("4.5 GB")).toEqual({ minGb: 4.5, maxGb: 4.5, approximate: false });
-    expect(parseSizeGb("~0.7 GB")).toEqual({ minGb: 0.7, maxGb: 0.7, approximate: true });
-    expect(parseSizeGb("  ~13.5GB ")).toEqual({ minGb: 13.5, maxGb: 13.5, approximate: true });
-  });
-
-  it("reads a range estimate", () => {
-    expect(parseSizeGb("~3.0-4.0 GB")).toEqual({ minGb: 3, maxGb: 4, approximate: true });
-  });
-
-  it("returns null for anything else", () => {
-    expect(parseSizeGb("Unknown")).toBeNull();
-    expect(parseSizeGb("Inconnu")).toBeNull();
-    expect(parseSizeGb("")).toBeNull();
-    expect(parseSizeGb(undefined)).toBeNull();
-    expect(parseSizeGb(42)).toBeNull();
-    expect(parseSizeGb("700 MB")).toBeNull();
-  });
 });
 
 describe("displayModelSize", () => {
@@ -54,6 +33,7 @@ describe("displayModelSize", () => {
     expect(displayModelSize({ size: "4.5 GB" })).toBe("4,5 Go");
     expect(displayModelSize({ size: "~0.7 GB" })).toBe("~0,7 Go");
     expect(displayModelSize({ size: "~3.0-4.0 GB" })).toBe("~3-4 Go");
+    expect(displayModelSize({ size: "  ~13.5GB " })).toBe("~13,5 Go");
   });
 
   it("falls back to the footprint estimate from the parameter count", () => {
@@ -64,6 +44,9 @@ describe("displayModelSize", () => {
 
   it("returns null when nothing is known", () => {
     expect(displayModelSize({ size: "Unknown" })).toBeNull();
+    expect(displayModelSize({ size: "Inconnu" })).toBeNull();
+    expect(displayModelSize({ size: "700 MB" })).toBeNull();
+    expect(displayModelSize({ size: 42 })).toBeNull();
     expect(displayModelSize({})).toBeNull();
     expect(displayModelSize(null)).toBeNull();
   });

@@ -18,13 +18,15 @@ import {
   subscribeNetworkStatus,
 } from "./networkStatus";
 
+// The OS link and a failed request driving the pill, both ways, are pinned
+// through the component that reads them: ConnectionStatus.test.jsx
+// ("ConnectionStatus connectivity signal") and client.connectivity.test.js.
+
 /** Set navigator.onLine and fire the matching window event, as a browser does. */
 function setLink(up) {
   Object.defineProperty(window.navigator, "onLine", { value: up, configurable: true });
   window.dispatchEvent(new window.Event(up ? "online" : "offline"));
 }
-
-let unsubscribe = null;
 
 beforeEach(() => {
   setLink(true);
@@ -32,66 +34,17 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (unsubscribe) unsubscribe();
-  unsubscribe = null;
   setLink(true);
   reportNetworkSuccess();
 });
 
 describe("networkStatus", () => {
-  it("reads online from the operating system, with no request", () => {
-    expect(isNetworkOnline()).toBe(true);
-    setLink(false);
-    expect(isNetworkOnline()).toBe(false);
-  });
-
-  it("tells subscribers the moment the link drops or comes back", () => {
-    const seen = [];
-    unsubscribe = subscribeNetworkStatus((online) => seen.push(online));
-
-    setLink(false);
-    setLink(true);
-
-    expect(seen).toEqual([false, true]);
-  });
-
-  it("believes a failed request even while the machine claims a link", () => {
-    const seen = [];
-    unsubscribe = subscribeNetworkStatus((online) => seen.push(online));
-
-    reportNetworkFailure();
-
-    expect(isNetworkOnline()).toBe(false);
-    expect(seen).toEqual([false]);
-  });
-
-  it("recovers once a request goes through again", () => {
-    reportNetworkFailure();
-    expect(isNetworkOnline()).toBe(false);
-
-    reportNetworkSuccess();
-
-    expect(isNetworkOnline()).toBe(true);
-  });
-
   it("clears a past request failure when the link comes back", () => {
     reportNetworkFailure();
     setLink(false);
     setLink(true);
 
     expect(isNetworkOnline()).toBe(true);
-  });
-
-  it("does not repeat itself when the same signal arrives twice", () => {
-    const seen = [];
-    unsubscribe = subscribeNetworkStatus((online) => seen.push(online));
-
-    reportNetworkFailure();
-    reportNetworkFailure();
-    reportNetworkSuccess();
-    reportNetworkSuccess();
-
-    expect(seen).toEqual([false, true]);
   });
 
   it("stops calling a listener that unsubscribed", () => {

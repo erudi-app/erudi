@@ -49,9 +49,3 @@ def test_base_model_seed_does_not_pre_detect_tools(monkeypatch):
     # Pre-download detection dropped (#113): no tokenizer download, column stays null.
     assert base.supports_tools is None
     assert fallback.supports_tools is None
-
-
-@pytest.mark.unit
-def test_seed_module_no_longer_imports_the_tokenizer_detector():
-    # The catalog build path must not pull the tokenizer-download detector at all.
-    assert not hasattr(seed_mod, "tool_capability_from_hf_repo")

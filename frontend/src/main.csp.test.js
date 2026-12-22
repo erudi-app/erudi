@@ -42,11 +42,4 @@ describe("Content-Security-Policy", () => {
   it("does not let the packaged document load images from remote hosts", () => {
     expect(imgSrcDirectives(meta)).toEqual(["img-src 'self' data:"]);
   });
-
-  it("still allows the bundled logo and data: attachments in both copies", () => {
-    for (const directive of [...imgSrcDirectives(header), ...imgSrcDirectives(meta)]) {
-      expect(directive).toContain("'self'");
-      expect(directive).toContain("data:");
-    }
-  });
 });

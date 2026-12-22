@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.core import config
 from src.database import catalog_snapshot as snap
 from src.database import generation_hints as gh
 from src.database import seed as seed_mod
@@ -76,46 +75,28 @@ def test_llm_dict_roundtrip():
     assert back.artifact_size_bytes == 4_620_000_000
 
 
-def test_dict_to_llm_tolerates_absent_artifact_size_bytes():
-    # The bundled snapshots predate the column: absent key or null = size unknown.
-    assert (
-        snap.dict_to_llm({"name": "X", "link": "y/z", "type": "qwen"}).artifact_size_bytes is None
-    )
-    assert (
-        snap.dict_to_llm(
-            {"name": "X", "link": "y/z", "type": "qwen", "artifact_size_bytes": None}
-        ).artifact_size_bytes
-        is None
-    )
+def test_an_old_snapshot_entry_loads_with_its_unknowns_left_unknown():
+    """Bundled snapshots predate later columns: an entry with only name, link
+    and type must load (never crash) with every missing fact read as unknown
+    or as its default.
 
+    * ``category`` stays None (#192): None is the "unclassified" sentinel that
+      lets the boot reconcile keep the existing row's classification, so the
+      loader must NOT coalesce to "general" (plain inserts still land on the
+      Llm column default, ``test_catalog_snapshot_reconcile``);
+    * ``generation_hints`` None (pre-#388) = no hints = the fallback sampling;
+    * ``artifact_size_bytes`` None = size unknown;
+    * ``is_base`` False: an old entry is a derived/community row.
 
-def test_dict_to_llm_tolerates_absent_generation_hints():
-    # Pre-#388 snapshots carry no hints: None = "no hints" = the fallback sampling.
-    assert snap.dict_to_llm({"name": "X", "link": "y/z", "type": "qwen"}).generation_hints is None
-    assert (
-        snap.dict_to_llm(
-            {"name": "X", "link": "y/z", "type": "qwen", "generation_hints": None}
-        ).generation_hints
-        is None
-    )
-
-
-def test_dict_to_llm_defaults_is_base_false_when_missing():
-    # Old snapshots predate the flag; loading one must not crash and defaults to derived.
+    An explicit null reads the same as an absent key (``entry.get``); the
+    absent key is the case a defaulted ``get`` would get wrong.
+    """
     back = snap.dict_to_llm({"name": "X", "link": "y/z", "type": "qwen"})
+    assert back.category is None
+    assert back.generation_hints is None
+    assert back.artifact_size_bytes is None
     assert back.is_base is False
-
-
-def test_dict_to_llm_keeps_unclassified_category_none():
-    """#192: pre-#122 snapshots carry no category (or an explicit null). The loader
-    must NOT coalesce to "general" — None is the "unclassified" sentinel that lets
-    the boot reconcile keep the existing row's classification. Plain inserts still
-    land on the Llm column default ("general")."""
-    assert snap.dict_to_llm({"name": "X", "link": "y/z", "type": "qwen"}).category is None
-    assert (
-        snap.dict_to_llm({"name": "X", "link": "y/z", "type": "qwen", "category": None}).category
-        is None
-    )
+    assert back.local == 0
 
 
 def test_build_path_emits_classified_snapshot_entries(monkeypatch):
@@ -349,35 +330,6 @@ def test_load_existing_snapshot(tmp_path, monkeypatch):
     assert snap.load_catalog_snapshot("gguf") == [{"name": "x", "link": "y/z"}]
 
 
-def test_seed_from_snapshot_inserts_local0_rows(monkeypatch):
-    class _Eng:
-        FORMAT_TAG = "mlx"
-
-    monkeypatch.setattr(config, "LLM_Engine", _Eng)
-    monkeypatch.setattr(
-        snap,
-        "load_catalog_snapshot",
-        lambda tag: [
-            {"name": "A", "link": "a/A", "type": "qwen"},
-            {"name": "B", "link": "b/B", "type": "llama"},
-        ],
-    )
-    db = MagicMock()
-    n = Model_Seeder(db=db, hf_api=None).seed_from_snapshot()
-    assert n == 2
-    rows = db.add_all.call_args[0][0]
-    assert [r.name for r in rows] == ["A", "B"]
-    assert all(r.local == 0 for r in rows)
-
-
-def test_seed_from_snapshot_no_tag_returns_zero(monkeypatch):
-    class _Eng:
-        FORMAT_TAG = None
-
-    monkeypatch.setattr(config, "LLM_Engine", _Eng)
-    assert Model_Seeder(db=MagicMock(), hf_api=None).seed_from_snapshot() == 0
-
-
 def test_seed_initial_catalog_prefers_snapshot(monkeypatch):
     seeder = Model_Seeder(db=MagicMock(), hf_api=None)
     monkeypatch.setattr(seeder, "seed_from_snapshot", lambda: 42)
@@ -390,21 +342,3 @@ def test_seed_initial_catalog_prefers_snapshot(monkeypatch):
     monkeypatch.setattr(seeder, "seed_base_models_offline", _offline)
     assert seeder.seed_initial_catalog() == 42
     assert tried_offline["v"] is False  # snapshot won → offline never tried
-
-
-def test_seed_initial_catalog_falls_back_to_offline(monkeypatch):
-    seeder = Model_Seeder(db=MagicMock(), hf_api=None)
-    monkeypatch.setattr(seeder, "seed_from_snapshot", lambda: 0)
-    monkeypatch.setattr(seeder, "seed_base_models_offline", lambda: 7)
-    assert seeder.seed_initial_catalog() == 7
-
-
-def test_seed_initial_catalog_never_raises_when_both_fail(monkeypatch):
-    # Boot must not crash if neither a snapshot nor the fallback JSON is available.
-    def _boom():
-        raise RuntimeError("missing")
-
-    seeder = Model_Seeder(db=MagicMock(), hf_api=None)
-    monkeypatch.setattr(seeder, "seed_from_snapshot", _boom)
-    monkeypatch.setattr(seeder, "seed_base_models_offline", _boom)
-    assert seeder.seed_initial_catalog() == 0

@@ -12,7 +12,7 @@ function deferred() {
 }
 
 describe("singleFlight", () => {
-  it("hands a call made while one is running the same promise, without a second run", async () => {
+  it("hands a call made while one is running the same promise, and runs again once it resolved", async () => {
     const run = deferred();
     const fn = vi.fn(() => run.promise);
     const once = singleFlight(fn);
@@ -24,15 +24,8 @@ describe("singleFlight", () => {
     expect(second).toBe(first);
     run.resolve({ ok: true });
     await expect(first).resolves.toEqual({ ok: true });
-  });
 
-  it("runs again once the previous run has settled", async () => {
-    const fn = vi.fn(async () => "done");
-    const once = singleFlight(fn);
-
-    await once();
-    await once();
-
+    once();
     expect(fn).toHaveBeenCalledTimes(2);
   });
 

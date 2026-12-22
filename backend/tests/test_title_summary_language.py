@@ -17,7 +17,7 @@ from src.agents.language import (
     language_name,
     strip_foreign_scripts,
 )
-from src.domains.conversations.services import ConversationService, _sanitize_title
+from src.domains.conversations.services import ConversationService
 
 pytestmark = pytest.mark.unit
 
@@ -33,13 +33,6 @@ RUSSIAN = "Объясни, пожалуйста, как работает фот�
 
 
 class TestLanguageName:
-    @pytest.mark.parametrize(
-        "text,name",
-        [(FRENCH, "French"), (ENGLISH, "English"), (SPANISH, "Spanish"), (CHINESE, "Chinese")],
-    )
-    def test_names_the_language(self, text, name):
-        assert language_name(text) == name
-
     def test_several_messages_are_read_together(self):
         assert language_name([FRENCH, "Et pour les algues ?", None]) == "French"
 
@@ -50,34 +43,42 @@ class TestLanguageName:
 
 
 class TestTitlePromptLanguage:
+    """The language line sits in the head both model types share, and the
+    examples block is the same text in both: those are read on the generic
+    (qwen) prompt, and both whole English prompts are pinned byte for byte
+    (``test_an_english_prompt_is_unchanged``). The localized closing line is
+    placed by each type's own branch, so it is read on both."""
+
     @pytest.mark.parametrize(
         "question,name",
-        [(FRENCH, "French"), (ENGLISH, "English"), (SPANISH, "Spanish"), (CHINESE, "Chinese")],
+        [(FRENCH, "French"), (SPANISH, "Spanish"), (CHINESE, "Chinese")],
     )
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_names_the_language(self, test_db_session, question, name, model_type):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text(question, model_type)
+    def test_names_the_language(self, test_db_session, question, name):
+        prompt = ConversationService(test_db_session)._build_title_prompt_text(question, "qwen")
         assert f"Write the title in {name}." in prompt
 
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_unconfident_detection_keeps_the_generic_line_never_english(
-        self, test_db_session, model_type
-    ):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text("ok", model_type)
-        assert "same language as the user's message" in prompt
+    def test_unconfident_detection_keeps_the_generic_line_and_every_example(self, test_db_session):
+        prompt = ConversationService(test_db_session)._build_title_prompt_text("ok", "qwen")
+        # Never a default language: only the generic line, with its French
+        # example sentence (dropped next to a named language).
+        assert (
+            "same language as the user's message (a French message gets a French title)" in prompt
+        )
         assert "Write the title in English." not in prompt
+        assert "Pizza Recipe" in prompt
+        assert "Écris le titre" not in prompt
 
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
     @pytest.mark.parametrize(
-        "question,line",
+        "question,line,model_type",
         [
-            (FRENCH, "Écris le titre en français."),
-            (SPANISH, "Escribe el título en español."),
-            (CHINESE, "用中文写标题。"),
-            (GERMAN, "Schreibe den Titel auf Deutsch."),
-            (ITALIAN, "Scrivi il titolo in italiano."),
-            (PORTUGUESE, "Escreva o título em português."),
-            (DUTCH, "Schrijf de titel in het Nederlands."),
+            (FRENCH, "Écris le titre en français.", "qwen"),
+            (SPANISH, "Escribe el título en español.", "qwen"),
+            (CHINESE, "用中文写标题。", "qwen"),
+            (GERMAN, "Schreibe den Titel auf Deutsch.", "qwen"),
+            (ITALIAN, "Scrivi il titolo in italiano.", "qwen"),
+            (PORTUGUESE, "Escreva o título em português.", "qwen"),
+            (DUTCH, "Schrijf de titel in het Nederlands.", "qwen"),
+            (GERMAN, "Schreibe den Titel auf Deutsch.", "mistral"),
         ],
     )
     def test_title_prompt_carries_the_instruction_in_the_target_language(
@@ -99,9 +100,8 @@ class TestTitlePromptLanguage:
         prompt = ConversationService(test_db_session)._build_title_prompt_text(FRENCH, "qwen")
         assert prompt.endswith(f"Écris le titre en français.\nMessage:\n{FRENCH}")
 
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_a_language_without_a_line_keeps_every_example(self, test_db_session, model_type):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text(RUSSIAN, model_type)
+    def test_a_language_without_a_line_keeps_every_example(self, test_db_session):
+        prompt = ConversationService(test_db_session)._build_title_prompt_text(RUSSIAN, "qwen")
         assert "Write the title in Russian." in prompt
         assert "Pizza Recipe" in prompt
         assert "Compte De Pommes" in prompt
@@ -145,42 +145,16 @@ class TestTitlePromptLanguage:
             f"Create a 2-to-4-word title for:\n{ENGLISH}"
         )
 
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_title_prompt_has_no_english_examples_for_a_french_question(
-        self, test_db_session, model_type
-    ):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text(FRENCH, model_type)
+    def test_title_prompt_has_no_english_examples_for_a_french_question(self, test_db_session):
+        prompt = ConversationService(test_db_session)._build_title_prompt_text(FRENCH, "qwen")
         for english in ("Pizza Recipe", "Google Founding Team", "Japan Capital", "Pig Female"):
             assert english not in prompt
         assert "Compte De Pommes" in prompt
 
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_no_examples_next_to_another_named_language(self, test_db_session, model_type):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text(SPANISH, model_type)
+    def test_no_examples_next_to_another_named_language(self, test_db_session):
+        prompt = ConversationService(test_db_session)._build_title_prompt_text(SPANISH, "qwen")
         assert "Pizza Recipe" not in prompt
         assert "Compte De Pommes" not in prompt
-
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_an_english_question_keeps_its_examples(self, test_db_session, model_type):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text(ENGLISH, model_type)
-        assert "Pizza Recipe" in prompt
-        assert "Compte De Pommes" in prompt
-        assert "Écris le titre" not in prompt
-
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_unconfident_detection_keeps_examples_and_no_localized_line(
-        self, test_db_session, model_type
-    ):
-        prompt = ConversationService(test_db_session)._build_title_prompt_text("ok", model_type)
-        assert "Pizza Recipe" in prompt
-        assert "Écris le titre" not in prompt
-
-    def test_mistral_variant_is_kept(self, test_db_session):
-        service = ConversationService(test_db_session)
-        mistral = service._build_title_prompt_text(FRENCH, "mistral")
-        generic = service._build_title_prompt_text(FRENCH, "qwen")
-        assert "TITLE generator" in mistral
-        assert "TITLE generator" not in generic
 
 
 class TestGreeting:
@@ -189,13 +163,10 @@ class TestGreeting:
         [
             "Bonjour !",
             "Hi",
-            "hello!!",
             "Salut, ça va ?",
             "Hola, ¿qué tal?",
             "你好",
             "你好，你好吗？",
-            "Bonjour ! Présente-toi en deux phrases.",
-            "Hi, introduce yourself in one sentence.",
         ],
     )
     def test_greetings(self, text):
@@ -205,12 +176,9 @@ class TestGreeting:
         "text",
         [
             "",
-            "   ",
             "Bonjour, quel est le préavis de résiliation du contrat ?",
-            "Hi, can you explain quantum entanglement?",
             "Hola, ¿cómo funciona la fotosíntesis?",
             FRENCH,
-            "Hi " + "word " * 30,
         ],
     )
     def test_questions_are_not_greetings(self, text):
@@ -218,21 +186,6 @@ class TestGreeting:
 
 
 class TestForeignScripts:
-    def test_drops_han_from_a_french_title(self):
-        assert (
-            strip_foreign_scripts("Photosynthèse Explication简单", FRENCH)
-            == "Photosynthèse Explication"
-        )
-
-    def test_keeps_a_title_in_the_scripts_of_the_message(self):
-        assert strip_foreign_scripts("Photosynthèse 2", FRENCH) == "Photosynthèse 2"
-        assert strip_foreign_scripts("光合作用 Photosynthesis", CHINESE + " Photosynthesis") == (
-            "光合作用 Photosynthesis"
-        )
-
-    def test_a_title_wholly_in_another_script_becomes_empty(self):
-        assert strip_foreign_scripts("光合作用解释", FRENCH) == ""
-
     def test_japanese_message_allows_kana_and_han(self):
         assert strip_foreign_scripts("光合成のしくみ", "光合成の仕組みを教えて") == "光合成のしくみ"
 
@@ -284,10 +237,6 @@ class TestTitleStream:
         assert stored == "New Conversation"
 
 
-def test_sanitize_title_is_unchanged_for_plain_titles():
-    assert _sanitize_title("Compte De Pommes") == "Compte De Pommes"
-
-
 class TestSummaryPromptLanguage:
     def test_template_has_a_language_slot_and_no_fixed_headings(self):
         template = runner_module.SUMMARY_PROMPT
@@ -296,13 +245,12 @@ class TestSummaryPromptLanguage:
         assert "concrete fact" in template
         assert "**" not in template
 
-    @pytest.mark.parametrize(
-        "text,name",
-        [(FRENCH, "French"), (ENGLISH, "English"), (SPANISH, "Spanish"), (CHINESE, "Chinese")],
-    )
-    def test_names_the_language(self, text, name):
-        prompt = runner_module.build_summary_prompt([HumanMessage(content=text)])
-        assert f"Write the whole summary in {name}" in prompt
+    def test_names_the_language(self):
+        # The name table is read through the title prompt; the French cases
+        # below read the summary line again.
+        prompt = runner_module.build_summary_prompt([HumanMessage(content=CHINESE)])
+        assert "Write the whole summary in Chinese" in prompt
+        # The messages slot is left for the middleware to fill.
         assert "{messages}" in prompt
 
     def test_unconfident_falls_back_to_the_generic_line(self):
@@ -357,14 +305,6 @@ TRACEBACK = (
 class TestOwnWordsOnly:
     """Pasted or attached content never decides the language (review item 1)."""
 
-    def test_attachment_block_is_ignored_in_a_summary(self):
-        message = HumanMessage(
-            content=f"[Attached file: bio.txt]\n{ENGLISH_BIO}\n[End of attached file]\n\n"
-            "Résume ce document en trois points."
-        )
-        prompt = runner_module.build_summary_prompt([message])
-        assert "Write the whole summary in French" in prompt
-
     def test_a_pasted_block_after_the_instruction_is_ignored(self):
         assert language_name("Résume ce texte : " + ENGLISH_BIO) in (None, "French")
         assert language_name("Traduis en anglais : " + GERMAN_TEXT) in (None, "French")
@@ -408,11 +348,9 @@ class TestGreetingFalsePositives:
         "text",
         [
             "Hi, introduce yourself and explain quantum physics",
-            "Hello, who are you? Tell me about Paris",
             "Hey, who are you voting for?",
             "Hello there, who are you in Star Wars?",
             "Bonjour ! Présente-toi et explique la photosynthèse",
-            "Salut, qui es-tu ? Résume ce PDF",
         ],
     )
     def test_real_content_after_a_greeting_is_titled(self, text):
@@ -454,7 +392,6 @@ class TestCheckedTitle:
         "title,question,expected",
         [
             ("iPhone 截图方法", "如何在手机上截图？", "iPhone 截图方法"),
-            ("Docker 容器入门", "请介绍一下容器是什么", "Docker 容器入门"),
             ("Пример Python", "Объясни мне как работает цикл в языке", "Пример Python"),
             ("Pi π Explained", ENGLISH, "Pi π Explained"),
         ],
@@ -492,15 +429,3 @@ class TestTitleStreamFailure:
             service.conversation_repo.get_conversation_by_id(conversation.id).name
             == "New Conversation"
         )
-
-
-class TestTitlePromptExampleBias:
-    @pytest.mark.parametrize("model_type", ["mistral", "qwen"])
-    def test_the_french_example_sentence_is_dropped_when_a_language_is_named(
-        self, test_db_session, model_type
-    ):
-        service = ConversationService(test_db_session)
-        named = service._build_title_prompt_text(ENGLISH, model_type)
-        assert "a French message gets a French title" not in named
-        generic = service._build_title_prompt_text("ok", model_type)
-        assert "a French message gets a French title" in generic

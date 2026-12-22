@@ -48,6 +48,7 @@ async def test_an_exception_in_the_source_surfaces_unchanged_with_its_traceback(
 
     async def failing_source():
         yield "first"
+        yield "second"
         raise error
 
     got = []
@@ -55,24 +56,11 @@ async def test_an_exception_in_the_source_surfaces_unchanged_with_its_traceback(
         async for item in isolated_stream(failing_source):
             got.append(item)
 
-    assert got == ["first"]
+    # Every item produced before the exception is delivered first.
+    assert got == ["first", "second"]
     assert excinfo.value is error
     frames = [frame.name for frame in traceback.extract_tb(excinfo.value.__traceback__)]
     assert "failing_source" in frames
-
-
-async def test_items_produced_before_an_exception_are_all_delivered_first():
-    async def source():
-        yield 1
-        yield 2
-        raise ValueError("after two")
-
-    got = []
-    with pytest.raises(ValueError):
-        async for item in isolated_stream(source):
-            got.append(item)
-
-    assert got == [1, 2]
 
 
 async def test_closing_the_consumer_closes_the_source_before_aclose_returns():

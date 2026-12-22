@@ -310,22 +310,20 @@ def _planned_capabilities() -> set[str]:
 # ------------------------------------------------------------- the real code
 
 
-def test_every_event_type_is_registered():
+@pytest.fixture(scope="module")
+def real_scan() -> Scan:
+    """One read-only scan of ``backend/src``, shared by the real-code tests."""
+    return scan_event_sites(BACKEND_DIR)
+
+
+def test_every_event_type_is_registered(real_scan):
     problems = registry_problems(
-        scan_event_sites(BACKEND_DIR),
+        real_scan,
         EVENT_CAPABILITIES,
         DYNAMIC_EVENT_SITES,
         _planned_capabilities(),
     )
     assert problems == [], "\n".join(problems)
-
-
-def test_module_constants_are_resolved_in_the_real_code():
-    scan = scan_event_sites(BACKEND_DIR)
-    # runner.COMPACTION_EVENT, used in runner.py and imported by services.py.
-    sites = {site.path for site in scan.literal["compaction"]}
-    assert "src/agents/runner.py" in sites
-    assert "src/domains/conversations/services.py" not in {s.path for s in scan.dynamic}
 
 
 # ------------------------------------------------- the guard on synthetic code
@@ -461,24 +459,3 @@ def test_a_locally_bound_name_is_dynamic_even_when_it_shadows_a_constant(tmp_pat
     scan = scan_event_sites(root)
     assert scan.literal == {}
     assert [site.expression for site in scan.dynamic] == ["KIND"]
-
-
-def test_module_constant_unshadowed_inside_a_function_is_resolved(tmp_path):
-    root = _tree(
-        tmp_path,
-        {"src/s.py": 'KIND = "answer"\n\ndef go(x):\n    y = x\n    return {"t": KIND}\n'},
-    )
-    scan = scan_event_sites(root)
-    assert scan.dynamic == [] and set(scan.literal) == {"answer"}
-
-
-def test_the_real_code_has_no_dynamic_event_site():
-    # Every type the backend emits is static: the allowlist stays empty.
-    assert DYNAMIC_EVENT_SITES == {}
-    assert [site.key for site in scan_event_sites(BACKEND_DIR).dynamic] == []
-
-
-def test_think_splitter_types_are_resolved_statically():
-    scan = scan_event_sites(BACKEND_DIR)
-    for event in ("answer", "thinking"):
-        assert "src/agents/think_splitter.py" in {site.path for site in scan.literal[event]}

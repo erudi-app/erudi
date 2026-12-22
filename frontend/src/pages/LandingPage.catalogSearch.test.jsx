@@ -153,26 +153,6 @@ describe("LandingPage catalog search (#380)", () => {
     expect(screen.queryByText("category-sections")).toBeNull();
   });
 
-  it("matches on the Hugging Face repo id and the category label", async () => {
-    await renderAndType("mlx-community/gemma");
-    await waitFor(() =>
-      expect(
-        within(results())
-          .getAllByText(/^explore:/)
-          .map((el) => el.textContent)
-      ).toEqual(["explore:Gemma 3 1B"])
-    );
-
-    fireEvent.change(searchBox(), { target: { value: "multimodal" } });
-    await waitFor(() =>
-      expect(
-        within(results())
-          .getAllByText(/^explore:/)
-          .map((el) => el.textContent)
-      ).toEqual(["explore:Gemma 3 1B"])
-    );
-  });
-
   it("ANDs the query with the size filter", async () => {
     await renderAndType("instruct");
     await waitFor(() => expect(within(results()).getAllByText(/^explore:/)).toHaveLength(2));
@@ -211,25 +191,17 @@ describe("LandingPage catalog search (#380)", () => {
     expect(screen.getByText("No internet connection for the moment.")).toBeTruthy();
   });
 
-  it("Escape clears the query and brings the carousels back", async () => {
+  it("hides the carousels and the community section while a query is active; Escape brings them back", async () => {
     await renderAndType("qwen");
     await screen.findByTestId("catalog-search-results");
-
-    fireEvent.keyDown(searchBox(), { key: "Escape" });
-
-    expect(await screen.findByText("category-sections")).toBeTruthy();
-    expect(screen.queryByTestId("catalog-search-results")).toBeNull();
-    expect(searchBox().value).toBe("");
-  });
-
-  it("hides the community section while a query is active: the results grid already covers those rows", async () => {
-    await renderAndType("qwen");
-    await screen.findByTestId("catalog-search-results");
-
+    // The results grid already covers the community rows.
     expect(screen.queryByText("Community fine-tunes")).toBeNull();
 
     fireEvent.keyDown(searchBox(), { key: "Escape" });
 
-    expect(await screen.findByText("Community fine-tunes")).toBeTruthy();
+    expect(await screen.findByText("category-sections")).toBeTruthy();
+    expect(screen.getByText("Community fine-tunes")).toBeTruthy();
+    expect(screen.queryByTestId("catalog-search-results")).toBeNull();
+    expect(searchBox().value).toBe("");
   });
 });

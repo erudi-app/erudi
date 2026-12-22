@@ -9,24 +9,19 @@ const range = { min: 2, max: 8 };
 afterEach(cleanup);
 
 describe("FitGauge", () => {
-  it("labels an in-window model as an ideal fit with its footprint", () => {
-    render(<FitGauge paramSize={4} quantized range={range} />);
+  // The tiers themselves are utils/hardwareFit.test.js's (fitForModel); the
+  // gauge names each one and draws the ceiling tick.
+  it("names each fit tier, with the estimated footprint and the ceiling tick", () => {
+    const { container, rerender } = render(<FitGauge paramSize={4} quantized range={range} />);
     expect(screen.getByText("Ideal fit")).toBeTruthy();
     expect(screen.getByText("~2.4 GB")).toBeTruthy(); // 4B quantized × 0.6 GB/B
-  });
+    expect(container.querySelector(".bg-white\\/40").style.left).toBe("50%");
 
-  it("labels a below-window model as running easily", () => {
-    render(<FitGauge paramSize={1} range={range} />);
+    rerender(<FitGauge paramSize={1} range={range} />);
     expect(screen.getByText("Runs easily")).toBeTruthy();
-  });
-
-  it("labels a model just above the ceiling as a tight fit", () => {
-    render(<FitGauge paramSize={12} range={range} />);
+    rerender(<FitGauge paramSize={12} range={range} />);
     expect(screen.getByText("Tight fit")).toBeTruthy();
-  });
-
-  it("labels an oversized model as needing more memory", () => {
-    render(<FitGauge paramSize={20} range={range} />);
+    rerender(<FitGauge paramSize={20} range={range} />);
     expect(screen.getByText("Needs more memory")).toBeTruthy();
   });
 
@@ -49,12 +44,6 @@ describe("FitGauge", () => {
     expect(screen.queryByText("Ideal fit")).toBeNull();
   });
 
-  it("draws the tick at the comfortable ceiling for known fits", () => {
-    const { container } = render(<FitGauge paramSize={4} range={range} />);
-    const tick = container.querySelector(".bg-white\\/40");
-    expect(tick.style.left).toBe("50%");
-  });
-
   // The card face showed the estimate ("~2.3 GB" for a 3B model) while the
   // info modal and the installed card showed the measured 3.1 GB (#397): the
   // gauge now renders the real size when it is known and derives its verdict
@@ -72,23 +61,13 @@ describe("FitGauge", () => {
     const fill = container.querySelector(".transition-\\[width\\]");
     expect(fill.style.width).toBe("65%"); // 3.1 / 0.6 / (4 * 2)
   });
-
-  it("keeps the estimate and the parameter verdict when no size is measured", () => {
-    render(<FitGauge paramSize={3} quantized sizeBytes={null} range={{ min: 2, max: 4 }} />);
-    expect(screen.getByText("~1.8 GB")).toBeTruthy();
-    expect(screen.getByText("Ideal fit")).toBeTruthy();
-  });
 });
 
 describe("FitDot", () => {
-  it("labels a known fit", () => {
-    render(<FitDot paramSize={4} range={range} />);
-    expect(screen.getByLabelText("Ideal fit")).toBeTruthy();
-  });
-
-  it("labels an unknown fit and dims the dot", () => {
-    render(<FitDot paramSize={4} range={null} />);
-    const dot = screen.getByLabelText("Fit unknown");
-    expect(dot.style.opacity).toBe("0.4");
+  it("labels a known fit, and an unknown one with a dimmed dot", () => {
+    const { rerender } = render(<FitDot paramSize={4} range={range} />);
+    expect(screen.getByLabelText("Ideal fit").style.opacity).toBe("1");
+    rerender(<FitDot paramSize={4} range={null} />);
+    expect(screen.getByLabelText("Fit unknown").style.opacity).toBe("0.4");
   });
 });

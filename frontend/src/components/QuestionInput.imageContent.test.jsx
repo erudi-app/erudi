@@ -102,7 +102,9 @@ describe("QuestionInput images are checked by content (#760)", () => {
       });
 
       await screen.findByAltText("attachment 2");
-      expect((await screen.findByRole("alert")).textContent).not.toMatch(/could not be read/);
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "You can attach up to 2 images with this model."
+      );
       expect(screen.queryByAltText("attachment 3")).toBeNull();
     });
   });

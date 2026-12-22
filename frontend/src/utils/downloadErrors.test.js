@@ -3,30 +3,26 @@ import i18n from "../i18n";
 import fr from "../locales/fr/downloads.json";
 import { DOWNLOAD_ERROR_KEYS, downloadFailureMessage } from "./downloadErrors";
 
-// The codes the backend stores on a failed download job (#780),
-// DOWNLOAD_ERROR_CODES in backend/src/domains/llms/download_errors.py.
-const BACKEND_CODES = [
-  "offline",
-  "disk_full",
-  "gated",
-  "not_found",
-  "rate_limited",
-  "hub_unavailable",
-  "interrupted",
-  "no_engine_artifact",
-  "raw_gguf_chunks",
-  "incomplete_split",
-  "unsafe_file_name",
-  "not_runnable",
-  "integrity_failed",
-  "unexpected",
-];
-
-const lookup = (catalog, key) =>
-  key
-    .replace(/^downloads:/, "")
-    .split(".")
-    .reduce((node, part) => node?.[part], catalog);
+// Every code the backend stores on a failed download job (#780),
+// DOWNLOAD_ERROR_CODES in backend/src/domains/llms/download_errors.py, and the
+// sentence it must show, written out here rather than read from the table under
+// test: a code mapped to another code's sentence fails its own row.
+const SENTENCES = {
+  offline: fr.errors.codes.offline,
+  disk_full: fr.errors.codes.diskFull,
+  gated: fr.errors.codes.gated,
+  not_found: fr.errors.codes.notFound,
+  rate_limited: fr.errors.codes.rateLimited,
+  hub_unavailable: fr.errors.codes.hubUnavailable,
+  interrupted: fr.errors.codes.interrupted,
+  no_engine_artifact: fr.errors.codes.noEngineArtifact,
+  raw_gguf_chunks: fr.errors.codes.rawGgufChunks,
+  incomplete_split: fr.errors.codes.incompleteSplit,
+  unsafe_file_name: fr.errors.codes.unsafeFileName,
+  not_runnable: fr.errors.codes.notRunnable,
+  integrity_failed: fr.errors.codes.integrityFailed,
+  unexpected: fr.errors.failedUnexpectedly,
+};
 
 describe("downloadFailureMessage", () => {
   beforeAll(async () => {
@@ -37,22 +33,18 @@ describe("downloadFailureMessage", () => {
   });
 
   it("has a sentence for every code the backend stores", () => {
-    expect(Object.keys(DOWNLOAD_ERROR_KEYS).sort()).toEqual([...BACKEND_CODES].sort());
+    expect(Object.keys(DOWNLOAD_ERROR_KEYS).sort()).toEqual(Object.keys(SENTENCES).sort());
   });
 
-  it.each(BACKEND_CODES)("says %s in the interface language", (code) => {
-    const expected = lookup(fr, DOWNLOAD_ERROR_KEYS[code]);
-    expect(typeof expected).toBe("string");
-    expect(downloadFailureMessage(code)).toBe(expected);
+  it.each(Object.entries(SENTENCES))("says %s in the interface language", (code, sentence) => {
+    expect(typeof sentence).toBe("string");
+    expect(downloadFailureMessage(code)).toBe(sentence);
   });
 
-  it("says the generic sentence for a code it does not know", () => {
+  it("says the generic sentence for an unknown code and for a job without one", () => {
     expect(downloadFailureMessage("a_code_from_a_newer_backend")).toBe(
       fr.errors.failedUnexpectedly
     );
-  });
-
-  it("says the generic sentence for a job without a code", () => {
     expect(downloadFailureMessage(null)).toBe(fr.errors.failedUnexpectedly);
     expect(downloadFailureMessage(undefined)).toBe(fr.errors.failedUnexpectedly);
   });

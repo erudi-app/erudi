@@ -14,7 +14,9 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-libra
 //     bubble, and every later flush (matched by message id) silently no-ops.
 // The fix reconciles instead of replacing: fetched rows win, but trailing local
 // messages the fetch doesn't cover yet (streaming, or newer than the fetch) are
-// kept, and get matched away by content on a later refetch.
+// kept, and get matched away by content on a later refetch. A is pinned by
+// ConversationPage.coverage.test.jsx (a refetch of older rows releases nothing);
+// B is pinned here.
 
 const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -137,39 +139,6 @@ afterEach(() => {
 });
 
 describe("refetch vs stream races (#303)", () => {
-  it("A: keeps the streamed answer when the end-of-turn refetch misses the DB row", async () => {
-    const ctrl = makeControlledStream();
-    // fetch_messages knows only the user row — the assistant insert "lost" the
-    // race. The streamed bubble must survive the replacement.
-    const staleRows = [{ id: 101, sender: "user", content: "hi" }];
-    tracedFetchMock.mockImplementation(async (url) => {
-      const u = String(url);
-      if (u.includes("/query")) return ctrl.response;
-      if (u.includes("generate_title")) return doneStream();
-      if (u.endsWith("/conversations/7")) return { ok: true, json: async () => conversationDetail };
-      if (u.includes("fetch_messages")) return { ok: true, json: async () => staleRows };
-      return { ok: true, json: async () => [] };
-    });
-
-    await renderAndSettle();
-    fireEvent.click(screen.getByText("SEND"));
-    await settle();
-
-    await pushAndSettle(ctrl, '{"t":"answer","text":"The streamed answer"}\n');
-    expect(screen.getByTestId("answer").textContent).toBe("The streamed answer");
-
-    await act(async () => {
-      ctrl.push('{"t":"done"}\n');
-      ctrl.end();
-      await Promise.resolve();
-    });
-    // Let the end-of-turn refetch resolve and re-render.
-    await settle();
-    await settle();
-
-    expect(screen.getByTestId("answer").textContent).toBe("The streamed answer");
-  });
-
   it("B: turn 1's late refetch resolving during turn 2 does not kill turn 2's bubble", async () => {
     // The live pattern: turn N renders, turn N+1 never does. Turn 1's
     // end-of-turn refetch is slow; it resolves while turn 2 is streaming,

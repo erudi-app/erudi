@@ -112,18 +112,6 @@ describe("EphemeralConversationGuard", () => {
     expect(getDraft("6").text).toBe("unsent in 6");
   });
 
-  it.each([["/erudi/chat"], ["/erudi/settings"]])(
-    "deletes it when the user goes to %s",
-    async (path) => {
-      markEphemeral("5");
-      renderAt("/erudi/conversations/5");
-
-      await act(async () => navigate(path));
-
-      expect(deletes()).toHaveLength(1);
-    }
-  );
-
   it("does nothing on a re-render or a navigation to the same conversation", async () => {
     markEphemeral(5);
     const view = renderAt("/erudi/conversations/5");
@@ -147,7 +135,9 @@ describe("EphemeralConversationGuard", () => {
     expect(deletes()).toHaveLength(0);
   });
 
-  it("deletes once, however often the route changes afterwards", async () => {
+  // Leaving for any page that is not a conversation (the Chat page here) takes
+  // the same branch as opening another conversation.
+  it("deletes once when the user goes to another page, however often the route changes afterwards", async () => {
     markEphemeral(5);
     renderAt("/erudi/conversations/5");
 

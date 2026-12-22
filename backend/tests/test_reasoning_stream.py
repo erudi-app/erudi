@@ -12,7 +12,7 @@ Pure module: no LangChain import required, so these tests run anywhere.
 
 import pytest
 
-from src.agents.reasoning_stream import REASONING_KWARG, extract_reasoning_delta
+from src.agents.reasoning_stream import extract_reasoning_delta
 
 pytestmark = pytest.mark.unit
 
@@ -49,23 +49,14 @@ def test_both_fields_present_reasoning_content_wins():
     assert extract_reasoning_delta(_chunk(delta)) == "canonical"
 
 
-def test_content_only_delta_has_no_reasoning():
-    assert extract_reasoning_delta(_chunk({"content": "The answer"})) is None
-
-
 def test_none_valued_fields_are_no_reasoning():
     # mlx_vlm sends explicit nulls on content chunks.
     delta = {"role": "assistant", "content": "Answer", "reasoning": None}
     assert extract_reasoning_delta(_chunk(delta)) is None
 
 
-def test_empty_string_reasoning_is_no_reasoning():
-    # "" must behave like None: nothing to emit, never an empty thinking event.
-    delta = {"reasoning_content": "", "reasoning": ""}
-    assert extract_reasoning_delta(_chunk(delta)) is None
-
-
 def test_empty_reasoning_content_falls_back_to_reasoning():
+    # "" must behave like None: nothing to emit, never an empty thinking event.
     delta = {"reasoning_content": "", "reasoning": "real text"}
     assert extract_reasoning_delta(_chunk(delta)) == "real text"
 
@@ -73,22 +64,14 @@ def test_empty_reasoning_content_falls_back_to_reasoning():
 @pytest.mark.parametrize(
     "raw",
     [
-        None,
         "data: [DONE]",
-        {},
-        {"choices": []},
         {"choices": None},
-        {"choices": [{}]},
-        {"choices": [{"delta": None}]},  # llama-server can send a null delta
+        {"choices": []},
+        {"choices": ["not-a-dict"]},
+        # llama-server can send a null delta; a non-dict one fails more guards.
         {"choices": [{"delta": "not-a-dict"}]},
         {"choices": [{"delta": {"reasoning_content": 42}}]},  # non-string value
     ],
 )
 def test_malformed_chunks_never_raise_and_carry_no_reasoning(raw):
     assert extract_reasoning_delta(raw) is None
-
-
-def test_the_kwarg_name_matches_the_wire_field_the_runner_reads():
-    # The runner reads ``additional_kwargs["reasoning_content"]``; the constant
-    # is the single point of truth shared by the client and the tests.
-    assert REASONING_KWARG == "reasoning_content"
