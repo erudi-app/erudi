@@ -139,7 +139,16 @@ test.describe("a model that sees images", () => {
     await send(api, e2e, id, "Second photo [MOCK:tokens=2]", BLUE, 4);
     await send(api, e2e, id, "Thanks [MOCK:tokens=2]", null, 6);
 
-    const compacted = await api.post(`/conversations/${id}/compact`);
+    // A title or a checkpoint prune of the last turn may still hold the
+    // model for a moment: the compaction is refused (409) and asked again.
+    const compacted = await pollUntil(
+      () =>
+        api.post(`/conversations/${id}/compact`).catch((error) => {
+          if (error.status === 409 && error.body?.error?.type === "ENGINE_BUSY") return null;
+          throw error;
+        }),
+      { timeoutMs: 30_000, what: `the compaction of conversation ${id}` }
+    );
     expect(compacted.summarized).toBeGreaterThan(0);
     // The summary is the pool the summarizer read: each image rides the line
     // of the message it came with.

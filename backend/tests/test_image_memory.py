@@ -49,6 +49,33 @@ def test_a_usage_correction_lands_on_the_image_a_one_image_model_was_sent():
     assert stamp["erudi_request_image_real"] == 0
 
 
+def test_the_chat_client_s_budgets_count_the_image_a_one_image_model_is_sent():
+    """The output budget and the first-token budget price the request as
+    sent: the copy carries the kept image's own stored cost."""
+    from src.agents.chat_model import estimate_prompt_tokens
+    from src.agents.middleware import strip_images
+    from src.agents.output_budget import estimate_prompt
+
+    def message(*entries):
+        return HumanMessage(
+            content=[
+                {"type": "text", "text": "two photos"},
+                *({"type": "image_url", "image_url": {"url": u}} for u in _URLS[: len(entries)]),
+            ],
+            id="h1",
+            additional_kwargs={IMAGE_COSTS_KWARG: list(entries)},
+        )
+
+    two = message(_entry(n=1000), _entry(n=3000))
+    (sent,) = strip_images([two], vision=True, single_image=True)
+    last_only = message(_entry(n=3000))
+    # What the copy adds to the last image alone is its marker's text, never
+    # the first image's 1,000 tokens.
+    assert 0 <= estimate_prompt([sent]).total - estimate_prompt([last_only]).total < 20
+    assert 0 <= estimate_prompt_tokens([sent]) - estimate_prompt_tokens([last_only]) < 20
+    assert estimate_prompt_tokens([two]) - estimate_prompt_tokens([sent]) > 990
+
+
 # ===================== the summary and its images =====================
 
 # Long enough to stand for what it read (``summary_rejection``).
