@@ -76,15 +76,19 @@ def make_turn(
     measures=None,
     raw_lines=None,
     step=0.5,
+    facts=None,
 ):
-    """A recorded turn: one line every `step` seconds, then the read-back rows."""
+    """A recorded turn: one line every `step` seconds, then the read-back rows;
+    `facts` are what a gesture gathered besides the stream."""
     if raw_lines is None:
         raw_lines = [json.dumps(e) for e in (events() if evs is None else evs)]
     request = {"question": question}
     if client_turn_id is not None:
         request["client_turn_id"] = client_turn_id
     lines = [((i + 1) * step, line) for i, line in enumerate(raw_lines)]
-    return Turn.from_lines(request, lines, persisted=persisted_rows, measures=dict(measures or {}))
+    return Turn.from_lines(
+        request, lines, persisted=persisted_rows, measures=dict(measures or {}), facts=facts
+    )
 
 
 def empty_turn():

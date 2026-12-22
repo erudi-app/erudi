@@ -366,12 +366,15 @@ class TestTheRegistry:
         assert [c["checkpoints"] for c in counts] == [1] * len(threads)
 
     async def test_a_thread_written_during_its_own_prune_gets_one_more_pass(
-        self, pg_test_cluster, thread, small_batches
+        self, pg_test_cluster, thread, small_batches, monkeypatch
     ):
         """A turn that ends while its thread's pass runs: the pass may have
         gone past the blobs the newer checkpoint no longer reads, so one
         more pass follows it, and nothing the latest checkpoint does not
-        read is left."""
+        read is left. The pass budget is lifted: the slowed deletes would
+        otherwise end a pass on its budget on a slow runner, which is the
+        budget's own test, not this one."""
+        monkeypatch.setattr(prunes_module, "PRUNE_PASS_SECONDS", 120.0)
         url = pg_test_cluster.psycopg_url
         async with open_checkpointer(url) as saver:
             try:

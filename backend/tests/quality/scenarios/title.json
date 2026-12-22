@@ -1,0 +1,35 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.title.first_question",
+    "covers": [
+      "#739"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "steps": [
+      {
+        "do": "ask",
+        "label": "first",
+        "lang": "en",
+        "question": "How do I repot a cactus without hurting my hands?",
+        "checks": [
+          "@protocol"
+        ]
+      },
+      {
+        "do": "title",
+        "label": "title",
+        "question": "How do I repot a cactus without hurting my hands?",
+        "checks": [
+          "L1",
+          "L3",
+          "M5"
+        ]
+      }
+    ]
+  }
+]

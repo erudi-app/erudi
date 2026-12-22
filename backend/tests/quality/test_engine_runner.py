@@ -455,3 +455,23 @@ def test_a_failed_cold_start_fails_its_scenario_and_the_run_goes_on():
 def test_an_empty_scenario_list_ran_nothing():
     result, _ = run([])
     assert result["summary"]["nothing_ran"] is True
+
+
+@pytest.mark.unit
+def test_a_silent_backend_aborts_the_rest_of_the_run():
+    """A stream that stops answering (its read timeout) leaves a backend no
+    later step can trust: the run ends there, every scenario still to play
+    fails with the diagnostic, and the result says it was aborted."""
+    from tests.quality.engine import SessionAborted
+
+    silent = SessionAborted("no line from the backend for 600 s")
+    first = scenario(["S1"], sid="n1.format.first", samples=2)
+    second = scenario(["S1"], sid="n1.format.second", samples=1)
+    result, session = run([first, second], {PARAPHRASES[0]: silent})
+    assert result["summary"]["aborted"] == "no line from the backend for 600 s"
+    assert len(session.asked) == 1, "nothing is asked after the silence"
+    entries = {entry["id"]: entry for entry in result["scenarios"]}
+    for sid in ("n1.format.first", "n1.format.second"):
+        assert entries[sid]["verdicts"], sid
+        assert all(v["status"] == FAIL for v in entries[sid]["verdicts"]), sid
+        assert "no line from the backend" in entries[sid]["verdicts"][0]["detail"], sid

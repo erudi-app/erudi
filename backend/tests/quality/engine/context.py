@@ -50,3 +50,4 @@ class CheckContext:
     step_lang: str | None = None
     known_events: frozenset[str] | None = None
     duration_median_s: float | None = None
+    leg: str | None = None

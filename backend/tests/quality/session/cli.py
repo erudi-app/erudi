@@ -3,11 +3,13 @@
     cd backend
     python -m tests.quality.session start --dir <folder> --leg ubuntu-cpu
     python -m tests.quality.session provision --dir <folder> --models <models.json> --model <key>
+        [--mode download|pin]
     ERUDI_QUALITY_SESSION=<folder> python -m pytest <files> --confcutdir=tests/quality -m quality
     python -m tests.quality.session profile --dir <folder> ctx4096
     ERUDI_QUALITY_SESSION=<folder> python -m pytest ...
     python -m tests.quality.session stop --dir <folder>
-    python -m tests.quality.session status --dir <folder> --out n1-status-<leg>.json --ledger <l>
+    python -m tests.quality.session status --dir <folder> --models <models.json> \
+        --out n1-status-<leg>.json --ledger <l>
 
 `--dir` defaults to `ERUDI_QUALITY_SESSION`. `stop` and `status` belong in
 steps that always run (`if: always()`), `stop` first: the status counts a
@@ -23,7 +25,8 @@ it, its stdin closed, on every OS (Windows has no SIGTERM).
 
 Exit codes: 0 done; 1 a defect (recorded in session.json, GATE_RED at the
 status); 2 an infra failure (INFRA at the status). `status` exits 0 PASS,
-1 GATE_RED, 2 INFRA.
+1 GATE_RED, 2 INFRA, 3 PASS_RESTRICTED (`--model`: part of the matrix, a
+local run, never a gate's pass).
 """
 
 from __future__ import annotations
@@ -59,12 +62,16 @@ from .launcher import (
 )
 from .provision import (
     HUB_URL,
+    AppDownloadFailed,
     CatalogRowMissing,
     InfraError,
     ModelSpecError,
     PinnedWeightsInvalid,
+    capability_problems,
+    download_through_app,
     fetch_pinned,
     flip_catalog_row,
+    granted_capabilities,
     load_model_specs,
 )
 from .state import LIVE_STATES, SessionState, read_json, write_json
@@ -72,6 +79,7 @@ from .status import (
     GATE_RED,
     INFRA,
     PASS,
+    PASS_RESTRICTED,
     armed_gates,
     compute_status,
     stop_reasons,
@@ -82,6 +90,7 @@ BACKEND = Path(__file__).resolve().parents[3]
 SESSION_VARIABLE = "ERUDI_QUALITY_SESSION"
 CANONICAL_PORT = 27182
 DONE, DEFECT, INFRA_FAILURE = 0, 1, 2
+RESTRICTED = 3  # `status` over part of the leg's matrix: never a gate's pass
 TERMINAL = frozenset({"ready", "failed", "stopping", "stopped"})
 # A start that failed is stopped with this grace before its tree is killed.
 FAILED_START_GRACE_S = 10.0
@@ -100,6 +109,10 @@ _CLEARED = frozenset(
     {
         "HF_TOKEN",
         "HUGGING_FACE_HUB_TOKEN",
+        # The app downloads from the Hub, online: never offline nor elsewhere
+        # on the runner's say-so (an INFRA it would then report).
+        "HF_HUB_OFFLINE",
+        "HF_ENDPOINT",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
@@ -501,17 +514,44 @@ def cmd_start(args) -> int:
 _NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException)
 
 
+LISTINGS = BACKEND / "tests" / "quality" / "fixtures" / "hub_listings.json"
+
+
+def _listing(spec) -> list[str] | None:
+    """The repository's recorded file listing at its pin, when it is recorded."""
+    entry = (read_json(LISTINGS) or {}).get(spec.key) or {}
+    if (entry.get("repo"), entry.get("revision")) != (spec.repo, spec.revision):
+        return None
+    return entry.get("files")
+
+
 def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
+    """One model, `--mode download` (the app's own download path, a user's
+    row) or `--mode pin` (the pinned files and a PUT, no capability computed);
+    provision.py says what each leaves."""
     key = spec.key
+    drift: list[str] = []
+    if state.leg not in spec.legs:
+        detail = f"{key} runs on {sorted(spec.legs)}, not on this session's leg {state.leg}"
+        state.add_defect("provision", "model_not_on_leg", detail, model=key)
+        return
     try:
-        folder = fetch_pinned(spec, state.root, args.hub_url, retries=args.retries)
-        row = flip_catalog_row(api, spec, folder)
+        if args.mode == "download":
+            outcome = download_through_app(
+                api, spec, state.root, args.hub_url, retries=args.retries, listing=_listing(spec)
+            )
+            folder, row, drift = outcome.folder, outcome.row, outcome.drift
+        else:
+            folder = fetch_pinned(spec, state.root, args.hub_url, retries=args.retries)
+            row = flip_catalog_row(api, spec, folder)
     except InfraError as exc:
         state.add_infra("provision", str(exc), model=key)
     except PinnedWeightsInvalid as exc:
         state.add_defect("provision", "pinned_weights_invalid", str(exc), model=key)
     except CatalogRowMissing as exc:
         state.add_defect("provision", "catalog_row_missing", str(exc), model=key)
+    except AppDownloadFailed as exc:
+        state.add_defect("provision", "app_download_failed", str(exc), model=key)
     except SessionError as exc:
         state.add_defect("provision", "backend_refused", str(exc), model=key)
     except _NETWORK_ERRORS as exc:
@@ -519,19 +559,41 @@ def _provision_one(state: SessionState, api: BackendApi, spec, args) -> None:
     except Exception as exc:  # anything else (a ProvisionError, a bug): recorded, never lost
         state.add_defect("provision", "provision_failed", f"{type(exc).__name__}: {exc}", model=key)
     else:
+        if drift:
+            # D1b: the Hub serves other bytes than the pin. The model is kept
+            # out: its row was finalized on bytes the gate never calibrated.
+            state.data.setdefault("drift", []).append(
+                {
+                    "model": key,
+                    "files": drift,
+                    "detail": f"{spec.repo} moved on since {spec.revision}: {drift}",
+                }
+            )
+            _say(f"{key}: the repository moved on since the pin ({drift}); refresh the pin")
+            return
+        if args.mode == "download":
+            # D2: what the matrix declares, the app must have granted the row.
+            for problem in capability_problems(spec, row):
+                state.add_defect("provision", "capability_mismatch", problem, model=key)
         state.data["models"][key] = {
             "row_id": row["id"],
             "link": str(folder),
             "repo": spec.repo,
             "revision": spec.revision,
+            "mode": args.mode,
             "params_b": spec.params_b,
             "capabilities": sorted(spec.capabilities),
+            "row_capabilities": granted_capabilities(row),
             "files": {
-                f.name: {"sha256": f.sha256, "size": (folder / f.name).stat().st_size}
+                f.name: {
+                    "sha256": f.sha256,
+                    "git_blob": f.git_blob,
+                    "size": (folder / f.name).stat().st_size,
+                }
                 for f in spec.files
             },
         }
-        _say(f"provisioned {key} on row {row['id']} from {folder}")
+        _say(f"provisioned {key} ({args.mode}) on row {row['id']} from {folder}")
 
 
 def cmd_provision(args) -> int:
@@ -560,6 +622,8 @@ def cmd_provision(args) -> int:
         return DEFECT
     if any(i.get("model") in args.model for i in state.data["infra"]):
         return INFRA_FAILURE
+    if any(d.get("model") in args.model for d in state.data.get("drift", [])):
+        return DEFECT  # D1b: refresh the pin; running again changes nothing
     return DONE
 
 
@@ -592,6 +656,17 @@ def cmd_stop(args) -> int:
 def cmd_status(args) -> int:
     folder = Path(args.dir)
     state = SessionState.load(folder) if SessionState.exists(folder) else None
+    leg = state.leg if state else None
+    matrix, matrix_error = [], None
+    try:
+        specs = load_model_specs(json.loads(Path(args.models).read_text(encoding="utf-8")))
+        named = args.model or [k for k, spec in specs.items() if leg in spec.legs]
+        unknown = sorted(set(named) - set(specs))
+        if unknown:
+            raise ModelSpecError(f"models {unknown} are not in it")
+        matrix = [(key, profile) for key in named for profile in specs[key].profiles]
+    except (OSError, ValueError) as exc:
+        matrix_error = f"the models file {args.models} is unreadable: {exc}"
     armed, ledger_error = set(), None
     if args.ledger:
         try:
@@ -603,7 +678,12 @@ def cmd_status(args) -> int:
         state.collect_runs() if state else [],
         armed,
         ledger_applied=bool(args.ledger) and ledger_error is None,
+        matrix=matrix,
+        restricted=bool(args.model),
     )
+    if matrix_error:  # without the leg's matrix, a PASS would mean nothing
+        status["status"] = GATE_RED
+        status["reasons"].append(matrix_error)
     if ledger_error:  # without its gates, a PASS would mean nothing
         status["status"] = GATE_RED
         status["reasons"].append(ledger_error)
@@ -615,7 +695,9 @@ def cmd_status(args) -> int:
     )
     for reason in status["reasons"]:
         _say(f"  red: {reason}")
-    return {PASS: DONE, GATE_RED: DEFECT, INFRA: INFRA_FAILURE}[status["status"]]
+    return {PASS: DONE, GATE_RED: DEFECT, INFRA: INFRA_FAILURE, PASS_RESTRICTED: RESTRICTED}[
+        status["status"]
+    ]
 
 
 def cmd_supervise(args) -> int:
@@ -652,6 +734,13 @@ def _parser() -> argparse.ArgumentParser:
     provision.add_argument(
         "--retries", type=int, default=2, help="tries after the first, per file (default 2)"
     )
+    provision.add_argument(
+        "--mode",
+        choices=("download", "pin"),
+        default="download",
+        help="download: the app's own download path, a user's row (default); "
+        "pin: the pinned files and a PUT, no capability computed (local runs)",
+    )
 
     profile = command("profile", cmd_profile, "restart the backend on the same root")
     profile.add_argument("name", choices=sorted(PROFILES))
@@ -662,6 +751,12 @@ def _parser() -> argparse.ArgumentParser:
 
     status = command("status", cmd_status, "write n1-status-<leg>.json")
     status.add_argument("--out", required=True)
+    status.add_argument("--models", required=True, help="the models file: the leg's matrix")
+    status.add_argument(
+        "--model",
+        action="append",
+        help="cover only these models (a local run; the status says it is restricted)",
+    )
     ledger = status.add_mutually_exclusive_group(required=True)
     ledger.add_argument("--ledger", help="the calibration ledger: its armed gates apply")
     ledger.add_argument(
