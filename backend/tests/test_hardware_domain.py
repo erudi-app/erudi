@@ -265,6 +265,28 @@ class TestHardwareEndpoints:
         assert resp.json()["error"]["type"] == code
         assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
 
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("get", "/erudi/hardware/app_startup"),
+            ("get", "/erudi/hardware/detailed"),
+            ("post", "/erudi/hardware/refresh"),
+        ],
+    )
+    def test_a_failed_commit_is_a_database_error(
+        self, client, test_db_session, monkeypatch, caplog, method, path
+    ):
+        from sqlalchemy.exc import OperationalError
+
+        def failing_commit():
+            raise OperationalError("COMMIT", {}, Exception("server closed the connection"))
+
+        monkeypatch.setattr(test_db_session, "commit", failing_commit)
+        resp = getattr(client, method)(path)
+        assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
+        assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
     def test_a_database_failure_is_not_reported_as_a_hardware_one(self, client, caplog):
         with patch.object(
             Hardware_Repository,

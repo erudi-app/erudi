@@ -15,6 +15,7 @@ Architecture:
 """
 
 from fastapi import Depends, APIRouter
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.database.core import get_db
@@ -30,6 +31,7 @@ from src.domains.hardware.schemas import (
     CPUHardwareInfo,
 )
 from src.core.logging import logger
+from src.core.exceptions import DatabaseException
 from src.entities.HardwareProfile import HardwareProfile
 
 router = APIRouter(prefix="/hardware", tags=["hardware"])
@@ -39,6 +41,16 @@ def _get_service(db: Session) -> Hardware_Service:
     """Initialize service with repository dependency."""
     repository = Hardware_Repository(db)
     return Hardware_Service(repository)
+
+
+def _commit(db: Session) -> None:
+    """Commit the profile the request wrote or re-detected; a failed commit is a
+    ``DATABASE_ERROR`` (the global handler writes its one record)."""
+    try:
+        db.commit()
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise DatabaseException("Failed to save hardware profile", trace=str(e)) from e
 
 
 def _build_backend_specific_schema(profile: HardwareProfile, scores: dict):
@@ -152,7 +164,7 @@ def get_app_startup_info(db: Session = Depends(get_db)):
         recommended_param_max=scores["recommended_param_max"],
     )
 
-    db.commit()
+    _commit(db)
     logger.info(
         f"App startup info retrieved: backend={profile.backend_type}, "
         f"boosted_inf={scores['boosted_inference_score']:.1f}, "
@@ -195,7 +207,7 @@ def get_detailed_hardware_info(db: Session = Depends(get_db)):
         boosted_inference_score=scores["boosted_inference_score"],
     )
 
-    db.commit()
+    _commit(db)
     logger.info(f"Detailed hardware info retrieved: backend={profile.backend_type}")
     return response
 
@@ -223,7 +235,7 @@ def refresh_hardware_profile(db: Session = Depends(get_db)):
     """
     service = _get_service(db)
     profile = service.refresh_profile()
-    db.commit()
+    _commit(db)
 
     logger.info(f"Hardware profile refreshed: backend={profile.backend_type}")
     return {
