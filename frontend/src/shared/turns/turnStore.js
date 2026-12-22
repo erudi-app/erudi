@@ -317,6 +317,9 @@ const sayQueue = (record, kind) => {
 // (`reconcileQueue`), whatever became of it since: a row of the backend's
 // queue it names is never adopted again.
 const knownQueueIds = new Set();
+// The conversations deleted or left (`dropConversation`) this session:
+// `reconcileQueue` never reads their queue nor makes their record again.
+const droppedConversations = new Set();
 
 // The rows whose DELETE failed (or was due while the backend restarted):
 // asked again when the backend is back, before any message is sent, and on a
@@ -1881,6 +1884,11 @@ export function returnLastQueued(id) {
  * Resolves with the number of messages adopted.
  */
 export async function reconcileQueue(id, { baselineRowId = null } = {}) {
+  // A conversation deleted or left (dropped) has no queue to read, and its
+  // record is never made again.
+  if (droppedConversations.has(String(id))) {
+    return 0;
+  }
   const record = ensureRecord(id);
   // The previous page's settle puts its rows back as messages: they are no
   // queue to adopt. A backend restarting answers nothing.
@@ -1891,7 +1899,7 @@ export async function reconcileQueue(id, { baselineRowId = null } = {}) {
   while (backendGate) {
     await backendGate.promise;
   }
-  if (record.dropped || record.deleteGate) {
+  if (record.dropped || record.deleteGate || records.get(record.id) !== record) {
     return 0;
   }
   let rows;
@@ -1913,10 +1921,7 @@ export async function reconcileQueue(id, { baselineRowId = null } = {}) {
     return 0;
   }
   const orphans = rows.filter(
-    (row) =>
-      typeof row?.queue_id === "string" &&
-      !knownQueueIds.has(row.queue_id) &&
-      !pendingDeletes.has(row.queue_id)
+    (row) => typeof row?.queue_id === "string" && !knownQueueIds.has(row.queue_id)
   );
   // Claimed before anything is awaited: a second read in flight adopts none.
   orphans.forEach((row) => knownQueueIds.add(row.queue_id));
@@ -1992,6 +1997,7 @@ export function conversationDeleteFailed(id) {
  * neither an error nor a red bubble — and its queue is dropped.
  */
 export function dropConversation(id) {
+  droppedConversations.add(String(id));
   const record = records.get(String(id));
   if (!record) {
     return;
@@ -2233,6 +2239,7 @@ export function resetTurnStore() {
   queueNoticeSeq = 0;
   pendingDeletes.clear();
   knownQueueIds.clear();
+  droppedConversations.clear();
   clearTimeout(replayTimer);
   replayTimer = null;
   replayAttempt = 0;

@@ -956,7 +956,24 @@ describe("queue rows the window does not know", () => {
     expect(getSnapshot("7").queue.map((q) => q.user.content)).toEqual(["mine", "left behind"]);
   });
 
-  it("never adopt a message the window took out of the queue while its DELETE is due", async () => {
+  it("are never read for a conversation that was dropped, nor bring it back", async () => {
+    const backend = makeBackend({ queueRows: { 7: [ORPHAN] } });
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    await vi.waitFor(() => expect(backend.queueReads("7")).toHaveLength(1));
+    dropConversation("7");
+
+    await reconcileQueue("7");
+
+    expect(backend.queueReads("7")).toHaveLength(1);
+    expect(getStatuses().has("7")).toBe(false);
+    expect(getSnapshot("7").queue).toHaveLength(0);
+  });
+
+  it("never adopt a message the window took out of the queue", async () => {
+    // Its row is still listed (its DELETE is on its way, or failed): it is no
+    // longer in the window's queue, yet the window named it.
     const rows = { 7: [] };
     const backend = makeBackend({
       queueRows: rows,
