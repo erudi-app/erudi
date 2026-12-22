@@ -95,6 +95,7 @@ import {
   isGenericFailure,
 } from "../utils/messageContent";
 import { formatBytes } from "../utils/formatBytes";
+import { withoutPastedImageFiles } from "../utils/pastedImagePaths";
 import { withCuratedTurn } from "../utils/curatedTurns";
 import { answerNoticeText, withNotices } from "../utils/answerNotices";
 import { splitInterruptedAnswer } from "../utils/interruptedAnswer";
@@ -115,15 +116,6 @@ import {
 import { readMessageRecord } from "../utils/messageRecord";
 
 const log = createLogger("ConversationPage");
-
-// A clipboard image the app saved lives in the data folder's `pasted-images`
-// folder (main's image:savePasted; the folder name is pinned with the backend
-// in backend/tests/fixtures/runtime_paths_layout.json). The renderer is not
-// told the data folder's location, so the folder is recognized by its name,
-// as the last folder of the path.
-const PASTED_IMAGES_FOLDER = "pasted-images";
-const isPastedImagePath = (path) =>
-  typeof path === "string" && path.split(/[\\/]/).slice(-2, -1)[0] === PASTED_IMAGES_FOLDER;
 
 // Presentation-only tokens kept out of the JSX tree (they are class names and
 // CSS, not copy).
@@ -1664,27 +1656,13 @@ export default function ConversationPage() {
     // The backend deleted a pasted image's file with the exchange: it comes
     // back with an empty path and the composer saves it again from its
     // bytes. When nothing was removed the file is still there, so the path
-    // stays; the queued messages' images were never touched; an image picked
-    // from disk is never the backend's to delete.
-    // The messages that slipped into the answer went with it, their pasted
-    // images' files too.
-    const withoutRemovedFiles = (taken) =>
-      result.removed
-        ? {
-            ...taken,
-            imagePaths: taken.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
-          }
-        : taken;
+    // stays; an image picked from disk is never the backend's to delete. The
+    // store does the same for the messages that slipped into the answer
+    // (removed with it); the messages still queued keep their files.
+    const user = result.removed ? withoutPastedImageFiles(result.user) : result.user;
     // Queued for the conversation's composer, whichever instance is alive
     // when this answer arrives (the user may have left and come back).
-    queueRestore(
-      conversationId,
-      composerContentOf([
-        withoutRemovedFiles(result.user),
-        ...result.injected.map(withoutRemovedFiles),
-        ...result.queued,
-      ])
-    );
+    queueRestore(conversationId, composerContentOf([user, ...result.injected, ...result.queued]));
     if (result.failed && String(idRef.current) === String(conversationId)) {
       setCommandNotice(errorNotice("chat:message.takeBackFailed"));
     }
@@ -1723,12 +1701,7 @@ export default function ConversationPage() {
       // As for a live take-back: a pasted image's file went with the
       // exchange, so it comes back with no path and the composer saves it
       // again from its bytes; a picked file is never the backend's to delete.
-      const user = result.removed
-        ? {
-            ...content,
-            imagePaths: content.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
-          }
-        : content;
+      const user = result.removed ? withoutPastedImageFiles(content) : content;
       queueRestore(conversationId, composerContentOf([user]));
       if (result.failed && here) {
         setCommandNotice(errorNotice("chat:message.takeBackFailed"));

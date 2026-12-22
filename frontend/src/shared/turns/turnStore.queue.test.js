@@ -772,6 +772,108 @@ describe("a message leaving the queue: the backend decides whether it comes back
   });
 });
 
+describe("a message leaving the queue: bounds, records and teardown", () => {
+  const PASTED = "/data/pasted-images/p.png";
+  const startLive = async (backend, options = {}) => {
+    configureTurnStore({ fetcher: backend.fetcher, ...options });
+    send("7", { question: "live" });
+    await waitForQuery(backend, "7");
+    backend.stream("7").push({ t: "turn", user_message_id: 2 });
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(2));
+  };
+  const idOf = (backend, question) =>
+    backend.mirrors("7").find((c) => c.body.question === question).body.queue_id;
+
+  it("a take-back drops the pasted images of a queued message that slipped into its answer", async () => {
+    // The retract deleted the pasted images of every question it removed:
+    // a message that slipped in comes back with an empty path, saved again
+    // from its bytes; a message still queued keeps its file.
+    const slipped = [];
+    const backend = makeBackend({
+      onDelete: (url) => json({ deleted: !slipped.some((q) => url.endsWith(`/${q}`)) }),
+    });
+    await startLive(backend);
+    send("7", { question: "slipped in", images: ["data:p"], imagePaths: [PASTED] });
+    send("7", { question: "still queued", images: ["data:q"], imagePaths: [PASTED] });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(2));
+    slipped.push(idOf(backend, "slipped in"));
+
+    const result = await retract("7", getSnapshot("7").live.turnId);
+
+    expect(result.removed).toBe(true);
+    expect(result.queued).toEqual([
+      { question: "slipped in", images: ["data:p"], imagePaths: [""], attachments: [] },
+      { question: "still queued", images: ["data:q"], imagePaths: [PASTED], attachments: [] },
+    ]);
+  });
+
+  it("keeps the whole record of a message taken out that then slipped in, and gives it back once", async () => {
+    let deleteAnswer = "fail";
+    const backend = makeBackend({
+      onDelete: () => {
+        if (deleteAnswer === "fail") throw new TypeError("Failed to fetch");
+        return json({ deleted: false });
+      },
+    });
+    await startLive(backend);
+    send("7", {
+      question: "taken out",
+      images: ["data:t"],
+      imagePaths: [PASTED],
+      attachments: ["/docs/t.pdf"],
+    });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    const queueId = idOf(backend, "taken out");
+    returnLastQueued("7");
+    await vi.waitFor(() => expect(backend.deletes()).toHaveLength(1));
+    // It had slipped in before its DELETE reached the backend.
+    backend.stream("7").push({
+      t: "user_injected",
+      items: [{ queue_id: queueId, user_message_id: 3, content: "taken out" }],
+    });
+    await vi.waitFor(() => expect(getSnapshot("7").live.injected).toHaveLength(1));
+    expect(getSnapshot("7").live.injected[0].user).toMatchObject({
+      images: ["data:t"],
+      attachmentNames: ["t.pdf"],
+    });
+
+    const result = await retract("7", getSnapshot("7").live.turnId);
+
+    expect(result.injected).toEqual([
+      { question: "taken out", images: ["data:t"], imagePaths: [""], attachments: ["/docs/t.pdf"] },
+    ]);
+    // Its late DELETE answer never gives it back a second time.
+    deleteAnswer = "gone";
+    await vi.waitFor(() => expect(backend.deletes().length).toBeGreaterThanOrEqual(2), {
+      timeout: 3000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(takeRestores("7")).toEqual([]);
+  });
+
+  it("reads the documents and images of a message it never held from the event's content", async () => {
+    const backend = makeBackend();
+    await startLive(backend);
+    backend.stream("7").push({
+      t: "user_injected",
+      items: [
+        {
+          queue_id: "4c1d0c8e-8e4e-4b9a-9d36-3f0f2a8a1b11",
+          user_message_id: 3,
+          content: "Look at this [file_path:/docs/x.pdf]",
+        },
+      ],
+    });
+    await vi.waitFor(() => expect(getSnapshot("7").live.injected).toHaveLength(1));
+
+    const result = await retract("7", getSnapshot("7").live.turnId);
+
+    expect(result.injected).toEqual([
+      { question: "Look at this", images: [], imagePaths: [], attachments: ["/docs/x.pdf"] },
+    ]);
+  });
+});
+
 describe("a queued message that slips into the answer (user_injected)", () => {
   // The backend sends a queued message into the answer being written, at a
   // tool boundary, and says so on the turn's stream once it is committed:

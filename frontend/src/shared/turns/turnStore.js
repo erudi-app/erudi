@@ -9,7 +9,14 @@
 import { tracedFetch } from "../../services/api/client";
 import { API_BASE_URL } from "../../config/api.js";
 import { createLogger } from "../../utils/logger";
-import { baseName, ERROR_SENTINEL, getDisplayContent } from "../../utils/messageContent";
+import {
+  baseName,
+  decodeMarkerPath,
+  ERROR_SENTINEL,
+  getDisplayContent,
+  getImagePaths,
+} from "../../utils/messageContent";
+import { withoutPastedImageFiles } from "../../utils/pastedImagePaths";
 import { errorTurnTrace } from "../../utils/traceEvents";
 import i18n from "../../i18n";
 import { composerContentOf, queueRestore } from "../composerDrafts";
@@ -163,6 +170,11 @@ function ensureRecord(id) {
       queueNotice: null,
       // The latest mirror write of this conversation: the next one waits.
       mirrorTail: null,
+      // The messages taken out of the queue whose row was asked to go, by
+      // their row's name: a `user_injected` naming one finds its record.
+      withdrawn: new Map(),
+      // The hand-backs of this conversation in flight, chained in order.
+      handBacks: null,
     };
     records.set(key, record);
   }
@@ -505,21 +517,26 @@ const withdraw = (item) => {
 };
 
 // The message left the queue for the composer: whether it comes back is the
-// backend's to say. Resolves (or is, when known at once) "back" or
-// "slipped". One never written to the backend's queue comes back ("back").
-// A mirrored one comes back when its DELETE answers that the row was
-// deleted; when the backend no longer held it ("slipped"), it is in the
-// conversation (it slipped into the answer being written, or was sent):
-// nothing comes back and the page reads the rows again, except during a
-// take-back (`slippedComesBack`), whose retract removes it with the answer.
-// Without an answer, the replay decides: a late `false` may be the replay of
-// a DELETE that committed and whose answer was lost, so a late answer always
-// gives the message back (a duplicate the user can see, never a loss).
+// backend's to say. Resolves (or is, when known at once) "back", "slipped"
+// or "slippedBack". One never written to the backend's queue comes back
+// ("back"). A mirrored one comes back when its DELETE answers that the row
+// was deleted; when the backend no longer held it, it is in the conversation
+// (it slipped into the answer being written, or was sent): nothing comes back
+// and the page reads the rows again ("slipped"), except during a take-back
+// (`slippedComesBack`), whose retract removes it with the answer, its pasted
+// images included ("slippedBack"). Without an answer, the replay decides: a
+// late `false` may be the replay of a DELETE that committed and whose answer
+// was lost, so a late answer gives the message back (a duplicate the user can
+// see, never a loss), unless
+// the answer's stream said it slipped in (`user_injected`): it is shown
+// there already. The item stays known by its row's name
+// (`record.withdrawn`), so a `user_injected` naming it finds its record.
 function decideOne(record, item, { slippedComesBack = false } = {}) {
   item.cancelled = true;
   if (!item.mirror) {
     return "back";
   }
+  record.withdrawn.set(item.queueId, item);
   return item.mirror.then(async () => {
     if (!item.persisted) {
       return "back";
@@ -530,22 +547,26 @@ function decideOne(record, item, { slippedComesBack = false } = {}) {
       lateAnswer = resolve;
     });
     const outcome = await deleteMirrorRow(item.queueId, (answer) => {
+      if (item.injected) {
+        lateAnswer("slipped");
+        return;
+      }
       if (answer === "gone") {
         log.info(
           `Queued message ${item.queueId} of conversation ${record.id} was no longer queued when asked again: given back all the same`
         );
       }
-      lateAnswer("back");
+      lateAnswer(answer === "gone" && slippedComesBack ? "slippedBack" : "back");
     });
     if (outcome === "deleted") {
       return "back";
     }
     if (outcome === "gone") {
-      if (slippedComesBack) {
+      if (slippedComesBack && !item.injected) {
         log.info(
           `Queued message ${item.queueId} of conversation ${record.id} slipped into the answer taken back: given back with it`
         );
-        return "back";
+        return "slippedBack";
       }
       sentMeanwhile(record, item);
       return "slipped";
@@ -553,6 +574,9 @@ function decideOne(record, item, { slippedComesBack = false } = {}) {
     return late;
   });
 }
+
+// Whether a decision gives the message back.
+const comesBack = (outcome) => outcome === "back" || outcome === "slippedBack";
 
 // A message taken out of the queue was no longer queued in the backend: it is
 // in the conversation now. Nothing is said; the page reads the rows again.
@@ -750,6 +774,21 @@ async function streamTitle(record, question, signal) {
 
 // ---------------------------------------------------------------------------
 
+// The record of a stored message of the user from its content: its readable
+// text, the documents its `[file_path:...]` markers name, and the images its
+// `[image_path:...]` markers name, read again from their files (an image that
+// cannot be read is left out).
+const recordOfContent = (content) =>
+  readMessageRecord({
+    attachments: {
+      question: getDisplayContent(content),
+      image_paths: getImagePaths(content),
+      attachments: [...content.matchAll(/\[file_path:([^\]]+)\]/g)].map((match) =>
+        decodeMarkerPath(match[1])
+      ),
+    },
+  });
+
 // What the page reads of a message that slipped into the answer.
 const injectedView = ({ queueId, userMessageId, user, notices }) => ({
   queueId,
@@ -803,6 +842,12 @@ function injectQueued(record, live, items) {
       queued.cancelled = true;
       record.queue = record.queue.filter((item) => item !== queued);
     }
+    // A message taken out of the queue whose DELETE came too late: its
+    // record is the window's, and its late answer gives nothing back.
+    const known = queued ?? (queueId ? record.withdrawn.get(queueId) : undefined);
+    if (known) {
+      known.injected = true;
+    }
     if (queueId) {
       knownQueueIds.add(queueId);
     }
@@ -810,14 +855,14 @@ function injectQueued(record, live, items) {
     live.injected.push({
       queueId,
       userMessageId,
-      user: queued
-        ? userBubbleOf(queued)
+      user: known
+        ? userBubbleOf(known)
         : { content, images: [], imagePaths: [], attachmentNames: [] },
       notices: injectedNoticesOf(entry.notices),
-      // What the composer gets back should the answer be taken back.
-      composer: queued
-        ? composerItemOf(queued)
-        : { question: getDisplayContent(content), images: [], imagePaths: [], attachments: [] },
+      // What the composer gets back should the answer be taken back: the
+      // window's record, or the one the stored content's markers name (its
+      // images read again from their files).
+      composer: known ? composerItemOf(known) : recordOfContent(content),
     });
     record.maxKnownRowId = Math.max(record.maxKnownRowId ?? 0, userMessageId);
   }
@@ -1614,7 +1659,8 @@ export async function retract(id, turnId) {
   record.retracting = { turnId: live.turnId, user: userBubbleOf(item) };
   // What slipped into the answer goes with it: the retract removes the
   // question and every row after it.
-  const injected = live.injected.map((slipped) => slipped.composer);
+  const injectedRecords = live.injected.map((slipped) => slipped.composer);
+  let injected = [];
   let failed = false;
   let removed = false;
   let queued = [];
@@ -1652,7 +1698,10 @@ export async function retract(id, turnId) {
       failed = true;
       log.warn(`Taking back the message of conversation ${record.id} failed`, error);
     }
-    queued = await decidedWithin(record, items, decisions, TAKE_BACK_DECISION_MS);
+    // Their pasted images went with the removed rows.
+    const removedFiles = (taken) => (removed ? withoutPastedImageFiles(taken) : taken);
+    injected = (await Promise.all(injectedRecords)).map(removedFiles);
+    queued = await decidedWithin(record, items, decisions, TAKE_BACK_DECISION_MS, removedFiles);
   } finally {
     // The page reads the rows again either way (and the sidebar its name).
     record.retracting = null;
@@ -1676,19 +1725,23 @@ export async function retract(id, turnId) {
 const TAKE_BACK_DECISION_MS = 1500;
 
 // The queued messages of a take-back decided within `bound` ms, in order (all
-// come back: `slippedComesBack`): the decided ones up to the first that is
-// not, for the page to give back with the taken-back message. That one and
-// those after it come back later, through the conversation's hand-backs, in
-// order, once decided.
-async function decidedWithin(record, items, decisions, bound) {
+// come back: `slippedComesBack`, except one its answer's stream showed as
+// slipped in, already given back with the answer): the decided ones up to the
+// first that is not, for the page to give back with the taken-back message.
+// That one and those after it come back later, through the conversation's
+// hand-backs, in order, once decided. A message that slipped into the answer
+// lost its pasted images with it (`removedFiles`). The take-back does not
+// wait longer for a hand-back of this conversation asked before and still
+// undecided: that one lands after it.
+async function decidedWithin(record, items, decisions, bound, removedFiles) {
   if (items.length === 0) {
     return [];
   }
-  const settled = decisions.map(() => false);
+  const outcomes = decisions.map(() => null);
   decisions.forEach((decision, i) => {
     Promise.resolve(decision).then(
-      () => {
-        settled[i] = true;
+      (outcome) => {
+        outcomes[i] = outcome;
       },
       () => {}
     );
@@ -1701,16 +1754,24 @@ async function decidedWithin(record, items, decisions, bound) {
     }),
   ]);
   clearTimeout(timer);
+  const contentsOf = (decided, from) =>
+    items
+      .slice(from)
+      .map((item, i) => [item, decided[i]])
+      .filter(([, outcome]) => comesBack(outcome))
+      .map(([item, outcome]) =>
+        outcome === "slippedBack" ? removedFiles(composerItemOf(item)) : composerItemOf(item)
+      );
   // An earlier hand-back still pending would land after this one.
-  const first = record.handBacks ? 0 : settled.indexOf(false);
+  const first = record.handBacks ? 0 : outcomes.indexOf(null);
   const upTo = first === -1 ? items.length : first;
   if (upTo < items.length) {
     log.info(
       `Take-back of conversation ${record.id}: ${items.length - upTo} queued message(s) not decided yet, given back once decided`
     );
-    chainHandBack(record, decisions.slice(upTo), () => items.slice(upTo).map(composerItemOf));
+    chainHandBack(record, decisions.slice(upTo), (later) => contentsOf(later, upTo));
   }
-  return items.slice(0, upTo).map(composerItemOf);
+  return contentsOf(outcomes.slice(0, upTo), 0);
 }
 
 /**
@@ -1811,7 +1872,7 @@ function handBack(record, items, lead = []) {
   const decisions = items.map((item) => decideOne(record, item));
   const contentsOf = (outcomes) => [
     ...lead,
-    ...items.filter((_, i) => outcomes[i] === "back").map(composerItemOf),
+    ...items.filter((_, i) => comesBack(outcomes[i])).map(composerItemOf),
   ];
   if (!record.handBacks && decisions.every((decision) => decision === "back")) {
     const back = contentsOf(decisions);
