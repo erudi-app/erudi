@@ -78,6 +78,16 @@ def phase_preflight(run: Run) -> dict:
     running = app_control.running_erudi(procs, run.layout, run.cfg.api_port, run.state.exclude_pids)
     health = run.api.health_ok()
     run.event("preflight", running=running, health=health)
+    if run.cfg.main_pid is not None:
+        try:
+            app_control.verify_main(
+                run.cfg.main_pid,
+                None,
+                run.state.context(),
+                lookup={q.pid: app_control.LiveProcess(q) for q in procs}.get,
+            )
+        except app_control.QuitRefused as e:
+            raise Abort(f"--main-pid {run.cfg.main_pid} refused: {e}") from e
     info["workload"] = _check_workload(run, procs, set(running))
     write_json(run.dir / "system.json", info)
     if run.cfg.attach:
@@ -168,7 +178,7 @@ def _cold_boot(run: Run) -> dict:
         run.layout, run.cfg.cdp_port, run.dir / "logs" / "electron-console.log"
     )
     run.launched_proc = proc
-    run.state.main_pid = proc.pid
+    run.state.main_pid, run.state.main_exe, run.state.main_create_time = proc.pid, "", None
     run.event("launched", pid=proc.pid, exe=str(run.layout.main_exe))
     marks: dict[str, float | None] = {"cdp_answering": None, "health_200": None}
     state: dict[str, Any] = {"terminal": None, "terminal_at": None}
@@ -754,7 +764,17 @@ def phase_quit(run: Run) -> dict:
         return alive
 
     run.cdp.close()
-    command = app_control.graceful_quit(run.layout, run.state.main_pid, run.state.main_exe)
+    try:
+        command = app_control.graceful_quit(
+            run.layout,
+            run.state.main_pid,
+            run.state.context(),
+            run.state.main_create_time
+            or app_control.launched_identity(run.launched_proc, run.state.main_pid),
+        )
+    except app_control.QuitRefused as e:
+        run.event("quit_refused", reason=str(e))
+        raise PhaseFailed(f"quit not sent, nothing was signalled: {e}") from e
     t_quit = time.monotonic()
     run.event("quit_sent", command=command, processes_before=before)
     all_gone_s = None
@@ -772,6 +792,7 @@ def phase_quit(run: Run) -> dict:
             break
         time.sleep(0.5)
     run.state.main_pid = None
+    run.state.main_exe, run.state.main_create_time = "", None
     if run.launched_proc is not None:
         try:
             run.launched_proc.wait(timeout=5)

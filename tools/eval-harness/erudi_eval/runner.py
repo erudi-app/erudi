@@ -81,7 +81,7 @@ class Config:
     leave_running: bool = False
     sample_interval: float = 1.0
     renderer_interval: float = 5.0
-    settle_seconds: float | None = None  # overrides every settle (testing only)
+    settle_seconds: float | None = None  # overrides every settle (quick pass; breaks comparability)
     unload_timeout: float = 660
     download_timeout: float = 7200
     turn_timeout: float = 900
