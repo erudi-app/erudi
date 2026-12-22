@@ -522,8 +522,8 @@ class TestEditTruncation:
     async def test_editing_a_slipped_message_is_the_ordinary_truncation(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """A mid-turn row (its record carries ``"mid_turn": true``) is an
-        ordinary message: editing it truncates from its own question."""
+        """A message that slipped into the turn is an ordinary message:
+        editing it truncates from its own question."""
         seen = _recording(monkeypatch, "B2")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
@@ -549,7 +549,6 @@ class TestEditTruncation:
                 "question": "slipped",
                 "image_paths": [],
                 "attachments": [],
-                "mid_turn": True,
             },
         )
         service.message_repo.create_message(
@@ -1837,7 +1836,7 @@ class TestPruneInteraction:
 
 
 # =====================================================================
-# The rows the API serves (MessageResponse.attachments / mid_turn)
+# The rows the API serves (MessageResponse.attachments)
 # =====================================================================
 
 
@@ -1937,22 +1936,7 @@ class TestTargetedKeyRead:
 
 
 class TestMessageResponse:
-    def test_the_record_and_the_mid_turn_flag_ride_the_response(self):
-        from src.domains.conversations.schemas import MessageResponse
-
-        record = {"question": "slipped", "image_paths": [], "attachments": [], "mid_turn": True}
-        response = MessageResponse(
-            id=1,
-            conversation_id=2,
-            sender="user",
-            content="slipped",
-            timestamp="2026-12-13T00:00:00",
-            attachments=record,
-        )
-        assert response.attachments == record
-        assert response.mid_turn is True
-
-    def test_an_ordinary_row_is_not_mid_turn(self):
+    def test_a_row_without_a_record_serves_none(self):
         from src.domains.conversations.schemas import MessageResponse
 
         response = MessageResponse(
@@ -1963,7 +1947,6 @@ class TestMessageResponse:
             timestamp="2026-12-13T00:00:00",
         )
         assert response.attachments is None
-        assert response.mid_turn is False
 
 
 def test_edit_conflict_names_its_reason():

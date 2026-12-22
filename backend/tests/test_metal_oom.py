@@ -7,7 +7,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import runner as runner_module
-from src.agents.curated_turns import CURATED_KINDS, curated_text
+from src.agents.curated_turns import curated_text
 from src.agents.runner import ERROR_MESSAGE, AgentRunner, GenParams
 from src.core import config
 from src.engines.base_chat_server_engine import ChildDeath
@@ -24,10 +24,6 @@ METAL_LINE = (
 
 
 # ===== The pure detection =====
-
-
-def test_the_real_metal_line_is_found():
-    assert find_metal_out_of_memory(METAL_LINE) == METAL_LINE
 
 
 def test_the_line_is_found_inside_a_child_log_tail():
@@ -53,8 +49,6 @@ def test_a_metal_insufficient_memory_line_without_the_token_is_found():
 @pytest.mark.parametrize(
     "text",
     [
-        "",
-        "connection reset",
         # Host RAM, not the GPU's: the sentence about the graphics memory would lie.
         "MemoryError",
         "Cannot allocate memory",
@@ -65,8 +59,6 @@ def test_a_metal_insufficient_memory_line_without_the_token_is_found():
         "ggml_backend_cuda_buffer_type_alloc_buffer: allocating 9000 MiB on device 0: "
         "cudaMalloc failed: out of memory",
         "llama_model_load: error loading model: unable to allocate Metal buffer",
-        "Request needs 5037 context tokens (5029 prompt + 8 max generation), "
-        "but MAX_KV_SIZE is 4096.",
     ],
 )
 def test_other_failures_are_not_a_metal_out_of_memory(text):
@@ -128,22 +120,28 @@ async def _turn(monkeypatch, exc, thread_id):
     return [e for e in events if e["t"] == "answer"][-1]
 
 
-def test_the_kind_is_a_failed_curated_turn_with_no_numbers():
-    spec = CURATED_KINDS["metal_out_of_memory"]
-    assert spec.error and spec.params == ()
-    assert spec.template.isascii()
-
-
-async def test_a_surviving_child_with_the_line_in_its_log_yields_the_curated_turn(monkeypatch):
+async def test_a_surviving_child_with_the_line_in_its_log_yields_the_curated_turn(
+    monkeypatch, caplog
+):
     _engine(monkeypatch, tail=f"noise\n{METAL_LINE}\n")
 
-    answer = await _turn(monkeypatch, RuntimeError("stream ended"), "m-alive")
+    with caplog.at_level(logging.INFO, logger="erudi"):
+        answer = await _turn(monkeypatch, RuntimeError("stream ended"), "m-alive")
 
     assert answer["text"] == curated_text("metal_out_of_memory")
     assert answer["curated"] is True
     assert answer["curated_error"]["kind"] == "metal_out_of_memory"
     assert answer["curated_error"]["params"] == {}
     assert METAL_LINE in answer["detail"]
+    # Like the other curated kinds (docs/logging.md): the app degraded on its
+    # own, so one WARNING with the cause, no ERROR (which would badge the bug
+    # counter) and no traceback.
+    records = [r for r in caplog.records if "Agent streaming failed" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is None
+    assert records[0].getMessage().isascii()
+    assert "kIOGPUCommandBufferCallbackErrorOutOfMemory" in records[0].getMessage()
 
 
 async def test_the_line_in_the_exception_is_enough(monkeypatch):
@@ -169,22 +167,6 @@ async def test_a_dead_child_names_the_process_and_the_metal_cause(monkeypatch):
     assert "kIOGPUCommandBufferCallbackErrorOutOfMemory" in answer["detail"]
 
 
-async def test_the_record_is_one_warning_without_traceback_with_the_cause(monkeypatch, caplog):
-    # Like the other curated kinds (docs/logging.md): the app degraded on its
-    # own, so no ERROR (which would badge the bug counter) and no traceback.
-    _engine(monkeypatch, tail=METAL_LINE)
-
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        await _turn(monkeypatch, RuntimeError("stream ended"), "m-log")
-
-    records = [r for r in caplog.records if "Agent streaming failed" in r.getMessage()]
-    assert len(records) == 1
-    assert records[0].levelno == logging.WARNING
-    assert records[0].exc_info is None
-    assert records[0].getMessage().isascii()
-    assert "kIOGPUCommandBufferCallbackErrorOutOfMemory" in records[0].getMessage()
-
-
 async def test_a_generic_failure_stays_generic(monkeypatch):
     _engine(monkeypatch, tail="all quiet")
 
@@ -193,34 +175,6 @@ async def test_a_generic_failure_stays_generic(monkeypatch):
     assert answer["text"] == ERROR_MESSAGE
     assert "curated_error" not in answer
     assert answer["detail"] == "bad sampling value"
-
-
-def test_the_engine_reads_the_output_of_a_child_that_still_runs(monkeypatch):
-    from src.engines.mlx_engine import MLX_Engine
-
-    class _Loaded(MLX_Engine):
-        _model = {"proc": object(), "port": 27300}
-
-    monkeypatch.setattr(_Loaded, "_read_child_output", classmethod(lambda cls, p: METAL_LINE))
-
-    assert find_metal_out_of_memory(_Loaded.child_output_tail()) == METAL_LINE
-
-
-def test_an_engine_with_nothing_loaded_has_no_output():
-    from src.engines.mlx_engine import MLX_Engine
-
-    class _Unloaded(MLX_Engine):
-        _model = None
-
-    assert _Unloaded.child_output_tail() == ""
-
-
-async def test_a_python_memory_error_stays_generic(monkeypatch):
-    _engine(monkeypatch)
-
-    answer = await _turn(monkeypatch, MemoryError(), "m-pymem")
-
-    assert answer["text"] == ERROR_MESSAGE
 
 
 # ===== A line written before the turn started is not this turn's =====

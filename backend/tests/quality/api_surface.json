@@ -377,7 +377,6 @@
     "MessageResponse.content": "base",
     "MessageResponse.conversation_id": "base",
     "MessageResponse.id": "base",
-    "MessageResponse.mid_turn": "mid_turn_insert",
     "MessageResponse.sender": "base",
     "MessageResponse.starred": "base",
     "MessageResponse.summarized": "take_back_last",

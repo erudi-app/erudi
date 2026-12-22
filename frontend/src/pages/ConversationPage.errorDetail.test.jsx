@@ -136,7 +136,7 @@ afterEach(async () => {
 });
 
 describe("a generic failure, live", () => {
-  it("shows the headline and a Details control with the cause and the request id", async () => {
+  it("shows the headline and a Details control with the cause and the request id, logged once at ERROR", async () => {
     tracedFetchMock.mockImplementation(
       routeFetch({ query: () => streamOf(genericWire, { t: "done" }) })
     );
@@ -149,25 +149,10 @@ describe("a generic failure, live", () => {
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText(CAUSE)).toBeTruthy();
     expect(screen.getByText(REQUEST_ID)).toBeTruthy();
-  });
-
-  it("keeps the partial reply above the headline", async () => {
-    tracedFetchMock.mockImplementation(
-      routeFetch({
-        query: () => streamOf({ t: "answer", text: "Half an answer" }, genericWire, { t: "done" }),
-      })
-    );
-    await renderAndSettle();
-
-    await send();
-
-    // The store paints each event as it lands: wait for the final text.
-    await waitFor(() =>
-      expect(screen.getByText(/Half an answer/).textContent).toBe(
-        `Half an answer\n\n❌ ${APOLOGY_EN}`
-      )
-    );
-    expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
+    // One record per failure (docs/logging.md), at ERROR for a generic one.
+    const failures = (fn) => fn.mock.calls.filter(([m]) => /Generation failed/.test(m));
+    expect(failures(loggerMock.error)).toHaveLength(1);
+    expect(failures(loggerMock.warn)).toHaveLength(0);
   });
 
   it("shows the headline in the interface language, not the stored English line", async () => {
@@ -198,18 +183,16 @@ describe("a generic failure, live", () => {
     await waitFor(() =>
       expect(screen.getByText(/A notice/).textContent).toBe(`*A notice.*\n\n❌ ${APOLOGY_EN}`)
     );
+    // A partial reply does not hide the failure's Details.
+    expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
   });
 
-  it.each([
-    ["nothing", [], "❌ Connection interrupted while generating response."],
-    [
-      "a notice",
-      [encoder.encode('{"t":"answer","text":"*A notice.*\\n\\n"}\n')],
-      "*A notice.*\n\n❌ Connection interrupted while generating response.",
-    ],
-  ])("joins the connection-interrupted line cleanly after %s", async (_label, chunks, expected) => {
+  it("joins the connection-interrupted line cleanly after a notice", async () => {
     const read = vi.fn();
-    chunks.forEach((value) => read.mockResolvedValueOnce({ done: false, value }));
+    read.mockResolvedValueOnce({
+      done: false,
+      value: encoder.encode('{"t":"answer","text":"*A notice.*\\n\\n"}\n'),
+    });
     read.mockRejectedValueOnce(new Error("socket reset"));
     tracedFetchMock.mockImplementation(
       routeFetch({ query: () => ({ ok: true, body: { getReader: () => ({ read }) } }) })
@@ -220,23 +203,9 @@ describe("a generic failure, live", () => {
 
     await waitFor(() =>
       expect(screen.getByText(/Connection interrupted while generating response/).textContent).toBe(
-        expected
+        "*A notice.*\n\n❌ Connection interrupted while generating response."
       )
     );
-  });
-
-  it("logs a generic failure at ERROR", async () => {
-    tracedFetchMock.mockImplementation(
-      routeFetch({ query: () => streamOf(genericWire, { t: "done" }) })
-    );
-    await renderAndSettle();
-
-    await send();
-    await screen.findByText(`❌ ${APOLOGY_EN}`);
-
-    const failures = (fn) => fn.mock.calls.filter(([m]) => /Generation failed/.test(m));
-    expect(failures(loggerMock.error)).toHaveLength(1);
-    expect(failures(loggerMock.warn)).toHaveLength(0);
   });
 });
 
@@ -264,24 +233,21 @@ describe("a curated failure", () => {
 });
 
 describe("a generic failure, reloaded", () => {
-  it("shows the headline and Details from the persisted trace", async () => {
+  it("shows the headline and Details from the persisted trace, and follows a language switch", async () => {
     await reloadWith(failedTurn([{ t: "error_detail", text: CAUSE, request_id: REQUEST_ID }]));
 
     expect(await screen.findByText(`❌ ${APOLOGY_EN}`)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText(CAUSE)).toBeTruthy();
     expect(screen.getByText(REQUEST_ID)).toBeTruthy();
-  });
-
-  it("follows a language switch and keeps the cause untranslated", async () => {
-    await reloadWith(failedTurn([{ t: "error_detail", text: CAUSE, request_id: REQUEST_ID }]));
-    await screen.findByText(`❌ ${APOLOGY_EN}`);
 
     await act(async () => {
       await i18n.changeLanguage("fr");
     });
 
+    // The headline follows the interface; the cause stays as the backend wrote it.
     expect(await screen.findByText(`❌ ${APOLOGY_FR}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Masquer les détails" }));
     fireEvent.click(screen.getByRole("button", { name: "Détails" }));
     expect(screen.getByText(CAUSE)).toBeTruthy();
   });
@@ -295,24 +261,5 @@ describe("a generic failure, reloaded", () => {
     expect(await screen.findByText(`❌ ${APOLOGY_FR}`)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Détails" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
-  });
-
-  it("keeps a stored curated turn as written", async () => {
-    await reloadWith([
-      { id: 11, sender: "user", content: "hi", starred: false },
-      {
-        id: 12,
-        sender: "llm",
-        content: "[ERROR_MESSAGE_SYSTEM] The tool loop hit its limit.",
-        starred: false,
-        trace: null,
-      },
-    ]);
-    await act(async () => {
-      await i18n.changeLanguage("fr");
-    });
-
-    expect(await screen.findByText("❌ The tool loop hit its limit.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Détails" })).toBeNull();
   });
 });

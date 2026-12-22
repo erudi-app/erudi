@@ -54,6 +54,22 @@ class TestRetryingHfApi:
         assert api.model_info("org/model").id == "org/model"
         assert calls["n"] == 2
 
+    def test_hf_hub_download_retries_on_429_then_succeeds(self, monkeypatch):
+        # The sampling-hints capture (#388) fetches small files through this
+        # client in a burst, so its downloads ride the same 429 ladder.
+        calls = {"n": 0}
+
+        def fake(self, *a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise _http_error(429)
+            return "/p"
+
+        monkeypatch.setattr(cfg.HfApi, "hf_hub_download", fake)
+        api = cfg._RetryingHfApi(token=None)
+        assert api.hf_hub_download("org/model", "generation_config.json") == "/p"
+        assert calls["n"] == 2
+
     def test_non_429_propagates_without_retry(self, monkeypatch):
         calls = {"n": 0}
 
@@ -66,15 +82,6 @@ class TestRetryingHfApi:
         with pytest.raises(HfHubHTTPError):
             api.list_models(filter="mlx", limit=5)
         assert calls["n"] == 1  # a 404 is a real answer, not retried
-
-    def test_persistent_429_eventually_raises(self, monkeypatch):
-        def fake(self, *a, **k):
-            raise _http_error(429)
-
-        monkeypatch.setattr(cfg.HfApi, "model_info", fake)
-        api = cfg._RetryingHfApi(token=None)
-        with pytest.raises(HfHubHTTPError):
-            api.model_info("org/model")
 
     def test_list_models_honors_short_retry_budget(self, monkeypatch):
         """Interactive search (#210) passes a small budget so the ladder stays

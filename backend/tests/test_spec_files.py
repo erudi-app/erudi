@@ -26,10 +26,6 @@ def _read(name: str) -> str:
 def test_mac_silicon_spec_collects_mlx_vlm():
     spec = _read("backend-mac-silicon.spec")
     assert 'collect_all("mlx_vlm")' in spec
-    # mlx_lm IS collected — not as a server, but because mlx-vlm's text-only
-    # path imports the per-architecture model module (mlx_lm.models.<arch>) by
-    # name at runtime (bug 5). The swap guard is that the SERVER stays mlx-vlm.
-    assert 'collect_all("mlx_lm")' in spec
     assert "src.engines._mlx_vlm_server_runner" in spec
     assert '"mlx_vlm.server"' in spec
     assert "_mlx_server_runner" not in spec
@@ -90,22 +86,6 @@ def test_mac_silicon_spec_still_bundles_transformers():
     excludes = _list_block(spec, "excludes=[", "\n    ],")
     assert '"torch",' in excludes  # the slice is the excludes list
     assert '"transformers"' not in excludes
-
-
-@pytest.mark.unit
-def test_mac_silicon_spec_bundles_py3langid_data():
-    # The langid model (model.plzma) is package data loaded at runtime by
-    # src/agents/language.py; without collecting it the systematic KB path
-    # dies with FileNotFoundError (packaging bug 6).
-    spec = _read("backend-mac-silicon.spec")
-    assert 'collect_data_files("py3langid")' in spec
-
-
-@pytest.mark.unit
-def test_backend_spec_targets_mlx_vlm_not_mlx_lm():
-    spec = _read("backend.spec")
-    assert "mlx_vlm" in spec
-    assert "mlx_lm" not in spec
 
 
 @pytest.mark.unit
@@ -173,10 +153,16 @@ def test_no_spec_hidden_imports_pkg_resources(name):
 
 
 @pytest.mark.unit
-def test_cpu_spec_excludes_mlx_vlm():
-    spec = _read("backend-cpu.spec")
-    assert "mlx_vlm" in spec
-    assert "mlx_lm" not in spec
+def test_cpu_spec_excludes_mlx_vlm(tmp_path, monkeypatch):
+    # The CPU spec's own ERUDI_EXTRA_EXCLUDES keeps mlx_vlm out on every build
+    # OS. Built as if on macOS, where the template's llama.cpp excludes do not
+    # apply, so only the CPU spec's entry can put it there.
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    analysis = _exec_spec("backend-cpu.spec", tmp_path, monkeypatch, smoke=False)
+    assert "mlx_vlm" in analysis.kwargs["excludes"]
+    assert "mlx_lm" not in _read("backend-cpu.spec")
 
 
 @pytest.mark.unit
@@ -208,18 +194,6 @@ def test_smoke_workflow_is_the_only_place_that_opts_out():
     release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert "ERUDI_ALLOW_MISSING_INFERENCE_BINARY" in smoke
     assert "ERUDI_ALLOW_MISSING_INFERENCE_BINARY" not in release
-
-
-@pytest.mark.unit
-def test_release_asserts_the_bundle_actually_contains_the_binary():
-    """Belt and braces: the spec can only see what it was handed.
-
-    PyInstaller could succeed and still drop the file, so the release verifies
-    the frozen bundle on disk before it is packaged and published.
-    """
-    root = _BACKEND.parent
-    release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "Verify the bundled inference binary" in release
 
 
 @pytest.mark.unit
@@ -541,6 +515,9 @@ def _flags_value(analysis):
 
 
 _SPECS = ("backend.spec", "backend-cpu.spec", "backend-mac-silicon.spec")
+# The specs that call Analysis themselves: backend-cpu.spec runs backend.spec's
+# code (pathex, the post-Analysis check), so its own rows are the two above.
+_ANALYSIS_SPECS = ("backend.spec", "backend-mac-silicon.spec")
 
 
 @pytest.fixture
@@ -592,7 +569,7 @@ def test_a_smoke_build_compiles_the_true_flag_and_keeps_the_seams(name, tmp_path
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("name", _SPECS)
+@pytest.mark.parametrize("name", _ANALYSIS_SPECS)
 def test_a_stray_flags_module_beside_the_spec_does_not_win(
     name, tmp_path, monkeypatch, decoy_flags_module
 ):
@@ -604,7 +581,7 @@ def test_a_stray_flags_module_beside_the_spec_does_not_win(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("name", _SPECS)
+@pytest.mark.parametrize("name", _ANALYSIS_SPECS)
 def test_the_build_fails_when_the_analysis_collects_another_flags_module(
     name, tmp_path, monkeypatch, decoy_flags_module
 ):
@@ -617,7 +594,7 @@ def test_the_build_fails_when_the_analysis_collects_another_flags_module(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("name", _SPECS)
+@pytest.mark.parametrize("name", _ANALYSIS_SPECS)
 def test_the_build_fails_when_the_analysis_misses_the_flags_module(name, tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="_erudi_build_flags"):
         _exec_spec(name, tmp_path, monkeypatch, smoke=False, resolve=lambda pathex: None)

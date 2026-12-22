@@ -2,7 +2,8 @@
 
 Pins the API-backed disk size with its estimate fallbacks per quantization
 tier, the chosen-artifact byte accounting (#170/#220) for GGUF multi-quant vs
-single-artifact repos, and the metadata formatter's shape and error path.
+single-artifact repos, and the metadata formatter's shape (its error path is
+pinned in test_seed_metadata_errors.py).
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ class TestDiskSizeAfterQuant:
         size = get_disk_size_after_quant("mlx-community/Some-Model-4bit")
         assert size.is_estimate is False
         assert size.source == "api"
+        # A non-GGUF repo is downloaded whole: every file counts.
+        assert size.size_bytes == 2 * 1_000_000_000 + 1024
         assert size.size_gb == pytest.approx(2.0, abs=0.01)
 
     def _fail_api(self, monkeypatch):
@@ -63,7 +66,9 @@ class TestDiskSizeAfterQuant:
         self._fail_api(monkeypatch)
         size = get_disk_size_after_quant("mlx-community/Some-Model-7B-4bit")
         assert size.is_estimate is True
-        assert size.size_gb > 0
+        # 7B at half a byte per parameter, plus the 12.5 % overhead.
+        assert size.source == "calculated"
+        assert size.size_gb == pytest.approx(3.9375)
 
     def test_fallback_int4_default_seven_b(self, monkeypatch):
         self._fail_api(monkeypatch)
@@ -76,19 +81,17 @@ class TestDiskSizeAfterQuant:
     @pytest.mark.parametrize(
         "repo,expected_gb",
         [
-            ("someone/tiny-1b-8bit", 1.5),
-            ("someone/small-2b-8bit", 2.5),
             ("someone/mid-4b-8bit", 4.5),
         ],
     )
-    def test_fallback_int8_size_hints(self, monkeypatch, repo, expected_gb):
+    def test_fallback_int8_estimates_from_the_parameter_count(self, monkeypatch, repo, expected_gb):
         self._fail_api(monkeypatch)
         size = get_disk_size_after_quant(repo)
-        # A size token in the id may be picked up by the parameter-pattern
-        # calculation first; either way the estimate must land in the hinted
-        # ballpark rather than the 7B default.
+        # The parameter count in the id wins: one byte per parameter, plus the
+        # 12.5 % overhead, rather than the 7B default.
         assert size.is_estimate is True
-        assert 0 < size.size_gb <= expected_gb + 2.0
+        assert size.source == "calculated"
+        assert size.size_gb == pytest.approx(expected_gb)
 
     def test_fallback_int8_default(self, monkeypatch):
         self._fail_api(monkeypatch)
@@ -152,31 +155,6 @@ class TestDiskSizeAfterQuant:
 
 @pytest.mark.unit
 class TestChosenArtifactBytes:
-    def test_gguf_repo_counts_single_best_quant(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _GgufEngine)
-        repo = _repo_info(
-            [
-                ("model-q4_k_m.gguf", 2 * 1024**3),
-                ("model-q8_0.gguf", 4 * 1024**3),
-                ("model-f16.gguf", 14 * 1024**3),
-                ("config.json", 1024),
-            ]
-        )
-        total = _chosen_artifact_bytes(repo)
-        # Single q4_k_m + small aux, NOT the 20 GB whole-repo sum
-        assert total < 3 * 1024**3
-        assert total >= 2 * 1024**3
-
-    def test_non_gguf_repo_counts_everything(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _NonGgufEngine)
-        repo = _repo_info(
-            [
-                ("model-00001.safetensors", 3 * 1024**3),
-                ("model-00002.safetensors", 3 * 1024**3),
-            ]
-        )
-        assert _chosen_artifact_bytes(repo) == 6 * 1024**3
-
     def test_gguf_repo_without_gguf_falls_back_to_whole_repo(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", _GgufEngine)
         repo = _repo_info([("weights.bin", 5 * 1024**3)])
@@ -225,11 +203,3 @@ class TestFormatModelInfoMetadata:
         assert "Author: Unknown" in out
         assert "Size: Unknown" in out
         assert "Tags: None" in out
-
-    def test_formatting_failure_propagates(self):
-        # #354: a caught failure used to come back as the string
-        # "Error formatting metadata: ...", which the catalog then stored as
-        # real metadata. The formatter now lets the caller's per-model failure
-        # path decide (see test_seed_metadata_errors.py).
-        with pytest.raises(AttributeError):
-            format_model_info_metadata(SimpleNamespace())  # no .id attribute

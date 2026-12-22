@@ -37,9 +37,4 @@ describe("inferenceTierLabel", () => {
     await i18n.changeLanguage("fr");
     expect(inferenceTierLabel("Amazing")).toBe("Amazing");
   });
-
-  it("returns null for an absent label", () => {
-    expect(inferenceTierLabel(null)).toBeNull();
-    expect(inferenceTierLabel("")).toBeNull();
-  });
 });

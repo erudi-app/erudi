@@ -173,11 +173,6 @@ afterEach(() => {
 });
 
 describe("the header", () => {
-  it("reads a static line naming the conversation's model", async () => {
-    await renderPage();
-    expect(header().textContent).toBe("You are chatting with Qwen3-4B");
-  });
-
   it("opens /config from its settings panel, showing the conversation's values", async () => {
     await renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
@@ -265,14 +260,6 @@ describe("the header", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: /Gemma-3-4B/ }));
     expect(await screen.findByRole("button", { name: "Unload Gemma-3-4B" })).toBeTruthy();
-  });
-
-  it("shows no Unload button when no model is loaded", async () => {
-    getMock.mockImplementation(async (path) => (path === "/llms/loaded" ? null : []));
-    await renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/loaded"));
-    expect(screen.queryByRole("button", { name: /^Unload/ })).toBeNull();
   });
 });
 

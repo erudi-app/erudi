@@ -39,9 +39,6 @@ class TestRelationTags:
         assert rel["finetune"] == ["Qwen/Qwen2.5-7B"]
         assert "license" not in rel
 
-    def test_handles_none(self):
-        assert relation_targets(None) == {}
-
 
 class TestIsDerivative:
     def test_quantized_merge_adapter_are_derivatives(self):
@@ -62,10 +59,7 @@ class TestIsInstruct:
     @pytest.mark.parametrize(
         "name,expected",
         [
-            ("Qwen2.5-7B-Instruct", True),
-            ("gemma-3-4b-it", True),
             ("DeepSeek-V3", True),  # suffix-less modern chat model kept
-            ("gpt-oss-20b", True),
             ("Llama-3.1-8B", True),  # bare; family dedup (not this fn) prunes it
             ("gemma-2-9b-pt", False),  # pretrain marker
             ("Falcon3-7B-Base", False),

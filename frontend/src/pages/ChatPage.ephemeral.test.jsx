@@ -77,25 +77,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ChatPage ephemeral toggle", () => {
-  it("is off by default and creates a regular conversation", async () => {
-    tracedFetchMock.mockResolvedValue({
-      ok: true,
-      json: async () => ({ id: 123, ephemeral: false }),
-    });
-    renderPage();
-    const toggle = await screen.findByRole("switch", { name: "Ephemeral conversation" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await waitFor(() =>
-      expect(apiClient.get).toHaveBeenCalledWith("/llms/7/conversation_defaults")
-    );
-
-    fireEvent.click(screen.getByText("SEND"));
-    await waitFor(() => expect(navigateMock).toHaveBeenCalled());
-
-    expect(created()).toEqual({ llm_id: 7 });
-    expect(isEphemeral(123)).toBe(false);
-  });
-
   it("creates an ephemeral conversation when switched on, and says what that means", async () => {
     tracedFetchMock.mockResolvedValue({
       ok: true,
@@ -103,6 +84,8 @@ describe("ChatPage ephemeral toggle", () => {
     });
     renderPage();
     const toggle = await screen.findByRole("switch", { name: "Ephemeral conversation" });
+    // Off by default (a regular creation: ChatPage.send.test.jsx).
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
     await waitFor(() =>
       expect(apiClient.get).toHaveBeenCalledWith("/llms/7/conversation_defaults")
     );

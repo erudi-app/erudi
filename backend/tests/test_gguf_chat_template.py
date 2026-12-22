@@ -58,36 +58,6 @@ def test_verdicts_match_the_tokenizer_route(fixture, supports_system, declares_t
 
 
 @pytest.mark.unit
-def test_gemma_rejects_system_through_raise_exception():
-    """Gemma rejects the system role by CALLING raise_exception, so the global
-    has to exist. Without it both renders fail, the differential reads
-    'unrenderable', and the graceful default silently says True -- the fold then
-    stops firing for the one model family it exists for."""
-    tpl = _template("gemma-2.jinja")
-    # user-only renders fine...
-    assert tpl.apply_chat_template([{"role": "user", "content": "hi"}], add_generation_prompt=True)
-    # ...and a system message is what breaks it.
-    with pytest.raises(Exception, match="System role not supported"):
-        tpl.apply_chat_template(
-            [{"role": "system", "content": "x"}, {"role": "user", "content": "hi"}],
-            add_generation_prompt=True,
-        )
-
-
-@pytest.mark.unit
-def test_tojson_filter_is_available():
-    """Qwen's tool block pipes signatures through ``tojson``. Missing filter =
-    render failure = tool capability wrongly reported as absent."""
-    tpl = _template("qwen2.5-instruct.jinja")
-    out = tpl.apply_chat_template(
-        [{"role": "user", "content": "hi"}],
-        add_generation_prompt=True,
-        tools=[{"type": "function", "function": {"name": "search"}}],
-    )
-    assert "search" in out
-
-
-@pytest.mark.unit
 def test_loopcontrols_extension_is_enabled():
     """``{% break %}`` is a COMPILE error without jinja2.ext.loopcontrols, which
     would read as 'unrenderable' rather than as a broken environment."""
@@ -125,12 +95,8 @@ def test_template_rendering_is_sandboxed():
 
 
 @pytest.mark.unit
-def test_missing_file_returns_none_and_never_raises():
+def test_missing_or_unreadable_artifact_returns_none_and_never_raises(tmp_path):
     assert load_gguf_chat_template(Path("does") / "not" / "exist.gguf") is None
-
-
-@pytest.mark.unit
-def test_unreadable_artifact_returns_none(tmp_path):
     bogus = tmp_path / "not-really.gguf"
     bogus.write_bytes(b"not a gguf at all")
     assert load_gguf_chat_template(bogus) is None

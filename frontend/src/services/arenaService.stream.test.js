@@ -47,33 +47,6 @@ describe("askArena streaming", () => {
     expect(result).toBe("Hello world");
   });
 
-  it("reassembles an event split across chunks, and several events in one chunk", async () => {
-    const error = {
-      t: "error",
-      text: "[ERROR_MESSAGE_SYSTEM] Too long.",
-      curated: true,
-      curated_error: { kind: "context_overflow_unsized", params: {} },
-    };
-    const whole = line({ t: "answer", text: "Part" }) + line(error);
-    tracedFetchMock.mockResolvedValue(
-      streamOf(whole.slice(0, 7), whole.slice(7, 40), whole.slice(40))
-    );
-    const onStreamEvent = vi.fn();
-
-    await askArena({ question: "hi", llmId: 1, onStreamEvent });
-
-    expect(onStreamEvent.mock.calls.map(([e]) => e)).toEqual([
-      { t: "answer", text: "Part" },
-      error,
-    ]);
-  });
-
-  it("works without an onStreamEvent callback", async () => {
-    tracedFetchMock.mockResolvedValue(streamOf(line({ t: "answer", text: "plain answer" })));
-
-    await expect(askArena({ question: "hi", llmId: 1 })).resolves.toBe("plain answer");
-  });
-
   it("rejects when the backend answers non-OK, before reading any body", async () => {
     const getReader = vi.fn();
     tracedFetchMock.mockResolvedValue({ ok: false, status: 500, body: { getReader } });

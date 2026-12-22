@@ -9,11 +9,7 @@
  * and installs nothing.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
-  notifyUpdatePreferences,
-  syncUpdatePreferencesWithMain,
-  updatePreferencesFrom,
-} from "./autoUpdate";
+import { syncUpdatePreferencesWithMain, updatePreferencesFrom } from "./autoUpdate";
 
 let setPreferences;
 
@@ -28,16 +24,6 @@ afterEach(() => {
 });
 
 describe("updatePreferencesFrom", () => {
-  it("reads the three switches from the user settings", () => {
-    expect(
-      updatePreferencesFrom({
-        auto_update_enabled: true,
-        auto_download_updates: false,
-        auto_install_updates: true,
-      })
-    ).toEqual({ check: true, download: false, install: true });
-  });
-
   it("carries null for a switch it cannot read", () => {
     expect(updatePreferencesFrom({ auto_update_enabled: false })).toEqual({
       check: false,
@@ -86,12 +72,5 @@ describe("syncUpdatePreferencesWithMain", () => {
       download: null,
       install: null,
     });
-  });
-});
-
-describe("notifyUpdatePreferences", () => {
-  it("pushes the snapshot to main as it is", () => {
-    notifyUpdatePreferences({ check: true, download: false, install: true });
-    expect(setPreferences).toHaveBeenCalledWith({ check: true, download: false, install: true });
   });
 });

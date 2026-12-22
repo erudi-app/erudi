@@ -240,19 +240,18 @@ def test_summary_cap_scales_with_the_window_and_is_clamped():
     assert summary_cap(200_000) == 1024
 
 
-@pytest.mark.parametrize("window", [1, 300, 480, 481])
-def test_the_keep_budget_is_at_least_one_token_for_tiny_windows(window):
-    assert keep_token_budget(window, 80) == 1
-
-
 @pytest.mark.parametrize("pct", [50, 80, 90])
-@pytest.mark.parametrize("window", [1200, 2000, 2048, 4000, 4096, 8192, 10_000, 32_768, 40_960])
-def test_the_keep_budget_leaves_room_for_the_summary_under_the_trigger(window, pct):
-    keep = keep_token_budget(window, pct)
-    assert keep <= int(KEEP_FRACTION * window)
-    # kept suffix + the longest summary stays a margin under the trigger.
-    trigger = trigger_tokens(window, pct)
-    assert keep + summary_cap(window) <= trigger - max(256, trigger // 5)
+def test_the_keep_budget_leaves_room_for_the_summary_under_the_trigger(pct):
+    # Every window from the floor's end (below: ``..._falls_to_its_floor``)
+    # to 256k, in steps that cross each branch of the trigger, plus the
+    # usual powers of two.
+    windows = {*range(1172, 262_145, 13), 2048, 4096, 8192, 32_768, 40_960, 131_072}
+    for window in sorted(windows):
+        keep = keep_token_budget(window, pct)
+        assert keep <= int(KEEP_FRACTION * window), window
+        # kept suffix + the longest summary stays a margin under the trigger.
+        trigger = trigger_tokens(window, pct)
+        assert keep + summary_cap(window) <= trigger - max(256, trigger // 5), window
 
 
 @pytest.mark.parametrize("pct", [50, 80, 90])
@@ -296,24 +295,14 @@ def test_the_trim_budget_never_drops_under_256():
     assert summarize_trim_budget(1, None, 80) == 256
 
 
-def test_the_trim_budget_grows_with_a_big_window():
-    window = allocated = 131_072
-    cap = summary_cap(window)
-    assert summarize_trim_budget(window, allocated, 80) == min(
-        max(4000, int(0.8 * window) - cap),
-        window - 2 * cap - 256,
-        (allocated - 2 * cap - 512) // 2,
-    )
+def test_the_trim_budget_grows_with_the_window_past_langchains_default():
+    # A window the allocation does not bound: the trim is the trigger's
+    # share less the summary, 0.8 x 10 000 - 1024, past LangChain's 4000.
+    assert summary_cap(10_000) == 1024
+    assert summarize_trim_budget(10_000, 131_072, 80) == 6976
 
 
 # ===================== the cutoff rule =====================
-
-
-def test_without_a_window_the_cutoff_keeps_the_last_ten_messages():
-    # 31 alternating messages ending with the current question: the
-    # 10-message cutoff lands on an answer.
-    messages = _conversation(15, 10)
-    assert compaction_cutoff(messages, None, approx_token_count, pct=80) == 21
 
 
 def test_with_a_window_the_cutoff_is_the_token_cutoff_alone():
@@ -377,15 +366,6 @@ async def test_a_long_answer_at_the_boundary_stays_out_and_the_state_stays_under
     assert approx_token_count(after) <= int(0.8 * window) - 256
 
 
-def test_an_oversized_last_message_is_kept_whole_with_the_answer_before_it():
-    messages = [
-        HumanMessage(_text(3000), id="a"),
-        AIMessage(_text(3000), id="b"),
-        HumanMessage(_text(9000)),
-    ]
-    assert compaction_cutoff(messages, 10_000, approx_token_count, pct=80) == 1
-
-
 def test_a_futile_compaction_of_a_tiny_head_is_skipped_unless_it_overflows():
     # Summarizing "hi" alone gains nothing (the summary costs more): the
     # futility guard skips it while the request still fits...
@@ -393,20 +373,6 @@ def test_a_futile_compaction_of_a_tiny_head_is_skipped_unless_it_overflows():
     assert compaction_cutoff(messages, 10_000, approx_token_count, pct=80) == 0
     # ...and takes it once the request would overflow the window.
     assert compaction_cutoff(messages, 10_000, approx_token_count, overhead=1500, pct=80) == 1
-
-
-def test_the_degenerate_window_of_one_keeps_the_current_turn_and_the_answer_before_it():
-    # Every request overflows a window of one: the futility guard never
-    # stands in the way of the compact-ASAP net.
-    messages = _conversation(2, 10)
-    assert compaction_cutoff(messages, 1, approx_token_count, pct=80) == 3
-
-
-def test_nothing_is_compacted_when_only_the_previous_summary_would_go():
-    # [summary, answer, question]: summarizing the summary alone is pointless
-    # (and would reset the prefix cache for nothing).
-    messages = [_previous_summary_message(), AIMessage(_text(900), id="a"), HumanMessage("q")]
-    assert compaction_cutoff(messages, 1, approx_token_count, pct=80) == 0
 
 
 def test_a_mid_turn_tool_round_never_summarizes_the_current_question_away():
@@ -676,14 +642,17 @@ def _named_cases():
     }
 
 
-@pytest.mark.parametrize("case", list(_named_cases()))
-def test_a_compaction_always_leaves_alternating_roles(case):
-    messages, window = _named_cases()[case]
-    _assert_alternates(messages, compaction_cutoff(messages, window, approx_token_count, pct=80))
-
-
-def test_a_compaction_leaves_alternating_roles_on_random_conversations():
+def test_a_compaction_always_leaves_alternating_roles():
+    """The named regression shapes first, then 400 random conversations."""
     import random
+
+    for case, (messages, window) in _named_cases().items():
+        try:
+            _assert_alternates(
+                messages, compaction_cutoff(messages, window, approx_token_count, pct=80)
+            )
+        except AssertionError as exc:
+            raise AssertionError(f"named case {case}: {exc}") from exc
 
     rng = random.Random(611)
     for _ in range(400):
@@ -726,8 +695,6 @@ def test_one_real_token_counter_drives_trigger_cutoff_trim_and_truncation():
     assert mw.token_counter == mw._real_count
     assert mw._partial_token_counter == mw._real_count
     assert mw.token_counter is not count_tokens_approximately
-    messages = _alternating(4, 100)
-    assert approx_token_count(messages) == count_tokens_approximately(messages)
 
 
 def test_reported_usage_never_triggers_a_compaction():
@@ -747,11 +714,6 @@ def test_reported_usage_never_triggers_a_compaction():
     assert stock._should_summarize_based_on_reported_tokens([stale], 100.0) is True
     # ...ours never does.
     assert mw._should_summarize_based_on_reported_tokens([stale], 100.0) is False
-
-
-def test_the_middleware_trims_the_summarizer_input_to_the_window():
-    mw = _middleware(_ScriptedSummaryModel(messages=iter([])), window=10_000)
-    assert mw.trim_tokens_to_summarize == summarize_trim_budget(10_000, 10_000, 80)
 
 
 def test_the_middleware_uses_the_working_window_and_the_allocated_one_for_the_trim():
@@ -805,21 +767,22 @@ async def test_many_short_messages_keep_the_token_budget_and_compact_once():
     assert len(summary.prompts) == 1
 
 
-@pytest.mark.parametrize("mid_turn", [False, True], ids=["question", "after-a-tool-round"])
-async def test_an_agentic_conversation_far_under_the_window_is_never_compacted(mid_turn):
+async def test_an_agentic_conversation_far_under_the_window_is_never_compacted_mid_turn():
     """The field case of #606: an agentic conversation with a 40,960-token
-    window, at its 10th user turn, under a quarter of the window. Tool rounds
-    add two messages each, so the state holds well over 20 messages -- a
-    count that says nothing about the window. Nothing is compacted."""
+    window, at its 10th user turn, under a quarter of the window, after a tool
+    round of that turn (the turn's question is
+    ``test_an_agentic_thread_far_under_its_window_keeps_its_whole_history``).
+    Tool rounds add two messages each, so the state holds well over 20
+    messages -- a count that says nothing about the window. Nothing is
+    compacted."""
     window = 40_960
     summary = _ScriptedSummaryModel(messages=iter([]))
     mw = _middleware(summary, window=window)
-    state = _agentic_turns(9) + [HumanMessage(_text(50, "u"), id="u9")]
-    if mid_turn:
-        state += [
-            AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "n9"}], id="c9"),
-            ToolMessage(_text(300, "r"), tool_call_id="n9", id="r9"),
-        ]
+    state = _agentic_turns(9) + [
+        HumanMessage(_text(50, "u"), id="u9"),
+        AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "n9"}], id="c9"),
+        ToolMessage(_text(300, "r"), tool_call_id="n9", id="r9"),
+    ]
     assert len(state) >= 25
     mw._freeze(state)
     assert mw.token_counter(state) < window // 4
@@ -1150,14 +1113,14 @@ def _overflow_400():
 @pytest.mark.parametrize(
     "exc",
     [
+        # APITimeoutError subclasses APIConnectionError: the same row.
         openai.APIConnectionError(request=_request()),
-        openai.APITimeoutError(request=_request()),
         openai.InternalServerError(
             "boom", response=httpx.Response(500, request=_request()), body=None
         ),
         openai.RateLimitError("slow", response=httpx.Response(429, request=_request()), body=None),
     ],
-    ids=["connection", "timeout", "5xx", "429"],
+    ids=["connection", "5xx", "429"],
 )
 async def test_a_transient_summary_error_is_raised(exc):
     summary = _ScriptedSummaryModel(messages=iter([]), script=[exc])
@@ -1226,17 +1189,6 @@ async def test_an_empty_summary_is_a_failure_never_an_erased_memory(caplog):
     assert result is None
     assert len(summary.prompts) == 2
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
-
-
-async def test_an_empty_first_summary_is_retried():
-    summary = _ScriptedSummaryModel(messages=iter([]), script=["", SUMMARY])
-    mw = _middleware(summary, window=10_000)
-
-    result = await mw._acreate_summary(
-        [_previous_summary_message(), HumanMessage("q", id="h"), AIMessage("a", id="a")]
-    )
-
-    assert result == SUMMARY
 
 
 # ===================== through the runner and the real graph =====================

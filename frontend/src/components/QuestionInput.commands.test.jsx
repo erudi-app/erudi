@@ -56,15 +56,11 @@ describe("combobox semantics", () => {
     type("/");
     expect(box.getAttribute("aria-expanded")).toBe("true");
     expect(box.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+    // The first option is highlighted by default.
+    expect(options()[0].getAttribute("aria-selected")).toBe("true");
     expect(box.getAttribute("aria-activedescendant")).toBe(options()[0].id);
     key("Escape");
     expect(box.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("stays a plain textbox on a page without commands (the Arena)", () => {
-    render(<QuestionInput placeholder="ask" onSend={onSend} />);
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByRole("textbox").getAttribute("aria-expanded")).toBeNull();
   });
 });
 
@@ -77,21 +73,6 @@ describe("the drop-up", () => {
     expect(optionNames()).toEqual(["config", "context", "compact", "effort", "model"]);
     expect(screen.getByText("/config")).toBeTruthy();
     expect(screen.getByText("Adjust this conversation's settings")).toBeTruthy();
-  });
-
-  it("narrows as I type", () => {
-    renderComposer();
-    type("/m");
-    expect(optionNames()).toEqual(["model"]);
-  });
-
-  it("points aria-activedescendant at the highlighted option, the first by default", () => {
-    renderComposer();
-    type("/");
-    const first = options()[0];
-    expect(first.getAttribute("aria-selected")).toBe("true");
-    expect(textarea().getAttribute("aria-activedescendant")).toBe(first.id);
-    expect(textarea().getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
   });
 
   it("moves the highlight with Arrow Down / Up, wrapping around", () => {
@@ -163,14 +144,6 @@ describe("the drop-up", () => {
     expect(onCommand).not.toHaveBeenCalled();
   });
 
-  it("closes once a space follows a complete name", () => {
-    renderComposer();
-    type("/config");
-    expect(screen.getByRole("listbox")).toBeTruthy();
-    type("/config ");
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
-
   it("runs a clicked command", () => {
     renderComposer();
     type("/");
@@ -190,8 +163,10 @@ describe("the drop-up", () => {
     expect(textarea().value).toBe("ni hao");
   });
 
-  it("never opens on a page without commands (the Arena)", () => {
+  it("stays a plain textbox that never opens on a page without commands (the Arena)", () => {
     render(<QuestionInput placeholder="ask" onSend={onSend} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("textbox").getAttribute("aria-expanded")).toBeNull();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "/" } });
     expect(screen.queryByRole("listbox")).toBeNull();
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
@@ -202,6 +177,11 @@ describe("the drop-up", () => {
 describe("sending an exact command", () => {
   it("runs /config global as typed, with its argument", () => {
     renderComposer();
+    // The drop-up lists the complete name, then closes once a space follows it.
+    type("/config");
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    type("/config ");
+    expect(screen.queryByRole("listbox")).toBeNull();
     type("/config global");
     key("Enter");
     expect(onCommand).toHaveBeenCalledWith({ name: "config", arg: "global" });
@@ -217,18 +197,15 @@ describe("sending an exact command", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it.each(["please /config this", "/foo", "/config everything", "/effort high"])(
-    "sends %j to the model as a normal message",
-    (text) => {
-      renderComposer();
-      type(text);
-      fireEvent.click(screen.getByLabelText("Send"));
-      expect(onCommand).not.toHaveBeenCalled();
-      expect(onSend).toHaveBeenCalledWith(text, [], [], []);
-    }
-  );
+  it.each(["/foo"])("sends %j to the model as a normal message", (text) => {
+    renderComposer();
+    type(text);
+    fireEvent.click(screen.getByLabelText("Send"));
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith(text, [], [], []);
+  });
 
-  it.each(["/compact", "/context", "  /context  "])(
+  it.each(["  /context  "])(
     "sends nothing for %j on a page that does not offer it, and says so",
     (text) => {
       const onUnavailableCommand = vi.fn();

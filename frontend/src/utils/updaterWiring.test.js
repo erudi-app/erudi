@@ -315,38 +315,23 @@ describe("turning Check or Download off during an automatic download (P3-9)", ()
 });
 
 describe("install turned on after a finished download: Windows and Linux", () => {
-  it.each(["win32", "linux"])(
-    "registers the library's quit handler, flags first (%s)",
-    async (platform) => {
-      const { updater, wiring, log } = setup({ platform });
-      wiring.setPreferences(CHECK_ONLY);
-      await flush();
-      const download = wiring.downloadNow();
-      updater.finishDownload();
-      await download;
-      expect(updater.quitHandlerAdded).toBe(false); // install was off at download
-
-      wiring.setPreferences(WITH_INSTALL);
-
-      // addQuitHandler returns early while autoInstallOnAppQuit is off: this
-      // only holds when the flags were set before arming.
-      expect(updater.quitHandlerAdded).toBe(true);
-      expect(log.mock.calls.flat().join("\n")).toMatch(/v1\.2\.0 will install when the app quits/);
-    }
-  );
-
-  it("does not register it again once the library did at download", async () => {
-    const { updater, wiring } = setup();
-    wiring.setPreferences(WITH_INSTALL);
+  // Linux takes the same branch as Windows; the policy pins it per platform
+  // (updaterPolicy.test.js, "registers the library's quit handler on %s").
+  it("registers the library's quit handler, flags first", async () => {
+    const { updater, wiring, log } = setup();
+    wiring.setPreferences(CHECK_ONLY);
     await flush();
     const download = wiring.downloadNow();
     updater.finishDownload();
     await download;
-    expect(updater.quitHandlerAdded).toBe(true);
-    updater.addQuitHandler.mockClear();
+    expect(updater.quitHandlerAdded).toBe(false); // install was off at download
 
     wiring.setPreferences(WITH_INSTALL);
-    expect(updater.addQuitHandler).not.toHaveBeenCalled();
+
+    // addQuitHandler returns early while autoInstallOnAppQuit is off: this
+    // only holds when the flags were set before arming.
+    expect(updater.quitHandlerAdded).toBe(true);
+    expect(log.mock.calls.flat().join("\n")).toMatch(/v1\.2\.0 will install when the app quits/);
   });
 
   it("warns instead of crashing when the library has no addQuitHandler", async () => {

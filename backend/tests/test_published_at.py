@@ -13,26 +13,18 @@ from types import SimpleNamespace
 import pytest
 
 from src.domains.llms import hf_search
-from src.domains.llms.schemas import HFSearchResult, LLMResponse
+from src.domains.llms.schemas import LLMResponse
 from src.engines.cpu_engine import CPU_Engine
-from src.engines.mlx_engine import MLX_Engine
 from src.utils.hf_model_metadata import published_at_from_metadata
 
 _META = "Model ID: meta-llama/Llama-3.2-1B-Instruct\nAuthor: meta-llama\nCreated: {c}\nDownloads: 5 \nLikes: 1"
 
 
 @pytest.mark.unit
-class TestPublishedAtFromMetadata:
-    def test_parses_the_created_line_to_iso(self):
-        meta = _META.format(c="2024-09-18 15:12:47+00:00")
-        assert published_at_from_metadata(meta) == "2024-09-18T15:12:47+00:00"
-
-    @pytest.mark.parametrize(
-        "meta",
-        [None, "", "Size: ~1 GB", _META.format(c="Unknown"), _META.format(c="not a date")],
-    )
-    def test_unknown_is_none(self, meta):
-        assert published_at_from_metadata(meta) is None
+def test_metadata_without_a_created_line_has_no_date():
+    # "Unknown" and None go through the response model in TestPayloads, an
+    # unparseable value through the by-link download.
+    assert published_at_from_metadata("Size: ~1 GB") is None
 
 
 @pytest.mark.unit
@@ -56,11 +48,8 @@ class TestPayloads:
         row = self._row(None)
         assert LLMResponse.model_validate(row, from_attributes=True).published_at is None
 
-    def test_hf_search_result_field_defaults_to_none(self):
-        assert HFSearchResult.model_fields["published_at"].default is None
-
-    @pytest.mark.parametrize("created", [datetime(2026, 3, 4, 10, 0, tzinfo=timezone.utc), None])
-    def test_hf_search_hit_carries_iso_or_null(self, monkeypatch, created):
+    def test_a_search_asks_for_the_date_and_a_hit_without_one_has_none(self, monkeypatch):
+        # A dated hit: TestSearchHitsDateOnlyBases::test_a_base_hit_shows_its_own_date.
         class _Engine:
             FORMAT_TAG = "mlx"
 
@@ -76,7 +65,7 @@ class TestPayloads:
                 SimpleNamespace(
                     id="mlx-community/Qwen2.5-7B-Instruct-4bit", downloads=5000, likes=3,
                     gated=False, pipeline_tag="text-generation", tags=[], safetensors=None,
-                    created_at=created,
+                    created_at=None,
                 )
             ]  # fmt: skip
 
@@ -86,14 +75,14 @@ class TestPayloads:
         )
         res = hf_search.search_huggingface("qwen")
         assert "createdAt" in seen["expand"]
-        assert res[0]["published_at"] == (created.isoformat() if created else None)
+        assert res[0]["published_at"] is None
 
 
-@pytest.mark.parametrize("engine", [CPU_Engine, MLX_Engine])
-def test_community_search_requests_the_creation_date(engine):
+def test_community_search_requests_the_creation_date():
     # Without it the reduced list serialization leaves ModelInfo.created_at at
-    # None and every derived row says "Created: Unknown".
-    assert "createdAt" in engine.community_search_kwargs("")["expand"]
+    # None and every derived row says "Created: Unknown". The kwargs are
+    # BaseEngine's, shared by every engine.
+    assert "createdAt" in CPU_Engine.community_search_kwargs("")["expand"]
 
 
 # -- By-link download keeps the date the search hit carried --------------------
@@ -121,7 +110,7 @@ class TestDownloadByLinkKeepsTheDate:
         meta = self._stored_metadata(client, published_at="2026-03-04T10:00:00+00:00")
         assert published_at_from_metadata(meta) == "2026-03-04T10:00:00+00:00"
 
-    @pytest.mark.parametrize("extra", [{}, {"published_at": None}, {"published_at": "garbage"}])
+    @pytest.mark.parametrize("extra", [{}, {"published_at": "garbage"}])
     def test_no_or_invalid_date_stores_no_date(self, client, extra):
         assert published_at_from_metadata(self._stored_metadata(client, **extra)) is None
 

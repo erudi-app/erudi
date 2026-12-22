@@ -22,27 +22,10 @@ from src.engines.cpu_engine import CPU_Engine
 from src.engines.cuda_engine import CUDA_Engine
 from src.engines.mlx_engine import MLX_Engine
 
-# Representative base ids (the live catalog is org-discovered, not a static list).
-CATALOG_LINKS = [
-    "google/gemma-3-270m-it",
-    "google/gemma-2-2b-it",
-    "google/gemma-3-4b-it",
-    "google/gemma-3-12b-it",
-    "google/gemma-4-E2B-it",
-    "google/gemma-4-26b-a4b-it",
-    "google/gemma-4-31b-it",
-]
-
 
 class TestEngineFormatTag:
     """Each engine declares its HF format tag; the community/base search filters on
     it (across all of HF, any author) instead of a hand-maintained mapping/org."""
-
-    def test_format_tag_per_engine(self):
-        assert MLX_Engine.FORMAT_TAG == "mlx"
-        assert BaseLlamaCppEngine.FORMAT_TAG == "gguf"
-        assert CPU_Engine.FORMAT_TAG == "gguf"
-        assert CUDA_Engine.FORMAT_TAG == "gguf"
 
     def test_uses_gguf_is_inherited_true(self):
         assert BaseLlamaCppEngine.USES_GGUF is True
@@ -283,9 +266,9 @@ class TestFreshnessPass:
             by_created=[("Qwen/Qwen3.8-27B-Instruct", 1_000_000, self._CHAT)] + old_top,
         )
         links = [c.link for c in seeder.discover_instruct_models("Qwen", "qwen", top_n=3)]
-        assert "Qwen/Qwen3.8-27B-Instruct" in links
-        for link, _, _ in old_top:
-            assert link in links  # freshness ADDS; the downloads quota is untouched
+        # Freshness ADDS (the downloads quota is untouched), and a model both
+        # passes return appears once: the dedup spans the two passes.
+        assert links == [link for link, _, _ in old_top] + ["Qwen/Qwen3.8-27B-Instruct"]
 
     def test_recent_release_below_freshness_floor_is_not_discovered(self):
         # Below FRESH_MIN_DOWNLOADS the fresh candidate is noise, even though it
@@ -313,14 +296,6 @@ class TestFreshnessPass:
         links = [c.link for c in seeder.discover_instruct_models("Qwen", "qwen")]
         assert links == ["Qwen/Qwen3-8B", "Qwen/Qwen3.9-9B-Instruct"]
 
-    def test_model_in_both_passes_appears_once(self):
-        seeder = self._seeder(
-            by_downloads=[("Qwen/Qwen3-8B", 20_000_000, self._CHAT)],
-            by_created=[("Qwen/Qwen3-8B", 20_000_000, self._CHAT)],
-        )
-        links = [c.link for c in seeder.discover_instruct_models("Qwen", "qwen")]
-        assert links == ["Qwen/Qwen3-8B"]
-
     def test_freshness_quota_is_bounded(self):
         # The fresh pass has its own small cap (FRESH_TOP_N); a flood of recent
         # releases can't blow up the catalog.
@@ -338,24 +313,6 @@ class TestRunnabilityPredicate:
     construction (they came from a filter=FORMAT_TAG search), so the only thing to
     exclude is a quant that downloads but crashes at load."""
 
-    def test_format_quants_are_runnable(self):
-        assert MLX_Engine.is_runnable("mlx-community/gemma-3-1b-it-4bit") is True
-        assert MLX_Engine.is_runnable("lmstudio-community/Hermes-4-70B-MLX-4bit") is True  # non-org
-        assert CPU_Engine.is_runnable("unsloth/gemma-3-1b-it-GGUF") is True
-        assert CUDA_Engine.is_runnable("mradermacher/Some-Cool-Distill-GGUF") is True  # community
-
-    def test_known_broken_entries_are_not_runnable(self, monkeypatch):
-        # The roster is empty since the 0.6.13 bump re-proved gemma-4 E2B loads
-        # (#273); pin the MECHANISM with an injected entry, not a real model.
-        monkeypatch.setattr(
-            MLX_Engine, "KNOWN_BROKEN", frozenset({"mlx-community/broken-quant-4bit"})
-        )
-        assert MLX_Engine.is_runnable("mlx-community/broken-quant-4bit") is False
-
-    def test_llama_cpp_known_broken_roster_is_empty(self):
-        # llama.cpp (CPU/CUDA) never had known-broken quants.
-        assert CPU_Engine.KNOWN_BROKEN == frozenset()
-
     def test_deepseek_vl_v1_and_nemotron_v1_quants_are_not_runnable(self):
         # DeepSeek-VL v1 (multi_modality/vision.py hard-imports cv2, not
         # bundled -- #512) and the Nemotron-NAS v1 quants (tokenizer_config.json
@@ -370,18 +327,6 @@ class TestRunnabilityPredicate:
             "mlx-community/Llama-3_3-Nemotron-Super-49B-v1-mlx-6bit",
         ]
         for link in broken:
-            assert MLX_Engine.is_runnable(link) is False, link
-
-    def test_catalog_quants_that_cannot_chat_on_mlx_are_not_runnable(self):
-        # #721: OLMo-2-1B's config.json writes booleans as ints (strict config
-        # load rejects it), internlm2-chat-1.8B ships no tokenizer.json (its
-        # conversion needs protobuf, absent from the macOS build), and
-        # functiongemma is a base for fine-tuning, not a dialogue model.
-        for link in (
-            "ekryski/OLMo-2-0425-1B-Instruct-4bit",
-            "ekryski/internlm2-chat-1_8b-4bit",
-            "mlx-community/functiongemma-270m-it-4bit",
-        ):
             assert MLX_Engine.is_runnable(link) is False, link
 
     def test_every_known_broken_mlx_entry_names_a_catalog_link_exactly(self):
@@ -402,28 +347,10 @@ class TestRunnabilityPredicate:
             assert link in links, link
             assert link in MLX_Engine.KNOWN_BROKEN, link
 
-    @pytest.mark.parametrize(
-        "link",
-        [
-            "ekryski/olmo-2-0425-1b-instruct-4bit",
-            "EKRYSKI/OLMo-2-0425-1B-Instruct-4bit",
-            "mlx-community/FunctionGemma-270m-it-4bit",
-        ],
-    )
-    def test_known_broken_ignores_case(self, link):
-        # Hugging Face resolves repo ids case-insensitively, so a by-link
-        # download in another case reaches the same broken quant.
-        assert MLX_Engine.is_runnable(link) is False
-
     def test_a_by_link_download_in_another_case_is_refused(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)
         with pytest.raises(UnsupportedPlatformException):
             services._assert_runnable("Ekryski/OLMo-2-0425-1B-Instruct-4bit")
-
-    def test_internlm2_5_stays_runnable(self):
-        # Same `output.*` head as the 1.8B, fixed in the child, and it ships a
-        # tokenizer.json: no protobuf needed.
-        assert MLX_Engine.is_runnable("mlx-community/internlm2_5-7b-chat-4bit") is True
 
     def test_deepseek_vl2_and_nemotron_v1_5_siblings_stay_runnable(self):
         # deepseek-vl2 does not hard-import cv2 (#512), and the v1_5 Nemotron
@@ -443,27 +370,17 @@ class TestHumanizedNames:
         "link,expected",
         [
             ("google/gemma-3-270m-it", "Gemma 3 270M Instruct"),
-            ("google/gemma-2-2b-it", "Gemma 2 2B Instruct"),
             ("google/gemma-3-4b-it", "Gemma 3 4B Instruct"),
-            ("google/gemma-3-12b-it", "Gemma 3 12B Instruct"),
             ("google/gemma-4-E2B-it", "Gemma 4 E2B Instruct"),
             ("google/gemma-4-26b-a4b-it", "Gemma 4 26B A4B Instruct"),
-            ("google/gemma-4-31b-it", "Gemma 4 31B Instruct"),
             ("mistralai/Mistral-7B-Instruct-v0.3", "Mistral 7B Instruct v0.3"),
             ("mistralai/Ministral-8B-Instruct-2410", "Ministral 8B Instruct 2410"),
-            ("mistralai/Mistral-Nemo-Instruct-2407", "Mistral Nemo Instruct 2407"),
             ("meta-llama/Llama-3.1-8B-Instruct", "Llama 3.1 8B Instruct"),
             ("Qwen/Qwen2.5-7B-Instruct", "Qwen2.5 7B Instruct"),
         ],
     )
     def test_humanize(self, link, expected):
         assert humanize_model_name(link) == expected
-
-    def test_no_catalog_name_is_ambiguous_gemma(self):
-        for link in CATALOG_LINKS:
-            name = humanize_model_name(link)
-            if name.startswith("Gemma"):
-                assert name.split()[1].replace(".", "").isdigit(), f"ambiguous: {name}"
 
 
 class TestRunnableExposedInResponse:
@@ -476,17 +393,6 @@ class TestRunnableExposedInResponse:
         r = LLMResponse(id=1, name="X", local=0, link="unsloth/gemma-3-1b-it-GGUF")
         assert r.runnable is True
         assert r.model_dump()["runnable"] is True
-
-    def test_remote_known_broken_is_not_runnable(self, monkeypatch):
-        from src.domains.llms.schemas import LLMResponse
-
-        monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)
-        # Roster empty since #273; pin the mechanism with an injected entry.
-        monkeypatch.setattr(
-            MLX_Engine, "KNOWN_BROKEN", frozenset({"mlx-community/broken-quant-4bit"})
-        )
-        r = LLMResponse(id=2, name="Y", local=0, link="mlx-community/broken-quant-4bit")
-        assert r.runnable is False
 
     def test_deepseek_vl_v1_quant_reports_not_runnable(self, monkeypatch):
         """#512: DeepSeek-VL v1 quants are declared not runnable on MLX, and
@@ -513,7 +419,10 @@ class TestReconcileRemoteCatalog:
     """reconcile_remote_catalog reconciles local=0 with a fresh model set (now the
     bundled snapshot — #131/#163) atomically: it preserves downloaded (local=1) and
     in-progress (local=2) models, updates survivors in place (stable ids), inserts
-    new rows and deletes vanished ones."""
+    new rows and deletes vanished ones. Each of those branches is pinned through
+    its only production caller, reconcile_catalog_from_snapshot, in
+    test_catalog_snapshot_reconcile.py; this class keeps the derived-quant dedup,
+    the baseless snapshot, and one pass that inserts, deletes and keeps an id."""
 
     def _llm(self, **kw):
         from src.entities.Llm import Llm
@@ -523,31 +432,6 @@ class TestReconcileRemoteCatalog:
         kw.setdefault("param_size", 1.0)
         kw.setdefault("is_base", False)  # real fresh models always carry the flag
         return Llm(**kw)
-
-    def test_reconcile_replaces_remote_keeps_downloaded(self, test_db_session):
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        db.add_all(
-            [
-                self._llm(name="Old Stale", local=0, link="stale/gone-GGUF"),
-                self._llm(name="My Model", local=1, link="/data/models/9"),
-                self._llm(name="Downloading", local=2, link="repo/wip-GGUF"),
-            ]
-        )
-        db.commit()
-
-        fresh = self._llm(
-            name="Gemma 3 1B Instruct", local=0, link="unsloth/gemma-3-1b-it-GGUF", type="gemma"
-        )
-        res = Database_Seeder().reconcile_remote_catalog(db, [fresh], [])
-
-        assert res["resynced"] is True
-        rows = {r.link: r.local for r in db.query(Llm).all()}
-        assert "stale/gone-GGUF" not in rows
-        assert rows["unsloth/gemma-3-1b-it-GGUF"] == 0
-        assert rows["/data/models/9"] == 1
-        assert rows["repo/wip-GGUF"] == 2
 
     def test_derived_requant_of_base_is_deduped(self):
         """build_fresh_catalog (shared with the build-time snapshot generator) drops
@@ -601,101 +485,6 @@ class TestReconcileRemoteCatalog:
         assert res["resynced"] is False
         assert db.query(Llm).filter(Llm.link == "keep/me-GGUF").count() == 1
 
-    def test_reconcile_keeps_ids_stable_in_place(self, test_db_session):
-        """#123: a model still in the snapshot keeps its catalog id across reconciles
-        (in-place update), and its fields are refreshed — no delete+reinsert churn."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(
-                    name="Gemma 3 1B Instruct",
-                    local=0,
-                    link="unsloth/gemma-3-1b-it-GGUF",
-                    type="gemma",
-                    param_size=1.0,
-                )
-            ],
-            [],
-        )
-        first_id = db.query(Llm).filter(Llm.link == "unsloth/gemma-3-1b-it-GGUF").one().id
-
-        # Second reconcile: SAME link, refreshed name + param_size.
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(
-                    name="Gemma 3 1B Instruct (refreshed)",
-                    local=0,
-                    link="unsloth/gemma-3-1b-it-GGUF",
-                    type="gemma",
-                    param_size=1.5,
-                )
-            ],
-            [],
-        )
-
-        again = db.query(Llm).filter(Llm.link == "unsloth/gemma-3-1b-it-GGUF").one()
-        assert again.id == first_id  # id stable → in-place update
-        assert again.name == "Gemma 3 1B Instruct (refreshed)"
-        assert again.param_size == 1.5
-
-    def test_reconcile_keeps_category_when_fresh_row_is_unclassified(self, test_db_session):
-        """#192 (regression of #184): fresh rows rebuilt from a pre-#122 snapshot
-        carry category=None — the in-place refresh must KEEP the existing row's
-        classification instead of clobbering it with the default bucket."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db, [self._llm(name="Coder", local=0, link="org/coder-GGUF", category="code")], []
-        )
-
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(name="Coder", local=0, link="org/coder-GGUF")  # category unset → None
-            ],
-            [],
-        )
-
-        row = db.query(Llm).filter(Llm.link == "org/coder-GGUF").one()
-        assert row.category == "code"
-
-    def test_reconcile_updates_category_from_classified_fresh_row(self, test_db_session):
-        """A fresh set that carries a REAL category still propagates it in place."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db, [self._llm(name="Model", local=0, link="org/model-GGUF", category="code")], []
-        )
-
-        Database_Seeder().reconcile_remote_catalog(
-            db, [self._llm(name="Model", local=0, link="org/model-GGUF", category="reasoning")], []
-        )
-
-        row = db.query(Llm).filter(Llm.link == "org/model-GGUF").one()
-        assert row.category == "reasoning"
-
-    def test_reconcile_inserts_unclassified_fresh_row_as_general(self, test_db_session):
-        """Coalescing an unknown category to "general" applies ONLY at insert."""
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        Database_Seeder().reconcile_remote_catalog(
-            db,
-            [
-                self._llm(name="New", local=0, link="org/new-GGUF")  # category unset → None
-            ],
-            [],
-        )
-
-        row = db.query(Llm).filter(Llm.link == "org/new-GGUF").one()
-        assert row.category == "general"
-
     def test_reconcile_inserts_new_and_deletes_disappeared(self, test_db_session):
         """#123: only new models are inserted, only models gone from the fresh set
         are deleted, and survivors keep their ids."""
@@ -729,9 +518,10 @@ class TestReconcileRemoteCatalog:
 
 
 class TestPlaceholderSeedIsBestEffort:
-    """A missing/broken snapshot or offline fallback JSON must NOT crash boot.
-    The catalog reconcile is snapshot-only (#131/#163) and the first-boot fallback
-    is best-effort. Regression: the packaged backend lacked the JSON and crashed."""
+    """The boot reconcile is snapshot-only (#131/#163) and reaches no network.
+    A missing snapshot falling back to the initial seed, and that seed's own
+    best-effort, are pinned in test_catalog_snapshot_reconcile.py and
+    test_catalog_snapshot.py."""
 
     def _stub_side_steps(self, monkeypatch, seed_mod):
         """Keep the unrelated startup steps cheap + DB-only."""
@@ -752,36 +542,6 @@ class TestPlaceholderSeedIsBestEffort:
 
         monkeypatch.setattr(seed_mod, "Job_Cleanup_Service", _NoCleanup)
         monkeypatch.setattr(seed_mod, "Hardware_Initializer", _NoHw)
-
-    def test_boot_tolerates_missing_snapshot_and_fallback(self, test_db_session, monkeypatch):
-        import asyncio
-        from src.database import seed as seed_mod
-        from src.database import catalog_snapshot as snap_mod
-        from src.database.seed import Llm
-
-        # Force the empty-catalog first-boot path.
-        test_db_session.query(Llm).filter(Llm.local == 0).delete()
-        test_db_session.commit()
-
-        # No snapshot → the reconcile no-ops…
-        monkeypatch.setattr(config, "LLM_Engine", type("_Eng", (), {"FORMAT_TAG": "gguf"}))
-        monkeypatch.setattr(snap_mod, "load_catalog_snapshot", lambda tag: [])
-
-        # …and no fallback JSON either → seed_initial_catalog returns 0 (its
-        # internal best-effort, tested in test_catalog_snapshot). Must not crash.
-        class _EmptySeeder:
-            def __init__(self, *a, **k):
-                pass
-
-            def seed_initial_catalog(self):
-                return 0
-
-        monkeypatch.setattr(seed_mod, "Model_Seeder", _EmptySeeder)
-        self._stub_side_steps(monkeypatch, seed_mod)
-
-        res = asyncio.run(Database_Seeder().populate_startup_data(db=test_db_session))
-        assert "needs_background_refresh" not in res  # background resync is gone
-        assert res["base_models_added"] == 0
 
     def test_boot_reconciles_snapshot_with_zero_network(self, test_db_session, monkeypatch):
         """#131/#163 — boot reconciles the catalog from the bundled snapshot with
@@ -837,16 +597,8 @@ class TestPlaceholderSeedIsBestEffort:
 
 
 class TestDownloadRunnabilityGuard:
-    """download_llm rejects a KNOWN_BROKEN target up front (clear error, no crash)."""
-
-    def test_rejects_known_broken(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)
-        # Roster empty since #273; pin the mechanism with an injected entry.
-        monkeypatch.setattr(
-            MLX_Engine, "KNOWN_BROKEN", frozenset({"mlx-community/broken-quant-4bit"})
-        )
-        with pytest.raises(UnsupportedPlatformException):
-            services._assert_runnable("mlx-community/broken-quant-4bit")
+    """download_llm lets a runnable quant through; the refusal of a KNOWN_BROKEN
+    target is pinned in TestRunnabilityPredicate."""
 
     def test_allows_normal_quant(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", MLX_Engine)

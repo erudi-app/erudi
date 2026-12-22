@@ -161,22 +161,29 @@ def descendants(root_pid: int, kids: dict[int, list[ProcInfo]]) -> set[int]:
     return seen
 
 
+def is_main_binary(p: ProcInfo, ctx: DiscoveryContext) -> bool:
+    """Whether `p` is the Electron main binary of this installation (not a Chromium helper, not the
+    harness, and under the install dirs when they are known)."""
+    return (
+        p.pid not in ctx.exclude_pids
+        and chromium_type(p) is None
+        and bool(identity_stems(p) & set(MAIN_EXE_STEMS))
+        and (not ctx.install_dirs or _under_install(p, ctx))
+    )
+
+
 def find_main_pid(procs: list[ProcInfo], ctx: DiscoveryContext) -> int | None:
     """The Electron main process: explicit PID, else the top-most Erudi binary without --type."""
     by_pid = {p.pid: p for p in procs}
 
-    def is_main_binary(p: ProcInfo) -> bool:
-        return (
-            p.pid not in ctx.exclude_pids
-            and chromium_type(p) is None
-            and bool(identity_stems(p) & set(MAIN_EXE_STEMS))
-            and (not ctx.install_dirs or _under_install(p, ctx))
-        )
-
     # An explicit PID is what `quit` will signal: honour it only if it is this install's main binary.
-    if ctx.main_pid is not None and ctx.main_pid in by_pid and is_main_binary(by_pid[ctx.main_pid]):
+    if (
+        ctx.main_pid is not None
+        and ctx.main_pid in by_pid
+        and is_main_binary(by_pid[ctx.main_pid], ctx)
+    ):
         return ctx.main_pid
-    candidates = [p for p in procs if is_main_binary(p)]
+    candidates = [p for p in procs if is_main_binary(p, ctx)]
     cand_pids = {p.pid for p in candidates}
     tops = [p for p in candidates if p.ppid not in cand_pids]
     if tops:

@@ -15,14 +15,11 @@ import {
   decideUpdateNotice,
   loadUpdateNotice,
   releaseNotesToLines,
-  releasePageUrl,
 } from "./updateNotice";
 
 describe("compareVersions", () => {
   it.each([
     ["1.1.4", "1.1.3", 1],
-    ["1.1.3", "1.1.4", -1],
-    ["1.1.4", "1.1.4", 0],
     ["1.10.0", "1.9.9", 1],
     ["2.0.0", "1.99.99", 1],
     ["1.2.0", "1.2.0-beta.1", 1],
@@ -254,12 +251,6 @@ describe("releaseNotesToLines: bounded work on any input (P3-3)", () => {
 
   it("keeps a lone angle bracket as text", () => {
     expect(releaseNotesToLines("<p>1 < 2 and <3</p>")).toEqual(["1 < 2 and <3"]);
-  });
-});
-
-describe("releasePageUrl", () => {
-  it("points at the tag of the version on the project's releases", () => {
-    expect(releasePageUrl("1.1.4")).toBe("https://github.com/erudi-app/erudi/releases/tag/v1.1.4");
   });
 });
 

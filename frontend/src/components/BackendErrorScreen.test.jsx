@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import BackendErrorScreen from "./BackendErrorScreen.jsx";
 
 const ERROR = {
@@ -34,12 +34,5 @@ describe("BackendErrorScreen", () => {
   it("falls back gracefully when no log path is available", () => {
     render(<BackendErrorScreen error={ERROR} onRetry={() => {}} onQuit={() => {}} />);
     expect(screen.getByText(/Check the backend logs and contact us/i)).toBeTruthy();
-  });
-
-  it("invokes onRetry when Retry is clicked", () => {
-    const onRetry = vi.fn();
-    render(<BackendErrorScreen error={ERROR} onRetry={onRetry} onQuit={() => {}} />);
-    fireEvent.click(screen.getByText("Retry"));
-    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

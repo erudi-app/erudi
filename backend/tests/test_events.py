@@ -12,7 +12,8 @@ UTC_TS_PATTERN = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
 
 @pytest.mark.unit
 def test_emit_event_prints_single_json_line(capsys):
-    emit_event({"event": "starting", "port": 8765})
+    sent = {"event": "starting", "port": 8765}
+    emit_event(sent)
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.strip()]
     assert len(lines) == 1
@@ -20,14 +21,8 @@ def test_emit_event_prints_single_json_line(capsys):
     ts = payload.pop("ts")
     assert re.fullmatch(UTC_TS_PATTERN, ts)
     assert payload == {"event": "starting", "port": 8765}
-
-
-@pytest.mark.unit
-def test_emit_event_does_not_mutate_caller_payload(capsys):
-    payload = {"event": "ready", "port": 27182}
-    emit_event(payload)
-    capsys.readouterr()
-    assert payload == {"event": "ready", "port": 27182}
+    # The caller's payload is not stamped.
+    assert sent == {"event": "starting", "port": 8765}
 
 
 @pytest.mark.unit

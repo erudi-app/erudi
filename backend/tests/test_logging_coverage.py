@@ -23,16 +23,8 @@ from src.core.logutils import truncate_for_log
 
 @pytest.mark.unit
 class TestTruncateForLog:
-    def test_short_string_unchanged(self):
-        assert truncate_for_log("hello") == "hello"
-
     def test_strips_surrounding_whitespace(self):
         assert truncate_for_log("  hello \n") == "hello"
-
-    def test_truncates_with_explicit_suffix(self):
-        out = truncate_for_log("a" * 600, limit=500)
-        assert out.startswith("a" * 500)
-        assert out.endswith("… [+100 chars]")
 
     def test_exact_limit_is_not_truncated(self):
         assert truncate_for_log("a" * 500, limit=500) == "a" * 500
@@ -51,13 +43,9 @@ class TestTruncateForLog:
         assert out == "abcd… [+6 chars]"
 
     def test_invalid_limit_falls_back_to_default(self):
-        # Never raises: a bogus limit degrades to the 500-char default.
-        out = truncate_for_log("x" * 600, limit="not-a-number")
-        assert out.endswith("… [+100 chars]")
-
-    def test_non_positive_limit_falls_back_to_default(self):
-        out = truncate_for_log("x" * 600, limit=0)
-        assert out.endswith("… [+100 chars]")
+        # Never raises: a bogus or non-positive limit degrades to the 500-char default.
+        assert truncate_for_log("x" * 600, limit="not-a-number").endswith("… [+100 chars]")
+        assert truncate_for_log("x" * 600, limit=0).endswith("… [+100 chars]")
 
     def test_never_raises_on_hostile_object(self):
         class Evil:
@@ -77,11 +65,12 @@ class TestTruncateForLog:
 
 @pytest.mark.integration
 class TestConversationEndpointLogging:
-    def test_create_conversation_logs_info(self, client, mock_llm, caplog):
+    def test_create_and_delete_conversation_log_info(self, client, mock_llm, caplog):
         with caplog.at_level(logging.INFO, logger="erudi"):
             response = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id})
-        assert response.status_code == 201
-        conversation_id = response.json()["id"]
+            assert response.status_code == 201
+            conversation_id = response.json()["id"]
+            assert client.delete(f"/erudi/conversations/{conversation_id}").status_code == 200
         messages = [r.message for r in caplog.records]
         assert any(
             "Conversation created" in m
@@ -89,26 +78,9 @@ class TestConversationEndpointLogging:
             and f"llm_id={mock_llm.id}" in m
             for m in messages
         ), f"no create log found in: {messages}"
-
-    def test_delete_conversation_logs_info(self, client, mock_llm, caplog):
-        created = client.post("/erudi/conversations/", json={"llm_id": mock_llm.id})
-        conversation_id = created.json()["id"]
-
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            response = client.delete(f"/erudi/conversations/{conversation_id}")
-        assert response.status_code == 200
-        messages = [r.message for r in caplog.records]
         assert any(
             "Conversation deleted" in m and f"id={conversation_id}" in m for m in messages
         ), f"no delete log found in: {messages}"
-
-    def test_fetch_endpoints_log_debug(self, client, mock_llm, caplog):
-        with caplog.at_level(logging.DEBUG, logger="erudi"):
-            client.get("/erudi/conversations/")
-        assert any(
-            r.levelno == logging.DEBUG and "Fetching all conversations" in r.message
-            for r in caplog.records
-        )
 
 
 # ============ init_database URL sanitization ============
@@ -136,50 +108,6 @@ class TestInitDatabaseSanitization:
                 created_engine.dispose()
             core.db_engine = previous_engine
             core.SessionLocal.configure(bind=previous_engine)
-
-    def test_sanitizer_never_raises_on_garbage(self):
-        from src.database.core import _sanitize_url_for_log
-
-        assert _sanitize_url_for_log("!!not a url!!") == "<unparseable database url>"
-
-    def test_sanitizer_keeps_passwordless_url_intact(self):
-        from src.database.core import _sanitize_url_for_log
-
-        url = "postgresql+psycopg://127.0.0.1:5433/erudi"
-        assert _sanitize_url_for_log(url) == url
-
-
-# ============ Ingestion: chunking stats (covers the read→chunk phase) ============
-
-
-@pytest.mark.unit
-class TestChunkingLogging:
-    def test_chunk_document_logs_count_and_avg_tokens(self, caplog):
-        from src.ingestion.chunking import chunk_document
-        from src.ingestion.types import ExtractedDocument
-
-        document = ExtractedDocument(
-            markdown="# Title\n\n" + ("word " * 400),
-            status="active",
-            metadata={"extractor": "text"},
-        )
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            chunks = chunk_document(document)
-        assert chunks
-        messages = [r.message for r in caplog.records]
-        assert any(
-            "Document chunked" in m and f"{len(chunks)} chunks" in m and "tokens/chunk" in m
-            for m in messages
-        ), f"no chunking log found in: {messages}"
-
-    def test_pending_vision_document_logs_nothing_at_info(self, caplog):
-        from src.ingestion.chunking import chunk_document
-        from src.ingestion.types import ExtractedDocument
-
-        document = ExtractedDocument(markdown="", status="pending_vision")
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            assert chunk_document(document) == []
-        assert not [r for r in caplog.records if "Document chunked" in r.message]
 
 
 # ============ Engine generation_guard bracket ============

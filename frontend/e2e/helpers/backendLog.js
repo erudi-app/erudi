@@ -83,6 +83,21 @@ export function unexpectedErrors(records, allowlist = []) {
 /** A record's first line: its identity in the registry of allowed records. */
 const firstLine = (record) => record.text.split("\n")[0];
 
+// A URL on a Hugging Face host (the Hub, hf.co, their CDNs). Under --e2e every
+// Hub request goes to the Hugging Face mock on 127.0.0.1: one of these in the
+// backend log is a request that tried to leave for the real Hub.
+const HUB_URL =
+  /https?:\/\/(?:[a-z0-9-]+\.)*(?:huggingface\.co|hf\.co)(?::\d+)?(?:[/?][^\s"'<>),;]*)?/gi;
+
+/**
+ * The Hugging Face URLs in `text`, in order.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function hubUrls(text) {
+  return text.match(HUB_URL) || [];
+}
+
 export class BackendLog {
   /** @param {string} file - `backend.log`; its backups sit beside it. */
   constructor(file) {

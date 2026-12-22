@@ -25,7 +25,7 @@ Logs survive reinstalls: always filter by the run's start timestamp.
 
 - Launch with CDP: macOS `open -a Erudi --args --remote-debugging-port=9222` (or exec the main binary directly to get its PID); Windows `Start-Process "$env:LOCALAPPDATA\Programs\Erudi\Erudi.exe" -ArgumentList "--remote-debugging-port=9222"`; Linux `Erudi-<v>.AppImage --remote-debugging-port=9222`. No fuse blocks the Chromium debugging port (`frontend/electron-builder.yml` `electronFuses`).
 - Ready when `http://127.0.0.1:9222/json/version` answers and `GET http://127.0.0.1:27182/erudi/health/` returns 200 (the bare `/erudi/health` path redirects 307).
-- Graceful quit: macOS `osascript -e 'quit app "Erudi"'`; Windows `taskkill /IM Erudi.exe` (without `/F`); Linux `pkill -TERM -f Erudi`. On macOS closing the window does not quit.
+- Graceful quit: macOS and Linux `SIGTERM` to the main process; Windows `taskkill /PID <pid>` (without `/F`). On macOS closing the window does not quit.
 
 ## Process tree
 

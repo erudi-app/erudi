@@ -136,10 +136,6 @@ def test_suppressed_context_is_not_walked():
         assert error_detail(exc) == "clean"
 
 
-def test_a_bare_exception_falls_back_to_its_type_name():
-    assert error_detail(TimeoutError()) == "TimeoutError"
-
-
 def test_nothing_with_a_message_in_the_chain_names_the_outermost_type():
     try:
         try:

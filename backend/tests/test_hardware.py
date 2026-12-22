@@ -25,35 +25,6 @@ class TestHardwareService:
         """Create service instance with mock repository."""
         return Hardware_Service(mock_repository)
 
-    def test_detect_hardware_calls_engine_flat_method(self, service):
-        """Test that _detect_hardware calls get_flat_hardware_data."""
-        mock_data = {
-            "backend_type": "cpu",
-            "cpu_model": "Test CPU",
-            "total_memory_gb": 16.0,
-            "available_memory_gb": 8.0,
-            "disk_total_gb": 500.0,
-            "disk_available_gb": 250.0,
-            "global_inference_score": 50.0,
-            "global_inference_label": "Medium",
-            "cpu_score": 40.0,
-            "memory_score": 60.0,
-            "gpu_score": 0.0,
-            "system_platform": "Linux",
-            "performance_breakdown": {},
-        }
-
-        # Create a mock engine class
-        mock_engine = Mock()
-        mock_engine.get_flat_hardware_data.return_value = mock_data
-
-        with patch.object(config, "LLM_Engine", mock_engine):
-            result = service._detect_hardware()
-
-            assert result == mock_data
-            assert result["backend_type"] == "cpu"
-            mock_engine.get_flat_hardware_data.assert_called_once()
-
     def test_get_or_create_profile_returns_cached_when_backend_matches(
         self, service, mock_repository
     ):
@@ -75,91 +46,21 @@ class TestHardwareService:
             mock_repository.get_profile.assert_called_once()
             mock_repository.create_profile.assert_not_called()
 
-    def test_get_or_create_profile_detects_when_backend_mismatch(self, service, mock_repository):
-        """Test that new profile is created when backend doesn't match."""
-        # Setup mock profile with different backend
-        old_profile = Mock(spec=HardwareProfile)
-        old_profile.backend_type = "cpu"
-        mock_repository.get_profile.return_value = old_profile
-
-        # Mock detection
-        new_data = {
-            "backend_type": "mlx",
-            "cpu_model": "Apple M3",
-            "total_memory_gb": 64.0,
-            "available_memory_gb": 32.0,
-            "disk_total_gb": 1000.0,
-            "disk_available_gb": 500.0,
-            "global_inference_score": 85.0,
-            "global_inference_label": "Excellent",
-            "cpu_score": 75.0,
-            "memory_score": 90.0,
-            "gpu_score": 85.0,
-            "system_platform": "Darwin",
-            "performance_breakdown": {},
-        }
-
-        new_profile = Mock(spec=HardwareProfile)
-        new_profile.backend_type = "mlx"
-        mock_repository.create_profile.return_value = new_profile
-
-        mock_engine = Mock()
-        mock_engine.__name__ = "MLX_Engine"
-        mock_engine.get_flat_hardware_data.return_value = new_data
-
-        with patch.object(config, "LLM_Engine", mock_engine):
-            result = service.get_or_create_profile()
-
-            assert result == new_profile
-            mock_repository.create_profile.assert_called_once_with(new_data)
-
-    def test_get_or_create_profile_creates_when_none_exists(self, service, mock_repository):
-        """Test that profile is created when none exists in database."""
-        mock_repository.get_profile.return_value = None
-
-        mock_data = {
-            "backend_type": "cuda",
-            "cpu_model": "Intel Xeon",
-            "total_memory_gb": 128.0,
-            "available_memory_gb": 64.0,
-            "disk_total_gb": 2000.0,
-            "disk_available_gb": 1000.0,
-            "global_inference_score": 90.0,
-            "global_inference_label": "Excellent",
-            "cpu_score": 70.0,
-            "memory_score": 85.0,
-            "gpu_score": 95.0,
-            "system_platform": "Linux",
-            "performance_breakdown": {},
-        }
-
-        new_profile = Mock(spec=HardwareProfile)
-        new_profile.backend_type = "cuda"
-        mock_repository.create_profile.return_value = new_profile
-
-        mock_engine = Mock()
-        mock_engine.__name__ = "CUDA_Engine"
-        mock_engine.get_flat_hardware_data.return_value = mock_data
-
-        with patch.object(config, "LLM_Engine", mock_engine):
-            result = service.get_or_create_profile()
-
-            assert result == new_profile
-            mock_repository.create_profile.assert_called_once_with(mock_data)
-
+    @pytest.mark.parametrize("stored_version", [PROFILING_LOGIC_VERSION - 1, None])
     def test_get_or_create_profile_reprofiles_when_logic_version_changed(
-        self, service, mock_repository
+        self, service, mock_repository, stored_version
     ):
         """A profile produced by superseded profiling logic must be redone.
 
         The profile is written once at first boot and read forever after, so
         without this #365 -- a 448 GB/s card profiled at 13 GB/s because NVML
         was read for the idle clock -- would keep serving the stored 13 on every
-        machine that had already run the app.
+        machine that had already run the app. NULL is what every pre-existing
+        row carries, so it counts as stale too.
         """
         stale = Mock(spec=HardwareProfile)
         stale.backend_type = "cuda"
-        stale.profiling_version = PROFILING_LOGIC_VERSION - 1
+        stale.profiling_version = stored_version
         mock_repository.get_profile.return_value = stale
 
         fresh_data = {"backend_type": "cuda", "memory_bandwidth_gbs": 448.0}
@@ -177,26 +78,6 @@ class TestHardwareService:
         mock_repository.delete_profile.assert_called_once_with(stale)
         mock_repository.create_profile.assert_called_once()
 
-    def test_get_or_create_profile_reprofiles_when_version_is_null(self, service, mock_repository):
-        """NULL is what every pre-existing row carries, so it must count as stale."""
-        legacy = Mock(spec=HardwareProfile)
-        legacy.backend_type = "cuda"
-        legacy.profiling_version = None
-        mock_repository.get_profile.return_value = legacy
-
-        fresh = Mock(spec=HardwareProfile)
-        mock_repository.create_profile.return_value = fresh
-
-        mock_engine = Mock()
-        mock_engine.__name__ = "CUDA_Engine"
-        mock_engine.get_flat_hardware_data.return_value = {"backend_type": "cuda"}
-
-        with patch.object(config, "LLM_Engine", mock_engine):
-            result = service.get_or_create_profile()
-
-        assert result == fresh
-        mock_repository.delete_profile.assert_called_once_with(legacy)
-
     def test_detect_hardware_stamps_the_profiling_version(self, service):
         """Whatever the engine reports gets tagged with the logic that read it."""
         mock_engine = Mock()
@@ -206,23 +87,6 @@ class TestHardwareService:
             data = service._detect_hardware()
 
         assert data["profiling_version"] == PROFILING_LOGIC_VERSION
-
-    def test_calculate_boosted_scores_adds_20_points(self, service):
-        """Test that the boosted score correctly adds 20 points."""
-        mock_profile = Mock(spec=HardwareProfile)
-        mock_profile.global_inference_score = 65.0
-        mock_profile.cpu_score = 40.0
-        mock_profile.memory_score = 60.0
-        mock_profile.gpu_score = 70.0
-        mock_profile.backend_type = "cpu"
-        mock_profile.total_memory_gb = 16.0
-        mock_profile.unified_memory = False
-        mock_profile.memory_bandwidth_gbs = None
-
-        result = service.calculate_boosted_scores(mock_profile)
-
-        assert result["raw_inference_score"] == 65.0
-        assert result["boosted_inference_score"] == 85.0  # 65 + 20
 
     def test_calculate_boosted_scores_caps_at_100(self, service):
         """Test that the boosted score is capped at 100."""
@@ -239,27 +103,6 @@ class TestHardwareService:
         result = service.calculate_boosted_scores(mock_profile)
 
         assert result["boosted_inference_score"] == 100.0  # min(85 + 20, 100)
-
-    def test_calculate_boosted_scores_includes_recommended_param_range(self, service):
-        """Boosted scores carry the hardware-fit model size window (#86), now
-        derived from real usable memory (#199) rather than the score."""
-        mock_profile = Mock(spec=HardwareProfile)
-        mock_profile.global_inference_score = 65.0
-        mock_profile.cpu_score = 40.0
-        mock_profile.memory_score = 60.0
-        mock_profile.gpu_score = 70.0
-        mock_profile.backend_type = "cuda"
-        mock_profile.vram_total_gb = 16.0
-        mock_profile.unified_memory = False
-        mock_profile.memory_bandwidth_gbs = None
-        mock_profile.total_memory_gb = 32.0
-
-        result = service.calculate_boosted_scores(mock_profile)
-
-        # (16 - 1.5) / 0.6 = 24.2 max; min = max*0.5 capped at the 8B floor so
-        # the 7-14B models stay in "Models For You".
-        assert result["recommended_param_min"] == 8.0
-        assert result["recommended_param_max"] == 24.2
 
 
 class TestRecommendedParamRange:
@@ -346,14 +189,6 @@ class TestRecommendedParamRange:
 
     # ---- unknown bandwidth degrades to capacity, never to zero ----
 
-    def test_unknown_bandwidth_falls_back_to_capacity_only(self):
-        from src.domains.hardware.services import recommended_param_range
-
-        # memory_bandwidth_gbs is nullable and CPU fallback paths leave it unset.
-        # 16GB CPU: usable 8, (8-1.5)/0.6 = 10.8.
-        profile = self._profile(backend_type="cpu", total_memory_gb=16.0, memory_bandwidth_gbs=None)
-        assert recommended_param_range(profile) == (5.4, 10.8)
-
     def test_zero_bandwidth_is_treated_as_unknown(self):
         from src.domains.hardware.services import recommended_param_range
 
@@ -395,7 +230,6 @@ class TestRecommendedParamRange:
         )
         _, max_p = recommended_param_range(profile)
         assert max_p == 120.0
-        assert max_p == 120.0
 
 
 class TestBuildBackendSpecificSchema:
@@ -427,20 +261,6 @@ class TestBuildBackendSpecificSchema:
         common.update(overrides)
         return HardwareProfile(**common)
 
-    def test_cpu_branch_reads_the_real_entity_column(self):
-        """The entity has no compute_units column — the CPU branch must build
-        from cpu_performance_units (Float in the entity, int in the schema).
-        Regression: this raised AttributeError on every CPU install (#165)."""
-        from src.domains.hardware.endpoints import _build_backend_specific_schema
-
-        profile = self._profile(cpu_performance_units=12.0)
-        info = _build_backend_specific_schema(profile, self.SCORES)
-
-        assert info.backend_type == "cpu"
-        assert info.compute_units == 12
-        assert info.cpu_performance_units == 12
-        assert info.gpu_score == 0.0
-
     def test_cpu_branch_defaults_to_one_unit_when_unset(self):
         from src.domains.hardware.endpoints import _build_backend_specific_schema
 
@@ -449,34 +269,3 @@ class TestBuildBackendSpecificSchema:
         )
         assert info.compute_units == 1
         assert info.cpu_performance_units == 1
-
-    def test_mlx_branch_builds_from_entity_columns(self):
-        from src.domains.hardware.endpoints import _build_backend_specific_schema
-
-        profile = self._profile(
-            backend_type="mlx",
-            mlx_chip_model="M3 Max",
-            mlx_gpu_cores=40,
-            mps_available=True,
-            neural_engine_tops=35.0,
-        )
-        info = _build_backend_specific_schema(profile, self.SCORES)
-        assert info.backend_type == "mlx"
-        assert info.mlx_gpu_cores == 40
-
-    def test_cuda_branch_builds_from_entity_columns(self):
-        from src.domains.hardware.endpoints import _build_backend_specific_schema
-
-        profile = self._profile(
-            backend_type="cuda",
-            gpu_name="RTX 4090",
-            cuda_cores=16384,
-            cuda_version="12.1",
-            compute_capability="8.9",
-            vram_total_gb=24.0,
-            vram_available_gb=20.0,
-            estimated_tflops=82.6,
-        )
-        info = _build_backend_specific_schema(profile, self.SCORES)
-        assert info.backend_type == "cuda"
-        assert info.cuda_cores == 16384

@@ -1,5 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createMainTranslator } from "./mainTranslator";
+
+// A Chinese main catalog with holes, so the English fallback is reachable
+// (locales.test.js keeps the shipped catalogs hole-free).
+vi.mock("../locales/zh/main.json", () => ({
+  default: { menu: { help: { learnMore: "了解更多", clearAllData: "" } } },
+}));
 
 describe("createMainTranslator (Electron main process)", () => {
   it("starts in the requested language and resolves keys from the main namespace", () => {
@@ -30,9 +36,13 @@ describe("createMainTranslator (Electron main process)", () => {
     );
   });
 
-  it("falls back to English for a missing key, then to the key itself", () => {
+  it("falls back to English for a missing or empty key, then to the key itself", () => {
     const tr = createMainTranslator("zh");
     expect(tr.t("menu.help.learnMore")).toBe("了解更多");
+    expect(tr.t("menu.help.clearAllData")).toBe("Clear All Data...");
+    expect(tr.t("dialogs.openDataFolderFailed", { error: "EACCES" })).toBe(
+      "Failed to open data folder: EACCES"
+    );
     expect(tr.t("does.not.exist")).toBe("does.not.exist");
   });
 });

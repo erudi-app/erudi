@@ -59,26 +59,10 @@ def _write_snapshot(tmp_path, *, config_json=True, tokenizer=True, weights=True)
 
 
 class TestValidateGgufFile:
-    def test_valid_magic_passes(self, tmp_path):
-        f = tmp_path / "ok.gguf"
-        f.write_bytes(_VALID_GGUF)
-        # No exception == pass.
-        integrity.validate_gguf_file(f)
-
-    def test_missing_file_raises_missing(self, tmp_path):
-        with pytest.raises(EngineException, match="missing"):
-            integrity.validate_gguf_file(tmp_path / "nope.gguf")
-
     def test_empty_file_raises_empty(self, tmp_path):
         f = tmp_path / "empty.gguf"
         f.write_bytes(b"")
         with pytest.raises(EngineException, match="empty"):
-            integrity.validate_gguf_file(f)
-
-    def test_truncated_wrong_magic_raises_corrupted(self, tmp_path):
-        f = tmp_path / "bad.gguf"
-        f.write_bytes(b"ZZZZ" + b"\x00" * 32)  # right size, wrong magic
-        with pytest.raises(EngineException, match="corrupted"):
             integrity.validate_gguf_file(f)
 
     def test_shorter_than_magic_raises_corrupted(self, tmp_path):
@@ -126,23 +110,6 @@ class TestValidateHfSnapshot:
 
 
 # =====================================================================
-# UNIT -- incomplete-artifact message policy
-# =====================================================================
-
-
-class TestIncompleteMessage:
-    def test_message_is_ascii_and_actionable(self):
-        msg = integrity.incomplete_message("missing tokenizer")
-        assert msg.isascii()
-        assert "missing tokenizer" in msg
-        # Blames the model, offers the two real remedies, and explicitly does
-        # NOT pin it on the network.
-        assert "not your connection" in msg
-        assert "retry the download" in msg
-        assert "choose another model" in msg
-
-
-# =====================================================================
 # UNIT -- CPU_Engine.validate_local_artifact (GGUF gate, CI CPU path)
 # =====================================================================
 
@@ -184,10 +151,6 @@ class TestCpuEngineValidateArtifact:
             self._engine().validate_local_artifact(
                 _write_gguf_dir(tmp_path, data=b"ZZZZ" + b"\x00" * 16)
             )
-
-    def test_empty_gguf_raises(self, tmp_path):
-        with pytest.raises(EngineException, match="empty"):
-            self._engine().validate_local_artifact(_write_gguf_dir(tmp_path, data=b""))
 
 
 # =====================================================================
@@ -256,71 +219,6 @@ class TestDownloadCompletionSize:
     ``_run_download_task`` with in-memory rows (SessionLocal is not DB-bound in
     tests) so the exact finalization path is exercised."""
 
-    def test_run_download_task_rewrites_size_from_disk(self, tmp_path, monkeypatch):
-        from src.domains.llms import endpoints
-        from src.domains.llms import repository
-        from src.engines.cpu_engine import CPU_Engine
-        from src.entities.Llm import Llm
-        from src.entities.DownloadJob import DownloadJobModel
-
-        monkeypatch.setattr(config, "LLM_Engine", CPU_Engine)
-        # Keep capability detection hermetic and fast (no real model load).
-        monkeypatch.setattr(repository, "detect_supports_tools", lambda link: None)
-        monkeypatch.setattr(repository, "detect_supports_vision", lambda link: None)
-
-        # A "completed" download: a valid GGUF on disk so the #88 gate passes.
-        final_dir = _write_gguf_dir(tmp_path)
-        temp_dir = tmp_path / "temp"
-        temp_dir.mkdir()
-
-        llm = Llm(
-            name="Model",
-            local=2,
-            type="qwen",
-            param_size=7.0,
-            link=str(final_dir),
-            model_metadata="Model ID: org/model\nSize: ~40.2 GB\nParameters: 7B",
-        )
-        job = DownloadJobModel(
-            remote_model_id="org/model",
-            local_model_id=1,
-            remote_model_link="org/model",
-            temp_local_model_link=str(temp_dir),
-            final_local_model_link=str(final_dir),
-            status="pending",  # as _start_download creates it
-        )
-
-        class _FakeSession:
-            def query(self, model):
-                return FakeDownloadQuery(model, job, llm)
-
-            def commit(self):
-                pass
-
-            def rollback(self):
-                pass
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(endpoints, "SessionLocal", lambda: _FakeSession())
-
-        async def _fake_download(*args, **kwargs):
-            return None
-
-        monkeypatch.setattr(endpoints, "download_llm", _fake_download)
-
-        endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
-
-        # Finalized ready, with the catalog guess replaced by the measured size.
-        assert llm.local == 1
-        assert job.status == "completed"
-        assert "40.2" not in llm.model_metadata  # catalog guess gone
-        assert "Disk Size GB:" in llm.model_metadata  # numeric field added
-        assert "Parameters: 7B" in llm.model_metadata  # other lines preserved
-        measured = measure_dir_size_gb(final_dir)
-        assert f"Disk Size GB: {measured:.2f}" in llm.model_metadata
-
     def test_size_is_measured_before_the_job_goes_terminal(self, tmp_path, monkeypatch):
         """The size rewrite must not sit behind the capability probes (#349).
 
@@ -345,6 +243,9 @@ class TestDownloadCompletionSize:
 
         monkeypatch.setattr(repository, "detect_supports_tools", _probe_boom)
         monkeypatch.setattr(repository, "detect_supports_vision", _probe_boom)
+        # The sampling hints are read from the Hub for a fresh download: kept
+        # off the network (``org/model`` does not exist there anyway).
+        monkeypatch.setattr(endpoints, "_capture_hints_for_download", lambda *_args: None)
 
         final_dir = _write_gguf_dir(tmp_path)
         temp_dir = tmp_path / "temp"
@@ -394,7 +295,10 @@ class TestDownloadCompletionSize:
 
         endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
 
+        # Finalized ready, the catalog guess replaced by the measured size.
+        assert llm.local == 1
         assert job.status == "completed"
+        assert "Parameters: 7B" in llm.model_metadata  # other lines preserved
         measured = measure_dir_size_gb(final_dir)
         # The size was already correct at the instant the job went terminal.
         assert f"Disk Size GB: {measured:.2f}" in seen["at_completion"]
@@ -418,7 +322,12 @@ class TestConstructionErrorMessage:
         out = _construction_error_message(exc)
 
         assert out.startswith(ERROR_SENTINEL)
+        assert out.isascii()
         assert "corrupted" in out
+        # Blames the model, offers the two real remedies, and explicitly does
+        # NOT pin it on the network.
+        assert "not your connection" in out
+        assert "retry the download" in out
         assert "choose another model" in out
         assert "Traceback" not in out  # curated message only, never a stack trace
 

@@ -122,15 +122,10 @@ class TestModuleHelpers:
         with pytest.raises(FileSystemException, match="parse"):
             load_base_models_fallback()
 
-    def test_safetensors_total_object_form(self):
-        info = SimpleNamespace(safetensors=SimpleNamespace(total=1_500_000_000))
-        assert _safetensors_total(info) == 1_500_000_000
-
-    def test_safetensors_total_dict_form(self):
-        info = SimpleNamespace(safetensors={"total": 7})
-        assert _safetensors_total(info) == 7
-
-    def test_safetensors_total_absent(self):
+    def test_safetensors_total_reads_both_forms_or_none(self):
+        # The Hub's SafeTensorsInfo object, a dict from a cached payload, or nothing.
+        assert _safetensors_total(SimpleNamespace(safetensors=SimpleNamespace(total=15))) == 15
+        assert _safetensors_total(SimpleNamespace(safetensors={"total": 7})) == 7
         assert _safetensors_total(SimpleNamespace(safetensors=None)) is None
         assert _safetensors_total(SimpleNamespace(safetensors={})) is None
 
@@ -155,19 +150,9 @@ class TestPreferInstructSiblings:
     def _mc(self, link):
         return Model_Config(link.split("/")[-1], link, "gemma")
 
-    def test_pretrain_dropped_when_instruct_sibling_exists(self):
-        seeder = Model_Seeder(db=None)
-        out = seeder._prefer_instruct_siblings(
-            [self._mc("google/gemma-2-9b"), self._mc("google/gemma-2-9b-it")]
-        )
-        assert [m.link for m in out] == ["google/gemma-2-9b-it"]
-
-    def test_lone_release_without_suffix_is_kept(self):
-        seeder = Model_Seeder(db=None)
-        out = seeder._prefer_instruct_siblings([self._mc("deepseek-ai/DeepSeek-V3")])
-        assert [m.link for m in out] == ["deepseek-ai/DeepSeek-V3"]
-
     def test_families_are_independent(self):
+        # A pretrain beside its instruct sibling is dropped; a lone release
+        # without any suffix is kept.
         seeder = Model_Seeder(db=None)
         out = seeder._prefer_instruct_siblings(
             [
@@ -352,11 +337,6 @@ class TestOfflineSeeding:
         seeder = Model_Seeder(test_db_session, offline_mode=True)
         assert seeder.seed_base_models_offline() == 1
 
-    def test_seed_initial_catalog_prefers_snapshot(self, test_db_session, monkeypatch):
-        seeder = Model_Seeder(test_db_session, offline_mode=True)
-        monkeypatch.setattr(seeder, "seed_from_snapshot", lambda: 42)
-        assert seeder.seed_initial_catalog() == 42
-
     def test_seed_initial_catalog_falls_back_to_offline_json(self, test_db_session, monkeypatch):
         seeder = Model_Seeder(test_db_session, offline_mode=True)
         monkeypatch.setattr(seeder, "seed_from_snapshot", lambda: 0)
@@ -385,11 +365,6 @@ class TestOfflineSeeding:
         seeder = Model_Seeder(test_db_session)
         assert seeder.seed_from_snapshot() == 1
         assert test_db_session.query(Llm).filter(Llm.link == "quanter/snap-gguf").count() == 1
-
-    def test_seed_from_snapshot_empty_snapshot(self, test_db_session, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngineType)
-        monkeypatch.setattr(snapshot_mod, "load_catalog_snapshot", lambda tag: [])
-        assert Model_Seeder(test_db_session).seed_from_snapshot() == 0
 
 
 # =====================================================================
@@ -538,33 +513,13 @@ class TestJobCleanup:
         assert llm.local == 1
         assert job.status == "completed"
 
-    def test_download_cleanup_removes_short_artifact_against_total_bytes(
-        self, test_db_session, tmp_path, monkeypatch
-    ):
-        # Same path, but the transfer really was truncated: still deleted.
-        monkeypatch.setattr(config, "LLM_Engine", None)
-        model_dir = tmp_path / "model-901"
-        model_dir.mkdir()
-        (model_dir / "weights.gguf").write_bytes(b"x" * 10)
-        llm = Llm(name="Truncated", local=2, link=str(model_dir), type="x")
-        test_db_session.add(llm)
-        test_db_session.flush()
-        job = self._download_job(test_db_session, llm_id=llm.id)
-        job.total_bytes = 4096
-
-        assert Job_Cleanup_Service(test_db_session)._cleanup_download_jobs() == 1
-
-        assert not model_dir.exists()
-        assert job.status == "failed"
-
     def test_download_cleanup_removes_nearly_complete_artifact(
         self, test_db_session, tmp_path, monkeypatch
     ):
-        # The blind spot of the two pins above (#316): they truncate to a
-        # fraction of a percent, so ANY threshold drift still deletes them. A
-        # transfer cut at ~95% is the case that separates a byte-exact
-        # comparison from one that has drifted upward, and it is also the
-        # realistic one -- interrupted downloads die near the end, not at byte 10.
+        # A transfer cut at ~95% (#316): a fraction of a percent would be
+        # deleted under ANY threshold drift; 95% is the case that separates a
+        # byte-exact comparison from one that has drifted upward, and it is
+        # also the realistic one -- interrupted downloads die near the end.
         monkeypatch.setattr(config, "LLM_Engine", None)
         model_dir = tmp_path / "model-902"
         model_dir.mkdir()
@@ -665,27 +620,6 @@ class TestJobCleanup:
         assert not model_dir.exists()
         assert job.status == "failed"
 
-    def test_download_cleanup_logs_the_reclaimed_size_on_delete(
-        self, test_db_session, tmp_path, monkeypatch, caplog
-    ):
-        # A multi-GB delete must never be silent again (#314).
-        monkeypatch.setattr(config, "LLM_Engine", _RejectingEngine)
-        model_dir = tmp_path / "model-902"
-        model_dir.mkdir()
-        (model_dir / "partial.bin").write_bytes(b"x" * 2048)
-        llm = Llm(name="Debris", local=2, link=str(model_dir), type="x")
-        test_db_session.add(llm)
-        test_db_session.flush()
-        self._download_job(test_db_session, llm_id=llm.id)
-
-        with caplog.at_level("INFO"):
-            Job_Cleanup_Service(test_db_session)._cleanup_download_jobs()
-
-        messages = " ".join(r.getMessage() for r in caplog.records)
-        assert "removing incomplete model" in messages
-        assert str(model_dir) in messages
-        assert "reclaiming" in messages
-
     def test_download_cleanup_reports_the_staging_directory_too(
         self, test_db_session, tmp_path, monkeypatch, caplog
     ):
@@ -712,6 +646,10 @@ class TestJobCleanup:
             Job_Cleanup_Service(test_db_session)._cleanup_download_jobs()
 
         messages = " ".join(r.getMessage() for r in caplog.records)
+        # A multi-GB delete must never be silent (#314): the model's own line
+        # names its folder and what it reclaims...
+        assert f"at {final_dir} and its partial files (reclaiming ~" in messages
+        # ...and the staging line names the staging folder.
         assert str(staging) in messages, "the staging path must be named"
         assert "4096 bytes" in messages, "and the bytes it actually freed"
         assert not staging.exists()
@@ -802,18 +740,6 @@ class TestJobCleanup:
         assert not (models_dir / "999999").exists()
         assert not (models_dir / "temp_123").exists()
 
-    def test_orphaned_models_cleanup_missing_dir_is_noop(
-        self, test_db_session, monkeypatch, tmp_path
-    ):
-        monkeypatch.setattr(config, "LLM_DIR", tmp_path / "nope")
-        assert Job_Cleanup_Service(test_db_session)._cleanup_orphaned_models() == 0
-
-    def test_cleanup_all_aggregates_counts(self, test_db_session, monkeypatch, tmp_path):
-        monkeypatch.setattr(config, "LLM_DIR", tmp_path / "models-none")
-        service = Job_Cleanup_Service(test_db_session)
-        counts = service.cleanup_all_unfinished_jobs()
-        assert counts == {"download": 0, "kb": 0, "orphaned": 0}
-
 
 # =====================================================================
 # INTEGRATION - hardware / startup initializers
@@ -822,12 +748,6 @@ class TestJobCleanup:
 
 @pytest.mark.integration
 class TestInitializers:
-    def test_hardware_initializes_once(self, test_db_session, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngineType)
-        init = Hardware_Initializer(test_db_session)
-        assert init.initialize_if_needed() is True
-        assert init.initialize_if_needed() is False  # second boot: cached
-
     def test_hardware_reprofiles_when_the_profiling_logic_moved_on(
         self, test_db_session, monkeypatch
     ):
@@ -901,7 +821,7 @@ class TestDatabaseSeederFacade:
                 await Database_Seeder().create_tables()
 
     async def test_populate_startup_data_with_snapshot_resync(
-        self, test_db_session, monkeypatch, tmp_path
+        self, test_db_session, monkeypatch, tmp_path, caplog
     ):
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngineType)
         monkeypatch.setattr(config, "LLM_DIR", tmp_path / "models")
@@ -915,13 +835,17 @@ class TestDatabaseSeederFacade:
                 "derived_models_added": 7,
             },
         )
-        results = await seeder.populate_startup_data(db=test_db_session)
+        with caplog.at_level("INFO"):
+            results = await seeder.populate_startup_data(db=test_db_session)
         assert results["models_seeded"] is True
         assert results["base_models_added"] == 5
         assert results["derived_models_added"] == 7
         assert results["startup_vars_initialized"] is True
         assert results["hardware_initialized"] is True
+        # A first boot: no models folder yet, nothing to clean, and nothing
+        # logged as an error (the end-to-end runs fail on any ERROR record).
         assert results["jobs_cleaned"] == {"download": 0, "kb": 0, "orphaned": 0}
+        assert not [r for r in caplog.records if r.levelno >= 40]
 
     async def test_populate_startup_data_offline_fallback_on_empty_catalog(
         self, test_db_session, monkeypatch, tmp_path
@@ -956,16 +880,6 @@ class TestDatabaseSeederFacade:
         monkeypatch.setattr(seeder, "reconcile_catalog_from_snapshot", boom)
         with pytest.raises(RuntimeError, match="snapshot io error"):
             await seeder.populate_startup_data(db=test_db_session)
-
-    async def test_legacy_startup_populate_delegates(self, monkeypatch):
-        called = {}
-
-        async def fake_populate(self, db=None):
-            called["db"] = db
-            return {"ok": True}
-
-        monkeypatch.setattr(Database_Seeder, "populate_startup_data", fake_populate)
-        assert await seed_mod.startup_populate_database() == {"ok": True}
 
     async def test_legacy_create_tables_delegates(self, monkeypatch):
         called = {}

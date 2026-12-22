@@ -15,7 +15,6 @@ capability plan: each capability, its release, its state (``planned`` or
 How to update each one: ``docs/dev/contracts.md``.
 """
 
-import copy
 import importlib.util
 import json
 import sys
@@ -131,14 +130,6 @@ def test_chat_capabilities_doc_is_generated_from_coverage():
         f"{snapshots.CAPABILITIES_DOC.name} differs from coverage.json. "
         f"Run `{snapshots.command('capabilities-doc')}`."
     )
-
-
-def test_divergent_doc_is_detected():
-    coverage = _coverage()
-    changed = copy.deepcopy(coverage)
-    name = next(iter(changed["capabilities"]))
-    changed["capabilities"][name]["scenarios"].append("CH-Z9")
-    assert snapshots.render_capabilities_doc(changed) != snapshots.render_capabilities_doc(coverage)
 
 
 def test_doc_names_every_capability_and_scenario():

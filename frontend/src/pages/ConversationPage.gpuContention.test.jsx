@@ -203,18 +203,6 @@ afterEach(() => {
 });
 
 describe("ConversationPage gpu contention notice", () => {
-  it("renders its copy, with no size to quote", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await contendedTurn(turn);
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(CONTENTION);
-  });
-
   it("polls about every 10 s while it shows, and hides once the contention ends", async () => {
     const turn = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute([turn]));
@@ -242,7 +230,7 @@ describe("ConversationPage gpu contention notice", () => {
     expect(statusCalls()).toHaveLength(3);
   });
 
-  it("keeps the notice and keeps polling when a poll fails", async () => {
+  it("keeps the notice and keeps polling when a poll fails or the status is unknown (active: null)", async () => {
     const turn = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute([turn]));
     await renderAndSettle();
@@ -258,23 +246,13 @@ describe("ConversationPage gpu contention notice", () => {
     await elapse(POLL_MS);
     expect(statusCalls()).toHaveLength(2);
     expect(screen.getByRole("alert").textContent).toContain(CONTENTION);
-  });
-
-  it("keeps the notice and keeps polling while the status is unknown (active: null)", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await contendedTurn(turn);
-    await screen.findByRole("alert");
 
     // No reading (a model the engine just restarted, not read yet) is not
     // the end of the contention.
     statusMock.mockImplementation(async () => ({ active: null }));
     await elapse(POLL_MS);
     await elapse(POLL_MS);
-    expect(statusCalls()).toHaveLength(2);
+    expect(statusCalls()).toHaveLength(4);
     expect(screen.getByRole("alert").textContent).toContain(CONTENTION);
 
     statusMock.mockImplementation(async () => ({ active: false }));
@@ -306,23 +284,6 @@ describe("ConversationPage gpu contention notice", () => {
     });
     await elapse(POLL_MS);
     expect(statusCalls()).toHaveLength(1);
-  });
-
-  it("never polls for a notice of another reason", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await runTurn(turn, [
-      '{"t":"answer","text":"Long."}\n',
-      '{"t":"memory_warning","reason":"bound","footprint_bytes":1048576}\n',
-      '{"t":"done"}\n',
-    ]);
-    await screen.findByRole("alert");
-
-    await elapse(5 * POLL_MS);
-    expect(statusCalls()).toHaveLength(0);
   });
 
   it("never clears a bound warning that replaced the contention notice", async () => {
@@ -394,24 +355,12 @@ describe("ConversationPage gpu contention notice", () => {
     expect(action.disabled).toBe(true);
     fireEvent.click(action);
     expect(postMock).not.toHaveBeenCalled();
+    // The notice came before the answer: the typing indicator stays up.
+    expect(screen.getByTestId("typing")).toBeTruthy();
 
     await runTurn(turn, ['{"t":"answer","text":"Slow."}\n', '{"t":"done"}\n']);
     await waitFor(() => expect(screen.getByRole("button", { name: FREE }).disabled).toBe(false));
-  });
-
-  it("unloads the conversation's model and hides the notice", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    postMock.mockResolvedValue(undefined);
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await contendedTurn(turn);
-    fireEvent.click(await screen.findByRole("button", { name: FREE }));
-
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(postMock).toHaveBeenCalledTimes(1);
-    expect(postMock).toHaveBeenCalledWith("/llms/loaded/unload", { llm_id: 1 });
+    expect(screen.queryByTestId("typing")).toBeNull();
   });
 
   it.each([
@@ -432,7 +381,7 @@ describe("ConversationPage gpu contention notice", () => {
     expect(screen.getByRole("button", { name: FREE }).disabled).toBe(false);
   });
 
-  it("offers no action on a warning of another reason", async () => {
+  it("offers no action on a warning of another reason, and never polls for it", async () => {
     const turn = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute([turn]));
     await renderAndSettle();
@@ -445,22 +394,10 @@ describe("ConversationPage gpu contention notice", () => {
     ]);
     await screen.findByRole("alert");
     expect(screen.queryByRole("button", { name: FREE })).toBeNull();
-  });
 
-  it("keeps the typing indicator up when the notice comes before the answer", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await act(async () => {
-      turn.push('{"t":"memory_warning","reason":"gpu_contention"}\n');
-    });
-    await screen.findByRole("alert");
-    expect(screen.getByTestId("typing")).toBeTruthy();
-
-    await runTurn(turn, ['{"t":"answer","text":"Slow."}\n', '{"t":"done"}\n']);
-    await waitFor(() => expect(screen.queryByTestId("typing")).toBeNull());
+    // And nothing polls for it.
+    await elapse(5 * POLL_MS);
+    expect(statusCalls()).toHaveLength(0);
   });
 
   it("drops the notice when the conversation's model changes", async () => {
@@ -477,7 +414,7 @@ describe("ConversationPage gpu contention notice", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
-  it("has the header's Unload button read the loaded model again once freed", async () => {
+  it("unloads the conversation's model, hides the notice and has the header's Unload button read the loaded model again", async () => {
     const turn = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute([turn]));
     postMock.mockResolvedValue(undefined);
@@ -490,6 +427,8 @@ describe("ConversationPage gpu contention notice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: FREE }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock).toHaveBeenCalledWith("/llms/loaded/unload", { llm_id: 1 });
     expect(screen.getByTestId("unload-key").textContent).not.toBe(before);
   });
 });

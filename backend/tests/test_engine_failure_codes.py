@@ -55,20 +55,6 @@ class _Engine(BaseChatServerEngine):
 
 
 class TestEngineExceptionCode:
-    def test_engine_code_defaults_to_none(self):
-        exc = EngineException(message="something went wrong")
-        assert exc.engine_code is None
-        assert exc.engine_trace is None
-
-    def test_engine_code_and_trace_are_carried(self):
-        exc = EngineException(
-            message="child exited",
-            trace="CUDA error: out of memory",
-            engine_code="CUDA_OUT_OF_MEMORY",
-        )
-        assert exc.engine_code == "CUDA_OUT_OF_MEMORY"
-        assert exc.engine_trace == "CUDA error: out of memory"
-
     def test_the_erudi_code_is_untouched(self):
         """`erudi_code` is the HTTP-facing code every EngineException shares;
         the engine code is a second, narrower axis and must not overwrite it."""
@@ -92,22 +78,13 @@ class TestProbeClassifiesTheChildOutput:
         )
         assert exc.engine_code == "CUDA_DRIVER_TOO_OLD"
         assert "unsupported toolchain" in exc.engine_trace
-
-    def test_a_missing_kernel_image_is_typed(self):
-        exc = self._raise_early_crash(
-            "CUDA error: no kernel image is available for execution on the device"
-        )
-        assert exc.engine_code == "CUDA_COMPUTE_CAPABILITY_TOO_LOW"
+        # The curated message keeps showing the tail, code or no code.
+        assert "unsupported toolchain" in str(exc)
 
     def test_a_non_cuda_crash_carries_no_code(self):
         """A missing model file must stay on the generic error path."""
         exc = self._raise_early_crash("error: failed to load model: no such file")
         assert exc.engine_code is None
-
-    def test_the_tail_is_still_in_the_message(self):
-        """The curated message keeps showing the tail, code or no code."""
-        exc = self._raise_early_crash("CUDA error: out of memory")
-        assert "out of memory" in str(exc)
 
 
 # ============ The runner surfaces it on the turn ============

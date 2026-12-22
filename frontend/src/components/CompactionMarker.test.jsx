@@ -76,26 +76,6 @@ describe("CompactionMarker", () => {
     expect(screen.queryByText("**Ada** lives in Lyon.")).toBeNull();
   });
 
-  it("stacks one separator per compaction, each with its own toggle", () => {
-    render(
-      <CompactionMarker
-        events={[
-          done({ summarized: 4, summary: "First." }),
-          done({ summarized: 2, summary: "Second." }),
-        ]}
-      />
-    );
-
-    const lines = screen.getAllByText(/earlier messages were summarized/);
-    expect(lines.map((l) => l.textContent)).toEqual([
-      "4 earlier messages were summarized to keep the conversation within the model's context",
-      "2 earlier messages were summarized to keep the conversation within the model's context",
-    ]);
-    fireEvent.click(screen.getAllByRole("button", { name: "Show summary" })[1]);
-    expect(screen.getByText("Second.")).toBeTruthy();
-    expect(screen.queryByText("First.")).toBeNull();
-  });
-
   it("says a lost summary was dropped, and offers the summary the model keeps", () => {
     render(
       <CompactionMarker events={[done({ summary_lost: true, summary: "Ada lives in Lyon." })]} />
@@ -131,28 +111,27 @@ describe("CompactionMarker", () => {
     expect(screen.getByRole("button", { name: "Hide summary" })).toBeTruthy();
   });
 
-  it("spaces itself from the bubble it sits above, or below", () => {
-    const { container, rerender } = render(<CompactionMarker events={[done()]} />);
-    expect(container.firstChild.className).toContain("mb-2");
-
-    rerender(<CompactionMarker events={[done({ manual: true })]} below />);
-    expect(container.firstChild.className).toContain("mt-2");
-    expect(container.firstChild.className).not.toContain("mb-2");
-  });
-
   it("renders nothing without a compaction", () => {
     const { container } = render(<CompactionMarker events={[]} />);
 
     expect(container.innerHTML).toBe("");
   });
 
-  it("links each toggle to its own scrollable summary panel", () => {
+  it("stacks one separator per compaction, in order, each toggle linked to its own scrollable panel", () => {
     render(
       <>
-        <CompactionMarker events={[done({ summary: "First." }), done({ summary: "Second." })]} />
+        <CompactionMarker
+          events={[
+            done({ summarized: 4, summary: "First." }),
+            done({ summarized: 2, summary: "Second." }),
+          ]}
+        />
         <CompactionMarker events={[done({ summary: "Other turn." })]} />
       </>
     );
+
+    const lines = screen.getAllByText(/earlier messages were summarized/);
+    expect(lines.map((l) => l.textContent.split(" ")[0])).toEqual(["4", "2", "12"]);
 
     const toggles = screen.getAllByRole("button", { name: "Show summary" });
     const ids = toggles.map((b) => b.getAttribute("aria-controls"));
@@ -162,6 +141,7 @@ describe("CompactionMarker", () => {
     fireEvent.click(toggles[1]);
     const panel = document.getElementById(ids[1]);
     expect(panel.textContent).toBe("Second.");
+    expect(screen.queryByText("First.")).toBeNull();
     expect(panel.className).toContain("overflow-y-auto");
     expect(panel.className).toMatch(/max-h-/);
   });

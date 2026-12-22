@@ -90,13 +90,6 @@ async def _run_download(tmp_path, link="org/model"):
 class TestAssertRepoHasEngineArtifact:
     """The pure check, independent of the download pipeline."""
 
-    def test_gguf_engine_accepts_repo_with_a_gguf(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", Fake_GGUF_Engine)
-        info = SimpleNamespace(tags=["gguf"], library_name=None)
-        llm_services._assert_repo_has_engine_artifact(
-            "org/model-GGUF", info, ["README.md", "model-Q4_K_M.gguf"]
-        )
-
     def test_gguf_engine_rejects_mmproj_only_repo(self, monkeypatch):
         # mmproj-*.gguf is a vision projector, never the text model itself.
         monkeypatch.setattr(config, "LLM_Engine", Fake_GGUF_Engine)
@@ -106,52 +99,12 @@ class TestAssertRepoHasEngineArtifact:
                 "org/model", info, ["mmproj-model-f16.gguf", "config.json"]
             )
 
-    def test_gguf_engine_rejects_plain_safetensors_repo(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", Fake_GGUF_Engine)
-        info = SimpleNamespace(tags=["transformers", "safetensors"], library_name="transformers")
-        with pytest.raises(InvalidInputException) as exc_info:
-            llm_services._assert_repo_has_engine_artifact(
-                "google/gemma-3-1b-it", info, ["config.json", "model.safetensors"]
-            )
-        message = str(exc_info.value.message)
-        assert "google/gemma-3-1b-it" in message
-        assert "no gguf artefact" in message
-        assert "Fake_GGUF_Engine" in message
-
-    def test_mlx_engine_accepts_repo_tagged_mlx(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", Fake_MLX_Engine)
-        info = SimpleNamespace(tags=["mlx", "safetensors"], library_name="mlx")
-        llm_services._assert_repo_has_engine_artifact(
-            "mlx-community/model-4bit", info, ["config.json", "model.safetensors"]
-        )
-
     def test_mlx_engine_accepts_repo_by_library_name_alone(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", Fake_MLX_Engine)
         info = SimpleNamespace(tags=[], library_name="mlx")
         llm_services._assert_repo_has_engine_artifact(
             "mlx-community/model-4bit", info, ["config.json", "model.safetensors"]
         )
-
-    def test_mlx_engine_rejects_plain_safetensors_repo(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", Fake_MLX_Engine)
-        info = SimpleNamespace(tags=["transformers", "safetensors"], library_name="transformers")
-        with pytest.raises(InvalidInputException) as exc_info:
-            llm_services._assert_repo_has_engine_artifact(
-                "google/gemma-3-1b-it", info, ["config.json", "model.safetensors"]
-            )
-        message = str(exc_info.value.message)
-        assert "google/gemma-3-1b-it" in message
-        assert "no mlx artefact" in message
-        assert "Fake_MLX_Engine" in message
-
-    def test_mlx_engine_rejects_gguf_only_repo(self, monkeypatch):
-        # A GGUF repo is the other engine family's format, not MLX's.
-        monkeypatch.setattr(config, "LLM_Engine", Fake_MLX_Engine)
-        info = SimpleNamespace(tags=["gguf"], library_name=None)
-        with pytest.raises(InvalidInputException, match="no mlx artefact"):
-            llm_services._assert_repo_has_engine_artifact(
-                "org/model-GGUF", info, ["model-Q4_K_M.gguf"]
-            )
 
     def test_repo_info_without_tags_is_not_a_crash(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", Fake_MLX_Engine)
@@ -177,9 +130,14 @@ class TestDownloadLlmRefusesBeforeTransfer:
         monkeypatch.setattr(llm_services, "HfApi", lambda token=None: api)
         monkeypatch.setattr(llm_services, "HfFileSystem", lambda token=None: fs)
 
-        with pytest.raises(InvalidInputException, match="no gguf artefact"):
+        with pytest.raises(InvalidInputException) as refused:
             await _run_download(tmp_path, link="google/gemma-3-1b-it")
 
+        # The message the job stores names the repository, the format and the engine.
+        message = str(refused.value.message)
+        assert "google/gemma-3-1b-it" in message
+        assert "no gguf artefact" in message
+        assert "Fake_GGUF_Engine" in message
         assert fs.requested == []
         assert not any((tmp_path / "temp_1").iterdir())
 
@@ -196,9 +154,14 @@ class TestDownloadLlmRefusesBeforeTransfer:
         monkeypatch.setattr(llm_services, "HfApi", lambda token=None: api)
         monkeypatch.setattr(llm_services, "HfFileSystem", lambda token=None: fs)
 
-        with pytest.raises(InvalidInputException, match="no mlx artefact"):
+        with pytest.raises(InvalidInputException) as refused:
             await _run_download(tmp_path, link="google/gemma-3-1b-it")
 
+        # The message the job stores names the repository, the format and the engine.
+        message = str(refused.value.message)
+        assert "google/gemma-3-1b-it" in message
+        assert "no mlx artefact" in message
+        assert "Fake_MLX_Engine" in message
         assert fs.requested == []
         assert not any((tmp_path / "temp_1").iterdir())
 

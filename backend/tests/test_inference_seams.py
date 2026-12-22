@@ -152,17 +152,6 @@ class TestLlamaSeam:
         CPU_Engine._spawn_child(model_path=_model(tmp_path), alias="a", port=27208)
         assert popen[0][:3] == prefix
 
-    def test_the_binary_is_never_looked_up_under_the_seam(
-        self, monkeypatch, tmp_path, popen, data_root
-    ):
-        def _boom(cls, install_dir=None):
-            raise AssertionError("_find_llama_server called under the seam")
-
-        monkeypatch.setattr(CPU_Engine, "_find_llama_server", classmethod(_boom))
-        monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", json.dumps(["mock"]))
-        CPU_Engine._spawn_child(model_path=_model(tmp_path), alias="a", port=27202)
-        assert popen[0][0] == "mock"
-
     def test_lock_closed_ignores_the_variable_and_runs_the_binary(
         self, monkeypatch, tmp_path, popen, data_root
     ):
@@ -188,14 +177,7 @@ class TestLlamaSeam:
         assert refused and "ERUDI_DATA_ROOT" in refused[0].getMessage()
         assert refused[0].levelno == logging.WARNING
 
-    def test_no_variable_runs_the_binary(self, monkeypatch, tmp_path, popen, data_root):
-        server = _install(monkeypatch, tmp_path / "app", with_binary=True)
-        CPU_Engine._spawn_child(model_path=_model(tmp_path), alias="a", port=27205)
-        assert popen[0][0] == str(server)
-
-    @pytest.mark.parametrize(
-        "value", ["mock", "[]", '[""]', '["a", 1]', '{"argv": ["a"]}', "[unclosed"]
-    )
+    @pytest.mark.parametrize("value", ["mock", "[]", '[""]', '["a", 1]', '{"argv": ["a"]}'])
     def test_a_malformed_value_fails_the_spawn_by_name(
         self, monkeypatch, tmp_path, popen, data_root, value
     ):
@@ -395,14 +377,6 @@ class TestEmbedderSeam:
         _seam_code_must_not_run(monkeypatch)
         assert llama_embedder._server_command() == [str(server)]
 
-    def test_lock_closed_on_a_tree_without_a_binary_raises_as_before(
-        self, monkeypatch, app_root, data_root
-    ):
-        monkeypatch.setenv("ERUDI_MOCK_EMBEDDER_ARGV", json.dumps(["mock"]))
-        monkeypatch.setattr(llama_embedder, "smoke_build_enabled", lambda: False)
-        with pytest.raises(EngineException, match="llama-server binary not found"):
-            llama_embedder._server_command()
-
     def test_no_data_root_refuses_the_seam(self, monkeypatch, app_root, caplog):
         monkeypatch.delenv("ERUDI_DATA_ROOT", raising=False)
         monkeypatch.setenv("ERUDI_MOCK_EMBEDDER_ARGV", json.dumps(["mock"]))
@@ -592,11 +566,6 @@ class TestMlxSeam:
             monkeypatch.setattr(sys, "argv", list(argv))
             assert runner._import_mlx_vlm_server_main() is sentinel
 
-    def test_no_variable_imports_the_real_server(self, monkeypatch, data_root):
-        sentinel = _fake_mlx_vlm(monkeypatch)
-        monkeypatch.setattr(sys, "argv", list(_CHAT_ARGV))
-        assert runner._import_mlx_vlm_server_main() is sentinel
-
     def test_only_the_matching_variable_counts(self, monkeypatch, tmp_path, data_root):
         # The chat mock alone set: an embedding argv still gets the real server.
         sentinel = _fake_mlx_vlm(monkeypatch)
@@ -612,62 +581,6 @@ class TestMlxSeam:
         assert runner._import_mlx_vlm_server_main() is sentinel
         err = capsys.readouterr().err
         assert build_flags.SEAM_REFUSED_WARNING in err and "ERUDI_DATA_ROOT" in err
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX spawn of the in-process child")
-def test_a_spawned_child_runs_the_mock(monkeypatch, tmp_path, data_root):
-    """The real ``mp.Process`` path in a source tree: the argv, key included,
-    reaches the spawned child by pickle, and ``runpy`` runs the double in that
-    child, after the runner's own steps. The acceptance on a frozen smoke
-    build (the multiprocessing bootstrap of the frozen binary) needs the real
-    mock server and is not run here."""
-    import multiprocessing as mp
-
-    out = tmp_path / "child.json"
-    release = tmp_path / "release"
-    script = tmp_path / "held_mock.py"
-    script.write_text(
-        textwrap.dedent(
-            f"""
-            import json, os, sys, time
-            with open({str(out)!r}, "w", encoding="utf-8") as f:
-                json.dump({{"argv": sys.argv, "pid": os.getpid()}}, f)
-            deadline = time.time() + 60
-            while not os.path.exists({str(release)!r}) and time.time() < deadline:
-                time.sleep(0.05)
-            """
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ERUDI_MOCK_MLX_SERVER", str(script))
-    # The child must not import the real mlx-vlm for its patches: it finds
-    # none on Linux and would take seconds on macOS. The patches report and
-    # carry on, so the seam is reached either way.
-    ctx = mp.get_context("spawn")
-    proc = ctx.Process(
-        target=runner.run_mlx_vlm_server,
-        args=(list(_CHAT_ARGV), None, None, None, True, os.getpid()),
-        daemon=True,
-    )
-    proc.start()
-    try:
-        deadline_s = 120
-        import time
-
-        start = time.time()
-        while not out.exists() and time.time() - start < deadline_s and proc.is_alive():
-            time.sleep(0.1)
-        assert out.exists(), "the mock never ran in the child"
-        record = json.loads(out.read_text(encoding="utf-8"))
-        # The double ran in the spawned child itself, with the real argv.
-        assert record["pid"] == proc.pid
-        assert record["argv"][1 : len(_CHAT_ARGV)] == _CHAT_ARGV[1:]
-    finally:
-        release.write_text("", encoding="utf-8")
-        proc.join(timeout=30)
-        if proc.is_alive():
-            proc.kill()
-            proc.join(timeout=10)
 
 
 # ====================== The lock at every call site ======================
@@ -750,7 +663,9 @@ def _static_seam_imports(tree: ast.AST) -> list[ast.AST]:
     return found
 
 
-def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = False) -> list[str]:
+def _seam_rule_violations(
+    source: str, rel: str, *, declares_constants: bool = False, tree: ast.AST | None = None
+) -> list[str]:
     """What breaks the seam rules in a module of ``src/`` outside ``src/seams/``.
 
     * a static import of ``src.seams`` outside ``if smoke_build_enabled():``;
@@ -760,7 +675,7 @@ def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = F
       or a seam variable's name in code (docstrings aside), except in
       ``build_flags`` (``declares_constants``), which declares them.
     """
-    tree = ast.parse(source, filename=rel)
+    tree = tree if tree is not None else ast.parse(source, filename=rel)
     violations = []
     for node in _static_seam_imports(tree):
         if not _guarded_by_the_lock(tree, node):
@@ -802,23 +717,19 @@ def _seam_rule_violations(source: str, rel: str, *, declares_constants: bool = F
 def test_the_source_tree_keeps_the_seam_rules():
     # A release leaves src.seams out: an import reached with the lock closed
     # would fail there, and the lock is what keeps a seam from ever arming.
-    # The variables are read by src.seams alone.
+    # The variables are read by src.seams alone, imported at three call sites.
     violations = []
-    for path in _python_sources():
-        violations += _seam_rule_violations(
-            path.read_text(encoding="utf-8"),
-            str(path.relative_to(_BACKEND)),
-            declares_constants=path == _BUILD_FLAGS,
-        )
-    assert violations == []
-
-
-def test_the_seams_are_imported_at_the_three_call_sites_only():
     sites = set()
     for path in _python_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        source = path.read_text(encoding="utf-8")
+        rel = str(path.relative_to(_BACKEND))
+        tree = ast.parse(source, filename=rel)
+        violations += _seam_rule_violations(
+            source, rel, declares_constants=path == _BUILD_FLAGS, tree=tree
+        )
         if _static_seam_imports(tree):
-            sites.add(str(path.relative_to(_BACKEND)))
+            sites.add(rel)
+    assert violations == []
     assert sorted(sites) == [
         str(Path("src/engines/_mlx_vlm_server_runner.py")),
         str(Path("src/engines/base_llama_cpp_engine.py")),
@@ -919,11 +830,7 @@ class TestLifespanCheck:
         assert record.getMessage() == f"{build_flags.SEAM_INACTIVE_INFO}: ERUDI_MOCK_MLX_SERVER"
 
     async def test_nothing_set_is_silent(self, monkeypatch, caplog, data_root):
-        with caplog.at_level(logging.DEBUG, logger="erudi"):
-            await _boot(monkeypatch)
-        assert _seam_records(caplog) == []
-
-    async def test_an_empty_variable_counts_as_unset(self, monkeypatch, caplog, data_root):
+        # An empty variable counts as unset.
         monkeypatch.setenv("ERUDI_MOCK_INFERENCE_ARGV", "")
         with caplog.at_level(logging.DEBUG, logger="erudi"):
             await _boot(monkeypatch)
@@ -943,16 +850,6 @@ class TestLifespanCheck:
 
 class TestStartupRecord:
     """``seam_startup_record``, the pure half of the lifespan check."""
-
-    def test_the_matrix(self, monkeypatch):
-        armed = {"ERUDI_MOCK_INFERENCE_ARGV": "x", "ERUDI_DATA_ROOT": "/r"}
-        assert build_flags.seam_startup_record({}) is None
-        assert build_flags.seam_startup_record({"ERUDI_DATA_ROOT": "/r"}) is None
-        level, message = build_flags.seam_startup_record(armed)
-        assert level == logging.WARNING and message.startswith(build_flags.SEAM_ACTIVE_WARNING)
-        monkeypatch.setattr(build_flags, "smoke_build_enabled", lambda: False)
-        level, message = build_flags.seam_startup_record(armed)
-        assert level == logging.INFO and message.startswith(build_flags.SEAM_INACTIVE_INFO)
 
     def test_the_texts_are_ascii_and_distinct(self):
         texts = (

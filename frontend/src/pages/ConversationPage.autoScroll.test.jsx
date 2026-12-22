@@ -232,7 +232,7 @@ describe("auto-scroll after the user scrolled up (Conversation spec)", () => {
 describe("back to the latest message button", () => {
   const BUTTON = { name: "Back to the latest message" };
 
-  it("shows after scrolling up and hides at the bottom", async () => {
+  it("shows after scrolling up and hides at the bottom, again once scrolled back", async () => {
     const { container } = render(<ConversationPage />);
     await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
     await screen.findByText("message 5");
@@ -246,6 +246,12 @@ describe("back to the latest message button", () => {
     scrollUp(pane);
     await waitMs(150);
     expect(screen.getByRole("button", BUTTON)).toBeTruthy();
+
+    // Back at the bottom by scrolling (no click): it hides again.
+    pane.scrollTop = HISTORY_HEIGHT - VIEW_HEIGHT;
+    fireEvent.scroll(pane);
+    await waitMs(150);
+    expect(screen.queryByRole("button", BUTTON)).toBeNull();
   });
 
   it("a click goes to the bottom and the thread follows a stream already open", async () => {
@@ -313,22 +319,6 @@ describe("back to the latest message button", () => {
     rerender(<ConversationPage />);
     await settle();
 
-    expect(screen.queryByRole("button", BUTTON)).toBeNull();
-  });
-
-  it("hides again when the user returns to the bottom by scrolling", async () => {
-    const { container } = render(<ConversationPage />);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
-    await screen.findByText("message 5");
-    const pane = scrollPane(container);
-
-    scrollUp(pane);
-    await waitMs(150);
-    expect(screen.getByRole("button", BUTTON)).toBeTruthy();
-
-    pane.scrollTop = HISTORY_HEIGHT - VIEW_HEIGHT;
-    fireEvent.scroll(pane);
-    await waitMs(150);
     expect(screen.queryByRole("button", BUTTON)).toBeNull();
   });
 });

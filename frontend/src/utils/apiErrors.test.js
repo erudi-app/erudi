@@ -1,14 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import i18n from "../i18n";
 import fr from "../locales/fr/errors.json";
-import {
-  API_ERROR_KEYS,
-  apiErrorCode,
-  apiErrorMessage,
-  failureForLog,
-  requestErrorText,
-  responseError,
-} from "./apiErrors";
+import { apiErrorMessage, failureForLog, requestErrorText, responseError } from "./apiErrors";
 
 const detailOf = async (text) =>
   (await responseError({ status: 500, text: async () => text })).detail;
@@ -23,9 +16,18 @@ describe("apiErrorMessage (#780)", () => {
     await i18n.changeLanguage("en");
   });
 
-  it.each(Object.keys(API_ERROR_KEYS))("says %s in the interface language", (code) => {
-    const key = API_ERROR_KEYS[code].replace(/^errors:/, "").split(".");
-    const expected = key.reduce((node, part) => node?.[part], fr);
+  // Written out here, not read from API_ERROR_KEYS: a code mapped to another
+  // code's sentence must fail.
+  it.each([
+    ["DATABASE_BUSY", fr.api.codes.databaseBusy],
+    ["DATABASE_ERROR", fr.api.codes.database],
+    ["FILESYSTEM_ERROR", fr.api.codes.filesystem],
+    ["MODEL_NOT_FOUND", fr.api.codes.modelNotFound],
+    ["MODEL_LOADING_ERROR", fr.api.codes.modelLoading],
+    ["INSUFFICIENT_MEMORY", fr.api.codes.insufficientMemory],
+    ["LLM_ENGINE_FAILURE", fr.api.codes.engineFailure],
+    ["INTERNAL_SERVER_ERROR", fr.api.codes.internal],
+  ])("says %s in the interface language", (code, expected) => {
     expect(typeof expected).toBe("string");
     expect(apiErrorMessage(500, appError(code, "an English sentence"))).toBe(expected);
   });
@@ -63,6 +65,7 @@ describe("responseError and requestErrorText", () => {
       i18n.t("errors:api.httpStatus", { status: 502 })
     );
     expect((await responseError(html)).detail).toBe("<html>Bad Gateway</html>");
+    expect((await responseError(html)).code).toBeNull();
   });
 
   it("says a request that got no answer in the interface language, not the runtime's text", () => {
@@ -76,14 +79,6 @@ describe("responseError and requestErrorText", () => {
     const bug = new TypeError("Cannot read properties of undefined (reading 'name')");
     expect(requestErrorText(bug)).toBe(i18n.t("errors:api.codes.internal"));
     expect(requestErrorText(new Error(""))).toBe(i18n.t("errors:api.codes.internal"));
-  });
-});
-
-describe("apiErrorCode", () => {
-  it("is the backend's error type, or null", () => {
-    expect(apiErrorCode(appError("DATABASE_BUSY", "x"))).toBe("DATABASE_BUSY");
-    expect(apiErrorCode({ detail: "x" })).toBeNull();
-    expect(apiErrorCode(undefined)).toBeNull();
   });
 });
 

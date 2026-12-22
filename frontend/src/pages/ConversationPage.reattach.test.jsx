@@ -131,25 +131,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the answer keeps running while I look elsewhere", () => {
-  it("shows the new conversation at once while the old one's turn runs, without its bubbles", async () => {
-    const { rerender } = await renderAndSettle();
-    fireEvent.click(screen.getByText("SEND"));
-    await act(async () => {
-      queryStream.push('{"t":"answer","text":"A streams"}');
-    });
-    await waitFor(() => expect(answers()).toContain("A streams"));
-
-    switchTo(rerender, "8");
-
-    // B's rows show at once — the load is never frozen by A's turn.
-    await screen.findByText("B's own message");
-    expect(screen.queryByText("earlier in A")).toBeNull();
-    // And none of A's bubbles leak into B.
-    expect(answers()).not.toContain("A streams");
-    queryStream.end();
-  });
-
-  it("reattaches on return: the accumulated text shows, then keeps growing live", async () => {
+  it("shows the other conversation at once, then reattaches on return: the accumulated text shows and keeps growing live", async () => {
     const { rerender } = await renderAndSettle();
     fireEvent.click(screen.getByText("SEND"));
     await act(async () => {
@@ -158,7 +140,11 @@ describe("the answer keeps running while I look elsewhere", () => {
     await waitFor(() => expect(answers()).toContain("written before leaving"));
 
     switchTo(rerender, "8");
+    // B's rows show at once (the load is never frozen by A's turn), and none
+    // of A's rows or bubbles leak into B.
     await screen.findByText("B's own message");
+    expect(screen.queryByText("earlier in A")).toBeNull();
+    expect(answers()).not.toContain("written before leaving");
     // The turn keeps accumulating while the page shows B.
     await act(async () => {
       queryStream.push('{"t":"answer","text":" and while away"}');

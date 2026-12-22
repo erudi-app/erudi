@@ -50,7 +50,8 @@ beforeEach(() => {
       language: "en",
       auto_update_enabled: true,
       inference_backend: "auto",
-      default_reasoning_effort: "medium",
+      // Not the Medium default: the card must show what the backend stored.
+      default_reasoning_effort: "low",
     },
     appStartup: { backend_type: "cuda" },
   });
@@ -68,13 +69,15 @@ afterEach(() => {
 });
 
 describe("SettingsPage — Default reasoning effort (PR-D2)", () => {
-  it("renders the card with the five levels and the current value", async () => {
+  it("renders the card with the five levels, the stored value and what it does", async () => {
     renderPage();
     expect(await screen.findByText("Default reasoning effort")).toBeTruthy();
     const select = screen.getByLabelText("Default reasoning effort");
     const values = Array.from(select.querySelectorAll("option")).map((o) => o.value);
     expect(values).toEqual(["none", "low", "medium", "high", "xhigh"]);
-    await waitFor(() => expect(select.value).toBe("medium"));
+    await waitFor(() => expect(select.value).toBe("low"));
+    // New conversations inherit it; existing ones keep their own.
+    expect(document.body.textContent).toMatch(/new conversations/i);
   });
 
   it("defaults to Medium when the field is absent", async () => {
@@ -98,12 +101,5 @@ describe("SettingsPage — Default reasoning effort (PR-D2)", () => {
       expect(putMock).toHaveBeenCalledWith("/user_settings/", { default_reasoning_effort: "high" })
     );
     await waitFor(() => expect(select.value).toBe("high"));
-  });
-
-  it("explains new conversations inherit it and existing ones keep their own", async () => {
-    renderPage();
-    await screen.findByText("Default reasoning effort");
-    const page = document.body.textContent;
-    expect(page).toMatch(/new conversations/i);
   });
 });

@@ -39,32 +39,18 @@ describe("MarkdownRenderer math support (#303)", () => {
     expect(container.textContent).not.toContain("$ \\frac{14}{2} = 7 $");
   });
 
-  it("renders double-dollar display math", () => {
-    const { container } = renderMarkdown("$$\nE = mc^2\n$$");
+  it("does not mangle dollar amounts, thousand-separated prices or ranges", () => {
+    const amounts = renderMarkdown("I have $5 and $10 in my pocket.");
 
-    expect(container.querySelector(".katex")).toBeTruthy();
-  });
+    expect(amounts.container.querySelector(".katex")).toBeNull();
+    expect(amounts.container.textContent).toContain("$5 and $10");
+    cleanup();
 
-  it("does not mangle dollar amounts", () => {
-    const { container } = renderMarkdown("I have $5 and $10 in my pocket.");
-
-    expect(container.querySelector(".katex")).toBeNull();
-    expect(container.textContent).toContain("$5 and $10");
-  });
-
-  it("does not mangle thousand-separated prices or ranges", () => {
     const { container } = renderMarkdown("It costs $20,000 and $30,000, or $5-$10 per unit.");
 
     expect(container.querySelector(".katex")).toBeNull();
     expect(container.textContent).toContain("$20,000 and $30,000");
     expect(container.textContent).toContain("$5-$10");
-  });
-
-  it("keeps plain markdown rendering intact", () => {
-    const { container } = renderMarkdown("Some **bold** text and `inline code`.");
-
-    expect(container.querySelector("strong").textContent).toBe("bold");
-    expect(container.querySelector("code").textContent).toBe("inline code");
   });
 
   // French/European currency puts the amount before the sign with a space

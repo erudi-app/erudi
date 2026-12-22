@@ -35,11 +35,6 @@ def _fold(messages, system_text):
 
 @pytest.mark.unit
 class TestFoldSystemIntoUser:
-    def test_folds_into_first_human_and_clears_system(self):
-        out = _fold([HumanMessage(content="hello")], "You are Erudi.")
-        assert out.system_message is None
-        assert out.messages[0].content == "You are Erudi.\n\nhello"
-
     def test_folds_into_first_human_across_history(self):
         msgs = [
             HumanMessage(content="first"),

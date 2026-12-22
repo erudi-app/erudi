@@ -18,8 +18,9 @@ through its seams, which a release build does not carry
 | `make_fixture_gguf.py` | four GGUF model folders (`template`, `no-template`, `mistral`, `vision`) |
 | `make_fixture_mlx.py` | an MLX model snapshot |
 | `CONTRACT` | the hash of the engine wire contract the mock implements |
+| `hf_mock_server.py` | the Hugging Face mock: the Hub surface the app downloads from, served from these fixtures ([below](#the-hugging-face-mock)) |
 
-All three files use the standard library only. A smoke build's MLX child runs
+Every file here uses the standard library only. A smoke build's MLX child runs
 `mock_server.py` from the checkout with `runpy`, so the frozen backend
 hidden-imports what this file imports (`backend/pyi_build_flags.py`,
 `mock_sources`). Tests: `backend/tests/test_inference_mock.py`,
@@ -344,6 +345,127 @@ Each GGUF is a `qwen2` header: 2 blocks, a 4096-token trained window, 64-wide
 embeddings and 4 heads (2 KV heads). The CPU engine sizes its window from that
 header and `/props` reports 4096. The projector's `clip.*` metadata belongs to
 the image support.
+
+## The Hugging Face mock
+
+`hf_mock_server.py` stands in for the Hugging Face Hub. The end-to-end
+launcher (`scripts/ci/launch_packaged_app.py --e2e`) starts one per app and
+points `HF_ENDPOINT` at it: `huggingface_hub` reads that variable at import
+(`constants.ENDPOINT`, the default of `HfApi` and `HfFileSystem`), so the
+search, the model download, its cancel, the sampling hints and the macOS e5
+snapshot all reach this server and nothing reaches the internet
+(`backend/tests/test_hf_endpoint.py` runs each of those entry points in a fresh
+interpreter with every non-loopback name resolution refused).
+
+```bash
+python tools/inference-mock/hf_mock_server.py --fixtures-dir /tmp/hf-fixtures \
+  --port 0 --port-file /tmp/hf-port
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `--fixtures-dir DIR` | required | where the repositories are built at start |
+| `--port N` | 0 | 0 binds a free port |
+| `--port-file F` | | receives the port, written whole once the server listens |
+| `--page-size N` | 50 | items per page of the search and the tree listing (`Link` to the next) |
+| `--rate-limited-requests N` | 1 | how many GETs of the rate-limited weights answer 429 first |
+| `--hold-timeout-s S` | 90 | how long a held transfer waits before its connection is cut |
+
+An unknown flag exits 2.
+
+### Repositories
+
+Built at start from the fixture builders of this folder, deterministic: the
+same bytes and the same 40-hex commit id on every run and every OS. Each GGUF
+repository also holds a `README.md` card and a `.gitattributes`, as real ones
+do.
+
+| Repository | Holds | Behaviour |
+|---|---|---|
+| `erudi-e2e/Erudi-Fixture-Template-GGUF` | the `template` GGUF: the reference model the provisioning helper installs | |
+| `erudi-e2e/Erudi-Fixture-Vision-GGUF` | the `vision` GGUF and its projector | |
+| `erudi-e2e/Erudi-Fixture-NoTemplate-GGUF`, `-Mistral-GGUF` | the `no-template` and `mistral` GGUFs | |
+| `erudi-e2e/Erudi-Fixture-RateLimited-GGUF` | the `template` model | the first `--rate-limited-requests` GETs of its weights on `/resolve` answer 429 (`Retry-After: 1`, `RateLimit: "resolvers";r=0;t=1`), then they are served |
+| `erudi-e2e/Erudi-Fixture-Slow-GGUF` | the `template` model padded with zeros to 12 MiB | the first range of a transfer of its weights that does not start at byte 0 holds on the token `hf-slow` |
+| `erudi-e2e/Erudi-Fixture-MLX` | the MLX snapshot | |
+| `intfloat/multilingual-e5-small` | a fake e5 snapshot: the seven files `embedding_model.REQUIRED_FILES` lists, small and recognisably fake | |
+
+The slow model is three of fsspec's 4 MiB reads: the download reads its first
+range (9 MiB, two reads, progress counted) and holds on the second, so a spec
+sees a download in progress with a percentage between 0 and 100 and can
+cancel it there. Its hold is the inference mock's protocol
+([Holds and the control directory](#holds-and-the-control-directory)):
+`held-hf-slow` written, `release-hf-slow` consumed; a client that leaves ends
+the hold (`closed`), and the timeout cuts the connection.
+
+* A transfer holds once: a range from byte 0 starts a transfer, its first
+  range past byte 0 holds, any other range of it is served at once, and
+  nothing holds after the release until the next transfer starts.
+* While held, the answer's headers go out at once and one byte of the range
+  every 2 s (`TRICKLE_INTERVAL_S`), the last byte waiting for the release:
+  `huggingface_hub`'s 10 s read timeout never fires during a hold, however
+  long a spec takes to release it.
+* A hold that ends because its client left (a retry is coming) leaves a
+  release written meanwhile in place: the retry of that range takes it. Any
+  other hold deletes a release left from an earlier one on entry.
+
+### Routes
+
+| Route | Answer |
+|---|---|
+| `GET /api/models` | the search: `filter` (a tag, or the library), `search` (every word a substring of the id), `sort` (`downloads`, `likes`), `limit`, `expand`; `Link`-paginated with a `cursor` |
+| `GET /api/models/<repo>[/revision/<rev>]` | the repository: every property, `siblings` with `blobId`, `size` and `lfs` under `blobs=true`, only `_id`, `id` and the expanded ones under `expand` |
+| `GET /api/models/<repo>/tree/<rev>[/<path>]` | the listing (`recursive`), directories included, `Link`-paginated |
+| `POST /api/models/<repo>/paths-info/<rev>` | the entries of the form's `paths` that exist |
+| `GET /api/agent-harnesses` | an empty registry (`huggingface_hub` fetches it to name a coding agent) |
+| `GET`/`HEAD /<repo>/resolve/<rev>/<path>` | 302 to `/cdn/<repo>/<sha256>` for an LFS file (`.gguf`, `.safetensors`, `.bin`, `.model`), 307 to `/api/resolve-cache/models/<repo>/<commit>/<path>` for any other, with `X-Repo-Commit`, `X-Linked-Etag`, `X-Linked-Size`, `Accept-Ranges` |
+| `GET`/`HEAD /cdn/...`, `/api/resolve-cache/...` | the bytes, with `ETag`, `Content-Length` and a single `Range` (206 and `Content-Range`, 416 when unsatisfiable) |
+
+A revision is `main` or the commit. The Hub's errors: an unknown repository
+is a 401 `Invalid username or password.`, an unknown revision a 404
+`RevisionNotFound`, a missing file a 404 `EntryNotFound` with
+`X-Repo-Commit`. Any other route is a 404 and an `unknown_route` journal
+record: a request the mock does not serve is a gap the run must show.
+
+Where it differs from the Hub, on purpose:
+
+* its CDN is on its own host, so `huggingface_hub`'s HEAD follows an LFS
+  redirect (on the Hub it stops at the 302, the CDN being another host) and
+  the CDN route answers the same `X-Repo-Commit`, `X-Linked-*` headers;
+* an unknown repository also carries `X-Error-Code: RepoNotFound`:
+  `huggingface_hub` maps the Hub's bare 401 to `RepositoryNotFoundError` by
+  matching an `https` URL, which a plain-`http` mock cannot;
+* its 429 follows `huggingface_hub`'s parser (the Hub cannot be made to
+  rate-limit on demand, so this one shape is not compared).
+
+### Journal
+
+With `ERUDI_MOCK_CONTROL_DIR` set, `journal-hf-<pid>.ndjson` in it holds one
+record per event, each with `t`, `mock: "hf"` and `event`: `start` (`pid`,
+`port`, each repository's commit), `request` (`method`, `path`, `query`,
+`range`, `status`), `hold` (`token`, `request`, `state`: `held`, `released`,
+`closed`, `timeout`), `unknown_route`, `client_disconnected`,
+`handler_error`. Of the request headers only `Range` is recorded (never
+`Authorization`), and a query value whose name looks like a credential
+(`token`, `key`, `secret`, `signature`, `auth`, `password`) is written
+`<redacted>`, in the journal and in the request lines the server prints to
+`hf-mock.log`. `readJournal` reads it with the
+inference mock's records; `hfRequests` (`frontend/e2e/helpers/hfFixtures.js`)
+keeps its requests.
+
+### Held to the Hub
+
+`backend/tests/contract/test_hf_mock_contract.py` (marked `network`, opt-in
+with `ERUDI_TEST_NETWORK=1`) sends the same calls to the real Hub,
+anonymously, on `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (metadata and headers, one
+10-byte range of a text file, never weights), and to the mock: every key the
+mock answers is a key the Hub answers with the same type, the headers
+`huggingface_hub` reads are there in the same form, and `huggingface_hub`
+reads the same fields from both. `quality.yml` runs it at the release tag, on
+pull requests that touch `huggingface_hub` in `backend/requirements/` or this
+mock, and on dispatch, advisory. A change to how Erudi talks to the Hub, or a
+`huggingface_hub` upgrade that calls a new route, updates this mock in the
+same pull request (`backend/tests/test_hf_mock.py`, `test_hf_endpoint.py`).
 
 ## Keeping it true
 

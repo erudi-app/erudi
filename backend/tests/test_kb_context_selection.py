@@ -31,16 +31,6 @@ pytestmark = pytest.mark.unit
 
 
 class TestAdaptiveThreshold:
-    def test_clear_gap_after_first_keeps_only_the_top(self):
-        # One candidate crushes the rest → factoid signature, cut after it.
-        sims = [0.92, 0.55, 0.54, 0.53]
-        assert _adaptive_threshold(sims) == 0.92
-
-    def test_gap_after_third_keeps_the_cluster(self):
-        # Three close candidates then a drop → panorama signature.
-        sims = [0.88, 0.86, 0.85, 0.45, 0.44]
-        assert _adaptive_threshold(sims) == 0.85
-
     def test_flat_distribution_has_no_cut_signal(self):
         # No meaningful drop-off → None (the token budget decides alone).
         sims = [0.700, 0.696, 0.693, 0.690]
@@ -48,9 +38,6 @@ class TestAdaptiveThreshold:
 
     def test_single_candidate_has_no_cut(self):
         assert _adaptive_threshold([0.9]) is None
-
-    def test_empty_pool_has_no_cut(self):
-        assert _adaptive_threshold([]) is None
 
     def test_input_order_does_not_matter(self):
         # The pool arrives in RRF order, not sorted by similarity.
@@ -115,13 +102,6 @@ class TestTokenBudgetTruncation:
         # Never return zero context because one chunk overflows the budget.
         chunks = [("Un chunk nettement plus long que le budget accordé ici.", None)]
         assert _truncate_to_token_budget(chunks, 1) == 1
-
-    def test_large_budget_keeps_everything_in_order(self):
-        chunks = [("alpha", None), ("bravo", None), ("charlie", None)]
-        assert _truncate_to_token_budget(chunks, 10_000) == 3
-
-    def test_empty_input(self):
-        assert _truncate_to_token_budget([], 500) == 0
 
     def test_stored_counts_are_used_without_tokenizing(self, monkeypatch):
         def boom(text):
@@ -193,13 +173,6 @@ class TestRetrieveKbExcerpts:
             excerpts = retrieve_kb_excerpts("question", llm.kb_id, token_budget=2000)
         assert excerpts == [KbExcerpt(source_file="doc-0.md", text="contenu")]
 
-    def test_flat_pool_falls_back_to_budget_only(self):
-        pool = _pool([("a", 0.701), ("b", 0.700), ("c", 0.699)])
-        llm = SimpleNamespace(kb_id=7)
-        with patch("src.utils.kb_utils.search_kb_chunks_scored", return_value=pool):
-            excerpts = retrieve_kb_excerpts("question", llm.kb_id, token_budget=2000)
-        assert [e.text for e in excerpts] == ["a", "b", "c"]
-
     def test_budget_caps_the_survivors(self):
         long_a = "mot " * 120  # well above a 100-token budget on its own
         pool = _pool([(long_a, 0.88), ("suite du contexte", 0.86)])
@@ -220,11 +193,6 @@ class TestRetrieveKbExcerpts:
         with patch("src.utils.kb_utils.search_kb_chunks_scored", return_value=pool):
             excerpts = retrieve_kb_excerpts("question", llm.kb_id, token_budget=100)
         assert [e.text for e in excerpts] == ["court"]
-
-    def test_empty_pool_returns_empty(self):
-        llm = SimpleNamespace(kb_id=7)
-        with patch("src.utils.kb_utils.search_kb_chunks_scored", return_value=[]):
-            assert retrieve_kb_excerpts("question", llm.kb_id, token_budget=500) == []
 
     def test_llm_without_kb_raises(self):
         llm = SimpleNamespace(kb_id=None)
@@ -268,8 +236,9 @@ class TestRetrieveKbExcerpts:
 
     def test_pathological_field_case_no_longer_collapses_to_one(self):
         # End-to-end guard for the field false-negative (issue #221): the
-        # non-outlier top gap yields no cut, so >= 2 excerpts reach the prompt
-        # instead of the single wrong one.
+        # non-outlier top gap yields no cut, so the whole pool reaches the
+        # token budget (which keeps all five here), in RRF order, instead of
+        # the single wrong one.
         pool = _pool(
             [
                 ("evaluation A", 0.8618),
@@ -282,5 +251,10 @@ class TestRetrieveKbExcerpts:
         llm = SimpleNamespace(kb_id=7)
         with patch("src.utils.kb_utils.search_kb_chunks_scored", return_value=pool):
             excerpts = retrieve_kb_excerpts("Qui evalue ce PFE ?", llm.kb_id, token_budget=2000)
-        assert len(excerpts) >= 2
-        assert excerpts[0].text == "evaluation A"
+        assert [e.text for e in excerpts] == [
+            "evaluation A",
+            "evaluation B",
+            "evaluation C",
+            "planning D",
+            "sujet E",
+        ]

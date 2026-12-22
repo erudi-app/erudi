@@ -82,12 +82,6 @@ def frozen_tokenizer():
 
 
 class TestFrozenFile:
-    def test_frozen_file_ships_inside_the_backend_tree(self):
-        assert chunking.E5_TOKENIZER_FILE.is_file()
-        assert chunking.E5_TOKENIZER_FILE == (
-            config.ROOT_DIR / "src" / "ingestion" / "e5_tokenizer.json.gz"
-        )
-
     def test_frozen_tokenizer_has_no_truncation_nor_padding(self, frozen_tokenizer):
         # A count must be the whole text's, never capped at e5's 512 window.
         assert frozen_tokenizer.truncation is None
@@ -98,6 +92,7 @@ class TestFrozenFile:
         # The privacy promise and the coming removal of transformers: the
         # count works offline, with no Hugging Face client involved.
         monkeypatch.setitem(sys.modules, "transformers", None)
+        monkeypatch.setitem(sys.modules, "huggingface_hub", None)
         monkeypatch.setattr(chunking, "_tokenizer", None)
         assert chunking.count_tokens("Le café des développeurs était fermé.") > 0
 

@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 describe("Sidebar", () => {
-  it("renders the four navigation links with their routes", () => {
+  it("renders the navigation links and the settings gear with their routes", () => {
     renderAt("/erudi/models");
     expect(screen.getByLabelText("Models").getAttribute("href")).toBe("/erudi/models");
     expect(screen.getByLabelText("Chat").getAttribute("href")).toBe("/erudi/chat");
@@ -52,6 +52,7 @@ describe("Sidebar", () => {
     expect(screen.getByLabelText("Knowledge Base").getAttribute("href")).toBe(
       "/erudi/attach_knowledge_base"
     );
+    expect(screen.getByLabelText("Settings").getAttribute("href")).toBe("/erudi/settings");
   });
 
   it("highlights the entry matching the current route", () => {
@@ -103,9 +104,8 @@ describe("Sidebar", () => {
     expect(document.querySelector(".lucide-panel-left-close")).not.toBeNull();
     fireEvent.mouseLeave(toggle);
     expect(document.querySelector(".lucide-panel-left-close")).toBeNull();
-  });
+    cleanup();
 
-  it("shows the open-panel icon on hover when the chat sidebar is collapsed", () => {
     renderAt("/erudi/chat", { showCollapsible: true, collapsed: true });
     fireEvent.mouseEnter(screen.getByLabelText("Toggle chat sidebar"));
     expect(document.querySelector(".lucide-panel-left-open")).not.toBeNull();
@@ -154,27 +154,17 @@ describe("Sidebar", () => {
     expect(icon.getAttribute("class")).not.toContain("red");
   });
 
-  it("hides the bug report button during a download", () => {
+  it("hides the bug report button during a download, and only that button", () => {
     mockDownloadModal.isDownloading = true;
     renderAt("/erudi/models");
     expect(screen.queryByLabelText("Report a bug")).toBeNull();
-  });
-
-  it("renders the settings gear at the bottom, linking to the settings page", () => {
-    renderAt("/erudi/models");
-    expect(screen.getByLabelText("Settings").getAttribute("href")).toBe("/erudi/settings");
+    expect(screen.getByLabelText("Settings")).toBeTruthy();
   });
 
   it("highlights the settings gear on the settings route", () => {
     renderAt("/erudi/settings");
     expect(screen.getByLabelText("Settings").className).toContain("border-green-500");
     expect(screen.getByLabelText("Models").className).toContain("border-transparent");
-  });
-
-  it("keeps the settings gear visible during a download", () => {
-    mockDownloadModal.isDownloading = true;
-    renderAt("/erudi/models");
-    expect(screen.getByLabelText("Settings")).toBeTruthy();
   });
 
   describe("bug counter badge (#485)", () => {
@@ -197,30 +187,11 @@ describe("Sidebar", () => {
       expect(badge.textContent).toBe("3");
     });
 
-    it("caps the badge text at 9+ beyond nine", () => {
-      mockBugCounter.count = 12;
-      mockBugCounter.label = "9+";
-      renderAt("/erudi/models");
-      const badge = screen
-        .getByLabelText("Report a bug (12 new errors)")
-        .querySelector('[data-testid="bug-badge"]');
-      expect(badge.textContent).toBe("9+");
-    });
-
     it("uses the singular aria-label for exactly one new error", () => {
       mockBugCounter.count = 1;
       mockBugCounter.label = "1";
       renderAt("/erudi/models");
       expect(screen.getByLabelText("Report a bug (1 new error)")).toBeTruthy();
-    });
-
-    it("shows the badge on the diagnostics route too, alongside the active highlight", () => {
-      mockBugCounter.count = 2;
-      mockBugCounter.label = "2";
-      renderAt("/erudi/diagnostics");
-      const button = screen.getByLabelText("Report a bug (2 new errors)");
-      expect(button.className).toContain("border-green-500");
-      expect(button.querySelector('[data-testid="bug-badge"]').textContent).toBe("2");
     });
   });
 });

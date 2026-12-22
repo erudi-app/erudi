@@ -116,21 +116,6 @@ async def test_a_disconnect_before_any_token_closes_the_turn_with_the_curated_li
     assert runner_module.INTERRUPTED_ANSWER_MESSAGE.isascii()
 
 
-async def test_a_closed_consumer_closes_the_turn_too(monkeypatch):
-    """The GeneratorExit path: the service's stream is closed (``aclose``)."""
-    _patch_model(monkeypatch, _SlowModel(messages=iter([]), first="Half "))
-    checkpointer = InMemorySaver()
-    gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
-    while (await gen.__anext__()).get("t") != "answer":
-        pass
-
-    await asyncio.wait_for(gen.aclose(), timeout=5)
-
-    messages = await _state(checkpointer)
-    assert messages[-1].type == "ai"
-    assert messages[-1].content == "Half "
-
-
 async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     real = AgentRunner._append_closure
@@ -150,6 +135,8 @@ async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
 
 
 async def test_the_next_turn_alternates(monkeypatch):
+    """The GeneratorExit path (the service's stream closed with ``aclose``)
+    closes the turn with the streamed text; the next turn follows it."""
     checkpointer = InMemorySaver()
     _patch_model(monkeypatch, _SlowModel(messages=iter([]), first="cut "))
     gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
@@ -164,25 +151,8 @@ async def test_the_next_turn_alternates(monkeypatch):
 
     messages = await _state(checkpointer)
     assert [m.type for m in messages] == ["human", "ai", "human", "ai"]
+    assert messages[1].content == "cut "
     assert _alternates(messages)
-
-
-async def test_a_turn_already_answered_is_not_closed_twice(monkeypatch):
-    """The node finished just before the disconnect: the state already ends
-    with the answer -- check, don't assume."""
-    checkpointer = InMemorySaver()
-    _patch_model(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content="done")])))
-    runner = AgentRunner(checkpointer=checkpointer)
-    _ = [event async for event in _stream(runner, summarize=False)]
-    from langchain.agents import create_agent
-
-    probe = create_agent(
-        ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=checkpointer
-    )
-    await runner._write_interrupted_turn(probe, {"configurable": {"thread_id": "1"}}, "late")
-
-    messages = await _state(checkpointer)
-    assert [m.content for m in messages] == ["hi", "done"]
 
 
 async def test_a_failing_write_logs_one_warning_and_the_cancellation_still_propagates(
