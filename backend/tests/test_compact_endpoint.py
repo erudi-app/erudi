@@ -102,6 +102,8 @@ async def test_a_compaction_saves_its_separator_on_the_last_answer(setup, test_d
             "reason": "length",
             "summarized": 1,
             "summary": "Ada lives in Lyon.",
+            # Never ``kept_from``: everything above a /compact separator is
+            # frozen, its own exchange included.
         }
     ]
     state = await _state(cp, str(conversation.id))

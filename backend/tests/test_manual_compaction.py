@@ -216,6 +216,10 @@ async def test_a_manual_compaction_summarizes_everything_before_the_previous_ans
         "reason": COMPACTION_REASON_LENGTH,
         "summarized": 1,
         "summary": "Ada lives in Lyon.",
+        # Never ``kept_from``: the /compact separator sits under the last
+        # answer and freezes everything above it, the kept last exchange
+        # included (only an automatic compaction leaves its own message
+        # editable), so the marker must read conservatively.
     }
     assert marker.events == [event]
 
