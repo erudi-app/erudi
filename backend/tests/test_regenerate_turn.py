@@ -1897,12 +1897,6 @@ class TestTheQuestionRebuilt:
         )
         q1_row_id = _user_row_id(service, conversation.id, "q1")
 
-        q1_row_id = next(
-            m.id
-            for m in service.message_repo.get_messages_by_conversation(conversation.id)
-            if m.content == "q1"
-        )
-
         await _regenerate(service, conversation.id, TURN_3)
 
         rows = service.message_repo.get_messages_by_conversation(conversation.id)

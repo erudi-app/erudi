@@ -97,13 +97,6 @@ SUMMARIZED_ZONE_AFTER_REPAIR_MESSAGE = (
     "edit or regenerate was finished first, and nothing else was changed."
 )
 
-# The ``summarized_zone`` line of a gesture refused right after such a
-# repair, for the same reason.
-SUMMARIZED_ZONE_AFTER_REPAIR_MESSAGE = (
-    "This message is in the summarized part of the conversation; an interrupted "
-    "edit was finished first, and nothing else was changed."
-)
-
 
 def edit_conflict(reason: str, message: Optional[str] = None) -> StateConflictException:
     """The refusal of an edit: a 409 carrying ``reason``, with ``message`` in
