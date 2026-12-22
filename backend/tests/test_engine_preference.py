@@ -11,6 +11,7 @@ Nothing here touches NVML or a GPU: the engines are real classes, the readings
 are stubbed.
 """
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -74,9 +75,10 @@ class TestInferenceBackendPreference:
 
         assert config.LLM_Engine is CPU_Engine
 
-    def test_an_unreadable_preference_keeps_the_gpu(self, monkeypatch):
+    def test_an_unreadable_preference_keeps_the_gpu(self, monkeypatch, caplog):
         """The setting exists to REFUSE the GPU, so anything short of an
-        explicit refusal leaves the hardware detection alone."""
+        explicit refusal leaves the hardware detection alone: the boot goes
+        on, on the detected engine, with one WARNING naming the reason."""
         config.LLM_Engine = CUDA_Engine
 
         def _boom():
@@ -85,9 +87,33 @@ class TestInferenceBackendPreference:
         monkeypatch.setattr("src.domains.user_settings.repository.read_inference_backend", _boom)
         monkeypatch.delenv("ERUDI_FORCE_CPU", raising=False)
 
-        with pytest.raises(RuntimeError):
-            api.apply_inference_backend_preference()
+        api.apply_inference_backend_preference()
+
         assert config.LLM_Engine is CUDA_Engine
+        (warning,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert warning.levelno == logging.WARNING
+        assert "database is not ready" in warning.getMessage()
+
+    def test_a_failed_database_read_is_one_warning(self, monkeypatch, caplog):
+        """The real reader over a session whose query fails: one record of
+        the failure, written by the boot step, and the GPU kept."""
+        config.LLM_Engine = CUDA_Engine
+
+        class _FailingSession:
+            def query(self, *_args):
+                raise RuntimeError("relation user_settings does not exist")
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr("src.database.core.SessionLocal", _FailingSession)
+        monkeypatch.delenv("ERUDI_FORCE_CPU", raising=False)
+
+        api.apply_inference_backend_preference()
+
+        assert config.LLM_Engine is CUDA_Engine
+        (warning,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert "relation user_settings does not exist" in warning.getMessage()
 
 
 class TestSharedFormatTagInvariant:

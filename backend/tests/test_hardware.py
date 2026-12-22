@@ -46,7 +46,16 @@ class TestHardwareService:
             mock_repository.get_profile.assert_called_once()
             mock_repository.create_profile.assert_not_called()
 
-    @pytest.mark.parametrize("stored_version", [PROFILING_LOGIC_VERSION - 1, None])
+    @pytest.mark.parametrize(
+        "stored_version",
+        [
+            PROFILING_LOGIC_VERSION - 1,
+            None,
+            # Profiled before the CUDA Driver API was read on Linux: a Linux
+            # NVIDIA machine holds 0 CUDA cores and a GPU score of 0.
+            2,
+        ],
+    )
     def test_get_or_create_profile_reprofiles_when_logic_version_changed(
         self, service, mock_repository, stored_version
     ):
