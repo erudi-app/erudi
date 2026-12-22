@@ -517,3 +517,29 @@ async def test_a_delete_during_the_take_waits_for_it_and_finds_the_message_gone(
     assert await deleting is False
     with committed.sessions() as db:
         assert db.get(ConversationQueueItem, G1) is None
+
+
+async def test_a_message_that_cannot_be_prepared_waits_for_its_own_turn(
+    test_db_session, mock_llm, drain, monkeypatch, caplog
+):
+    import src.domains.conversations.mid_turn as mid_turn_module
+
+    _service, conversation, queue, _ = _setup(test_db_session, mock_llm)
+    queue.add(conversation.id, G0, "fine")
+    queue.add(conversation.id, G1, "breaks")
+    queue.add(conversation.id, G2, "after it")
+    real = mid_turn_module.build_user_message
+
+    def failing(text, images):
+        if "breaks" in text:
+            raise RuntimeError("cannot build")
+        return real(text, images)
+
+    monkeypatch.setattr(mid_turn_module, "build_user_message", failing)
+
+    with caplog.at_level(logging.WARNING):
+        candidates = await _source(conversation.id, drain).read()
+
+    assert [c.queue_id for c in candidates] == [G0]
+    (record,) = [r for r in caplog.records if "failed" in r.getMessage()]
+    assert record.levelno == logging.WARNING and record.exc_info is not None

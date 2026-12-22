@@ -156,7 +156,9 @@ class ConversationMidTurn:
         """The head of the queue sent while this answer is written, each as
         the model reads it (its documents read and its images loaded here,
         outside any lock); ``[]`` once the backend is stopping, and when the
-        database is busy (one INFO line) or failed (one WARNING)."""
+        database is busy (one INFO line) or failed (one WARNING). A message
+        that cannot be prepared ends the head there (one WARNING): it waits
+        for its own turn."""
         if self.stop.requested:
             return []
         try:
@@ -166,7 +168,13 @@ class ConversationMidTurn:
             return []
         candidates: List[SlippedCandidate] = []
         for item in queued:
-            candidate = await self._candidate(item)
+            try:
+                candidate = await self._candidate(item)
+            except Exception as exc:
+                # Never the turn's failure: this message, and every one after
+                # it, waits for its own turn.
+                self._skipped("read", exc)
+                break
             if candidate is None:
                 break
             candidates.append(candidate)
