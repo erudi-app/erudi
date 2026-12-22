@@ -356,3 +356,84 @@ def test_llama_3_2_vision_reads_one_image_on_the_installed_mlx_vlm(tmp_path):
     from src.engines.mlx_engine import MLX_Engine
 
     assert MLX_Engine.model_reads_one_image(_snapshot(tmp_path, "mllama"))
+
+
+def _counted(monkeypatch, types=frozenset({"erudi_one_image"}), failure=None):
+    """Count the configuration reads and the mlx-vlm imports of the one-image
+    verdict (``failure``: what the import raises)."""
+    from src.engines import mlx_engine
+
+    mlx_engine._one_image_verdict.cache_clear()
+    reads, imports = [], []
+    read = mlx_engine._read_snapshot_config
+
+    def counted_read(model_dir):
+        reads.append(model_dir)
+        return read(model_dir)
+
+    def counted_import():
+        imports.append(1)
+        if failure is not None:
+            raise failure
+        return types
+
+    monkeypatch.setattr(mlx_engine, "_read_snapshot_config", counted_read)
+    monkeypatch.setattr(mlx_engine, "_single_image_model_types", counted_import)
+    return reads, imports
+
+
+def test_the_one_image_verdict_is_read_once_per_artefact(tmp_path, monkeypatch):
+    """Two turns, a context read and a manual compaction ask again: the
+    configuration is read once and mlx-vlm imported once, until the file
+    changes."""
+    import os
+    from types import SimpleNamespace
+
+    from src.agents.runner import _turn_images
+    from src.engines.mlx_engine import MLX_Engine
+
+    reads, imports = _counted(monkeypatch)
+    snapshot = _snapshot(tmp_path / "s", "erudi_one_image")
+    llm = SimpleNamespace(link=str(snapshot))
+    for _ in range(2):
+        assert _turn_images(MLX_Engine, llm, True).single_image is True
+    assert MLX_Engine.model_reads_one_image(snapshot) is True
+    assert (len(reads), len(imports)) == (1, 1)
+
+    config = snapshot / "config.json"
+    stat = config.stat()
+    os.utime(config, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    assert MLX_Engine.model_reads_one_image(snapshot) is True
+    assert (len(reads), len(imports)) == (2, 2)
+
+
+def test_an_import_that_fails_is_one_warning_per_artefact_then_every_image(
+    tmp_path, monkeypatch, caplog
+):
+    import logging
+
+    from src.engines.mlx_engine import MLX_Engine
+
+    _reads, imports = _counted(monkeypatch, failure=ImportError("no mlx_vlm"))
+    snapshot = _snapshot(tmp_path / "s", "erudi_one_image")
+    with caplog.at_level(logging.WARNING, logger="erudi"):
+        for _ in range(3):
+            assert MLX_Engine.model_reads_one_image(snapshot) is False
+    warnings = [r for r in caplog.records if "single-image detection" in r.getMessage()]
+    assert len(warnings) == 1 and len(imports) == 1
+
+
+def test_an_unreadable_configuration_is_one_warning_per_artefact(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from src.engines.mlx_engine import MLX_Engine
+
+    _counted(monkeypatch)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "config.json").write_text("{not json", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="erudi"):
+        for _ in range(2):
+            assert MLX_Engine.model_reads_one_image(broken) is False
+    warnings = [r for r in caplog.records if "single-image detection" in r.getMessage()]
+    assert len(warnings) == 1

@@ -92,6 +92,7 @@ Warning:
 
 from __future__ import annotations
 
+import functools
 import math
 import multiprocessing as mp
 import os
@@ -118,6 +119,45 @@ from src.core.exceptions import (
     FileSystemException,
     HardwareException,
 )
+
+
+def _read_snapshot_config(model_dir: Path) -> dict:
+    """A snapshot's ``config.json``, parsed."""
+    import json
+
+    config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise ValueError("config.json is not an object")
+    return config
+
+
+def _single_image_model_types() -> frozenset:
+    """mlx-vlm's ``SINGLE_IMAGE_ONLY_MODELS``, from the installed package."""
+    from mlx_vlm.prompt_utils import SINGLE_IMAGE_ONLY_MODELS
+
+    return frozenset(SINGLE_IMAGE_ONLY_MODELS)
+
+
+@functools.lru_cache(maxsize=64)
+def _one_image_verdict(model_dir: str, config_mtime_ns: Optional[int]) -> bool:
+    """``MLX_Engine.model_reads_one_image`` for one artefact, cached by its
+    folder and its configuration's modification time (``None``: unreadable):
+    the configuration is read and mlx-vlm imported once per artefact, and a
+    failure is one WARNING per artefact, then every image is sent (the child,
+    without mlx-vlm, fails on its own; an unreadable configuration is
+    ``model_supports_vision``'s to report as well)."""
+    try:
+        config = _read_snapshot_config(Path(model_dir))
+        model_type = str(config.get("model_type") or "").lower()
+        if not model_type:
+            return False
+        return model_type in _single_image_model_types()
+    except Exception as exc:
+        logger.warning(
+            f"[MLX_Engine] single-image detection unavailable for {model_dir}: "
+            f"{type(exc).__name__}: {exc}"
+        )
+        return False
 
 
 class MLX_Engine(BaseChatServerEngine):
@@ -369,29 +409,16 @@ class MLX_Engine(BaseChatServerEngine):
         ``config.json`` ``model_type`` is in mlx-vlm's own
         ``SINGLE_IMAGE_ONLY_MODELS`` (read from the installed package, never
         copied: its ``MessageFormatter`` raises on a second image of those).
-        An unreadable configuration is a vision verdict's business
-        (``model_supports_vision`` says it): False here."""
-        import json
-
+        Decided once per artefact (its resolved folder and its configuration's
+        modification time, ``_one_image_verdict``), however often a turn, the
+        context gauge or a compaction asks."""
         try:
             model_dir = cls._resolve_model_artifact(llm_local_path)
-            config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+            stamp: Optional[int] = (model_dir / "config.json").stat().st_mtime_ns
         except Exception:
-            # model_supports_vision reports an unreadable configuration.
-            return False
-        model_type = str(config.get("model_type") or "").lower() if isinstance(config, dict) else ""
-        if not model_type:
-            return False
-        try:
-            from mlx_vlm.prompt_utils import SINGLE_IMAGE_ONLY_MODELS
-        except Exception as exc:
-            # Without mlx-vlm the child cannot run either: its own failure says so.
-            logger.warning(
-                f"[MLX_Engine] single-image detection unavailable for {llm_local_path}: "
-                f"{type(exc).__name__}: {exc}"
-            )
-            return False
-        return model_type in SINGLE_IMAGE_ONLY_MODELS
+            # Unreadable: the verdict below says so once for this artefact.
+            model_dir, stamp = Path(llm_local_path), None
+        return _one_image_verdict(str(model_dir), stamp)
 
     @classmethod
     def image_token_rule(cls, llm_local_path: Union[str, Path]):

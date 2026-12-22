@@ -444,9 +444,11 @@ cost, so the conversation compacts when they fill it.
 
 Some families read one image per request: their server raises on a second one. These are the
 model types mlx-vlm lists in its `SINGLE_IMAGE_ONLY_MODELS` (Llama 3.2 Vision, LLaVA 1.6,
-PaliGemma, among others), read from the installed mlx-vlm when the model's `config.json` is read
-(`MLX_Engine.model_reads_one_image`), never from a list of Erudi's own; llama.cpp reads every
-image. Such a model is sent the last image of the conversation only
+PaliGemma, among others), read from the installed mlx-vlm against the model's `config.json`
+(`MLX_Engine.model_reads_one_image`), never from a list of Erudi's own, and decided once per model
+folder until its `config.json` changes; a configuration it cannot read, or an mlx-vlm it cannot
+import, is one `WARNING` (`single-image detection unavailable for ...`) for that model, which is
+then sent every image. llama.cpp reads every image. Such a model is sent the last image of the conversation only
 (`_LastImageOnlyMiddleware`, `backend/src/agents/middleware.py`): every other image, the second
 image of a message included, goes as its `[image]` marker in its place, and counts as that marker.
 The thread keeps every image, so a conversation moved to a model that reads them all sends them all

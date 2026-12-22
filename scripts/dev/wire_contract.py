@@ -1082,7 +1082,7 @@ NOT_WIRE_DECODERS: Dict[str, str] = {
     "backend/src/engines/mlx_engine.py::MLX_Engine.model_supports_vision": (
         "the model's config.json on disk"
     ),
-    "backend/src/engines/mlx_engine.py::MLX_Engine.model_reads_one_image": (
+    "backend/src/engines/mlx_engine.py::_read_snapshot_config": (
         "the model's config.json on disk"
     ),
     "backend/src/engines/mlx_engine.py::MLX_Engine._detect_apple_silicon_chip": (
