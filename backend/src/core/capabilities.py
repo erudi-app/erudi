@@ -38,6 +38,8 @@ EVENT_CAPABILITIES: dict[str, str] = {
     "tool_call": BASE,
     "tool_result": BASE,
     "turn": BASE,
+    # The messages that slipped into the answer at a tool boundary (#798).
+    "user_injected": "mid_turn_insert",
     # The stored trace only.
     "curated_error": BASE,
     "error_detail": BASE,
