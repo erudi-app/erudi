@@ -14,7 +14,8 @@ Architecture:
     Endpoints → Service → Repository → Entity → Database
 """
 
-from fastapi import Depends, APIRouter, HTTPException
+from fastapi import Depends, APIRouter
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.database.core import get_db
@@ -30,7 +31,7 @@ from src.domains.hardware.schemas import (
     CPUHardwareInfo,
 )
 from src.core.logging import logger
-from src.core.exceptions import HardwareException, DatabaseException
+from src.core.exceptions import DatabaseException
 from src.entities.HardwareProfile import HardwareProfile
 
 router = APIRouter(prefix="/hardware", tags=["hardware"])
@@ -40,6 +41,16 @@ def _get_service(db: Session) -> Hardware_Service:
     """Initialize service with repository dependency."""
     repository = Hardware_Repository(db)
     return Hardware_Service(repository)
+
+
+def _commit(db: Session) -> None:
+    """Commit the profile the request wrote or re-detected; a failed commit is a
+    ``DATABASE_ERROR`` (the global handler writes its one record)."""
+    try:
+        db.commit()
+    except SQLAlchemyError as e:
+        db.rollback()
+        raise DatabaseException("Failed to save hardware profile", trace=str(e)) from e
 
 
 def _build_backend_specific_schema(profile: HardwareProfile, scores: dict):
@@ -137,39 +148,29 @@ def get_app_startup_info(db: Session = Depends(get_db)):
         }
 
     Raises:
-        HTTPException: 500 if hardware detection fails
+        HardwareException: 500 ``HARDWARE_ERROR`` if hardware detection fails.
+        DatabaseException: 500 ``DATABASE_ERROR`` if the stored profile cannot be read or written.
     """
-    try:
-        service = _get_service(db)
-        profile = service.get_or_create_profile()
-        scores = service.calculate_boosted_scores(profile)
+    service = _get_service(db)
+    profile = service.get_or_create_profile()
+    scores = service.calculate_boosted_scores(profile)
 
-        response = HardwareAppStartupInfo(
-            backend_type=profile.backend_type,
-            global_inference_score=scores["boosted_inference_score"],
-            global_inference_label=scores["global_inference_label"],
-            raw_inference_score=scores["raw_inference_score"],
-            recommended_param_min=scores["recommended_param_min"],
-            recommended_param_max=scores["recommended_param_max"],
-        )
+    response = HardwareAppStartupInfo(
+        backend_type=profile.backend_type,
+        global_inference_score=scores["boosted_inference_score"],
+        global_inference_label=scores["global_inference_label"],
+        raw_inference_score=scores["raw_inference_score"],
+        recommended_param_min=scores["recommended_param_min"],
+        recommended_param_max=scores["recommended_param_max"],
+    )
 
-        db.commit()
-        logger.info(
-            f"App startup info retrieved: backend={profile.backend_type}, "
-            f"boosted_inf={scores['boosted_inference_score']:.1f}, "
-            f"raw_inf={scores['raw_inference_score']:.1f}"
-        )
-        return response
-
-    except (HardwareException, DatabaseException) as e:
-        # Already logged with its traceback where it was raised (services /
-        # repository); a second record here would show one failure twice.
-        db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        db.rollback()
-        logger.exception(f"Unexpected error in get_app_startup_info: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    _commit(db)
+    logger.info(
+        f"App startup info retrieved: backend={profile.backend_type}, "
+        f"boosted_inf={scores['boosted_inference_score']:.1f}, "
+        f"raw_inf={scores['raw_inference_score']:.1f}"
+    )
+    return response
 
 
 @router.get("/detailed", response_model=DetailedHardwareInfo)
@@ -190,33 +191,25 @@ def get_detailed_hardware_info(db: Session = Depends(get_db)):
         Raw score available in hardware.raw_inference_score
 
     Raises:
-        HTTPException: 500 if hardware detection fails
+        HardwareException: 500 ``HARDWARE_ERROR`` if hardware detection fails.
+        DatabaseException: 500 ``DATABASE_ERROR`` if the stored profile cannot be read or written.
     """
-    try:
-        service = _get_service(db)
-        profile = service.get_or_create_profile()
-        scores = service.calculate_boosted_scores(profile)
+    service = _get_service(db)
+    profile = service.get_or_create_profile()
+    scores = service.calculate_boosted_scores(profile)
 
-        backend_schema = _build_backend_specific_schema(profile, scores)
-        perf_breakdown = _build_performance_breakdown(profile)
+    backend_schema = _build_backend_specific_schema(profile, scores)
+    perf_breakdown = _build_performance_breakdown(profile)
 
-        response = DetailedHardwareInfo(
-            hardware=backend_schema,
-            performance_breakdown=perf_breakdown,
-            boosted_inference_score=scores["boosted_inference_score"],
-        )
+    response = DetailedHardwareInfo(
+        hardware=backend_schema,
+        performance_breakdown=perf_breakdown,
+        boosted_inference_score=scores["boosted_inference_score"],
+    )
 
-        db.commit()
-        logger.info(f"Detailed hardware info retrieved: backend={profile.backend_type}")
-        return response
-
-    except (HardwareException, DatabaseException) as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        db.rollback()
-        logger.exception(f"Unexpected error in get_detailed_hardware_info: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    _commit(db)
+    logger.info(f"Detailed hardware info retrieved: backend={profile.backend_type}")
+    return response
 
 
 @router.post("/refresh")
@@ -237,26 +230,18 @@ def refresh_hardware_profile(db: Session = Depends(get_db)):
         }
 
     Raises:
-        HTTPException: 500 if refresh fails
+        HardwareException: 500 ``HARDWARE_ERROR`` if hardware detection fails.
+        DatabaseException: 500 ``DATABASE_ERROR`` if the stored profile cannot be read or written.
     """
-    try:
-        service = _get_service(db)
-        profile = service.refresh_profile()
-        db.commit()
+    service = _get_service(db)
+    profile = service.refresh_profile()
+    _commit(db)
 
-        logger.info(f"Hardware profile refreshed: backend={profile.backend_type}")
-        return {
-            "message": "Hardware profile refreshed successfully",
-            "backend_type": profile.backend_type,
-        }
-
-    except (HardwareException, DatabaseException) as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        db.rollback()
-        logger.exception(f"Unexpected error in refresh_hardware_profile: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+    logger.info(f"Hardware profile refreshed: backend={profile.backend_type}")
+    return {
+        "message": "Hardware profile refreshed successfully",
+        "backend_type": profile.backend_type,
+    }
 
 
 @router.get("/gpu_contention/status", response_model=GpuContentionStatus)

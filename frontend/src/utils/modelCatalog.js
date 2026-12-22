@@ -23,42 +23,57 @@ export function splitByBase(models) {
 }
 
 /**
- * Key a model by the Hugging Face repo it came from, lowercased.
+ * The Hugging Face repos a model answers to, lowercased.
  *
- * This is what joins an installed model back to its catalog row (#348). The two
- * are distinct database rows and nothing else connects them: the local row's
- * `link` is a directory on disk, and its `link` field cannot match the catalog's
- * repo id. Both, however, carry `Model ID: <owner>/<repo>` in their metadata,
- * written from the repo the download was started against.
+ * This is what joins an installed model back to its catalog card and to its
+ * search card (#348). They are distinct records and nothing else connects
+ * them: the local row's `link` is a directory on disk, which cannot match a
+ * repo id. A model answers to:
  *
- * Falls back to the catalog row's own `link` (a repo id for remote rows), then
- * to the display name, so a row with no parsed metadata still keys on something
- * stable rather than collapsing every such row onto one key.
+ * - its `Model ID:` metadata line: the repo the card stands for (a curated
+ *   base card's base repo, otherwise the repo itself), which a download copies
+ *   from its catalog row or, by link, writes from the repo it fetched;
+ * - its `Source Repo:` metadata line: the repo an installed row's weights were
+ *   downloaded from (for a curated base, the quant its catalog card fetches);
+ * - its own `link` when it is a repo id (a catalog card's quant, a search hit).
+ *
+ * A model with none of these keys on its display name, so a row with no parsed
+ * metadata still keys on something stable rather than collapsing every such
+ * row onto one key.
  */
 const isRepoId = (value) => /^[^/\\:]+\/[^/\\:]+$/.test(String(value).trim());
 
-export function modelRepoKey(model) {
-  if (!model) return null;
-  const fromMetadata = model.metadata?.model_id;
-  if (fromMetadata) return String(fromMetadata).trim().toLowerCase();
-  // A local row's link is a filesystem path, never a repo id — only a remote
-  // row's owner/name link is usable as a key.
-  if (model.link && isRepoId(model.link)) return String(model.link).trim().toLowerCase();
-  return model.name ? `name:${String(model.name).trim().toLowerCase()}` : null;
+export function modelRepoKeys(model) {
+  if (!model) return [];
+  const repos = [model.metadata?.model_id, model.metadata?.source_repo];
+  // A local row's link is a filesystem path, never a repo id.
+  if (model.link && isRepoId(model.link)) repos.push(model.link);
+  const keys = [...new Set(repos.filter(Boolean).map((repo) => String(repo).trim().toLowerCase()))];
+  if (keys.length) return keys;
+  return model.name ? [`name:${String(model.name).trim().toLowerCase()}`] : [];
 }
 
 /**
- * The set of repo keys the user already has on disk, for marking catalog cards.
+ * The set of repo keys the user already has on disk, for marking cards.
  * KB assistants are included deliberately: they run the weights of a base that
  * IS installed, so the base's catalog card should read as installed too.
+ * A row whose weights are gone (`weights_available === false`: an orphaned
+ * assistant whose base was deleted, a folder removed by hand) keeps its copied
+ * metadata but contributes no key: the card's download is how the user gets
+ * those weights back.
  */
 export function installedRepoKeys(localModels) {
   const keys = new Set();
   for (const model of localModels || []) {
-    const key = modelRepoKey(model);
-    if (key) keys.add(key);
+    if (model.weights_available === false) continue;
+    for (const key of modelRepoKeys(model)) keys.add(key);
   }
   return keys;
+}
+
+/** Whether a catalog card or search hit is installed: any of its repos is. */
+export function isInstalledIn(model, installedKeys) {
+  return modelRepoKeys(model).some((key) => installedKeys.has(key));
 }
 
 /**

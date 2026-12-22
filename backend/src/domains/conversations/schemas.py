@@ -415,18 +415,25 @@ class ConversationQuery(BaseModel):
             as the id of the question's ``HumanMessage`` in the checkpointer
             thread; the ``turn`` event echoes it. Left out, the row has none
             and the thread's question gets a generated id.
-        regenerate: Answer a question again, as a new turn named
-            ``client_turn_id`` (required, a new name): the question is the
-            user row ``regenerate_user_message_id`` (required), which must
-            still be the conversation's last question. The server removes it
-            and everything after it from both stores and rebuilds it from its
-            stored row (text, images, documents). The request carries no
-            question of its own: ``question`` is left out or empty, and
-            ``images``, ``image_paths`` and ``attachments`` are left out
-            (anything else is a 422).
+        regenerate: Answer a message again, as a new turn named
+            ``client_turn_id`` (required, a new name): the message is the
+            user row ``regenerate_user_message_id`` (required), the source
+            of any answer below the summarized-zone boundary. The server
+            removes it and everything after it -- later messages included --
+            from both stores and rebuilds it from its stored row (text,
+            images, documents). The request carries no message of its own:
+            ``question`` is left out or empty, and ``images``,
+            ``image_paths`` and ``attachments`` are left out (anything else
+            is a 422).
         regenerate_user_message_id: With ``regenerate``, the row id of the
-            question whose answer the user asked to regenerate; refused when
-            another question came after it meanwhile.
+            message whose answer the user asked to regenerate. Refused (409
+            from the endpoint, or ``refused`` on the stream's ``error``
+            event): ``nothing_to_regenerate`` (the row is gone or is no user
+            row of the conversation), ``summarized_zone`` (the row is above
+            the summarized-zone boundary), ``history_unclear`` (a row without
+            a turn name that another message follows, or one the thread
+            cannot be aligned with), ``turn_in_progress`` (earlier work could
+            still write).
         edit_of_message_id: Edit the user row of this id (any of the user's
             messages after the summarized-zone boundary, a slipped-in one
             included): the row and everything after it leave both stores, and
@@ -487,8 +494,9 @@ class ConversationQuery(BaseModel):
     regenerate: bool = Field(
         default=False,
         description=(
-            "Answer the conversation's last question again as a new turn: the "
-            "server rebuilds the question from its stored row"
+            "Answer a message again as a new turn: the message and everything "
+            "after it leave both stores, and the server rebuilds the message "
+            "from its stored row"
         ),
     )
 
