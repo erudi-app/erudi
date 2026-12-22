@@ -15,6 +15,22 @@ each writes its own section of the job summary as it goes, and the run ends
 with one line for all of them and `<root>/e2e-result.json` (each group's
 launcher result). Exit 0 when every group passed, 1 otherwise.
 
+Time is bounded per group and for the whole run (frontend/e2e/README.md,
+"Budgets"). Each group's specs get the group's `budget_seconds` from the
+manifest: Playwright's global timeout ends `PLAYWRIGHT_REPORT_SECONDS` before
+it, and the launcher stops the suite at it (`--command-timeout`), then closes
+the app the normal way; the group is reported as timed out. Each launch gets
+bounds tighter than the launcher's defaults (`launch_options`). The workflow
+step's timeout is `step_timeout_minutes`: every budget, plus
+`GROUP_OVERHEAD_SECONDS` per group for its launch and close, plus one
+worst-case launch and close kept in hand, plus the step's own setup. The run
+counts that timeout from the step's start (`--step-started`, which the
+workflow exports before anything else; from the run's own start without it)
+and never starts a group whose worst case (its launch bounds, its budget,
+every wait of its close) no longer fits in what is left: that group is
+reported as not run, so the step's timeout never cuts a launcher and leaves
+an app running.
+
 `annotate` reads that file and prints one GitHub `::warning` per failed group,
 saying what happened (did not run, timed out, failed, closed badly), or that
 the step ended before it wrote its result.
@@ -37,6 +53,7 @@ import os
 import pathlib
 import re
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import launch_packaged_app as launch  # noqa: E402  (the launcher beside this script)
@@ -46,8 +63,28 @@ E2E_DIR = FRONTEND / "e2e"
 GROUPS_FILE = E2E_DIR / "groups.json"
 RESULT_FILE = "e2e-result.json"
 GROUP_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-GROUP_KEYS = {"description", "specs"}
+GROUP_KEYS = {"description", "specs", "budget_seconds"}
 ANNOTATION_TITLE = "End-to-end suite (advisory)"
+
+# The launch bounds each group gets, tighter than the launcher's defaults
+# (which a lone launch on a cold runner keeps): the hosted runners answer
+# DevTools within 3 s and the backend's health within 10 s.
+LAUNCH_CDP_TIMEOUT_SECONDS = 60
+LAUNCH_HEALTH_TIMEOUT_SECONDS = 120
+LAUNCH_HEALTH_POLL_TIMEOUT_SECONDS = 30
+# A group's launch and close as the step counts them: measured at 25 s at
+# most on the hosted runners (the launch facts and the close facts of the job
+# summaries).
+GROUP_OVERHEAD_SECONDS = 120
+# Playwright's global timeout ends this long before the group's budget, so
+# Playwright stops and reports before the launcher has to stop it.
+PLAYWRIGHT_REPORT_SECONDS = 30
+# What the workflow step does before the run: Xvfb's install on Linux.
+STEP_SETUP_SECONDS = 120
+# The run's clock and the wall clock the step's start is read against (the
+# tests replace them).
+_clock = time.monotonic
+_wall = time.time
 
 
 def default_command() -> list:
@@ -83,6 +120,9 @@ def load_groups(path) -> dict:
         specs = entry.get("specs")
         if not isinstance(specs, list) or not specs:
             raise ValueError(f"{where}: no spec")
+        budget = entry.get("budget_seconds")
+        if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
+            raise ValueError(f"{where}: budget_seconds must be a whole number of seconds")
     return groups
 
 
@@ -110,33 +150,98 @@ def group_problems(groups: dict, e2e_dir) -> list:
     return problems
 
 
-def worst_case_seconds(group_count: int) -> float:
-    """The longest a run of `group_count` groups can take with the launcher's
-    default bounds: per group, the Hugging Face mock's start, Xvfb, the
-    DevTools wait, the backend's port and health, the suite and its kill, then
-    every graceful close stage (two on Windows and Linux, each waiting
-    Electron's grace), the kill, the port release and the Hugging Face mock's
-    stop."""
-    per_group = (
+def launch_options(budget_seconds: int) -> list:
+    """The launcher options of a group: its suite stopped at its budget, and
+    the launch bounds `launch_bound_seconds` counts."""
+    return [
+        "--command-timeout",
+        str(budget_seconds),
+        "--cdp-timeout",
+        str(LAUNCH_CDP_TIMEOUT_SECONDS),
+        "--health-timeout",
+        str(LAUNCH_HEALTH_TIMEOUT_SECONDS),
+        "--health-poll-timeout",
+        str(LAUNCH_HEALTH_POLL_TIMEOUT_SECONDS),
+    ]
+
+
+def launch_bound_seconds() -> float:
+    """The longest a group's launch can take under `launch_options`: the
+    Hugging Face mock's start, Xvfb, the DevTools wait, the backend's port and
+    its health."""
+    return (
         launch.HF_MOCK_START_SECONDS
         + launch.XVFB_START_SECONDS
-        + launch.DEFAULT_CDP_TIMEOUT_SECONDS
-        + launch.DEFAULT_HEALTH_TIMEOUT_SECONDS
-        + launch.DEFAULT_HEALTH_POLL_TIMEOUT_SECONDS
-        + launch.DEFAULT_COMMAND_TIMEOUT_SECONDS
-        + launch.KILL_WAIT_SECONDS
+        + LAUNCH_CDP_TIMEOUT_SECONDS
+        + LAUNCH_HEALTH_TIMEOUT_SECONDS
+        + LAUNCH_HEALTH_POLL_TIMEOUT_SECONDS
+    )
+
+
+def close_bound_seconds() -> float:
+    """The longest a group's end can take: the suite's kill at its budget,
+    the page-close requests (the page list and two pages), every graceful
+    close stage (two on Windows and Linux, each waiting Electron's grace), the
+    app's kill, the port release and its two last probes, the Hugging Face
+    mock's stop and its kill, Xvfb's stop."""
+    return (
+        launch.KILL_WAIT_SECONDS
+        + 3 * launch.CDP_REQUEST_SECONDS
         + 2 * launch.default_grace()
         + launch.KILL_WAIT_SECONDS
         + launch.BACKEND_GONE_WAIT_SECONDS
+        + 2 * launch.BACKEND_PROBE_SECONDS
         + launch.HF_MOCK_STOP_SECONDS
+        + launch.KILL_WAIT_SECONDS
+        + launch.XVFB_STOP_SECONDS
     )
-    return group_count * per_group
+
+
+def group_worst_seconds(group: dict) -> float:
+    """The longest one group can take: its launch, its budget, its close."""
+    return launch_bound_seconds() + group["budget_seconds"] + close_bound_seconds()
+
+
+def run_seconds(groups: dict) -> float:
+    """The run's own bound: every group's budget and overhead, plus one
+    worst-case launch and close beyond a group's overhead, so the last group
+    still has its worst case left when the others kept to their budgets."""
+    return (
+        sum(group["budget_seconds"] + GROUP_OVERHEAD_SECONDS for group in groups.values())
+        + launch_bound_seconds()
+        + close_bound_seconds()
+        - GROUP_OVERHEAD_SECONDS
+    )
+
+
+def step_timeout_minutes(groups: dict) -> int:
+    """The workflow step's `timeout-minutes`: the run's bound and the step's
+    setup, rounded up to the minute (test_run_e2e_suite.py holds the
+    workflow to it)."""
+    return -(-int(STEP_SETUP_SECONDS + run_seconds(groups)) // 60)
+
+
+def step_deadline(groups: dict, step_started) -> float:
+    """When the step's timeout fires, on `_clock`: `step_timeout_minutes`
+    from the step's start (`--step-started`, the epoch the workflow exports
+    first thing, so its setup counts), or from now without it."""
+    step = step_timeout_minutes(groups) * 60
+    spent = 0.0 if step_started is None else max(0.0, _wall() - step_started)
+    return _clock() + step - spent
+
+
+def global_timeout_ms(budget_seconds: int) -> int:
+    """Playwright's global timeout for a group: its budget less the time
+    Playwright needs to report (half the budget at least)."""
+    return int(max(budget_seconds - PLAYWRIGHT_REPORT_SECONDS, budget_seconds / 2) * 1000)
 
 
 def describe(result: dict) -> str:
     """What happened to one group, in a few words."""
     errors = result.get("errors") or []
     why = f" ({errors[0]})" if errors else ""
+    if result.get("skipped"):
+        return f"not run: the step's time ran out{why}"
     came_up = (
         result.get("launched")
         and result.get("cdp_seconds") is not None
@@ -173,11 +278,26 @@ def run(args, launcher_options, command) -> int:
         _append(args.summary_file, text)
         return 1
     root = pathlib.Path(args.root)
+    root.mkdir(parents=True, exist_ok=True)
     outcomes = []
-    for name in groups:
-        launch.log(f"group {name}: {', '.join(groups[name]['specs'])}")
+    deadline = step_deadline(groups, args.step_started)
+    for name, group in groups.items():
+        left = deadline - _clock()
+        worst = group_worst_seconds(group)
+        if left < worst:
+            reason = f"{left:.0f} s left, the group may need {worst:.0f} s"
+            launch.log(f"group {name} not run: {reason}")
+            result = {"skipped": True, "launched": False, "errors": [reason]}
+            text = f"\n### End-to-end: {name}\n\nNot run, the step's time ran out: {reason}.\n"
+            _append(args.summary_file, text)
+            outcomes.append({"name": name, "exit": 1, "result": result})
+            continue
+        launch.log(
+            f"group {name}: {', '.join(group['specs'])} (budget {group['budget_seconds']} s)"
+        )
         result_file = root / f"{name}.result.json"
         os.environ["ERUDI_E2E_GROUP"] = name
+        os.environ["ERUDI_E2E_GLOBAL_TIMEOUT_MS"] = str(global_timeout_ms(group["budget_seconds"]))
         try:
             code = launch.main(
                 [
@@ -193,6 +313,8 @@ def run(args, launcher_options, command) -> int:
                     "--command-cwd",
                     str(args.command_cwd),
                     *(["--summary-file", args.summary_file] if args.summary_file else []),
+                    *launch_options(group["budget_seconds"]),
+                    # The caller's options come last and win (the tests).
                     *launcher_options,
                     "--",
                     *command,
@@ -200,6 +322,7 @@ def run(args, launcher_options, command) -> int:
             )
         finally:
             os.environ.pop("ERUDI_E2E_GROUP", None)
+            os.environ.pop("ERUDI_E2E_GLOBAL_TIMEOUT_MS", None)
         try:
             result = json.loads(result_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -256,6 +379,12 @@ def main(argv=None) -> int:
     run_parser.add_argument("--e2e-dir", default=str(E2E_DIR))
     run_parser.add_argument("--command-cwd", default=str(FRONTEND))
     run_parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
+    run_parser.add_argument(
+        "--step-started",
+        type=float,
+        default=os.environ.get("ERUDI_E2E_STEP_STARTED"),
+        help="the workflow step's start, in seconds since the epoch (ERUDI_E2E_STEP_STARTED)",
+    )
     annotate_parser = sub.add_parser("annotate")
     annotate_parser.add_argument("--root", required=True)
     annotate_parser.add_argument("--os", default=os.environ.get("RUNNER_OS", "?"))

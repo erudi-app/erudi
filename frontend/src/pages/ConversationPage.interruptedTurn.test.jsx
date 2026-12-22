@@ -149,6 +149,19 @@ describe("an interrupted answer, after a reload", () => {
     expect(loggerMock.warn).not.toHaveBeenCalled();
   });
 
+  it("is marked interrupted for the end-to-end suite", async () => {
+    await reloadWith(turn(MARKER));
+
+    await screen.findByText("Answer interrupted");
+    const answer = screen.getAllByTestId("message")[1];
+    expect(answer.dataset).toMatchObject({
+      sender: "assistant",
+      interrupted: "true",
+      error: "false",
+    });
+    expect(answer.querySelector('[data-testid="message-interrupted"]')).toBeTruthy();
+  });
+
   it("is in the interface language", async () => {
     await i18n.changeLanguage("fr");
     await reloadWith(turn(MARKER));

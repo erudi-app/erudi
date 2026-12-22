@@ -288,6 +288,8 @@ export default function ChatCollapsibleSection({
         return (
           <div
             key={conv.id}
+            data-testid="conversation-row"
+            data-conversation-id={conv.id}
             onClick={() => {
               if (!isEditing) {
                 onSelect?.(conv.id);
@@ -320,7 +322,7 @@ export default function ChatCollapsibleSection({
                 className="w-full bg-transparent focus:outline-none focus:ring-0 focus:shadow-none focus:border-transparent border-b border-emerald-400"
               />
             ) : (
-              <span>{rowName(conv)}</span>
+              <span data-testid="conversation-row-name">{rowName(conv)}</span>
             )}
 
             {/* An answer is being written for this conversation, or ended

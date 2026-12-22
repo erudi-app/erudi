@@ -136,9 +136,15 @@ export default function TraceStrip({ events, live }) {
     steps > 0 ? t("chat:trace.summaryWithSteps", { count: steps }) : t("chat:trace.summary");
 
   return (
-    <div className="mb-2 mr-auto w-fit max-w-[75%] rounded-xl border border-[var(--line-strong)] bg-white/[0.03] text-[var(--ink-dim)]">
+    <div
+      data-testid="trace-strip"
+      data-expanded={expanded}
+      data-steps={steps}
+      className="mb-2 mr-auto w-fit max-w-[75%] rounded-xl border border-[var(--line-strong)] bg-white/[0.03] text-[var(--ink-dim)]"
+    >
       <button
         type="button"
+        data-testid="trace-strip-toggle"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         title={expanded ? t("chat:trace.hide") : t("chat:trace.show")}
@@ -161,7 +167,12 @@ export default function TraceStrip({ events, live }) {
           {rows.map((row, i) => {
             if (row.kind === "thinking") {
               return (
-                <div key={i} className="flex items-start gap-1.5">
+                <div
+                  key={i}
+                  data-testid="trace-row"
+                  data-kind={row.kind}
+                  className="flex items-start gap-1.5"
+                >
                   <Brain className="mt-0.5 w-3.5 h-3.5 shrink-0 text-[var(--ink-faint)]" />
                   <div
                     ref={i === lastThinkingIdx ? thinkingRef : null}
@@ -174,7 +185,12 @@ export default function TraceStrip({ events, live }) {
             }
             if (row.kind === "tool_call") {
               return (
-                <div key={i} className="flex items-start gap-1.5">
+                <div
+                  key={i}
+                  data-testid="trace-row"
+                  data-kind={row.kind}
+                  className="flex items-start gap-1.5"
+                >
                   <Wrench className="mt-0.5 w-3.5 h-3.5 shrink-0 text-[var(--ink-faint)]" />
                   <div className="break-all font-mono">
                     {row.name}({row.argsText})
@@ -184,7 +200,12 @@ export default function TraceStrip({ events, live }) {
             }
             // tool_result: "-> <text>", clamped ~3 lines.
             return (
-              <div key={i} className="line-clamp-3 break-words pl-5 text-[var(--ink-faint)]">
+              <div
+                key={i}
+                data-testid="trace-row"
+                data-kind={row.kind}
+                className="line-clamp-3 break-words pl-5 text-[var(--ink-faint)]"
+              >
                 {ARROW} {row.text}
               </div>
             );
