@@ -52,7 +52,10 @@ from src.core import config
 #        substring of the profiler's chip name, so every Apple Silicon Pro,
 #        Max and Ultra machine was profiled as its base chip (wrong memory
 #        bandwidth and GPU core count). Fixed to match the exact variant.
-PROFILING_LOGIC_VERSION = 2
+#   3 -- the CUDA SM count was read through nvcuda.dll on every host, so on
+#        Linux it was 0, and the CUDA cores, TFLOPS and GPU score with it.
+#        Linux now reads libcuda.so.1.
+PROFILING_LOGIC_VERSION = 3
 
 
 # Recommended model size window (billions of params) — drives the hardware-fit
