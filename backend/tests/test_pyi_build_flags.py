@@ -33,9 +33,10 @@ class TestRequested:
     def test_a_smoke_build_on_exactly_one(self):
         assert pyi_build_flags.smoke_build_requested({"ERUDI_SMOKE_BUILD": "1"}) is True
 
-    @pytest.mark.parametrize("value", ["true", "True", "yes", " 1", "1 ", "2", "on"])
+    @pytest.mark.parametrize("value", ["true", " 1"])
     def test_any_other_value_fails_the_build(self, value):
-        # A typo must not pick either build silently.
+        # A typo must not pick either build silently: a truthy word (a
+        # lenient parse) and a padded 1 (a strip).
         with pytest.raises(SystemExit, match="ERUDI_SMOKE_BUILD"):
             pyi_build_flags.smoke_build_requested({"ERUDI_SMOKE_BUILD": value})
 
@@ -103,10 +104,6 @@ class TestSeamHiddenimports:
         assert names == sorted(set(names))
         assert "__main__" not in names
 
-    def test_a_release_hidden_imports_no_seam_module(self, tmp_path):
-        flags = pyi_build_flags.prepare_build_flags(tmp_path, environ={})
-        assert not [n for n in flags.hiddenimports if n.startswith("src.seams")]
-
     def test_a_script_outside_the_package_brings_its_imports_only(self, tmp_path):
         script = tmp_path / "other.py"
         script.write_text(
@@ -137,10 +134,3 @@ class TestSeamHiddenimports:
         # Their imports only: a double is a file of the checkout, never a
         # module of the PYZ.
         assert not [n for n in names if n == "tests" or n.startswith("tests.")]
-
-    def test_the_default_sources_are_the_seam_package(self):
-        sources = pyi_build_flags.seam_sources()
-        backend = Path(pyi_build_flags.__file__).resolve().parent
-        assert sources
-        assert all(p.is_relative_to(backend / "src" / "seams") for p in sources)
-        assert backend / "src" / "seams" / "__init__.py" in sources

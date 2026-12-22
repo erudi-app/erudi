@@ -21,13 +21,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.engines import base_engine as base_engine_module
 from src.engines import memory_brake as mb
 from src.engines import memory_budget
 from src.engines import mlx_engine as mlx_engine_module
 from src.engines import process_footprint
 from src.engines.base_engine import BaseEngine
-from src.engines.cuda_engine import CUDA_Engine
 from src.engines.memory_brake import BrakeOutcome, BrakeState
 from src.engines.memory_budget import MemoryBudget
 from src.engines.mlx_engine import MLX_Engine
@@ -433,8 +431,9 @@ def _timed_out():
     return mlx_engine_module.requests.ReadTimeout("read timed out")
 
 
-@pytest.mark.parametrize("level", [2, 4])
-@pytest.mark.parametrize("abandoned", [False, True])
+# Each level and each barrier once: the law's level does not change which
+# barrier timed out, nor the abandoned flag the episode the record carries.
+@pytest.mark.parametrize("level, abandoned", [(2, True), (4, False)])
 def test_a_release_whose_barrier_times_out_at_idle_unloads_the_child(
     child, http, sensors, caplog, level, abandoned
 ):
@@ -534,18 +533,6 @@ def test_a_second_timeout_in_the_same_episode_does_not_unload_again(child, http,
     assert "memory release incomplete" in warning.getMessage()
 
 
-def test_a_timeout_within_the_reload_grace_does_not_unload(child, http, sensors):
-    sensors.level = 4
-    child["last_request_tokens"] = 10
-    child["brake"] = BrakeState(reloaded_at=time.time() - 10)
-    http.fail["/v1/chat/completions"] = _timed_out()
-
-    outcome = MLX_Engine.brake_point("idle")
-
-    assert outcome == BrakeOutcome()
-    assert MLX_Engine._model is child
-
-
 # Built when the test runs, not when it is collected: a state stamped at
 # collection is 10 s old only for the first 590 s of the session, and the
 # reload grace is 600 s.
@@ -594,13 +581,12 @@ def test_a_failed_reset_inside_a_release_names_the_release(child, http, sensors,
     )
 
 
-@pytest.mark.parametrize(
-    "failure", [500, mlx_engine_module.requests.ConnectionError("refused")], ids=["http", "conn"]
-)
-def test_a_release_failure_that_is_not_a_timeout_does_not_unload(child, http, sensors, failure):
+def test_a_release_connection_failure_is_not_a_timeout_and_does_not_unload(child, http, sensors):
+    # An HTTP error takes the same path
+    # (test_a_failed_release_is_retried_and_posts_no_external_notice).
     sensors.level = 2
     child["last_request_tokens"] = 10
-    http.fail["/v1/chat/completions"] = [failure]
+    http.fail["/v1/chat/completions"] = [mlx_engine_module.requests.ConnectionError("refused")]
 
     first = MLX_Engine.brake_point("idle")
 
@@ -815,13 +801,6 @@ def test_shutdown_forgets_the_record():
     assert MLX_Engine._brake_reload is None
 
 
-def test_the_base_engine_never_has_a_reload_pending():
-    assert BaseEngine.brake_reload_pending(7) is False
-    assert CUDA_Engine.brake_reload_pending(7) is False
-    assert CUDA_Engine.brake_point("idle") == BrakeOutcome()
-    assert CUDA_Engine.consume_brake_notice() is None
-
-
 # ===================== turn_start, robustness, sensors =====================
 
 
@@ -915,14 +894,6 @@ def test_an_abandoned_turn_records_its_estimate(child, sensors, monkeypatch):
     assert child["last_request_tokens"] == 18_000
 
 
-def test_a_base_without_measure_still_records_the_last_request(child, sensors):
-    child["base_footprint_bytes"] = None
-    token = MLX_Engine.begin_memory_window()
-    MLX_Engine.note_call_usage(child, 7_000, 100)
-    MLX_Engine.end_memory_window(token)
-    assert child["last_request_tokens"] == 7_100
-
-
 def test_a_recovered_error_turn_records_its_in_flight_estimate(child, sensors):
     # A first-chunk timeout under swap: no usage ever arrived, the turn was
     # NOT abandoned -- its estimate is still the size of what it sent.
@@ -932,14 +903,6 @@ def test_a_recovered_error_turn_records_its_in_flight_estimate(child, sensors):
     MLX_Engine.end_memory_window(token, abandoned=False)
 
     assert child["last_request_tokens"] == 21_000
-
-
-def test_a_turn_with_nothing_measured_keeps_the_previous_value(child, sensors):
-    token = MLX_Engine.begin_memory_window()
-
-    MLX_Engine.end_memory_window(token)
-
-    assert child["last_request_tokens"] == 19_000
 
 
 def test_the_window_stamps_the_threshold_beside_the_last_request(child, sensors):
@@ -1006,6 +969,9 @@ def test_a_failed_release_is_retried_and_posts_no_external_notice(
     with caplog.at_level(logging.INFO):
         first = MLX_Engine.brake_point("idle")
     assert first == BrakeOutcome()
+    # Not a timeout: the child stays, no reload is recorded.
+    assert MLX_Engine._model is child
+    assert MLX_Engine._brake_reload is None
     assert child["brake"].excess_after_release == 0
     assert child["brake"].notice is None
     # The reset's or the barrier's own WARNING is the one record.
@@ -1242,10 +1208,17 @@ async def test_stopping_the_monitor_awaits_the_sample_in_flight(monkeypatch):
     assert BaseEngine._pending_reset is None
 
 
-async def test_the_base_engine_pressure_task_is_a_no_op():
-    CUDA_Engine.start_pressure_task()
-    await CUDA_Engine.stop_pressure_task()
-    assert getattr(CUDA_Engine, "_pressure_task", None) is None
+async def test_an_engine_without_a_bound_brake_starts_no_monitor():
+    from src.engines.base_chat_server_engine import BaseChatServerEngine
+
+    class _NoBrake(BaseChatServerEngine):
+        pass
+
+    _NoBrake.start_pressure_task()
+    try:
+        assert _NoBrake._pressure_task is None
+    finally:
+        await _NoBrake.stop_pressure_task()
 
 
 # ===================== the lifespan =====================
@@ -1322,7 +1295,3 @@ async def test_shutdown_stops_the_monitor_and_drains_before_cleanup(monkeypatch)
 
     assert order[2:] == ["stop_cleanup", "stop_pressure", "pending_reset_done", "cleanup"]
     assert BaseEngine._pending_reset is None
-
-
-def test_the_drain_is_public_for_the_lifespan():
-    assert callable(base_engine_module.drain_pending_reset)

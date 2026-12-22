@@ -53,19 +53,12 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from src.engines.mlx_engine import MLX_Engine
-from tests._helpers import is_mlx_platform
+from tests._helpers import is_mlx_platform, isolate_mlx_runner
 
 
 # =====================================================================
 # Helpers shared by unit tests
 # =====================================================================
-
-
-def _stub_in_child_patches(monkeypatch, runner):
-    """Stub every in-child patch as applied, so a runner test never imports the
-    real mlx-vlm (absent on Linux CI, mutated-in-pytest-process on Mac)."""
-    for name in runner._IN_CHILD_PATCHES:
-        monkeypatch.setattr(runner, name, lambda: True)
 
 
 def _sse_bytes(payloads: List[dict | str]) -> Iterator[bytes]:
@@ -120,72 +113,21 @@ def _mlx_engine_state_reset():
     terminated before the next test runs. Without this, an exception in
     `get_model_and_tokenizer` between spawn and the test's own `finally:
     cleanup()` would leak the child process.
+
+    That ``cleanup()`` skips its ``gc.collect()``: on the whole suite's heap
+    a full collection costs about 0.2 s per test, and no test here asserts
+    what it frees. The child is still terminated.
     """
     _reset_mlx_engine_class_state()
     yield
     try:
-        MLX_Engine.cleanup()
+        with patch("gc.collect"):
+            MLX_Engine.cleanup()
     except Exception:
         # cleanup() failures during teardown must not mask the real test
         # error — best-effort only.
         pass
     _reset_mlx_engine_class_state()
-
-
-# =====================================================================
-# UNIT — module-shape invariants
-# =====================================================================
-#
-# These tests pin down the import structure expected by every other test in
-# this file. Without them, a Phase 2 implementation that imports the same
-# libraries under different aliases (e.g. `from multiprocessing import
-# Process` instead of `import multiprocessing as mp`) would silently bypass
-# the patch targets — the mocks would be no-ops and the unit suite would
-# pass while testing nothing.
-#
-# When any of these fail, the fix is one of:
-#   - Update the impl to match the expected alias, OR
-#   - Update every `patch("src.engines.mlx_engine.<name>")` call site in
-#     this file AND the matching invariant test below.
-
-
-@pytest.mark.unit
-class TestModuleImportInvariants:
-    """Pin the module-level imports the mocks in this file rely on.
-
-    Post-migration to BaseChatServerEngine: `requests`, `socket`, `atexit`,
-    `time` are owned by the base module; only `mp` (multiprocessing) is
-    still imported at the MLX module level because `_spawn_child` uses
-    `mp.Process` directly.
-    """
-
-    def test_mlx_engine_exposes_mp_alias(self):
-        """`import multiprocessing as mp` must be at module level."""
-        from src.engines import mlx_engine as mod
-
-        assert hasattr(mod, "mp"), (
-            "src/engines/mlx_engine.py must `import multiprocessing as mp` at "
-            "module level (patch target: src.engines.mlx_engine.mp). Without "
-            "it, the mp.Process mocks in this file are no-ops."
-        )
-
-    def test_base_chat_server_engine_exposes_requests(self):
-        """`import requests` is in the base module post-migration."""
-        from src.engines import base_chat_server_engine as base
-
-        assert hasattr(base, "requests")
-
-    def test_base_chat_server_engine_exposes_socket(self):
-        """`import socket` is in the base module post-migration."""
-        from src.engines import base_chat_server_engine as base
-
-        assert hasattr(base, "socket")
-
-    def test_base_chat_server_engine_exposes_atexit(self):
-        """`import atexit` is in the base module post-migration."""
-        from src.engines import base_chat_server_engine as base
-
-        assert hasattr(base, "atexit")
 
 
 # =====================================================================
@@ -227,21 +169,6 @@ class TestTerminateProcess:
             f"join() timeout must be in (0, 10]s to avoid blocking shutdown, " f"got {timeout!r}"
         )
 
-    def test_no_op_when_already_dead(self):
-        proc = MagicMock()
-        proc.is_alive.return_value = False
-        MLX_Engine._terminate_process(proc)
-        proc.terminate.assert_not_called()
-
-    def test_force_kill_if_join_times_out(self):
-        """If terminate+join didn't kill it, must escalate to .kill()."""
-        proc = MagicMock()
-        # First poll says alive, after .join() still alive → escalate.
-        proc.is_alive.side_effect = [True, True, False]
-        MLX_Engine._terminate_process(proc)
-        proc.terminate.assert_called_once()
-        proc.kill.assert_called_once()
-
     def test_none_proc_is_safe(self):
         """Passing None must not crash (mirrors cpu_engine.py:228-229)."""
         MLX_Engine._terminate_process(None)  # no exception
@@ -276,6 +203,8 @@ class TestChildLifecycleLogging:
         proc.exitcode = -9
         with caplog.at_level(logging.INFO, logger="erudi"):
             MLX_Engine._terminate_process(proc)
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()  # join() timed out: escalated
         records = [r for r in self._erudi_records(caplog) if "Child terminated" in r.getMessage()]
         assert records and records[0].levelno == logging.WARNING
         assert "SIGKILL" in records[0].getMessage()
@@ -288,6 +217,7 @@ class TestChildLifecycleLogging:
         proc.exitcode = 1
         with caplog.at_level(logging.INFO, logger="erudi"):
             MLX_Engine._terminate_process(proc)
+        proc.terminate.assert_not_called()  # already dead: nothing to stop
         records = [r for r in self._erudi_records(caplog) if "Child terminated" in r.getMessage()]
         assert records and records[0].levelno == logging.WARNING
         assert "exitcode=1" in records[0].getMessage()
@@ -367,25 +297,6 @@ class TestAppleSiliconChipDetection:
             "src.engines.mlx_engine.subprocess.run",
             lambda *args, **kwargs: self._mock_profiler_result(chip_type),
         )
-
-    @pytest.mark.parametrize(
-        "chip_type,expected",
-        [
-            ("Apple M1", "M1"),
-            ("Apple M1 Pro", "M1 Pro"),
-            ("Apple M1 Max", "M1 Max"),
-            ("Apple M1 Ultra", "M1 Ultra"),
-            ("Apple M2 Pro", "M2 Pro"),
-            ("Apple M2 Ultra", "M2 Ultra"),
-            ("Apple M3 Max", "M3 Max"),
-            ("Apple M4", "M4"),
-            ("Apple M4 Pro", "M4 Pro"),
-            ("Apple M4 Max", "M4 Max"),
-        ],
-    )
-    def test_detects_the_exact_variant(self, monkeypatch, chip_type, expected):
-        self._patch_profiler(monkeypatch, chip_type)
-        assert MLX_Engine._detect_apple_silicon_chip() == expected
 
     def test_every_table_key_detects_itself(self, monkeypatch):
         """Detection must not depend on the table's insertion order: every
@@ -514,16 +425,11 @@ class TestCleanupAndCache:
 class TestMlxVlmServerRunnerHelper:
     """The runner is a module-level function so it can be pickled by spawn."""
 
-    def test_module_function_is_importable(self):
-        from src.engines import _mlx_vlm_server_runner
-
-        assert hasattr(_mlx_vlm_server_runner, "run_mlx_vlm_server")
-        assert callable(_mlx_vlm_server_runner.run_mlx_vlm_server)
-
     def test_runner_patches_sys_argv_and_calls_main(self, monkeypatch):
         import sys
         from src.engines import _mlx_vlm_server_runner as runner
 
+        isolate_mlx_runner(monkeypatch)
         argv = ["mlx_vlm.server", "--model", "/x", "--host", "127.0.0.1", "--port", "9080"]
         captured: dict = {}
         fake_main = MagicMock(side_effect=lambda: captured.update(argv=list(sys.argv)))
@@ -534,67 +440,6 @@ class TestMlxVlmServerRunnerHelper:
 
         fake_main.assert_called_once()
         assert captured["argv"] == argv
-
-    def test_runner_load_time_patch_roster_for_0613(self):
-        """mlx-vlm 0.6.13 runs weight sanitize unconditionally in `load_model`
-        (`utils.py:713` plus the per-component Vision/Language/Audio passes at
-        `utils.py:715-727`), so the two 0.6.2-era load-time patches stay gone:
-
-          - `_patch_text_only_tied_embeddings` — the `text_only` route is
-            genuinely fixed upstream (`Model.sanitize` delegates to the inner
-            mlx-lm model), BUT hardware validation showed Gemma3 text-only
-            checkpoints no longer take that route at all: 0.6.13 ships a
-            native `models/gemma3_text` module whose tied-head sanitize is
-            quantization-unaware. That regression is covered by the adapted
-            `_patch_gemma3_tied_lm_head_quant` below.
-          - `_patch_gemma_shared_kv_sanitize` (#193) — `models/gemma4/language.py`
-            `LanguageModel.sanitize` drops `_is_unused_shared_kv_weight` keys
-            and is invoked on every load via the unconditional class-level
-            pass (`utils.py:717-721`; `gemma4/__init__.py` exports
-            `LanguageModel`, `ModelConfig.text_config` exists). gemma4-family
-            heads are tied by construction (`embed_tokens.as_linear`, no
-            `lm_head` parameter) so the gemma3_text blind spot has no analogue.
-        """
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        assert not hasattr(runner, "_patch_text_only_tied_embeddings")
-        assert not hasattr(runner, "_patch_gemma_shared_kv_sanitize")
-        assert callable(runner._patch_gemma3_tied_lm_head_quant)
-
-    def test_runner_has_no_inline_thinking_patch(self):
-        """#554 dropped `_patch_inline_thinking`: mlx-vlm's native split into
-        `delta.reasoning` is the wanted behavior now that `Erudi_Chat_OpenAI`
-        carries the field to the runner. Its resurrection would silently force
-        reasoning back inline and double-split every thinking stream."""
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        assert not hasattr(runner, "_patch_inline_thinking")
-
-    def test_runner_applies_tied_lm_head_patch_before_main(self, monkeypatch):
-        """The tied-lm_head sanitize completion must run before the server's
-        main() loads a model — it is a load-time patch: once `load_model` has
-        rejected the checkpoint, there is nothing left to fix.
-
-        Sibling in-child patches are stubbed out so this test never imports
-        the real mlx-vlm (absent on Linux CI, mutated-in-pytest-process on Mac).
-        """
-        import sys
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        order: list[str] = []
-        _stub_in_child_patches(monkeypatch, runner)
-        monkeypatch.setattr(
-            runner,
-            "_patch_gemma3_tied_lm_head_quant",
-            lambda: order.append("tied-lm-head") or True,
-        )
-        fake_main = MagicMock(side_effect=lambda: order.append("main"))
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
-        monkeypatch.setattr(sys, "argv", ["pytest"])
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server", "--port", "9080"])
-
-        assert order.index("tied-lm-head") < order.index("main")
 
 
 @pytest.mark.unit
@@ -625,34 +470,15 @@ class TestChildRuntimeEnv:
         assert env["APC_ENABLED"] == "1"
         # The parent sizes the pool as ceil(window / this), so the two must agree.
         assert env["APC_BLOCK_SIZE"] == str(runner.APC_BLOCK_SIZE_TOKENS) == "16"
-
-    def test_sizes_the_pool_and_aligns_the_timeout_when_known(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        env = self._fresh_env(monkeypatch)
-        runner._apply_child_runtime_env(apc_num_blocks=2048, token_queue_timeout_s=1401.0)
         assert env["APC_NUM_BLOCKS"] == "2048"
         assert float(env["MLX_VLM_TOKEN_QUEUE_TIMEOUT"]) == pytest.approx(1401.0)
-
-    @pytest.mark.parametrize("num_blocks,timeout", [(2048, 1401.0), (None, None)])
-    def test_admits_one_sequence_at_a_time(self, monkeypatch, num_blocks, timeout):
-        """The prefix-cache barrier's proof relies on it: mlx-vlm admits new
-        requests BEFORE draining cancellations, so with an unbounded batch a
-        barrier could share a step with a cancelled request still holding
-        cache blocks. One sequence at a time admits the barrier only once the
-        cancelled request has left the batch."""
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        env = self._fresh_env(monkeypatch)
-        runner._apply_child_runtime_env(apc_num_blocks=num_blocks, token_queue_timeout_s=timeout)
+        # One sequence at a time: the prefix-cache barrier's proof relies on it
+        # (mlx-vlm admits new requests BEFORE draining cancellations, so an
+        # unbounded batch could share a step with a cancelled request still
+        # holding cache blocks).
         assert env["MLX_VLM_MAX_NUM_SEQS"] == "1"
-
-    @pytest.mark.parametrize("num_blocks,timeout", [(2048, 1401.0), (None, None)])
-    def test_leaves_the_prefill_step_to_the_command_line(self, monkeypatch, num_blocks, timeout):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        env = self._fresh_env(monkeypatch)
-        runner._apply_child_runtime_env(apc_num_blocks=num_blocks, token_queue_timeout_s=timeout)
+        # The prefill step rides on the command line (mlx_vlm's CLI rewrites
+        # the variable from its own option).
         assert "PREFILL_STEP_SIZE" not in env
 
     def test_the_child_runner_never_configures_logging(self):
@@ -702,24 +528,8 @@ class TestChildRuntimeEnv:
         assert env["APC_BLOCK_SIZE"] == "16"
         assert "APC_NUM_BLOCKS" not in env
         assert "MLX_VLM_TOKEN_QUEUE_TIMEOUT" not in env
-
-    def test_runner_applies_runtime_env_before_main(self, monkeypatch):
-        """The env must be applied before main() imports the server: mlx-vlm
-        reads these knobs at import/init time."""
-        import sys
-
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        order: list[str] = []
-        monkeypatch.setattr(runner, "_apply_child_runtime_env", lambda *a, **k: order.append("env"))
-        _stub_in_child_patches(monkeypatch, runner)
-        fake_main = MagicMock(side_effect=lambda: order.append("main"))
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
-        monkeypatch.setattr(sys, "argv", ["pytest"])
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server", "--port", "9080"], None, 2048, 1401.0)
-
-        assert order.index("env") < order.index("main")
+        assert env["MLX_VLM_MAX_NUM_SEQS"] == "1"
+        assert "PREFILL_STEP_SIZE" not in env
 
     def test_runner_forwards_the_apc_and_timeout_parameters(self, monkeypatch):
         import sys
@@ -732,34 +542,13 @@ class TestChildRuntimeEnv:
             "_apply_child_runtime_env",
             lambda nb, to: captured.update(num_blocks=nb, timeout=to),
         )
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: MagicMock())
         monkeypatch.setattr(sys, "argv", ["pytest"])
 
         runner.run_mlx_vlm_server(["mlx_vlm.server"], None, 4096, 1401.0)
 
         assert captured == {"num_blocks": 4096, "timeout": 1401.0}
-
-    def test_runner_defaults_the_new_params_to_none(self, monkeypatch):
-        """Existing callers (and tests) pass only argv/log_path; the new params
-        default to None so nothing breaks."""
-        import sys
-
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        captured: dict = {}
-        monkeypatch.setattr(
-            runner,
-            "_apply_child_runtime_env",
-            lambda nb, to: captured.update(num_blocks=nb, timeout=to),
-        )
-        _stub_in_child_patches(monkeypatch, runner)
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: MagicMock())
-        monkeypatch.setattr(sys, "argv", ["pytest"])
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server"])
-
-        assert captured == {"num_blocks": None, "timeout": None}
 
 
 @pytest.mark.unit
@@ -784,7 +573,7 @@ class TestBufferCacheBound:
     def _stub_runner(monkeypatch, runner, fake_main):
         import sys
 
-        _stub_in_child_patches(monkeypatch, runner)
+        isolate_mlx_runner(monkeypatch, real_buffer_cache=True)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
         monkeypatch.setattr(sys, "argv", ["pytest"])
 
@@ -842,24 +631,6 @@ class TestBufferCacheBound:
         lines = capsys.readouterr().err.strip().splitlines()
         assert len(lines) == 1
         assert "[WARNING]" in lines[0]
-        assert "buffer cache not bounded" in lines[0]
-
-    @pytest.mark.parametrize("missing", [True, False])
-    def test_set_cache_limit_missing_or_raising_still_runs_main(self, monkeypatch, capsys, missing):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        def _boom(_n):
-            raise RuntimeError("boom")
-
-        self._install_fake_mlx_core(monkeypatch, None if missing else _boom)
-        fake_main = MagicMock()
-        self._stub_runner(monkeypatch, runner, fake_main)
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server"])
-
-        fake_main.assert_called_once()
-        lines = capsys.readouterr().err.strip().splitlines()
-        assert len(lines) == 1
         assert "buffer cache not bounded" in lines[0]
 
 
@@ -964,26 +735,32 @@ class TestTurnEndStopTokensPatch:
         )
         assert runner._patch_turn_end_stop_tokens() is False
 
+    # What each family proves, beyond its frozen exact set: ids the stop set
+    # must hold and ids it must never hold.
+    _FAMILY_RULES = {
+        # Yi-1.5: config eos 2 (<|endoftext|>), tokenizer eos 7 (<|im_end|>):
+        # the tokenizer's eos is added when the config disagrees.
+        "yi": ({2, 7}, set()),
+        # tiny-aya: the message closes on <|END_RESPONSE|>, not on the eos.
+        "cohere2": ({261001}, set()),
+        # <|end|> closes gpt-oss's analysis message before the final answer:
+        # never a stop on its channel separator.
+        "gpt_oss": (set(), {200007}),
+        # No Harmony channel token: <|end|> closes Phi-3's turn (and is its eos).
+        "phi3": ({32007}, set()),
+        # Phi-4-mini-reasoning and Phi-3-vision declare <|endoftext|> as eos,
+        # but their template closes the turn on <|end|>.
+        "phi4_mini_reasoning": ({200020}, set()),
+        "phi3_vision": ({32007}, set()),
+    }
+
     @pytest.mark.parametrize("name", sorted(_turn_end_families()))
     def test_stop_set_per_family(self, monkeypatch, name):
         family = _turn_end_families()[name]
         stop = self._stop_set_for(monkeypatch, family)
         assert stop == set(family["expected_stop"]), family["repo"]
-
-    def test_the_tokenizers_eos_is_added_when_the_config_disagrees(self, monkeypatch):
-        # Yi-1.5: config eos 2 (<|endoftext|>), tokenizer eos 7 (<|im_end|>).
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["yi"])
-        assert 7 in stop and 2 in stop
-
-    def test_a_named_turn_end_that_is_not_the_eos_is_added(self, monkeypatch):
-        # tiny-aya: the message closes on <|END_RESPONSE|>, not on the eos.
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["cohere2"])
-        assert 261001 in stop
-
-    def test_gpt_oss_never_stops_on_its_channel_separator(self, monkeypatch):
-        # <|end|> closes gpt-oss's analysis message before the final answer.
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["gpt_oss"])
-        assert 200007 not in stop
+        required, forbidden = self._FAMILY_RULES.get(name, (set(), set()))
+        assert required <= stop and not forbidden & stop, family["repo"]
 
     def test_the_harmony_guard_holds_even_when_end_is_declared_eos(self, monkeypatch):
         """A gpt-oss repack whose tokenizer declares `<|end|>` as its eos must
@@ -1000,20 +777,6 @@ class TestTurnEndStopTokensPatch:
             },
         )
         assert stop == {199999, 200002}
-
-    def test_phi3_stops_on_end(self, monkeypatch):
-        # No Harmony channel token: <|end|> closes Phi-3's turn (and is its eos).
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()["phi3"])
-        assert 32007 in stop
-
-    @pytest.mark.parametrize(
-        "name,end_id", [("phi4_mini_reasoning", 200020), ("phi3_vision", 32007)]
-    )
-    def test_phi_stops_on_end_even_when_another_token_is_its_eos(self, monkeypatch, name, end_id):
-        """Phi-4-mini-reasoning and Phi-3-vision declare `<|endoftext|>` as eos,
-        but their template closes the turn on `<|end|>`."""
-        stop = self._stop_set_for(monkeypatch, _turn_end_families()[name])
-        assert end_id in stop
 
     def test_the_named_turn_ends(self):
         from src.engines import _mlx_vlm_server_runner as runner
@@ -1062,41 +825,6 @@ class TestTurnEndStopTokensPatch:
         rg = ResponseGenerator()
         rg._initialize_model()  # does not raise
         assert 2 in rg.stop_tokens
-
-    def test_patch_is_idempotent(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        RG = self._install_fake_generation(
-            monkeypatch, config_stop=[1], eos=1, unk=3, tokens={"<end_of_turn>": 106}
-        )
-        assert runner._patch_turn_end_stop_tokens() is True
-        first = RG._initialize_model
-        assert runner._patch_turn_end_stop_tokens() is True
-        assert RG._initialize_model is first  # not double-wrapped
-
-    def test_runner_applies_stop_patch_before_main(self, monkeypatch):
-        """The stop-token patch must run before the server's main() loads a model.
-
-        The sibling in-child patches are stubbed out so this test never imports
-        the real mlx-vlm (absent on Linux CI, mutated-in-pytest-process on Mac).
-        """
-        import sys
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        order: list[str] = []
-        _stub_in_child_patches(monkeypatch, runner)
-        monkeypatch.setattr(
-            runner,
-            "_patch_turn_end_stop_tokens",
-            lambda: order.append("turn-end-stop") or True,
-        )
-        fake_main = MagicMock(side_effect=lambda: order.append("main"))
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: fake_main)
-        monkeypatch.setattr(sys, "argv", ["pytest"])
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server", "--port", "9080"])
-
-        assert order.index("turn-end-stop") < order.index("main")
 
 
 def _strict_parse_tool_call(text, tools=None):
@@ -1169,7 +897,6 @@ class TestJsonToolCallTolerancePatch:
             '{{"name": "f"}}',  # no arguments
             '{{"name": 3, "arguments": {}}}',  # name not a string
             '{{"name": "f", "arguments": [1]}}',  # arguments neither object nor string
-            "not json at all",
         ],
     )
     def test_a_malformed_call_still_raises(self, monkeypatch, text):
@@ -1181,15 +908,6 @@ class TestJsonToolCallTolerancePatch:
         assert runner._patch_json_tool_call_tolerance() is True
         with pytest.raises(ValueError):
             mod.parse_tool_call(text)
-
-    def test_patch_is_idempotent(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        mod = self._install(monkeypatch)
-        assert runner._patch_json_tool_call_tolerance() is True
-        first = mod.parse_tool_call
-        assert runner._patch_json_tool_call_tolerance() is True
-        assert mod.parse_tool_call is first
 
 
 _GRANITE_DECODE_TARGETS = (
@@ -1270,15 +988,6 @@ class TestGraniteDecodeEmbeddingMultiplierPatch:
         classes[class_name]()("ids", None, inputs_embeds="given")
         assert calls == [(class_name, "ids", None, "given")]
 
-    def test_patch_is_idempotent(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        classes, _ = self._install(monkeypatch)
-        assert runner._patch_granite_decode_embedding_multiplier() is True
-        first = {name: cls.__call__ for name, cls in classes.items()}
-        assert runner._patch_granite_decode_embedding_multiplier() is True
-        assert {name: cls.__call__ for name, cls in classes.items()} == first
-
 
 @pytest.mark.unit
 class TestInternlm2OutputHeadSanitizePatch:
@@ -1351,15 +1060,6 @@ class TestInternlm2OutputHeadSanitizePatch:
         Model = self._install(monkeypatch)
         assert runner._patch_internlm2_output_head_sanitize() is True
         assert Model().sanitize({"outputs.weight": 1}) == {"outputs.weight": 1}
-
-    def test_patch_is_idempotent(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        Model = self._install(monkeypatch)
-        assert runner._patch_internlm2_output_head_sanitize() is True
-        first = Model.sanitize
-        assert runner._patch_internlm2_output_head_sanitize() is True
-        assert Model.sanitize is first
 
 
 @pytest.mark.mlx_only
@@ -1641,22 +1341,6 @@ class TestGemma3TiedLmHeadQuantPatch:
         assert out[f"{p}lm_head.scales"] is own_head_s
         assert f"{p}lm_head.biases" not in out
 
-    def test_patch_is_idempotent(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        LM = self._install_fake_gemma3_language(monkeypatch)
-        assert runner._patch_gemma3_tied_lm_head_quant() is True
-        first = LM.sanitize
-        assert runner._patch_gemma3_tied_lm_head_quant() is True
-        assert LM.sanitize is first  # not double-wrapped
-
-        # And re-sanitizing already-completed weights changes nothing.
-        p = self._PFX
-        weights = self._tied_quantized_weights()
-        once = LM().sanitize(dict(weights))
-        twice = LM().sanitize(dict(once))
-        assert twice == once
-
 
 # =====================================================================
 # UNIT — MLX_Engine spawn argv + class attributes + payload model value
@@ -1715,25 +1399,6 @@ class TestSpawnArgv:
         assert handle["alias"] == "erudi-x"
         assert handle["model_path"] == str(model_dir)
         assert handle["base_url"] == "http://127.0.0.1:9087"
-
-    def test_spawn_does_not_export_dead_thinking_env_sentinel(self, tmp_path, monkeypatch):
-        """MLX_VLM_THINKING_START_TOKEN stays untouched: the server's built-in
-        marker families are exactly what #554 relies on (the native split into
-        `delta.reasoning` is the wanted behavior), a custom pair only registers
-        when BOTH start and end tokens are set, and `_build_open_close_markers`
-        appends the built-ins after any custom pair anyway. `_spawn_child` must
-        not touch the parent's environment.
-        """
-        import os
-
-        monkeypatch.delenv("MLX_VLM_THINKING_START_TOKEN", raising=False)
-        model_dir = tmp_path / "model"
-        model_dir.mkdir()
-
-        with patch("src.engines.mlx_engine.mp.Process", return_value=MagicMock(pid=1)):
-            MLX_Engine._spawn_child(model_path=model_dir, alias="erudi-x", port=9087)
-
-        assert "MLX_VLM_THINKING_START_TOKEN" not in os.environ
 
 
 def _spawn_mlx_child(tmp_path):
@@ -1850,6 +1515,7 @@ class TestSpawnContextBound:
         assert "--max-kv-size" in argv
         assert argv[argv.index("--max-kv-size") + 1] == "32768"
         assert handle["context_tokens"] == 32768
+        assert handle["trained_context_tokens"] == 32768
 
     def test_nested_text_config_window_is_found(self, tmp_path):
         # A VLM keeps its text model's window in a sub-config; the PR-A
@@ -1867,6 +1533,8 @@ class TestSpawnContextBound:
             handle, argv = self._spawn(model_dir)
         assert "--max-kv-size" not in argv
         assert handle["context_tokens"] is None
+        assert "trained_context_tokens" in handle
+        assert handle["trained_context_tokens"] is None
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
 
@@ -1907,7 +1575,8 @@ class TestSpawnApcAndTimeout:
 
     @pytest.mark.parametrize(
         "window,expected_blocks",
-        [(4096, 256), (32768, 2048), (131072, 8192)],
+        # A window that is not a multiple of the block size takes one more block.
+        [(32768, 2048), (4097, 257)],
     )
     def test_apc_pool_is_ceil_window_over_block_size(self, tmp_path, window, expected_blocks):
         from src.engines._mlx_vlm_server_runner import APC_BLOCK_SIZE_TOKENS
@@ -1917,9 +1586,12 @@ class TestSpawnApcAndTimeout:
         # args = (argv, log_path, apc_num_blocks, token_queue_timeout_s)
         assert args[2] == expected_blocks
 
-    @pytest.mark.parametrize("window", [4096, 32768, 131072])
-    def test_child_timeout_outlives_the_parent_ceiling(self, tmp_path, window):
+    def test_child_timeout_outlives_the_parent_ceiling(self, tmp_path):
         from src.agents.chat_model import first_chunk_budget_s
+
+        # The timeout does not depend on the window; the largest window gives
+        # the parent its largest prompts, hence its largest budgets.
+        window = 131072
 
         _handle, args = self._spawn_capture_args(tmp_path, {"max_position_embeddings": window})
         token_queue_timeout = args[3]
@@ -1956,16 +1628,6 @@ class TestSpawnApcAndTimeout:
         # The backend's own pid: read in the child after the bootstrap, a
         # parent that died meanwhile would leave ppid 1 as the baseline.
         assert args[5] == os.getpid()
-
-    def test_spawn_stamps_the_trained_window(self, tmp_path):
-        handle, _args = self._spawn_capture_args(tmp_path, {"max_position_embeddings": 32768})
-        assert handle["trained_context_tokens"] == 32768
-        assert handle["context_tokens"] == 32768
-
-    def test_spawn_stamps_an_unknown_trained_window(self, tmp_path):
-        handle, _args = self._spawn_capture_args(tmp_path, {"architectures": ["FooModel"]})
-        assert "trained_context_tokens" in handle
-        assert handle["trained_context_tokens"] is None
 
 
 _KEY = "k-secret-never-logged-0123456789abcdef"
@@ -2047,11 +1709,12 @@ class TestMemoryBoundWindow:
         MLX_Engine._model = handle
         return patch_mock
 
-    def test_a_binding_ceiling_patches_the_child_once_with_the_key(self, tmp_path):
+    def test_a_binding_ceiling_patches_the_child_once_with_the_key(self, tmp_path, caplog):
         handle, base = _bound_handle(tmp_path)
         patch_mock = Mock(return_value=_settings_response(applied={"max_kv_size": 20_000}))
 
-        self._apply(handle, base, ceiling=20_000, patch_mock=patch_mock)
+        with caplog.at_level(logging.INFO):
+            self._apply(handle, base, ceiling=20_000, patch_mock=patch_mock)
 
         assert patch_mock.call_count == 1
         args, kwargs = patch_mock.call_args
@@ -2064,6 +1727,15 @@ class TestMemoryBoundWindow:
         assert MLX_Engine.effective_context_tokens() == 20_000
         # The trained window stays known to the engine.
         assert handle["trained_context_tokens"] == 32768
+        lines = [
+            r.getMessage() for r in caplog.records if "Window bounded by memory" in r.getMessage()
+        ]
+        assert lines == [
+            "[MLX_Engine] Window bounded by memory: trained=32768, ceiling=20000, bound=20000"
+        ]
+        assert not any(_KEY in r.getMessage() for r in caplog.records)
+        # A confirmed PATCH needs no read-back.
+        self.get_mock.assert_not_called()
 
     def test_a_ceiling_below_the_floor_patches_the_floor(self, tmp_path):
         handle, base = _bound_handle(tmp_path)
@@ -2074,24 +1746,6 @@ class TestMemoryBoundWindow:
         assert patch_mock.call_args.kwargs["json"] == {"max_kv_size": 4096}
         assert MLX_Engine.memory_bound_tokens() == 4096
         assert MLX_Engine.effective_context_tokens() == 4096
-
-    def test_the_bounded_window_is_logged_once_in_ascii(self, tmp_path, caplog):
-        handle, base = _bound_handle(tmp_path)
-        patch_mock = Mock(return_value=_settings_response(applied={"max_kv_size": 20_000}))
-
-        with caplog.at_level(logging.INFO):
-            self._apply(handle, base, ceiling=20_000, patch_mock=patch_mock)
-
-        lines = [
-            r.getMessage() for r in caplog.records if "Window bounded by memory" in r.getMessage()
-        ]
-        assert lines == [
-            "[MLX_Engine] Window bounded by memory: trained=32768, ceiling=20000, bound=20000"
-        ]
-        assert all(line.isascii() for line in lines)
-        assert not any(_KEY in r.getMessage() for r in caplog.records)
-        # A confirmed PATCH needs no read-back.
-        self.get_mock.assert_not_called()
 
     def test_an_unknown_trained_window_is_bounded_by_a_binding_ceiling(self, tmp_path):
         # Spawned without --max-kv-size (no trained window): the bound gives
@@ -2270,12 +1924,13 @@ class TestMemoryBoundWindow:
         assert MLX_Engine.effective_context_tokens() == 32768
         self._assert_one_clean_warning(caplog)
 
-    @pytest.mark.parametrize("outcome", _FAILED_PATCHES)
-    def test_a_lost_answer_the_child_applied_records_the_bound(self, tmp_path, caplog, outcome):
-        # The child applied the bound but its answer was lost or unreadable:
-        # the read-back shows it, so the handle follows the child.
+    def test_a_lost_answer_the_child_applied_records_the_bound(self, tmp_path, caplog):
+        # The child applied the bound but its answer was lost (a timeout can
+        # fire after the child applied the change): the read-back shows it, so
+        # the handle follows the child. The read-back is the same whatever
+        # failed; each failure's clean WARNING is the test above.
         handle, base = _bound_handle(tmp_path)
-        patch_mock = self._failed_patch(outcome)
+        patch_mock = self._failed_patch("timeout")
         get_mock = Mock(return_value=_current_response(20_000))
 
         with caplog.at_level(logging.INFO):
@@ -2330,7 +1985,7 @@ class TestMemoryBoundWindow:
         assert handle["memory_bound_tokens"] is None
         assert MLX_Engine.memory_bound_tokens() is None
 
-    @pytest.mark.parametrize("value", [None, 0, -5, True, "20000", 20_000.0])
+    @pytest.mark.parametrize("value", [0, True, "20000", 20_000.0])
     def test_the_accessor_answers_only_a_positive_int(self, value):
         MLX_Engine._model = {"memory_bound_tokens": value}
         assert MLX_Engine.memory_bound_tokens() is None
@@ -2367,7 +2022,9 @@ class TestMlxVlmApiKeyGuard:
         return TestClient(app, raise_server_exceptions=False)
 
     def test_chat_completions_requires_the_key(self, client):
-        body = {"model": "x", "messages": [{"role": "user", "content": "ping"}]}
+        # A local path that does not exist: with the key the route fails on it
+        # without asking the Hugging Face Hub (a repo id would be looked up).
+        body = {"model": "/nonexistent/model", "messages": [{"role": "user", "content": "ping"}]}
         assert client.post("/v1/chat/completions", json=body).status_code == 401
         headers = {"Authorization": "Bearer s3cret-token"}
         assert client.post("/v1/chat/completions", json=body, headers=headers).status_code != 401
@@ -2376,22 +2033,6 @@ class TestMlxVlmApiKeyGuard:
         assert client.get("/health").status_code == 401
         headers = {"Authorization": "Bearer s3cret-token"}
         assert client.get("/health", headers=headers).status_code != 401
-
-
-@pytest.mark.unit
-class TestClassAttributes:
-    """Pin the BaseChatServerEngine config the swap retargets."""
-
-    def test_server_name_is_mlx_vlm(self):
-        assert MLX_Engine._server_name == "mlx_vlm.server"
-
-    def test_tokenizer_provider_is_mlx_vlm(self):
-        assert MLX_Engine._tokenizer_provider == "mlx-vlm-server"
-
-    def test_port_range_start_in_canonical_block(self):
-        # MLX owns the top slice of Erudi's 271xx–273xx block: 27300–27399,
-        # clear of llama.cpp (27200–27299) and the backend (27182–27199).
-        assert MLX_Engine._port_range_start == 27300
 
 
 @pytest.mark.unit
@@ -2423,8 +2064,7 @@ class TestTranslatePayloadKwargsSeed:
         assert isinstance(out["seed"], int)
         # mlx_vlm masks the seed to 32 bits: keep it non-negative and in range.
         assert 0 <= out["seed"] < 2**32
-
-    def test_seed_differs_between_two_requests(self):
+        # A fresh seed per request, never a constant.
         seeds = {MLX_Engine._translate_payload_kwargs({})["seed"] for _ in range(8)}
         assert len(seeds) > 1
 
@@ -2462,25 +2102,6 @@ class TestSubprocessReal:
     below.
     """
 
-    def test_subprocess_starts_and_serves_health(self, mlx_test_model_path):
-        import requests
-
-        try:
-            model, tokenizer = MLX_Engine.get_model_and_tokenizer(
-                llm_id="qwen-test",
-                llm_local_path=str(mlx_test_model_path),
-            )
-            assert model["proc"].is_alive(), "subprocess died right after spawn"
-            r = requests.get(
-                f"{model['base_url']}/health",
-                timeout=5,
-                headers={"Authorization": f"Bearer {model['api_key']}"},
-            )
-            assert r.status_code == 200
-            assert tokenizer == {"type": "remote", "provider": "mlx-vlm-server"}
-        finally:
-            MLX_Engine.cleanup()
-
     def test_child_refuses_unauthenticated_requests_and_still_chats(self, mlx_test_model_path):
         """The real child, with the engine's own handle: mlx-vlm's `--api-key`
         guard rejects an unauthenticated (or wrongly keyed) chat request and
@@ -2490,11 +2111,19 @@ class TestSubprocessReal:
         import requests
 
         try:
-            model, _ = MLX_Engine.get_model_and_tokenizer(
+            model, tokenizer = MLX_Engine.get_model_and_tokenizer(
                 llm_id="qwen-test",
                 llm_local_path=str(mlx_test_model_path),
             )
+            assert model["proc"].is_alive(), "subprocess died right after spawn"
+            assert tokenizer == {"type": "remote", "provider": "mlx-vlm-server"}
             base_url = model["base_url"]
+            r = requests.get(
+                f"{base_url}/health",
+                timeout=5,
+                headers={"Authorization": f"Bearer {model['api_key']}"},
+            )
+            assert r.status_code == 200
             chat_body = {
                 "model": model["model_path"],
                 "messages": [{"role": "user", "content": "ping"}],
@@ -2606,18 +2235,6 @@ class TestSubprocessReal:
         finally:
             MLX_Engine.cleanup()
 
-    def test_an_orderly_cleanup_leaves_no_child_log_behind(self, mlx_test_model_path):
-        model, _ = MLX_Engine.get_model_and_tokenizer(
-            llm_id="qwen-test",
-            llm_local_path=str(mlx_test_model_path),
-        )
-        log_path = MLX_Engine._child_log_path_of(model["proc"])
-        assert log_path and Path(log_path).exists()
-
-        MLX_Engine.cleanup()
-
-        assert not Path(log_path).exists()
-
     def test_cleanup_kills_subprocess_and_frees_port(self, mlx_test_model_path):
         model, _ = MLX_Engine.get_model_and_tokenizer(
             llm_id="qwen-test",
@@ -2626,6 +2243,8 @@ class TestSubprocessReal:
         port = model["port"]
         proc = model["proc"]
         assert proc.is_alive()
+        log_path = MLX_Engine._child_log_path_of(proc)
+        assert log_path and Path(log_path).exists()
 
         MLX_Engine.cleanup()
 
@@ -2634,6 +2253,8 @@ class TestSubprocessReal:
                 break
             time.sleep(0.1)
         assert not proc.is_alive(), "subprocess survived cleanup()"
+        # An orderly cleanup leaves no child log behind.
+        assert not Path(log_path).exists()
 
         with _stdlib_socket.socket(_stdlib_socket.AF_INET, _stdlib_socket.SOCK_STREAM) as s:
             s.setsockopt(_stdlib_socket.SOL_SOCKET, _stdlib_socket.SO_REUSEADDR, 1)

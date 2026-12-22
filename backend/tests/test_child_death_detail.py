@@ -142,27 +142,10 @@ async def _failure(monkeypatch, exc, thread_id):
 
 
 # ===== The engine names the death =====
-
-
-def test_mlx_names_a_killed_child():
-    class _Loaded(MLX_Engine):
-        _model = {"proc": _DeadMpProcess(), "port": 27300}
-
-    assert _Loaded.child_death().cause == (
-        "mlx_vlm.server child is dead (pid 61112, port 27300, exit code -9)"
-    )
-
-
-@pytest.mark.parametrize("engine_cls", [CPU_Engine, CUDA_Engine])
-def test_llama_cpp_names_an_ended_child(engine_cls):
-    proc = _PopenDyingLate(alive_polls=0, code=1)
-
-    class _Loaded(engine_cls):
-        _model = {"proc": proc, "port": 27200}
-
-    assert _Loaded.child_death().cause == (
-        "llama-server child is dead (pid 4120, port 27200, exit code 1)"
-    )
+# The cause each engine names, on POSIX, is the Details leaf of the runner
+# tests below: ``test_a_killed_mlx_child_is_the_details_leaf`` (MLX,
+# ``mp.Process``) and ``test_an_ended_windows_llama_server_is_the_details_leaf``
+# (llama.cpp, ``Popen.poll``; CPU and CUDA share ``child_death``).
 
 
 def test_windows_exit_code_is_named_signed(monkeypatch):
@@ -253,6 +236,8 @@ async def test_an_engine_without_a_child_keeps_the_exception_leaf(monkeypatch):
     class _Bare(BaseEngine):
         pass
 
+    monkeypatch.setattr(runner_module, "CHILD_DEATH_GRACE_S", 0.01)
+    monkeypatch.setattr(runner_module, "CHILD_DEATH_POLL_S", 0.001)
     monkeypatch.setattr(config, "LLM_Engine", _Bare)
 
     failure = await _failure(monkeypatch, _transport_error("connection reset"), "d-bare")

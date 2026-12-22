@@ -5,7 +5,10 @@ installs, over the Chrome DevTools Protocol. The backend, the engine, the
 database, Electron and the renderer all run for real; only the inference
 children (`llama-server`, `mlx_vlm.server`, the embedding child) are replaced by
 the mocks of `tools/inference-mock/`, through seams that only a smoke build
-carries (BUILD.md, "Smoke builds and release builds").
+carries (BUILD.md, "Smoke builds and release builds"), and the Hugging Face
+Hub by the Hugging Face mock of the same folder: models are installed through
+the app's real download path, from generated fixtures, and nothing reaches the
+internet.
 
 The suite never starts the app. `scripts/ci/run_e2e_suite.py` starts one app
 per group of specs, each on a fresh data root, through
@@ -22,13 +25,16 @@ substitute: the specs test what ships.
 | `playwright.config.js`   | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`       |
 | `fixtures.js`            | the `test` and `expect` every spec imports (below)                               |
 | `globalTeardown.js`      | the end of a run: the whole backend log against what the tests allowed           |
-| `boot.spec.js`           | the app boots on a fresh data root and shows the Models page offline             |
+| `boot.spec.js`           | the app boots on a fresh data root and shows the Models page from what it ships  |
+| `download.spec.js`       | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
 | `helpers/environment.js` | the app under test, from the launcher's environment                              |
 | `helpers/groups.js`      | the group's specs as Playwright's `testMatch`                                    |
 | `helpers/cdp.js`         | the DevTools endpoint, the CDP connection, the app window                        |
 | `helpers/backendApi.js`  | a small client for the backend the app spawned                                   |
 | `helpers/backendLog.js`  | the backend log's records, the ERROR checks and their allowlist                  |
 | `helpers/mockControl.js` | the mock's control directory: holds, releases, journal                           |
+| `helpers/hfFixtures.js`  | the Hugging Face mock's repositories the specs download, and their capabilities  |
+| `helpers/provision.js`   | a model installed through the real download path, for specs that need one        |
 | `reporters/summary.js`   | the run as Markdown, appended to the CI job summary test by test                 |
 | `**/*.test.js`           | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright |
 
@@ -41,8 +47,9 @@ no group or in two. A group's specs share one app, one at a time, in file
 order; the next group starts a new app on a new data root. `fresh-install`
 holds `boot.spec.js` alone: it asserts a first launch (the welcome dialog, no
 model installed, a clean boot log), which any spec that installs a model or
-writes a conversation would spoil. A new spec joins the group whose starting
-state it needs, or a new group.
+writes a conversation would spoil. `downloads` holds `download.spec.js`: it
+installs models and checks the models folder. A new spec joins the group whose
+starting state it needs, or a new group.
 
 ## What the launcher hands the suite
 
@@ -55,8 +62,16 @@ end-to-end environment. `--e2e` refuses a data root that is not empty.
 | `ERUDI_MOCK_INFERENCE_ARGV` | `[<python>, <repo>/tools/inference-mock/mock_server.py]`: the chat mock in llama mode            |
 | `ERUDI_MOCK_EMBEDDER_ARGV`  | `[<python>, <repo>/backend/tests/fixtures/fake_llama_embedding_server.py]`: the embedding double |
 | `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                    |
-| `HF_ENDPOINT`               | `http://127.0.0.1:9`, a closed port: nothing reaches the Hugging Face hub, no model downloads    |
+| `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there      |
 | `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                            |
+
+Before the app, `--e2e` starts the Hugging Face mock
+(`tools/inference-mock/hf_mock_server.py`, its README's "The Hugging Face
+mock") on a free loopback port: its fixtures are built under
+`<data root>/hf-mock`, its port file (`hf-mock.port`), output (`hf-mock.log`)
+and journal (`journal-hf-<pid>.ndjson`) go to the control directory, and it is
+stopped once the app's close is checked. The app is not launched when it does
+not listen within 60 s.
 
 These values replace the caller's: the log names each variable it replaced,
 never the value. `<python>` is the interpreter that runs the launcher; the
@@ -145,6 +160,51 @@ Rules the specs follow:
   requests the model received.
 - A spec whose steps build on each other declares
   `test.describe.configure({ mode: "serial" })`.
+- The run fails when the backend log names a Hugging Face host
+  (`globalTeardown.js`, `hubUrls`): every Hub request must go to the mock.
+
+## Installing a model
+
+A spec that needs a model installs it the way a user does, through the app's
+download path against the Hugging Face mock, in one call:
+
+```js
+import { provisionModel } from "./helpers/provision";
+import { HF_FIXTURES } from "./helpers/hfFixtures";
+
+const model = await provisionModel(api); // the reference model
+const vision = await provisionModel(api, { fixture: HF_FIXTURES.vision });
+```
+
+`provisionModel` posts the repository to `POST /llms/download/huggingface` (the
+route the search's Download button calls), waits for the job to complete
+(`waitForDownload`: a failed or cancelled job throws `DownloadFailedError` at
+once, with its code), then for the row to be final (`waitForFinalModel`:
+`local` 1 and the three capabilities the backend computes from the files after
+the job completes, none left `null`), checks those capabilities against the
+fixture's and answers the row: its `id` to chat with, its `link`
+(`<data root>/data/models/<id>`). The default `timeoutMs` is 120 s.
+
+| Fixture (`HF_FIXTURES`) | Repository                                                         | Capabilities                                                                             |
+| ----------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `reference`             | `erudi-e2e/Erudi-Fixture-Template-GGUF`: the `template` GGUF       | tools, wire tools, no vision                                                             |
+| `vision`                | `erudi-e2e/Erudi-Fixture-Vision-GGUF`: the model and its projector | tools, wire tools, vision                                                                |
+| `slow`                  | `erudi-e2e/Erudi-Fixture-Slow-GGUF`: the model padded to 12 MiB    | as `reference`; its transfer holds on `SLOW_HOLD_TOKEN` (`hf-slow`) past its first range |
+| `rateLimited`           | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF`                         | as `reference`; its weights answer 429 once, then are served                             |
+| `mlx`                   | `erudi-e2e/Erudi-Fixture-MLX`                                      | for an app on the MLX engine; the CPU engine's search does not list it                   |
+
+The slow model is the one for a download in progress: `waitForHold(controlDir,
+SLOW_HOLD_TOKEN)` answers once the first blocks are counted, and
+`releaseHold` lets it finish. While held, the mock trickles the range so the
+client's read timeout never fires; the hold still ends at 90 s. The mock's
+requests are in `readJournal(controlDir)`; `hfRequests(journal, prefix)` keeps
+them (`method`, `path`, `query`, `range`, `status`).
+
+The knowledge base's embedding model: on Windows and Linux the e5 GGUF ships
+with the app and `GET /knowledge_base/embedding-model/status` answers
+`available: true`; on macOS the gate downloads a fake e5 snapshot from the
+mock through its dialog (`download.spec.js` holds both branches; the macOS one
+runs where a macOS end-to-end job runs, which no pull request does).
 
 ## Running it locally
 
@@ -190,7 +250,7 @@ local build away from the item; deny the prompt if one is already on screen.
 pull request ready for review and in the merge queue, right after the bare
 launch step and before "Update over v1.1.2". No macOS step runs it there. The
 step is advisory (`continue-on-error`): its outcome never blocks a merge, and no
-check of its own is added. Its timeout, 25 minutes, covers the worst case of
+check of its own is added. Its timeout, 43 minutes, covers the worst case of
 every group with the launcher's bounds (`test_run_e2e_suite.py` adds them up).
 When it fails, the job summary shows each group and test, one warning
 annotation per failed group says what happened (did not run, timed out, failed,

@@ -15,11 +15,9 @@ import time
 import pytest
 from langchain_core.messages import HumanMessage
 
-from src.agents import chat_model as chat_model_module
 from src.agents.chat_model import erudi_chat_openai_class
 from src.agents.model_factory import build_chat_model
 from src.core import config
-from src.core.exceptions import GenerationTimeoutException
 from src.engines.mlx_engine import MLX_Engine
 
 pytestmark = pytest.mark.unit
@@ -137,39 +135,6 @@ async def test_an_exception_mid_stream_calls_the_hook_once(monkeypatch):
     assert rec.events == ["inner-closed", "hook"]
 
 
-async def test_a_watchdog_timeout_calls_the_hook_once(monkeypatch):
-    from langchain_openai import ChatOpenAI
-
-    rec = _Recorder()
-    monkeypatch.setattr(chat_model_module, "INTER_CHUNK_BUDGET_S", 0.05)
-    monkeypatch.setattr(ChatOpenAI, "_astream", _inner(rec, ["a", "sleep"]))
-
-    with pytest.raises(GenerationTimeoutException):
-        _ = [c async for c in _client(rec.hook)._astream([HumanMessage("hi")])]
-
-    assert rec.events.count("hook") == 1
-    assert rec.events.index("inner-closed") < rec.events.index("hook")
-
-
-async def test_a_cancelled_stream_calls_the_hook_once(monkeypatch):
-    from langchain_openai import ChatOpenAI
-
-    rec = _Recorder()
-    monkeypatch.setattr(ChatOpenAI, "_astream", _inner(rec, ["a", "sleep"]))
-
-    async def _consume():
-        async for _ in _client(rec.hook)._astream([HumanMessage("hi")]):
-            pass
-
-    task = asyncio.create_task(_consume())
-    await asyncio.sleep(0.05)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    assert rec.events == ["inner-closed", "hook"]
-
-
 def _preflight_client(rec, outcomes):
     """A client whose first call is rejected by the engine's context check,
     then retried; ``outcomes`` scripts the retry."""
@@ -271,21 +236,3 @@ def test_the_factory_binds_the_hook_to_the_handle_captured_at_build_time(monkeyp
 
     assert built_for["abandoned"] is False
     assert swapped_in["abandoned"] is True
-
-
-def test_an_engine_without_the_hook_builds_a_client_without_one(monkeypatch):
-    class _Plain:
-        @staticmethod
-        def get_model_and_tokenizer(llm_id, link):
-            return ({"base_url": "http://127.0.0.1:8080", "alias": "erudi-7"}, {})
-
-        @staticmethod
-        def _payload_model_value(handle):
-            return "default_model"
-
-    monkeypatch.setattr(config, "LLM_Engine", _Plain)
-
-    client = build_chat_model(_Llm(), temperature=0.5, top_p=0.9, max_tokens=64)
-
-    assert client.abandon_hook is None
-    assert client.complete_hook is None

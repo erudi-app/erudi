@@ -1,7 +1,9 @@
 name: Quality
 
-# Tests on real models, run on the hosted runners. The workflow holds the MLX
-# integration suite: `pytest -m mlx_only`, the tests backend-ci deselects.
+# Tests against the real world, run on the hosted runners. The workflow holds
+# the MLX integration suite (`pytest -m mlx_only`, the tests backend-ci
+# deselects) and the contract of the Hugging Face mock against the real Hub
+# (`backend/tests/contract/test_hf_mock_contract.py`, a `network` test).
 #
 # NOT a required check, and it must never become one. Its jobs are skipped
 # when a pull request does not touch what they test (the `paths` job below),
@@ -21,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       purpose:
-        description: 'run: the MLX integration suite. calibrate: runs no test job (the integration suite does not run on calibrate).'
+        description: 'run: the MLX integration suite and the Hugging Face mock contract. calibrate: runs no test job (neither runs on calibrate).'
         type: choice
         options: [run, calibrate]
         default: run
@@ -53,6 +55,7 @@ jobs:
       contents: read
     outputs:
       mlx: ${{ steps.surface.outputs.mlx }}
+      hf: ${{ steps.surface.outputs.hf }}
     steps:
       # The inputs reach the shell through `env:` only, and are checked
       # before anything uses them. `frozen_from` fails closed: no job tests a
@@ -88,11 +91,15 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > changed.txt
+            git diff HEAD^1 HEAD -- backend/requirements > requirements.diff
             python3 scripts/ci/mlx_surface.py < changed.txt >> "$GITHUB_OUTPUT"
+            python3 scripts/ci/hf_surface.py changed.txt requirements.diff >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = workflow_dispatch ] && [ "$PURPOSE" = calibrate ]; then
             echo "mlx=false" >> "$GITHUB_OUTPUT"
+            echo "hf=false" >> "$GITHUB_OUTPUT"
           else
             echo "mlx=true" >> "$GITHUB_OUTPUT"
+            echo "hf=true" >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
@@ -229,3 +236,72 @@ jobs:
             backend/logs/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The Hugging Face mock the end-to-end suite downloads from
+  # (tools/inference-mock/hf_mock_server.py), held to the real Hub call for
+  # call: anonymous metadata and headers on a small public repository, never
+  # weights. Runs on pull requests that change huggingface_hub in
+  # backend/requirements/ or the mock (scripts/ci/hf_surface.py), on release
+  # tags and on dispatch. Advisory: a Hub that moved or is down is a warning
+  # annotation on the run, never a red check.
+  hf-mock-contract:
+    name: hf-mock-contract (ubuntu)
+    needs: paths
+    if: needs.paths.outputs.hf == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PYTHONUNBUFFERED: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      # Restore only, backend-ci's ubuntu entry: this job writes no cache.
+      - name: Restore backend-ci's pip cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: setup-python-Linux-x64-python-${{ steps.python.outputs.python-version }}-pip-${{ hashFiles('backend/requirements/**') }}
+          restore-keys: setup-python-Linux-x64-python-${{ steps.python.outputs.python-version }}-pip
+
+      # As backend-ci: the dev entrypoint within the versions of the Linux
+      # prod lock, so the contract runs on the huggingface_hub a release ships.
+      - name: Create venv & install requirements
+        run: |
+          python -m venv backend/venv
+          py=backend/venv/bin/python
+          $py -m pip install --upgrade pip wheel setuptools
+          $py scripts/ci/check_backend_lock.py constraints backend/requirements/lock/linux-cpu-prod.txt > backend/venv/lock-constraints.txt
+          $py -m pip install -r backend/requirements/entrypoints/dev/linux-cpu.txt -c backend/venv/lock-constraints.txt
+
+      - name: Hold the Hugging Face mock to the real Hub
+        id: contract
+        continue-on-error: true
+        env:
+          ERUDI_TEST_NETWORK: '1'
+        run: |
+          cd backend
+          venv/bin/python -m pytest tests/contract/test_hf_mock_contract.py -m network -q -rs
+
+      - name: Report a drift (advisory)
+        if: ${{ !cancelled() && steps.contract.outcome == 'failure' }}
+        run: |
+          echo "::warning title=Hugging Face mock contract (advisory)::The mock's answers differ from the real Hub's (or the Hub could not be reached). Read the step log, then update tools/inference-mock/hf_mock_server.py in the same pull request as the change that moved it."
+          echo "Hugging Face mock contract: failed (advisory), see the step log." >> "$GITHUB_STEP_SUMMARY"

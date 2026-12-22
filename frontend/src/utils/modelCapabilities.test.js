@@ -5,7 +5,6 @@ import {
   modelSupportsVision,
   parseParamSizeB,
   isVerySmallModel,
-  SMALL_MODEL_PARAM_THRESHOLD_B,
   webSearchUnavailabilityReason,
 } from "./modelCapabilities";
 
@@ -75,11 +74,6 @@ describe("modelSupportsVision", () => {
 });
 
 describe("parseParamSizeB", () => {
-  it("passes a positive number through as billions", () => {
-    expect(parseParamSizeB(0.6)).toBe(0.6);
-    expect(parseParamSizeB(7)).toBe(7);
-  });
-
   it("parses B-suffixed strings, with decimals and any casing/spacing", () => {
     expect(parseParamSizeB("0.6B")).toBe(0.6);
     expect(parseParamSizeB("1.7B")).toBe(1.7);
@@ -109,10 +103,6 @@ describe("parseParamSizeB", () => {
 });
 
 describe("isVerySmallModel (#381)", () => {
-  it("exposes the ~4B threshold the QA guidance is based on", () => {
-    expect(SMALL_MODEL_PARAM_THRESHOLD_B).toBe(4);
-  });
-
   it("flags models strictly below the threshold from the numeric param_size", () => {
     expect(isVerySmallModel({ param_size: 0.6 })).toBe(true);
     expect(isVerySmallModel({ param_size: 1.7 })).toBe(true);

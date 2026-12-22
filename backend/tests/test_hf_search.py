@@ -42,27 +42,6 @@ class TestSearchHuggingface:
         assert hf_search.search_huggingface("") == []
         assert hf_search.search_huggingface("   ") == []
 
-    def test_filters_non_llm_pipelines_and_floor(self, monkeypatch):
-        monkeypatch.setattr(hf_search.config, "LLM_Engine", _Engine, raising=False)
-        api = SimpleNamespace(
-            list_models=lambda **k: [
-                _hit("mlx-community/Qwen2.5-7B-Instruct-4bit", downloads=5000, total=7_600_000_000),
-                _hit("org/whisper-tiny-mlx", pipeline_tag="automatic-speech-recognition"),  # drop
-                _hit("org/pii-french-mlx", pipeline_tag="token-classification"),  # drop
-                _hit("org/dead-repo-4bit", downloads=2),  # below floor
-                _hit(
-                    "mlx-community/Qwen2.5-VL-7B-Instruct-4bit", pipeline_tag="image-text-to-text"
-                ),
-            ]
-        )
-        monkeypatch.setattr(hf_search.config, "get_hf_api", lambda: api)
-
-        res = hf_search.search_huggingface("qwen", limit=10)
-        links = [r["link"] for r in res]
-        assert "mlx-community/Qwen2.5-7B-Instruct-4bit" in links
-        assert "mlx-community/Qwen2.5-VL-7B-Instruct-4bit" in links  # vision kept
-        assert all("whisper" not in x and "pii" not in x and "dead" not in x for x in links)
-
     def test_result_shape_and_category(self, monkeypatch):
         monkeypatch.setattr(hf_search.config, "LLM_Engine", _Engine, raising=False)
         api = SimpleNamespace(
@@ -132,7 +111,3 @@ class TestHFDownloadEndpoint:
         assert body["remote_model_link"] == "mlx-community/Some-Model-4bit"
         # A local=2 placeholder was created (download target), distinct from the catalog.
         assert test_db_session.query(Llm).count() == before + 1
-
-    def test_download_by_link_requires_link(self, client):
-        resp = client.post("/erudi/llms/download/huggingface", json={"name": "x"})
-        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT

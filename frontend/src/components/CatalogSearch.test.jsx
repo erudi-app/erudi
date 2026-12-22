@@ -9,15 +9,11 @@ afterEach(cleanup);
 const input = () => screen.getByRole("searchbox", { name: "Search the catalog" });
 
 describe("CatalogSearch (#380)", () => {
-  it("renders a labelled search box with the catalog placeholder and no clear button when empty", () => {
-    render(<CatalogSearch value="" onChange={() => {}} />);
-    expect(input().getAttribute("placeholder")).toMatch(/Filter the catalog/);
-    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
-  });
-
-  it("forwards every keystroke to onChange", () => {
+  it("is a labelled search box with no clear button when empty, forwarding every keystroke", () => {
     const onChange = vi.fn();
     render(<CatalogSearch value="" onChange={onChange} />);
+    expect(input().getAttribute("placeholder")).toMatch(/Filter the catalog/);
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
     fireEvent.change(input(), { target: { value: "qwen" } });
     expect(onChange).toHaveBeenCalledWith("qwen");
   });

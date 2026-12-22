@@ -20,6 +20,7 @@ MOCK_DIR = Path(__file__).resolve().parents[2] / "tools" / "inference-mock"
 MOCK_SERVER = MOCK_DIR / "mock_server.py"
 MAKE_FIXTURE_GGUF = MOCK_DIR / "make_fixture_gguf.py"
 MAKE_FIXTURE_MLX = MOCK_DIR / "make_fixture_mlx.py"
+HF_MOCK_SERVER = MOCK_DIR / "hf_mock_server.py"
 
 KEY = "cd" * 32
 

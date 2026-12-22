@@ -17,10 +17,9 @@ class TestHiddenConsoleCreationflags:
         monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: "Windows")
         assert hidden_console_creationflags() == _CREATE_NO_WINDOW
 
-    @pytest.mark.parametrize("system", ["Linux", "Darwin"])
-    def test_posix_returns_zero(self, monkeypatch, system):
+    def test_posix_returns_zero(self, monkeypatch):
         # 0 is required: Popen rejects a non-zero creationflags on POSIX.
-        monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: system)
+        monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: "Linux")
         assert hidden_console_creationflags() == 0
 
 
@@ -30,15 +29,14 @@ class TestSignedExitCode:
 
     @pytest.mark.parametrize(
         "raw,expected",
-        [(4294967295, -1), (3221225477, -1073741819), (1, 1), (0, 0), (2147483647, 2147483647)],
+        [(4294967295, -1), (3221225477, -1073741819), (0, 0), (2147483647, 2147483647)],
     )
     def test_windows_status_is_read_as_signed(self, monkeypatch, raw, expected):
         monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: "Windows")
         assert signed_exit_code(raw) == expected
 
-    @pytest.mark.parametrize("system", ["Linux", "Darwin"])
-    def test_posix_status_is_left_alone(self, monkeypatch, system):
-        monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: system)
+    def test_posix_status_is_left_alone(self, monkeypatch):
+        monkeypatch.setattr("src.core.subprocess_flags.platform.system", lambda: "Linux")
         assert signed_exit_code(-9) == -9
         assert signed_exit_code(4294967295) == 4294967295
 

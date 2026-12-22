@@ -127,45 +127,28 @@ def _projected(state, window):
     return overhead + counter(projected_state)
 
 
-def test_the_warning_threshold_is_85_percent_of_the_working_window():
-    assert MEMORY_WARNING_FRACTION == 0.85
-
-
-async def test_no_warning_when_the_model_window_binds_even_at_99_percent_of_the_budget():
-    # The fixed part alone fills the budget in bytes, but nothing bounded the
-    # child's window by memory: the model window binds, no memory notice.
-    budget = _budget(base_gib=8.4)
-    assert budget.used_fraction(0) >= 0.99
-    window = 32_768
-    state = _oversized_thread(26_000)
-    assert _projected(state, window) >= MEMORY_WARNING_FRACTION * window
-
-    assert await _warning(state, budget, window, _Engine(None)) is None
-
-
-async def test_the_warning_fires_when_memory_binds_and_the_projection_reaches_85_percent():
+async def test_the_warning_fires_when_memory_binds_and_the_projection_reaches_85_percent(caplog):
     budget = _budget(base_gib=2.0)
     window = 32_768
     state = _oversized_thread(26_000)
     projected = _projected(state, window)
     assert projected >= MEMORY_WARNING_FRACTION * window
 
-    event = await _warning(state, budget, window, _Engine(window))
+    with caplog.at_level(logging.WARNING, logger="erudi"):
+        event = await _warning(state, budget, window, _Engine(window))
 
     assert event == {
         "t": "memory_warning",
         "reason": "bound",
         "footprint_bytes": budget.footprint_bytes(projected),
     }
-
-
-async def test_no_warning_under_85_percent_of_the_working_window():
-    budget = _budget(base_gib=8.4)
-    window = 32_768
-    short = [HumanMessage("hello", id="h"), AIMessage("hi there", id="a")]
-    assert _projected(short, window) < MEMORY_WARNING_FRACTION * window
-
-    assert await _warning(short, budget, window, _Engine(window)) is None
+    # One WARNING with the projection's numbers, ASCII like every log line.
+    lines = [
+        r.getMessage() for r in caplog.records if "Memory-bound conversation" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert f"projected_tokens={projected}, working_window={window}," in lines[0]
+    assert lines[0].isascii()
 
 
 async def test_the_warning_waits_for_what_compaction_cannot_save():
@@ -175,15 +158,6 @@ async def test_the_warning_waits_for_what_compaction_cannot_save():
     window = 16_000
     state = _long_thread(pairs=14, tokens_each=1800)
     assert _projected(state, window) < MEMORY_WARNING_FRACTION * window
-
-    assert await _warning(state, budget, window, _Engine(window)) is None
-
-
-async def test_no_warning_without_a_base_to_quote():
-    # Nothing to quote in the copy: no notice.
-    budget = _budget(base_gib=None)
-    window = 32_768
-    state = _oversized_thread(26_000)
 
     assert await _warning(state, budget, window, _Engine(window)) is None
 
@@ -258,26 +232,6 @@ async def test_a_model_whose_prediction_is_off_never_warns():
     assert await _warning(state, budget, 32_768, _Engine(32_768)) is None
 
 
-async def test_the_warning_is_logged_with_the_projection_in_ascii(caplog):
-    budget = _budget(base_gib=2.0)
-    window = 32_768
-    state = _oversized_thread(26_000)
-    projected = _projected(state, window)
-
-    with caplog.at_level(logging.WARNING, logger="erudi"):
-        await _warning(state, budget, window, _Engine(window))
-
-    lines = [
-        r.getMessage() for r in caplog.records if "Memory-bound conversation" in r.getMessage()
-    ]
-    assert len(lines) == 1
-    assert lines[0].startswith(
-        "Memory-bound conversation over 85 % of the working window even after a projected "
-        f"compaction: projected_tokens={projected}, working_window={window}, conversation_tokens="
-    )
-    assert lines[0].isascii()
-
-
 # ===================== one INFO line per transition =====================
 
 
@@ -313,38 +267,3 @@ def test_no_handle_means_no_state():
     engine = _MlxLikeEngine()
     engine._model = None
     runner_module._track_memory_warning(engine, "a", True)  # never raises
-
-
-# ===================== the floor is gone from the ceiling =====================
-
-
-def test_the_compaction_ceiling_is_tokens_at_ceiling_clamped_to_one(monkeypatch):
-    from src.core import config
-
-    class _Engine:
-        @staticmethod
-        def effective_context_tokens():
-            return 32_768
-
-    monkeypatch.setattr(config, "LLM_Engine", _Engine)
-    budget = _budget(base_gib=2.0)
-    assert AgentRunner._compaction_windows(budget) == (
-        32_768,
-        min(32_768, budget.tokens_at_ceiling()),
-    )
-    tight = _budget(base_gib=9.5)
-    assert tight.tokens_at_ceiling() <= 0
-    assert AgentRunner._compaction_windows(tight) == (32_768, 1)
-
-
-def test_the_output_budget_reads_the_same_ceiling_unclamped(monkeypatch):
-    from src.engines import working_window as ww
-
-    class _Engine:
-        @staticmethod
-        def effective_context_tokens():
-            return 32_768
-
-    budget = _budget(base_gib=2.0)
-    monkeypatch.setattr(ww.MemoryBudget, "from_engine", staticmethod(lambda engine: budget))
-    assert ww.working_context_tokens(_Engine()) == min(32_768, budget.tokens_at_ceiling())

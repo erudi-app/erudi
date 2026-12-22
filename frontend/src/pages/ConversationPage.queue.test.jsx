@@ -7,7 +7,10 @@ import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-libra
 // is written shows below that answer, marked as queued, until it becomes the
 // next turn; a click or Arrow Up in an empty composer brings it back to be
 // edited; a discreet notice says where it waits; a failed answer gives the
-// queue back to the composer.
+// queue back to the composer. Where a message goes, its mirror and what a
+// failure hands back are the store's (shared/turns/turnStore.queue.test.js);
+// the bubble's own controls and the notice's sentences are
+// components/QueuedMessage.test.jsx and components/QueueNotice.test.jsx.
 
 const { tracedFetchMock, navigateMock, locationMock, loggerMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -221,6 +224,10 @@ describe("a message queued in this conversation", () => {
     expect(describedBy(queued)).toContain(QUEUED);
     expect(queued.className).toContain("opacity-60");
     expect(precedes(screen.getByText("Partial"), queued)).toBe(true);
+    // The notice near the composer says where it waits, politely.
+    const status = await screen.findByText(notice("queuedHere"));
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.getAttribute("aria-live")).toBe("polite");
 
     // The answer grows: the queued message stays below it.
     act(() => queriesOf("7")[0].stream.push({ t: "answer", text: " and more" }));
@@ -262,29 +269,6 @@ describe("a message queued in this conversation", () => {
     expect(deletes[0]).toContain(mirrors[0].queue_id);
   });
 
-  it("comes back from the keyboard too (Enter on the focused message)", async () => {
-    await renderPage();
-    await startLive();
-    sendFromComposer("by keyboard");
-    const queued = await screen.findByRole("button", { name: "by keyboard" });
-    queued.focus();
-    fireEvent.keyDown(queued, { key: "Enter" });
-    await waitFor(() => expect(box().value).toBe("by keyboard"));
-    await waitFor(() => expect(document.activeElement).toBe(box()));
-  });
-
-  it("stays put when its text is being selected", async () => {
-    await renderPage();
-    await startLive();
-    sendFromComposer("select me");
-    const queued = await screen.findByRole("button", { name: "select me" });
-    fireEvent.mouseDown(queued, { clientX: 5, clientY: 5 });
-    fireEvent.click(queued, { clientX: 80, clientY: 5 });
-    await act(async () => {});
-    expect(getSnapshot("7").queue).toHaveLength(1);
-    expect(box().value).toBe("");
-  });
-
   it("Arrow Up in an empty composer brings back the LAST queued message only", async () => {
     await renderPage();
     await startLive();
@@ -310,24 +294,6 @@ describe("a message queued in this conversation", () => {
     fireEvent.keyDown(box(), { key: "ArrowUp" });
     await act(async () => {});
     expect(box().value).toBe("");
-  });
-
-  it("comes back into the composer, in order, when the answer fails", async () => {
-    await renderPage();
-    await startLive();
-    sendFromComposer("two");
-    sendFromComposer("three");
-    act(() => {
-      queriesOf("7")[0].stream.push(
-        { t: "turn", user_message_id: 2 },
-        { t: "error", text: "[ERROR_MESSAGE_SYSTEM] boom" },
-        { t: "done" }
-      );
-      queriesOf("7")[0].stream.end();
-    });
-    await waitFor(() => expect(box().value).toBe("two\n\nthree"));
-    expect(queriesOf("7")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "two" })).toBeNull();
   });
 
   it("comes back into its own conversation's draft when the page shows another one", async () => {
@@ -368,15 +334,6 @@ describe("a message whose question never reached the backend", () => {
 });
 
 describe("the notice near the composer", () => {
-  it("says the message is queued in this conversation", async () => {
-    await renderPage();
-    await startLive();
-    sendFromComposer("next");
-    const status = await screen.findByText(notice("queuedHere"));
-    expect(status.getAttribute("role")).toBe("status");
-    expect(status.getAttribute("aria-live")).toBe("polite");
-  });
-
   it("says, differently, that it waits behind another conversation", async () => {
     await renderPage();
     act(() => sendTurn("9", { question: "elsewhere" }));
@@ -417,35 +374,6 @@ describe("the notice near the composer", () => {
     await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
     expect(queriesOf("7")[0].body.question).toBe("after the arena");
     expect(getArenaSnapshot().running).toBe(false);
-  });
-
-  it("shows nothing for a message that starts at once", async () => {
-    await renderPage();
-    sendFromComposer("right away");
-    await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
-    expect(screen.queryByText(notice("queuedHere"))).toBeNull();
-    expect(mirrors).toHaveLength(0);
-  });
-
-  it("says a queued message the backend no longer held was not sent again", async () => {
-    await renderPage();
-    await startLive();
-    sendFromComposer("already settled");
-    await waitFor(() => expect(mirrors).toHaveLength(1));
-    act(() => {
-      queriesOf("7")[0].stream.push({ t: "done" });
-      queriesOf("7")[0].stream.end();
-    });
-    await waitFor(() => expect(queriesOf("7")).toHaveLength(2));
-    act(() => {
-      queriesOf("7")[1].stream.push(
-        { t: "error", text: "[ERROR_MESSAGE_SYSTEM] gone", refused: "queue_item_gone" },
-        { t: "done" }
-      );
-      queriesOf("7")[1].stream.end();
-    });
-    expect(await screen.findByText(notice("gone"))).toBeTruthy();
-    expect(screen.queryByText("[ERROR_MESSAGE_SYSTEM] gone")).toBeNull();
   });
 });
 

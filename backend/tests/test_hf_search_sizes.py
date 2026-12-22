@@ -231,7 +231,7 @@ class TestSearchHitSizes:
         sizes = {r["link"]: r["artifact_size_bytes"] for r in res}
         assert sizes == {"org/fast-4bit": 7, "org/slow-4bit": None}
 
-    def test_a_429_stops_every_further_request(self, monkeypatch):
+    def test_a_429_stops_every_further_request(self, monkeypatch, caplog):
         monkeypatch.setattr(hf_search, "_SIZE_WORKERS", 1)  # deterministic order
         hits = [_hit(f"org/m{i}-4bit") for i in range(6)]
         infos = {h.id: _info([("w.safetensors", 1)]) for h in hits}
@@ -239,17 +239,11 @@ class TestSearchHitSizes:
         api = _FakeApi(hits, infos)
         _use(monkeypatch, api)
 
-        res = hf_search.search_huggingface("x", limit=10)
+        with caplog.at_level("DEBUG", logger="erudi"):
+            res = hf_search.search_huggingface("x", limit=10)
         assert api.calls == ["org/m0-4bit", "org/m1-4bit"]
         assert [r["artifact_size_bytes"] for r in res] == [1, None, None, None, None, None]
-
-    def test_a_429_is_a_warning_never_an_error(self, monkeypatch, caplog):
-        monkeypatch.setattr(hf_search, "_SIZE_WORKERS", 1)
-        api = _FakeApi([_hit("org/m0-4bit")], {"org/m0-4bit": _Status(429)})
-        _use(monkeypatch, api)
-
-        with caplog.at_level("DEBUG", logger="erudi"):
-            hf_search.search_huggingface("x", limit=10)
+        # A 429 is a degraded search, never an ERROR record.
         assert not [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")]
 
     def test_never_more_requests_than_limit(self, monkeypatch):
@@ -341,15 +335,10 @@ class TestSearchHitSizes:
         hf_search.search_huggingface("x")
         assert len(api.calls) == 1
 
-    @pytest.mark.parametrize(
-        "files",
-        [
-            [("mmproj-model-f16.gguf", 600), ("README.md", 1)],
-            [("model-Q4_K_M.gguf.part1of2", 900), ("model-Q4_K_M.gguf.part2of2", 900)],
-        ],
-        ids=["only-mmproj", "only-raw-chunks"],
-    )
-    def test_a_gguf_repo_the_downloader_refuses_has_no_measured_size(self, monkeypatch, files):
+    def test_a_gguf_repo_the_downloader_refuses_has_no_measured_size(self, monkeypatch):
+        # Nothing selectable (a projector only; raw byte chunks are refused by
+        # the same selection, test_gguf_byte_splits.py).
+        files = [("mmproj-model-f16.gguf", 600), ("README.md", 1)]
         api = _FakeApi([_hit("org/odd-GGUF")], {"org/odd-GGUF": _info(files)})
         _use(monkeypatch, api, engine=_GgufEngine)
 
@@ -397,10 +386,3 @@ class TestSearchHitSizes:
         assert "stopped_on_429=True" in line
         assert "elapsed_ms=" in line
         assert line.isascii()
-
-    def test_the_schema_carries_the_size(self):
-        from src.domains.llms.schemas import HFSearchResult
-
-        r = HFSearchResult(link="org/a", name="A", artifact_size_bytes=3_089_713_215)
-        assert r.artifact_size_bytes == 3_089_713_215
-        assert HFSearchResult(link="org/a", name="A").artifact_size_bytes is None

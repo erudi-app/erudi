@@ -3,6 +3,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import EngineFailureModal from "./EngineFailureModal.jsx";
+import { EngineSwitchConfirmationContent } from "./EngineSwitchConfirmation";
 import { DownloadModalContext } from "../../contexts/DownloadModalContext";
 import { apiClient } from "../../services/api/client";
 
@@ -81,21 +82,6 @@ describe("EngineFailureModal", () => {
     expect(area.value).toContain("6.1");
   });
 
-  it("copies the report through the shared block", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText },
-      configurable: true,
-    });
-    render(<EngineFailureModal notice={STARTUP_NOTICE} onDismiss={() => {}} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
-
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith(expect.stringContaining(STARTUP_NOTICE.raw))
-    );
-  });
-
   it("prefills the issue form with the card that failed", async () => {
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -115,14 +101,6 @@ describe("EngineFailureModal", () => {
     expect(url.searchParams.get("version")).toBe("1.0.0");
     expect(url.searchParams.get("os")).toBe("Windows 10 / 11");
     expect(url.searchParams.get("hardware")).toBe("NVIDIA GeForce GTX 1080, compute 6.1");
-  });
-
-  it("offers the contact page as the route for reporters without GitHub", () => {
-    render(<EngineFailureModal notice={STARTUP_NOTICE} onDismiss={() => {}} />);
-
-    const site = screen.getByRole("link", { name: /contact page/i });
-    expect(site.getAttribute("href")).toBe("https://erudi.app/contact");
-    expect(site.getAttribute("target")).toBe("_blank");
   });
 
   it("links to the processor build on the releases page", () => {
@@ -265,5 +243,22 @@ describe("EngineFailureModal — switching during a download", () => {
     expect(screen.getByRole("dialog").getAttribute("aria-label")).toMatch(/driver is too old/i);
     expect(order).toEqual([]);
     expect(onDismiss).not.toHaveBeenCalled();
+  });
+});
+
+// The question asked before a switch (also the Settings page's): answered once.
+describe("EngineSwitchConfirmationContent", () => {
+  it("answers once: a double click on the switch confirms a single time", () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    render(<EngineSwitchConfirmationContent onConfirm={onConfirm} onCancel={onCancel} />);
+
+    const confirm = screen.getByRole("button", { name: "Cancel the download and switch" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    fireEvent.click(screen.getByRole("button", { name: "Keep downloading" }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });

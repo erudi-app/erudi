@@ -1,38 +1,23 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, cleanup } from "@testing-library/react";
 import InfoRow from "./InfoRow";
 
 afterEach(cleanup);
 
+// The label and value it renders are read by KnowledgeBasePage's rating tests;
+// what is left here is the rating's colour mark.
 describe("InfoRow", () => {
-  it("renders the label and value", () => {
-    render(<InfoRow label="Memory">16 GB</InfoRow>);
-    expect(screen.getByText("Memory")).toBeTruthy();
-    expect(screen.getByText("16 GB")).toBeTruthy();
-  });
-
-  it("uses header typography when isHeader is set", () => {
-    render(
-      <InfoRow label="CPU" isHeader>
-        M3 Pro
-      </InfoRow>
-    );
-    expect(screen.getByText("CPU").className).toContain("font-bold");
-  });
-
-  it("shows a colored bullet when provided", () => {
-    const { container } = render(
+  it("shows a colored bullet, unless an icon is given", () => {
+    const { container, rerender } = render(
       <InfoRow label="Status" bullet="bg-green-500">
         OK
       </InfoRow>
     );
     expect(container.querySelector(".bg-green-500")).not.toBeNull();
-  });
 
-  it("prefers the icon over the bullet", () => {
-    const { container } = render(
+    rerender(
       <InfoRow label="Status" bullet="bg-green-500" icon={<span data-icon="x" />}>
         OK
       </InfoRow>

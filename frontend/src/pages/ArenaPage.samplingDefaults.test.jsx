@@ -32,6 +32,9 @@ vi.mock("../components/HeaderBar", () => ({
       <button onClick={() => onLiveChange({ temperature: 1.3, topP: initialTopP })}>
         {`touch:${currentModel}`}
       </button>
+      <button onClick={() => onLiveChange({ temperature: initialTemperature, topP: 0.33 })}>
+        {`touchTopP:${currentModel}`}
+      </button>
     </div>
   ),
 }));
@@ -128,14 +131,17 @@ describe("ArenaPage per-model defaults", () => {
   });
 
   it("sends the value a user moved, and only in that panel", async () => {
+    // #218: a slider edit is live, no Apply step.
     await renderArena();
-    await waitFor(() => expect(panels()[0]).toBe("qwen3|0.9|0.7"));
+    await waitFor(() => expect(panels()).toEqual(["qwen3|0.9|0.7", "plain|0.4|0.5"]));
     fireEvent.click(screen.getByText("touch:qwen3"));
+    fireEvent.click(screen.getByText("touchTopP:plain"));
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(2));
     expect(bodyFor(1).temperature).toBe(1.3);
     expect(bodyFor(1).top_p).toBeNull();
     expect(bodyFor(2).temperature).toBeNull();
+    expect(bodyFor(2).top_p).toBe(0.33);
   });
 
   it("re-reads the defaults on a model change and forgets what was moved", async () => {

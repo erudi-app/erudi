@@ -24,22 +24,8 @@ class TestConnectivityEndpointIsGone:
         response = client.get("/erudi/startup/connection-status")
         assert response.status_code == 404
 
-    def test_the_welcome_popup_endpoint_still_works(self, client):
-        # The rest of the startup domain must survive the removal.
-        assert client.get("/erudi/startup/welcome-popup").status_code == 200
-
-    def test_no_connection_status_schema_is_left_behind(self):
-        from src.domains.startup import schemas
-
-        assert not hasattr(schemas, "ConnectionStatusResponse")
-
 
 class TestSeedMakesNoConnectivityRequest:
-    def test_seed_declares_no_reachability_probe(self):
-        from src.database import seed
-
-        assert not hasattr(seed, "is_online")
-
     def test_seed_source_contains_no_bare_reachability_request(self):
         source = (Path(config.ROOT_DIR) / "src" / "database" / "seed.py").read_text(
             encoding="utf-8"

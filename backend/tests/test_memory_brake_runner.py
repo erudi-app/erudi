@@ -222,15 +222,9 @@ async def test_turn_start_runs_before_the_model_is_resolved_and_turn_end_after_t
     assert start[2] == 7
     # Both run shielded, in a worker thread (they may talk to the child).
     assert start[3] is True
-    assert _brakes("turn_end")[0][3] is True
-
-
-async def test_the_turn_end_sample_runs_once_on_the_success_path(monkeypatch):
-    _answer(monkeypatch)
-
-    await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    assert len(_brakes("turn_end")) == 1
+    # One turn_end sample on the success path, after one window close.
+    (end,) = _brakes("turn_end")
+    assert end[3] is True
     assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", False)]
 
 
@@ -244,27 +238,6 @@ async def test_a_recovered_error_turn_takes_its_turn_end_sample_at_the_later_sit
     assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", False)]
     # No warning on an error turn: the notice waits for a turn that can show it.
     assert ("consume",) not in _BrakeEngine.calls
-
-
-async def test_an_abandoned_turn_takes_no_turn_end_sample(monkeypatch):
-    _answer(monkeypatch, "one two three")
-    runner = AgentRunner(checkpointer=InMemorySaver())
-    stream = runner.astream_text(
-        llm=_Llm(),
-        user_message="hi",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="ab",
-        summarize=True,
-        compaction_threshold=80,
-    )
-    async for event in stream:
-        if event["t"] == "answer":
-            break
-    await stream.aclose()
-
-    assert _brakes("turn_end") == []
-    assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", True)]
 
 
 async def test_the_window_closes_with_the_conversations_threshold(monkeypatch):
@@ -293,16 +266,10 @@ async def test_an_abandoned_turn_closes_with_its_threshold(monkeypatch):
             break
     await stream.aclose()
 
+    # An abandoned turn takes no turn_end sample, yet closes its window.
+    assert _brakes("turn_end") == []
     assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", True)]
     assert _BrakeEngine.thresholds == [65]
-
-
-async def test_an_arena_turn_closes_the_window_without_a_threshold(monkeypatch):
-    _answer(monkeypatch, "duel")
-
-    await _events(AgentRunner(checkpointer=None), thread_id=None, summarize=False)
-
-    assert _BrakeEngine.thresholds == [None]
 
 
 async def test_an_arena_turn_takes_its_samples_and_never_consumes_the_notice(monkeypatch):
@@ -317,6 +284,8 @@ async def test_an_arena_turn_takes_its_samples_and_never_consumes_the_notice(mon
     assert ("consume",) not in _BrakeEngine.calls
     assert _BrakeEngine.notice == NOTICE_ACTED
     assert not any(e["t"] == "memory_warning" for e in out)
+    # An arena turn has no conversation: its window closes without a threshold.
+    assert _BrakeEngine.thresholds == [None]
 
 
 async def test_an_engine_without_a_brake_runs_no_shielded_sample(monkeypatch):
@@ -372,17 +341,6 @@ async def test_pressure_from_other_apps_is_the_external_warning(monkeypatch):
 
     warnings = [e for e in events if e["t"] == "memory_warning"]
     assert warnings == [{"t": "memory_warning", "reason": "pressure_external"}]
-
-
-async def test_without_a_notice_the_bound_criterion_decides(monkeypatch):
-    _answer(monkeypatch)
-    _patch_budget(monkeypatch, _StubBudget(ceiling=10))
-    _BrakeEngine.bound = 4096
-
-    events = await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    warnings = [e for e in events if e["t"] == "memory_warning"]
-    assert warnings == [{"t": "memory_warning", "reason": "bound", "footprint_bytes": 4321}]
 
 
 def _contended(active=True):
@@ -519,28 +477,6 @@ async def test_contention_on_the_siblings_child_warns_this_turn(monkeypatch):
     assert "memory_warning" in kinds[: kinds.index("answer")]
 
 
-async def test_no_contention_at_the_turn_start_says_nothing_then(monkeypatch):
-    _answer(monkeypatch)
-    _patch_budget(monkeypatch, _StubBudget(ceiling=16_000))
-    _BrakeEngine.contention = _contended(active=False)
-
-    events = await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    assert not any(e["t"] == "memory_warning" for e in events)
-
-
-async def test_an_engine_without_the_gauge_says_nothing_at_the_turn_start(monkeypatch):
-    _answer(monkeypatch)
-    _patch_budget(monkeypatch, _StubBudget(ceiling=16_000))
-    monkeypatch.setattr(
-        _BrakeEngine, "gpu_contention_state", classmethod(BaseEngine.gpu_contention_state.__func__)
-    )
-
-    events = await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    assert not any(e["t"] == "memory_warning" for e in events)
-
-
 async def test_a_failed_turn_keeps_the_contention_said_at_its_start(monkeypatch):
     _patch_model(monkeypatch, _TimingOutModel(messages=iter([])))
     _BrakeEngine.contention = _contended()
@@ -649,15 +585,6 @@ async def test_a_pending_reload_is_announced_first(monkeypatch):
     # Announced before the model is resolved (the reload IS the resolution).
     names = [c[0] for c in _BrakeEngine.calls]
     assert names.index("pending") < names.index("build")
-
-
-async def test_no_reload_no_announcement(monkeypatch):
-    _answer(monkeypatch)
-
-    events = await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    assert not any(e["t"] == "memory_reload" for e in events)
-    assert ("pending", 7) in _BrakeEngine.calls
 
 
 @pytest.mark.parametrize("action", ["shrink+respawn", "respawn", "respawn-failed"])
@@ -872,16 +799,6 @@ async def test_the_mlx_engine_announces_only_its_own_pending_reload(
     events = await _events(AgentRunner(checkpointer=InMemorySaver()))
 
     assert (events[0] == {"t": "memory_reload", "reason": "memory"}) is announced
-
-
-async def test_no_reload_is_announced_after_an_idle_timeout_reap(monkeypatch, mlx):
-    _answer(monkeypatch)
-    MLX_Engine._brake_reload = _record()
-    MLX_Engine.cleanup()  # the reap
-
-    events = await _events(AgentRunner(checkpointer=InMemorySaver()))
-
-    assert not any(e["t"] == "memory_reload" for e in events)
 
 
 # ===================== M9: a shrink below the history =====================

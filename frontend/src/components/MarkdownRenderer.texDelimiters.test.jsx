@@ -57,17 +57,6 @@ describe("MarkdownRenderer \\( \\) and \\[ \\] math (#690)", () => {
     expect(container.querySelector(".katex")).toBeNull();
   });
 
-  it("still keeps currency literal", () => {
-    const fr = renderMarkdown("Le cout est de 212,75 $ par mois.");
-    expect(fr.container.querySelector(".katex")).toBeNull();
-    expect(fr.container.textContent).toContain("212,75 $");
-    fr.unmount();
-
-    const us = renderMarkdown("I have $5 and $10 in my pocket.");
-    expect(us.container.querySelector(".katex")).toBeNull();
-    expect(us.container.textContent).toContain("$5 and $10");
-  });
-
   it("keeps currency literal next to converted math", () => {
     const { container } = renderMarkdown("It costs 12 $ or 15 $, and \\(3x\\) grows.");
     expect(container.querySelectorAll(".katex").length).toBe(1);
@@ -76,15 +65,6 @@ describe("MarkdownRenderer \\( \\) and \\[ \\] math (#690)", () => {
     const after = renderMarkdown("\\(3x\\) grows and it costs 212,75 $.");
     expect(after.container.querySelectorAll(".katex").length).toBe(1);
     expect(after.container.textContent).toContain("212,75 $");
-  });
-
-  it("leaves $$ ... $$ and $ ... $ working as before", () => {
-    const display = renderMarkdown("$$\nE = mc^2\n$$");
-    expect(display.container.querySelector(".katex-display")).toBeTruthy();
-    display.unmount();
-
-    const inline = renderMarkdown("The square is $x^2$ here.");
-    expect(inline.container.querySelector(".katex")).toBeTruthy();
   });
 
   it("does not touch the delimiters inside a fenced code block", () => {

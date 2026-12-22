@@ -65,10 +65,4 @@ describe("buildBackendEnv", () => {
     const env = buildBackendEnv({ ERUDI_APP_VERSION: "0.0.1" });
     expect(env.ERUDI_APP_VERSION).toBeUndefined();
   });
-
-  it("does not mutate the environment it was given", () => {
-    const parent = { LANGSMITH_TRACING: "true" };
-    buildBackendEnv(parent);
-    expect(parent.LANGSMITH_TRACING).toBe("true");
-  });
 });

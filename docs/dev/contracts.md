@@ -6,7 +6,9 @@ the capability plan and the wire format of the inference children. A change to o
 until the matching file changes in the same pull request. This page lists each
 file, what turns it red, and how to update it when the change is intended.
 
-All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg.
+All of them run in the normal backend-ci pass (`pytest tests/`), on every OS leg,
+except the Hugging Face mock's contract against the real Hub, which needs the
+network ([below](#hugging-face-mock-contract)).
 
 | File | Holds | Test | Updated by |
 |---|---|---|---|
@@ -305,3 +307,37 @@ cd backend
 ERUDI_LLAMA_CONTRACT_SERVER=artifacts/llama-cpp/cpu/bin/llama-server \
   pytest tests/contract/test_real_llama_contract.py -rs
 ```
+
+## Hugging Face mock contract
+
+The end-to-end suite downloads its models from the Hugging Face mock
+(`tools/inference-mock/hf_mock_server.py`, its README's "The Hugging Face
+mock") instead of the Hub. Three tests hold it:
+
+| Test | Holds | Runs |
+|---|---|---|
+| `test_hf_mock.py` | the mock's routes, pagination, ranges, `ETag`, 429, holds, journal, strict 404, and the repositories `frontend/e2e/helpers/hfFixtures.js` names | backend-ci |
+| `test_hf_endpoint.py` | every Hub entry point of the backend (the search, the download, its cancel, a 429, the sampling hints, the e5 snapshot) sends its requests to `HF_ENDPOINT`: run in a fresh interpreter, every non-loopback name resolution refused, no route the mock does not know | backend-ci |
+| `contract/test_hf_mock_contract.py` | the mock answers the same calls as the real Hub with the same shapes: every JSON key it sends is the Hub's with the same type, the headers `huggingface_hub` reads are there in the same form, and `huggingface_hub` reads the same fields from both | `quality.yml`, job `hf-mock-contract` (below) |
+
+The contract is marked `network` and opt-in: it talks to the real Hub,
+anonymously, about `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (metadata, headers, one
+10-byte range of a text file; never weights). The `hf-mock-contract` job of
+`quality.yml` runs it on Ubuntu at every release tag, on dispatch, and on a
+pull request whose diff adds or removes a line naming `huggingface_hub` in
+`backend/requirements/` or changes the mock, its contract test or
+`scripts/ci/hf_surface.py` (which decides). It is advisory: a failure is a
+warning annotation and a line in the job summary, never a red check, and the
+job never runs in the merge queue nor at night.
+
+When it fails, read which call drifted. A Hub that changed a shape the app
+reads: update the mock (and its unit tests) to the Hub's new answer in the
+pull request that meets it. A `huggingface_hub` upgrade that calls a route the
+mock does not serve shows first in `test_hf_endpoint.py` (an `unknown_route`
+in the journal), in backend-ci. Locally:
+
+```bash
+cd backend
+ERUDI_TEST_NETWORK=1 pytest tests/contract/test_hf_mock_contract.py -m network -rs
+```
+

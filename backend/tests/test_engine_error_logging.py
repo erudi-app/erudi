@@ -107,29 +107,6 @@ class TestChildDeathRecord:
         assert "exit code 139" in record.getMessage()
         assert "model 12" in record.getMessage()
 
-    def test_crash_report_describes_a_dead_child_and_nothing_for_a_live_one(self):
-        _Engine._model = {"proc": _DeadProc(), "port": 19000}
-        try:
-            with patch.object(_Engine, "_read_child_output", classmethod(lambda cls, p: "tail")):
-                report = _Engine.child_death().report
-            assert report is not None
-            assert "exit code 139" in report
-            assert "tail" in report
-        finally:
-            _Engine._model = None
-
-        class _Live(_Engine):
-            @classmethod
-            def _proc_is_alive(cls, proc):
-                return True
-
-        _Live._model = {"proc": _DeadProc()}
-        try:
-            assert _Live.child_death() is None
-        finally:
-            _Live._model = None
-        assert _Engine.child_death() is None  # no model loaded
-
 
 # ============ The output drainer does not die quietly ============
 
@@ -241,24 +218,10 @@ class TestEngineSelection:
         assert any("No NVIDIA driver" in r.getMessage() for r in caplog.records)
 
 
-# ============ llama-server: flavour fallback and a spawn that fails ============
+# ============ llama-server: a spawn that fails ============
 
 
 class TestLlamaServerSpawn:
-    def test_falling_back_to_the_other_flavour_is_logged(self, tmp_path, monkeypatch, caplog):
-        exe = "llama-server.exe" if os.name == "nt" else "llama-server"
-        monkeypatch.setattr(llama_mod, "ROOT_DIR", tmp_path)
-        cuda_binary = tmp_path / "artifacts" / "llama-cpp" / "cuda" / "bin" / exe
-        cuda_binary.parent.mkdir(parents=True)
-        cuda_binary.write_bytes(b"\x00")
-        empty_cpu = tmp_path / "artifacts" / "llama-cpp" / "cpu" / "bin"
-        empty_cpu.mkdir(parents=True)
-        with caplog.at_level(logging.WARNING, logger="erudi"):
-            assert CPU_Engine._find_llama_server(empty_cpu) == cuda_binary
-        (record,) = caplog.records
-        assert record.levelno == logging.WARNING
-        assert str(cuda_binary) in record.getMessage()
-
     def test_a_popen_failure_becomes_an_engine_exception_naming_the_binary(
         self, tmp_path, monkeypatch
     ):

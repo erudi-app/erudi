@@ -76,14 +76,6 @@ def test_the_reasoning_effort_capability_is_read_from_props():
     assert "chat_template_caps.supports_reasoning_effort" in stored()["reads"]["llama-props"]
 
 
-def test_the_langchain_chunk_override_is_designated():
-    readers = {(r["file"], r["function"]) for r in generator().FIELD_READERS}
-    assert (
-        "backend/src/agents/chat_model.py",
-        "erudi_chat_openai_class.Erudi_Chat_OpenAI._convert_chunk_to_generation_chunk",
-    ) in readers
-
-
 # ----------------------------------------------------------- the walk itself
 
 

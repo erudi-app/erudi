@@ -73,7 +73,10 @@ def _seeder(monkeypatch, hf_api) -> Model_Seeder:
     monkeypatch.setattr(
         seeder,
         "discover_instruct_models",
-        lambda org, model_type: [Model_Config("Test-7B", "org/test-7b", model_type)],
+        lambda org, model_type: [
+            Model_Config("Broken-7B", "org/broken-7b", model_type),
+            Model_Config("Test-7B", "org/test-7b", model_type),
+        ],
     )
     return seeder
 
@@ -93,6 +96,7 @@ def test_formatter_propagates_instead_of_returning_an_error_string():
 def test_formatter_healthy_payload_is_unchanged():
     out = format_model_info_metadata(_healthy_info("org/test-7b"), _Size(), True)
     assert out.startswith("Model ID: org/test-7b")
+    assert "Author: org" in out
     assert "Size: 1 GB" in out
     assert ERROR_PREFIX not in out
 
@@ -103,36 +107,27 @@ def test_formatter_healthy_payload_is_unchanged():
 
 
 @pytest.mark.unit
-class TestBaseCatalog:
-    def test_broken_metadata_skips_the_model_and_logs_the_repo(self, monkeypatch, caplog):
-        seeder = _seeder(
-            monkeypatch,
-            SimpleNamespace(model_info=lambda link: _BrokenInfo(id=link)),
-        )
-        with caplog.at_level(logging.WARNING, logger="erudi"):
-            rows = seeder.build_base_models([("org", "test", "test")])
+def test_base_catalog_skips_a_broken_model_logs_its_repo_and_seeds_the_rest(monkeypatch, caplog):
+    def model_info(link):
+        return _BrokenInfo(id=link) if "broken" in link else _healthy_info(link)
 
-        assert rows == []
-        # The catalog goes on without the model: a skipped row is a WARNING,
-        # with the traceback attached so the broken payload can be traced.
-        assert any(
-            r.levelno == logging.WARNING
-            and "org/test-7b" in r.message
-            and "hub payload broken" in r.message
-            and r.exc_info
-            for r in caplog.records
-        )
-
-    def test_healthy_model_is_seeded_with_real_metadata(self, monkeypatch):
-        seeder = _seeder(
-            monkeypatch,
-            SimpleNamespace(model_info=lambda link: _healthy_info(link)),
-        )
+    seeder = _seeder(monkeypatch, SimpleNamespace(model_info=model_info))
+    with caplog.at_level(logging.WARNING, logger="erudi"):
         rows = seeder.build_base_models([("org", "test", "test")])
 
-        assert [r.link for r in rows] == ["quanter/test-7b-GGUF"]
-        assert rows[0].model_metadata.startswith("Model ID: org/test-7b")
-        assert ERROR_PREFIX not in rows[0].model_metadata
+    # The catalog goes on without the broken model, and only without it.
+    assert [r.link for r in rows] == ["quanter/test-7b-GGUF"]
+    assert rows[0].model_metadata.startswith("Model ID: org/test-7b")
+    assert ERROR_PREFIX not in rows[0].model_metadata
+    # A skipped row is a WARNING, with the traceback attached so the broken
+    # payload can be traced.
+    assert any(
+        r.levelno == logging.WARNING
+        and "org/broken-7b" in r.message
+        and "hub payload broken" in r.message
+        and r.exc_info
+        for r in caplog.records
+    )
 
 
 # =====================================================================
@@ -165,27 +160,22 @@ class TestDerivedCatalog:
         )
         return Model_Seeder(db=None, hf_api=api)
 
-    def test_broken_metadata_skips_the_model_and_logs_the_repo(self, monkeypatch, caplog):
-        seeder = self._seeder(monkeypatch, [_hit("bartowski/Broken-8B-GGUF", _BrokenInfo)])
+    def test_a_broken_model_is_skipped_and_logged_and_the_rest_seeded(self, monkeypatch, caplog):
+        seeder = self._seeder(
+            monkeypatch,
+            [_hit("bartowski/Broken-8B-GGUF", _BrokenInfo), _hit("bartowski/Qwen3-8B-GGUF")],
+        )
         with caplog.at_level(logging.WARNING, logger="erudi"):
             rows = seeder.build_derived_models(
                 [Search_Config(search_term="", model_type="community", default_param_size=7.0)]
             )
 
-        assert rows == []
+        assert [r.link for r in rows] == ["bartowski/Qwen3-8B-GGUF"]
+        assert rows[0].model_metadata.startswith("Model ID: bartowski/Qwen3-8B-GGUF")
+        assert ERROR_PREFIX not in rows[0].model_metadata
         assert any(
             r.levelno >= logging.WARNING
             and "bartowski/Broken-8B-GGUF" in r.message
             and "hub payload broken" in r.message
             for r in caplog.records
         )
-
-    def test_healthy_model_is_seeded_with_real_metadata(self, monkeypatch):
-        seeder = self._seeder(monkeypatch, [_hit("bartowski/Qwen3-8B-GGUF")])
-        rows = seeder.build_derived_models(
-            [Search_Config(search_term="", model_type="community", default_param_size=7.0)]
-        )
-
-        assert [r.link for r in rows] == ["bartowski/Qwen3-8B-GGUF"]
-        assert rows[0].model_metadata.startswith("Model ID: bartowski/Qwen3-8B-GGUF")
-        assert ERROR_PREFIX not in rows[0].model_metadata

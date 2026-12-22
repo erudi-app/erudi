@@ -31,20 +31,17 @@ const openPanel = () =>
   fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
 
 describe("ConversationHeader export", () => {
-  it("offers the export in the settings panel, labelled in words, with no slash name", () => {
-    renderHeader({ onExport: vi.fn() });
+  it("offers the export in the settings panel, labelled in words, and runs it, not a command", () => {
+    const onExport = vi.fn();
+    const onCommand = vi.fn();
+    renderHeader({ onExport, onCommand });
     expect(screen.queryByRole("button", { name: "Export as Markdown" })).toBeNull();
     openPanel();
     const button = screen.getByRole("button", { name: "Export as Markdown" });
     expect(button.textContent).not.toContain("/");
-  });
-
-  it("runs the export when pressed", () => {
-    const onExport = vi.fn();
-    renderHeader({ onExport });
-    openPanel();
-    fireEvent.click(screen.getByRole("button", { name: "Export as Markdown" }));
+    fireEvent.click(button);
     expect(onExport).toHaveBeenCalledTimes(1);
+    expect(onCommand).not.toHaveBeenCalled();
   });
 
   it("is disabled while the page says a turn is running, and does nothing then", () => {
@@ -61,13 +58,5 @@ describe("ConversationHeader export", () => {
     renderHeader();
     openPanel();
     expect(screen.queryByRole("button", { name: "Export as Markdown" })).toBeNull();
-  });
-
-  it("is not sent to the command runner", () => {
-    const onCommand = vi.fn();
-    renderHeader({ onExport: vi.fn(), onCommand });
-    openPanel();
-    fireEvent.click(screen.getByRole("button", { name: "Export as Markdown" }));
-    expect(onCommand).not.toHaveBeenCalled();
   });
 });

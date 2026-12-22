@@ -45,24 +45,20 @@ describe("HeaderBar settings bounds (#136)", () => {
     expect(topP.getAttribute("max")).toBe("1");
   });
 
-  it("offers no output-budget control", async () => {
-    renderBar();
-    openSettings();
-
-    await screen.findAllByRole("slider");
-    expect(screen.queryByRole("spinbutton")).toBeNull();
-  });
-
-  it("emits temperature above the old 1.0 cap via onLiveChange", async () => {
+  it("emits temperature above the old 1.0 cap, then diversity, live via onLiveChange", async () => {
     const onLiveChange = vi.fn();
     renderBar({ onLiveChange });
     openSettings();
 
-    const [temperature] = await screen.findAllByRole("slider");
+    const [temperature, topP] = await screen.findAllByRole("slider");
     fireEvent.change(temperature, { target: { value: "1.8" } });
 
     expect(onLiveChange).toHaveBeenLastCalledWith(expect.objectContaining({ temperature: 1.8 }));
     // The value badge reflects the above-1.0 value.
     expect(screen.getByText("1.80")).toBeTruthy();
+
+    fireEvent.change(topP, { target: { value: "0.33" } });
+    expect(onLiveChange).toHaveBeenLastCalledWith({ temperature: 1.8, topP: 0.33 });
+    expect(screen.getByText("0.33")).toBeTruthy();
   });
 });

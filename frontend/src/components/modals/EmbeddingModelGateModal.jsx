@@ -13,7 +13,11 @@ import { GATE } from "../../utils/embeddingGate";
 export default function EmbeddingModelGateModal({ state, error, onDownload, onLeave, onClose }) {
   const { t } = useTranslation();
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-md">
+    <div
+      data-testid="embedding-gate"
+      data-state={state}
+      className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-md"
+    >
       <div className="w-[92%] max-w-md rounded-2xl border border-[#385B4F] bg-[#0e2621] p-6 text-white shadow-2xl">
         {state === GATE.PROMPT && (
           <>
@@ -30,6 +34,7 @@ export default function EmbeddingModelGateModal({ state, error, onDownload, onLe
                 {t("downloads:embeddingGate.notNow")}
               </button>
               <button
+                data-testid="embedding-gate-download"
                 onClick={onDownload}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500"
               >
@@ -55,6 +60,7 @@ export default function EmbeddingModelGateModal({ state, error, onDownload, onLe
             <p className="mb-6 text-sm text-gray-300">{t("downloads:embeddingGate.doneBody")}</p>
             <div className="flex justify-end">
               <button
+                data-testid="embedding-gate-close"
                 onClick={onClose}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500"
               >
@@ -80,6 +86,7 @@ export default function EmbeddingModelGateModal({ state, error, onDownload, onLe
                 {t("downloads:embeddingGate.notNow")}
               </button>
               <button
+                data-testid="embedding-gate-download"
                 onClick={onDownload}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500"
               >

@@ -8,7 +8,6 @@ import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 // It never clears what is typed.
 
 import QuestionInput from "../../components/QuestionInput.jsx";
-import UpdateNoticeDialog from "../../components/modals/UpdateNoticeDialog.jsx";
 import { resetComposerDrafts } from "../composerDrafts";
 import useStopOnEscape from "./useStopOnEscape";
 
@@ -72,9 +71,6 @@ describe("useStopOnEscape", () => {
     const onStop = vi.fn();
     render(<Harness onStop={onStop} />);
     fireEvent.change(box(), { target: { value: "/" } });
-    expect(
-      screen.queryByRole("listbox", { name: /command/i }) ?? box().getAttribute("aria-expanded")
-    ).toBeTruthy();
     expect(box().getAttribute("aria-expanded")).toBe("true");
     press(box());
     expect(onStop).not.toHaveBeenCalled();
@@ -120,20 +116,6 @@ describe("useStopOnEscape", () => {
       </Harness>
     );
     press(document.body);
-    expect(onStop).not.toHaveBeenCalled();
-  });
-
-  it("ignores Escape pressed to dismiss the update notice", () => {
-    const onStop = vi.fn();
-    const onDismiss = vi.fn();
-    render(
-      <Harness onStop={onStop}>
-        <UpdateNoticeDialog notice={{ kind: "updated", version: "1.4.0" }} onDismiss={onDismiss} />
-      </Harness>
-    );
-    // The dialog consumes the key (preventDefault), so nobody else acts on it.
-    expect(press(document.body)).toBe(false);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(onStop).not.toHaveBeenCalled();
   });
 

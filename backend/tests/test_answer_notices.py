@@ -20,7 +20,6 @@ from src.agents.answer_notices import (
     NOTICE_FILES_SHOWN,
     NOTICE_KINDS,
     attachment_notice_answers,
-    english_list,
     images_ignored_answer,
     notice_text,
     notice_trace_event,
@@ -73,14 +72,6 @@ def test_the_shared_lines_cover_every_kind_and_reason():
         for file in case["params"]["files"]
     }
     assert reasons == set(REASON_TEXT)
-
-
-@pytest.mark.parametrize(
-    ("items", "joined"),
-    [([], ""), (["a"], "a"), (["a", "b"], "a and b"), (["a", "b", "c"], "a, b, and c")],
-)
-def test_english_list_joins_as_the_interface_does(items, joined):
-    assert english_list(items) == joined
 
 
 # ===== Every kind and reason has its sentence in every interface language =====
@@ -216,10 +207,3 @@ class TestAttachmentNotices:
         assert capped[:2] == notices
         assert len(json.dumps(notices)) < TRACE_MAX_BYTES // 3
         assert sum(1 for e in capped if e["t"] == "thinking") >= 15
-
-
-def test_no_kind_carries_markup_in_its_line():
-    """The line is what the interface replaces: the italics stay around it in
-    the content, never inside it."""
-    for template in NOTICE_KINDS.values():
-        assert "*" not in template

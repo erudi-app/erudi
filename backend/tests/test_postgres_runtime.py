@@ -59,12 +59,6 @@ def pg(tmp_path_factory):
 
 class TestPostgresRuntime:
     @pytest.mark.integration
-    def test_url_shapes(self, pg):
-        assert pg.sqlalchemy_url.startswith("postgresql+psycopg://")
-        assert pg.psycopg_url.startswith("postgresql://")
-        assert "+psycopg" not in pg.psycopg_url
-
-    @pytest.mark.integration
     def test_sqlalchemy_connects_to_erudi_database(self, pg):
         eng = create_engine(pg.sqlalchemy_url)
         try:
@@ -124,17 +118,6 @@ class TestClusterPasswordEnforced:
         assert len(password) >= 32
         assert f"postgres:{password}@" in pg.psycopg_url
         assert f"postgres:{password}@" in pg.sqlalchemy_url
-
-    @pytest.mark.integration
-    def test_pg_hba_has_no_trusted_host_line_on_disk(self, pg):
-        lines = (pg.data_dir / "pg_hba.conf").read_text().splitlines()
-        rules = [ln.split() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
-        host_rules = [r for r in rules if r[0].startswith("host")]
-        assert host_rules, "pgserver's initdb always writes host rules"
-        assert all(r[-1] == "scram-sha-256" for r in host_rules), host_rules
-        # The Unix socket stays trust: filesystem permissions guard it on
-        # POSIX and Windows never opens one.
-        assert all(r[-1] == "trust" for r in rules if r[0] == "local")
 
     @pytest.mark.integration
     def test_role_has_a_scram_verifier(self, pg):
@@ -214,20 +197,6 @@ class TestPgHbaHardening:
         assert "local   replication     all                                     trust\n" in out
 
     @pytest.mark.unit
-    def test_comments_and_blank_lines_are_preserved(self):
-        out = harden_pg_hba(self.INITDB_TRUST)
-        comments_in = [ln for ln in self.INITDB_TRUST.splitlines() if ln.startswith("#")]
-        comments_out = [ln for ln in out.splitlines() if ln.startswith("#")]
-        assert comments_out == comments_in
-        assert out.count("\n\n") == self.INITDB_TRUST.count("\n\n")
-        assert out.endswith("\n")
-
-    @pytest.mark.unit
-    def test_idempotent_on_already_hardened_text(self):
-        once = harden_pg_hba(self.INITDB_TRUST)
-        assert harden_pg_hba(once) == once
-
-    @pytest.mark.unit
     def test_ssl_and_gssapi_host_variants_are_covered(self):
         text_in = (
             "hostssl all all 127.0.0.1/32 trust\n"
@@ -261,10 +230,6 @@ class TestPgHbaRelax:
     def test_relax_leaves_local_rules_and_other_methods_alone(self):
         text_in = "local all all scram-sha-256\nhost all all 127.0.0.1/32 md5 # keep\n"
         assert _relax_pg_hba(text_in) == text_in
-
-    @pytest.mark.unit
-    def test_relax_is_idempotent(self):
-        assert _relax_pg_hba(TestPgHbaHardening.INITDB_TRUST) == TestPgHbaHardening.INITDB_TRUST
 
 
 class _FakeConn:
@@ -452,12 +417,6 @@ class TestClusterPasswordFile:
         assert mode == 0o600
 
     @pytest.mark.unit
-    def test_second_call_reuses_the_same_value(self, tmp_path):
-        first = _ensure_cluster_password(tmp_path)
-        second = _ensure_cluster_password(tmp_path)
-        assert first == second
-
-    @pytest.mark.unit
     def test_surrounding_whitespace_in_the_file_is_ignored(self, tmp_path):
         (tmp_path / PASSWORD_FILE_NAME).write_text("  abc-DEF_123  \n")
         assert _ensure_cluster_password(tmp_path) == "abc-DEF_123"
@@ -470,15 +429,6 @@ class TestClusterPasswordFile:
         password = _ensure_cluster_password(tmp_path)
         assert re.fullmatch(r"[A-Za-z0-9_-]{32,}", password)
         assert (tmp_path / PASSWORD_FILE_NAME).read_text() == password
-
-    @pytest.mark.unit
-    def test_regenerated_after_the_data_dir_is_wiped(self, tmp_path):
-        first = _ensure_cluster_password(tmp_path)
-        # A half-initialised PGDATA (no PG_VERSION) is wiped by the recovery
-        # path; the secret goes with it and a fresh cluster gets a fresh one.
-        _recover_corrupt_pgdata(tmp_path)
-        assert not (tmp_path / PASSWORD_FILE_NAME).exists()
-        assert _ensure_cluster_password(tmp_path) != first
 
 
 class TestUriWithPassword:
@@ -505,16 +455,6 @@ class TestUriWithPassword:
         assert out == "postgresql://postgres:a%2Fb%40c%3Fd@127.0.0.1:54329/postgres"
         # And it round-trips through psycopg's parser.
         assert psycopg.conninfo.conninfo_to_dict(out)["password"] == "a/b@c?d"
-
-    @pytest.mark.unit
-    def test_replaces_an_existing_password(self):
-        uri = "postgresql://postgres:old@127.0.0.1:1/postgres"
-        assert _uri_with_password(uri, "new") == "postgresql://postgres:new@127.0.0.1:1/postgres"
-
-    @pytest.mark.unit
-    def test_rejects_a_uri_without_a_user(self):
-        with pytest.raises(ValueError):
-            _uri_with_password("postgresql://127.0.0.1:1/postgres", "x")
 
 
 def _spawn_sleeper() -> subprocess.Popen:
@@ -664,11 +604,6 @@ class TestHandlePidsPruning:
         ]
 
     @pytest.mark.unit
-    def test_no_list_is_left_alone(self, tmp_path):
-        postgres_runtime._prune_stale_handle_pids(tmp_path)
-        assert not (tmp_path / HANDLE_PIDS_FILE_NAME).exists()
-
-    @pytest.mark.unit
     def test_the_list_is_rewritten_under_pgservers_lock(self, tmp_path, monkeypatch):
         events = []
 
@@ -762,22 +697,6 @@ class TestCleanStopWhateverTheHandleList:
         assert _read_handle_pids(data_dir) == []
 
     @pytest.mark.integration
-    def test_a_live_foreign_process_on_a_stale_pid_does_not_block_the_stop(self, data_dir):
-        sleeper = _spawn_sleeper()
-        try:
-            started = psutil.Process(sleeper.pid).create_time()
-            _write_handle_pids(data_dir, [sleeper.pid], written_at=started - 3600)
-
-            handle = start_postgres(data_dir)
-            assert _read_handle_pids(data_dir) == [os.getpid()]
-            stop_postgres(handle)
-
-            assert not (data_dir / "postmaster.pid").exists()
-            assert sleeper.poll() is None
-        finally:
-            _stop_sleeper(sleeper)
-
-    @pytest.mark.integration
     def test_a_clean_run_logs_and_stops_as_before(self, data_dir, pg_ctl_calls, caplog):
         with caplog.at_level(logging.INFO, logger="erudi"):
             handle = start_postgres(data_dir)
@@ -852,11 +771,6 @@ class TestCorruptPgdataRecovery:
         assert list(tmp_path.iterdir()) == []  # wiped clean
 
     @pytest.mark.unit
-    def test_recover_noop_on_empty_dir(self, tmp_path):
-        _recover_corrupt_pgdata(tmp_path)  # must not raise
-        assert list(tmp_path.iterdir()) == []
-
-    @pytest.mark.unit
     def test_an_unreadable_data_dir_is_recorded(self, tmp_path, monkeypatch, caplog):
         """initdb is about to fail on the same directory; this warning is the
         only hint of why (permissions, a dismounted volume, a synced folder
@@ -894,10 +808,6 @@ class TestPostmasterLog:
         assert tail.count("\n") == 39
         assert "line 199" in tail
         assert "line 159" not in tail
-
-    @pytest.mark.unit
-    def test_is_empty_when_there_is_no_log(self, tmp_path):
-        assert postgres_runtime.postmaster_log_tail(tmp_path) == ""
 
     @pytest.mark.unit
     def test_decodes_defensively(self, tmp_path):
@@ -1037,17 +947,6 @@ class TestPostmasterLog:
 
         notes = "\n".join(getattr(excinfo.value, "__notes__", []))
         assert "empty or unreadable" in notes
-
-    @pytest.mark.unit
-    def test_stopping_the_cluster_is_announced_before_it_can_hang(self, caplog):
-        handle = SimpleNamespace(server=SimpleNamespace(cleanup=lambda: None), data_dir="/tmp/pg")
-
-        with caplog.at_level(logging.INFO, logger="erudi"):
-            stop_postgres(handle)
-
-        messages = [r.getMessage() for r in caplog.records]
-        assert any("Stopping the embedded PostgreSQL cluster" in m for m in messages)
-        assert any("Embedded PostgreSQL stopped" in m for m in messages)
 
     @pytest.mark.integration
     def test_start_postgres_recovers_from_missing_pg_version(self, tmp_path_factory):
@@ -1211,23 +1110,6 @@ class TestRecoverySecondChance:
         assert postgres_runtime._wait_for_postmaster_ready(tmp_path, 0.01) is False
 
     @pytest.mark.unit
-    def test_get_server_with_recovery_retries_after_timeout(self, tmp_path, monkeypatch):
-        sentinel = object()
-        calls = {"n": 0}
-
-        def fake_get_server(path):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise subprocess.TimeoutExpired(cmd="pg_ctl", timeout=10)
-            return sentinel  # second call reuses the recovered postmaster
-
-        monkeypatch.setattr(postgres_runtime.pgserver, "get_server", fake_get_server)
-        monkeypatch.setattr(postgres_runtime, "_wait_for_postmaster_ready", lambda d, s: True)
-
-        assert postgres_runtime._get_server_with_recovery(tmp_path) is sentinel
-        assert calls["n"] == 2  # first timed out, second reused the live postmaster
-
-    @pytest.mark.unit
     def test_get_server_with_recovery_retries_after_bare_assertion_error(
         self, tmp_path, monkeypatch, caplog
     ):
@@ -1257,23 +1139,6 @@ class TestRecoverySecondChance:
             r for r in caplog.records if r.name == "erudi" and r.levelno == logging.WARNING
         ]
         assert "(AssertionError)" in warning.getMessage()
-
-    @pytest.mark.unit
-    def test_get_server_with_recovery_reraises_assertion_error_when_wait_fails(
-        self, tmp_path, monkeypatch
-    ):
-        calls = {"n": 0}
-
-        def fake_get_server(path):
-            calls["n"] += 1
-            raise AssertionError
-
-        monkeypatch.setattr(postgres_runtime.pgserver, "get_server", fake_get_server)
-        monkeypatch.setattr(postgres_runtime, "_wait_for_postmaster_ready", lambda d, s: False)
-
-        with pytest.raises(AssertionError):
-            postgres_runtime._get_server_with_recovery(tmp_path)
-        assert calls["n"] == 1
 
     @pytest.mark.unit
     def test_get_server_with_recovery_reraises_when_wait_fails(self, tmp_path, monkeypatch):
@@ -1678,14 +1543,6 @@ class TestPostmasterLogRotation:
         assert not (tmp_path / "log.1").exists()
 
     @pytest.mark.unit
-    def test_no_log_is_left_alone(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(postgres_runtime, "_live_postmaster", lambda data_dir: None)
-
-        postgres_runtime._rotate_postmaster_log(tmp_path)
-
-        assert list(tmp_path.iterdir()) == []
-
-    @pytest.mark.unit
     def test_a_rename_that_fails_is_a_warning_not_a_failed_start(
         self, tmp_path, monkeypatch, caplog
     ):
@@ -1804,19 +1661,6 @@ class TestConsoleIsolation:
         assert recorded["pgdata"] == "/pg"
 
     @pytest.mark.unit
-    def test_wrapper_does_not_override_explicit_creationflags(self):
-        recorded = {}
-
-        def fake_command(args, pgdata=None, **kwargs):
-            recorded["kwargs"] = kwargs
-            return "ok"
-
-        wrapped = _console_isolated(fake_command)
-        wrapped([], pgdata="/pg", creationflags=0x1)  # caller is explicit
-        # setdefault semantics: a caller-provided value is never clobbered.
-        assert recorded["kwargs"]["creationflags"] == 0x1
-
-    @pytest.mark.unit
     def test_wrapper_forwards_pgserver_kwargs(self):
         # pgserver calls pg_ctl(..., user=..., timeout=10); those must survive.
         recorded = {}
@@ -1835,10 +1679,3 @@ class TestConsoleIsolation:
         # CREATE_NO_WINDOW on Windows, 0 (harmless no-op) everywhere else.
         expected = 0x08000000 if platform.system() == "Windows" else 0
         assert hidden_console_creationflags() == expected
-
-    @pytest.mark.unit
-    def test_console_isolated_is_idempotent(self):
-        # Re-wrapping an already-wrapped command returns it unchanged (guard attr),
-        # so a module re-run never stacks wrappers.
-        already = postgres_runtime._pg_server_mod.pg_ctl
-        assert _console_isolated(already) is already

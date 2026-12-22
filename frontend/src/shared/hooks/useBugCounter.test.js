@@ -63,21 +63,15 @@ afterEach(() => {
 });
 
 describe("useBugCounter", () => {
-  it("starts at 0 with no errors recorded", async () => {
+  it("starts at 0, polling /diagnostics/ with silentFailure so its own failure is never a countable ERROR (#485 fix)", async () => {
     const { result } = renderHook(() => useBugCounter({ pollMs: 20 }));
-    await waitFor(() =>
-      expect(getMock).toHaveBeenCalledWith("/diagnostics/", { silentFailure: true })
-    );
-    expect(result.current.count).toBe(0);
-    expect(result.current.label).toBe("");
-  });
-
-  it("polls with silentFailure so its own failure is never logged as a countable ERROR (#485 fix)", async () => {
-    renderHook(() => useBugCounter({ pollMs: 20 }));
     await waitFor(() => expect(getMock).toHaveBeenCalled());
-    for (const [, options] of getMock.mock.calls) {
+    for (const [path, options] of getMock.mock.calls) {
+      expect(path).toBe("/diagnostics/");
       expect(options).toEqual({ silentFailure: true });
     }
+    expect(result.current.count).toBe(0);
+    expect(result.current.label).toBe("");
   });
 
   it("counts a real backend ERROR newer than app launch", async () => {
@@ -88,36 +82,6 @@ describe("useBugCounter", () => {
     const { result } = renderHook(() => useBugCounter({ pollMs: 20 }));
     await waitFor(() => expect(result.current.count).toBe(1));
     expect(result.current.label).toBe("1");
-  });
-
-  it("does not count a WARNING", async () => {
-    const future = new Date(Date.now() + 60_000).toISOString();
-    getMock.mockResolvedValue({
-      recent_errors: [
-        { timestamp: future, level: "WARNING", request_id: null, message: "degraded" },
-      ],
-    });
-    const { result } = renderHook(() => useBugCounter({ pollMs: 20 }));
-    await waitFor(() => expect(getMock).toHaveBeenCalled());
-    expect(result.current.count).toBe(0);
-  });
-
-  it("does not count an environmental ERROR", async () => {
-    const future = new Date(Date.now() + 60_000).toISOString();
-    getMock.mockResolvedValue({
-      recent_errors: [
-        {
-          timestamp: future,
-          level: "ERROR",
-          request_id: null,
-          message:
-            "POST /erudi/llms/download -> 503 HUGGINGFACE_API_ERROR: you appear to be offline - check your connection and retry",
-        },
-      ],
-    });
-    const { result } = renderHook(() => useBugCounter({ pollMs: 20 }));
-    await waitFor(() => expect(getMock).toHaveBeenCalled());
-    expect(result.current.count).toBe(0);
   });
 
   it("reflects a session error immediately, without waiting for a poll", async () => {

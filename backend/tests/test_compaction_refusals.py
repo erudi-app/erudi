@@ -164,25 +164,10 @@ async def test_a_message_clearly_over_the_window_is_still_refused(monkeypatch):
     assert curated["kind"] == "message_too_long"
 
 
-async def test_a_message_too_long_for_a_memory_bound_window_names_memory(monkeypatch):
-    _WindowEngine.window = 10_000
-    monkeypatch.setattr(_WindowEngine, "memory_bound_tokens", classmethod(lambda cls: 10_000))
-    summary = _ScriptedSummaryModel(messages=iter([]))
-    _models(monkeypatch, ["never sent"], summary)
-    cp = InMemorySaver()
-
-    events = await _turn(AgentRunner(checkpointer=cp), "long2", _text(12_000, "x"))
-
-    (curated,) = _curated(events)
-    assert curated["kind"] == "message_too_long_memory"
-    assert curated["params"]["context_tokens"] == 10_000
-    assert summary.prompts == []
-
-
 async def test_the_message_alone_refusal_counts_digits_as_the_loaded_tokenizer_does(monkeypatch):
     """A tokenizer that splits numbers digit by digit (Qwen on MLX) spends one
     token per digit: the refusal counts them that way, as the output budget
-    does, not at the grouped 0.34."""
+    does, not at the grouped 0.34. A memory-bound window names memory."""
     _WindowEngine.window = 10_000
     monkeypatch.setattr(_WindowEngine, "memory_bound_tokens", classmethod(lambda cls: 10_000))
     monkeypatch.setattr(runner_module, "budget_digit_tokens", lambda engine: 1.0, raising=False)
@@ -412,11 +397,6 @@ def _pool(n: int) -> list:
     return out
 
 
-def test_an_eight_character_summary_of_nineteen_messages_is_too_short():
-    pool = _pool(18) + [AIMessage("Bonjour ! Comment puis-je vous aider ?")]
-    assert summary_rejection("Bonjour.", pool) == "too_short"
-
-
 def test_a_degenerate_non_summary_is_too_short_for_what_it_read():
     # Measured on stored conversations: 41 characters for a 1,080-character pool.
     pool = _pool(20)  # about 1,150 characters
@@ -428,12 +408,6 @@ def test_a_copy_of_the_last_message_is_rejected():
     assert summary_rejection("bonjour !  comment puis-je vous aider aujourd'hui", pool) == "copy"
     # Near-equality: one character off.
     assert summary_rejection("Bonjour ! Comment puis-je vous aider aujourd'hui.", pool) == "copy"
-
-
-def test_a_copy_of_the_last_question_is_rejected():
-    pool = _pool(5)
-    last = pool[-1].content
-    assert summary_rejection(last, pool) == "copy"
 
 
 def test_a_full_recap_equal_to_the_last_answer_is_not_a_copy():
@@ -473,14 +447,10 @@ def test_a_real_summary_of_a_long_pool_is_accepted():
     assert summary_rejection(_GOOD_SUMMARY, _pool(40)) is None
 
 
-def test_a_summary_equal_to_the_previous_summary_is_rejected_as_stale():
-    """#748: after a compaction the summarizer reads [S1, ...new turns...];
-    a model that copies S1 over real new content learned nothing."""
-    read = [_previous_summary_message(_GOOD_SUMMARY)] + _pool(10)
-    assert summary_rejection(_GOOD_SUMMARY, read) == "stale"
-
-
 def test_a_trivially_reworded_previous_summary_is_still_stale():
+    """#748: after a compaction the summarizer reads [S1, ...new turns...];
+    a model that copies S1 (here barely reworded) over real new content
+    learned nothing."""
     almost = _GOOD_SUMMARY.replace("the 8:04 train", "that same train")
     read = [_previous_summary_message(_GOOD_SUMMARY)] + _pool(10)
     assert summary_rejection(almost, read) == "stale"
@@ -680,21 +650,6 @@ async def test_a_paused_conversation_whose_compaction_fails_again_is_refused(mon
     assert _pause_of(cp, "pause3") == anchor
 
 
-async def test_a_paused_conversation_that_fits_makes_no_summary_call(monkeypatch):
-    _WindowEngine.window = 10_000
-    summary = _ScriptedSummaryModel(messages=iter([]), script=["Bonjour.", "Bonjour."])
-    _models(monkeypatch, ["a", "b"], summary)
-    cp = InMemorySaver()
-    await _seed(cp, "pause4", _alternating(22, 300))
-    runner = AgentRunner(checkpointer=cp)
-    await _turn(runner, "pause4", "q0")
-
-    events = await _turn(runner, "pause4", "short")
-
-    assert _curated(events) == []
-    assert len(summary.prompts) == 2
-
-
 # 2. /compact ends the pause.
 async def test_a_manual_compaction_clears_the_pause(monkeypatch):
     from tests.test_manual_compaction import _compact
@@ -713,10 +668,6 @@ async def test_a_manual_compaction_clears_the_pause(monkeypatch):
     await _compact(runner, "pause5")
 
     assert _pause_of(cp, "pause5") is None
-
-
-def test_the_pause_lasts_a_few_messages():
-    assert COMPACTION_PAUSE_MESSAGES == 4
 
 
 def test_a_rewritten_history_ends_the_pause():

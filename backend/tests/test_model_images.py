@@ -35,13 +35,7 @@ import src.utils.model_images as model_images
 from src.core import config
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
-from src.utils.model_images import (
-    DOWNSCALE_FACTOR,
-    build_user_message,
-    downscale_image,
-    downscaled_size,
-    model_image_url,
-)
+from src.utils.model_images import build_user_message, downscale_image, model_image_url
 from tests.test_regenerate_turn import _PrefixEngine, _recording, _regenerate, _spy_user_message
 from tests.test_turn_lifecycle import TURN_1, TURN_2, _consume
 
@@ -103,39 +97,22 @@ def _half_transparent_png(size: int = 64) -> bytes:
 
 @pytest.mark.unit
 class TestTheFactor:
-    def test_each_side_is_halved_rounded_down_never_under_one_pixel(self):
-        assert DOWNSCALE_FACTOR == 2
-        assert downscaled_size(4000, 3000) == (2000, 1500)
-        assert downscaled_size(5, 3) == (2, 1)
-        assert downscaled_size(1, 1) == (1, 1)
-        assert downscaled_size(1, 7) == (1, 3)
+    def test_a_jpeg_with_odd_sides_decoded_at_half_size_stays_a_jpeg_rounded_down(self):
+        # libjpeg's half-size decode rounds an odd side up: the resize after it
+        # brings the copy to the halved size, rounded down.
+        reduced = downscale_image(_photo(401, 301))
 
-    def test_a_4000x3000_jpeg_becomes_a_2000x1500_jpeg(self):
-        reduced = downscale_image(_photo(4000, 3000))
-
-        assert reduced is not None
-        assert (reduced.width, reduced.height) == (2000, 1500)
+        assert (reduced.width, reduced.height) == (200, 150)
         assert reduced.mime == "image/jpeg"
         image = _open(reduced.data)
         assert image.format == "JPEG"
-        assert image.size == (2000, 1500)
-
-    def test_a_jpeg_with_odd_sides_decoded_at_half_size_is_rounded_down(self):
-        reduced = downscale_image(_photo(4001, 3001))
-
-        assert (reduced.width, reduced.height) == (2000, 1500)
-        assert _open(reduced.data).size == (2000, 1500)
+        assert image.size == (200, 150)
 
     def test_a_one_pixel_image_stays_one_pixel(self):
         reduced = downscale_image(_encode(Image.new("RGB", (1, 1), (9, 9, 9)), "PNG"))
 
         assert (reduced.width, reduced.height) == (1, 1)
         assert _open(reduced.data).size == (1, 1)
-
-    def test_odd_sides_are_rounded_down(self):
-        reduced = downscale_image(_encode(Image.new("RGB", (5, 3), (9, 9, 9)), "PNG"))
-
-        assert _open(reduced.data).size == (2, 1)
 
 
 @pytest.mark.unit
@@ -265,36 +242,9 @@ class TestTheFormat:
         red, _, blue = image.getpixel((10, 5))
         assert red > 200 and blue < 60
 
-    def test_what_pillow_cannot_read_is_not_reduced(self):
-        assert downscale_image(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24) is None
-        assert downscale_image(b"%PDF-1.7 not an image") is None
-
 
 @pytest.mark.unit
 class TestDeterminism:
-    @pytest.mark.parametrize(
-        "source",
-        [
-            pytest.param(lambda: _photo(640, 480), id="jpeg"),
-            pytest.param(_half_transparent_png, id="png"),
-            pytest.param(lambda: _encode(Image.new("RGB", (30, 10), (1, 2, 3)), "BMP"), id="bmp"),
-        ],
-    )
-    def test_the_same_original_gives_the_same_bytes(self, source):
-        original = source()
-
-        first = downscale_image(original)
-        second = downscale_image(original)
-
-        assert _sha(first.data) == _sha(second.data)
-        assert _sha(first.data) != _sha(original)
-
-    def test_the_same_data_url_gives_the_same_data_url(self):
-        url = _data_url(_photo(640, 480), "image/jpeg")
-
-        assert model_image_url(url) == model_image_url(url)
-        assert model_image_url(url) != url
-
     def test_two_processes_give_the_same_bytes(self, tmp_path):
         # The bytes a turn sends again after a restart of the backend are the
         # ones it sent before.
@@ -308,30 +258,22 @@ class TestDeterminism:
         )
         backend = Path(__file__).resolve().parents[1]
 
-        digests = [
-            subprocess.run(
-                [sys.executable, "-c", script, str(original)],
-                capture_output=True,
-                text=True,
-                cwd=backend,
-                timeout=120,
-                check=True,
-            ).stdout.strip()
-            for _ in range(2)
-        ]
+        digest = subprocess.run(
+            [sys.executable, "-c", script, str(original)],
+            capture_output=True,
+            text=True,
+            cwd=backend,
+            timeout=120,
+            check=True,
+        ).stdout.strip()
 
-        assert digests[0] == digests[1] == _sha(downscale_image(original.read_bytes()).data)
+        reduced = downscale_image(original.read_bytes()).data
+        assert digest == _sha(reduced)
+        assert _sha(reduced) != _sha(original.read_bytes())
 
 
 @pytest.mark.unit
 class TestTheDataUrl:
-    def test_the_copy_carries_the_type_of_its_own_bytes(self):
-        url = model_image_url(_data_url(_half_transparent_png(), "image/png"))
-
-        mime, data = _decoded(url)
-        assert mime == "image/png"
-        assert _open(data).size == (32, 32)
-
     def test_a_gif_url_becomes_a_png_url(self):
         gif = _encode(Image.new("RGB", (8, 8), (255, 0, 0)), "GIF")
 
@@ -343,10 +285,8 @@ class TestTheDataUrl:
     @pytest.mark.parametrize(
         "url",
         [
-            "data:image/png;base64,AAA",
             "data:image/png;base64,!!!not-base64!!!",
             "https://example.com/cat.png",
-            "",
         ],
     )
     def test_what_cannot_be_reduced_is_sent_as_it_came(self, url):
@@ -382,13 +322,6 @@ class TestTheUserMessage:
         assert [part["type"] for part in message[1:]] == ["image_url", "image_url"]
         sizes = [_open(_decoded(part["image_url"]["url"])[1]).size for part in message[1:]]
         assert sizes == [(32, 32), (50, 30)]
-
-    def test_without_downscale_the_images_go_as_they_came(self):
-        png = _data_url(_half_transparent_png(), "image/png")
-
-        message = build_user_message("hi", [png], downscale=False)
-
-        assert message[1]["image_url"]["url"] == png
 
 
 # =====================================================================

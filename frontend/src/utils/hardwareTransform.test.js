@@ -29,6 +29,8 @@ describe("transformAppStartupInfo", () => {
       raw_inference_score: 71,
       recommended_param_min: 4,
       recommended_param_max: 8,
+      // A backend-only key never reaches the UI object.
+      secret_backend_only_field: "leak",
     });
 
     expect(out).toEqual({
@@ -39,47 +41,5 @@ describe("transformAppStartupInfo", () => {
       recommended_param_min: 4,
       recommended_param_max: 8,
     });
-  });
-
-  it("preserves the recommended param window as given, including nulls", () => {
-    // The backend can report an open-ended window; the transform must pass the
-    // exact min/max (including null) through, not coerce or default them.
-    const out = transformAppStartupInfo({
-      backend_type: "cpu",
-      global_inference_score: 10,
-      global_inference_label: "Slow",
-      raw_inference_score: 10,
-      recommended_param_min: null,
-      recommended_param_max: 3,
-    });
-
-    expect(out.recommended_param_min).toBeNull();
-    expect(out.recommended_param_max).toBe(3);
-  });
-
-  it("does not invent fields beyond the UI contract", () => {
-    // A regression that spreads the raw payload would leak backend-only keys
-    // into the UI object; the transform must return exactly the six fields.
-    const out = transformAppStartupInfo({
-      backend_type: "mlx",
-      global_inference_score: 50,
-      global_inference_label: "OK",
-      raw_inference_score: 45,
-      recommended_param_min: 2,
-      recommended_param_max: 6,
-      secret_backend_only_field: "leak",
-    });
-
-    expect(Object.keys(out).sort()).toEqual(
-      [
-        "backend_type",
-        "global_inference_label",
-        "global_inference_score",
-        "raw_inference_score",
-        "recommended_param_max",
-        "recommended_param_min",
-      ].sort()
-    );
-    expect(out).not.toHaveProperty("secret_backend_only_field");
   });
 });

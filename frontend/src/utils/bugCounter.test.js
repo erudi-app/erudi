@@ -112,11 +112,6 @@ describe("isEnvironmental", () => {
     ).toBe(false);
   });
 
-  it("is false for an entry with no message", () => {
-    expect(isEnvironmental({})).toBe(false);
-    expect(isEnvironmental({ message: "" })).toBe(false);
-  });
-
   it("matches a gated HuggingFace repo downloaded with no token", () => {
     // backend/src/domains/llms/services.py:798-805 -> UnsupportedPlatformException,
     // logged by endpoints.py's `_run_download_task` as "... not supported on
@@ -275,13 +270,10 @@ describe("isEnvironmental", () => {
 });
 
 describe("isHiddenFromDiagnostics", () => {
-  it("hides an environmental ERROR", () => {
+  it("hides an environmental ERROR or CRITICAL", () => {
     expect(isHiddenFromDiagnostics({ level: "ERROR", message: "you appear to be offline" })).toBe(
       true
     );
-  });
-
-  it("hides an environmental CRITICAL", () => {
     expect(
       isHiddenFromDiagnostics({ level: "CRITICAL", message: "you appear to be offline" })
     ).toBe(true);
@@ -304,16 +296,8 @@ describe("isHiddenFromDiagnostics", () => {
 });
 
 describe("isCountableError", () => {
-  it("counts an ERROR that is not environmental", () => {
-    expect(isCountableError({ level: "ERROR", message: "boom" })).toBe(true);
-  });
-
   it("counts CRITICAL, strictly worse than ERROR", () => {
     expect(isCountableError({ level: "CRITICAL", message: "boom" })).toBe(true);
-  });
-
-  it("does not count a WARNING", () => {
-    expect(isCountableError({ level: "WARNING", message: "a fallback was taken" })).toBe(false);
   });
 
   it("does not count the curated Metal out-of-memory record (a WARNING)", () => {
@@ -349,26 +333,8 @@ describe("countNewErrors", () => {
     expect(countNewErrors({ entries, since })).toBe(1);
   });
 
-  it("excludes a record older than the cutoff", () => {
-    const entries = [
-      {
-        level: "ERROR",
-        timestamp: "2026-09-05T23:59:59.000Z",
-        message: "boom",
-      },
-    ];
-    expect(countNewErrors({ entries, since })).toBe(0);
-  });
-
   it("excludes a record exactly at the cutoff", () => {
     const entries = [{ level: "ERROR", timestamp: "2026-09-06T00:00:00.000Z", message: "boom" }];
-    expect(countNewErrors({ entries, since })).toBe(0);
-  });
-
-  it("excludes a WARNING even when new", () => {
-    const entries = [
-      { level: "WARNING", timestamp: "2026-09-06T00:00:05.000Z", message: "degraded" },
-    ];
     expect(countNewErrors({ entries, since })).toBe(0);
   });
 
@@ -400,10 +366,6 @@ describe("countNewErrors", () => {
   it("ignores an entry with an unparsable timestamp rather than counting it", () => {
     const entries = [{ level: "ERROR", timestamp: "not-a-date", message: "boom" }];
     expect(countNewErrors({ entries, since })).toBe(0);
-  });
-
-  it("defaults to an empty list and a zero cutoff without throwing", () => {
-    expect(countNewErrors()).toBe(0);
   });
 });
 

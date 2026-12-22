@@ -48,7 +48,7 @@ describe("QuestionInput document attachments (#492)", () => {
 
     fireEvent.change(fileInput(), { target: { files: [zipFile()] } });
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/file type isn't supported/);
     expect(screen.queryByText("archive.zip")).toBeNull();
   });
 
@@ -58,7 +58,7 @@ describe("QuestionInput document attachments (#492)", () => {
 
     fireEvent.change(fileInput(), { target: { files: [pdfFile()] } });
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/has no file on disk/);
     expect(screen.queryByText("report.pdf")).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe("QuestionInput document attachments (#492)", () => {
     Object.defineProperty(big, "size", { value: 51 * 1024 * 1024 });
     fireEvent.change(fileInput(), { target: { files: [big] } });
 
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/too large \(max 50 MB\)/);
     expect(screen.queryByText("report.pdf")).toBeNull();
   });
 
@@ -94,7 +94,7 @@ describe("QuestionInput document attachments (#492)", () => {
 
     expect(screen.getByText("a.pdf")).toBeTruthy();
     expect(screen.queryByText("b.pdf")).toBeNull();
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("You can attach up to 1 file at a time.");
   });
 
   it("accepts documents even when the model cannot read images", () => {

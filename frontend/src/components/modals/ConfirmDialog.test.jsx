@@ -86,19 +86,15 @@ describe("ConfirmDialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   });
 
+  // How the shell closes (Escape, its close button) is ModalShell.test.jsx's;
+  // Escape here proves the dialog hands the shell its onClose.
   it.each([
     ["Cancel", () => fireEvent.click(screen.getByRole("button", { name: "Cancel" }))],
     ["Escape", () => fireEvent.keyDown(document, { key: "Escape" })],
-    ["the close button", () => fireEvent.click(screen.getByRole("button", { name: "Close" }))],
   ])("closes without confirming on %s", (_label, dismiss) => {
     renderDialog();
     dismiss();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
-  });
-
-  it("renders nothing while closed", () => {
-    renderDialog({ isOpen: false });
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

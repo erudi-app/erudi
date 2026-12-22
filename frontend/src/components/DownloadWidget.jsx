@@ -80,10 +80,11 @@ function formatTimeLeft(t, seconds) {
   return t("downloads:widget.duration.seconds", { seconds: secs });
 }
 
-function IconButton({ label, onClick, danger = false, children }) {
+function IconButton({ label, onClick, danger = false, testId, children }) {
   return (
     <button
       type="button"
+      data-testid={testId}
       onClick={onClick}
       aria-label={label}
       className={[
@@ -102,6 +103,7 @@ IconButton.propTypes = {
   label: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
   danger: PropTypes.bool,
+  testId: PropTypes.string,
   children: PropTypes.node,
 };
 
@@ -246,7 +248,9 @@ export default function DownloadWidget({
   return (
     <motion.section
       aria-label={t("downloads:widget.title")}
+      data-testid="download-widget"
       data-phase={phase}
+      data-progress={Math.round(pct)}
       initial={hidden}
       animate={shown}
       exit={hidden}
@@ -320,7 +324,12 @@ export default function DownloadWidget({
             </div>
             <div className="flex items-center gap-1.5">
               {active && (
-                <IconButton label={t("common:actions.cancel")} onClick={onCancel} danger>
+                <IconButton
+                  label={t("common:actions.cancel")}
+                  onClick={onCancel}
+                  danger
+                  testId="download-widget-cancel"
+                >
                   <X className="h-4 w-4" />
                 </IconButton>
               )}

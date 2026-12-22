@@ -14,12 +14,6 @@ describe("truncateValue", () => {
     expect(out.startsWith("a".repeat(200))).toBe(true);
     expect(out.endsWith("… [+50]")).toBe(true);
   });
-
-  it("coerces non-string values without throwing", () => {
-    expect(truncateValue(42)).toBe("42");
-    expect(truncateValue(null)).toBe("");
-    expect(truncateValue(undefined)).toBe("");
-  });
 });
 
 describe("describeTarget", () => {

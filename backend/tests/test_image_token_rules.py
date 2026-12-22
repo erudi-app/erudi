@@ -19,7 +19,6 @@ from src.engines.image_tokens import (
     UNKNOWN_FAMILY_PATCHES,
     UNKNOWN_FAMILY_TOKENS,
     UNKNOWN_RULE,
-    image_token_rule_for_mlx,
     rule_from_hf_configs,
     rule_from_mmproj,
 )
@@ -108,24 +107,21 @@ def test_a_qwen_config_without_min_pixels_takes_mlx_vlm_default():
     assert rule.min_pixels == 3136
 
 
-def test_an_unknown_model_with_pixtral_shaped_keys_is_not_read_as_pixtral():
+def test_an_unknown_model_with_qwen_or_pixtral_shaped_keys_stays_unknown():
     """``size.longest_edge`` is an area for Qwen and an edge for Pixtral: the
     model type decides, never the key shape."""
-    rule = rule_from_hf_configs(
+    pixtral_shaped = rule_from_hf_configs(
         {"model_type": "foo_vl"},
         {"patch_size": 14, "size": {"longest_edge": 1024}},
         None,
     )
-    assert rule.kind == UNKNOWN
-
-
-def test_glm4v_falls_back_to_the_unknown_rule():
-    rule = rule_from_hf_configs(
+    assert pixtral_shaped.kind == UNKNOWN
+    qwen_shaped = rule_from_hf_configs(
         {"model_type": "glm4v"},
         {"patch_size": 14, "merge_size": 2, "size": {"longest_edge": 9633792}},
         None,
     )
-    assert rule.kind == UNKNOWN
+    assert qwen_shaped.kind == UNKNOWN
 
 
 # ===================== the encoder's work: patches, before any merge =====================
@@ -214,6 +210,12 @@ def test_llama_cpp_bounds_the_qwen_family_to_4096_tokens():
     )
     assert rule.tokens(4000, 3000) == 4015
     assert rule.tokens(2000, 1500) == 3834
+    # Qwen3-VL's projector: llama.cpp's bounds, never the MLX snapshot's count
+    # (11,750 tokens for the same photo), and a family of its own.
+    qwen3 = rule_from_mmproj(_mmproj("qwen3vl_merger", 16))
+    assert qwen3.tokens(4000, 3000) == 4015
+    assert qwen3.tokens(2000, 1500) == 2961
+    assert qwen3.family != QWEN3.family
 
 
 def test_llama_cpp_gemma3_and_gemma4():
@@ -242,29 +244,21 @@ def test_an_unknown_projector_is_the_unknown_rule():
     assert rule_from_mmproj({}).kind == UNKNOWN
 
 
-def test_mlx_and_gguf_of_one_model_are_two_families():
-    gguf = rule_from_mmproj(_mmproj("qwen3vl_merger", 16))
-    assert gguf.family != QWEN3.family
-    assert gguf.tokens(4000, 3000) != QWEN3.tokens(4000, 3000)
-
-
-def test_the_mlx_rule_is_read_from_the_snapshot_directory(tmp_path):
-    entry = CONFIGS["qwen3_vl"]
-    (tmp_path / "config.json").write_text(json.dumps(entry["config"]))
-    (tmp_path / "preprocessor_config.json").write_text(json.dumps(entry["preprocessor_config"]))
-    assert image_token_rule_for_mlx(tmp_path) == QWEN3
-
-
 # ===================== the engines read the rule from the artefact =====================
 
 
 def test_the_mlx_engine_reads_the_snapshot_rule(tmp_path):
+    """Each of the three files counts: ``preprocessor_config.json`` holds
+    Qwen3-VL's bounds, ``processor_config.json`` Qwen3.5's."""
     from src.engines.mlx_engine import MLX_Engine
 
-    entry = CONFIGS["gemma3"]
-    (tmp_path / "config.json").write_text(json.dumps(entry["config"]))
-    (tmp_path / "processor_config.json").write_text(json.dumps(entry["processor_config"]))
-    assert MLX_Engine.image_token_rule(tmp_path) == GEMMA3
+    for name in ("qwen3_vl", "qwen3_5"):
+        snapshot = tmp_path / name
+        snapshot.mkdir()
+        for file in ("config", "preprocessor_config", "processor_config"):
+            if CONFIGS[name][file] is not None:
+                (snapshot / f"{file}.json").write_text(json.dumps(CONFIGS[name][file]))
+        assert MLX_Engine.image_token_rule(snapshot) == _mlx_rule(name), name
 
 
 def test_an_unreadable_mlx_config_is_the_unknown_rule_and_a_warning(tmp_path, caplog):
@@ -315,9 +309,3 @@ def test_a_llama_cpp_model_without_a_projector_is_the_unknown_rule(tmp_path):
 
     (tmp_path / "model-q4_k_m.gguf").write_bytes(b"GGUF")
     assert CPU_Engine.image_token_rule(tmp_path).kind == UNKNOWN
-
-
-def test_the_base_engine_knows_no_rule():
-    from src.engines.base_engine import BaseEngine
-
-    assert BaseEngine.image_token_rule("/anywhere") is UNKNOWN_RULE

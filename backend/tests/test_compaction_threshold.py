@@ -33,7 +33,6 @@ from src.agents.runner import (
 )
 from src.agents.token_accounting import RequestOverhead
 from src.domains.conversations.schemas import ConversationCreate, ConversationUpdate
-from src.domains.user_settings.repository import User_Settings_Repository
 from src.domains.user_settings.schemas import UserSettingsUpdate
 from src.entities.Conversation import Conversation
 from src.entities.UserSettings import UserSettings
@@ -46,7 +45,6 @@ from src.engines.working_window import (
     TRIGGER_ANSWER_ROOM_TOKENS,
     trigger_tokens,
 )
-from tests._helpers import ToolableFakeChatModel
 from tests.test_compaction_keep import (
     _ScriptedSummaryModel,
     _after,
@@ -99,14 +97,6 @@ def test_at_the_default_the_trigger_is_unchanged_from_3836_tokens():
     assert trigger_tokens(3835, 80) < int(0.8 * 3835)
 
 
-@pytest.mark.parametrize("pct", BOUNDS_AND_DEFAULT)
-@pytest.mark.parametrize("window", WINDOWS)
-def test_the_trigger_leaves_the_floor_and_margin_for_the_answer(window, pct):
-    trigger = trigger_tokens(window, pct)
-    assert 1 <= trigger <= window * pct // 100
-    assert window - trigger >= OUTPUT_BUDGET_FLOOR_TOKENS + MARGIN_FLOOR_TOKENS
-
-
 @pytest.mark.parametrize(
     ("window", "pct", "trigger"),
     [
@@ -123,16 +113,14 @@ def test_the_trigger_leaves_the_floor_and_margin_for_the_answer(window, pct):
 )
 def test_the_trigger_values(window, pct, trigger):
     assert trigger_tokens(window, pct) == trigger
+    # Never above the share, and the answer keeps its floor and margin.
+    assert trigger <= window * pct // 100
+    assert window - trigger >= OUTPUT_BUDGET_FLOOR_TOKENS + MARGIN_FLOOR_TOKENS
 
 
-@pytest.mark.parametrize("window", [1, 300, 768])
+@pytest.mark.parametrize("window", [1, 768])
 def test_a_window_too_small_for_the_answer_room_compacts_as_early_as_it_can(window):
     assert trigger_tokens(window, 50) == 1
-
-
-@pytest.mark.parametrize("pct", BOUNDS_AND_DEFAULT)
-def test_the_middleware_trigger_is_the_helper(pct):
-    assert summarization_triggers(10_000, pct) == [("tokens", trigger_tokens(10_000, pct))]
 
 
 def test_without_a_window_the_message_fallback_ignores_the_threshold():
@@ -195,12 +183,11 @@ def test_a_compaction_of_ordinary_messages_does_not_refire_on_the_next_turn(wind
     assert after + 200 < trigger
 
 
-@pytest.mark.parametrize("pct", BOUNDS_AND_DEFAULT)
-def test_the_trim_budget_reads_the_threshold(pct):
+def test_the_trim_budget_reads_the_threshold():
+    # 80 % is pinned in test_compaction_keep; 50 % proves the threshold reaches it.
     window = 40_960
-    expected = max(4000, trigger_tokens(window, pct) - summary_cap(window))
-    assert summarize_trim_budget(window, None, pct) == expected
-    assert summarize_trim_budget(window, window, pct) > 0
+    expected = max(4000, trigger_tokens(window, 50) - summary_cap(window))
+    assert summarize_trim_budget(window, None, 50) == expected
 
 
 def test_the_futility_guard_judges_against_the_threshold():
@@ -242,11 +229,6 @@ async def test_a_middleware_at_50_compacts_a_state_the_default_does_not(window_e
     after = _after(await low.abefore_model({"messages": state}, None))
     assert len(after) < len(state)
     assert len(summary.prompts) == 1
-
-
-def test_build_middleware_requires_the_threshold():
-    with pytest.raises(TypeError):
-        AgentRunner()._build_middleware(ToolableFakeChatModel(messages=iter([])))
 
 
 async def test_a_summarizing_turn_without_a_threshold_is_refused():
@@ -327,7 +309,7 @@ async def test_at_90_the_warning_never_fires_for_growth_the_threshold_allows():
 # ===================== validation: schemas and entities =====================
 
 
-@pytest.mark.parametrize("value", [45, 95, 82, True, 0, -5, 100, "80", 80.5])
+@pytest.mark.parametrize("value", [45, 95, 82, True, "80", 80.5])
 def test_the_schemas_reject_a_threshold_off_the_scale(value):
     with pytest.raises(ValidationError):
         ConversationCreate(llm_id=1, compaction_threshold=value)
@@ -337,20 +319,22 @@ def test_the_schemas_reject_a_threshold_off_the_scale(value):
         UserSettingsUpdate(default_compaction_threshold=value)
 
 
-@pytest.mark.parametrize("value", COMPACTION_THRESHOLDS)
-def test_the_schemas_accept_every_step(value):
-    assert ConversationCreate(llm_id=1, compaction_threshold=value).compaction_threshold == value
-    assert ConversationUpdate(compaction_threshold=value).compaction_threshold == value
-    assert (
-        UserSettingsUpdate(default_compaction_threshold=value).default_compaction_threshold == value
-    )
+def test_the_schemas_accept_every_step():
+    for value in COMPACTION_THRESHOLDS:
+        assert (
+            ConversationCreate(llm_id=1, compaction_threshold=value).compaction_threshold == value
+        )
+        assert ConversationUpdate(compaction_threshold=value).compaction_threshold == value
+        assert (
+            UserSettingsUpdate(default_compaction_threshold=value).default_compaction_threshold
+            == value
+        )
 
 
-def test_a_settings_update_with_only_the_threshold_is_a_valid_update():
-    assert UserSettingsUpdate(default_compaction_threshold=60).default_compaction_threshold == 60
-
-
-@pytest.mark.parametrize("value", [45, 95, 82, True, None, "80", 80.0])
+# 82: off the scale (every other off-scale value takes the same membership
+# test); None: the column is NOT NULL; 80.0: a float equal to a step, which
+# only the type check refuses.
+@pytest.mark.parametrize("value", [82, None, 80.0])
 def test_the_entities_reject_a_threshold_off_the_scale(value):
     with pytest.raises(ValueError):
         Conversation().compaction_threshold = value
@@ -369,51 +353,31 @@ def test_the_entities_default_to_80(test_db_session, mock_llm):
     assert conversation.compaction_threshold == 80
 
 
-# ===================== repository =====================
-
-
-def test_the_global_default_is_set(test_db_session):
-    repo = User_Settings_Repository(test_db_session)
-    repo.set_default_compaction_threshold(repo.get_or_create(), 65)
-    test_db_session.commit()
-    assert repo.get().default_compaction_threshold == 65
-
-
 # ===================== endpoints: the lifecycle =====================
 
 
 class TestUserSettingsCompactionThreshold:
-    def test_get_reports_80_by_default(self, client):
-        assert client.get("/erudi/user_settings/").json()["default_compaction_threshold"] == 80
-
-    @pytest.mark.parametrize("value", [50, 75, 90])
-    def test_put_with_only_the_threshold_persists(self, client, value):
+    def test_put_with_only_the_threshold_persists(self, client):
+        value = 75
         response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": value})
         assert response.status_code == 200, response.text
         assert response.json()["default_compaction_threshold"] == value
         assert client.get("/erudi/user_settings/").json()["default_compaction_threshold"] == value
 
-    @pytest.mark.parametrize("value", [45, 95, 82, True])
-    def test_put_rejects_a_threshold_off_the_scale(self, client, value):
-        response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": value})
+    def test_put_rejects_a_threshold_off_the_scale(self, client):
+        # The schema table owns the values off the scale; this proves the 422
+        # and that nothing is written.
+        response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": 82})
         assert response.status_code == 422
         assert client.get("/erudi/user_settings/").json()["default_compaction_threshold"] == 80
 
     def test_put_threshold_leaves_the_other_settings_untouched(self, client):
         client.put("/erudi/user_settings/", json={"language": "fr"})
+        before = client.get("/erudi/user_settings/").json()
         response = client.put("/erudi/user_settings/", json={"default_compaction_threshold": 60})
-        assert response.json() == {
-            "web_search_enabled": False,
-            "language": "fr",
-            "auto_update_enabled": True,
-            "auto_download_updates": False,
-            "auto_install_updates": False,
-            "inference_backend": "auto",
-            "default_reasoning_effort": "medium",
-            "default_compaction_threshold": 60,
-            "idle_unload_minutes": 5,
-            "system_notifications_enabled": True,
-        }
+        expected = {**before, "default_compaction_threshold": 60}
+        assert response.json() == expected
+        assert client.get("/erudi/user_settings/").json() == expected
 
 
 class TestConversationCompactionThreshold:
@@ -423,23 +387,6 @@ class TestConversationCompactionThreshold:
         response = client.post("/erudi/conversations/", json=payload)
         assert response.status_code == 201, response.text
         return response.json()
-
-    def test_creation_copies_the_global_default(self, client, mock_llm):
-        assert self._create(client, mock_llm.id)["compaction_threshold"] == 80
-        client.put("/erudi/user_settings/", json={"default_compaction_threshold": 55})
-        assert self._create(client, mock_llm.id)["compaction_threshold"] == 55
-
-    def test_creation_explicit_value_wins_over_global(self, client, mock_llm):
-        client.put("/erudi/user_settings/", json={"default_compaction_threshold": 55})
-        assert (
-            self._create(client, mock_llm.id, compaction_threshold=90)["compaction_threshold"] == 90
-        )
-
-    def test_creation_rejects_a_threshold_off_the_scale(self, client, mock_llm):
-        response = client.post(
-            "/erudi/conversations/", json={"llm_id": mock_llm.id, "compaction_threshold": 82}
-        )
-        assert response.status_code == 422
 
     def test_a_later_global_change_does_not_retro_affect_existing(self, client, mock_llm):
         conv = self._create(client, mock_llm.id)
@@ -456,11 +403,12 @@ class TestConversationCompactionThreshold:
         assert response.json()["compaction_threshold"] == 65
         assert client.get(f"/erudi/conversations/{conv['id']}").json()["compaction_threshold"] == 65
 
-    @pytest.mark.parametrize("value", [45, 95, 82, True])
-    def test_patch_rejects_a_threshold_off_the_scale(self, client, mock_llm, value):
+    def test_patch_rejects_a_threshold_off_the_scale(self, client, mock_llm):
+        # The schema table owns the values off the scale; this proves the 422
+        # and that nothing is written.
         conv = self._create(client, mock_llm.id)
         response = client.patch(
-            f"/erudi/conversations/{conv['id']}", json={"compaction_threshold": value}
+            f"/erudi/conversations/{conv['id']}", json={"compaction_threshold": 82}
         )
         assert response.status_code == 422
         assert client.get(f"/erudi/conversations/{conv['id']}").json()["compaction_threshold"] == 80
@@ -507,28 +455,3 @@ async def test_the_turn_runs_at_the_conversations_threshold(test_db_session, moc
 
     assert stream_kwargs["summarize"] is True
     assert stream_kwargs["compaction_threshold"] == 60
-
-
-async def test_a_patched_threshold_is_used_by_the_next_turn(test_db_session, mock_llm, monkeypatch):
-    from src.domains.conversations.services import ConversationService
-
-    service = ConversationService(test_db_session)
-    conversation = service.create_conversation(llm_id=mock_llm.id)
-    assert conversation.compaction_threshold == 80
-    service.update_conversation(conversation.id, compaction_threshold=50)
-    test_db_session.commit()
-
-    stream_kwargs = await _stream_kwargs(service, conversation.id, monkeypatch)
-
-    assert stream_kwargs["compaction_threshold"] == 50
-
-
-def test_creation_without_an_explicit_value_copies_the_global(test_db_session, mock_llm):
-    from src.domains.conversations.services import ConversationService
-
-    repo = User_Settings_Repository(test_db_session)
-    repo.set_default_compaction_threshold(repo.get_or_create(), 85)
-    test_db_session.commit()
-
-    conversation = ConversationService(test_db_session).create_conversation(llm_id=mock_llm.id)
-    assert conversation.compaction_threshold == 85

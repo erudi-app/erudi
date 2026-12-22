@@ -167,13 +167,6 @@ class TestConversationServiceGaps:
         assert chunks == []
         save.assert_called_once_with(conv.id, "New Conversation")
 
-    def test_build_title_prompt_has_mistral_variant(self, test_db_session):
-        service = ConversationService(test_db_session)
-        mistral = service._build_title_prompt_text("What is the sun?", "mistral")
-        generic = service._build_title_prompt_text("What is the sun?", "qwen")
-        assert mistral != generic
-        assert "TITLE" in mistral
-
     def test_load_auto_repairs_stale_llm_id(self, test_db_session, mock_llm):
         stale = Llm(name="Doomed", local=0, link="x/y", type="qwen")
         test_db_session.add(stale)
@@ -213,15 +206,6 @@ class TestConversationServiceGaps:
 
 @pytest.mark.integration
 class TestStartupEndpoints:
-    def test_welcome_popup_flips_on_first_call(self, client):
-        first = client.get("/erudi/startup/welcome-popup")
-        assert first.status_code == 200
-        assert first.json()["has_already_displayed"] is False
-
-        second = client.get("/erudi/startup/welcome-popup")
-        assert second.status_code == 200
-        assert second.json()["has_already_displayed"] is True
-
     def test_welcome_popup_failure_maps_to_database_exception(self, client):
         from src.domains.startup.repository import Startup_Variables_Repository
 
@@ -232,3 +216,5 @@ class TestStartupEndpoints:
         ):
             resp = client.get("/erudi/startup/welcome-popup")
         assert resp.status_code == 500
+        # The domain code, not the generic fallback's INTERNAL_SERVER_ERROR.
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"

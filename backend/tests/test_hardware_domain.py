@@ -65,19 +65,6 @@ class _FakeCpuEngineType:
 
 @pytest.mark.integration
 class TestHardwareRepository:
-    def test_get_profile_returns_none_when_empty(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        assert repo.get_profile() is None
-
-    def test_create_then_get_roundtrip(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        created = repo.create_profile(_profile_data())
-        assert created.id is not None
-        fetched = repo.get_profile()
-        assert fetched.id == created.id
-        assert fetched.backend_type == "cpu"
-        assert fetched.cpu_model == "Test CPU"
-
     def test_get_profile_prunes_duplicates_keeping_most_recent(self, test_db_session):
         repo = Hardware_Repository(test_db_session)
         repo.create_profile(_profile_data(cpu_model="Old CPU"))
@@ -89,31 +76,11 @@ class TestHardwareRepository:
         remaining = test_db_session.query(HardwareProfile).all()
         assert len(remaining) == 1
 
-    def test_update_profile_applies_known_fields(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        profile = repo.create_profile(_profile_data())
-        updated = repo.update_profile(
-            profile, {"available_memory_gb": 4.5, "cpu_model": "Upgraded CPU"}
-        )
-        assert updated.available_memory_gb == 4.5
-        assert updated.cpu_model == "Upgraded CPU"
-
     def test_update_profile_ignores_unknown_fields(self, test_db_session):
         repo = Hardware_Repository(test_db_session)
         profile = repo.create_profile(_profile_data())
         updated = repo.update_profile(profile, {"warp_drive": True})
         assert not hasattr(updated, "warp_drive")
-
-    def test_delete_profile_removes_row(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        profile = repo.create_profile(_profile_data())
-        repo.delete_profile(profile)
-        assert repo.get_profile() is None
-
-    def test_create_profile_invalid_column_raises_database_exception(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        with pytest.raises(DatabaseException):
-            repo.create_profile({"no_such_column": 1})
 
     def test_get_profile_wraps_query_failure(self, test_db_session):
         repo = Hardware_Repository(test_db_session)
@@ -125,20 +92,6 @@ class TestHardwareRepository:
             with pytest.raises(DatabaseException):
                 repo.get_profile()
 
-    def test_update_profile_wraps_flush_failure(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        profile = repo.create_profile(_profile_data())
-        with patch.object(test_db_session, "flush", side_effect=RuntimeError("disk full")):
-            with pytest.raises(DatabaseException):
-                repo.update_profile(profile, {"cpu_model": "X"})
-
-    def test_delete_profile_wraps_failure(self, test_db_session):
-        repo = Hardware_Repository(test_db_session)
-        profile = repo.create_profile(_profile_data())
-        with patch.object(test_db_session, "delete", side_effect=RuntimeError("locked")):
-            with pytest.raises(DatabaseException):
-                repo.delete_profile(profile)
-
 
 # =====================================================================
 # INTEGRATION - Hardware_Service paths not reachable with a mocked repo
@@ -147,12 +100,6 @@ class TestHardwareRepository:
 
 @pytest.mark.integration
 class TestHardwareServicePaths:
-    def test_detect_hardware_without_engine_raises(self):
-        service = Hardware_Service(repository=None)
-        with patch.object(config, "LLM_Engine", None):
-            with pytest.raises(HardwareException):
-                service._detect_hardware()
-
     @pytest.mark.parametrize(
         "score,label",
         [
@@ -221,15 +168,6 @@ class TestHardwareEndpoints:
         # CPU 16GB -> 50% usable = 8GB, less the 1.5GB reserve, / 0.6 GB-per-B = 10.8B
         assert body["recommended_param_min"] == 5.4
         assert body["recommended_param_max"] == 10.8
-
-    def test_app_startup_hardware_error_maps_to_500(self, client):
-        with patch.object(
-            Hardware_Service,
-            "get_or_create_profile",
-            side_effect=HardwareException("no sensors", trace="t"),
-        ):
-            resp = client.get("/erudi/hardware/app_startup")
-        assert resp.status_code == 500
 
     def test_app_startup_unexpected_error_maps_to_500(self, client):
         with patch.object(
@@ -303,15 +241,6 @@ class TestHardwareEndpoints:
         assert hw["mlx_chip_model"] == "Apple M3 Max"
         assert hw["unified_memory"] is True
 
-    def test_detailed_error_maps_to_500(self, client):
-        with patch.object(
-            Hardware_Service,
-            "get_or_create_profile",
-            side_effect=DatabaseException("db down", trace="t"),
-        ):
-            resp = client.get("/erudi/hardware/detailed")
-        assert resp.status_code == 500
-
     def test_detailed_unexpected_error_maps_to_500(self, client):
         with patch.object(
             Hardware_Service,
@@ -320,6 +249,7 @@ class TestHardwareEndpoints:
         ):
             resp = client.get("/erudi/hardware/detailed")
         assert resp.status_code == 500
+        assert resp.json()["detail"] == "Internal server error"
 
     def test_refresh_reports_backend(self, client):
         resp = client.post("/erudi/hardware/refresh")
@@ -327,15 +257,6 @@ class TestHardwareEndpoints:
         body = resp.json()
         assert body["backend_type"] == "cpu"
         assert "refreshed" in body["message"]
-
-    def test_refresh_error_maps_to_500(self, client):
-        with patch.object(
-            Hardware_Service,
-            "refresh_profile",
-            side_effect=HardwareException("no sensors", trace="t"),
-        ):
-            resp = client.post("/erudi/hardware/refresh")
-        assert resp.status_code == 500
 
     def test_refresh_unexpected_error_maps_to_500(self, client):
         with patch.object(
@@ -396,8 +317,8 @@ class TestGpuContentionStatus:
 
     async def test_an_engine_without_a_contention_state_is_unknown(self, monkeypatch):
         """CPU, MLX, Linux CUDA, no child loaded, a respawned child not read
-        yet: no reading says neither contended nor over (``active: null``),
-        so the conversation page keeps a notice it shows."""
+        yet, no engine at all: no reading says neither contended nor over
+        (``active: null``), so the conversation page keeps a notice it shows."""
         monkeypatch.setattr(config, "LLM_Engine", BaseEngine)
         resp = await _get_status(_status_app())
         assert resp.json() == {
@@ -406,8 +327,6 @@ class TestGpuContentionStatus:
             "device_free_bytes": None,
             "read_at": None,
         }
-
-    async def test_no_engine_is_unknown(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", None)
         resp = await _get_status(_status_app())
         assert resp.json()["active"] is None

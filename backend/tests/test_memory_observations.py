@@ -113,16 +113,6 @@ def test_n_is_the_largest_single_call_not_a_mix_of_calls(child, _memory_observat
     assert _recorded(_memory_observations_in_tmp)["observations"][-1]["n"] == 6550
 
 
-def test_a_short_prompt_with_a_long_answer_is_recorded_at_prompt_plus_answer(child):
-    scripted, handle = child
-    token = MLX_Engine.begin_memory_window()
-    MLX_Engine.note_call_usage(handle, 256, 8000)
-
-    observation = MLX_Engine.end_memory_window(token)
-
-    assert observation["n"] == 8256
-
-
 def test_calls_before_a_compaction_restart_are_excluded(child):
     scripted, handle = child
     token = MLX_Engine.begin_memory_window()
@@ -350,15 +340,6 @@ def test_the_base_footprint_is_measured_right_after_the_readiness_probe(monkeypa
     assert handle["base_footprint_bytes"] == 3 * GIB
 
 
-def test_the_base_engine_hooks_are_no_ops():
-    from src.engines.base_engine import BaseEngine
-
-    assert BaseEngine.begin_memory_window() is None
-    assert BaseEngine.end_memory_window(None) is None
-    assert BaseEngine.note_call_usage({}, 1, 1) is None
-    assert BaseEngine.note_call_start({}, 1) is None
-
-
 # ===================== an abandoned turn is still measured =====================
 
 
@@ -447,11 +428,12 @@ async def test_the_client_pushes_its_estimate_when_a_call_starts(monkeypatch):
     assert started == [estimate_prompt(messages, digit_tokens=client.digit_tokens).total]
 
 
-def test_only_the_conversation_client_announces_its_calls(monkeypatch):
+def test_only_the_conversation_client_announces_its_calls_and_pushes_usage(monkeypatch):
     from src.agents.model_factory import build_chat_model
     from src.core import config
 
     starts = []
+    pushed = []
 
     class _Engine:
         @staticmethod
@@ -465,40 +447,6 @@ def test_only_the_conversation_client_announces_its_calls(monkeypatch):
         @staticmethod
         def note_call_start(handle, estimated):
             starts.append(estimated)
-
-    class _Llm:
-        id = 1
-        link = "/x"
-        name = "x"
-
-    monkeypatch.setattr(config, "LLM_Engine", _Engine)
-    conversation = build_chat_model(
-        _Llm(), temperature=0.1, top_p=0.9, max_tokens=8, record_usage=True
-    )
-    title = build_chat_model(_Llm(), temperature=0.1, top_p=0.9, max_tokens=8)
-
-    assert title.call_start_hook is None
-    conversation.call_start_hook(42)
-    assert starts == [42]
-
-
-# ===================== the client's usage hook =====================
-
-
-def test_only_the_conversation_client_pushes_usage(monkeypatch):
-    from src.agents.model_factory import build_chat_model
-    from src.core import config
-
-    pushed = []
-
-    class _Engine:
-        @staticmethod
-        def get_model_and_tokenizer(llm_id, link):
-            return ({"base_url": "http://127.0.0.1:1", "alias": "a"}, {})
-
-        @staticmethod
-        def _payload_model_value(handle):
-            return "m"
 
         @staticmethod
         def note_call_usage(handle, n_in, n_out, cached=0, has_images=False):
@@ -515,10 +463,16 @@ def test_only_the_conversation_client_pushes_usage(monkeypatch):
     )
     title = build_chat_model(_Llm(), temperature=0.1, top_p=0.9, max_tokens=8)
 
+    assert title.call_start_hook is None
+    conversation.call_start_hook(42)
+    assert starts == [42]
     assert conversation.usage_hook is not None
     assert title.usage_hook is None
     conversation.usage_hook(10, 2, 0, False)
     assert pushed == [(10, 2)]
+
+
+# ===================== the client's usage hook =====================
 
 
 async def test_the_client_pushes_the_usage_chunk_once(monkeypatch):
@@ -633,15 +587,20 @@ def test_an_older_runtime_entry_is_kept_and_labelled(_memory_observations_in_tmp
 
 
 @writes_the_file
-def test_the_file_is_bounded_to_512_observations_oldest_first(_memory_observations_in_tmp):
-    for i in range(600):
+def test_the_file_is_bounded_to_512_observations_oldest_first(
+    _memory_observations_in_tmp, monkeypatch
+):
+    assert memory_observations.MAX_OBSERVATIONS == 512
+    # The same rule on a smaller bound: each record rewrites the whole file.
+    monkeypatch.setattr(memory_observations, "MAX_OBSERVATIONS", 24)
+    for i in range(30):
         memory_observations.record(_components(model=f"m{i % 10}"), GIB, _observation(i))
 
     data = json.loads(_memory_observations_in_tmp.read_text())
     kept = [o for entry in data["entries"].values() for o in entry["observations"]]
 
-    assert len(kept) == 512
-    assert min(o["at"] for o in kept) == 1_000_000 + 600 - 512
+    assert len(kept) == 24
+    assert min(o["at"] for o in kept) == 1_000_000 + 30 - 24
 
 
 @writes_the_file

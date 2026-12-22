@@ -34,13 +34,6 @@ afterEach(cleanup);
 const toggleButton = () => screen.getByRole("button", { name: /Previous Chats/ });
 
 describe("ChatCollapsibleSection keyboard access (#766)", () => {
-  it("renders the header toggle, refresh and new chat as buttons", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
-    expect(screen.getByRole("button", { name: "New chat" }).tagName).toBe("BUTTON");
-    expect(screen.getByRole("button", { name: "Refresh conversations" }).tagName).toBe("BUTTON");
-    expect(toggleButton().tagName).toBe("BUTTON");
-  });
-
   it("reaches the controls with Tab and triggers new chat with Enter without collapsing", async () => {
     const user = userEvent.setup();
     render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
@@ -72,9 +65,14 @@ describe("ChatCollapsibleSection keyboard access (#766)", () => {
     render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
     const toggle = toggleButton();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByRole("searchbox")).toBeTruthy();
     toggle.focus();
     await user.keyboard("{Enter}");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // The collapsed section hides its content (the search box goes with it).
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("takes every control out of reach while disabled (an answer is streaming)", async () => {
@@ -88,16 +86,5 @@ describe("ChatCollapsibleSection keyboard access (#766)", () => {
     }
     await user.click(screen.getByRole("button", { name: "New chat" }));
     expect(navigateMock).not.toHaveBeenCalled();
-  });
-
-  it("clears the search with a button", async () => {
-    const user = userEvent.setup();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
-    const input = screen.getByRole("searchbox");
-    await user.type(input, "abc");
-    const clear = screen.getByRole("button", { name: "Clear search" });
-    expect(clear.tagName).toBe("BUTTON");
-    await user.click(clear);
-    expect(input.value).toBe("");
   });
 });

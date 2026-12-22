@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor, act, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 
 // The history list reads the turn store itself (no prop threading): a row
 // whose conversation is being answered shows a small "answering" indicator,
@@ -259,7 +259,9 @@ describe("the history rows' answering indicator", () => {
     expect(badge.className).toContain("group-focus-within:opacity-0");
     // The row stays in the Tab order while answering: its actions are
     // reachable (the section is never inert during a turn).
-    fireEvent.focus(screen.getAllByLabelText("Delete conversation")[0]);
+    const action = screen.getAllByLabelText("Delete conversation")[0];
+    expect(action.getAttribute("tabindex")).toBe("0");
+    expect(action.closest("[inert]")).toBeNull();
     await act(async () => {
       query.end();
     });

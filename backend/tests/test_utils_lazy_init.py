@@ -92,10 +92,7 @@ def test_lazy_reexports_still_resolve():
         "get_parameter_count_from_name",
         "format_model_info_metadata",
     }
-
-
-def test_unknown_attribute_raises_attribute_error():
-    import src.utils as u
-
+    # An unknown name is an AttributeError, as on any module: ``hasattr`` and
+    # ``from src.utils import <submodule>`` rely on it.
     with pytest.raises(AttributeError):
         u.does_not_exist

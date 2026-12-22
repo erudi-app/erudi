@@ -5,8 +5,8 @@ import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
 
 // App readiness paths not exercised by App.test.jsx: the no-preload fallback
 // (poll /health directly, give up after the timeout), the getInfo() race
-// (readiness resolved before the event listener attached), the startup phase
-// label, and the Quit action on the error screen.
+// (readiness resolved before the event listener attached), and the Quit action
+// on the error screen.
 
 vi.mock("./pages/LandingPage", () => ({ default: () => <div>MODELS_PAGE</div> }));
 vi.mock("./pages/ChatPage", () => ({ default: () => <div>CHAT</div> }));
@@ -52,16 +52,7 @@ beforeEach(() => {
 });
 
 describe("App fallback health polling (no preload bridge)", () => {
-  it("becomes ready when /health/ answers", async () => {
-    apiClient.get.mockResolvedValue({ status: "ok" });
-
-    render(<App />);
-
-    await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
-    expect(apiClient.get).toHaveBeenCalledWith("/health/");
-  });
-
-  it("retries every 2s until the backend answers", async () => {
+  it("polls /health/ every 2s until the backend answers", async () => {
     vi.useFakeTimers();
     window.__ERUDI_BACKEND_TIMEOUT_MS__ = 60000;
     apiClient.get.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ status: "ok" });
@@ -78,9 +69,10 @@ describe("App fallback health polling (no preload bridge)", () => {
     });
     expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
     expect(apiClient.get).toHaveBeenCalledTimes(2);
+    expect(apiClient.get).toHaveBeenNthCalledWith(2, "/health/");
   });
 
-  // The three tests below wait for the BackendErrorScreen, and all three used to
+  // The two tests below wait for the BackendErrorScreen, and such tests used to
   // flake (#323). App.jsx gives up only when `Date.now() - start >= timeoutMs`,
   // evaluated in the catch of the very first probe. With the timeout at 1ms that
   // subtraction is usually 0, because the mocked rejection settles inside the
@@ -93,7 +85,7 @@ describe("App fallback health polling (no preload bridge)", () => {
   // way "retries every 2s" above already does. Deterministic, and instant in
   // real time.
 
-  it("gives up with the unreachable error screen after the timeout", async () => {
+  it("gives up with the unreachable error screen, then recovers through Retry", async () => {
     vi.useFakeTimers();
     window.__ERUDI_BACKEND_TIMEOUT_MS__ = 1;
     apiClient.get.mockRejectedValue(new Error("down"));
@@ -102,19 +94,7 @@ describe("App fallback health polling (no preload bridge)", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-
-    expect(screen.getByText("Retry")).toBeTruthy();
-  });
-
-  it("recovers through Retry once the backend answers again", async () => {
-    vi.useFakeTimers();
-    window.__ERUDI_BACKEND_TIMEOUT_MS__ = 1;
-    apiClient.get.mockRejectedValue(new Error("down"));
-
-    render(<App />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
+    expect(screen.getByText("Can't reach the backend")).toBeTruthy();
     const retry = screen.getByText("Retry");
 
     apiClient.get.mockResolvedValue({ status: "ok" });
@@ -156,23 +136,5 @@ describe("App bridge extras", () => {
     render(<App />);
 
     await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
-  });
-
-  it("shows the human label of the reported startup phase", async () => {
-    let emit;
-    window.backendAPI = {
-      onBackendEvent: (cb) => {
-        emit = cb;
-        return () => {};
-      },
-      getInfo: vi.fn().mockResolvedValue({ port: null, ready: false }),
-    };
-
-    render(<App />);
-    await act(async () => {
-      emit({ event: "phase", phase: "preparing_database" });
-    });
-
-    expect(screen.getByText(/Preparing the database/)).toBeTruthy();
   });
 });

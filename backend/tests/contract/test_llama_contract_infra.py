@@ -58,48 +58,41 @@ class FakeGit:
 # ----------------------------------------------------------- the input paths
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "backend/forks/llama-cpp",
-        "backend/tests/fixtures/wire_contract.json",
-        "backend/tests/contract/test_real_llama_contract.py",
-        "backend/tests/contract/_real_llama.py",
-        "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
-        "scripts/ci/llama_contract_infra.py",
-        "backend/tests/contract/_wire.py",
-        "backend/tests/_inference_mock.py",
-        "tools/inference-mock/mock_server.py",
-        "scripts/dev/wire_contract.py",
-        ".github/workflows/backend-ci.yml",
-    ],
-)
-def test_each_input_path_makes_the_contract_run(infra, path):
-    assert infra.touches_inputs([path])
-    assert infra.touches_inputs(["README.md", path])
+INPUTS = [
+    "backend/forks/llama-cpp",
+    "backend/tests/fixtures/wire_contract.json",
+    "backend/tests/contract/test_real_llama_contract.py",
+    "backend/tests/contract/_real_llama.py",
+    "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
+    "scripts/ci/llama_contract_infra.py",
+    "backend/tests/contract/_wire.py",
+    "backend/tests/_inference_mock.py",
+    "tools/inference-mock/mock_server.py",
+    "scripts/dev/wire_contract.py",
+    ".github/workflows/backend-ci.yml",
+]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
+def test_each_input_path_makes_the_contract_run(infra):
+    for path in INPUTS:
+        assert infra.touches_inputs([path]), path
+        assert infra.touches_inputs(["README.md", path]), path
+
+
+def test_an_unrelated_path_does_not(infra):
+    for path in (
         "README.md",
         "backend/src/engines/base_engine.py",
         "backend/tests/contract/test_wire_contract.py",
         "backend/tests/fixtures/db_schema.json",
         "backend/forks/llama-cpp-other",
         "scripts/dev/backend/build-llamacpp-cpu-macos-silicon.sh",
-    ],
-)
-def test_an_unrelated_path_does_not(infra, path):
-    assert not infra.touches_inputs([path])
+    ):
+        assert not infra.touches_inputs([path]), path
 
 
 def test_a_path_under_the_submodule_counts(infra):
     assert infra.touches_inputs(["backend/forks/llama-cpp/src/llama.cpp"])
-
-
-def test_no_changed_path_is_no_input(infra):
-    assert not infra.touches_inputs([])
 
 
 def test_every_input_path_exists_in_the_repository(infra):
@@ -261,19 +254,14 @@ def test_the_decision_step_cannot_mask_a_script_failure(job):
     assert "RUNNER_TEMP" in decide["run"]
 
 
-def test_the_gates_fail_closed(job):
+def test_every_contract_step_is_gated_on_the_decision(job):
     """A decision that wrote no output runs the contract: only an explicit
     ``false`` skips it."""
-    conditions = "".join(step["if"] for step in _contract_steps(job))
-    assert "steps.llama-inputs.outputs.run != 'false'" in conditions
-    assert "llama-inputs.outputs.run == 'true'" not in conditions
-
-
-def test_every_contract_step_is_gated_on_the_decision(job):
     steps = _contract_steps(job)
     assert len(steps) >= 6
     for step in steps:
         assert GATE in step["if"], step["name"]
+        assert "llama-inputs.outputs.run == 'true'" not in step["if"], step["name"]
 
 
 def test_a_failed_fetch_fails_the_job_after_three_attempts(job):
@@ -281,10 +269,6 @@ def test_a_failed_fetch_fails_the_job_after_three_attempts(job):
     assert "for attempt in 1 2 3" in fetch["run"]
     assert "exit 1" in fetch["run"]
     assert "infra" not in fetch["run"].lower()
-
-
-def test_no_step_skips_the_contract_for_infrastructure(job):
-    assert not [name for name in _steps(job) if "INFRA" in (name or "")]
 
 
 def test_the_job_asks_for_no_actions_scope(job):

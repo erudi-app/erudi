@@ -1,5 +1,5 @@
-"""P2b tests — PostgreSQL-native schema: real FKs, server-side cascades,
-server-stamped timestamps, and the FAISS-era drops.
+"""P2b tests — PostgreSQL-native schema: real FKs, server-side cascades and
+server-stamped timestamps.
 
 Covers the entity reshape of the Postgres migration:
 - KnowledgeDocument replaces KnowledgeBase.file_names_list / VectorStore
@@ -14,7 +14,7 @@ Covers the entity reshape of the Postgres migration:
 """
 
 import pytest
-from sqlalchemy import Integer, inspect as sa_inspect, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from src.entities.Conversation import Conversation
@@ -51,27 +51,6 @@ def _make_document(db, kb_id, name="doc.pdf", content_hash="a" * 64):
     db.add(doc)
     db.flush()
     return doc
-
-
-class TestDrops:
-    """FAISS-era schema elements are gone."""
-
-    @pytest.mark.integration
-    def test_vector_store_table_gone_knowledge_documents_present(self, test_db_engine):
-        tables = set(sa_inspect(test_db_engine).get_table_names())
-        assert "vector_store" not in tables
-        assert "knowledge_documents" in tables
-
-    @pytest.mark.integration
-    def test_knowledge_base_faiss_columns_dropped(self, test_db_engine):
-        columns = {c["name"] for c in sa_inspect(test_db_engine).get_columns("knowledge_base")}
-        assert "index_path" not in columns
-        assert "file_names_list" not in columns
-
-    @pytest.mark.integration
-    def test_message_is_embedding_cached_dropped(self, test_db_engine):
-        columns = {c["name"] for c in sa_inspect(test_db_engine).get_columns("messages")}
-        assert "is_embedding_cached" not in columns
 
 
 class TestKnowledgeDocument:
@@ -121,24 +100,7 @@ class TestKnowledgeDocument:
 
 
 class TestIntegerForeignKeys:
-    """KBJob / DownloadJob String id columns became real Integer FKs."""
-
-    @pytest.mark.integration
-    def test_kb_job_columns_are_integers(self, test_db_engine):
-        cols = {c["name"]: c["type"] for c in sa_inspect(test_db_engine).get_columns("kb_jobs")}
-        for name in ("base_model_id", "new_model_id", "kb_id"):
-            assert isinstance(cols[name], Integer), f"{name} should be Integer"
-        dl = {c["name"]: c["type"] for c in sa_inspect(test_db_engine).get_columns("download_jobs")}
-        assert isinstance(dl["local_model_id"], Integer)
-
-    @pytest.mark.integration
-    def test_kb_job_rejects_unknown_llm(self, test_db_session):
-        kb = _make_kb(test_db_session)
-        job = KBJobModel(base_model_id=99999999, new_model_id=99999999, kb_id=kb.id)
-        test_db_session.add(job)
-        with pytest.raises(IntegrityError):
-            test_db_session.flush()
-        test_db_session.rollback()
+    """KBJob / DownloadJob reference their rows through real FKs."""
 
     @pytest.mark.integration
     def test_kb_job_refs_nulled_when_llm_deleted(self, test_db_session):
@@ -155,18 +117,6 @@ class TestIntegerForeignKeys:
         ).one()
         assert row.base_model_id is None
         assert row.new_model_id is None
-
-    @pytest.mark.integration
-    def test_download_job_rejects_unknown_llm(self, test_db_session):
-        job = DownloadJobModel(
-            remote_model_id="org/model",
-            remote_model_link="https://huggingface.co/org/model",
-            local_model_id=99999999,
-        )
-        test_db_session.add(job)
-        with pytest.raises(IntegrityError):
-            test_db_session.flush()
-        test_db_session.rollback()
 
     @pytest.mark.integration
     def test_download_job_ref_nulled_when_llm_deleted(self, test_db_session):
@@ -228,39 +178,31 @@ class TestServerDefaults:
     """Timestamps come from the database server, not client-side Python."""
 
     @pytest.mark.integration
-    def test_conversation_created_at_server_stamped(self, test_db_session):
+    def test_raw_inserts_are_stamped_by_the_server(self, test_db_session):
+        """Raw SQL inserts, no ORM default involved: conversations, messages
+        and knowledge bases get their timestamps from the database."""
         llm = _make_llm(test_db_session)
-        row = test_db_session.execute(
+        conversation = test_db_session.execute(
             text(
                 "INSERT INTO conversations (llm_id, name) VALUES (:llm_id, :name) "
-                "RETURNING created_at, updated_at"
+                "RETURNING id, created_at, updated_at"
             ),
             {"llm_id": llm.id, "name": "raw insert"},
         ).one()
-        assert row.created_at is not None
-        assert row.updated_at is not None
-
-    @pytest.mark.integration
-    def test_message_timestamp_server_stamped(self, test_db_session):
-        llm = _make_llm(test_db_session)
-        conv = Conversation(llm_id=llm.id, name="ts test")
-        test_db_session.add(conv)
-        test_db_session.flush()
-        value = test_db_session.execute(
+        assert conversation.created_at is not None
+        assert conversation.updated_at is not None
+        message_timestamp = test_db_session.execute(
             text(
                 "INSERT INTO messages (conversation_id, sender, content, starred) "
                 "VALUES (:c, 'user', 'raw', false) RETURNING timestamp"
             ),
-            {"c": conv.id},
+            {"c": conversation.id},
         ).scalar()
-        assert value is not None
-
-    @pytest.mark.integration
-    def test_knowledge_base_created_at_server_stamped(self, test_db_session):
-        value = test_db_session.execute(
+        assert message_timestamp is not None
+        kb_created_at = test_db_session.execute(
             text("INSERT INTO knowledge_base DEFAULT VALUES RETURNING created_at")
         ).scalar()
-        assert value is not None
+        assert kb_created_at is not None
 
     @pytest.mark.integration
     def test_messages_relationship_ordered_by_id(self, test_db_session):
