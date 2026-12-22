@@ -32,6 +32,7 @@ substitute: the specs test what ships.
 | `slipped.spec.js`         | messages slipped into an answer at its tool step (on Knowledge Base assistants), on a strict template too                                |
 | `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out                                                         |
 | `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction                                                          |
+| `images.spec.js`          | images kept until a summary absorbs them: both sent, counted, summarized                                                                 |
 | `persistence.spec.js`     | a model and a conversation kept across a quit and a relaunch; a turn after it                                                            |
 | `settings.spec.js`        | the language and the idle delay, at once and after a relaunch; the engine switch                                                         |
 | `arena.spec.js`           | one prompt answered by two models, one panel after the other, each stream read whole                                                     |
@@ -46,6 +47,7 @@ substitute: the specs test what ships.
 | `helpers/provision.js`    | a model installed through the real download path, and a Knowledge Base assistant of it (a turn with tool steps), for specs that need one |
 | `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns                                                              |
 | `helpers/locales.js`      | the interface's sentences, in the language the window speaks                                                                             |
+| `helpers/images.js`       | real PNG images of a chosen size, and the query that sends one                                                                           |
 | `helpers/relaunch.js`     | a group of two launches: each launch's tests, what the first keeps for the second                                                        |
 | `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                                                                         |
 | `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright                                                         |
@@ -77,7 +79,7 @@ job summary has one section per launch (`End-to-end: relaunch (launch 2 of
 | `downloads`     | `download.spec.js`                                 | installs models and checks the models folder, which another spec's downloads would change                                                                                                                                                                          |
 | `conversations` | `chat.spec.js`, `queue.spec.js`, `slipped.spec.js` | all three start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                                                                                             |
 | `errors`        | `errors.spec.js`                                   | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own                                                                          |
-| `gestures`      | `gestures.spec.js`                                 | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                                                                                               |
+| `gestures`      | `gestures.spec.js`, `images.spec.js`               | install the vision fixture (a message carries an image), lower a conversation's compaction threshold until it compacts or compact it by hand, and take conversations apart from the end                                                                            |
 | `relaunch`      | `persistence.spec.js`, `settings.spec.js`          | two launches on one data root: what the first writes (a model, a conversation, the settings) is what the second must find. Settings ends the group: its last test restarts the backend (the inference engine switch), which nothing after it should have to follow |
 | `assistants`    | `arena.spec.js`, `kb.spec.js`                      | each installs its own models and writes nothing the other reads: the Arena runs first, on the two models it installs, before the knowledge-base assistant joins the model list                                                                                     |
 
@@ -311,7 +313,8 @@ job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`,
 `relaunch` and `assistants` from a development machine (about 21 s, 95 s, 9 s,
 2.7 s then 4.0 s, and 24 s; `relaunch`'s second launch includes a backend
-restart), to revisit from their first Windows job summaries. A group of two
+restart; `gestures` before `images.spec.js` joined it, which is estimated at
+20 s more), to revisit from their first Windows job summaries. A group of two
 launches has a budget per launch, measured on its slower launch. A budget also
 covers the group's longest test: Playwright's global timeout (the budget less
 30 s) is at least that test's own `test.setTimeout`, sized to its inner waits
@@ -378,6 +381,7 @@ fixture's and answers the row: its `id` to chat with, its `link`
 | `slow`                  | `erudi-e2e/Erudi-Fixture-Slow-GGUF`: the model padded to 12 MiB          | as `reference`; its transfer holds on `SLOW_HOLD_TOKEN` (`hf-slow`) past its first range                 |
 | `rateLimited`           | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF`                               | as `reference`; its weights answer 429 once, then are served                                             |
 | `mlx`                   | `erudi-e2e/Erudi-Fixture-MLX`                                            | for an app on the MLX engine; the CPU engine's search does not list it                                   |
+| `mlxOneImage`           | `erudi-e2e/Erudi-Fixture-OneImage-MLX`                                   | as `mlx`, vision on, a family mlx-vlm serves one image per request (LLaVA 1.6)                           |
 
 A plain conversation carries no tool (the backend's `kb_mode.plan_turn`), so a
 turn the mock answers with a tool step (`tool=`, `tool-hold`) runs on a
