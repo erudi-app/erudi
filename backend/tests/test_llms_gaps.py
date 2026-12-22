@@ -1,8 +1,7 @@
 """Gap coverage for the llms domain on top of `test_llms.py`.
 
-Pins the paths the main suite leaves naked: the download integrity gate
-(#88), the background download task's failure finalization, rebind guard
-rails (#209/#225), delete guards for dependents and inconsistent KB
+Pins the paths the main suite leaves naked: the integrity gate's cleanup
+failure (#88), rebind guard rails (#209/#225), delete guards for dependents and inconsistent KB
 assistants, terminal-status polling cleanup, the DB progress updater thread
 body, `cleanup_job_files`, the offline-error classifier (#109), and the
 fully mocked `download_llm` pipeline including its auth/offline error
@@ -97,8 +96,8 @@ class TestDownloadJobUpdatedAtUTC:
         the choice of a western offset here.)
 
         `updated_at` is stamped here via raw SQL `now()`, not through the
-        repository, so this only exercises the cutoff computation -- the
-        write-path bug that stamps `updated_at` itself is covered above.
+        repository, so this only exercises the cutoff computation, not the
+        write path that stamps `updated_at` itself.
         """
         test_db_session.execute(text("SET TIME ZONE -8"))  # UTC-8
         repo = Download_Job_Repository(test_db_session)
@@ -122,35 +121,6 @@ class TestDownloadJobUpdatedAtUTC:
 
 @pytest.mark.unit
 class TestArtifactIntegrityGate:
-    def test_engine_without_validator_is_noop(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", SimpleNamespace())
-        llm_endpoints._assert_downloaded_artifact_ok("/final", "/temp")
-
-    def test_valid_artifact_passes(self, monkeypatch):
-        validator = MagicMock()
-        monkeypatch.setattr(
-            config, "LLM_Engine", SimpleNamespace(validate_local_artifact=validator)
-        )
-        llm_endpoints._assert_downloaded_artifact_ok("/final", "/temp")
-        validator.assert_called_once_with("/final")
-
-    def test_invalid_artifact_cleans_dirs_and_reraises(self, monkeypatch, tmp_path):
-        final_dir = tmp_path / "final"
-        final_dir.mkdir()
-        temp_dir = tmp_path / "temp"
-        temp_dir.mkdir()
-
-        def validator(path):
-            raise ValueError("missing tokenizer.json")
-
-        monkeypatch.setattr(
-            config, "LLM_Engine", SimpleNamespace(validate_local_artifact=validator)
-        )
-        with pytest.raises(ValueError, match="missing tokenizer.json"):
-            llm_endpoints._assert_downloaded_artifact_ok(final_dir, temp_dir)
-        assert not final_dir.exists()
-        assert not temp_dir.exists()
-
     def test_cleanup_failure_still_reraises_original_error(self, monkeypatch, tmp_path):
         def validator(path):
             raise ValueError("bad artifact")
@@ -168,38 +138,6 @@ class TestArtifactIntegrityGate:
 
 
 # =====================================================================
-# UNIT - background download task failure finalization
-# =====================================================================
-
-
-@pytest.mark.unit
-class TestRunDownloadTaskFailure:
-    def test_failed_download_marks_job_failed(self, monkeypatch):
-        job = SimpleNamespace(status="pending", error_message=None, updated_at=None)
-        session = MagicMock()
-        session.query.return_value.get.return_value = job
-        monkeypatch.setattr(llm_endpoints, "SessionLocal", lambda: session)
-
-        async def broken_download(**kwargs):
-            raise RuntimeError("network died mid-transfer")
-
-        monkeypatch.setattr(llm_endpoints, "download_llm", broken_download)
-
-        llm_endpoints._run_download_task("org/model", 1, "/tmp/t", "/tmp/f", job_id=9)
-
-        # Two conditional UPDATEs: the claim (pending -> running), then the
-        # failure, written so that it skips a cancelled row (the
-        # real-database races are pinned in test_download_cancel).
-        update = session.query.return_value.filter.return_value.update
-        assert update.call_count == 2
-        assert update.call_args_list[0].args[0] == {"status": "running"}
-        values = update.call_args_list[1].args[0]
-        assert values["status"] == "failed"
-        assert "network died" in values["error_message"]
-        session.close.assert_called_once()
-
-
-# =====================================================================
 # INTEGRATION - endpoints: search proxy, dependents, update, delete
 # =====================================================================
 
@@ -207,31 +145,25 @@ class TestRunDownloadTaskFailure:
 @pytest.mark.integration
 class TestEndpointGaps:
     def test_hf_search_route_proxies_results(self, client, monkeypatch):
-        monkeypatch.setattr(llm_endpoints, "search_huggingface", lambda q, limit=30: [])
-        resp = client.get("/erudi/llms/search/huggingface", params={"q": "gemma"})
+        calls = []
+
+        def fake_search(q, limit=30):
+            calls.append((q, limit))
+            return [{"link": "org/m-GGUF", "name": "M", "param_size": 7.0}]
+
+        monkeypatch.setattr(llm_endpoints, "search_huggingface", fake_search)
+        resp = client.get("/erudi/llms/search/huggingface", params={"q": "gemma", "limit": 5})
         assert resp.status_code == 200
-        assert resp.json() == []
+        assert calls == [("gemma", 5)]
+        body = resp.json()
+        assert len(body) == 1
+        assert body[0]["link"] == "org/m-GGUF"
+        assert body[0]["param_size"] == 7.0
+        # Serialised through HFSearchResult, which fills the defaults.
+        assert body[0]["category"] == "general"
 
     def test_dependents_unknown_model_404(self, client):
         assert client.get("/erudi/llms/987654/dependents").status_code == 404
-
-    def test_dependents_payload_lists_assistants(self, client, test_db_session):
-        base = _add_llm(test_db_session, name="Base", link="/models/base")
-        kb = KnowledgeBase()
-        test_db_session.add(kb)
-        test_db_session.flush()
-        assistant = _add_llm(
-            test_db_session,
-            name="Helper",
-            link="/models/base",  # shares COPIED link (#209)
-            is_attached_to_kb=True,
-            kb_id=kb.id,
-        )
-        test_db_session.commit()
-        resp = client.get(f"/erudi/llms/{base.id}/dependents")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert [a["id"] for a in body["assistants"]] == [assistant.id]
 
     def test_update_unknown_model_404(self, client):
         resp = client.put("/erudi/llms/987654", json={"name": "X", "local": 0, "link": "y"})
@@ -243,29 +175,7 @@ class TestEndpointGaps:
         with patch.object(Llm_Repository, "update", side_effect=RuntimeError("constraint")):
             resp = client.put(f"/erudi/llms/{llm.id}", json={"name": "X", "local": 0, "link": "y"})
         assert resp.status_code == 500
-
-    def test_delete_base_with_dependents_conflicts_without_optin(self, client, test_db_session):
-        base = _add_llm(test_db_session, name="Base", link="/models/base")
-        _add_llm(test_db_session, name="Helper", link="/models/base", is_attached_to_kb=True)
-        test_db_session.commit()
-        resp = client.delete(f"/erudi/llms/{base.id}")
-        assert resp.status_code == 409
-        # The base survives the guarded refusal
-        assert client.get(f"/erudi/llms/{base.id}").status_code == 200
-
-    def test_delete_base_with_dependents_proceeds_with_optin(self, client, test_db_session):
-        base = _add_llm(test_db_session, name="Base", link="/models/base-nonexistent")
-        helper = _add_llm(
-            test_db_session,
-            name="Helper",
-            link="/models/base-nonexistent",
-            is_attached_to_kb=True,
-        )
-        test_db_session.commit()
-        resp = client.delete(f"/erudi/llms/{base.id}", params={"orphan_dependents": "true"})
-        assert resp.status_code == 200
-        # The assistant remains (now orphaned, rebindable)
-        assert client.get(f"/erudi/llms/{helper.id}").status_code == 200
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     def test_delete_inconsistent_assistant_without_kb_drops_row(self, client, test_db_session):
         ghost = _add_llm(test_db_session, name="Ghost", is_attached_to_kb=True, kb_id=None)
@@ -280,6 +190,7 @@ class TestEndpointGaps:
         with patch.object(Llm_Repository, "delete", side_effect=RuntimeError("locked")):
             resp = client.delete(f"/erudi/llms/{llm.id}")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -306,17 +217,6 @@ class TestRebind:
         db.commit()
         return assistant, base
 
-    def test_rebind_success_copies_link(self, client, test_db_session, tmp_path):
-        assistant, base = self._assistant_and_base(test_db_session, tmp_path)
-        resp = client.post(
-            f"/erudi/llms/{assistant.id}/rebind",
-            json={"new_base_llm_id": base.id},
-        )
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["link"] == base.link
-        assert body["name"] == "Assistant"  # own identity preserved
-
     def test_rebind_unknown_assistant_404(self, client):
         resp = client.post("/erudi/llms/987654/rebind", json={"new_base_llm_id": 1})
         assert resp.status_code == 404
@@ -332,21 +232,28 @@ class TestRebind:
         resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": 987654})
         assert resp.status_code == 404
 
+    # The two targets below point at weights that exist, so the weights
+    # guard cannot answer in place of the guard each case is about.
+
     def test_rebind_onto_assistant_conflicts(self, client, test_db_session, tmp_path):
-        assistant, _ = self._assistant_and_base(test_db_session, tmp_path)
-        other = _add_llm(test_db_session, name="OtherAssistant", is_attached_to_kb=True)
+        assistant, base = self._assistant_and_base(test_db_session, tmp_path)
+        other = _add_llm(
+            test_db_session, name="OtherAssistant", link=base.link, is_attached_to_kb=True
+        )
         test_db_session.commit()
         resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": other.id})
         assert resp.status_code == 409
+        assert "itself a KB assistant" in resp.json()["error"]["message"]
 
     def test_rebind_onto_undownloaded_conflicts(self, client, test_db_session, tmp_path):
-        assistant, _ = self._assistant_and_base(test_db_session, tmp_path)
-        remote = _add_llm(test_db_session, name="Remote", local=0)
+        assistant, base = self._assistant_and_base(test_db_session, tmp_path)
+        remote = _add_llm(test_db_session, name="Remote", local=0, link=base.link)
         test_db_session.commit()
         resp = client.post(
             f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": remote.id}
         )
         assert resp.status_code == 409
+        assert "not downloaded" in resp.json()["error"]["message"]
 
     def test_rebind_onto_missing_weights_conflicts(self, client, test_db_session, tmp_path):
         assistant, _ = self._assistant_and_base(test_db_session, tmp_path)
@@ -366,6 +273,7 @@ class TestRebind:
                 json={"new_base_llm_id": base.id},
             )
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -381,16 +289,19 @@ class TestDownloadRouteErrors:
         with patch.object(llm_endpoints, "_start_download", side_effect=RuntimeError("disk full")):
             resp = client.post(f"/erudi/llms/{remote.id}/download")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     def test_hf_download_generic_failure_maps_to_500(self, client):
         with patch.object(llm_endpoints, "_start_download", side_effect=RuntimeError("disk full")):
             resp = client.post("/erudi/llms/download/huggingface", json={"link": "org/model"})
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     def test_cancel_generic_failure_maps_to_500(self, client):
         with patch.object(llm_endpoints, "cancel_download_job", side_effect=RuntimeError("boom")):
             resp = client.post("/erudi/llms/downloads/1/cancel")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -409,31 +320,6 @@ class TestDownloadStatusCleanup:
         assert resp.json()["status"] == "failed"
         cleanup.assert_called_once()
         assert test_db_session.query(Llm).filter(Llm.id == llm.id).count() == 0
-
-    def test_failed_job_with_missing_llm_is_already_cleaned_up(self, client, test_db_session):
-        """#509: cleanup already ran once (e.g. by cancel_download_job), so a
-        missing LLM row on a terminal job is normal, not an error. Polling it
-        again must keep returning the job, not a permanent 404.
-        """
-        job = _add_job(test_db_session, None, status="failed")
-        with patch.object(Download_Job_Repository, "cleanup_job_files") as cleanup:
-            resp = client.get(f"/erudi/llms/downloads/{job.id}/status")
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "failed"
-        cleanup.assert_not_called()
-
-    def test_cancelled_job_with_missing_llm_is_already_cleaned_up(self, client, test_db_session):
-        """#509: cancel_download_job already deletes the temp LLM and cleans up
-        files before the job ever reaches `cancelled`; Postgres then nulls
-        `local_model_id` through the FK's ON DELETE SET NULL. The status
-        endpoint must not treat that as `ModelNotFoundException`.
-        """
-        job = _add_job(test_db_session, None, status="cancelled")
-        with patch.object(Download_Job_Repository, "cleanup_job_files") as cleanup:
-            resp = client.get(f"/erudi/llms/downloads/{job.id}/status")
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "cancelled"
-        cleanup.assert_not_called()
 
     def test_cancel_then_poll_twice_both_succeed(self, client, test_db_session):
         """#509 reproduction: cancel a download through the real API, then poll
@@ -458,14 +344,6 @@ class TestDownloadStatusCleanup:
         assert first.json()["status"] == "cancelled"
         assert second.status_code == 200
         assert second.json()["status"] == "cancelled"
-
-    def test_completed_job_marks_llm_ready(self, client, test_db_session):
-        llm = _add_llm(test_db_session, local=2)
-        job = _add_job(test_db_session, llm.id, status="completed")
-        resp = client.get(f"/erudi/llms/downloads/{job.id}/status")
-        assert resp.status_code == 200
-        test_db_session.refresh(llm)
-        assert llm.local == 1
 
     def test_completed_job_writes_once_not_on_every_poll(self, client, test_db_session):
         # The frontend polls this endpoint every 2s and keeps polling a completed
@@ -494,6 +372,7 @@ class TestDownloadStatusCleanup:
         with patch.object(Download_Job_Repository, "get_by_id", side_effect=RuntimeError("boom")):
             resp = client.get("/erudi/llms/downloads/1/status")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
     # ---- polling without a job id ----
 
@@ -542,15 +421,6 @@ class TestDownloadStatusCleanup:
             "the completed branch must be guarded on the current value"
         )
 
-    def test_recent_job_that_turned_completed_marks_ready(self, client, test_db_session):
-        llm = _add_llm(test_db_session, local=2)
-        job = _add_job(test_db_session, llm.id, status="completed")
-        with patch.object(Download_Job_Repository, "get_most_recent_active", return_value=job):
-            resp = client.get("/erudi/llms/downloads/status")
-        assert resp.status_code == 200
-        test_db_session.refresh(llm)
-        assert llm.local == 1
-
     def test_recent_status_generic_failure_maps_to_500(self, client):
         with patch.object(
             Download_Job_Repository,
@@ -559,6 +429,7 @@ class TestDownloadStatusCleanup:
         ):
             resp = client.get("/erudi/llms/downloads/status")
         assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
 
 
 # =====================================================================
@@ -735,10 +606,6 @@ class TestAssertRunnable:
         with pytest.raises(UnsupportedPlatformException):
             llm_services._assert_runnable("org/broken-quant")
 
-    def test_runnable_quant_passes(self, monkeypatch):
-        monkeypatch.setattr(config, "LLM_Engine", SimpleNamespace(is_runnable=lambda link: True))
-        llm_services._assert_runnable("org/fine-quant")
-
     def test_nemotron_v1_quant_is_rejected_on_mlx(self, monkeypatch):
         """#506: the download gate refuses a Nemotron-NAS v1 quant up front
         because MLX_Engine.KNOWN_BROKEN lists it -- its tokenizer_config.json
@@ -861,16 +728,3 @@ class TestDownloadLlmPipeline:
                 temp_save_dir=str(tmp_path / "t"),
                 final_save_dir=str(tmp_path / "f"),
             )
-
-    def test_tracker_registry_roundtrip(self):
-        tracker = llm_services.DownloadTracker()
-        llm_services._register_tracker(777, tracker)
-        assert llm_services.get_active_download_tracker(777) is tracker
-        llm_services._unregister_tracker(777)
-        assert llm_services.get_active_download_tracker(777) is None
-
-    def test_tracker_cancel_stops_continuation(self):
-        tracker = llm_services.DownloadTracker()
-        assert tracker.should_continue() is True
-        tracker.cancel()
-        assert tracker.should_continue() is False

@@ -26,19 +26,15 @@ def _llm(db, *, local, name="Model"):
     return llm
 
 
-def test_a_fresh_database_holds_no_user_data(client):
+def test_catalog_and_in_flight_rows_are_not_user_data(client, test_db_session):
+    # Seeded on every boot, and a download that has not finished: a fresh install.
+    _llm(test_db_session, local=0, name="Catalog")
+    _llm(test_db_session, local=2, name="Downloading")
+
     response = client.get("/erudi/startup/install_state")
 
     assert response.status_code == 200
     assert response.json() == {"has_user_data": False}
-
-
-def test_catalog_and_in_flight_rows_are_not_user_data(client, test_db_session):
-    # Seeded on every boot, and a download that has not finished.
-    _llm(test_db_session, local=0, name="Catalog")
-    _llm(test_db_session, local=2, name="Downloading")
-
-    assert client.get("/erudi/startup/install_state").json() == {"has_user_data": False}
 
 
 def test_a_downloaded_model_is_user_data(client, test_db_session):
@@ -73,7 +69,7 @@ def test_it_never_touches_the_welcome_flag(client, test_db_session):
     assert client.get("/erudi/startup/welcome-popup").json() == {"has_already_displayed": False}
 
 
-def test_a_database_failure_is_a_500(client):
+def test_a_database_failure_is_a_database_error(client):
     from unittest.mock import patch
 
     from src.domains.startup.repository import Startup_Variables_Repository
@@ -83,4 +79,6 @@ def test_a_database_failure_is_a_500(client):
     ):
         response = client.get("/erudi/startup/install_state")
 
+    # The endpoint's own code, not the app-wide INTERNAL_SERVER_ERROR.
     assert response.status_code == 500
+    assert response.json()["error"]["type"] == "DATABASE_ERROR"

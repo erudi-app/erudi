@@ -14,7 +14,7 @@ import logging
 
 import pytest
 
-from tests.test_ingestion_reader import INVALID_DOCUMENTS, _minimal_pdf
+from tests.test_ingestion_reader import INVALID_DOCUMENTS
 
 from src.utils.attachment_utils import (
     ATTACHMENT_TOKEN_BUDGET,
@@ -43,42 +43,6 @@ def _write_md(directory, name="readme.md"):
     return path
 
 
-def _write_csv(directory, name="rows.csv"):
-    path = directory / name
-    path.write_text("quarter,revenue\nQ1,1200\nQ2,1400\n", encoding="utf-8")
-    return path
-
-
-def _write_pdf(directory, name="report.pdf"):
-    path = directory / name
-    path.write_bytes(_minimal_pdf(["Revenue grew steadily during the first quarter."]))
-    return path
-
-
-def _write_docx(directory, name="memo.docx"):
-    import docx
-
-    path = directory / name
-    document = docx.Document()
-    document.add_paragraph("Memo body for the whole company.")
-    document.save(str(path))
-    return path
-
-
-def _write_xlsx(directory, name="budget.xlsx"):
-    import openpyxl
-
-    path = directory / name
-    workbook = openpyxl.Workbook()
-    sheet = workbook.active
-    sheet["A1"] = "Quarter"
-    sheet["B1"] = "Revenue"
-    sheet["A2"] = "Q1"
-    sheet["B2"] = 1200
-    workbook.save(str(path))
-    return path
-
-
 def _write_png(directory, name="scan.png"):
     path = directory / name
     path.write_bytes(bytes([137, 80, 78, 71, 13, 10, 26, 10]))
@@ -86,31 +50,22 @@ def _write_png(directory, name="scan.png"):
 
 
 # ---------------------------------------------------------------------------
-# Happy path, one file per supported extension.
+# Happy path. Every format goes through the same DocumentReader call, whose
+# extractors test_ingestion_reader covers one by one.
 # ---------------------------------------------------------------------------
 
 
-class TestSupportedExtensions:
-    @pytest.mark.parametrize(
-        "builder, expected",
-        [
-            (_write_txt, "Quarterly notes"),
-            (_write_md, "Some markdown body"),
-            (_write_csv, "revenue"),
-            (_write_pdf, "Revenue grew steadily"),
-            (_write_docx, "Memo body"),
-            (_write_xlsx, "Quarter"),
-        ],
-    )
-    def test_each_supported_extension_yields_a_delimited_block(self, tmp_path, builder, expected):
-        path = builder(tmp_path)
+class TestSupportedFiles:
+    def test_a_supported_file_yields_a_delimited_block(self, tmp_path):
+        path = _write_txt(tmp_path)
 
         resolved = resolve_attachments([str(path)])
 
         assert resolved.issues == []
         assert f"[Attached file: {path.name}]" in resolved.block
         assert "[End of attached file]" in resolved.block
-        assert expected in resolved.block
+        assert "Quarterly notes" in resolved.block
+        assert TRUNCATION_MARKER not in resolved.block
         assert resolved.paths == [str(path)]
         assert resolved.truncated_names == []
 
@@ -243,19 +198,6 @@ class TestPerFileFailures:
         assert "scan.png" in resolved.block
         assert "could not be read" in resolved.block
 
-    def test_a_scanned_pdf_comes_back_as_pending_vision(self, tmp_path):
-        from pypdf import PdfWriter
-
-        path = tmp_path / "scanned.pdf"
-        writer = PdfWriter()
-        writer.add_blank_page(width=612, height=792)
-        with path.open("wb") as handle:
-            writer.write(handle)
-
-        resolved = resolve_attachments([str(path)])
-
-        assert [issue.reason for issue in resolved.issues] == ["pending_vision"]
-
     def test_an_empty_file_is_reported(self, tmp_path):
         path = tmp_path / "blank.txt"
         path.write_text("   \n\n", encoding="utf-8")
@@ -281,7 +223,9 @@ class TestPerFileFailures:
         (error,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
         assert error.exc_info
 
-    @pytest.mark.parametrize("name, build, library_error", INVALID_DOCUMENTS)
+    # One row: the resolver maps every UnreadableDocumentException alike; the
+    # reader's own test takes each format's failure.
+    @pytest.mark.parametrize("name, build, library_error", INVALID_DOCUMENTS[:1])
     def test_an_invalid_document_attachment_is_a_warning(
         self, tmp_path, caplog, name, build, library_error
     ):
@@ -369,14 +313,6 @@ class TestBudget:
 
         assert resolved.truncated_names == ["second.txt"]
         assert resolved.block.count(TRUNCATION_MARKER) == 1
-
-    def test_content_under_the_budget_is_untouched(self, tmp_path):
-        path = _write_txt(tmp_path, "small.txt", "Short body.")
-
-        resolved = resolve_attachments([str(path)])
-
-        assert TRUNCATION_MARKER not in resolved.block
-        assert resolved.truncated_names == []
 
     def test_the_attachment_budget_is_in_tokens_so_digit_dense_text_is_cut_shorter(self, tmp_path):
         path = _write_txt(tmp_path, "big.txt", _DIGIT_LINES)

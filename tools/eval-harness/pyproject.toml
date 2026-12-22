@@ -17,5 +17,5 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-# Remove pytest temp dirs (fake app data, copied binaries) when the session ends.
+# Remove the pytest temp dirs when the session ends.
 tmp_path_retention_policy = "none"

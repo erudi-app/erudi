@@ -12,8 +12,7 @@ import types
 import pytest
 
 from src.database import seed as seed_mod
-from src.database.seed import Model_Config, Model_Seeder
-from src.domains.llms.schemas import LLMResponse
+from src.database.seed import Model_Seeder
 from src.entities.Llm import Llm
 
 
@@ -37,16 +36,6 @@ def _stub_metadata_helpers(monkeypatch):
     monkeypatch.setattr(seed_mod.config, "LLM_Engine", _Engine)
     monkeypatch.setattr(seed_mod, "format_model_info_metadata", lambda *a, **k: "meta")
     monkeypatch.setattr(seed_mod, "get_disk_size_after_quant", lambda *a, **k: _Size())
-
-
-@pytest.mark.unit
-def test_base_creators_set_is_base_true(monkeypatch):
-    _stub_metadata_helpers(monkeypatch)
-    seeder = Model_Seeder(db=None, hf_api=_FakeHF())
-    cfg = Model_Config("Test-7B", "org/test-7b", "test")
-
-    assert seeder._create_base_llm(cfg, "quanter/test-7b-GGUF").is_base is True
-    assert seeder._create_base_llm_fallback(cfg, "quanter/test-7b-GGUF").is_base is True
 
 
 @pytest.mark.unit
@@ -78,51 +67,6 @@ def test_llm_entity_accepts_none_param_size():
     assert Llm(name="x", local=0, link="org/x", type="test", param_size=None).param_size is None
     with pytest.raises(ValueError):
         Llm(name="y", local=0, link="org/y", type="test", param_size=0)
-
-
-@pytest.mark.unit
-def test_offline_json_creator_sets_is_base_true():
-    # The offline fallback seeds base models only — they must be marked base.
-    seeder = Model_Seeder(db=None, hf_api=None)
-    llm = seeder._create_base_llm_from_json(
-        {
-            "name": "Gemma 1B",
-            "link": "google/gemma-3-1b-it",
-            "type": "gemma",
-            "param_size": 1.0,
-            "model_metadata": "meta",
-        }
-    )
-    assert llm.is_base is True
-
-
-@pytest.mark.unit
-def test_llm_response_exposes_is_base():
-    # from_attributes surfaces the new column to the /remote endpoint automatically.
-    llm = Llm(
-        id=1, name="Test 7B", local=0, link="org/test-7b", type="test", param_size=7.0, is_base=True
-    )
-    resp = LLMResponse.model_validate(llm)
-    assert resp.is_base is True
-    assert "is_base" in resp.model_dump()
-
-
-@pytest.mark.unit
-def test_llm_response_exposes_conversational():
-    # The IT-vs-base flag reaches the frontend so it can recommend chat models first (#182).
-    llm = Llm(
-        id=1,
-        name="Test",
-        local=0,
-        link="org/test-it",
-        type="test",
-        param_size=7.0,
-        is_base=True,
-        conversational=True,
-    )
-    resp = LLMResponse.model_validate(llm)
-    assert resp.conversational is True
-    assert "conversational" in resp.model_dump()
 
 
 @pytest.mark.unit

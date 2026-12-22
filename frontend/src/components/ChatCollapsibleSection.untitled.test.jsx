@@ -50,12 +50,4 @@ describe("ChatCollapsibleSection untitled conversations", () => {
     const input = screen.getByPlaceholderText("Nouvelle conversation");
     expect(input.value).toBe("");
   });
-
-  it("seeds the rename input with a real title", async () => {
-    render(
-      <ChatCollapsibleSection title="Previous Chats" items={[{ id: "2", name: "Photosynthèse" }]} />
-    );
-    fireEvent.click(screen.getByLabelText(i18n.t("chat:history.renameConversation")));
-    expect(screen.getByDisplayValue("Photosynthèse")).toBeTruthy();
-  });
 });

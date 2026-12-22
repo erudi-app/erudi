@@ -111,15 +111,6 @@ const emptyStream = () => ({
   body: { getReader: () => ({ read: async () => ({ done: true, value: undefined }) }) },
 });
 
-/** A title stream that produces a name. */
-const titledStream = () => {
-  const queue = [
-    { done: false, value: encoder.encode("A fine title") },
-    { done: true, value: undefined },
-  ];
-  return { ok: true, body: { getReader: () => ({ read: async () => queue.shift() }) } };
-};
-
 /** Finite NDJSON stream for the chat answer. */
 const answerStream = () => {
   const queue = [
@@ -212,6 +203,11 @@ describe("first message: title before chat", () => {
     expect(order.findIndex((u) => u.includes("generate_title"))).toBeLessThan(
       order.findIndex((u) => u.includes("/query"))
     );
+    // The title endpoint got the question it should summarize.
+    const titleCall = tracedFetchMock.mock.calls.find(([u]) =>
+      String(u).includes("generate_title")
+    );
+    expect(JSON.parse(titleCall[1].body)).toEqual({ question: "hi" });
   });
 
   it("still starts the chat when the title request returns an HTTP error", async () => {
@@ -238,19 +234,6 @@ describe("first message: title before chat", () => {
     expect(calls("generate_title")).toBe(1);
   });
 
-  it("issues no title request for a later message", async () => {
-    tracedFetchMock.mockImplementation(routeFetch(titledStream));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await waitFor(() => expect(calls("/query")).toBe(1));
-    await screen.findByText("ok");
-
-    fireEvent.click(screen.getByText("SEND"));
-    await waitFor(() => expect(calls("/query")).toBe(2));
-    expect(calls("generate_title")).toBe(1);
-  });
-
   it("never titles again while rows exist, even at the default name (a greeting)", async () => {
     // The first title streamed nothing (a greeting keeps the default name):
     // the next sends still run on a conversation that HAS rows, so no title
@@ -261,6 +244,8 @@ describe("first message: title before chat", () => {
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(calls("/query")).toBe(1));
     await screen.findByText("ok");
+    // An empty title stream leaves the default name in the history list.
+    expect(screen.getByTestId("history").textContent).toContain("New Conversation");
 
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(calls("/query")).toBe(2));

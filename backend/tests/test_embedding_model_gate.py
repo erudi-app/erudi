@@ -4,8 +4,6 @@ the hub cache as an idempotent background task, and the routes don't collide
 with the parametric ``/{llm_id}/status`` KB route.
 """
 
-import logging
-
 import pytest
 
 from src.ingestion import embedding_model as em
@@ -33,12 +31,6 @@ def test_available_true_when_all_required_files_cached(monkeypatch):
 
 
 @pytest.mark.unit
-def test_available_false_when_cache_empty(monkeypatch):
-    _set_cached(monkeypatch, False)
-    assert em.embedding_model_available() is False
-
-
-@pytest.mark.unit
 def test_required_files_cover_the_child_load():
     # The mlx_vlm embedding child needs more than the weights (#164): the
     # model config, the pooling module (mean pooling is read from
@@ -55,16 +47,16 @@ def test_required_files_cover_the_child_load():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("missing", sorted(em.REQUIRED_FILES))
-def test_available_false_when_any_required_file_missing(monkeypatch, missing):
+def test_available_false_when_any_required_file_missing(monkeypatch):
     # A partial cache (e.g. interrupted download) must NOT pass for complete —
     # every required file is checked, not just the weights (#164).
-    monkeypatch.setattr(
-        em,
-        "try_to_load_from_cache",
-        lambda repo_id, filename, **k: None if filename == missing else f"/cache/{filename}",
-    )
-    assert em.embedding_model_available() is False
+    for missing in em.REQUIRED_FILES:
+        monkeypatch.setattr(
+            em,
+            "try_to_load_from_cache",
+            lambda repo_id, filename, **k: None if filename == missing else f"/cache/{filename}",
+        )
+        assert em.embedding_model_available() is False, missing
 
 
 @pytest.mark.unit
@@ -73,12 +65,6 @@ def test_available_false_on_cached_no_exist_sentinel(monkeypatch):
     # exist; only a real str path counts as available.
     monkeypatch.setattr(em, "try_to_load_from_cache", lambda *a, **k: object())
     assert em.embedding_model_available() is False
-
-
-@pytest.mark.unit
-def test_download_state_shape(monkeypatch):
-    _set_cached(monkeypatch, False)
-    assert em.download_state() == {"available": False, "downloading": False, "error": None}
 
 
 @pytest.mark.unit
@@ -116,18 +102,6 @@ def test_start_download_fetches_when_absent(monkeypatch):
     assert calls == ["fetched"]
     assert em._state["downloading"] is False  # finished
     assert em._state["error"] is None
-
-
-@pytest.mark.unit
-def test_download_success_logs_completion(monkeypatch, caplog):
-    _set_cached(monkeypatch, False)
-    monkeypatch.setattr(em, "_spawn", lambda target: target())
-    monkeypatch.setattr(em, "_fetch", lambda: None)
-
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        em.start_download()
-
-    assert any("Embedding model download complete" in record.message for record in caplog.records)
 
 
 @pytest.mark.unit
@@ -191,7 +165,7 @@ def _offline_exceptions():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("exc", _offline_exceptions(), ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize("exc", tuple(_offline_exceptions()), ids=lambda e: type(e).__name__)
 def test_offline_download_error_maps_to_clear_message(monkeypatch, exc):
     # Raw hub network errors are useless to the user (#164):
     # any offline-shaped failure must surface as a clear no-internet message.

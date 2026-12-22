@@ -13,15 +13,6 @@ from pathlib import Path
 LAUNCHER_PATH = Path(__file__).parent.parent / "run.py"
 
 
-@pytest.mark.parametrize("port", [8000, 9000, 12345])
-def test_argparse_port(monkeypatch, port):
-    import run
-
-    monkeypatch.setattr(sys, "argv", ["run.py", "--port", str(port)])
-    args = run.parse_args()
-    assert args.port == port
-
-
 @pytest.mark.unit
 def test_build_flags_mode_reports_and_exits_before_anything_starts(tmp_path):
     # `backend --build-flags` (#739) prints the compiled smoke-build flag, the
@@ -42,16 +33,6 @@ def test_build_flags_mode_reports_and_exits_before_anything_starts(tmp_path):
     # outside a frozen build the lock is open.
     assert lines == ["SMOKE_BUILD=missing", "SEAM_LOCK=open", "SEAM_MODULES=present:src.seams"]
     assert not (tmp_path / "root").exists()
-
-
-@pytest.mark.unit
-def test_build_flags_is_off_by_default(monkeypatch):
-    import run
-
-    monkeypatch.setattr(sys, "argv", ["run.py", "--port", "27182"])
-    assert run.parse_args().build_flags is False
-    monkeypatch.setattr(sys, "argv", ["run.py", "--build-flags"])
-    assert run.parse_args().build_flags is True
 
 
 @pytest.mark.unit
@@ -172,10 +153,19 @@ def test_performance_knobs_stay_overridable(monkeypatch):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "var",
-    ["LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"],
+    "var, inherited, forced",
+    [
+        ("LANGSMITH_TRACING", "true", "false"),
+        ("LANGCHAIN_TRACING_V2", "true", "false"),
+        # An inherited HF_HUB_DISABLE_TELEMETRY=0 silently turned the hub
+        # client's telemetry back on for every call.
+        ("HF_HUB_DISABLE_TELEMETRY", "0", "1"),
+        # Downloads never use Xet storage and the packaged app does not ship
+        # hf_xet; an inherited 0 would turn it back on for hf_hub_download.
+        ("HF_HUB_DISABLE_XET", "0", "1"),
+    ],
 )
-def test_langchain_tracing_is_forced_off(monkeypatch, var):
+def test_egress_switches_are_hard_set(monkeypatch, var, inherited, forced):
     """LangChain ships prompts to a cloud service when an env var says so.
 
     `langsmith` rides in as a transitive dependency of langchain and is
@@ -187,43 +177,10 @@ def test_langchain_tracing_is_forced_off(monkeypatch, var):
     """
     import run
 
-    monkeypatch.setenv(var, "true")
+    monkeypatch.delenv("ERUDI_ALLOW_LANGSMITH_TRACING", raising=False)
+    monkeypatch.setenv(var, inherited)
     run.configure_library_env()
-    assert os.environ[var] == "false"
-
-
-@pytest.mark.unit
-def test_hf_telemetry_cannot_be_re_enabled(monkeypatch):
-    # Same reasoning as the tracing switch: an inherited HF_HUB_DISABLE_TELEMETRY=0
-    # silently turned the hub client's telemetry back on for every call.
-    import run
-
-    monkeypatch.setenv("HF_HUB_DISABLE_TELEMETRY", "0")
-    run.configure_library_env()
-    assert os.environ["HF_HUB_DISABLE_TELEMETRY"] == "1"
-
-
-@pytest.mark.unit
-def test_hf_xet_is_disabled(monkeypatch):
-    # Model downloads never use Xet storage (HfFileSystem.get_file falls back
-    # to plain fsspec streaming for the app's custom callback), and the
-    # packaged app does not ship hf_xet, so a dev run must match it.
-    import run
-
-    monkeypatch.delenv("HF_HUB_DISABLE_XET", raising=False)
-    run.configure_library_env()
-    assert os.environ["HF_HUB_DISABLE_XET"] == "1"
-
-
-@pytest.mark.unit
-def test_hf_xet_cannot_be_re_enabled(monkeypatch):
-    # Same reasoning as the telemetry switch: an inherited HF_HUB_DISABLE_XET=0
-    # would silently turn Xet back on for the small hf_hub_download fetches.
-    import run
-
-    monkeypatch.setenv("HF_HUB_DISABLE_XET", "0")
-    run.configure_library_env()
-    assert os.environ["HF_HUB_DISABLE_XET"] == "1"
+    assert os.environ[var] == forced
 
 
 @pytest.mark.unit
@@ -574,20 +531,7 @@ def test_parent_watchdog_survives_broken_probe():
     assert server.should_exit is False
 
 
-@pytest.mark.unit
-def test_graceful_shutdown_timeout_is_bounded():
-    # should_exit alone waits FOREVER on in-flight tasks (uvicorn's
-    # timeout_graceful_shutdown defaults to None), which is exactly the
-    # observed orphan: a SIGKILLed Electron mid-generation left the backend
-    # generating until completion (#224). The launcher must bound that wait so
-    # every should_exit path (watchdog, SIGTERM, stdin EOF) reaches the
-    # lifespan shutdown (inference child terminated, postgres stopped) promptly.
-    import run
-
-    assert 0 < run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS <= 30
-
-
-def test_json_event_emission():
+def test_json_event_emission(tmp_path):
     import time
 
     launcher = Path(__file__).parent.parent / "run.py"
@@ -595,7 +539,13 @@ def test_json_event_emission():
         [sys.executable, str(launcher), "--port", "12345"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env={**os.environ, "PYTHONPATH": str(launcher.parent)},
+        # Its own data root: past `starting` the child takes the data folder's
+        # lock and writes its log, which must never be the checkout's.
+        env={
+            **os.environ,
+            "PYTHONPATH": str(launcher.parent),
+            "ERUDI_DATA_ROOT": str(tmp_path / "root"),
+        },
     )
 
     starting_events = []

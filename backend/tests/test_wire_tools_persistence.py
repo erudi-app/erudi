@@ -1,16 +1,16 @@
 """Persisting the verified tool-call wire capability (#298).
 
 - ``unit``: the ``detect_wire_tools`` wrapper (engine verdict, graceful None —
-  it must never block download finalization) and the ``LLMResponse`` field.
-- ``integration``: the ``llms.supports_tools_wire`` column exists (migration
-  ran), a row round-trips, ``LLMResponse`` surfaces it from the ORM, and the
-  startup backfill computes+persists it for local rows where it is NULL.
+  it must never block download finalization).
+- ``integration``: a row without a verdict stores NULL, ``LLMResponse``
+  surfaces ``llms.supports_tools_wire`` from the ORM, and the startup backfill
+  computes+persists it for local rows where it is NULL. The column itself is
+  held by the schema snapshot (``test_db_schema_snapshot.py``).
 """
 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import inspect as sa_inspect
 
 from src.database.seed import Database_Seeder
 from src.domains.llms.repository import detect_wire_tools
@@ -46,31 +46,18 @@ class _BoomEngine:
 
 
 @pytest.mark.unit
-def test_detect_returns_engine_verdict_true(monkeypatch):
-    monkeypatch.setattr("src.core.config.LLM_Engine", _WireEngine)
-    assert detect_wire_tools("/m/path") is True
+def test_detect_passes_the_engine_verdict_through(monkeypatch):
+    # False and None are distinct: False is a verified "no", None leaves the
+    # column unset so the next boot retries.
+    for engine, verdict in ((_WireEngine, True), (_NoWireEngine, False), (_UnknownEngine, None)):
+        monkeypatch.setattr("src.core.config.LLM_Engine", engine)
+        assert detect_wire_tools("/m/path") is verdict, engine
 
 
 @pytest.mark.unit
-def test_detect_returns_engine_verdict_false(monkeypatch):
-    monkeypatch.setattr("src.core.config.LLM_Engine", _NoWireEngine)
-    assert detect_wire_tools("/m/path") is False
-
-
-@pytest.mark.unit
-def test_detect_passes_through_unknown(monkeypatch):
-    monkeypatch.setattr("src.core.config.LLM_Engine", _UnknownEngine)
-    assert detect_wire_tools("/m/path") is None
-
-
-@pytest.mark.unit
-def test_detect_none_when_engine_unset(monkeypatch):
+def test_detect_none_without_an_engine_or_a_path(monkeypatch):
     monkeypatch.setattr("src.core.config.LLM_Engine", None)
     assert detect_wire_tools("/m/path") is None
-
-
-@pytest.mark.unit
-def test_detect_none_when_path_empty(monkeypatch):
     monkeypatch.setattr("src.core.config.LLM_Engine", _WireEngine)
     assert detect_wire_tools("") is None
     assert detect_wire_tools(None) is None
@@ -84,39 +71,7 @@ def test_detect_none_on_engine_failure(monkeypatch):
     assert detect_wire_tools("/m/path") is None
 
 
-# ---------------- unit: LLMResponse field ----------------
-
-
-@pytest.mark.unit
-def test_llmresponse_field_present_default_none():
-    assert "supports_tools_wire" in LLMResponse.model_fields
-    assert LLMResponse.model_fields["supports_tools_wire"].default is None
-
-
-# ---------------- integration: column + round-trip ----------------
-
-
-@pytest.mark.integration
-def test_supports_tools_wire_column_exists(test_db_engine):
-    cols = {c["name"] for c in sa_inspect(test_db_engine).get_columns("llms")}
-    assert "supports_tools_wire" in cols
-
-
-@pytest.mark.integration
-def test_supports_tools_wire_roundtrip(test_db_session):
-    llm = Llm(
-        name="wire model",
-        local=1,
-        link="m/x",
-        type="qwen",
-        param_size=0.5,
-        supports_tools=True,
-        supports_tools_wire=True,
-    )
-    test_db_session.add(llm)
-    test_db_session.commit()
-    test_db_session.refresh(llm)
-    assert llm.supports_tools_wire is True
+# ---------------- integration: round-trip ----------------
 
 
 @pytest.mark.integration
@@ -227,19 +182,6 @@ def test_backfill_skips_missing_dir_without_crashing(test_db_session, tmp_path, 
 
     assert updated == 0
     assert orphan.supports_tools_wire is None
-
-
-@pytest.mark.integration
-def test_backfill_survives_engine_failure(test_db_session, tmp_path, monkeypatch):
-    # detect_wire_tools swallows the engine failure into None -> row stays NULL.
-    monkeypatch.setattr("src.core.config.LLM_Engine", _BoomEngine)
-    llm = _local_model(test_db_session, tmp_path, "boom-row")
-
-    updated = Database_Seeder().backfill_wire_tools(test_db_session)
-    test_db_session.refresh(llm)
-
-    assert updated == 0
-    assert llm.supports_tools_wire is None
 
 
 @pytest.mark.integration

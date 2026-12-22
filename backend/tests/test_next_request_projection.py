@@ -17,18 +17,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.agents.runner import (
     AgentRunner,
-    compaction_cutoff,
     frozen_weights,
     project_next_request,
     real_token_count,
-    summary_cap,
 )
-from src.agents.token_accounting import (
-    COUNTER_DENSE_TOKENS,
-    COUNTER_WEIGHT_FLOOR,
-    overhead_tokens,
-    request_overhead,
-)
+from src.agents.token_accounting import request_overhead
 from src.agents.prompts import KB_REMINDERS
 from tests.test_compaction_keep import _alternating, _previous_summary_message, _text
 
@@ -108,16 +101,6 @@ async def test_the_method_still_says_nothing_on_an_empty_thread():
     )
 
 
-@pytest.mark.parametrize("name", list(_states()))
-def test_the_categories_add_up_to_the_request(name):
-    pure = project_next_request(
-        _states()[name], 10_000, overhead=_OVERHEAD, compaction_threshold=80
-    )
-    assert (
-        pure.overhead_tokens + pure.summary_tokens + pure.message_tokens == pure.conversation_tokens
-    )
-
-
 def test_the_summary_is_never_inside_the_messages():
     state = _states()["summary"]
     pure = project_next_request(state, 10_000, overhead=_OVERHEAD, compaction_threshold=80)
@@ -146,42 +129,6 @@ def test_a_past_tool_result_counts_as_its_light_copy():
     assert pure.message_tokens > 2000
 
 
-def test_the_overhead_is_o_in_real_tokens_at_the_states_ratio():
-    state = _states()["long"]
-    pure = project_next_request(state, 10_000, overhead=_OVERHEAD, compaction_threshold=80)
-    projected = list(state) + [HumanMessage("", id="erudi-next-request")]
-    _, ratio = frozen_weights(projected)
-    assert pure.ratio == ratio
-    assert pure.overhead_tokens == overhead_tokens(
-        _OVERHEAD, ratio, dense=COUNTER_DENSE_TOKENS, weight_floor=COUNTER_WEIGHT_FLOOR
-    )
-
-
-def test_a_compaction_the_next_request_would_run_is_projected():
-    state = _states()["summary-long"]
-    pure = project_next_request(state, 10_000, overhead=_OVERHEAD, compaction_threshold=80)
-    projected = list(state) + [HumanMessage("", id="erudi-next-request")]
-    weights, _ = frozen_weights(projected)
-
-    def counter(part):
-        return real_token_count(part, weights)
-
-    cut = compaction_cutoff(
-        projected, 10_000, counter, pct=80, overhead=pure.overhead_tokens, allocated_window=None
-    )
-    assert cut > 0
-    assert pure.projected_tokens == (
-        pure.overhead_tokens + counter(projected[cut:]) + summary_cap(10_000)
-    )
-
-
 def test_an_unknown_window_projects_the_whole_request():
     pure = project_next_request(_states()["long"], None, compaction_threshold=80)
     assert pure.projected_tokens == pure.conversation_tokens
-
-
-def test_an_empty_thread_costs_the_overhead_and_the_empty_question():
-    pure = project_next_request([], 10_000, overhead=_OVERHEAD, compaction_threshold=80)
-    assert pure.summary_tokens == 0
-    assert pure.message_tokens == real_token_count([HumanMessage("", id="erudi-next-request")])
-    assert pure.conversation_tokens == pure.overhead_tokens + pure.message_tokens

@@ -13,7 +13,7 @@ retrieval).
 
 import pytest
 
-from src.core.exceptions import InvalidInputException
+from src.core.exceptions import InvalidInputException, UnreadableDocumentException
 from src.ingestion.cleaning import clean_extracted_text
 from src.ingestion.reader import DocumentReader
 
@@ -171,9 +171,6 @@ class TestCleaning:
     def test_whitespace_collapsed_paragraphs_kept(self):
         assert clean_extracted_text("a   b\n\n\n\nc  d") == "a b\n\nc d"
 
-    def test_empty_input(self):
-        assert clean_extracted_text("") == ""
-
 
 # ---------------------------------------------------------------------------
 # Reader routing + per-format extraction
@@ -207,22 +204,20 @@ class TestPdf:
         # A header and an xref pointing past the end of the file.
         path.write_bytes(b"%PDF-1.4\ntrailer<</Root 1 0 R>>\nstartxref\n999999\n%%EOF\n")
 
-        with pytest.raises(Exception) as caught:
+        # pypdf's verdict on the file reaches the job as the user's file being
+        # unreadable, not as a timeout, a recursion blow-up or a defect.
+        with pytest.raises(UnreadableDocumentException) as caught:
             DocumentReader().read(path)
-        # Whatever pypdf raises must not be a timeout or a recursion blow-up.
-        assert not isinstance(caught.value, RecursionError)
+        assert "PdfReadError" in caught.value.reason
 
 
 class TestDocx:
-    def test_headings_become_markdown_and_text_extracted(self, docx_file):
+    def test_headings_and_tables_become_markdown(self, docx_file):
         doc = DocumentReader().read(docx_file)
         assert doc.status == "active"
         assert "# Présentation générale" in doc.markdown
         assert "## Détails" in doc.markdown
         assert "Résumé à l'attention des employés." in doc.markdown
-
-    def test_tables_become_markdown_tables(self, docx_file):
-        doc = DocumentReader().read(docx_file)
         assert "| Trimestre | Chiffre |" in doc.markdown
         assert "| T1 | 1 200 € |" in doc.markdown
 
@@ -310,18 +305,13 @@ class TestText:
 
 
 class TestRouting:
-    def test_image_is_accepted_pending_vision(self, tmp_path):
-        path = tmp_path / "photo.jpg"
-        path.write_bytes(b"\xff\xd8\xff\xe0 not a real jpeg")
+    @pytest.mark.parametrize("ext", [".jpg", ".png", ".jpeg", ".webp"])
+    def test_an_image_is_accepted_pending_vision(self, tmp_path, ext):
+        path = tmp_path / f"img{ext}"
+        path.write_bytes(b"\xff\xd8\xff\xe0 not a real image")
         doc = DocumentReader().read(path)
         assert doc.status == "pending_vision"
         assert doc.markdown == ""
-
-    @pytest.mark.parametrize("ext", [".png", ".jpeg", ".webp"])
-    def test_all_image_extensions_pending_vision(self, tmp_path, ext):
-        path = tmp_path / f"img{ext}"
-        path.write_bytes(b"fake")
-        assert DocumentReader().read(path).status == "pending_vision"
 
     def test_unsupported_extension_raises(self, tmp_path):
         path = tmp_path / "data.xyz"

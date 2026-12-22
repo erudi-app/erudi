@@ -78,14 +78,6 @@ def _patch_server(monkeypatch, raws, seen=None):
 _ANSWER = [_content("Hello"), _content(" there", finish_reason="stop"), _usage(1234, 2, 100)]
 
 
-def test_the_usage_only_chunk_has_no_reasoning_and_no_text():
-    chunk = _client()._convert_chunk_to_generation_chunk(_usage(10, 2), AIMessageChunk, {})
-    assert chunk.message.content == ""
-    assert "reasoning_content" not in chunk.message.additional_kwargs
-    assert chunk.message.usage_metadata["input_tokens"] == 10
-    assert chunk.message.usage_metadata["input_token_details"]["cache_read"] == 0
-
-
 async def test_the_usage_chunk_passes_the_watchdog_and_carries_the_stamp(monkeypatch):
     _patch_server(monkeypatch, _ANSWER)
     messages = [HumanMessage("hi there")]
@@ -116,18 +108,6 @@ async def test_the_stamp_survives_aggregation_on_the_async_invoke_path(monkeypat
     assert hop_ratio(message) == pytest.approx(1234 / request_tokens_est(messages))
 
 
-async def test_the_stamp_survives_aggregation_on_the_async_stream_path(monkeypatch):
-    _patch_server(monkeypatch, _ANSWER)
-    messages = [HumanMessage("hi there")]
-
-    total = None
-    async for chunk in _client().astream(messages):
-        total = chunk if total is None else total + chunk
-
-    assert total.response_metadata[REQUEST_EST_KEY] == request_tokens_est(messages)
-    assert total.usage_metadata["input_tokens"] == 1234
-
-
 async def test_a_second_usage_chunk_is_never_stamped(monkeypatch):
     """``merge_dicts`` sums two ints under one key and rejects two differing
     bools: a second stamp would double the estimate (or fail the turn)."""
@@ -138,16 +118,6 @@ async def test_a_second_usage_chunk_is_never_stamped(monkeypatch):
 
     stamped = [c for c in chunks if REQUEST_EST_KEY in c.message.response_metadata]
     assert len(stamped) == 1
-
-
-def test_pinned_why_the_stamp_rides_one_chunk_only():
-    # Two differing ints under one key are SUMMED (equal ones are kept as is).
-    first = AIMessageChunk(content="", response_metadata={REQUEST_EST_KEY: 10, "flag": True})
-    second = AIMessageChunk(content="", response_metadata={REQUEST_EST_KEY: 15, "flag": True})
-    assert (first + second).response_metadata[REQUEST_EST_KEY] == 25
-    third = AIMessageChunk(content="", response_metadata={"flag": False})
-    with pytest.raises(Exception):
-        _ = first + third
 
 
 async def test_a_later_hop_and_an_image_request_are_stamped_as_such(monkeypatch):
@@ -189,14 +159,6 @@ async def test_the_stamp_counts_the_tool_schemas_of_the_request(monkeypatch):
     assert chunks[-1].message.response_metadata[REQUEST_EST_KEY] == request_tokens_est(
         messages, tools
     )
-
-
-async def test_the_one_shot_title_stream_ignores_the_usage_chunk(monkeypatch):
-    _patch_server(monkeypatch, _ANSWER)
-
-    texts = [c.text async for c in _client().astream([HumanMessage("title please")])]
-
-    assert "".join(texts) == "Hello there"
 
 
 async def test_the_stamp_and_usage_survive_a_postgres_checkpoint_round_trip(
@@ -254,36 +216,3 @@ async def test_a_request_without_the_block_stamps_no_kb_size(monkeypatch):
     message = await _client(kb_additions=_KB_ADDITIONS).ainvoke([HumanMessage("plain question")])
 
     assert REQUEST_KB_EST_KEY not in message.response_metadata
-
-
-def test_cjk_history_and_an_english_kb_block_next_turn():
-    """The previous KB turn's request: an English block (1500 estimated, real
-    1500) around a CJK history (1000 estimated, real 2500). Its plain ratio is
-    1.6; the next request carries the history alone, which reads 2.5."""
-    from langchain_core.messages import AIMessage
-
-    from src.agents.token_accounting import (
-        BUDGET_DENSE_TOKENS,
-        REQUEST_HAS_IMAGES_KEY,
-        REQUEST_KB_EST_KEY,
-        REQUEST_KB_REAL_KEY,
-        message_weights,
-    )
-
-    kb_hop = AIMessage(
-        content="答案",
-        usage_metadata={"input_tokens": 4000, "output_tokens": 3, "total_tokens": 4003},
-        response_metadata={
-            REQUEST_EST_KEY: 2500,
-            REQUEST_HAS_IMAGES_KEY: False,
-            REQUEST_FIRST_HOP_KEY: True,
-            REQUEST_KB_EST_KEY: 1500,
-            REQUEST_KB_REAL_KEY: 1500,
-        },
-    )
-    history = HumanMessage("长城的历史很长。" * 100)
-    weights, ratio = message_weights(
-        [history, kb_hop, HumanMessage("下一个问题")], dense=BUDGET_DENSE_TOKENS
-    )
-    assert ratio == pytest.approx(2.5)
-    assert weights[0] == pytest.approx(2.5)

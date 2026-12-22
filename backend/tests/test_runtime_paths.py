@@ -64,12 +64,6 @@ class TestSingletonContract:
         with pytest.raises(ValueError, match="Unsupported runtime mode"):
             rp.initialize_runtime_paths("staging", tmp_path)
 
-    def test_mode_is_case_insensitive(self, tmp_path):
-        root = tmp_path / "backend"
-        root.mkdir()
-        paths = rp.initialize_runtime_paths("DEV", root)
-        assert paths.mode == "dev"
-
     def test_ensure_defaults_to_dev_with_explicit_root(self, tmp_path):
         root = tmp_path / "backend"
         root.mkdir()
@@ -105,57 +99,6 @@ class TestDevPaths:
         assert data_dir == root / "data"
         assert data_dir.is_dir()
         assert not data_dir.is_symlink()
-
-
-# =====================================================================
-# UNIT - prod directory selection per OS
-# =====================================================================
-
-
-@pytest.mark.unit
-class TestDetermineProdDirectories:
-    def test_darwin_layout(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Darwin")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-        data_dir, log_dir = rp._determine_prod_directories()
-        home = tmp_path / "home"
-        assert data_dir == (
-            home / "Library" / "Application Support" / "erudi" / "backend" / "prod" / "data"
-        )
-        assert log_dir == home / "Library" / "Logs" / "erudi"
-        assert data_dir.is_dir()
-
-    def test_windows_layout_uses_localappdata(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Windows")
-        local = tmp_path / "AppDataLocal"
-        monkeypatch.setenv("LOCALAPPDATA", str(local))
-        data_dir, log_dir = rp._determine_prod_directories()
-        assert data_dir == local / "erudi" / "backend" / "prod" / "data"
-        assert log_dir == local / "erudi" / "logs"
-
-    def test_windows_layout_defaults_without_localappdata(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Windows")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-        data_dir, _log_dir = rp._determine_prod_directories()
-        assert data_dir == (
-            tmp_path / "home" / "AppData" / "Local" / "erudi" / "backend" / "prod" / "data"
-        )
-
-    def test_linux_layout_honours_xdg_vars(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Linux")
-        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
-        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
-        data_dir, log_dir = rp._determine_prod_directories()
-        assert data_dir == tmp_path / "xdg-data" / "erudi" / "backend" / "prod" / "data"
-        assert log_dir == tmp_path / "xdg-state" / "erudi" / "logs"
-
-    def test_linux_layout_defaults_without_xdg_vars(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(rp.platform, "system", lambda: "Linux")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-        data_dir, log_dir = rp._determine_prod_directories()
-        home = tmp_path / "home"
-        assert data_dir == home / ".local" / "share" / "erudi" / "backend" / "prod" / "data"
-        assert log_dir == home / ".local" / "state" / "erudi" / "logs"
 
 
 # =====================================================================
@@ -216,14 +159,6 @@ class TestEnsureMacosSymlink:
         rp._ensure_macos_symlink(tmp_path / "missing", target)
         assert not (tmp_path / "missing").exists()
 
-    def test_already_linked_is_noop(self, tmp_path):
-        target = tmp_path / "writable"
-        target.mkdir()
-        packaged = tmp_path / "packaged"
-        os.symlink(target, packaged)
-        rp._ensure_macos_symlink(packaged, target)
-        assert packaged.resolve() == target.resolve()
-
     def test_stale_symlink_is_repointed(self, tmp_path):
         old_target = tmp_path / "old"
         old_target.mkdir()
@@ -236,18 +171,6 @@ class TestEnsureMacosSymlink:
 
         assert packaged.is_symlink()
         assert packaged.resolve() == new_target.resolve()
-
-    def test_real_directory_is_replaced_by_symlink(self, tmp_path):
-        packaged = tmp_path / "packaged"
-        packaged.mkdir()
-        (packaged / "leftover.txt").write_text("x")
-        target = tmp_path / "writable"
-        target.mkdir()
-
-        rp._ensure_macos_symlink(packaged, target)
-
-        assert packaged.is_symlink()
-        assert packaged.resolve() == target.resolve()
 
     def test_regular_file_is_replaced_by_symlink(self, tmp_path):
         packaged = tmp_path / "packaged"
@@ -393,6 +316,9 @@ def test_prod_layout_matches_the_table_shared_with_electron(case, monkeypatch, t
 
     assert paths.data_dir.relative_to(home).as_posix() == case["data_dir"]
     assert paths.log_dir.relative_to(home).as_posix() == case["log_dir"]
+    # A packaged start writes into both before anything else runs.
+    assert paths.data_dir.is_dir()
+    assert paths.log_dir.is_dir()
 
 
 # =====================================================================

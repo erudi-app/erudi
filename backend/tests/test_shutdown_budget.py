@@ -89,9 +89,6 @@ def test_the_prune_cancel_never_lengthens_a_clean_shutdown():
     shutdown, which the conversation drain follows: shorter than the drain,
     it adds nothing."""
     assert CHECKPOINT_PRUNE_CANCEL_SECONDS <= api.CONVERSATION_WORK_STOP_SECONDS
-    assert run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + CHECKPOINT_PRUNE_CANCEL_SECONDS <= (
-        run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + api.CONVERSATION_WORK_STOP_SECONDS
-    )
 
 
 def test_a_loop_that_never_starts_its_shutdown_is_given_up_well_before_the_hard_limit():

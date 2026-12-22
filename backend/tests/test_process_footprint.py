@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -50,8 +50,9 @@ def child():
     def command(text):
         proc.stdin.write(text + "\n")
         proc.stdin.flush()
+        # The child answers once its pages are touched or unmapped: the
+        # footprint already counts them, no settling delay is needed.
         proc.stdout.readline()
-        time.sleep(0.2)
 
     try:
         yield proc.pid, command
@@ -132,36 +133,22 @@ def test_a_missing_spi_is_false_with_one_warning_per_process(monkeypatch, caplog
     assert warnings[0].getMessage().isascii()
 
 
-def test_importing_the_module_loads_no_native_library():
-    """No ``ctypes.CDLL`` at import time: the Ubuntu and Windows legs import
-    this module, and a native load there would fail."""
-    import subprocess as sp
-    from pathlib import Path
-
-    probe = (
-        "import ctypes\n"
-        "def _refuse(*args, **kwargs):\n"
-        "    raise AssertionError('ctypes.CDLL called at import time')\n"
-        "ctypes.CDLL = _refuse\n"
-        "import src.engines.process_footprint\n"
-        "print('ok')\n"
-    )
-    out = sp.run(
-        [sys.executable, "-c", probe],
-        capture_output=True,
-        text=True,
-        cwd=str(Path(__file__).resolve().parents[1]),
-        timeout=60,
-    )
-    assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == "ok"
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS system counters")
 def test_the_host_port_is_taken_once(monkeypatch):
     """``mach_host_self()`` returns a send right each call; it is taken once
-    and reused, never leaked per turn."""
-    first = process_footprint._host_port()
-    assert first is not None
-    assert process_footprint._host_port() == first
-    assert process_footprint.swapouts() >= 0
+    and reused, never leaked per turn. The real call answers the same name
+    every time, so only a count of the calls can tell."""
+    import ctypes
+
+    calls = []
+
+    def _mach_host_self():
+        calls.append(1)
+        return 42
+
+    libc = SimpleNamespace(mach_host_self=_mach_host_self)
+    monkeypatch.setattr(process_footprint, "_HOST_PORT", None)
+    monkeypatch.setattr(process_footprint, "_on_macos", lambda: True)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: libc)
+    assert process_footprint._host_port() == 42
+    assert process_footprint._host_port() == 42
+    assert len(calls) == 1

@@ -12,13 +12,10 @@ describe("CategorySections", () => {
     expect(screen.getByText(/building catalog/)).toBeTruthy();
   });
 
-  it("explains an empty result, echoing the search query", () => {
-    render(<CategorySections models={[]} searchQuery="llama" />);
+  it("explains an empty result, echoing the search query, or generically without one", () => {
+    const { rerender } = render(<CategorySections models={[]} searchQuery="llama" />);
     expect(screen.getByText(/No base models found for “llama”/)).toBeTruthy();
-  });
-
-  it("falls back to a generic empty message without a query", () => {
-    render(<CategorySections models={[]} />);
+    rerender(<CategorySections models={[]} />);
     expect(screen.getByText("No base models available")).toBeTruthy();
   });
 

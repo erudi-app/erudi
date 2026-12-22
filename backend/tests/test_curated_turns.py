@@ -20,7 +20,6 @@ from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from src.agents import curated_turns
 from src.agents import runner as runner_module
 from src.agents.chat_model import INTER_CHUNK_BUDGET_S, PHASE_FIRST_CHUNK, PHASE_INTER_CHUNK
 from src.agents.curated_turns import CURATED_KINDS, curated_answer, curated_text
@@ -185,16 +184,6 @@ def test_the_answer_event_carries_the_trace_beside_the_english_line():
     }
 
 
-def test_an_empty_answer_line_is_not_flagged_as_a_failure():
-    event = curated_answer("empty_answer_stop")
-    assert "curated" not in event
-    assert event["curated_error"] == {
-        "kind": "empty_answer_stop",
-        "params": {},
-        "text": event["text"],
-    }
-
-
 def test_a_kind_refuses_missing_or_unknown_params():
     with pytest.raises(KeyError):
         curated_answer("no_such_kind")
@@ -202,17 +191,6 @@ def test_a_kind_refuses_missing_or_unknown_params():
         curated_answer("memory_overflow", prompt_tokens=1)
     with pytest.raises(ValueError):
         curated_answer("loop_limit", extra=1)
-
-
-def test_the_trace_event_is_what_the_conversation_persists():
-    event = curated_answer("prefill_timeout", minutes=5)
-    assert curated_turns.curated_trace_event(event["curated_error"]) == {
-        "t": "curated_error",
-        "kind": "prefill_timeout",
-        "params": {"minutes": 5},
-        "text": event["curated_error"]["text"],
-    }
-    assert event["text"] == f"{ERROR_SENTINEL} {event['curated_error']['text']}"
 
 
 # ===== Each curated turn of the runner writes its trace =====
@@ -344,29 +322,21 @@ async def test_an_empty_answer_has_its_kind_and_the_thread_keeps_english(
     assert str(last.text) == english and english.isascii()
 
 
-async def test_an_ordinary_answer_carries_no_curated_trace(monkeypatch):
-    events = await _turn(
-        monkeypatch,
-        ToolableFakeChatModel(messages=iter([AIMessage(content="Fine.")])),
-        thread_id="c-plain",
-    )
-    assert _curated_events(events) == []
-
-
 # ===== Every kind has a sentence in every interface language =====
 
 _LOCALES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "locales"
 
 
-@pytest.mark.parametrize("language", ["en", "fr", "es", "zh"])
-def test_every_kind_has_its_sentence_with_exactly_its_placeholders(language):
+def test_every_kind_has_its_sentence_with_exactly_its_placeholders():
     """A kind the interface has no key for shows its stored English line: a
     hole here is a curated turn left untranslated. The placeholders must be the
-    template's own, or a number goes missing from the sentence."""
-    chat = json.loads((_LOCALES / language / "chat.json").read_text(encoding="utf-8"))
+    template's own, or a number goes missing from the sentence. The source
+    language is checked here; frontend/src/locales/locales.test.js holds every
+    other language to its keys and its placeholders."""
+    chat = json.loads((_LOCALES / "en" / "chat.json").read_text(encoding="utf-8"))
     curated = chat["curated"]
 
     assert set(curated) == set(CURATED_KINDS)
     for kind, spec in CURATED_KINDS.items():
         placeholders = set(re.findall(r"\{\{\s*(\w+)\s*\}\}", curated[kind]))
-        assert placeholders == set(spec.params), (language, kind)
+        assert placeholders == set(spec.params), kind

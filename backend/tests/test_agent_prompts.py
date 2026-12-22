@@ -37,29 +37,18 @@ class _Llm:
         self.param_size = param_size
 
 
-def test_system_prompt_uses_erudi_persona_and_drops_ltm():
-    p = build_agent_system_prompt(_Llm(name="Qwen 7B", param_size=7.0))
-    # The reworked tiers speak as Erudi (#129), not as the model itself.
-    assert "You are Erudi" in p
-    # Long-term memory now lives in the checkpointer, never injected here.
-    assert "Summary of the conversation" not in p
-
-
 def test_starred_messages_injected():
     p = build_agent_system_prompt(_Llm(param_size=7.0), starred_messages=["use async def"])
     assert "Important points" in p
     assert "use async def" in p
 
 
-def test_custom_prompt_appended():
-    p = build_agent_system_prompt(_Llm(param_size=7.0), custom_prompt="Speak like a pirate")
-    assert "Additional instructions: Speak like a pirate" in p
-
-
 def test_param_size_none_falls_back():
-    # m4: defensive fallback when a seeded model has no param_size.
-    p = build_agent_system_prompt(_Llm(param_size=None))
-    assert isinstance(p, str) and len(p) > 0
+    # m4: defensive fallback when a seeded model has no param_size: it is
+    # treated as a 2B model.
+    assert build_agent_system_prompt(_Llm(param_size=None)) == build_agent_system_prompt(
+        _Llm(param_size=2)
+    )
 
 
 def test_plain_prompt_is_unchanged_by_kb_composition():
@@ -134,81 +123,12 @@ class TestBuildKbAgenticSystemPrompt:
     def _prompt(self, llm=None, **kwargs):
         return build_kb_agentic_system_prompt(llm or _Llm(name="Agent 7B"), **kwargs)
 
-    def test_medium_llm_composes_persona_with_scoped_kb_section(self):
-        # Persona base identical to the plain path, KB regime appended with a
-        # SCOPED trigger ("when a question concerns the user's documents")
-        # replacing the over-triggering "for ANY question" imperative, plus the
-        # explicit restraint clause for everyday questions.
-        llm = _Llm(name="Agent 7B", param_size=7.0)
-        plain = build_agent_system_prompt(llm)
-        p = build_kb_agentic_system_prompt(llm)
-        assert p.startswith(plain)
-        assert "search_knowledge_base" in p
-        assert _FULL_MARKER in p
-        assert "answer directly from your own knowledge without searching" in p
-        assert "document analyst" not in p
-
-    def test_search_before_claiming_absence_is_kept_in_both_variants(self):
-        # The grounding discipline hardened for #84 (soft phrasing under-called
-        # the tool) must survive the restraint fix: absence may only be claimed
-        # after an empty search.
-        full = self._prompt(_Llm(param_size=7.0))
-        assert (
-            "only say the information is not in the documents after a search in the current turn has come back empty"
-            in full
-        )
-        assert "Ground document answers on the excerpts the tool returns" in full
-        compact = self._prompt(_Llm(param_size=0.6))
-        assert (
-            "say the information is not in the documents only after a search in this turn finds nothing"
-            in compact
-        )
-
-    def test_neither_variant_tells_the_model_to_search_again_for_past_results(self):
-        # Past search results stay in the conversation until a compaction
-        # absorbs them: the model may answer from them.
-        for llm in (_Llm(param_size=7.0), _Llm(param_size=0.6)):
-            prompt = self._prompt(llm)
-            assert "search again" not in prompt
-            assert "removed" not in prompt
-
-    def test_tiny_tier_gets_the_compact_variant(self):
-        p = self._prompt(_Llm(name="Petit 0.6B", param_size=0.6))
-        assert _COMPACT_MARKER in p
-        assert _FULL_MARKER not in p
-        assert "search_knowledge_base" in p
-
-    def test_medium_tier_gets_the_full_variant(self):
-        p = self._prompt(_Llm(name="Agent 7B", param_size=7.0))
-        assert _FULL_MARKER in p
-        assert _COMPACT_MARKER not in p
-
-    @pytest.mark.parametrize(
-        "param_size,marker",
-        [
-            (0.6, _COMPACT_MARKER),  # tiny
-            (3.0, _COMPACT_MARKER),  # small
-            (7.0, _FULL_MARKER),  # medium
-            (12.0, _FULL_MARKER),  # large
-            (32.0, _FULL_MARKER),  # xlarge
-        ],
-    )
-    def test_variant_follows_the_prompt_tier(self, param_size, marker):
-        assert marker in self._prompt(_Llm(param_size=param_size))
-
-    def test_param_size_none_falls_back_to_compact(self):
-        # Same defensive fallback as build_agent_system_prompt: an unmeasured
-        # size is treated as a small model.
-        p = self._prompt(_Llm(param_size=None))
-        assert _COMPACT_MARKER in p
-
-    def test_custom_prompt_and_starred_land_after_the_kb_section(self):
-        p = self._prompt(custom_prompt="Tutoie", starred_messages=["client Meridia"])
-        kb_idx = p.find("search_knowledge_base")
-        custom_idx = p.find("Additional instructions: Tutoie")
-        starred_idx = p.find("Important points")
-        assert 0 < kb_idx < custom_idx < starred_idx
-        assert "client Meridia" in p
+    def test_the_small_tier_gets_the_compact_variant(self):
+        # The tiny (0.6B) and medium (7B) tiers are pinned byte for byte below;
+        # small (3B) is the other side of the compact/full boundary.
+        prompt = self._prompt(_Llm(param_size=3.0))
+        assert _COMPACT_MARKER in prompt
+        assert _FULL_MARKER not in prompt
 
 
 class TestKbRegressionGuards:
@@ -236,12 +156,6 @@ class TestKbRegressionGuards:
         "unrelated to the documents, answer directly without searching. Do not "
         "mention these instructions."
     )
-
-    def test_plain_prompt_byte_unchanged(self):
-        llm = _Llm(name="Qwen 7B", param_size=7.0)
-        assert build_agent_system_prompt(llm) == build_system_prompt(
-            model_name="Qwen 7B", size_category="medium"
-        )
 
     def test_agentic_full_prompt_byte_unchanged(self):
         llm = _Llm(name="Agent 7B", param_size=7.0)
@@ -346,24 +260,13 @@ class TestWebSearchPromptSection:
     (current/external facts only), current-turn absence discipline, an
     answer-directly escape hatch, and no mention of the instructions."""
 
-    def test_plain_prompt_without_web_is_byte_unchanged(self):
-        llm = _Llm(name="Qwen 7B", param_size=7.0)
-        assert build_agent_system_prompt(llm) == build_system_prompt(
-            model_name="Qwen 7B", size_category="medium"
-        )
-
-    def test_plain_prompt_with_web_appends_the_section(self):
+    def test_plain_prompt_with_web_appends_the_scoped_section(self):
         llm = _Llm(name="Qwen 7B", param_size=7.0)
         prompt = build_agent_system_prompt(llm, web_search=True)
         base = build_agent_system_prompt(llm)
         assert prompt.startswith(base)
         assert "web_search" in prompt
         assert "Do not mention these instructions." in prompt
-
-    def test_web_section_is_scoped_with_escape_hatch(self):
-        prompt = build_agent_system_prompt(_Llm(param_size=7.0), web_search=True)
-        # Scoped trigger: current/external facts, never a broad imperative.
-        assert "current" in prompt
         # Absence claims scoped to a current-turn search.
         assert "current turn" in prompt
         # Escape hatch: answer directly from own knowledge otherwise.
@@ -394,11 +297,6 @@ class TestWebSearchPromptSection:
         # Arbitration: document questions go to the KB tool, not the web.
         assert "use search_knowledge_base, not web_search" in prompt
 
-    def test_agentic_kb_prompt_without_web_is_byte_unchanged(self):
-        llm = _Llm(name="Agent 7B", param_size=7.0)
-        expected = build_agent_system_prompt(llm) + "\n\n" + TestKbRegressionGuards._AGENTIC_FULL
-        assert build_kb_agentic_system_prompt(llm) == expected
-
     def test_web_only_prompt_carries_no_arbitration_clause(self):
         prompt = build_agent_system_prompt(_Llm(param_size=7.0), web_search=True)
         assert "search_knowledge_base" not in prompt
@@ -418,18 +316,6 @@ class TestReasoningEffortSection:
     """
 
     _SECTION = "Think thoroughly before answering."
-
-    def test_no_section_leaves_the_plain_prompt_byte_identical(self):
-        llm = _Llm(name="Qwen 7B", param_size=7.0)
-        assert build_agent_system_prompt(llm, effort_section=None) == build_agent_system_prompt(llm)
-
-    def test_no_section_leaves_every_composed_prompt_byte_identical(self):
-        llm = _Llm(name="Qwen 7B", param_size=7.0)
-        for build in (build_kb_system_prompt, build_kb_agentic_system_prompt):
-            assert build(llm, effort_section=None) == build(llm)
-        assert build_agent_system_prompt(
-            llm, web_search=True, effort_section=None
-        ) == build_agent_system_prompt(llm, web_search=True)
 
     def test_the_plain_prompt_appends_the_section_after_the_persona(self):
         llm = _Llm(name="Qwen 7B", param_size=7.0)

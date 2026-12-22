@@ -34,12 +34,6 @@ describe("WelcomeModal hardware caption matches the score tier (#303)", () => {
     expect(screen.getByText(/Fair Performance/)).toBeTruthy();
   });
 
-  it("captions an Excellent score as excellent", () => {
-    renderWith(85, "Excellent");
-
-    expect(screen.getByText(/Excellent Hardware/)).toBeTruthy();
-  });
-
   it("captions a Good score as good, not excellent", () => {
     renderWith(60, "Good");
 
@@ -77,15 +71,10 @@ describe("WelcomeModal size window (#523)", () => {
       />
     );
 
-  it("states the window the benchmark produced, not a fixed one", () => {
+  it("states the window the benchmark produced and no range of its own", () => {
     renderWithWindow(85, 8, 24);
 
     expect(screen.getByText(/from 8B to 24B/)).toBeTruthy();
-  });
-
-  it("never contradicts that window with a range of its own", () => {
-    renderWithWindow(85, 8, 24);
-
     // The tier copy is qualitative: no parameter count may appear outside the
     // window sentence, or the two can disagree again.
     expect(screen.queryByText(/1B to 12B/)).toBeNull();

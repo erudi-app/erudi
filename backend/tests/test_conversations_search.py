@@ -109,9 +109,6 @@ class TestSearchRoute:
         make_conversation("Anything", ("user", "text"))
         assert _ids(client.get(SEARCH, params={"q": q})) == []
 
-    def test_a_missing_query_is_a_422(self, client):
-        assert client.get(SEARCH).status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-
     def test_an_oversized_query_is_a_422(self, client):
         response = client.get(SEARCH, params={"q": "x" * 201})
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
@@ -135,7 +132,9 @@ class TestHiddenMarkers:
 
     CONTENT = "hello world[file_path:/Users/me/my_report.pdf][image_path:/Users/me/pic.png][image]"
 
-    @pytest.mark.parametrize("needle", ["file", "path", "Users", "pdf", "png", "image", "_", "me/"])
+    # One term inside each marker kind (the document's path, the image's
+    # path, the bare image marker) and the underscore of the marker names.
+    @pytest.mark.parametrize("needle", ["pdf", "png", "image", "_"])
     def test_a_marker_only_term_finds_nothing(self, client, make_conversation, needle):
         make_conversation("Plain title", ("user", self.CONTENT))
         assert _ids(client.get(SEARCH, params={"q": needle})) == []

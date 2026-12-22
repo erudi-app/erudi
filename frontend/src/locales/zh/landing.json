@@ -91,9 +91,5 @@
       "window": "您的机器可以轻松运行 {{min}}B 到 {{max}}B 参数的模型。"
     },
     "getStarted": "开始使用"
-  },
-  "comingSoon": {
-    "title": "即将推出",
-    "body": "<feature>{{name}}</feature> 功能目前正在开发中，将在未来的更新中推出。"
   }
 }

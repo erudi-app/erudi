@@ -279,41 +279,7 @@ describe("ConversationPage reload state", () => {
     });
   };
 
-  it("shows while the model reloads and ends at its first answer", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await push(turn, '{"t":"memory_reload","reason":"memory"}\n');
-    expect(await screen.findByText(RELOAD)).toBeTruthy();
-
-    await push(turn, '{"t":"answer","text":"Back."}\n');
-    await waitFor(() => expect(screen.queryByText(RELOAD)).toBeNull());
-    await act(async () => {
-      turn.end();
-    });
-  });
-
-  it("says the user unloaded the model when the reason is manual", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await push(turn, '{"t":"memory_reload","reason":"manual"}\n');
-    expect(await screen.findByText(MANUAL_RELOAD)).toBeTruthy();
-    expect(screen.queryByText(IDLE_RELOAD)).toBeNull();
-    expect(screen.queryByText(RELOAD)).toBeNull();
-
-    await push(turn, '{"t":"answer","text":"Back."}\n');
-    await waitFor(() => expect(screen.queryByText(MANUAL_RELOAD)).toBeNull());
-    await act(async () => {
-      turn.end();
-    });
-  });
-
-  it("says the model was unloaded while unused when the reason is idle", async () => {
+  it("says why the model reloads, by reason, and ends at its first answer", async () => {
     const turn = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute([turn]));
     await renderAndSettle();
@@ -323,22 +289,17 @@ describe("ConversationPage reload state", () => {
     expect(await screen.findByText(IDLE_RELOAD)).toBeTruthy();
     expect(screen.queryByText(RELOAD)).toBeNull();
 
-    await push(turn, '{"t":"answer","text":"Back."}\n');
-    await waitFor(() => expect(screen.queryByText(IDLE_RELOAD)).toBeNull());
-    await act(async () => {
-      turn.end();
-    });
-  });
-
-  it("keeps the memory copy for a reload without a known reason", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await push(turn, '{"t":"memory_reload"}\n');
-    expect(await screen.findByText(RELOAD)).toBeTruthy();
+    await push(turn, '{"t":"memory_reload","reason":"manual"}\n');
+    expect(await screen.findByText(MANUAL_RELOAD)).toBeTruthy();
     expect(screen.queryByText(IDLE_RELOAD)).toBeNull();
+    expect(screen.queryByText(RELOAD)).toBeNull();
+
+    await push(turn, '{"t":"memory_reload","reason":"memory"}\n');
+    expect(await screen.findByText(RELOAD)).toBeTruthy();
+    expect(screen.queryByText(MANUAL_RELOAD)).toBeNull();
+
+    await push(turn, '{"t":"answer","text":"Back."}\n');
+    await waitFor(() => expect(screen.queryByText(RELOAD)).toBeNull());
     await act(async () => {
       turn.end();
     });
@@ -379,21 +340,5 @@ describe("ConversationPage reload state", () => {
     await act(async () => {
       turn.end();
     });
-  });
-
-  it("never lands in the message content", async () => {
-    const turn = makeControlledStream();
-    tracedFetchMock.mockImplementation(makeRoute([turn]));
-    await renderAndSettle();
-
-    fireEvent.click(screen.getByText("SEND"));
-    await runTurn(turn, [
-      '{"t":"memory_reload"}\n',
-      '{"t":"answer","text":"Back."}\n',
-      '{"t":"done"}\n',
-    ]);
-
-    await waitFor(() => expect(screen.getByTestId("answer").textContent).toBe("Back."));
-    expect(screen.queryByText(RELOAD)).toBeNull();
   });
 });

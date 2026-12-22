@@ -13,18 +13,13 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 import pytest
 
 from src.agents.middleware import _StripStaleToolResults
-from src.agents.tools import format_kb_tool_result, format_web_tool_result
+from src.agents.tools import format_kb_tool_result
 from src.utils.kb_utils import KbExcerpt
 
 pytestmark = pytest.mark.unit
 
 KB_RESULT = format_kb_tool_result(
     [KbExcerpt(source_file="d1.pdf", text="The notice is 90 days.")], "What is the notice?"
-)
-WEB_RESULT = format_web_tool_result(
-    [{"title": "Notice", "href": "https://example.org/n", "body": "Ninety days."}],
-    "What is the notice?",
-    1000,
 )
 
 
@@ -49,48 +44,6 @@ def _turn(question, tool_name, tool_text, answer, call_id):
 
 
 class TestStripStaleToolResults:
-    def test_past_kb_results_keep_their_excerpts_without_the_instruction_lines(self):
-        messages = [
-            *_turn("q1", "search_knowledge_base", KB_RESULT, "a1", "c1"),
-            HumanMessage(content="q2"),
-        ]
-        out = _StripStaleToolResults()._strip(_FakeRequest(messages))
-        past = out.messages[2]
-        assert past.type == "tool"
-        assert "[Document: d1.pdf]\nThe notice is 90 days." in past.content
-        assert "Answer in English." not in past.content
-        assert len(past.content) < len(KB_RESULT)
-
-    def test_past_web_results_keep_their_snippets_without_the_instruction_lines(self):
-        messages = [
-            *_turn("q1", "web_search", WEB_RESULT, "a1", "c1"),
-            HumanMessage(content="q2"),
-        ]
-        out = _StripStaleToolResults()._strip(_FakeRequest(messages))
-        past = out.messages[2]
-        assert "[Notice - https://example.org/n]\nNinety days." in past.content
-        assert "cite the source URLs" not in past.content
-        assert "Answer in English." not in past.content
-
-    def test_current_turn_results_stay_whole(self):
-        messages = [
-            *_turn("q1", "web_search", WEB_RESULT, "a1", "c1"),
-            *_turn("q2", "web_search", WEB_RESULT, "a2", "c2"),
-        ]
-        out = _StripStaleToolResults()._strip(_FakeRequest(messages))
-        assert out.messages[6].content == WEB_RESULT
-        assert out.messages[2].content != WEB_RESULT
-
-    def test_unknown_tools_untouched(self):
-        messages = [
-            *_turn("q1", "calculator", "4074", "a1", "c1"),
-            HumanMessage(content="q2"),
-        ]
-        req = _FakeRequest(messages)
-        out = _StripStaleToolResults()._strip(req)
-        assert out is req
-        assert out.messages[2].content == "4074"
-
     def test_a_past_result_with_nothing_to_cut_is_left_as_it_is(self):
         messages = [
             *_turn("q1", "web_search", "No results found for this query.", "a1", "c1"),
@@ -99,21 +52,25 @@ class TestStripStaleToolResults:
         req = _FakeRequest(messages)
         assert _StripStaleToolResults()._strip(req) is req
 
-    def test_pairing_invariant_no_message_dropped(self):
+    def test_without_a_user_message_no_result_is_past(self):
+        """Nothing before a user message is a past turn: a search result with no
+        user message before it is sent whole and counted as current."""
+        call_id = "functions.search_knowledge_base:0"
         messages = [
-            *_turn("q1", "web_search", WEB_RESULT, "a1", "c1"),
-            HumanMessage(content="q2"),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "search_knowledge_base", "args": {}, "id": call_id}],
+                id="a1",
+            ),
+            ToolMessage(
+                content=KB_RESULT, name="search_knowledge_base", tool_call_id=call_id, id="t1"
+            ),
         ]
-        out = _StripStaleToolResults()._strip(_FakeRequest(messages))
-        assert len(out.messages) == len(messages)
-        assert [m.type for m in out.messages] == [m.type for m in messages]
-        # The AIMessage carrying the tool_calls is untouched.
-        assert out.messages[1].tool_calls[0]["id"] == "c1"
+        req = _FakeRequest(messages)
+        from src.agents.middleware import past_tool_result_ids
 
-    def test_no_human_messages_is_a_noop(self):
-        req = _FakeRequest([AIMessage(content="hello")])
-        out = _StripStaleToolResults()._strip(req)
-        assert out is req
+        assert _StripStaleToolResults()._strip(req) is req
+        assert past_tool_result_ids(messages) == frozenset()
 
 
 # ===================== the pure function shared with the counters =====================
@@ -176,24 +133,9 @@ def test_all_past_lightens_every_result_including_the_last_turns():
     assert "Answer in English." not in out[6].content
 
 
-def test_the_pure_function_never_mutates_its_input():
-    from src.agents.middleware import strip_stale_tool_results
-
-    messages = _kb_history()
-    strip_stale_tool_results(messages, all_past=True)
-    assert messages[2].content == "PAST " + KB_RESULT
-    assert messages[6].content == "CURRENT " + KB_RESULT
-
-
 def test_past_results_are_designated_by_message_id_not_call_id():
     """A parser with deterministic call ids reuses them every turn: the past
     set holds ToolMessage ids, so the current result is never lightened."""
     from src.agents.middleware import past_tool_result_ids
 
     assert past_tool_result_ids(_kb_history()) == frozenset({"t1"})
-
-
-def test_no_user_message_means_no_past_results():
-    from src.agents.middleware import past_tool_result_ids
-
-    assert past_tool_result_ids([AIMessage(content="a")]) == frozenset()

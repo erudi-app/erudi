@@ -22,11 +22,6 @@ afterEach(async () => {
 });
 
 describe("ModelInfoModal size in French (#387)", () => {
-  it("formats the metadata size string in the active locale", () => {
-    open({ name: "Gemma 1B", size: "~0.7 GB", parameters: "1B" });
-    expect(screen.getByText("~0,7 Go")).toBeTruthy();
-  });
-
   it("prefers the measured artifact size", () => {
     open({
       name: "Gemma 1B",

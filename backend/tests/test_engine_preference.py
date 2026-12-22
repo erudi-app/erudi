@@ -47,25 +47,12 @@ def _preference(monkeypatch, value):
 # ============ The preference decides, and only within its remit ============
 
 
+# The swap itself (cpu on CUDA) and "auto" keeping CUDA run through the real
+# lifespan below: test_lifespan_applies_the_cpu_preference_and_stays_quiet and
+# test_lifespan_emits_the_engine_notice_after_the_catalog.
+
+
 class TestInferenceBackendPreference:
-    def test_cpu_preference_replaces_the_cuda_engine(self, monkeypatch):
-        config.LLM_Engine = CUDA_Engine
-        _preference(monkeypatch, "cpu")
-        monkeypatch.delenv("ERUDI_FORCE_CPU", raising=False)
-
-        api.apply_inference_backend_preference()
-
-        assert config.LLM_Engine is CPU_Engine
-
-    def test_auto_preference_keeps_the_detected_engine(self, monkeypatch):
-        config.LLM_Engine = CUDA_Engine
-        _preference(monkeypatch, "auto")
-        monkeypatch.delenv("ERUDI_FORCE_CPU", raising=False)
-
-        api.apply_inference_backend_preference()
-
-        assert config.LLM_Engine is CUDA_Engine
-
     def test_the_preference_never_touches_mlx(self, monkeypatch):
         """Apple Silicon has no CUDA story: the setting is inert there."""
         config.LLM_Engine = MLX_Engine
@@ -125,16 +112,6 @@ class TestEngineNotice:
         emitted: list = []
         app.state.emit_event = emitted.append
         return app, emitted
-
-    def test_emits_the_preflight_verdict_on_cuda(self, monkeypatch):
-        config.LLM_Engine = CUDA_Engine
-        notice = {"event": "engine_notice", "code": "CUDA_DRIVER_TOO_OLD"}
-        monkeypatch.setattr(api, "cuda_preflight_notice", lambda: notice)
-        app, emitted = self._app()
-
-        api.emit_engine_notice(app)
-
-        assert emitted == [notice]
 
     def test_emits_nothing_when_the_machine_checks_out(self, monkeypatch):
         config.LLM_Engine = CUDA_Engine

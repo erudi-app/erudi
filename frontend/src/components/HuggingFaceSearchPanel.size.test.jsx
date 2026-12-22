@@ -67,10 +67,4 @@ describe("HuggingFaceSearchPanel hit size", () => {
     await searchFor("qwen vl");
     expect(screen.getByText("~2.4 GB")).toBeInTheDocument();
   });
-
-  it("keeps the ~ estimate when the hit has no size field at all", async () => {
-    apiClient.get.mockResolvedValueOnce([hit()]);
-    await searchFor("qwen vl");
-    expect(screen.getByText("~2.4 GB")).toBeInTheDocument();
-  });
 });

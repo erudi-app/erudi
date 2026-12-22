@@ -43,7 +43,8 @@ describe("single instance", () => {
 
   it("never shows the error screen for a code it is waiting out", () => {
     // Each attempt's startup_error DATA_DIR_IN_USE stays in main; the window
-    // gets a phase saying the previous session is closing instead.
+    // gets a phase saying the previous session is closing instead. Only a
+    // packaged app waits it out: in dev no supervisor waits, so it is forwarded.
     expect(source).toMatch(/!\(app\.isPackaged && isWaitedOutStartupError\(event\)\)/);
     expect(source).toMatch(/phase: WAITING_PREVIOUS_SESSION_PHASE/);
   });
@@ -54,10 +55,6 @@ describe("single instance", () => {
     expect(source).toMatch(
       /app\.on\("before-quit", \(e\) => \{\s*(\/\/[^\n]*\n\s*)*if \(shuttingDown\) return;\s*shuttingDown = true;/
     );
-  });
-
-  it("forwards a waited-out code when no supervisor waits for it (dev)", () => {
-    expect(source).toMatch(/app\.isPackaged && isWaitedOutStartupError\(event\)/);
   });
 
   it("settles a start quietly when main stopped the child itself", () => {

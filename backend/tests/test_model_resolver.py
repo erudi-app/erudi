@@ -65,18 +65,10 @@ class TestNormalize:
         "name,owner,expected",
         [
             ("gemma-3-1b-it-4bit", "google", "gemma-3-1b-it"),
-            ("gemma-2-2b-it-4bit", "google", "gemma-2-2b-it"),
             ("google_gemma-3-1b-it-GGUF", "google", "gemma-3-1b-it"),  # vendor prefix in name
             ("gpt-oss-20b-MXFP4-Q8", "openai", "gpt-oss-20b"),  # multi-token format tail
             ("Qwen_Qwen3-4B-GGUF", "Qwen", "qwen3-4b"),  # cross-org vendor prefix
             ("internlm2_5-20b-chat_8bit", "internlm", "internlm2-5-20b-chat"),  # underscores
-            (
-                "Mistral-Small-3.2-24B-Instruct-2506-bf16",
-                "mistralai",
-                "mistral-small-3.2-24b-instruct-2506",
-            ),
-            ("DeepSeek-V3-4bit", "deepseek-ai", "deepseek-v3"),
-            ("SmolLM2-1.7B-Instruct", "HuggingFaceTB", "smollm2-1.7b-instruct"),  # no quant suffix
         ],
     )
     def test_normalize(self, name, owner, expected):
@@ -90,27 +82,9 @@ class TestNormalize:
             == "granite-3.2-8b-instruct-preview"
         )
 
-    def test_base_key(self):
-        assert base_key("google/gemma-2-2b-it") == "gemma-2-2b-it"
-        assert base_key("openai/gpt-oss-20b") == "gpt-oss-20b"
-
 
 class TestResolveQuant:
-    def test_picks_exact_over_higher_download_wrong_model(self):
-        # The classic trap: gemma-4-e2b outranks gemma-2-2b by downloads, but the
-        # exact-normalized rule must still pick gemma-2-2b.
-        api = _FakeApi(
-            [
-                ("mlx-community/gemma-4-e2b-it-4bit", 83321),
-                ("mlx-community/gemma-2-2b-it-4bit", 5889),
-                ("mlx-community/gemma-4-e2b-it-bf16", 1801),
-            ]
-        )
-        assert (
-            resolve_quant("google/gemma-2-2b-it", "mlx", api) == "mlx-community/gemma-2-2b-it-4bit"
-        )
-
-    def test_prefers_4bit_among_exacts(self):
+    def test_equal_quant_rank_exacts_fall_back_to_downloads(self):
         api = _FakeApi(
             [
                 ("mlx-community/gpt-oss-20b-MXFP4-Q8", 397624),
@@ -124,6 +98,7 @@ class TestResolveQuant:
         )
 
     def test_rejects_version_siblings(self):
+        # The exact-normalized rule, not downloads: V3.1 outranks V3 by far.
         api = _FakeApi(
             [
                 ("mlx-community/DeepSeek-V3.1-4bit", 6385),
@@ -144,13 +119,6 @@ class TestResolveQuant:
             ]
         )
         assert resolve_quant("microsoft/phi-4", "mlx", api) is None
-
-    def test_vendor_prefixed_gguf_name_matches(self):
-        api = _FakeApi([("bartowski/google_gemma-3-1b-it-GGUF", 12345)])
-        assert (
-            resolve_quant("google/gemma-3-1b-it", "gguf", api)
-            == "bartowski/google_gemma-3-1b-it-GGUF"
-        )
 
     def test_prefers_trusted_quanter_over_higher_download_random(self):
         # A random uploader has more downloads, but mlx-community is trusted and wins

@@ -90,10 +90,6 @@ class TestResolveMemberPath:
         assert "../" in message
         assert len(message) < 400
 
-    def test_root_may_be_a_string(self, tmp_path):
-        dest = resolve_member_path(str(tmp_path), "config.json")
-        assert dest == tmp_path / "config.json"
-
     def test_symlinked_root_still_contains(self, tmp_path):
         real = tmp_path / "real"
         real.mkdir()
@@ -151,13 +147,15 @@ def _fake_api(files):
 class TestDownloadLlmFailsFastOnHostileListing:
     @pytest.mark.parametrize(
         "hostile",
-        [
-            pytest.param("../../evil.safetensors", id="shard-escapes"),
-            pytest.param("../evil.json", id="misc-escapes"),
-            pytest.param("/etc/passwd", id="absolute"),
-        ],
+        # A weight shard and an auxiliary file: the check covers the whole
+        # selection, not only the weights. Every escaping form is
+        # TestResolveMemberPath's.
+        ["../../evil.safetensors", "../evil.json"],
+        ids=["shard-escapes", "misc-escapes"],
     )
     async def test_nothing_is_fetched_and_the_job_fails(self, monkeypatch, tmp_path, hostile):
+        """One escaping name, listed last, refuses the whole selection before
+        the legitimate files are fetched."""
         monkeypatch.setattr(
             config,
             "LLM_Engine",
@@ -191,5 +189,4 @@ class TestDownloadLlmFailsFastOnHostileListing:
         assert requested == []
         # The temp dir is still empty and nothing landed outside it.
         assert list(temp_dir.iterdir()) == []
-        assert not (tmp_path / "evil.safetensors").exists()
-        assert not (tmp_path / "evil.json").exists()
+        assert not (tmp_path / hostile.split("/")[-1]).exists()

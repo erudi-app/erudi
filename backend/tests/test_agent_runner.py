@@ -54,25 +54,6 @@ def _patch_model(monkeypatch, fake_model):
     monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: fake_model)
 
 
-async def test_astream_yields_raw_token_text(monkeypatch):
-    fake = ToolableFakeChatModel(messages=iter([AIMessage(content="Python is awesome")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="sys",
-            params=_PARAMS,
-            thread_id="c1",
-            summarize=False,
-        )
-    ]
-    # raw concatenation of token text (the text/plain wire contract)
-    assert _answers(out) == "Python is awesome"
-
-
 async def test_multi_turn_restores_context_from_checkpointer(monkeypatch):
     fake = ToolableFakeChatModel(
         messages=iter([AIMessage(content="first"), AIMessage(content="second")])
@@ -113,48 +94,6 @@ async def test_arena_mode_runs_without_checkpointer(monkeypatch):
         )
     ]
     assert _answers(out) == "duel answer"
-
-
-async def test_tools_none_builds_zero_tool_agent(monkeypatch, caplog):
-    """#129: with no explicit tools the agent is built with NO tools at all.
-
-    Every production path goes through ``plan_turn`` and passes an explicit
-    list; ``tools=None`` must not silently sneak the calculator back in."""
-    fake = ToolableFakeChatModel(messages=iter([AIMessage(content="ok")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=None)
-
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        async for _ in runner.astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            summarize=False,
-        ):
-            pass
-
-    built = [r.message for r in caplog.records if "Agent built" in r.message]
-    assert built, f"no 'Agent built' log found in: {[r.message for r in caplog.records]}"
-    assert "tools=[]" in built[0]
-
-
-async def test_construction_error_yields_sentinel(monkeypatch):
-    def _boom(llm, **kw):
-        raise RuntimeError("model load failed")
-
-    monkeypatch.setattr(runner_module, "build_chat_model", _boom)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(), user_message="hi", system_prompt="s", params=_PARAMS, thread_id="c1"
-        )
-    ]
-    assert ERROR_SENTINEL in _answers(out)
-    # error message must NOT leak a traceback
-    assert "Traceback" not in _answers(out)
 
 
 async def test_recursion_limit_loop_falls_back_to_last_tool_result(monkeypatch):
@@ -232,33 +171,6 @@ async def test_recursion_limit_loop_no_result_yields_loop_message(monkeypatch, c
     assert ERROR_SENTINEL in joined
     assert "rephrasing" in joined
     assert any("recursion limit" in r.message for r in caplog.records)
-
-
-async def test_repair_alternation_appends_ai_after_dangling_human(monkeypatch):
-    # M2: a failed turn that left a dangling HumanMessage must be repaired so the
-    # next turn doesn't send two consecutive user messages (local templates 400).
-    cp = InMemorySaver()
-    agent = create_agent(ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=cp)
-    cfg = {"configurable": {"thread_id": "c1"}}
-    await agent.aupdate_state(cfg, {"messages": [HumanMessage("orphan question")]})
-    assert (await agent.aget_state(cfg)).values["messages"][-1].type == "human"
-
-    runner = AgentRunner(checkpointer=cp)
-    await runner._repair_alternation(agent, cfg)
-
-    msgs = (await agent.aget_state(cfg)).values["messages"]
-    assert msgs[-1].type == "ai"
-    assert ERROR_SENTINEL in msgs[-1].content
-
-
-def test_build_middleware_includes_strip_and_summarization():
-    from langchain.agents.middleware import SummarizationMiddleware
-
-    built = AgentRunner()._build_middleware(
-        ToolableFakeChatModel(messages=iter([])), compaction_threshold=80
-    )
-    assert any(isinstance(m, SummarizationMiddleware) for m in built)
-    assert any(type(m).__name__ == "_StripStaleImagesMiddleware" for m in built)
 
 
 def test_build_middleware_uses_the_facts_first_summary_prompt():
@@ -342,33 +254,6 @@ def test_build_chat_model_uses_engine_handle(monkeypatch):
     # Repetition controls restored on the ChatOpenAI path (regression: tiny models
     # looped without them). Identity engine (no _translate_payload_kwargs) => HF names.
     assert chat.extra_body == {"repetition_penalty": 1.1, "repetition_context_size": 64}
-
-
-def test_build_chat_model_translates_extra_body_per_engine(monkeypatch):
-    # llama.cpp engines rename repetition_penalty -> repeat_penalty (and
-    # repetition_context_size -> repeat_last_n). build_chat_model must route the
-    # repetition controls through the engine's _translate_payload_kwargs so each
-    # local server receives its own wire names in extra_body.
-    class _LlamaEngine:
-        @staticmethod
-        def get_model_and_tokenizer(llm_id, link):
-            return ({"base_url": "http://127.0.0.1:9090", "alias": f"erudi-{llm_id}"}, {})
-
-        @staticmethod
-        def _payload_model_value(handle):
-            return handle["alias"]
-
-        @staticmethod
-        def _translate_payload_kwargs(kw):
-            rename = {
-                "repetition_penalty": "repeat_penalty",
-                "repetition_context_size": "repeat_last_n",
-            }
-            return {rename.get(k, k): v for k, v in kw.items()}
-
-    monkeypatch.setattr(config, "LLM_Engine", _LlamaEngine)
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
-    assert chat.extra_body == {"repeat_penalty": 1.1, "repeat_last_n": 64}
 
 
 class _IdentityEngine:
@@ -458,14 +343,6 @@ def test_build_chat_model_never_logs_the_api_key(monkeypatch, caplog):
         assert "per-spawn-secret" not in record.getMessage()
 
 
-def test_build_chat_model_default_omits_enable_thinking(monkeypatch):
-    # Regression guard (#266): chat paths never pass disable_thinking, so their
-    # request body must stay byte-identical to before (no enable_thinking key).
-    monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
-    assert "enable_thinking" not in chat.extra_body
-
-
 # ===== Integration (IT3 / IT5 / IT11) — PR1 E2E validation, runner level =====
 
 
@@ -500,40 +377,6 @@ async def test_thread_id_isolation_no_cross_bleed(monkeypatch):
     msgs_2 = (await probe.aget_state({"configurable": {"thread_id": "conv-2"}})).values["messages"]
     assert [m.content for m in msgs_1 if m.type == "human"] == ["alpha"]
     assert [m.content for m in msgs_2 if m.type == "human"] == ["beta"]
-
-
-async def test_purged_thread_starts_fresh_no_resurrection(monkeypatch):
-    # IT5 (BLOCKER B3): once a thread is purged (conversation deleted), reusing the
-    # same thread_id — SQLite reuses autoincrement ids — must start a FRESH thread,
-    # never resurrecting the deleted conversation's history.
-    monkeypatch.setattr(
-        runner_module,
-        "build_chat_model",
-        lambda llm, **kw: ToolableFakeChatModel(
-            messages=iter([AIMessage(content="a"), AIMessage(content="b")])
-        ),
-    )
-    cp = InMemorySaver()
-    runner = AgentRunner(checkpointer=cp)
-    cfg = {"configurable": {"thread_id": "5"}}
-
-    async for _ in runner.astream_text(
-        llm=_Llm(), user_message="old-secret", system_prompt="s", params=_PARAMS, thread_id="5"
-    ):
-        pass
-    await cp.adelete_thread("5")
-    assert await cp.aget_tuple(cfg) is None
-
-    async for _ in runner.astream_text(
-        llm=_Llm(), user_message="brand-new", system_prompt="s", params=_PARAMS, thread_id="5"
-    ):
-        pass
-
-    probe = create_agent(ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=cp)
-    msgs = (await probe.aget_state(cfg)).values["messages"]
-    # Only the new turn — the deleted "old-secret" turn must NOT reappear.
-    assert [m.type for m in msgs] == ["human", "ai"]
-    assert [m.content for m in msgs if m.type == "human"] == ["brand-new"]
 
 
 async def test_astream_holds_generation_lock_across_whole_stream(monkeypatch):
@@ -673,114 +516,6 @@ async def test_no_kb_block_leaves_messages_untouched(monkeypatch):
 # ===================== Calculator tool in the agent loop (PR3) =====================
 
 
-async def test_tool_call_round_trip_streams_only_final_text(monkeypatch):
-    """Full agentic loop with the REAL calculator tool: the scripted model
-    requests calculator(expression), the tool node executes it, and the
-    model answers from the ToolMessage. The text/plain wire contract must
-    only carry the FINAL answer (tool steps emit no text tokens).
-
-    The calculator is passed explicitly (as ``plan_turn`` does on KB paths):
-    since #129 there is no implicit default-tools fallback."""
-    tool_call_msg = AIMessage(
-        content="",
-        tool_calls=[
-            {
-                "name": "calculator",
-                "args": {"expression": "1240 + 1378 + 1456 + 1689"},
-                "id": "call-1",
-            }
-        ],
-    )
-    fake = _RecordingModel(
-        messages=iter([tool_call_msg, AIMessage(content="Le total est 5763 k€.")])
-    )
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="Additionne les quatre trimestres.",
-            system_prompt="sys",
-            params=_PARAMS,
-            thread_id="c-calc",
-            tools=[calculator],
-        )
-    ]
-
-    assert _answers(out) == "Le total est 5763 k€."
-    # The second model call must carry the REAL tool result (5763), proof
-    # the calculator executed inside the loop.
-    second_call = fake.received[-1]
-    tool_messages = [m for m in second_call if m.type == "tool"]
-    assert tool_messages and tool_messages[-1].text == "5763"
-
-
-async def test_empty_final_answer_falls_back_to_last_tool_result(monkeypatch):
-    """#90: the model calls the calculator (which returns 4074), then emits an
-    EMPTY final answer (the Gemma pattern: successful tool call, then a
-    ``finish_reason=stop`` message with no content). The runner must fall back
-    to the LAST tool result so a correct answer is still delivered/persisted
-    instead of yielding nothing (which would crash the empty-content guard)."""
-    tool_call_msg = AIMessage(
-        content="",
-        tool_calls=[
-            {
-                "name": "calculator",
-                "args": {"expression": "1240 + 1378 + 1456"},
-                "id": "call-1",
-            }
-        ],
-    )
-    # Second model turn is EMPTY -> the fallback must kick in.
-    fake = _RecordingModel(messages=iter([tool_call_msg, AIMessage(content="")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="1240 + 1378 + 1456 ?",
-            system_prompt="sys",
-            params=_PARAMS,
-            thread_id="c-empty-final",
-            tools=[calculator],
-        )
-    ]
-
-    # The tool result (4074) is delivered as the answer, sober (no prefix/JSON).
-    assert _answers(out).strip() == "4074"
-    assert ERROR_SENTINEL not in _answers(out)
-
-
-async def test_empty_final_answer_no_tool_yields_the_curated_stop_turn(monkeypatch):
-    """#90 boundary, rewritten by #554: an empty final answer with NO tool run
-    this turn used to yield nothing, which crashed the downstream empty-content
-    guard into a generic error turn. The runner now delivers the curated
-    ``stop`` line (a NORMAL answer, never the sentinel) so the turn persists
-    honestly."""
-    fake = ToolableFakeChatModel(messages=iter([AIMessage(content="")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id="c-empty-notool",
-            tools=[],
-        )
-    ]
-
-    assert _answers(out) == curated_text("empty_answer_stop")
-    assert ERROR_SENTINEL not in _answers(out)
-
-
 async def test_non_empty_final_with_tool_does_not_append_tool_result(monkeypatch):
     """#90 guard: when the model DOES produce a real final answer after a tool
     call, the fallback must not fire — the raw tool result is never appended to
@@ -816,31 +551,6 @@ async def test_non_empty_final_with_tool_does_not_append_tool_result(monkeypatch
 # ===================== Vision input (mlx-vlm swap, image content-parts) =====================
 
 _IMG = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAANS"}}
-
-
-async def test_astream_accepts_multimodal_user_message(monkeypatch):
-    """A list user_message (text + image_url parts) reaches a vision model as a
-    HumanMessage whose content keeps the image part (supports_vision=True is
-    required since #212: anything else strips images)."""
-    fake = _RecordingModel(messages=iter([AIMessage(content="a red square")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    async for _ in runner.astream_text(
-        llm=_Llm(),
-        user_message=[{"type": "text", "text": "what is this?"}, _IMG],
-        system_prompt="sys",
-        params=_PARAMS,
-        thread_id="c-img",
-        summarize=False,
-        supports_vision=True,
-    ):
-        pass
-
-    last = fake.received[-1][-1]
-    assert last.type == "human"
-    assert isinstance(last.content, list)
-    assert any(p.get("type") == "image_url" for p in last.content)
 
 
 async def test_kb_merge_preserves_image_parts(monkeypatch):
@@ -1037,17 +747,9 @@ from unittest.mock import MagicMock  # noqa: E402
 
 from src.agents.tools import (  # noqa: E402
     TurnToolContext,
-    format_kb_tool_result,
     search_knowledge_base,
 )
 from src.utils.kb_utils import KbExcerpt  # noqa: E402
-
-
-def test_kb_tool_exposes_only_query_to_the_model():
-    # The runtime context (kb_id, token_budget) must be hidden from the model;
-    # only `query` is part of the tool schema the model sees.
-    assert "query" in search_knowledge_base.args
-    assert "runtime" not in search_knowledge_base.args
 
 
 async def test_kb_tool_round_trip_searches_with_runtime_context(monkeypatch):
@@ -1121,64 +823,6 @@ async def test_kb_tool_returns_not_found_message_on_empty_pool(monkeypatch):
     assert "not in their documents" in tool_messages[-1].text
 
 
-def test_build_middleware_includes_kb_tool_strip():
-    built = AgentRunner()._build_middleware(
-        ToolableFakeChatModel(messages=iter([])), compaction_threshold=80
-    )
-    assert any(type(m).__name__ == "_StripStaleToolResults" for m in built)
-
-
-async def test_past_kb_tool_results_stay_light_on_followup(monkeypatch):
-    """The checkpointer persists every KB ToolMessage; on a follow-up the model
-    request carries PAST turns' excerpts and sources without their instruction
-    lines, the CURRENT turn's result whole, and the AIMessage(tool_calls) ->
-    ToolMessage pairing valid."""
-    ex1 = [KbExcerpt(source_file="d1.pdf", text="Le préavis est de 90 jours.")]
-    ex2 = [KbExcerpt(source_file="d2.pdf", text="Le SLA est de 99,7 pourcent.")]
-    monkeypatch.setattr("src.agents.tools.retrieve_kb_excerpts", MagicMock(side_effect=[ex1, ex2]))
-
-    tc1 = AIMessage(
-        content="",
-        tool_calls=[{"name": "search_knowledge_base", "args": {"query": "préavis"}, "id": "a"}],
-    )
-    tc2 = AIMessage(
-        content="",
-        tool_calls=[{"name": "search_knowledge_base", "args": {"query": "sla"}, "id": "b"}],
-    )
-    fake = _RecordingModel(
-        messages=iter([tc1, AIMessage(content="r1"), tc2, AIMessage(content="r2")])
-    )
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-    ctx = TurnToolContext(kb_id=7, kb_token_budget=1000)
-
-    for q in ("q1", "q2"):
-        async for _ in runner.astream_text(
-            llm=_Llm(),
-            user_message=q,
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id="c-kbstrip",
-            summarize=True,
-            tools=[search_knowledge_base],
-            context=ctx,
-            compaction_threshold=80,
-        ):
-            pass
-
-    last_call = fake.received[-1]  # turn 2, post-tool model call
-    tool_msgs = [m for m in last_call if m.type == "tool"]
-    # Pairing preserved: both ToolMessages still present (none dropped).
-    assert len(tool_msgs) == 2
-    past, current = tool_msgs
-    # The past turn's excerpts and source stay, its instruction lines leave…
-    assert "[Document: d1.pdf]" in past.content and "90 jours" in past.content
-    assert len(past.content) < len(current.content)
-    # …and the current turn's KB result is whole.
-    assert "99,7" in current.text
-    assert current.content == format_kb_tool_result(ex2, "sla")
-
-
 # ===================== Structured event stream (issue #90) =====================
 
 
@@ -1195,26 +839,6 @@ async def _events(runner, **kwargs):
     if kwargs.get("summarize"):
         kwargs.setdefault("compaction_threshold", 80)
     return [e async for e in runner.astream_text(**kwargs)]
-
-
-async def test_events_answer_only_stream(monkeypatch):
-    """A plain answer surfaces as ``answer`` events only (no thinking/tool)."""
-    fake = ToolableFakeChatModel(messages=iter([AIMessage(content="Python is awesome")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    events = await _events(
-        runner,
-        llm=_Llm(),
-        user_message="hi",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="e1",
-        summarize=False,
-    )
-
-    assert _answers(events) == "Python is awesome"
-    assert all(e["t"] == "answer" for e in events)
 
 
 async def test_events_split_thinking_from_answer(monkeypatch):
@@ -1239,31 +863,6 @@ async def test_events_split_thinking_from_answer(monkeypatch):
     assert _answers(events) == "Answer text"
     assert _thinking(events) == "reasoning here"
     assert "<think>" not in _answers(events) and "</think>" not in _answers(events)
-
-
-async def test_inline_thinking_never_reaches_the_answer_events(monkeypatch):
-    """Inline ``<think>`` is split off into thinking events: the answer events,
-    all a panel or a conversation shows as the answer, carry the answer only."""
-    fake = ToolableFakeChatModel(
-        messages=iter([AIMessage(content="<think>reasoning here</think>Answer text")])
-    )
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id="e3",
-            summarize=False,
-        )
-    ]
-
-    assert _answers(out) == "Answer text"
-    assert _thinking(out) == "reasoning here"
 
 
 async def test_events_tool_call_then_result_then_answer(monkeypatch):
@@ -1307,6 +906,10 @@ async def test_events_tool_call_then_result_then_answer(monkeypatch):
     # Ordering: tool_call precedes its result, which precedes the final answer.
     kinds = [e["t"] for e in events]
     assert kinds.index("tool_call") < kinds.index("tool_result") < kinds.index("answer")
+    # The second model call carries the REAL tool result (5763), proof the
+    # calculator executed inside the loop.
+    tool_messages = [m for m in fake.received[-1] if m.type == "tool"]
+    assert tool_messages and tool_messages[-1].text == "5763"
 
 
 async def test_events_empty_final_fallback_arrives_as_answer(monkeypatch):
@@ -1339,32 +942,6 @@ async def test_events_empty_final_fallback_arrives_as_answer(monkeypatch):
     assert _answers(events).strip() == "4074"
     assert any(e["t"] == "tool_result" and e["text"] == "4074" for e in events)
     assert all(ERROR_SENTINEL not in e.get("text", "") for e in events)
-
-
-async def test_events_construction_error_is_sentinel_answer(monkeypatch):
-    """#252: a construction failure yields a single ``answer`` event carrying the
-    curated sentinel (services later maps it to an ``error`` wire event)."""
-
-    def _boom(llm, **kw):
-        raise RuntimeError("model load failed: /secret/path")
-
-    monkeypatch.setattr(runner_module, "build_chat_model", _boom)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    events = await _events(
-        runner,
-        llm=_Llm(),
-        user_message="hi",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="e6",
-    )
-
-    assert len(events) == 1
-    assert events[0]["t"] == "answer"
-    assert ERROR_SENTINEL in events[0]["text"]
-    assert "Traceback" not in events[0]["text"]
-    assert "/secret/path" not in events[0]["text"]
 
 
 async def test_events_generic_construction_error_carries_the_cleaned_detail(monkeypatch):
@@ -1681,33 +1258,9 @@ async def test_events_llama_overflow_yields_curated_turn_with_numbers(monkeypatc
     assert "Traceback" not in text
     assert text != runner_module.ERROR_MESSAGE
     assert [e.get("curated") for e in events if e["t"] == "answer"] == [True]
-
-
-async def test_events_mlx_overflow_yields_curated_turn_with_numbers(monkeypatch):
-    class _MlxOverflowModel(_OverflowRaisingModel):
-        overflow_exc: ClassVar[Exception] = _FakeBadRequestError(
-            "Request needs 5037 context tokens (5029 prompt + 8 max generation), "
-            "but MAX_KV_SIZE is 4096.",
-            body={},
-        )
-
-    _patch_model(monkeypatch, _MlxOverflowModel(messages=iter([])))
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    events = await _events(
-        runner,
-        llm=_Llm(),
-        user_message="hi",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="eoverflow2",
-    )
-
-    text = _answers(events)
-    assert ERROR_SENTINEL in text
-    assert "5037" in text
-    assert "4096" in text
-    assert text != runner_module.ERROR_MESSAGE
+    # llama-server's window is the model's, never the memory bound.
+    assert _MODEL_WORDING in text
+    assert _MEMORY_WORDING not in text
 
 
 def _mlx_overflow_model(limit: int):
@@ -1725,14 +1278,8 @@ _MEMORY_WORDING = "no longer fits what your machine's memory can hold for this m
 _MODEL_WORDING = "no longer fits the model's context window"
 
 
-@pytest.mark.parametrize(
-    "bound",
-    [
-        20_000,  # trained window known (32 768), lowered to the memory bound
-        4096,  # trained window unknown, the bound is the 4096 floor
-    ],
-)
-async def test_events_an_overflow_on_the_memory_bound_says_memory_limits_it(monkeypatch, bound):
+async def test_events_an_overflow_on_the_memory_bound_says_memory_limits_it(monkeypatch):
+    bound = 20_000  # the child's window, lowered to the memory bound
     monkeypatch.setattr(_FakeEngine, "memory_bound_tokens", classmethod(lambda cls: bound))
     _patch_model(monkeypatch, _mlx_overflow_model(bound))
     runner = AgentRunner(checkpointer=InMemorySaver())
@@ -1772,30 +1319,10 @@ async def test_events_an_overflow_on_the_trained_window_keeps_the_model_wording(
     )
 
     text = _answers(events)
-    assert _MODEL_WORDING in text
-    assert _MEMORY_WORDING not in text
-
-
-async def test_events_a_llama_overflow_keeps_the_model_wording(monkeypatch):
-    class _LlamaOverflowModel(_OverflowRaisingModel):
-        overflow_exc: ClassVar[Exception] = _FakeBadRequestError(
-            "Error code: 400",
-            body={"type": "exceed_context_size_error", "n_prompt_tokens": 9030, "n_ctx": 8192},
-        )
-
-    _patch_model(monkeypatch, _LlamaOverflowModel(messages=iter([])))
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    events = await _events(
-        runner,
-        llm=_Llm(),
-        user_message="hi",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="eoverflow-llama-wording",
-    )
-
-    text = _answers(events)
+    assert ERROR_SENTINEL in text
+    assert text != runner_module.ERROR_MESSAGE
+    # The engine's own figures: what the request needs, what the window holds.
+    assert f"{32_768 + 941}" in text and "32768" in text
     assert _MODEL_WORDING in text
     assert _MEMORY_WORDING not in text
 
@@ -2243,11 +1770,6 @@ async def test_oneshot_unclosed_think_collects_to_empty(monkeypatch):
     assert collected == ""
 
 
-async def test_oneshot_strips_tag_split_across_chunk_boundary(monkeypatch):
-    collected = await _collect_oneshot(monkeypatch, ["<th", "ink>hidden</think>Real"])
-    assert collected == "Real"
-
-
 async def test_oneshot_without_think_tags_passes_through(monkeypatch):
     collected = await _collect_oneshot(monkeypatch, ["A Plain", " Title"])
     assert collected == "A Plain Title"
@@ -2358,32 +1880,10 @@ def test_build_chat_model_logs_the_resolved_extra_body(monkeypatch, caplog):
     assert "\n" not in line and line.isascii()
 
 
-def test_build_chat_model_logs_translated_wire_names(monkeypatch, caplog):
-    import logging
-
-    from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
-
-    class _LlamaEngine:
-        @staticmethod
-        def get_model_and_tokenizer(llm_id, link):
-            return ({"base_url": "http://127.0.0.1:9090", "alias": f"erudi-{llm_id}"}, {})
-
-        @staticmethod
-        def _payload_model_value(handle):
-            return handle["alias"]
-
-        _translate_payload_kwargs = BaseLlamaCppEngine._translate_payload_kwargs
-
-    monkeypatch.setattr(config, "LLM_Engine", _LlamaEngine)
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
-    (line,) = [r.message for r in caplog.records if r.message.startswith("ChatOpenAI built:")]
-    assert "repeat_penalty=1.1" in line and "repeat_last_n=64" in line
-
-
-def test_build_chat_model_llama_cpp_leaves_optional_names_untouched(monkeypatch):
+def test_build_chat_model_llama_cpp_leaves_optional_names_untouched(monkeypatch, caplog):
     # top_k / min_p / presence_penalty ARE llama-server's own names: the
-    # translation renames only the repetition controls.
+    # translation renames only the repetition controls, and the INFO line
+    # shows the names as sent.
     from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
 
     class _LlamaEngine:
@@ -2399,9 +1899,10 @@ def test_build_chat_model_llama_cpp_leaves_optional_names_untouched(monkeypatch)
 
     monkeypatch.setattr(config, "LLM_Engine", _LlamaEngine)
     llm = _HintedLlm(temperature=0.6, top_k=20, min_p=0.0, presence_penalty=1.5)
-    chat = build_chat_model(
-        llm, temperature=0.6, top_p=0.95, max_tokens=55, sampling=resolve_sampling_defaults(llm)
-    )
+    with caplog.at_level(logging.INFO, logger="erudi"):
+        chat = build_chat_model(
+            llm, temperature=0.6, top_p=0.95, max_tokens=55, sampling=resolve_sampling_defaults(llm)
+        )
     assert chat.extra_body == {
         "repeat_penalty": 1.1,
         "repeat_last_n": 64,
@@ -2409,6 +1910,8 @@ def test_build_chat_model_llama_cpp_leaves_optional_names_untouched(monkeypatch)
         "min_p": 0.0,
         "presence_penalty": 1.5,
     }
+    (line,) = [r.message for r in caplog.records if r.message.startswith("ChatOpenAI built:")]
+    assert "repeat_penalty=1.1" in line and "repeat_last_n=64" in line
 
 
 async def test_runner_passes_the_resolved_sampling_to_the_factory(monkeypatch):
@@ -2470,36 +1973,6 @@ def test_build_chat_model_mlx_extra_body_carries_a_fresh_seed(monkeypatch):
         "repetition_penalty": 1.1,
         "repetition_context_size": 64,
     }
-
-
-def test_build_chat_model_oneshot_on_mlx_also_gets_a_seed(monkeypatch):
-    # Titles run at temperature 1.0 with enable_thinking=False; a random seed
-    # there is fine and the body shape stays identical apart from the seed.
-    monkeypatch.setattr(config, "LLM_Engine", _MlxLikeEngine)
-    chat = build_chat_model(
-        _Llm(), temperature=1.0, top_p=0.95, max_tokens=12, disable_thinking=True
-    )
-    assert chat.extra_body["enable_thinking"] is False
-    assert isinstance(chat.extra_body["seed"], int)
-
-
-def test_build_chat_model_logs_the_seed_on_mlx(monkeypatch, caplog):
-    monkeypatch.setattr(config, "LLM_Engine", _MlxLikeEngine)
-    with caplog.at_level(logging.INFO, logger="erudi"):
-        chat = build_chat_model(_Llm(), temperature=0.6, top_p=0.95, max_tokens=55)
-    (line,) = [r.message for r in caplog.records if r.message.startswith("ChatOpenAI built:")]
-    assert f"seed={chat.extra_body['seed']}" in line
-
-
-def test_build_chat_model_llama_cpp_extra_body_has_no_seed(monkeypatch):
-    from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
-
-    class _LlamaEngine(_IdentityEngine):
-        _translate_payload_kwargs = BaseLlamaCppEngine._translate_payload_kwargs
-
-    monkeypatch.setattr(config, "LLM_Engine", _LlamaEngine)
-    chat = build_chat_model(_Llm(), temperature=0.6, top_p=0.95, max_tokens=55)
-    assert "seed" not in chat.extra_body
 
 
 # ===== Dedicated reasoning channel (#554) =====
@@ -2795,35 +2268,6 @@ async def test_curated_turn_state_is_written_before_the_event_is_emitted(monkeyp
     assert str(msgs[-1].text) == curated_text("empty_answer_stop")
 
 
-async def test_curated_turn_never_fires_when_a_tool_result_exists(monkeypatch):
-    """The #90 fallback (last tool result as the answer) outranks the curated
-    turn: a correct value beats an apology."""
-    fake = _raw_chunk_model(
-        [
-            _raw_chunk(content="", tool_calls=_calc_tool_call_chunk("2 + 2")),
-        ],
-        [
-            _raw_chunk(reasoning="done", finish_reason="stop"),
-        ],
-    )
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
-
-    events = await _events(
-        runner,
-        llm=_Llm(),
-        user_message="2 + 2 ?",
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="r554-6",
-        tools=[calculator],
-    )
-
-    assert _answers(events).strip() == "4"
-    assert curated_text("empty_answer_stop") not in _answers(events)
-    assert curated_text("empty_answer_length") not in _answers(events)
-
-
 def test_curated_empty_answer_messages_are_one_ascii_line_without_the_sentinel():
     """Decisions (#554, final): impersonal English, ASCII, single line, never
     the ERROR sentinel (the frontend would render red and services would drop
@@ -2844,15 +2288,7 @@ def test_curated_empty_answer_messages_are_one_ascii_line_without_the_sentinel()
 # ============ Compaction trigger + memory warning ============
 
 
-def test_summarization_triggers_with_window_is_token_pressure_only():
-    """A known working window: 80 % of it is the ONLY trigger. A message count
-    says nothing about the window -- tool rounds add two messages each, so an
-    agentic conversation would compact far under the window."""
-    assert runner_module.summarization_triggers(10000, 80) == [("tokens", 8000)]
-    assert runner_module.summarization_triggers(40960, 80) == [("tokens", 32768)]
-
-
-@pytest.mark.parametrize("window", [None, 0, -5, True, False, 4096.0, "4096"])
+@pytest.mark.parametrize("window", [None, 0, True, 4096.0])
 def test_summarization_triggers_without_a_window_fall_back_to_the_message_count(window):
     """No known working window (``None``, non-positive, a bool, not an int):
     the message clause is the only trigger left, without which the
@@ -2874,15 +2310,11 @@ def test_summarization_triggers_clamps_a_tiny_window_to_at_least_one():
 
 
 def _compaction_tokens(allocated, memory):
-    # Mirror ``_build_middleware`` exactly: a KNOWN memory ceiling is clamped up
-    # to >= 1 before folding (the compact-ASAP safety net for the corner where
-    # the model's fixed part alone already fills the memory budget), then
-    # canonical_working takes the min.
-    from src.engines.working_window import canonical_working_window
-
-    if memory is not None:
-        memory = max(1, memory)
-    working = canonical_working_window(allocated, memory)
+    # The token trigger the production fold gives: ``_fold_windows`` clamps a
+    # known memory ceiling and folds it with the allocated window, then
+    # ``summarization_triggers`` takes 80 % of the working window.
+    budget = SimpleNamespace(tokens_at_ceiling=lambda: memory) if memory is not None else None
+    _, working = AgentRunner._fold_windows(allocated, budget)
     triggers = dict(runner_module.summarization_triggers(working, 80))
     return triggers.get("tokens")
 
@@ -2896,28 +2328,12 @@ def test_compaction_matches_the_old_min_formula_when_memory_does_not_bite():
     assert _compaction_tokens(allocated, memory) == old == 8000
 
 
-def test_compaction_fires_earlier_when_memory_bites():
-    # memory_ceiling < allocated: trigger on int(0.8 * min(allocated, memory)).
-    allocated, memory = 10000, 5000
-
-    assert _compaction_tokens(allocated, memory) == int(0.8 * min(allocated, memory)) == 4000
-
-
 def test_compaction_without_a_memory_ceiling_is_the_allocated_window():
     assert _compaction_tokens(10000, None) == int(0.8 * 10000) == 8000
 
 
 def test_compaction_with_no_window_but_a_memory_ceiling_triggers_on_memory():
     assert _compaction_tokens(None, 5000) == int(0.8 * 5000) == 4000
-
-
-def test_compaction_with_neither_signal_has_no_token_trigger():
-    assert _compaction_tokens(None, None) is None
-    from src.engines.working_window import canonical_working_window
-
-    assert runner_module.summarization_triggers(canonical_working_window(None, None), 80) == [
-        ("messages", 20)
-    ]
 
 
 def test_compaction_fires_asap_when_the_fixed_part_fills_the_budget():

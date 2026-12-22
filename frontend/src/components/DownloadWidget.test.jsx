@@ -3,9 +3,11 @@ import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
-// The widget is a pure renderer driven by the context (#292): every phase is
-// exercised here from props alone, so the layout per state is pinned without
-// driving the poll. The state machine itself is covered by the context tests.
+// The widget is a pure renderer driven by the context (#292). Each phase is
+// driven through the real poll, and the controls clicked, in
+// contexts/DownloadModalContext.widget.test.jsx; this file pins from props
+// alone what those do not: the progress bar's attributes, the byte units,
+// unmeasured readouts, the anchoring and each terminal state's controls.
 
 import DownloadWidget from "./DownloadWidget";
 import { displayModelSize } from "../utils/modelSize";
@@ -56,11 +58,8 @@ describe("DownloadWidget while downloading", () => {
     expect(screen.getByText("1 GB of 4 GB")).toBeTruthy();
     expect(screen.getByText("12 MB/s")).toBeTruthy();
     expect(screen.getByText("1h 1m left")).toBeTruthy(); // 3700s
-  });
-
-  it("shows the total the model card shows (#753)", () => {
-    renderWidget({ totalBytes: 2_279_000_000, downloadedBytes: 1_000_000_000 });
-    expect(screen.getByText("1 GB of 2.3 GB")).toBeTruthy();
+    // Nothing to dismiss while the bytes are flowing.
+    expect(screen.queryByText("Dismiss")).toBeNull();
   });
 
   it.each([712_593_855, 999_999_999, 2_279_000_000])(
@@ -71,18 +70,6 @@ describe("DownloadWidget while downloading", () => {
       expect(screen.getByText(`${card} of ${card}`)).toBeTruthy();
     }
   );
-
-  it("exposes Cancel and Collapse as labelled buttons and wires them to the context", () => {
-    renderWidget();
-
-    fireEvent.click(screen.getByLabelText("Cancel"));
-    expect(onCancel).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByLabelText("Collapse"));
-    expect(onToggleCollapse).toHaveBeenCalledTimes(1);
-
-    expect(screen.queryByText("Dismiss")).toBeNull();
-  });
 
   it("omits the readouts the API has not measured yet instead of inventing them", () => {
     renderWidget({ totalBytes: 0, downloadedBytes: null, speedBytesPerSec: null, timeLeft: 0 });
@@ -105,39 +92,6 @@ describe("DownloadWidget while downloading", () => {
     expect(root.className.split(" ")).not.toContain("relative");
     expect(root.className).toContain("left-[4.25rem]");
     expect(root.className).toContain("bottom-14");
-  });
-});
-
-describe("DownloadWidget collapsed", () => {
-  it("shrinks to a pill with the percent and an Expand control, keeping the phase line for assistive tech", () => {
-    renderWidget({ collapsed: true });
-
-    expect(screen.queryByText("Base Model")).toBeNull();
-    expect(screen.getByText("42.4%")).toBeTruthy();
-    expect(screen.queryByLabelText("Cancel")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Downloading");
-
-    fireEvent.click(screen.getByLabelText("Expand"));
-    expect(onToggleCollapse).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("DownloadWidget queued and finalizing", () => {
-  it("says the download is starting, with no percent yet but a way to cancel", () => {
-    renderWidget({ phase: "queued", progress: 0, timeLeft: null, totalBytes: 0 });
-
-    expect(screen.getByRole("status").textContent).toBe("Starting download…");
-    expect(screen.queryByText(/%/)).toBeNull();
-    expect(screen.getByLabelText("Cancel")).toBeTruthy();
-  });
-
-  it("holds the bar full while finalizing and drops the ETA", () => {
-    renderWidget({ phase: "finalizing", progress: 100, timeLeft: 0 });
-
-    expect(screen.getByRole("status").textContent).toBe("Finalizing…");
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
-    expect(screen.getByText("100%")).toBeTruthy();
-    expect(screen.queryByText(/left$/)).toBeNull();
   });
 });
 
@@ -179,11 +133,5 @@ describe("DownloadWidget terminal states", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.queryByLabelText("Cancel")).toBeNull();
     expect(screen.queryByText("Dismiss")).toBeNull();
-  });
-
-  it("keeps the cancel detail when the backend could not be reached", () => {
-    renderWidget({ phase: "cancelled", progress: 0, message: "Failed to cancel download: boom" });
-
-    expect(screen.getByText("Failed to cancel download: boom")).toBeTruthy();
   });
 });

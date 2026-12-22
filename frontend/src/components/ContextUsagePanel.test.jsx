@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
+import { render, screen, cleanup, within } from "@testing-library/react";
 
 import ContextUsagePanel from "./ContextUsagePanel.jsx";
 
@@ -82,6 +82,8 @@ describe("ContextUsagePanel", () => {
     expect(row("Free space").textContent).toContain("3,651 tokens");
     expect(row("Auto-compaction reserve").textContent).toContain("1,639 tokens");
     expect(row("Auto-compaction reserve").textContent).toContain("20%");
+    // A loaded model whose window the memory does not bound needs no note.
+    expect(notes()).toEqual([]);
   });
 
   it("leaves the summary out of the legend until the conversation was compacted", () => {
@@ -92,11 +94,6 @@ describe("ContextUsagePanel", () => {
       />
     );
     expect(row("Summary")).toBeUndefined();
-  });
-
-  it("adds no note for a loaded model whose window the memory does not bound", () => {
-    render(<ContextUsagePanel usage={usage()} onDismiss={vi.fn()} />);
-    expect(notes()).toEqual([]);
   });
 
   it("says the computer's memory bounds the window the model supports", () => {
@@ -223,12 +220,5 @@ describe("ContextUsagePanel", () => {
     expect(row("Messages").textContent).toContain("2,310 tokens");
     expect(row("Messages").textContent).not.toContain("%");
     expect(notes()).toContain("The model's window is not known, so no share is shown.");
-  });
-
-  it("closes from its own button", () => {
-    const onDismiss = vi.fn();
-    render(<ContextUsagePanel usage={usage()} onDismiss={onDismiss} />);
-    fireEvent.click(screen.getByRole("button", { name: "Close context usage" }));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

@@ -35,39 +35,22 @@ const entriesWithRole = (template) => walk(template).filter((item) => item.role)
 
 describe("buildMenuTemplate", () => {
   for (const language of LANGUAGES) {
-    for (const isMac of [true, false]) {
-      describe(`${language} (${isMac ? "mac" : "win/linux"})`, () => {
+    it(`labels every role entry in ${language}, never with the app name in lowercase`, () => {
+      for (const isMac of [true, false]) {
         const template = build(language, isMac);
-
-        it("gives every role entry a translated label", () => {
-          const roled = entriesWithRole(template);
-          expect(roled.length).toBeGreaterThan(10);
-          for (const item of roled) {
-            expect(typeof item.label, `role ${item.role}`).toBe("string");
-            expect(item.label, `role ${item.role}`).not.toBe("");
-            expect(item.label, `role ${item.role}`).not.toMatch(/^menu\./);
-          }
-        });
-
-        it("never writes the app name in lowercase", () => {
-          for (const item of walk(template)) {
-            expect(item.label ?? "").not.toMatch(/erudi/);
-          }
-        });
-
-        it("titles the Help menu", () => {
-          const help = template.find((item) => item.role === "help");
-          expect(help.label).toBeTruthy();
-        });
-      });
-    }
+        const roled = entriesWithRole(template);
+        expect(roled.length).toBeGreaterThan(10);
+        for (const item of roled) {
+          expect(typeof item.label, `role ${item.role}`).toBe("string");
+          expect(item.label, `role ${item.role}`).not.toBe("");
+          expect(item.label, `role ${item.role}`).not.toMatch(/^menu\./);
+        }
+        for (const item of walk(template)) {
+          expect(item.label ?? "").not.toMatch(/erudi/);
+        }
+      }
+    });
   }
-
-  it("reads Quit Erudi in English and Quitter Erudi in French", () => {
-    const quit = (template) => entriesWithRole(template).find((i) => i.role === "quit").label;
-    expect(quit(build("en", true))).toBe("Quit Erudi");
-    expect(quit(build("fr", true))).toBe("Quitter Erudi");
-  });
 
   it("writes Exit, without the app name, in the non-mac File menu", () => {
     const exit = (language) => {
@@ -87,18 +70,17 @@ describe("buildMenuTemplate", () => {
     expect(close(false).label).toBe("Close");
   });
 
-  it("reads the French app menu with the app name", () => {
+  it("reads the app menu with the app name: Quit Erudi in English, the French one in full", () => {
+    const quit = (template) => entriesWithRole(template).find((i) => i.role === "quit").label;
+    expect(quit(build("en", true))).toBe("Quit Erudi");
     const labels = Object.fromEntries(
       entriesWithRole(build("fr", true)).map((i) => [i.role, i.label])
     );
+    expect(labels.quit).toBe("Quitter Erudi");
     expect(labels.about).toBe("À propos d'Erudi");
     expect(labels.hide).toBe("Masquer Erudi");
     expect(labels.hideOthers).toBe("Masquer les autres");
     expect(labels.unhide).toBe("Tout afficher");
-  });
-
-  it("names the application menu Erudi, not the package name", () => {
-    expect(build("fr", true)[0].label).toBe("Erudi");
   });
 
   it("keeps every role of the native menu", () => {

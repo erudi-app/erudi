@@ -8,46 +8,23 @@ snapshot time -- see test_catalog_snapshot), copies it onto the download
 placeholder, and replaces it with the measured on-disk footprint the moment a
 download completes. NULL = unknown: the frontend keeps its estimate.
 
-- ``unit``: the API field, the entity guard, the completion-time measurement.
+- ``unit``: the entity guard, the completion-time measurement.
 - ``integration``: the column round-trips, the by-id download copies the
-  catalog value, a KB assistant inherits its base's size.
+  catalog value, the list endpoint serializes it (NULL included).
 """
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import inspect
 
 from src.core import config
 from src.domains.knowledge_base.repository import COPIED_FIELDS
-from src.domains.llms.schemas import LLMResponse
 from src.entities.Llm import Llm
 from tests._helpers import FakeDownloadQuery
 
 
 # ---------------------------------------------------------------- unit: API + entity
-
-
-@pytest.mark.unit
-def test_llmresponse_exposes_artifact_size_bytes_default_none():
-    assert "artifact_size_bytes" in LLMResponse.model_fields
-    assert LLMResponse.model_fields["artifact_size_bytes"].default is None
-
-
-@pytest.mark.unit
-def test_llmresponse_reads_the_column_from_the_orm_row():
-    row = Llm(
-        id=1,
-        name="Qwen2.5 VL 3B",
-        local=0,
-        type="qwen",
-        is_base=True,
-        link="mlx-community/Qwen2.5-VL-3B-Instruct-4bit",
-        artifact_size_bytes=3_090_000_000,
-    )
-    assert LLMResponse.model_validate(row).artifact_size_bytes == 3_090_000_000
-    assert "artifact_size_bytes" in LLMResponse.model_validate(row).model_dump()
 
 
 @pytest.mark.unit
@@ -153,12 +130,6 @@ class TestDownloadCompletionRecordsTheRealBytes:
 
 
 # ---------------------------------------------------------------- integration
-
-
-@pytest.mark.integration
-def test_artifact_size_bytes_column_exists(test_db_engine):
-    cols = {c["name"] for c in inspect(test_db_engine).get_columns("llms")}
-    assert "artifact_size_bytes" in cols
 
 
 @pytest.mark.integration

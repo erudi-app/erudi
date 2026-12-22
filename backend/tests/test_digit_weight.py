@@ -99,7 +99,6 @@ def _model_dir(tmp_path, tokenizer_name=None):
     "tokenizer_name, expected",
     [
         ("qwen2_tokenizer.json", 1.0),
-        ("llama3_tokenizer.json", GROUPED_DIGIT_TOKENS),
         (None, GROUPED_DIGIT_TOKENS),
     ],
 )

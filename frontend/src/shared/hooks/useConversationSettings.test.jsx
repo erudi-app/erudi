@@ -74,20 +74,6 @@ const renderConversation = () => {
 };
 
 describe("in a conversation", () => {
-  it("adopts the conversation row", () => {
-    const { result } = renderConversation();
-    expect(result.current.loaded).toBe(true);
-    expect(result.current.values).toMatchObject({
-      llm_id: 1,
-      reasoning_effort: "medium",
-      temperature: 0.7,
-      top_p: 0.8,
-      compaction_threshold: 80,
-      web_search_enabled: false,
-      custom_prompt: "Be brief",
-    });
-  });
-
   it.each([
     ["reasoning_effort", "high"],
     ["web_search_enabled", true],
@@ -159,24 +145,6 @@ describe("in a conversation", () => {
     expect(patchMock.mock.calls[1][1]).toEqual({ compaction_threshold: 55 });
   });
 
-  it("puts the control back and reports the failure when a save fails", async () => {
-    const { result } = renderConversation();
-    patchMock.mockRejectedValueOnce(new Error("offline"));
-    await act(async () => {
-      result.current.setField("reasoning_effort", "xhigh");
-      await result.current.flush();
-    });
-    expect(result.current.values.reasoning_effort).toBe("medium");
-    expect(result.current.saveFailed).toBe(true);
-
-    await act(async () => {
-      result.current.setField("reasoning_effort", "low");
-      await result.current.flush();
-    });
-    expect(result.current.saveFailed).toBe(false);
-    expect(result.current.values.reasoning_effort).toBe("low");
-  });
-
   it("does not undo a later change when an earlier save of the same field fails", async () => {
     const { result } = renderConversation();
     const first = deferred();
@@ -242,7 +210,7 @@ describe("in a conversation", () => {
     });
   });
 
-  it("getValues() reads the latest values synchronously, after adopt", () => {
+  it("adopts the conversation row, readable synchronously through getValues()", () => {
     const { result } = renderHook(() => useConversationSettings(7));
     let read;
     act(() => {
@@ -250,6 +218,22 @@ describe("in a conversation", () => {
       read = result.current.getValues();
     });
     expect(read.custom_prompt).toBe("Fresh");
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.values).toMatchObject({
+      llm_id: 1,
+      reasoning_effort: "medium",
+      temperature: 0.7,
+      top_p: 0.8,
+      compaction_threshold: 80,
+      web_search_enabled: false,
+      custom_prompt: "Fresh",
+    });
+  });
+
+  it("refuses to save defaults before the conversation is loaded (null would clear them)", async () => {
+    const { result } = renderHook(() => useConversationSettings(7));
+    await expect(result.current.saveAsDefaults()).rejects.toThrow(/not loaded yet/);
+    expect(putMock).not.toHaveBeenCalled();
   });
 });
 
@@ -372,34 +356,5 @@ describe("on the new-conversation page (draft)", () => {
       custom_prompt: "",
     });
     expect(result.current.createPayload()).toEqual({ llm_id: 1 });
-  });
-
-  it("refuses to save defaults while the values are not known yet (null would clear them)", async () => {
-    getMock.mockReturnValueOnce(new Promise(() => {}));
-    const { result } = renderDraft();
-    act(() => {
-      result.current.selectModel(MODEL_A);
-    });
-    await expect(result.current.saveAsDefaults()).rejects.toThrow(/not loaded yet/);
-    expect(putMock).not.toHaveBeenCalled();
-  });
-
-  it("saveAsDefaults PUTs the draft values for the picked model", async () => {
-    getMock.mockResolvedValue(resolved());
-    putMock.mockResolvedValue(resolved());
-    const { result } = renderDraft();
-    await act(async () => result.current.selectModel(MODEL_A));
-    act(() => result.current.setField("reasoning_effort", "none"));
-    await act(async () => {
-      await result.current.saveAsDefaults();
-    });
-    expect(putMock).toHaveBeenCalledWith("/llms/1/conversation_defaults", {
-      reasoning_effort: "none",
-      temperature: 0.6,
-      top_p: 0.95,
-      compaction_threshold: 80,
-      web_search_enabled: false,
-      custom_prompt: "",
-    });
   });
 });

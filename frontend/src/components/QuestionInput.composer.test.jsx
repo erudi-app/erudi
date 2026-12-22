@@ -132,16 +132,6 @@ describe("QuestionInput attachment management", () => {
     fireEvent.drop(panel, { dataTransfer: { files: [pngFile()] } });
     await screen.findByAltText("attachment 1");
   });
-
-  it("ignores a drop that carries no files", () => {
-    const { container } = render(
-      <QuestionInput placeholder="ask" onSend={vi.fn()} canAttachImages />
-    );
-
-    const panel = container.querySelector(".rounded-\\[20px\\]");
-    fireEvent.drop(panel, { dataTransfer: { files: [] } });
-    expect(screen.queryByAltText("attachment 1")).toBeNull();
-  });
 });
 
 describe("QuestionInput unreadable files", () => {

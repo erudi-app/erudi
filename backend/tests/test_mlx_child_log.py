@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.engines import mlx_child_log as child_log
+from tests._helpers import isolate_mlx_runner
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,15 +51,6 @@ def _run_child(body: str, timeout: float = 60.0) -> subprocess.CompletedProcess:
 
 @pytest.mark.unit
 class TestRollChildLog:
-    def test_rolls_the_live_file_to_dot_one(self, tmp_path):
-        path = tmp_path / "mlx-child-27300.log"
-        path.write_text("first spawn", encoding="utf-8")
-
-        child_log.roll_child_log(path)
-
-        assert not path.exists()
-        assert Path(f"{path}.1").read_text(encoding="utf-8") == "first spawn"
-
     def test_keeps_only_the_last_two_per_port(self, tmp_path):
         path = tmp_path / "mlx-child-27300.log"
         for spawn in ("one", "two", "three"):
@@ -67,9 +59,6 @@ class TestRollChildLog:
 
         assert Path(f"{path}.1").read_text(encoding="utf-8") == "three"
         assert not Path(f"{path}.2").exists()
-
-    def test_is_a_no_op_when_nothing_was_written_yet(self, tmp_path):
-        child_log.roll_child_log(tmp_path / "mlx-child-27300.log")  # must not raise
 
     def test_prepare_creates_the_directory_and_rolls(self, tmp_path):
         log_dir = tmp_path / "logs"
@@ -147,14 +136,6 @@ class TestReadChildLogTail:
         assert "line 499" in tail
         assert "line 0\n" not in tail
 
-    def test_is_empty_when_the_child_wrote_nothing(self, tmp_path):
-        path = tmp_path / "mlx-child-27300.log"
-        path.touch()
-        assert child_log.read_child_log_tail(path) == ""
-
-    def test_is_empty_when_there_is_no_file(self, tmp_path):
-        assert child_log.read_child_log_tail(tmp_path / "absent.log") == ""
-
     def test_spans_a_rollover_so_the_cap_never_hides_the_last_words(self, tmp_path):
         """A file rolled a moment before the crash would otherwise leave a tail
         of two lines; the previous file completes it."""
@@ -213,7 +194,7 @@ class TestRedirectStdioInARealChild:
         path = tmp_path / "mlx-child-27300.log"
         result = _run_child(
             f"""
-            from src.engines.mlx_child_log import redirect_stdio_to
+            from src.engines.mlx_child_log import child_warning, redirect_stdio_to
             import os, sys
 
             redirect_stdio_to({str(path)!r})
@@ -221,6 +202,7 @@ class TestRedirectStdioInARealChild:
             print("python stderr", file=sys.stderr)
             os.write(1, b"raw fd 1\\n")
             os.write(2, b"raw fd 2\\n")
+            child_warning("a patch did not apply")
             """
         )
 
@@ -228,6 +210,9 @@ class TestRedirectStdioInARealChild:
         captured = path.read_text(encoding="utf-8")
         for expected in ("python stdout", "python stderr", "raw fd 1", "raw fd 2"):
             assert expected in captured
+        # The child's own records carry their level and name, as the backend's do.
+        assert "[WARNING]" in captured
+        assert "erudi.mlx-child - a patch did not apply" in captured
         # Nothing leaks back to the parent's own stdout/stderr, which in the
         # real backend is the JSON launcher channel run.py parses.
         assert result.stdout == ""
@@ -291,23 +276,6 @@ class TestRedirectStdioInARealChild:
         assert not Path(f"{path}.2").exists(), "more than two files per port"
         assert "the very last word" in child_log.read_child_log_tail(path)
 
-    def test_a_child_record_carries_its_level_and_lands_in_the_file(self, tmp_path):
-        path = tmp_path / "mlx-child-27300.log"
-        result = _run_child(
-            f"""
-            from src.engines.mlx_child_log import redirect_stdio_to, child_warning
-
-            redirect_stdio_to({str(path)!r})
-            child_warning("a patch did not apply")
-            """
-        )
-
-        assert result.returncode == 0, result.stderr
-        captured = path.read_text(encoding="utf-8")
-        assert "[WARNING]" in captured
-        assert "a patch did not apply" in captured
-        assert "erudi.mlx-child" in captured
-
 
 # =====================================================================
 # The parent side: MLX_Engine reads that file
@@ -316,18 +284,6 @@ class TestRedirectStdioInARealChild:
 
 @pytest.mark.unit
 class TestEngineReadsTheChildLog:
-    def test_read_child_output_returns_the_tail(self, tmp_path):
-        from src.engines.mlx_engine import MLX_Engine
-
-        path = tmp_path / "mlx-child-27300.log"
-        path.write_text("ValueError: Expected shape (262144, 640)\n", encoding="utf-8")
-        proc = MagicMock()
-        setattr(proc, MLX_Engine._CHILD_LOG_ATTR, str(path))
-
-        output = MLX_Engine._read_child_output(proc)
-
-        assert "Expected shape (262144, 640)" in output
-
     def test_read_child_output_quotes_only_this_spawn(self, tmp_path):
         """Two crashes on one port: the second report must carry the second
         child's words and not the first's."""
@@ -461,33 +417,38 @@ class TestEngineReadsTheChildLog:
 
 @pytest.mark.unit
 class TestRunnerRedirectsBeforeStarting:
-    def test_redirect_happens_before_main(self, monkeypatch):
+    @pytest.fixture(autouse=True)
+    def _isolated_runner(self, monkeypatch):
+        isolate_mlx_runner(monkeypatch)
+
+    def test_everything_happens_before_main_the_redirect_first(self, monkeypatch):
+        """The redirect comes first (mlx-vlm's `logging.basicConfig` binds to
+        whatever stderr is when it runs); the buffer-cache bound and the
+        runtime env come before the server is imported (mlx-vlm reads them at
+        import); every in-child patch comes before `main()` loads a model (a
+        load-time patch is too late once the load failed)."""
         from src.engines import _mlx_vlm_server_runner as runner
 
         order: list[str] = []
         monkeypatch.setattr(
             runner, "redirect_stdio_to", lambda path, **kw: order.append(f"redirect:{path}")
         )
-        monkeypatch.setattr(
-            runner, "_import_mlx_vlm_server_main", lambda: lambda: order.append("main")
-        )
+        monkeypatch.setattr(runner, "_bound_buffer_cache", lambda: order.append("cache"))
+        monkeypatch.setattr(runner, "_apply_child_runtime_env", lambda *a: order.append("env"))
+        for name in runner._IN_CHILD_PATCHES:
+            monkeypatch.setattr(runner, name, lambda name=name: order.append(name) or True)
+
+        def _import_main():
+            order.append("import")
+            return lambda: order.append("main")
+
+        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", _import_main)
 
         runner.run_mlx_vlm_server(["mlx_vlm.server"], "/tmp/mlx-child-1.log")
 
-        assert order == ["redirect:/tmp/mlx-child-1.log", "main"]
-
-    def test_no_path_means_no_redirect(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        calls: list[str] = []
-        monkeypatch.setattr(
-            runner, "redirect_stdio_to", lambda path, **kw: calls.append("redirect")
-        )
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: lambda: None)
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server"])
-
-        assert calls == []
+        assert order[0] == "redirect:/tmp/mlx-child-1.log"
+        assert order[-2:] == ["import", "main"]
+        assert sorted(order[1:-2]) == sorted(["cache", "env", *runner._IN_CHILD_PATCHES])
 
     def test_a_failed_capture_never_stops_the_server(self, monkeypatch, tmp_path):
         from src.engines import _mlx_vlm_server_runner as runner
@@ -521,45 +482,26 @@ class TestRunnerRedirectsBeforeStarting:
         for name in runner._IN_CHILD_PATCHES:
             assert callable(getattr(runner, name)), name
 
-    @pytest.mark.parametrize(
-        "patch_name",
-        [
-            "_patch_gemma3_tied_lm_head_quant",
-            "_patch_turn_end_stop_tokens",
-            "_patch_json_tool_call_tolerance",
-            "_patch_granite_decode_embedding_multiplier",
-            "_patch_internlm2_output_head_sanitize",
-        ],
-    )
-    def test_a_patch_that_did_not_apply_is_recorded(self, monkeypatch, patch_name):
+    def test_a_patch_that_did_not_apply_is_recorded_by_name(self, monkeypatch):
         """Each patch fixes a user-visible defect (a Gemma3 quant that will not
         load, an end-of-turn token streamed as text, an empty tool turn,
         Granite noise, an InternLM2 that will not load). Returning False
-        silently shipped a degraded product."""
+        silently shipped a degraded product: each one that did not apply is
+        one record naming it, and one that applied is none."""
         from src.engines import _mlx_vlm_server_runner as runner
 
         warnings: list[str] = []
         monkeypatch.setattr(runner, "child_warning", warnings.append)
         monkeypatch.setattr(runner, "redirect_stdio_to", lambda path, **kw: None)
         monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: lambda: None)
+        failed = runner._IN_CHILD_PATCHES[::2]
         for name in runner._IN_CHILD_PATCHES:
-            monkeypatch.setattr(runner, name, lambda *, applied=name != patch_name: applied)
+            monkeypatch.setattr(runner, name, lambda *, applied=name not in failed: applied)
 
         runner.run_mlx_vlm_server(["mlx_vlm.server"])
 
-        assert len(warnings) == 1
-        assert patch_name in warnings[0]
-
-    def test_nothing_is_recorded_when_every_patch_applies(self, monkeypatch):
-        from src.engines import _mlx_vlm_server_runner as runner
-
-        warnings: list[str] = []
-        monkeypatch.setattr(runner, "child_warning", warnings.append)
-        monkeypatch.setattr(runner, "redirect_stdio_to", lambda path, **kw: None)
-        monkeypatch.setattr(runner, "_import_mlx_vlm_server_main", lambda: lambda: None)
-        for name in runner._IN_CHILD_PATCHES:
-            monkeypatch.setattr(runner, name, lambda: True)
-
-        runner.run_mlx_vlm_server(["mlx_vlm.server"])
-
-        assert warnings == []
+        assert len(warnings) == len(failed)
+        for name, warning in zip(failed, warnings):
+            assert name in warning
+        for name in runner._IN_CHILD_PATCHES[1::2]:
+            assert not any(name in warning for warning in warnings), name

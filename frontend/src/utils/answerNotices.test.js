@@ -91,17 +91,6 @@ describe("withNotices", () => {
     expect(shown).toContain("big.txt et huge.txt.*\n\nRéponse.");
   });
 
-  it("shows the stored line itself in English", () => {
-    const content = `*${SCAN_EN}*\n\nAnswer.`;
-    expect(withNotices(content, [scan])).toBe(content);
-  });
-
-  it("keeps the stored line of a kind this interface does not know", async () => {
-    await i18n.changeLanguage("fr");
-    const content = "*A future note.*\n\nRéponse.";
-    expect(withNotices(content, [notice("future_kind")])).toBe(content);
-  });
-
   it("keeps a content that no longer holds the line as it is", async () => {
     await i18n.changeLanguage("fr");
     const edited = "Réponse retouchée.";

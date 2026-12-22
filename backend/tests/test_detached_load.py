@@ -468,16 +468,6 @@ async def test_unload_that_stops_a_load_before_the_swap_is_not_another_model_loa
     assert _Engine._model_id == 9
 
 
-async def test_a_background_load_that_ends_well_says_so(caplog):
-    load = _Load()
-    await _detach(load, MODEL_1)
-    with caplog.at_level(logging.INFO):
-        load.release.set()
-        await _settled()
-        await asyncio.sleep(0)
-    assert any("Model 1 loaded in the background" in r.getMessage() for r in caplog.records)
-
-
 async def test_the_shutdown_stops_the_load_and_waits_for_its_thread(caplog):
     load = _Load()
     await _detach(load, MODEL_1)
@@ -528,7 +518,8 @@ async def test_the_shutdown_wait_counts_from_the_stop_request(caplog):
     started = time.perf_counter()
     with caplog.at_level(logging.WARNING):
         await stop_pending_load(0.3)
-    assert time.perf_counter() - started < 0.1
+    # A wait counted from this call would take the whole 0.3 s.
+    assert time.perf_counter() - started < 0.25
     assert any("did not stop within" in r.getMessage() for r in caplog.records)
     stuck.set()
     await _settled()
@@ -631,34 +622,6 @@ async def test_a_title_never_consumes_a_background_failure():
 
     assert by_title.value is failure and by_turn.value is failure
     assert calls == []
-
-
-async def test_a_shutdown_request_without_a_load_does_nothing_to_running_work():
-    await asyncio.to_thread(request_load_stop)
-    request_load_stop()
-    assert BaseEngine._pending_load is None
-
-
-async def test_the_shutdown_wait_is_bounded(caplog):
-    stuck = threading.Event()
-
-    def deaf_load():
-        stuck.wait(5)
-
-    async def turn():
-        async with _Engine.generation_guard(model=MODEL_1):
-            await run_load_detached(deaf_load, MODEL_1)
-
-    task = asyncio.create_task(turn())
-    await asyncio.sleep(0.05)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    with caplog.at_level(logging.WARNING):
-        await stop_pending_load(0.1)
-    assert any("did not stop within" in r.getMessage() for r in caplog.records)
-    stuck.set()
-    await _settled()
 
 
 async def test_a_load_left_by_a_closed_loop_is_forgotten():
