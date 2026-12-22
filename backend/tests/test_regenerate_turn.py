@@ -57,7 +57,7 @@ from src.agents.runner import (
 )
 from src.core import config
 from src.core.exceptions import StateConflictException
-from src.domains.conversations.schemas import ConversationQuery, MessageResponse
+from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import in_summarized_zone
 from src.domains.conversations.turns import ConversationTurns, conversation_turns
@@ -726,12 +726,11 @@ class TestRegenerateAnyAnswer:
     async def test_the_answer_after_a_slipped_message_sends_that_message_word_for_word(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """A slipped-in row (its record carries ``"mid_turn": true``, its
-        question's id is its queue id) is an ordinary source message: the
-        thread is truncated from its own question -- the tool steps made
-        before it stay, the later exchange goes -- and its record is sent
-        again as it is. Written back, it is the question of its own turn, as
-        after an edit: no longer flagged as slipped in."""
+        """A slipped-in row (its question's id is its queue id) is an
+        ordinary source message: the thread is truncated from its own
+        question -- the tool steps made before it stay, the later exchange
+        goes -- and its record is sent again as it is. Written back, it is
+        the question of its own turn, as after an edit."""
         seen = _recording(monkeypatch, "B1")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)
@@ -755,7 +754,6 @@ class TestRegenerateAnyAnswer:
             "question": "and in French?",
             "image_paths": [],
             "attachments": [],
-            "mid_turn": True,
         }
         service.message_repo.create_message(
             conversation_id=conversation.id,
@@ -782,21 +780,8 @@ class TestRegenerateAnyAnswer:
         ]
         assert rows[1].client_turn_id == TURN_4
         # The message is now the question of its own turn, as after an edit:
-        # its record is kept word for word, without the slipped-in flag.
-        assert rows[1].attachments == {
-            "question": "and in French?",
-            "image_paths": [],
-            "attachments": [],
-        }
-        served = MessageResponse(
-            id=rows[1].id,
-            conversation_id=conversation.id,
-            sender="user",
-            content=rows[1].content,
-            timestamp=rows[1].timestamp,
-            attachments=rows[1].attachments,
-        )
-        assert served.mid_turn is False
+        # its record is kept word for word.
+        assert rows[1].attachments == record
         thread = await _thread(checkpointer, conversation.id)
         assert _shape(thread) == [
             ("human", "q1"),
