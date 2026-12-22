@@ -1488,13 +1488,7 @@ async function dispatch(record, item) {
  */
 export function send(
   id,
-  {
-    question,
-    images = [],
-    imagePaths = [],
-    attachments = [],
-    baselineRowId = null,
-  } = {}
+  { question, images = [], imagePaths = [], attachments = [], baselineRowId = null } = {}
 ) {
   const record = ensureRecord(id);
   record.dropped = false;
