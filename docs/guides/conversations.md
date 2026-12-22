@@ -939,7 +939,9 @@ curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {
   with nothing to send is a 422.
 - `DELETE /conversations/queue/{queue_id}` is idempotent: `{"deleted": false}` when the message was
   no longer queued. The renderer deletes a message the user takes back into the composer, and one
-  whose turn was abandoned before its question was written.
+  whose turn was abandoned before its question was written. Its answer decides whether a message
+  taken out of the queue comes back into the composer (see
+  [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)).
 - `GET /conversations/{id}/queue` lists the conversation's queued messages in queue order (404 for
   a conversation that does not exist or is being deleted).
 
@@ -1140,6 +1142,54 @@ back or the connection lost during its preparation, its turn id refused, its bac
 the next start never shows it as sent. A DELETE that fails (one WARNING), or that is due while the
 backend restarts, is asked again when the backend is ready and before the next message is sent.
 
+**The backend decides what comes back.** A message taken out of the queue for the composer (a click
+on it, Arrow Up, Stop, a failed answer) comes back only when the backend answers its DELETE with
+`{"deleted": true}`, or when it was never written to the backend's queue (an ephemeral
+conversation, a write that failed). `{"deleted": false}` means the backend no longer held it: it was
+already in the conversation (sent, or slipped into the answer being written, see
+[Messages that slip into the answer](#messages-that-slip-into-the-answer)). It does not come back,
+no notice is shown, and the page reads the conversation again, where the message is an ordinary
+one (one INFO line, `... was already in the conversation: not given back`). A body that does not
+say `false` counts as deleted.
+
+- **Unanswered DELETEs.** A DELETE counts as unanswered when it fails, when it answers any status
+  that is not a success (a 5xx such as `503 DATABASE_BUSY`, a 4xx alike), or when it has not
+  answered within 10 s (the request is then aborted). It is asked again on a timer while a message
+  waits on it (after 250 ms, then backing off to every 5 s), as well as before the next message is
+  sent and when the backend is ready again. A replay asked while another runs gets one more pass.
+  The answer of a replay gives the message back, `false` included: the first DELETE may have
+  committed and lost its answer, and a duplicate the user can see is better than a lost message;
+  only a message the answer's stream showed as slipped in (`user_injected`) is not given back a
+  second time. A message waits on its DELETE for one minute at most: it then comes back all the
+  same, with one WARNING (`... could not be removed for 60 s: given back all the same`), and its row
+  is no longer asked for by the timer. Before a message is sent, the replay holds it for 10 s at
+  most: a DELETE that hangs never holds the queue.
+- **Order.** The messages taken out together come back together, once every DELETE has answered,
+  and the hand-backs of one conversation land in the order the messages left, whatever order
+  their DELETEs answer in.
+- **Take back my message.** The backend's retract removes the live question and every row after it,
+  the messages that slipped into its answer included, with the pasted images of every question it
+  removes: those messages come back too, right after the taken-back message, with the paths of
+  their pasted images emptied (the composer saves them again from their bytes), and a queued
+  message answered `false` (it slipped into that answer) comes back with the others, likewise. A
+  message that slipped in comes back with its whole record: the window's own when it had queued it
+  (taken out of the queue just before included), otherwise the one its stored content's markers
+  name (its documents, and its images read again from their files). The take-back waits for the
+  queued messages' DELETEs at most 1.5 s (`TAKE_BACK_DECISION_MS`); a message still undecided then,
+  and the ones after it, come back on their own once decided, and the conversation is never held
+  meanwhile. The take-back's own restore does not wait for a hand-back of the conversation asked
+  before it and still undecided: that one lands after it.
+
+**Rows the window does not know.** When a conversation opens (and again when the backend is
+back), and at the start of each of its turns, the renderer reads its queue (`GET
+/erudi/conversations/{id}/queue`, `reconcileQueue` in the turn store, after the settle below) and
+adopts every row whose `queue_id` it did not name itself in this session: a row left there (a
+settle that failed for that conversation) shows again as a waiting message, after the messages
+already queued, and is sent in its turn with its `queue_id`, like any other; it is never written
+to the backend again, and its images are read back from their files. A row is adopted once; a row
+the window named (queued here, sent, or with its DELETE still due) is never adopted. A read that
+fails is one WARNING and adopts nothing; a conversation that no longer exists (404) has no queue.
+
 At every start and window reload, the renderer calls `POST /erudi/conversations/queue/settle` once
 (`frontend/src/shared/turns/queueSettle.js`) before any page reads a conversation (`App.jsx` keeps
 the loading screen until it answers) and before the turn store sends anything: the messages the
@@ -1154,6 +1204,38 @@ are sent, in order, once the new backend is ready (`App.jsx` calls `resumeAfterB
 message the backend no longer holds (`queue_item_gone`, a 409 or the stream's `refused` reason: it
 was already sent or put back), the message leaves the thread, the page reads the conversation
 again, the notice says it was not sent again, and the queue goes on.
+
+### Messages that slip into the answer
+
+A message that slips into the answer being written (at a tool boundary of that conversation's
+answer) is an ordinary message of the conversation: no label, no style of its own, and edit,
+regenerate and take-back treat it like any other. The renderer reads it from the turn's stream as
+
+```json
+{"t": "user_injected", "items": [{"queue_id": "0b6f…", "user_message_id": 43, "content": "And in Spain?",
+  "notices": [{"kind": "images_ignored", "params": {}}]}]}
+```
+
+sent once the rows are committed. For each item (`injectQueued` in the turn store):
+
+- the queued message named by `queue_id` leaves the queue: it is never sent again and its mirror
+  row, consumed by the backend, is not deleted. A message taken out of the queue while its DELETE
+  was on its way keeps the window's record, and the late answer of that DELETE gives nothing back;
+  a message the window never held shows from the event's `content` (the row's stored content,
+  markers included);
+- its bubble shows between the question of the answer being written and that answer, where a
+  reload puts it (row ids increase), and the typing indicator goes on: the event is not the model
+  speaking;
+- its notices show under its bubble, each a `{kind, params}` (a bare string is a kind without
+  params): the [answer notices](#attached-documents) vocabulary (`images_ignored`,
+  `attachments_unreadable`, `attachments_truncated`), said by `chat:notices.<kind>` in the
+  interface language, and a kind the interface does not know by `chat:noticeUnknown`. A message
+  of the user whose stored row carries `{"t": "notice", "kind", "params"}` events in its `trace`
+  shows them the same way, so a reload shows what the event showed;
+- a later read of the rows covers the bubble by `user_message_id`: it is never shown twice. An item
+  already listed (the same `user_message_id`) is not listed again.
+
+A turn whose stream carries no `user_injected` event shows and sends its queue as above.
 
 ## Stopping an answer and taking a message back
 
@@ -1171,7 +1253,10 @@ after waits only for the rest of that load. The page's read of the rows at the t
 land before that write, so it reads them again 0.3, 1, 3, 7 and 15 seconds after the stop, then every
 10 seconds for about two minutes (then one warning in the log), until the row appears. A read already in flight is never overtaken, a turn that ended with `done` is not waited
 for, and neither is a turn whose question was never written or that persisted nothing. The messages queued in this conversation leave the
-queue and come back into the composer, in order, above anything typed (nothing is sent).
+queue and come back into the composer, in order, above anything typed (nothing is sent), except a
+message the backend no longer held, which stays in the conversation (see "The backend decides what
+comes back" in
+[Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)).
 
 Escape is a reflex key and acts only when nothing else claims it. It does nothing when a modal
 dialog is open (every overlay carries `role="dialog"` and `aria-modal="true"` and closes on Escape
@@ -1195,12 +1280,13 @@ message of an edit or a regenerate (Stop is their way out), nor on any other mes
 turn has ended, the same gesture is **Delete**, on the last answer (see
 [Editing, regenerating and taking back](#editing-regenerating-and-taking-back)).
 
-Taking a message back aborts the turn, takes the messages queued behind it, and calls
+Taking a message back aborts the turn, takes the messages queued behind it (and those that slipped
+into its answer, see "The backend decides what comes back" above), and calls
 `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with the id the message was sent
 with. The backend removes that exchange from the thread and from the model's memory, older copies
-included (see [Take back a turn](#take-back-a-turn)). The composer
-receives the message back, followed by the queued ones, in order: the texts joined by a blank line,
-above anything typed meanwhile, with the images and documents appended. While the request is in
+included (see [Take back a turn](#take-back-a-turn)). The composer receives the message back,
+followed by the ones that slipped into its answer and the queued ones, in order: the texts joined
+by a blank line, above anything typed meanwhile, with the images and documents appended. While the request is in
 flight the message stays in the thread, dimmed, and a message sent meanwhile waits for the answer so
 that it is read against the conversation as it is left.
 

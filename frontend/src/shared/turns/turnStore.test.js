@@ -38,10 +38,11 @@ import {
   setViewing,
   stop,
   subscribe,
-  takeQueued,
+  returnQueued,
   viewedConversation,
 } from "./turnStore";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
+import { resetComposerDrafts, takeRestores } from "../composerDrafts";
 
 const enc = new TextEncoder();
 
@@ -160,6 +161,7 @@ const NOT_FIRST = {
 
 beforeEach(() => {
   resetTurnStore();
+  resetComposerDrafts();
   logMock.error.mockClear();
   logMock.info.mockClear();
 });
@@ -541,7 +543,7 @@ describe("stop during the title phase", () => {
   });
 });
 
-describe("takeQueued (Stop with messages waiting)", () => {
+describe("returnQueued (Stop with messages waiting)", () => {
   it("hands the queued messages back in order, posts none, leaves other conversations alone", async () => {
     const ctrl7 = controlledStream();
     const ctrl9 = controlledStream();
@@ -569,11 +571,17 @@ describe("takeQueued (Stop with messages waiting)", () => {
     send("9", { question: "other" });
     expect(getSnapshot("7").queue).toHaveLength(2);
 
-    const taken = takeQueued("7");
-    expect(taken).toEqual([
-      { question: "two", images: ["data:x"], imagePaths: ["/p.png"], attachments: ["/a.pdf"] },
-      { question: "three", images: [], imagePaths: [], attachments: [] },
-    ]);
+    expect(returnQueued("7")).toBe(2);
+    await vi.waitFor(() =>
+      expect(takeRestores("7")).toEqual([
+        {
+          text: "two\n\nthree",
+          images: ["data:x"],
+          imagePaths: ["/p.png"],
+          attachments: [{ name: "a.pdf", path: "/a.pdf" }],
+        },
+      ])
+    );
     expect(getSnapshot("7").queue).toHaveLength(0);
     // Another conversation's queue is untouched.
     expect(getSnapshot("9").queue).toHaveLength(1);
@@ -585,7 +593,7 @@ describe("takeQueued (Stop with messages waiting)", () => {
     expect(queries).toHaveLength(2);
     // Stopping marks nothing unseen and notifies nobody.
     expect(getSnapshot("7").status).toBe("idle");
-    expect(takeQueued("7")).toEqual([]);
+    expect(returnQueued("7")).toBe(0);
   });
 });
 
@@ -1234,12 +1242,13 @@ describe("turnStore.regenerate, waiting and ending", () => {
   };
   const posted7 = (fetcher) => fetcher.urls().some((u) => /conversations\/7\/query/.test(u));
 
-  it("takeQueued cancels a waiting regenerate and returns only the plain messages", async () => {
+  it("returnQueued cancels a waiting regenerate and returns only the plain messages", async () => {
     const { other, fetcher } = await busyElsewhere();
     regenerate("7", ARGS);
     send("7", { question: "typed" });
 
-    expect(takeQueued("7").map((m) => m.question)).toEqual(["typed"]);
+    expect(returnQueued("7")).toBe(2);
+    await vi.waitFor(() => expect(takeRestores("7").map((r) => r.text)).toEqual(["typed"]));
     expect(getSnapshot("7").queue).toEqual([]);
 
     other.push('{"t":"done"}\n');

@@ -30,16 +30,17 @@ import {
   engineVersion,
   getSnapshot,
   regenerate as regenerateTurn,
+  reconcileQueue,
   registerFlusher,
   retract as retractTurn,
+  returnLastQueued,
+  returnQueued,
+  returnQueuedItem,
   send as sendTurn,
   setViewing,
   stop as stopTurn,
   subscribe as subscribeTurns,
   takeBackLast as takeBackLastTurn,
-  takeLastQueued,
-  takeQueued,
-  takeQueuedItem,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
 import UnloadModelButton from "../components/UnloadModelButton";
@@ -94,11 +95,13 @@ import {
   isGenericFailure,
 } from "../utils/messageContent";
 import { formatBytes } from "../utils/formatBytes";
+import { withoutPastedImageFiles } from "../utils/pastedImagePaths";
 import { withCuratedTurn } from "../utils/curatedTurns";
-import { withNotices } from "../utils/answerNotices";
+import { answerNoticeText, withNotices } from "../utils/answerNotices";
 import { splitInterruptedAnswer } from "../utils/interruptedAnswer";
 import { apiErrorCodeMessage, failureForLog, requestErrorText } from "../utils/apiErrors";
 import {
+  answerNoticesOf,
   automaticCompactions,
   curatedErrorOf,
   errorDetailOf,
@@ -113,15 +116,6 @@ import {
 import { readMessageRecord } from "../utils/messageRecord";
 
 const log = createLogger("ConversationPage");
-
-// A clipboard image the app saved lives in the data folder's `pasted-images`
-// folder (main's image:savePasted; the folder name is pinned with the backend
-// in backend/tests/fixtures/runtime_paths_layout.json). The renderer is not
-// told the data folder's location, so the folder is recognized by its name,
-// as the last folder of the path.
-const PASTED_IMAGES_FOLDER = "pasted-images";
-const isPastedImagePath = (path) =>
-  typeof path === "string" && path.split(/[\\/]/).slice(-2, -1)[0] === PASTED_IMAGES_FOLDER;
 
 // Presentation-only tokens kept out of the JSX tree (they are class names and
 // CSS, not copy).
@@ -372,6 +366,31 @@ const turnTail = (snapshot, fetched) => {
     clientTurnId: turnId,
     local: true,
   });
+  // The queued messages that slipped into a turn's answer (`user_injected`):
+  // between its question and its answer, each until a fetched row covers it
+  // (by its row id), its notices in its trace as the stored row carries them.
+  const pushInjected = (turn) => {
+    for (const injected of turn.injected ?? []) {
+      if (
+        claimCoveringRow(
+          fetched,
+          used,
+          turn.baselineRowId,
+          "user",
+          injected.user.content,
+          injected.userMessageId
+        )
+      ) {
+        continue;
+      }
+      tail.push({
+        ...userBubble(turn.turnId, injected.user),
+        id: `turn-${turn.turnId}-injected-${injected.userMessageId}`,
+        clientTurnId: injected.queueId,
+        trace: injected.notices.map((notice) => ({ t: "notice", ...notice })),
+      });
+    }
+  };
   const { settled, live, queue, retracting } = snapshot;
   if (settled) {
     const userRow = claimCoveringRow(
@@ -385,6 +404,7 @@ const turnTail = (snapshot, fetched) => {
     if (!userRow) {
       tail.push(userBubble(settled.turnId, settled.user));
     }
+    pushInjected(settled);
     const assistantRow = claimSettledAssistantRow(fetched, used, settled, userRow);
     if (!assistantRow && !settledAssistantEmpty(settled)) {
       tail.push({
@@ -410,6 +430,7 @@ const turnTail = (snapshot, fetched) => {
     ) {
       tail.push(userBubble(live.turnId, live.user));
     }
+    pushInjected(live);
     tail.push({
       id: `turn-${live.turnId}-assistant`,
       sender: "llm",
@@ -776,6 +797,14 @@ export default function ConversationPage() {
           messageId: snapshot.live.userMessageId,
           baselineRowId: snapshot.live.baselineRowId,
         },
+        // A queued message that slipped into either turn's answer.
+        ...[snapshot.settled, snapshot.live].flatMap((turn) =>
+          (turn?.injected ?? []).map((injected) => ({
+            user: injected.user,
+            messageId: injected.userMessageId,
+            baselineRowId: turn.baselineRowId,
+          }))
+        ),
       ];
       for (const candidate of candidates) {
         if (!candidate?.user.images?.length) {
@@ -856,6 +885,14 @@ export default function ConversationPage() {
   // for this conversation awaits it, so a change still within its save delay
   // is on the turn (the backend reads the stored values).
   useEffect(() => registerFlusher(id, flush), [id, flush]);
+
+  // The conversation opens (or the backend is back): a message left in the
+  // backend's queue that this window does not know shows again as waiting,
+  // and is sent in its turn (the store reads the queue again at every turn
+  // start too).
+  useEffect(() => {
+    reconcileQueue(id);
+  }, [id, backendReadyCount]);
 
   // A turn ended for this conversation (on screen or while the user looked
   // elsewhere): read the DB rows again — the persisted turn covers the
@@ -1597,19 +1634,20 @@ export default function ConversationPage() {
   // wherever the user goes.
   // Stop keeps the partial answer (the backend persists it). Messages still
   // queued here leave the queue and come back into this conversation's
-  // composer, in order, above what is typed; nothing is sent by itself.
+  // composer, in order, above what is typed; nothing is sent by itself. The
+  // backend says which come back: one that slipped into the answer stays in
+  // the conversation (the store's `returnQueued`).
   const handleStop = () => {
-    const taken = takeQueued(id);
+    returnQueued(id);
     stopTurn(id);
-    if (taken.length === 0) return;
-    queueRestore(id, composerContentOf(taken));
   };
   useStopOnEscape(liveHere || Boolean(pendingRewrite), handleStop);
 
   // Take back my message (1.4.0): the live turn is aborted and its exchange
   // removed, and the composer gets the message back with its images and
-  // documents, followed by the messages queued behind it, in order and above
-  // anything typed meanwhile. Whatever the backend answers, nothing typed is
+  // documents, followed by the messages that slipped into its answer (removed
+  // with it) and the messages queued behind it, in order and above anything
+  // typed meanwhile. Whatever the backend answers, nothing typed is
   // lost: a refusal or a lost connection only adds a notice.
   const handleTakeBack = async () => {
     const conversationId = id;
@@ -1618,17 +1656,13 @@ export default function ConversationPage() {
     // The backend deleted a pasted image's file with the exchange: it comes
     // back with an empty path and the composer saves it again from its
     // bytes. When nothing was removed the file is still there, so the path
-    // stays; the queued messages' images were never touched; an image picked
-    // from disk is never the backend's to delete.
-    const user = result.removed
-      ? {
-          ...result.user,
-          imagePaths: result.user.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
-        }
-      : result.user;
+    // stays; an image picked from disk is never the backend's to delete. The
+    // store does the same for the messages that slipped into the answer
+    // (removed with it); the messages still queued keep their files.
+    const user = result.removed ? withoutPastedImageFiles(result.user) : result.user;
     // Queued for the conversation's composer, whichever instance is alive
     // when this answer arrives (the user may have left and come back).
-    queueRestore(conversationId, composerContentOf([user, ...result.queued]));
+    queueRestore(conversationId, composerContentOf([user, ...result.injected, ...result.queued]));
     if (result.failed && String(idRef.current) === String(conversationId)) {
       setCommandNotice(errorNotice("chat:message.takeBackFailed"));
     }
@@ -1667,12 +1701,7 @@ export default function ConversationPage() {
       // As for a live take-back: a pasted image's file went with the
       // exchange, so it comes back with no path and the composer saves it
       // again from its bytes; a picked file is never the backend's to delete.
-      const user = result.removed
-        ? {
-            ...content,
-            imagePaths: content.imagePaths.map((path) => (isPastedImagePath(path) ? "" : path)),
-          }
-        : content;
+      const user = result.removed ? withoutPastedImageFiles(content) : content;
       queueRestore(conversationId, composerContentOf([user]));
       if (result.failed && here) {
         setCommandNotice(errorNotice("chat:message.takeBackFailed"));
@@ -1684,17 +1713,12 @@ export default function ConversationPage() {
 
   // A queued message comes back into the composer to be edited (a click on
   // it, or Arrow Up in an empty composer for the last one): it leaves the
-  // queue, and lands above anything typed, like every restore.
+  // queue, and lands above anything typed, like every restore, unless the
+  // backend says it slipped into the answer meanwhile.
   const pullBackQueued = (turnId) => {
-    const item = takeQueuedItem(id, turnId);
-    if (item) queueRestore(id, composerContentOf([item]));
+    returnQueuedItem(id, turnId);
   };
-  const recallLastQueued = () => {
-    const item = takeLastQueued(id);
-    if (!item) return false;
-    queueRestore(id, composerContentOf([item]));
-    return true;
-  };
+  const recallLastQueued = () => returnLastQueued(id);
 
   const sendMessage = (question, images = [], imagePaths = [], attachmentPaths = []) => {
     // Sending is the user's return to the bottom: the view follows the
@@ -1886,6 +1910,7 @@ export default function ConversationPage() {
                     msg.trace
                   );
               const displayText = getDisplayContent(content, failureHeadline);
+              const userNotices = isUser ? answerNoticesOf(msg.trace) : [];
               const waitsToRewrite = pendingRewriteRowId !== null && msg.id === pendingRewriteRowId;
               // A message waiting its turn: its own bubble, which a click (or
               // Enter / Space) brings back into the composer.
@@ -2059,6 +2084,23 @@ export default function ConversationPage() {
                         )}
                       </div>
                     )}
+                  {/* What a message of the user did not give the model in
+                      full (an image it cannot see, a document it could not
+                      read), as its row's trace says: under its bubble. */}
+                  {userNotices.length > 0 && (
+                    <ul className="ml-auto flex max-w-[75%] flex-col items-end gap-0.5 px-1">
+                      {userNotices.map((notice, i) => (
+                        <li
+                          key={`${notice.kind}-${i}`}
+                          data-testid="message-notice"
+                          data-kind={notice.kind}
+                          className="text-xs italic text-[var(--ink-faint)]"
+                        >
+                          {answerNoticeText(notice) ?? t("chat:noticeUnknown")}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {msg.retracting && (
                     <div
                       role="status"

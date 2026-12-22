@@ -36,7 +36,7 @@ import {
   send,
   stop,
   takeBackLast,
-  takeQueued,
+  returnQueued,
 } from "./turnStore";
 import { resetComposerDrafts, takeRestores } from "../composerDrafts";
 import { ERROR_SENTINEL } from "../../utils/messageContent";
@@ -288,13 +288,13 @@ describe("turnStore.edit", () => {
     expect(getSnapshot("7").queue).toEqual([
       expect.objectContaining({ edit: true, regenerate: false, rewriteOf: 13 }),
     ]);
-    const taken = takeQueued("7");
-    expect(taken).toEqual([
+    expect(returnQueued("7")).toBe(1);
+    expect(takeRestores("7")).toEqual([
       {
-        question: "the corrected message",
+        text: "the corrected message",
         images: ["data:image/png;base64,AAAA"],
         imagePaths: ["/pics/a.png"],
-        attachments: ["/docs/report.pdf"],
+        attachments: [{ name: "report.pdf", path: "/docs/report.pdf" }],
       },
     ]);
     other.push('{"t":"done"}\n');

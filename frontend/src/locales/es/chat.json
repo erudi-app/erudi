@@ -403,6 +403,7 @@
     "attachments_unreadable": "No se pudieron leer algunos adjuntos: {{files}}.",
     "attachments_truncated": "El contenido adjunto se acortó para caber en el contexto de este modelo: {{files}}."
   },
+  "noticeUnknown": "Una parte de este mensaje no se pudo pasar al modelo.",
   "noticeFile": "{{name}} ({{reason}})",
   "memoryWarning": {
     "bound": "La memoria de tu equipo limita esta conversación: el modelo y esta conversación ocupan juntos alrededor de {{size}}, casi todo el espacio que permite la memoria. Inicia una nueva conversación, envía menos a la vez o cambia a un modelo más pequeño.",
