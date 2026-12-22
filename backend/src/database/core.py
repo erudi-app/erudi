@@ -54,6 +54,8 @@ from src.core.logging import logger
 from src.launcher.postgres_settings import (
     BUSINESS_POOL_MAX_OVERFLOW,
     BUSINESS_POOL_SIZE,
+    DRAIN_CONNECTIONS,
+    DRAIN_POOL_TIMEOUT_SECONDS,
     POOL_TIMEOUT_SECONDS,
 )
 
@@ -62,6 +64,13 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False)
 
 # Live engine — rebound by init_database(). Access as core.db_engine only.
 db_engine: Optional[Engine] = None
+
+# The engine of the messages slipped into an answer at its tool boundaries
+# (``src.domains.conversations.mid_turn``, #798), and its session factory:
+# bound and rebound with the business engine. Access through
+# ``drain_session_factory()``.
+DrainSessionLocal = sessionmaker(autocommit=False, autoflush=False)
+drain_engine: Optional[Engine] = None
 
 # Base class for ORM models
 Base = declarative_base()
@@ -93,14 +102,16 @@ def init_database(sqlalchemy_url: str) -> Engine:
     Returns:
         The live engine (also published as ``core.db_engine``).
     """
-    global db_engine
-    # A rebind (the DB watchdog restarting the cluster) replaces the engine:
-    # close the idle connections of the one it replaces, which would
+    global db_engine, drain_engine
+    # A rebind (the DB watchdog restarting the cluster) replaces the engines:
+    # close the idle connections of the ones it replaces, which would
     # otherwise stay open until garbage collection, counted against the
     # cluster's max_connections. A connection still checked out goes back to
     # the old pool and closes with it once nothing references it.
     if db_engine is not None:
         db_engine.dispose()
+    if drain_engine is not None:
+        drain_engine.dispose()
     # Sized by the connection budget the cluster's max_connections is
     # computed from (src/launcher/postgres_settings.py).
     db_engine = create_engine(
@@ -110,8 +121,23 @@ def init_database(sqlalchemy_url: str) -> Engine:
         pool_timeout=POOL_TIMEOUT_SECONDS,
     )
     SessionLocal.configure(bind=db_engine)
+    # One connection, no overflow, a short wait: a busy drain skips a tool
+    # boundary instead of holding the turn (``postgres_settings``).
+    drain_engine = create_engine(
+        sqlalchemy_url,
+        pool_size=DRAIN_CONNECTIONS,
+        max_overflow=0,
+        pool_timeout=DRAIN_POOL_TIMEOUT_SECONDS,
+    )
+    DrainSessionLocal.configure(bind=drain_engine)
     logger.info(f"Database bound: {_sanitize_url_for_log(sqlalchemy_url)}")
     return db_engine
+
+
+def drain_session_factory() -> Optional[sessionmaker]:
+    """The session factory of the messages slipped into an answer
+    (``DrainSessionLocal``), or None before ``init_database`` bound it."""
+    return DrainSessionLocal if drain_engine is not None else None
 
 
 def get_db():

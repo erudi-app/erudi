@@ -1430,7 +1430,7 @@ class TestAfterTheSection:
     def test_an_answer_is_never_written_once_its_question_is_gone(self, test_db_session, mock_llm):
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
-        question_id = service._persist_user_message(conversation.id, "q", TURN_1)
+        question_id, _queued = service._persist_user_message(conversation.id, "q", TURN_1)
         service.message_repo.delete_messages(
             service.message_repo.get_messages_by_conversation(conversation.id)
         )

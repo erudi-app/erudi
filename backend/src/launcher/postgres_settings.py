@@ -52,6 +52,16 @@ POOL_TIMEOUT_SECONDS = 30
 # none of its own.
 CHECKPOINTER_CONNECTIONS = 1
 
+# The engine that takes the messages slipped into an answer out of the queue
+# at its tool boundaries (`src/database/core.py`, `drain_engine`; #798): one
+# connection, never an overflow, apart from the business pool so a turn never
+# waits behind the requests it serves. A boundary that finds it busy for
+# `DRAIN_POOL_TIMEOUT_SECONDS` takes nothing and the next boundary tries
+# again; its transaction waits at most that long for a queue row's lock
+# (`SET LOCAL lock_timeout`).
+DRAIN_CONNECTIONS = 1
+DRAIN_POOL_TIMEOUT_SECONDS = 2
+
 # `run_migrations` (`src/database/migrations.py`) opens an engine of its own
 # at boot, beside the business engine. It has no pool (NullPool): one
 # connection at a time while a step runs, none once the schema is at head.
@@ -83,6 +93,7 @@ def max_connections() -> int:
         + KB_STORE_POOL_SIZE
         + KB_STORE_POOL_MAX_OVERFLOW
         + CHECKPOINTER_CONNECTIONS
+        + DRAIN_CONNECTIONS
         + MIGRATION_CONNECTIONS
         + BACKUP_CONNECTIONS
         + DIRECT_CONNECTIONS

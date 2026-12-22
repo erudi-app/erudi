@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.agents.runner import ERROR_SENTINEL
 from src.agents.reasoning_effort import DEFAULT_REASONING_EFFORT
@@ -740,6 +740,18 @@ class ConversationQueueRepository:
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve the queued messages", trace=str(e))
 
+    def ids_for(self, conversation_id: int) -> frozenset:
+        """The ids of the conversation's queued messages."""
+        try:
+            rows = (
+                self.db.query(ConversationQueueItem.id)
+                .filter(ConversationQueueItem.conversation_id == conversation_id)
+                .all()
+            )
+            return frozenset(row.id for row in rows)
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued messages", trace=str(e))
+
     def conversation_ids(self) -> List[int]:
         """The ids of the conversations holding queued messages, ascending."""
         try:
@@ -799,6 +811,45 @@ class ConversationQueueRepository:
             return deleted == 1
         except SQLAlchemyError as e:
             raise DatabaseException("Could not delete the queued message", trace=str(e))
+
+    def take_unchanged(
+        self,
+        conversation_id: int,
+        queue_id: str,
+        question: str,
+        image_paths: Optional[list],
+        attachments: Optional[list],
+    ) -> bool:
+        """Delete the conversation's queued message ``queue_id`` when it is
+        still queued exactly as it was read (``question``, ``image_paths``,
+        ``attachments``); whether it was. Its row is locked first
+        (``FOR UPDATE``): an edit, a delete or another taker of it is waited
+        for, and the message they changed or took is not taken. The wait is
+        the transaction's ``lock_timeout``: past it, the lock error
+        (``OperationalError``) propagates as it is, for the caller to tell
+        a busy row from a failure. Flushed, no commit."""
+        try:
+            item = (
+                self.db.query(ConversationQueueItem)
+                .filter(
+                    ConversationQueueItem.id == queue_id,
+                    ConversationQueueItem.conversation_id == conversation_id,
+                )
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+        except OperationalError:
+            raise
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the queued message", trace=str(e))
+        if item is None or (item.question, item.image_paths, item.attachments) != (
+            question,
+            image_paths,
+            attachments,
+        ):
+            return False
+        return self.delete(queue_id)
 
     def consume(self, conversation_id: int, queue_id: str) -> bool:
         """Delete the conversation's queued message ``queue_id`` as it is

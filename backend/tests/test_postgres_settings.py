@@ -27,6 +27,8 @@ from src.launcher.postgres_settings import (
     CHECKPOINTER_CONNECTIONS,
     CONNECTION_MARGIN,
     DIRECT_CONNECTIONS,
+    DRAIN_CONNECTIONS,
+    DRAIN_POOL_TIMEOUT_SECONDS,
     KB_STORE_POOL_MAX_OVERFLOW,
     KB_STORE_POOL_SIZE,
     MIGRATION_CONNECTIONS,
@@ -49,6 +51,7 @@ class TestConnectionBudget:
             + KB_STORE_POOL_SIZE
             + KB_STORE_POOL_MAX_OVERFLOW
             + CHECKPOINTER_CONNECTIONS
+            + DRAIN_CONNECTIONS
             + MIGRATION_CONNECTIONS
             + BACKUP_CONNECTIONS
             + DIRECT_CONNECTIONS
@@ -86,6 +89,42 @@ class TestConnectionBudget:
             assert engine.pool.timeout() == POOL_TIMEOUT_SECONDS
         finally:
             engine.dispose()
+
+    @pytest.mark.unit
+    def test_the_drain_has_one_connection_and_a_short_wait(self, monkeypatch):
+        """The messages slipped into an answer are taken on an engine of
+        their own (#798): one connection, never an overflow, and a busy one
+        is a boundary skipped, never a turn held."""
+        from src.database import core
+
+        monkeypatch.setattr(core, "db_engine", core.db_engine)
+        monkeypatch.setattr(core, "drain_engine", core.drain_engine)
+        monkeypatch.setitem(core.SessionLocal.kw, "bind", core.SessionLocal.kw.get("bind"))
+        monkeypatch.setitem(
+            core.DrainSessionLocal.kw, "bind", core.DrainSessionLocal.kw.get("bind")
+        )
+        core.init_database("postgresql+psycopg://postgres:x@127.0.0.1:1/erudi")
+        drain = core.drain_engine
+        try:
+            assert DRAIN_CONNECTIONS == 1
+            assert drain.pool.size() == DRAIN_CONNECTIONS
+            assert drain.pool._max_overflow == 0
+            assert drain.pool.timeout() == DRAIN_POOL_TIMEOUT_SECONDS == 2
+            assert core.drain_session_factory() is core.DrainSessionLocal
+            assert core.DrainSessionLocal.kw["bind"] is drain
+            # A rebind (the DB watchdog) replaces it too, the old one disposed.
+            core.init_database("postgresql+psycopg://postgres:x@127.0.0.1:1/erudi")
+            assert core.drain_engine is not drain
+        finally:
+            core.drain_engine.dispose()
+            core.db_engine.dispose()
+
+    @pytest.mark.unit
+    def test_no_drain_before_the_database_is_bound(self, monkeypatch):
+        from src.database import core
+
+        monkeypatch.setattr(core, "drain_engine", None)
+        assert core.drain_session_factory() is None
 
     @pytest.mark.unit
     def test_kb_store_engine_uses_the_budgeted_pool(self, monkeypatch):
