@@ -25,6 +25,10 @@ from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 
 
+# What an image a request does not carry is sent as, in its message.
+IMAGE_MARKER = "[image]"
+
+
 class CompactionState(AgentState):
     """The agent state of a compacting turn: the messages, plus the
     compaction pause (``src.agents.runner.COMPACTION_PAUSE_KEY``), the id of
@@ -66,7 +70,7 @@ def _flatten_without_images(content) -> str:
             if p.get("type") == "text" and p.get("text"):
                 out.append(p["text"])
             elif p.get("type") == "image_url":
-                out.append("[image]")
+                out.append(IMAGE_MARKER)
     return " ".join(out).strip()
 
 
@@ -115,21 +119,44 @@ class _KbContextMiddleware(AgentMiddleware):
         return await handler(self._merge(request))
 
 
-def _has_images(message) -> bool:
+def image_indexes(message) -> list:
+    """The positions of the image parts in ``message``'s content."""
     content = getattr(message, "content", None)
-    return isinstance(content, list) and any(
-        isinstance(p, dict) and p.get("type") == "image_url" for p in content
-    )
+    if not isinstance(content, list):
+        return []
+    return [
+        i for i, p in enumerate(content) if isinstance(p, dict) and p.get("type") == "image_url"
+    ]
 
 
-def _stripped_positions(messages, *, vision: bool) -> list:
-    """Where the image middlewares flatten a message to text: on a vision
-    model, every image-bearing message but the last one
-    (``_StripStaleImagesMiddleware``); on any other model, every message
-    whose content is a list of parts (``_StripImagesForTextModel``)."""
+def _has_images(message) -> bool:
+    return bool(image_indexes(message))
+
+
+def reduced_positions(messages, *, vision: bool, single_image: bool = False) -> dict:
+    """``{message position: the image parts it keeps}`` for every message
+    the image middlewares change (the image part index among its images, in
+    order; ``()``: it keeps none). A model positively vision-capable keeps
+    every image (nothing changes); one that reads one image per request
+    (``single_image``) keeps the last image of the request only, so every
+    other image-bearing message keeps none and the last keeps its last; any
+    other model keeps none, and every message whose content is a list of
+    parts is flattened (``_StripImagesForTextModel``)."""
     if not vision:
-        return [i for i, m in enumerate(messages) if isinstance(getattr(m, "content", None), list)]
-    return [i for i, m in enumerate(messages) if _has_images(m)][:-1]
+        return {
+            i: () for i, m in enumerate(messages) if isinstance(getattr(m, "content", None), list)
+        }
+    if not single_image:
+        return {}
+    bearing = [i for i, m in enumerate(messages) if _has_images(m)]
+    if not bearing:
+        return {}
+    plan = {i: () for i in bearing[:-1]}
+    last = bearing[-1]
+    count = len(image_indexes(messages[last]))
+    if count > 1:
+        plan[last] = (count - 1,)
+    return plan
 
 
 def images_flattened(message):
@@ -138,49 +165,81 @@ def images_flattened(message):
     return message.model_copy(update={"content": _flatten_without_images(message.content)})
 
 
-def strip_images(messages, *, vision: bool) -> list:
+def images_as_sent(message, kept: tuple, *, flatten: bool = True):
+    """``message`` as a request carries it when it keeps the image parts
+    ``kept`` (their index among its images): flattened to text when it keeps
+    none (``images_flattened``); otherwise a copy whose other images are
+    ``[image]`` text parts in their place, with the stored costs of the kept
+    images only and, for each, its index in the original message
+    (``image_costs.IMAGE_PART_INDEXES_KWARG``), so a usage correction lands
+    on the right image. ``flatten=False`` keeps a message that keeps no
+    image a list of parts too (the summarizer's pool: the mentions are parts
+    of their own its text cut keeps)."""
+    if not kept and flatten:
+        return images_flattened(message)
+    from src.agents.image_costs import IMAGE_COSTS_KWARG, IMAGE_PART_INDEXES_KWARG
+
+    content = []
+    image = 0
+    for part in message.content:
+        if isinstance(part, dict) and part.get("type") == "image_url":
+            content.append(part if image in kept else {"type": "text", "text": IMAGE_MARKER})
+            image += 1
+        else:
+            content.append(part)
+    kwargs = dict(message.additional_kwargs or {})
+    entries = kwargs.get(IMAGE_COSTS_KWARG)
+    if isinstance(entries, list) and len(entries) == image and kept:
+        kwargs[IMAGE_COSTS_KWARG] = [entries[i] for i in kept]
+    else:
+        kwargs.pop(IMAGE_COSTS_KWARG, None)
+    kwargs[IMAGE_PART_INDEXES_KWARG] = list(kept)
+    return message.model_copy(update={"content": content, "additional_kwargs": kwargs})
+
+
+def strip_images(messages, *, vision: bool, single_image: bool = False) -> list:
     """``messages`` as the image middlewares send them (``vision``: the
-    model is positively vision-capable). Pure: copies, never mutates."""
+    model is positively vision-capable; ``single_image``: it reads one image
+    per request). Pure: copies, never mutates."""
     messages = list(messages)
-    for i in _stripped_positions(messages, vision=vision):
-        messages[i] = images_flattened(messages[i])
+    for i, kept in reduced_positions(messages, vision=vision, single_image=single_image).items():
+        messages[i] = images_as_sent(messages[i], kept)
     return messages
 
 
-def image_stripped_ids(messages, *, vision: bool) -> frozenset:
-    """Message ids of the messages ``strip_images`` flattens: the compaction
-    counter costs their flattened copy (each image as its marker, never its
+def image_plan(messages, *, vision: bool, single_image: bool = False) -> dict:
+    """``{message id: the image parts it keeps}`` of the messages
+    ``strip_images`` changes: the compaction counter costs their copy as
+    sent (``images_as_sent``: an image left out as its marker, never its
     cost), so it counts any list it is handed -- suffixes, the summarizer's
     pool -- as the request sends it."""
     messages = list(messages)
-    return frozenset(
-        messages[i].id
-        for i in _stripped_positions(messages, vision=vision)
+    return {
+        messages[i].id: kept
+        for i, kept in reduced_positions(messages, vision=vision, single_image=single_image).items()
         if getattr(messages[i], "id", None) is not None
-    )
+    }
 
 
-class _StripStaleImagesMiddleware(AgentMiddleware):
-    """Carry only the MOST RECENT image forward in the model request.
+class _LastImageOnlyMiddleware(AgentMiddleware):
+    """Send a model that reads one image per request its last image only.
 
-    The checkpointer stores each turn's multimodal ``HumanMessage``, so without
-    this every past screenshot would be re-sent on each follow-up and blow the
-    (small, local) VLM context. Instead we keep the images of the most recent
-    image-bearing turn and collapse every OLDER image to an ``[image]`` text
-    marker. So a user can ask follow-ups about the image they just sent ("what
-    colour is his hair?") without re-attaching it, while the context still carries
-    at most one turn's images. When the current turn itself has an image, that is
-    the most recent one, so it is the one kept (the previous single-turn case).
-    The substitution is the pure ``strip_images``, which the compaction counter
-    and the projection share, so an image this strip leaves out counts as its
-    marker, never as its cost.
+    The servers of some families take a single image per request (mlx-vlm's
+    ``SINGLE_IMAGE_ONLY_MODELS``: Llama 3.2 Vision, LLaVA 1.6, ...) and raise
+    on a second. On such a model every image of the conversation but the
+    last becomes its ``[image]`` marker in the request (the checkpointer keeps
+    them all), the second image of a message included. The caller adds this
+    when the loaded model is positively vision-capable and reads one image
+    (``BaseEngine.model_reads_one_image``). The substitution is
+    ``strip_images(single_image=True)``, which the counters share: an image
+    left out counts as its marker.
     """
 
     def _strip(self, request):
         messages = list(request.messages)
-        if not _stripped_positions(messages, vision=True):
+        if not reduced_positions(messages, vision=True, single_image=True):
             return request
-        return request.override(messages=strip_images(messages, vision=True))
+        return request.override(messages=strip_images(messages, vision=True, single_image=True))
 
     def wrap_model_call(self, request, handler):
         return handler(self._strip(request))
@@ -205,7 +264,7 @@ class _StripImagesForTextModel(AgentMiddleware):
 
     def _strip(self, request):
         messages = list(request.messages)
-        if not _stripped_positions(messages, vision=False):
+        if not reduced_positions(messages, vision=False):
             return request
         return request.override(messages=strip_images(messages, vision=False))
 

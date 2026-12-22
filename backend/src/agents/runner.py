@@ -82,7 +82,7 @@ from src.agents.chat_model import (
     first_chunk_ceiling_s,
     is_child_prefill_timeout,
 )
-from src.agents.image_costs import IMAGE_COSTS_KWARG, ImagePricer, cost_entries
+from src.agents.image_costs import IMAGE_COSTS_KWARG, ImagePricer, cost_entries, image_parts
 from src.engines.image_tokens import UNKNOWN_RULE, ImageTokenRule
 from src.agents.isolated_stream import isolated_stream
 from src.agents.mid_turn import (
@@ -104,6 +104,7 @@ from src.agents.token_accounting import (
     COUNTER_WEIGHT_FLOOR,
     SUMMARY_SOURCE_MARKER,
     RequestOverhead,
+    counter_text_tokens,
     counter_weight,
     last_human_index,
     message_weights,
@@ -184,9 +185,16 @@ if TYPE_CHECKING:
 # is this app's memory resolver, so the prompt puts concrete facts FIRST.
 # Search results stay in the requests until a compaction absorbs their turn,
 # so the summary is what keeps them afterwards: when there are some, their
-# key facts and sources (document name or URL) come next. The template rides
-# the ``SUMMARY_TRIM_MEMORY_MARGIN_TOKENS`` of the trim budget, so its size is
-# pinned (``test_tool_result_memory.py``: 224 tokens at most).
+# key facts and sources (document name or URL) come next. Images stay too,
+# so when the summary request carries some (``summary_request``),
+# ``{image_line}`` asks for one sentence per image, attached to the user
+# message it came with, and for each ``[image]`` mention (an image the
+# summary's budget could not carry) to stay as it is; a request without an
+# image part -- a model that sees no image, a part without images -- has no
+# image line. The template rides the ``SUMMARY_TRIM_MEMORY_MARGIN_TOKENS`` of
+# the trim budget, so its size is pinned (``test_tool_result_memory.py``:
+# 224 tokens at most); the image line is paid out of the pool's own budget
+# (``_bound_pool``).
 # ASCII, addressed to the summarizing model.
 SUMMARY_PROMPT = (
     "Summarize the conversation below for the assistant's own memory. "
@@ -196,10 +204,17 @@ SUMMARY_PROMPT = (
     "important content and must never be dropped or generalized. "
     "If the conversation contains search results, NEXT list their key facts "
     "and sources (document or URL). "
+    "{image_line}"
     "THEN describe in a few sentences what was discussed and what the "
     "assistant did. Do not invent anything; omit nothing the user asked to "
     "remember. Use no headings and no labels, only those lines and then "
     "plain sentences. {language_line}\n\nConversation:\n{messages}"
+)
+# What ``{image_line}`` becomes when the summary request carries an image.
+SUMMARY_IMAGE_LINE = (
+    "For EACH image attached below, write ONE sentence that describes it, "
+    "attached to the user message it came with; keep each [image] mention as "
+    "it is. "
 )
 # What ``{language_line}`` becomes: the language of the user's recent messages,
 # named when detection is confident, otherwise the generic line (never a
@@ -216,8 +231,11 @@ SUMMARY_LANGUAGE_LINE_GENERIC = (
 SUMMARY_LANGUAGE_MESSAGES = 6
 
 
-def build_summary_prompt(messages: list, template: str = SUMMARY_PROMPT) -> str:
-    """The summary template with its language line, ``{messages}`` left to fill.
+def build_summary_prompt(
+    messages: list, template: str = SUMMARY_PROMPT, *, images: bool = False
+) -> str:
+    """The summary template with its language line and its image line (when
+    ``images``: the request carries image parts), ``{messages}`` left to fill.
 
     The language is read from the last user messages of the conversation being
     summarized; the previous summary (a human-role message the middleware
@@ -239,7 +257,111 @@ def build_summary_prompt(messages: list, template: str = SUMMARY_PROMPT) -> str:
         if language
         else SUMMARY_LANGUAGE_LINE_GENERIC
     )
-    return template.replace("{language_line}", line)
+    return template.replace("{language_line}", line).replace(
+        "{image_line}", SUMMARY_IMAGE_LINE if images else ""
+    )
+
+
+def _has_image_part(message: Any) -> bool:
+    return bool(image_parts(getattr(message, "content", None)))
+
+
+def _summary_line(message: Any) -> str:
+    """One message of the summarizer's transcript, as ``get_buffer_string``
+    writes it, its content as text (each ``[image]`` mention in its place,
+    an image part left for ``summary_request`` to attach)."""
+    from langchain_core.messages.utils import get_buffer_string
+
+    content = getattr(message, "content", None)
+    if isinstance(content, list):
+        text = " ".join(
+            p["text"]
+            for p in content
+            if isinstance(p, dict) and p.get("type") == "text" and p.get("text")
+        )
+        message = message.model_copy(update={"content": text.strip()})
+    return get_buffer_string([message])
+
+
+def summary_request(messages: list, template: str = SUMMARY_PROMPT) -> Any:
+    """What the summarizer is sent for ``messages`` (the previous summary and
+    the bounded pool): the template filled with its language line and the
+    transcript, one line per message (``get_buffer_string``'s), substituted
+    last so a "{...}" in it stays text. A plain string when no message
+    carries an image part (every summary before images stayed). Otherwise
+    the content parts of ONE user message: the text up to the line of each
+    message that carries images, then those images, so each image rides the
+    message it came with, and the image line asks for one sentence per
+    image; the parts carry the stored costs of those images, in order
+    (``IMAGE_COSTS_KWARG``), for the chat client's budgets: ``(parts,
+    costs)``."""
+    images = any(_has_image_part(m) for m in messages)
+    prompt = build_summary_prompt(messages, template, images=images)
+    head, _sep, tail = prompt.partition("{messages}")
+    if not images:
+        return (head + "\n".join(_summary_line(m) for m in messages) + tail).rstrip()
+    parts: list = []
+    costs: Optional[list] = []
+    text = head
+    for index, message in enumerate(messages):
+        text += ("\n" if index else "") + _summary_line(message)
+        attached = image_parts(getattr(message, "content", None))
+        if attached:
+            parts.append({"type": "text", "text": text})
+            parts.extend(attached)
+            entries = (getattr(message, "additional_kwargs", None) or {}).get(IMAGE_COSTS_KWARG)
+            if costs is not None and isinstance(entries, list) and len(entries) == len(attached):
+                costs.extend(entries)
+            else:
+                # One image without its entry: the client prices them all itself.
+                costs = None
+            text = ""
+    text = (text + tail).rstrip()
+    if text:
+        parts.append({"type": "text", "text": text})
+    return parts, costs
+
+
+def _summary_pool(pool: list, *, vision: bool, single_image: bool) -> list:
+    """The pool as the summary request may carry it: every image when the
+    loaded model positively sees images (``vision``), the last one only when
+    it reads one per request (``single_image``), none otherwise -- the model
+    the conversation started with may have seen images the one loaded now
+    cannot (the thread keeps them). An image left out is its ``[image]``
+    mention, in its message (``_with_mentions``)."""
+    from src.agents.middleware import reduced_positions
+
+    plan = reduced_positions(pool, vision=vision, single_image=single_image)
+    return [_with_mentions(m, plan[i]) if i in plan else m for i, m in enumerate(pool)]
+
+
+def _with_mentions(message: Any, kept: tuple) -> Any:
+    """``message`` keeping the images ``kept`` (their index among its
+    images), each other one an ``[image]`` text part in its place: the
+    content stays a list of parts, so the mention is a part of its own that
+    the text cut keeps (``_cut_to_cap``)."""
+    from src.agents.middleware import images_as_sent
+
+    return images_as_sent(message, kept, flatten=False)
+
+
+def _mention_oldest_images(pool: list, budget: int, counter: Any) -> list:
+    """``pool`` with its OLDEST images turned into their ``[image]`` mention,
+    one at a time, until it fits ``budget`` (``counter``, real costs) or
+    has no image left: an image cannot be cut, and the text is shared out
+    only once every image is a mention (``_bound_for_summary``)."""
+    from src.agents.middleware import image_indexes
+
+    pool = list(pool)
+    kept = {i: list(range(len(image_indexes(m)))) for i, m in enumerate(pool)}
+    originals = list(pool)
+    order = [(i, k) for i, m in enumerate(pool) for k in kept[i]]
+    for i, k in order:
+        if counter(pool) <= budget:
+            break
+        kept[i].remove(k)
+        pool[i] = _with_mentions(originals[i], tuple(kept[i]))
+    return pool
 
 
 # The window-less fallback pair. When no working window is known (a llama
@@ -669,18 +791,19 @@ def real_token_count(
     past_ids: frozenset = frozenset(),
     *,
     pricer: Optional[ImagePricer] = None,
-    stripped_ids: frozenset = frozenset(),
+    image_plan: Optional[dict] = None,
 ) -> int:
     """THE token counter of compaction, in real tokens, over the messages AS
     SENT: each message costs ``ceil(weight * chars/4 of that copy's text)``
     plus what its images cost the request (``pricer``, the loaded model's:
     the cost stored in the message, recomputed by that model's formula when
     it was stored for another family; ``None``: the stored cost, else the
-    unknown fallback). A message whose id is in ``stripped_ids``
-    (``middleware.image_stripped_ids``) is sent with its images as
-    ``[image]`` markers -- the stale-image strip, or a model that sees no
-    image -- and costs that copy: an image the request does not carry never
-    counts.
+    unknown fallback). A message whose id is in ``image_plan``
+    (``middleware.image_plan``) is sent with only the images the plan keeps,
+    every other one as its ``[image]`` marker -- a model that reads one
+    image per request, or one that sees no image -- and costs that copy
+    (``middleware.images_as_sent``): an image the request does not carry
+    never counts.
 
     ``weights_by_id`` is frozen once per call from the full state
     (``frozen_weights``), so the count works on any list it is handed --
@@ -699,8 +822,8 @@ def real_token_count(
     """
     if past_ids:
         from src.agents.middleware import past_result_copy
-    if stripped_ids:
-        from src.agents.middleware import images_flattened
+    if image_plan:
+        from src.agents.middleware import images_as_sent
 
     weights_by_id = weights_by_id or {}
     total = 0
@@ -708,8 +831,8 @@ def real_token_count(
         message_id = getattr(message, "id", None)
         if past_ids and message_id in past_ids:
             message = past_result_copy(message)
-        if stripped_ids and message_id in stripped_ids:
-            message = images_flattened(message)
+        if image_plan and message_id in image_plan:
+            message = images_as_sent(message, image_plan[message_id])
         weight = weights_by_id.get(message_id) if message_id is not None else None
         if weight is None:
             weight = counter_weight(message)
@@ -940,24 +1063,28 @@ def manual_compaction_cutoff(
     *,
     pricer: Optional[ImagePricer] = None,
     vision: bool = True,
+    single_image: bool = False,
 ) -> int:
     """The cutoff of a manual compaction of a closed thread (0: nothing to
     compact): ``compaction_cutoff`` with the one-token keep, no futility
     guard and, the window being irrelevant to that budget, none at all --
     so it is decided before any model is loaded. Messages are counted in
     real tokens as the compaction counts them: each image at what ``pricer``
-    (the model's) costs it, and an image the request would not carry -- the
-    stale-image strip, every image when the model is not positively
+    (the model's) costs it, and an image the request would not carry -- all
+    but the last on a model that reads one image per request
+    (``single_image``), every image when the model is not positively
     vision-capable (``vision`` False) -- as its marker. May read an image's
     header (``ImagePricer``): threadpool."""
-    from src.agents.middleware import image_stripped_ids, strip_images
+    from src.agents.middleware import image_plan, strip_images
 
-    stripped = image_stripped_ids(messages, vision=vision)
-    weights, _ratio = frozen_weights(strip_images(messages, vision=vision))
+    plan = image_plan(messages, vision=vision, single_image=single_image)
+    weights, _ratio = frozen_weights(
+        strip_images(messages, vision=vision, single_image=single_image)
+    )
     return compaction_cutoff(
         messages,
         None,
-        lambda part: real_token_count(part, weights, pricer=pricer, stripped_ids=stripped),
+        lambda part: real_token_count(part, weights, pricer=pricer, image_plan=plan),
         pct=pct,
         keep_budget=MANUAL_KEEP_BUDGET_TOKENS,
         futility=False,
@@ -993,6 +1120,7 @@ def project_next_request(
     compaction_threshold: int,
     pricer: Optional[ImagePricer] = None,
     vision: bool = True,
+    single_image: bool = False,
 ) -> NextRequestProjection:
     """THE projection of a conversation's NEXT request, pure, in real tokens.
 
@@ -1007,9 +1135,10 @@ def project_next_request(
     request carries beyond the state: the system prompt and the tool schemas
     only (the KB block of the turn just answered is not in the next
     request). Each image the next request carries costs what ``pricer`` (the
-    loaded model's) gives it; one it does not carry -- the stale-image strip,
-    or every image when the model is not positively vision-capable
-    (``vision`` False) -- counts as its ``[image]`` marker.
+    loaded model's) gives it; one it does not carry -- all but the last on a
+    model that reads one image per request (``single_image``), every image
+    when the model is not positively vision-capable (``vision`` False) --
+    counts as its ``[image]`` marker.
 
     The previous summary is counted apart from the messages. When a
     compaction would happen (``compaction_cutoff`` > 0, futility guard
@@ -1023,7 +1152,7 @@ def project_next_request(
     from langchain_core.messages import HumanMessage
 
     from src.agents.middleware import (
-        image_stripped_ids,
+        image_plan,
         past_tool_result_ids,
         strip_images,
         strip_stale_tool_results,
@@ -1032,13 +1161,14 @@ def project_next_request(
     projected = strip_stale_tool_results(messages, all_past=True) + [
         HumanMessage(content="", id="erudi-next-request")
     ]
-    stripped = image_stripped_ids(projected, vision=vision)
+    plan = image_plan(projected, vision=vision, single_image=single_image)
     weights, ratio = frozen_weights(
-        strip_images(projected, vision=vision), past_tool_result_ids(projected)
+        strip_images(projected, vision=vision, single_image=single_image),
+        past_tool_result_ids(projected),
     )
 
     def counter(part):
-        return real_token_count(part, weights, pricer=pricer, stripped_ids=stripped)
+        return real_token_count(part, weights, pricer=pricer, image_plan=plan)
 
     fixed = overhead_tokens(
         overhead,
@@ -1395,8 +1525,33 @@ def _cut_to_cap(message: Any, cap: int, weight_of: Any) -> Any:
     omission marker. The copy of a tool-calling message replaces each call's
     args by the marker: the args can be the whole cost of a message with no
     text, which no text cut could shrink. The message itself when the cap
-    covers its whole text and it carries no calls."""
-    text = message.text if isinstance(getattr(message, "text", None), str) else ""
+    covers its whole text and it carries no calls. A message whose content
+    is a list of parts keeps every image part and ``[image]`` mention after
+    its cut text: an image is never cut away without a trace."""
+    from src.agents.middleware import IMAGE_MARKER
+
+    content = getattr(message, "content", None)
+    kept_parts: list = []
+    if isinstance(content, list):
+        kept_parts = [
+            p
+            for p in content
+            if isinstance(p, dict)
+            and (
+                p.get("type") == "image_url"
+                or (p.get("type") == "text" and p.get("text") == IMAGE_MARKER)
+            )
+        ]
+        text = " ".join(
+            p["text"]
+            for p in content
+            if isinstance(p, dict)
+            and p.get("type") == "text"
+            and p.get("text")
+            and p.get("text") != IMAGE_MARKER
+        )
+    else:
+        text = message.text if isinstance(getattr(message, "text", None), str) else ""
     update: dict = {}
     calls = getattr(message, "tool_calls", None)
     if calls:
@@ -1422,9 +1577,8 @@ def _cut_to_cap(message: Any, cap: int, weight_of: Any) -> Any:
     head = int(keep * _BOUND_HEAD_SHARE)
     tail = keep - head
     marker = _OMITTED_MARKER.format(len(text) - keep)
-    update["content"] = (
-        text[:head] + "\n" + marker + ("\n" + text[len(text) - tail :] if tail else "")
-    )
+    cut = text[:head] + "\n" + marker + ("\n" + text[len(text) - tail :] if tail else "")
+    update["content"] = [{"type": "text", "text": cut}, *kept_parts] if kept_parts else cut
     return message.model_copy(update=update)
 
 
@@ -1629,7 +1783,6 @@ def _summarization_middleware_class():
     """The per-turn compaction middleware class, built lazily (LangChain is
     not imported at boot, #160) and cached."""
     from langchain.agents.middleware import SummarizationMiddleware
-    from langchain_core.messages.utils import get_buffer_string
 
     from src.agents.middleware import CompactionState
 
@@ -1707,6 +1860,7 @@ def _summarization_middleware_class():
             manual: bool = False,
             pricer: Optional[ImagePricer] = None,
             vision: bool = True,
+            single_image: bool = False,
             mid_turn: Optional[MidTurnSource] = None,
             slipped: Optional[TurnSlipped] = None,
             **kwargs: Any,
@@ -1720,11 +1874,12 @@ def _summarization_middleware_class():
             self.slipped = slipped
             self.pricer = pricer
             self.vision = vision
+            self.single_image = single_image
             self._weights: dict = {}
             self._budget_weights: dict = {}
             self._budget_overhead = 0
             self._past_ids: frozenset = frozenset()
-            self._stripped_ids: frozenset = frozenset()
+            self._image_plan: dict = {}
             self._overhead = 0
             super().__init__(token_counter=self._real_count, **kwargs)
             self.working_window = working_window
@@ -1740,23 +1895,16 @@ def _summarization_middleware_class():
                 self._weights,
                 self._past_ids,
                 pricer=self.pricer,
-                stripped_ids=self._stripped_ids,
+                image_plan=self._image_plan,
             )
 
         def _pool_count(self, messages) -> int:
-            """The count of the summarizer's pool, whose past search results
-            are light copies already: counted as they are, never cut again
-            (a document's own closing lines would go with a second cut). The
-            summarizer reads the pool as text (``get_buffer_string``): its
-            images count as their markers."""
-            from src.agents.middleware import image_stripped_ids
-
-            return real_token_count(
-                messages,
-                self._weights,
-                pricer=self.pricer,
-                stripped_ids=image_stripped_ids(messages, vision=False),
-            )
+            """The count of the summarizer's pool, as the summary request
+            carries it (``_summary_pool``): its past search results are light
+            copies already, counted as they are, never cut again (a
+            document's own closing lines would go with a second cut); each
+            image it keeps at its cost, each ``[image]`` mention as text."""
+            return real_token_count(messages, self._weights, pricer=self.pricer)
 
         def _weight_of(self, message) -> float:
             weight = self._weights.get(getattr(message, "id", None))
@@ -1771,7 +1919,7 @@ def _summarization_middleware_class():
             trim) and with the output budget's, the loaded tokenizer's digit
             weight included (the refusals, ``_budget_count``)."""
             from src.agents.middleware import (
-                image_stripped_ids,
+                image_plan,
                 past_tool_result_ids,
                 strip_images,
                 strip_stale_tool_results,
@@ -1779,8 +1927,9 @@ def _summarization_middleware_class():
 
             self._ensure_message_ids(messages)
             self._past_ids = past_tool_result_ids(messages)
-            self._stripped_ids = image_stripped_ids(messages, vision=self.vision)
-            sent = strip_images(strip_stale_tool_results(messages), vision=self.vision)
+            images = {"vision": self.vision, "single_image": self.single_image}
+            self._image_plan = image_plan(messages, **images)
+            sent = strip_images(strip_stale_tool_results(messages), **images)
             self._weights, ratio = frozen_weights(sent, self._past_ids)
             self._overhead = overhead_tokens(
                 self.overhead,
@@ -1815,7 +1964,7 @@ def _summarization_middleware_class():
                 self._budget_weights,
                 self._past_ids,
                 pricer=self.pricer,
-                stripped_ids=self._stripped_ids,
+                image_plan=self._image_plan,
             )
 
         def _determine_cutoff_index(self, messages):
@@ -2113,13 +2262,17 @@ def _summarization_middleware_class():
             pool = strip_stale_tool_results(
                 [m for m in messages_to_summarize if m is not previous], all_past=True
             )
+            # The images it may read: those the loaded model sees, never one
+            # an image-blind server would refuse (the summary call runs
+            # outside the request middlewares).
+            pool = _summary_pool(pool, vision=self.vision, single_image=self.single_image)
             budget = self.trim_tokens_to_summarize or SUMMARY_TRIM_DEFAULT_TOKENS
-            bounded = _bound_for_summary(pool, budget, self._pool_count, self._weight_of)
+            bounded = self._bound_pool(pool, budget)
             summary = await self._summarize(previous, bounded, attempt="first")
             if summary is not None:
                 return self._compacted(messages_to_summarize, summary)
             retry_budget = max(1, budget // 2)
-            bounded = _bound_for_summary(pool, retry_budget, self._pool_count, self._weight_of)
+            bounded = self._bound_pool(pool, retry_budget)
             summary = await self._summarize(previous, bounded, attempt="retry")
             if summary is None and self.manual:
                 raise CompactionFailedException(trace="; ".join(self._attempt_failures))
@@ -2127,20 +2280,33 @@ def _summarization_middleware_class():
                 return None
             return self._compacted(messages_to_summarize, summary)
 
+        def _bound_pool(self, pool, budget: int) -> list:
+            """``pool`` bounded to ``budget``: its oldest images first become
+            their ``[image]`` mention (``_mention_oldest_images``), then, if
+            it still does not fit, the text is shared out
+            (``_bound_for_summary``), the mentions kept. A pool that still
+            carries an image pays the image line out of its budget: the
+            trim budget's margin keeps room for the template without it."""
+            line = counter_text_tokens(SUMMARY_IMAGE_LINE)
+            pool = _mention_oldest_images(pool, budget - line, self._pool_count)
+            if any(_has_image_part(m) for m in pool):
+                return pool
+            return _bound_for_summary(pool, budget, self._pool_count, self._weight_of)
+
         async def _summarize(self, previous, bounded, *, attempt):
             """One summary call; the text, or None after a deterministic
             failure (logged). A transient failure propagates."""
+            from langchain_core.messages import HumanMessage
+
             messages = ([previous] if previous is not None else []) + list(bounded)
-            # The language line is filled from these very messages; the
-            # transcript is substituted last, so a "{...}" in it stays text.
-            prompt = (
-                build_summary_prompt(messages, self.summary_prompt)
-                .replace("{messages}", get_buffer_string(messages))
-                .rstrip()
-            )
+            request = summary_request(messages, self.summary_prompt)
+            if not isinstance(request, str):
+                parts, costs = request
+                kwargs = {IMAGE_COSTS_KWARG: costs} if costs else {}
+                request = [HumanMessage(content=parts, additional_kwargs=kwargs)]
             try:
                 response = await self.model.ainvoke(
-                    prompt, config={"metadata": {"lc_source": SUMMARY_SOURCE_MARKER}}
+                    request, config={"metadata": {"lc_source": SUMMARY_SOURCE_MARKER}}
                 )
             except Exception as exc:
                 if _is_transient_summary_error(exc):
@@ -2676,12 +2842,14 @@ def _child_crash_suffix(death: Any) -> str:
 @dataclass(frozen=True)
 class _TurnImages:
     """What a model call's images cost (``rule``, the loaded model's, read
-    from its own files) and whether the model sees them (``vision``: it is
+    from its own files), whether the model sees them (``vision``: it is
     positively vision-capable; otherwise every image is sent as its
-    ``[image]`` marker)."""
+    ``[image]`` marker) and whether it reads one image per request
+    (``single_image``: then only the last image of a request is sent)."""
 
     rule: ImageTokenRule
     vision: bool
+    single_image: bool = False
 
     @property
     def pricer(self) -> ImagePricer:
@@ -2695,16 +2863,20 @@ _PROBE_VISION = object()
 def _turn_images(engine: Any, llm: Any, supports_vision: Any = _PROBE_VISION) -> _TurnImages:
     """The ``_TurnImages`` of ``llm`` on ``engine``: its rule
     (``engine.image_token_rule``, the unknown rule without a link or an
-    engine that reads none) and ``supports_vision`` (read from the model's
-    files, ``engine.model_supports_vision``, when the caller has none).
-    Reads local files: threadpool."""
+    engine that reads none), ``supports_vision`` (read from the model's
+    files, ``engine.model_supports_vision``, when the caller has none) and,
+    for a model that sees images, whether it reads only one per request
+    (``engine.model_reads_one_image``). Reads local files: threadpool."""
     link = getattr(llm, "link", None)
     reader = getattr(engine, "image_token_rule", None)
     rule = reader(link) if callable(reader) and link else UNKNOWN_RULE
     if supports_vision is _PROBE_VISION:
         probe = getattr(engine, "model_supports_vision", None)
         supports_vision = probe(link) if callable(probe) and link else None
-    return _TurnImages(rule=rule, vision=supports_vision is True)
+    vision = supports_vision is True
+    one = getattr(engine, "model_reads_one_image", None)
+    single_image = vision and callable(one) and bool(link) and one(link) is True
+    return _TurnImages(rule=rule, vision=vision, single_image=single_image)
 
 
 @dataclass(frozen=True)
@@ -2926,6 +3098,7 @@ class AgentRunner:
             _ImageCostMiddleware,
             _KbBeforeWebMiddleware,
             _KbContextMiddleware,
+            _LastImageOnlyMiddleware,
             _StripImagesForTextModel,
         )
         from src.engines.alternation_capability import model_alternation_rules
@@ -3123,8 +3296,12 @@ class AgentRunner:
                     # that image's stored cost from its usage (after the call).
                     # First, so it reads the header of an image without a
                     # stored cost off the event loop before the compaction
-                    # counts it.
-                    middleware = [_ImageCostMiddleware(images.rule), *middleware]
+                    # counts it. A model that reads one image per request is
+                    # sent the last one only: outermost among the request
+                    # wrappers, so the KB merge and the fold see the request
+                    # as it goes.
+                    one_image = [_LastImageOnlyMiddleware()] if images.single_image else []
+                    middleware = [_ImageCostMiddleware(images.rule), *one_image, *middleware]
                 if not await run_in_threadpool(
                     model_supports_system_role, getattr(llm, "link", None)
                 ):
@@ -3939,6 +4116,7 @@ class AgentRunner:
                     compaction_threshold,
                     pricer=images.pricer,
                     vision=images.vision,
+                    single_image=images.single_image,
                 )
             )
 
@@ -4569,6 +4747,7 @@ class AgentRunner:
                 compaction_threshold=compaction_threshold,
                 pricer=images.pricer,
                 vision=images.vision,
+                single_image=images.single_image,
             )
         )
         system_tokens = overhead_tokens(
@@ -4667,6 +4846,7 @@ class AgentRunner:
             manual=manual,
             pricer=images.pricer,
             vision=images.vision,
+            single_image=images.single_image,
             mid_turn=mid_turn,
             slipped=slipped,
         )
@@ -4688,6 +4868,7 @@ class AgentRunner:
         manual: bool = False,
         pricer: Optional[ImagePricer] = None,
         vision: bool = True,
+        single_image: bool = False,
         mid_turn: Optional[MidTurnSource] = None,
         slipped: Optional[TurnSlipped] = None,
     ):
@@ -4716,19 +4897,18 @@ class AgentRunner:
         counter in real tokens (``real_token_count``), and ``overhead`` (the
         request's system prompt, tool schemas and KB additions) enters the
         trigger and the keep. Each image costs what ``pricer`` (the loaded
-        model's) gives it, and one the request does not carry -- the
-        stale-image strip, every image when ``vision`` is False -- counts as
-        its marker. ``manual`` builds the ``/compact`` variant
+        model's) gives it, and one the request does not carry -- all but the
+        last when the model reads one image per request (``single_image``),
+        every image when ``vision`` is False -- counts as its marker; the
+        summary reads the images of the part it absorbs on the same terms
+        (``_acreate_summary``). ``manual`` builds the ``/compact`` variant
         (``acompact``): the caller picks the cutoff, and a summary that
         cannot be written fails instead of degrading. ``mid_turn`` is where
         the messages sent while a conversation turn answers come from, taken
         in at its tool boundaries, and ``slipped`` the turn's registry of
         the ones that slipped in (``src.agents.mid_turn``).
         """
-        from src.agents.middleware import (
-            _StripStaleImagesMiddleware,
-            _StripStaleToolResults,
-        )
+        from src.agents.middleware import _StripStaleToolResults
 
         allocated_window, working_window = self._compaction_windows(memory_budget)
         keep = (
@@ -4737,7 +4917,6 @@ class AgentRunner:
             else ("messages", SUMMARY_KEEP_MESSAGES)
         )
         return [
-            _StripStaleImagesMiddleware(),
             _StripStaleToolResults(),
             _summarization_middleware_class()(
                 model=model,
@@ -4755,6 +4934,7 @@ class AgentRunner:
                 manual=manual,
                 pricer=pricer,
                 vision=vision,
+                single_image=single_image,
                 mid_turn=mid_turn,
                 slipped=slipped,
             ),
@@ -4846,6 +5026,7 @@ class AgentRunner:
                 compaction_threshold=compaction_threshold,
                 pricer=images.pricer if images is not None else None,
                 vision=images.vision if images is not None else True,
+                single_image=images.single_image if images is not None else False,
             )
         )
         return projection.projected_tokens, projection.conversation_tokens

@@ -582,15 +582,14 @@ async def test_kb_merge_preserves_image_parts(monkeypatch):
 
 async def test_latest_image_carried_forward_on_followup(monkeypatch):
     """Turn 1 sends an image; turn 2 is text-only. Turn 2's model call STILL
-    carries turn 1's image (the most recent one), so a user can ask follow-ups
-    about it without re-attaching — while context stays bounded to one turn's
-    images (option B)."""
+    carries turn 1's image, so a user can ask follow-ups about it without
+    re-attaching it."""
     fake = _RecordingModel(messages=iter([AIMessage(content="r1"), AIMessage(content="r2")]))
     _patch_model(monkeypatch, fake)
     runner = AgentRunner(checkpointer=InMemorySaver())
 
-    # supports_vision=True so ONLY the stale-image middleware is exercised
-    # (anything else would add _StripImagesForTextModel too since #212).
+    # supports_vision=True: a model that sees images keeps every one of them
+    # (anything else would add _StripImagesForTextModel since #212).
     async for _ in runner.astream_text(
         llm=_Llm(),
         user_message=[{"type": "text", "text": "see this"}, _IMG],
@@ -624,47 +623,66 @@ async def test_latest_image_carried_forward_on_followup(monkeypatch):
     )
 
 
-async def test_only_latest_image_kept_across_two_image_turns(monkeypatch):
-    """Two image-bearing turns: only the MOST RECENT image survives; the older one
-    collapses to an [image] marker, so context never accrues more than one turn's
-    images (option B, bounded)."""
+_IMG_2 = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAAN2"}}
+_IMG_3 = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAAN3"}}
+
+
+def _urls(message) -> list:
+    content = message.content
+    if not isinstance(content, list):
+        return []
+    return [p["image_url"]["url"] for p in content if p.get("type") == "image_url"]
+
+
+async def _two_image_turns(monkeypatch, thread_id, second_images):
     fake = _RecordingModel(messages=iter([AIMessage(content="r1"), AIMessage(content="r2")]))
     _patch_model(monkeypatch, fake)
     runner = AgentRunner(checkpointer=InMemorySaver())
-
-    async for _ in runner.astream_text(
-        llm=_Llm(),
-        user_message=[{"type": "text", "text": "first pic"}, _IMG],
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="c-two",
-        summarize=True,
-        supports_vision=True,
-        compaction_threshold=80,
+    events = []
+    for content in (
+        [{"type": "text", "text": "first pic"}, _IMG],
+        [{"type": "text", "text": "second pic"}, *second_images],
     ):
-        pass
-    async for _ in runner.astream_text(
-        llm=_Llm(),
-        user_message=[{"type": "text", "text": "second pic"}, _IMG],
-        system_prompt="s",
-        params=_PARAMS,
-        thread_id="c-two",
-        summarize=True,
-        supports_vision=True,
-        compaction_threshold=80,
-    ):
-        pass
+        async for chunk in runner.astream_text(
+            llm=_Llm(),
+            user_message=content,
+            system_prompt="s",
+            params=_PARAMS,
+            thread_id=thread_id,
+            summarize=True,
+            supports_vision=True,
+            compaction_threshold=80,
+        ):
+            events.append(chunk)
+    return fake.received[-1], events
 
-    second_call = fake.received[-1]
+
+async def test_every_image_stays_in_the_request_until_a_summary_absorbs_it(monkeypatch):
+    """Two image-bearing turns: the second request carries BOTH images, each
+    on the message it came with; nothing but a summary takes an image out."""
+    second_call, _events = await _two_image_turns(monkeypatch, "c-two", [_IMG_2])
+
     humans = [m for m in second_call if m.type == "human"]
-    # Older image turn -> collapsed to an [image] marker (no image_url).
-    first = humans[0]
-    assert isinstance(first.content, str)
-    assert "[image]" in first.content and "first pic" in first.content
-    # Most recent image turn -> image kept.
-    last = humans[-1]
-    assert isinstance(last.content, list)
-    assert any(p.get("type") == "image_url" for p in last.content)
+    assert [_urls(m) for m in humans] == [[_IMG["image_url"]["url"]], [_IMG_2["image_url"]["url"]]]
+    assert any(p.get("text") == "first pic" for p in humans[0].content)
+
+
+async def test_a_model_that_reads_one_image_is_sent_only_the_last(monkeypatch):
+    """A family whose server takes one image per request (mlx-vlm's
+    single-image models) is sent the last image only: every other one goes as
+    its ``[image]`` marker, on its own message -- the second image of the
+    last message included -- and the turns stay healthy."""
+    monkeypatch.setattr(
+        _FakeEngine, "model_reads_one_image", classmethod(lambda cls, link: True), raising=False
+    )
+    second_call, events = await _two_image_turns(monkeypatch, "c-one", [_IMG_2, _IMG_3])
+
+    humans = [m for m in second_call if m.type == "human"]
+    assert [_urls(m) for m in humans] == [[], [_IMG_3["image_url"]["url"]]]
+    assert "[image]" in humans[0].content and "first pic" in humans[0].content
+    texts = [p.get("text") for p in humans[1].content if p.get("type") == "text"]
+    assert texts == ["second pic", "[image]"]
+    assert len(second_call) >= 4 and not any(ERROR_SENTINEL in repr(e) for e in events)
 
 
 async def test_images_stripped_for_non_vision_model(monkeypatch):
