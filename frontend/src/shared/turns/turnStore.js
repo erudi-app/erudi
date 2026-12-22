@@ -53,8 +53,10 @@ let injectedFetcher = null;
 // otherwise — read at call time, so a test that partially mocks the API
 // client without streaming never touches it.
 const request = (...args) => (injectedFetcher ?? tracedFetch)(...args);
-export function configureTurnStore({ fetcher: injected } = {}) {
+export function configureTurnStore({ fetcher: injected, deleteTimeoutMs, replayGiveUpMs } = {}) {
   injectedFetcher = injected ?? null;
+  deleteTimeout = deleteTimeoutMs ?? DELETE_TIMEOUT_MS;
+  replayGiveUp = replayGiveUpMs ?? REPLAY_GIVE_UP_MS;
 }
 
 // id -> mutable record (internal). Snapshots are immutable per id: a flush
@@ -335,10 +337,11 @@ const droppedConversations = new Set();
 
 // The rows whose DELETE failed (or was due while the backend restarted):
 // asked again when the backend is back, before any message is sent, and on a
-// timer while a message waits on one (`scheduleReplay`). Each maps to what
-// hears the backend's late answer (null when nobody waits for it): a message
-// the user took out of the queue comes back into the composer once it is
-// decided.
+// timer while a message waits on one (`scheduleReplay`). Each maps to
+// `{onLateAnswer, since}`: what hears the backend's late answer (null when
+// nobody waits for it: a message the user took out of the queue comes back
+// into the composer once it is decided) and when it was first left
+// unanswered.
 const pendingDeletes = new Map();
 let retryingDeletes = null;
 // A replay was asked while one was running: it runs one more pass.
@@ -347,30 +350,57 @@ let replayAgain = false;
 const REPLAY_DELAYS_MS = [250, 500, 1000, 2000, 5000];
 let replayTimer = null;
 let replayAttempt = 0;
+// A DELETE that has not answered after this long is abandoned: it counts as
+// no answer (its row is asked for again).
+const DELETE_TIMEOUT_MS = 10000;
+let deleteTimeout = DELETE_TIMEOUT_MS;
+// A message waits on its DELETE this long at most: then it comes back into
+// the composer all the same (a duplicate the user can see beats a lost
+// message), and its row is no longer asked for by the timer.
+const REPLAY_GIVE_UP_MS = 60000;
+let replayGiveUp = REPLAY_GIVE_UP_MS;
+// +1 at every reset of the store: a replay or a timer of an earlier store
+// touches nothing of the new one.
+let storeGeneration = 0;
 
-const somebodyWaits = () => [...pendingDeletes.values()].some(Boolean);
+const somebodyWaits = () => [...pendingDeletes.values()].some((entry) => entry.onLateAnswer);
 
 // What a DELETE of a mirror row answers (`{"deleted": bool}`): "deleted"
 // (the message was still queued, its row is gone now), "gone" (the backend
 // no longer held it: it was sent, slipped into the answer being written, or
-// put back by a settle), or "pending" (no answer: asked again later). A body
-// that does not say `false` counts as deleted, so a message is never lost.
+// put back by a settle), or "pending" (no answer: an error, a status that is
+// not a success, whatever it is, or no answer within `deleteTimeout`; asked
+// again later). A body that does not say `false` counts as deleted, so a
+// message is never lost.
 async function deleteMirrorRow(queueId, onLateAnswer = null) {
+  const generation = storeGeneration;
   const keepPending = () => {
-    pendingDeletes.set(queueId, onLateAnswer ?? pendingDeletes.get(queueId) ?? null);
+    if (generation !== storeGeneration) {
+      return "pending";
+    }
+    const known = pendingDeletes.get(queueId);
+    pendingDeletes.set(queueId, {
+      onLateAnswer: onLateAnswer ?? known?.onLateAnswer ?? null,
+      since: known?.since ?? Date.now(),
+    });
     scheduleReplay();
     return "pending";
   };
   if (backendGate) {
     return keepPending();
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deleteTimeout);
   try {
     const res = await request(`${API_BASE_URL}/conversations/queue/${queueId}`, {
       method: "DELETE",
+      signal: controller.signal,
     });
     if (res.ok) {
-      pendingDeletes.delete(queueId);
       const body = typeof res.json === "function" ? await res.json().catch(() => null) : null;
+      if (generation === storeGeneration) {
+        pendingDeletes.delete(queueId);
+      }
       return body?.deleted === false ? "gone" : "deleted";
     }
     if (!pendingDeletes.has(queueId)) {
@@ -380,10 +410,28 @@ async function deleteMirrorRow(queueId, onLateAnswer = null) {
     if (!pendingDeletes.has(queueId)) {
       log.warn(`Queued message ${queueId} could not be removed yet`, error);
     }
+  } finally {
+    clearTimeout(timer);
   }
   // Asked again later; should the app quit first, the next start puts the
   // message back in its conversation as a sent message without an answer.
   return keepPending();
+}
+
+// A message that waited on its DELETE longer than `replayGiveUp` comes back
+// (its late answer is "given_up"), with one WARNING; its row is no longer
+// asked for.
+function giveUpOldDeletes() {
+  const now = Date.now();
+  for (const [queueId, entry] of [...pendingDeletes]) {
+    if (entry.onLateAnswer && now - entry.since >= replayGiveUp) {
+      pendingDeletes.delete(queueId);
+      log.warn(
+        `Queued message ${queueId} could not be removed for ${Math.round(replayGiveUp / 1000)} s: given back all the same`
+      );
+      entry.onLateAnswer("given_up");
+    }
+  }
 }
 
 /**
@@ -391,6 +439,7 @@ async function deleteMirrorRow(queueId, onLateAnswer = null) {
  * call while a replay runs is not lost: that replay runs one more pass.
  */
 function retryPendingDeletes() {
+  giveUpOldDeletes();
   if (pendingDeletes.size === 0 || backendGate) {
     return Promise.resolve();
   }
@@ -398,23 +447,43 @@ function retryPendingDeletes() {
     replayAgain = true;
     return retryingDeletes;
   }
-  retryingDeletes = (async () => {
+  const generation = storeGeneration;
+  const run = (async () => {
     do {
       replayAgain = false;
-      for (const [queueId, onLateAnswer] of [...pendingDeletes]) {
-        if (backendGate) {
-          return;
+      for (const [queueId, entry] of [...pendingDeletes]) {
+        if (backendGate || generation !== storeGeneration || !pendingDeletes.has(queueId)) {
+          continue;
         }
         const outcome = await deleteMirrorRow(queueId);
-        if (outcome !== "pending") {
-          onLateAnswer?.(outcome);
+        if (outcome !== "pending" && generation === storeGeneration) {
+          entry.onLateAnswer?.(outcome);
         }
       }
-    } while (replayAgain && pendingDeletes.size > 0);
+      if (generation === storeGeneration) {
+        giveUpOldDeletes();
+      }
+    } while (generation === storeGeneration && replayAgain && pendingDeletes.size > 0);
   })().finally(() => {
-    retryingDeletes = null;
+    if (retryingDeletes === run) {
+      retryingDeletes = null;
+    }
   });
-  return retryingDeletes;
+  retryingDeletes = run;
+  return run;
+}
+
+// Before a message is sent, the rows a failed DELETE left behind are asked
+// for again, for at most `deleteTimeout`: a DELETE that hangs never holds a
+// message (the replay goes on behind it).
+function retryPendingDeletesBriefly() {
+  let timer;
+  return Promise.race([
+    retryPendingDeletes(),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, deleteTimeout);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 // While a message waits on a DELETE that got no answer, it is asked again on
@@ -431,16 +500,21 @@ function scheduleReplay() {
   }
   const delay = REPLAY_DELAYS_MS[Math.min(replayAttempt, REPLAY_DELAYS_MS.length - 1)];
   replayAttempt += 1;
-  replayTimer = setTimeout(async () => {
+  const generation = storeGeneration;
+  const timer = setTimeout(async () => {
     try {
+      giveUpOldDeletes();
       await retryPendingDeletes();
     } catch (error) {
       log.error("Asking again for the queued messages' removal failed", error);
     } finally {
-      replayTimer = null;
-      scheduleReplay();
+      if (generation === storeGeneration && replayTimer === timer) {
+        replayTimer = null;
+        scheduleReplay();
+      }
     }
   }, delay);
+  replayTimer = timer;
 }
 
 function mirrorQueuedItem(record, item) {
@@ -527,7 +601,7 @@ const withdraw = (item) => {
 // images included ("slippedBack"). Without an answer, the replay decides: a
 // late `false` may be the replay of a DELETE that committed and whose answer
 // was lost, so a late answer gives the message back (a duplicate the user can
-// see, never a loss), unless
+// see, never a loss), as does a wait given up (`giveUpOldDeletes`), unless
 // the answer's stream said it slipped in (`user_injected`): it is shown
 // there already. The item stays known by its row's name
 // (`record.withdrawn`), so a `user_injected` naming it finds its record.
@@ -578,6 +652,10 @@ function decideOne(record, item, { slippedComesBack = false } = {}) {
 // Whether a decision gives the message back.
 const comesBack = (outcome) => outcome === "back" || outcome === "slippedBack";
 
+// Whether `record` is still the store's: a conversation dropped or a store
+// reset meanwhile gets nothing back.
+const alive = (record) => !record.dropped && records.get(record.id) === record;
+
 // A message taken out of the queue was no longer queued in the backend: it is
 // in the conversation now. Nothing is said; the page reads the rows again.
 function sentMeanwhile(record, item) {
@@ -600,7 +678,7 @@ function chainHandBack(record, decisions, contentsOf) {
     .then(() => Promise.all(decisions))
     .then((outcomes) => {
       const back = contentsOf(outcomes);
-      if (back.length > 0) {
+      if (back.length > 0 && alive(record)) {
         queueRestore(record.id, composerContentOf(back));
       }
     })
@@ -1338,8 +1416,9 @@ async function dispatch(record, item) {
   if (item.mirror) {
     await item.mirror;
   }
-  // Rows a failed DELETE left behind go before anything new is sent.
-  await retryPendingDeletes();
+  // Rows a failed DELETE left behind go before anything new is sent (for a
+  // bounded time: a DELETE that hangs never holds the message).
+  await retryPendingDeletesBriefly();
   if (item.cancelled || record.dropped) {
     release();
     return;
@@ -2301,10 +2380,14 @@ export function resetTurnStore() {
   pendingDeletes.clear();
   knownQueueIds.clear();
   droppedConversations.clear();
+  storeGeneration += 1;
   clearTimeout(replayTimer);
   replayTimer = null;
   replayAttempt = 0;
   replayAgain = false;
+  retryingDeletes = null;
+  deleteTimeout = DELETE_TIMEOUT_MS;
+  replayGiveUp = REPLAY_GIVE_UP_MS;
   restartCuts.clear();
   backendGate?.open();
   backendGate = null;

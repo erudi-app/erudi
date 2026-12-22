@@ -1152,21 +1152,33 @@ no notice is shown, and the page reads the conversation again, where the message
 one (one INFO line, `... was already in the conversation: not given back`). A body that does not
 say `false` counts as deleted.
 
-- **Unanswered DELETEs.** A DELETE that gets no answer (the backend unreachable, restarting, or busy:
-  a 5xx such as `503 DATABASE_BUSY`) is asked again on a timer while a message waits on it (after
-  250 ms, then backing off to every 5 s), as well as before the next message is sent and when the
-  backend is ready again. A replay asked while another runs gets one more pass. The answer of a
-  replay always gives the message back, `false` included: the first DELETE may have committed
-  and lost its answer, and a duplicate the user can see is better than a lost message.
+- **Unanswered DELETEs.** A DELETE counts as unanswered when it fails, when it answers any status
+  that is not a success (a 5xx such as `503 DATABASE_BUSY`, a 4xx alike), or when it has not
+  answered within 10 s (the request is then aborted). It is asked again on a timer while a message
+  waits on it (after 250 ms, then backing off to every 5 s), as well as before the next message is
+  sent and when the backend is ready again. A replay asked while another runs gets one more pass.
+  The answer of a replay gives the message back, `false` included: the first DELETE may have
+  committed and lost its answer, and a duplicate the user can see is better than a lost message;
+  only a message the answer's stream showed as slipped in (`user_injected`) is not given back a
+  second time. A message waits on its DELETE for one minute at most: it then comes back all the
+  same, with one WARNING (`... could not be removed for 60 s: given back all the same`), and its row
+  is no longer asked for by the timer. Before a message is sent, the replay holds it for 10 s at
+  most: a DELETE that hangs never holds the queue.
 - **Order.** The messages taken out together come back together, once every DELETE has answered,
   and the hand-backs of one conversation land in the order the messages left, whatever order
   their DELETEs answer in.
 - **Take back my message.** The backend's retract removes the live question and every row after it,
-  the messages that slipped into its answer included: those come back too, right after the
-  taken-back message, and a queued message answered `false` (it slipped into that answer) comes
-  back with the others. The take-back waits for the queued messages' DELETEs at most 1.5 s
-  (`TAKE_BACK_DECISION_MS`); a message still undecided then, and the ones after it, come back on
-  their own once decided, and the conversation is never held meanwhile.
+  the messages that slipped into its answer included, with the pasted images of every question it
+  removes: those messages come back too, right after the taken-back message, with the paths of
+  their pasted images emptied (the composer saves them again from their bytes), and a queued
+  message answered `false` (it slipped into that answer) comes back with the others, likewise. A
+  message that slipped in comes back with its whole record: the window's own when it had queued it
+  (taken out of the queue just before included), otherwise the one its stored content's markers
+  name (its documents, and its images read again from their files). The take-back waits for the
+  queued messages' DELETEs at most 1.5 s (`TAKE_BACK_DECISION_MS`); a message still undecided then,
+  and the ones after it, come back on their own once decided, and the conversation is never held
+  meanwhile. The take-back's own restore does not wait for a hand-back of the conversation asked
+  before it and still undecided: that one lands after it.
 
 **Rows the window does not know.** When a conversation opens (and again when the backend is
 back), and at the start of each of its turns, the renderer reads its queue (`GET
@@ -1207,8 +1219,10 @@ regenerate and take-back treat it like any other. The renderer reads it from the
 sent once the rows are committed. For each item (`injectQueued` in the turn store):
 
 - the queued message named by `queue_id` leaves the queue: it is never sent again and its mirror
-  row, consumed by the backend, is not deleted. A message the window no longer holds (taken out
-  while its DELETE was on its way) shows from the event's `content`;
+  row, consumed by the backend, is not deleted. A message taken out of the queue while its DELETE
+  was on its way keeps the window's record, and the late answer of that DELETE gives nothing back;
+  a message the window never held shows from the event's `content` (the row's stored content,
+  markers included);
 - its bubble shows between the question of the answer being written and that answer, where a
   reload puts it (row ids increase), and the typing indicator goes on: the event is not the model
   speaking;
