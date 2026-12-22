@@ -363,7 +363,11 @@ def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes
     smoke = yaml.safe_load(
         (root / ".github/workflows/app-build-smoke.yml").read_text(encoding="utf-8")
     )
-    job = next(iter(smoke["jobs"].values()))
+    (job,) = [
+        job
+        for job in smoke["jobs"].values()
+        if any(leg["dist_script"] == "dist:mac" for leg in job["strategy"]["matrix"]["include"])
+    ]
     mac = next(
         leg for leg in job["strategy"]["matrix"]["include"] if leg["dist_script"] == "dist:mac"
     )

@@ -3,21 +3,21 @@
     "edit_message": {
       "description": "Edit any message after the last compaction, a slipped-in one included: it and everything after it leave the conversation and the model's memory, and the conversation goes on from the edited message.",
       "release": "1.5.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-5"],
       "scenarios": ["CH-E1", "CH-E2", "CH-E3", "CH-E4", "CH-E5", "CH-Z1"]
     },
     "regenerate_any_answer": {
       "description": "Regenerate any answer after the last compaction, not only the last one: everything after its message leaves, and the message is sent again word for word.",
       "release": "1.5.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-5"],
       "scenarios": ["CH-R1", "CH-R2", "CH-R3", "CH-Z1"]
     },
     "take_back_last": {
       "description": "Take back the last exchange: the last message and everything after it leave the screen and the model's memory, and the message returns to the input with its images and documents.",
       "release": "1.5.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-3", "PR-5"],
       "scenarios": ["CH-T1", "CH-T2", "CH-T3"]
     },

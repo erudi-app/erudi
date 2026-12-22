@@ -47,7 +47,9 @@ needs no working driver. The preference is inert on Apple Silicon, so the
 Settings page shows the **Inference engine** card only on a machine currently running the
 CUDA engine, or one already pinned to the processor from CUDA — never on Apple Silicon,
 whatever the stored value. It is read once per boot, so changing it in Settings restarts
-the backend.
+the backend. A preference that cannot be read (the database fails the read) never stops
+the boot: the detected engine stays, and the backend log carries one `WARNING` with the
+reason.
 
 The chosen engine is logged at startup (`Engine chosen: ...`).
 

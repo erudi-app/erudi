@@ -18,6 +18,7 @@ export default function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onClose,
+  testId,
 }) {
   const { t } = useTranslation();
   // A ref, not state: the closing dialog keeps the handlers of its last
@@ -40,6 +41,7 @@ export default function ConfirmDialog({
       <div className="flex justify-end gap-2">
         <button
           type="button"
+          data-testid={testId ? `${testId}-cancel` : undefined}
           onClick={onClose}
           className="rounded-xl px-4 py-2 text-sm font-semibold bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 text-gray-100 transition"
         >
@@ -47,6 +49,7 @@ export default function ConfirmDialog({
         </button>
         <button
           type="button"
+          data-testid={testId ? `${testId}-confirm` : undefined}
           onClick={confirm}
           className="rounded-xl px-4 py-2 text-sm font-semibold bg-emerald-500/80 hover:bg-emerald-500 border border-emerald-400/40 text-white transition"
         >
@@ -64,4 +67,6 @@ ConfirmDialog.propTypes = {
   confirmLabel: PropTypes.string.isRequired,
   onConfirm: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
+  // Names the buttons for the end-to-end suite: `<testId>-cancel`, `<testId>-confirm`.
+  testId: PropTypes.string,
 };

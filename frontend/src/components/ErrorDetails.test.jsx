@@ -85,6 +85,14 @@ describe("ErrorDetails", () => {
     expect(document.getElementById(panelId)).not.toBeNull();
   });
 
+  it("names its control and its cause for the end-to-end suite", () => {
+    render(<ErrorDetails detail={cause} />);
+    expect(screen.getByTestId("error-details")).toBeTruthy();
+    expect(screen.queryByTestId("error-details-text")).toBeNull();
+    fireEvent.click(screen.getByTestId("error-details-toggle"));
+    expect(screen.getByTestId("error-details-text").textContent).toBe(cause.text);
+  });
+
   it("omits the request id line when the request had none", () => {
     render(<ErrorDetails detail={{ ...cause, request_id: "-" }} />);
 

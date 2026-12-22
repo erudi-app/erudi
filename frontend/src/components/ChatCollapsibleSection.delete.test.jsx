@@ -54,7 +54,8 @@ describe("ChatCollapsibleSection delete (#228)", () => {
 
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalled());
+    expect(await screen.findByText(/^Deleting conversation failed: /)).toBeTruthy();
+    expect(window.alert).not.toHaveBeenCalled();
     expect(getDraft("7").text).toBe("unsent");
 
     tracedFetchMock.mockResolvedValue({ ok: true });
@@ -159,7 +160,8 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-    await waitFor(() => expect(window.alert).toHaveBeenCalled());
+    expect(await screen.findByText(/^Deleting conversation failed: /)).toBeTruthy();
+    expect(window.alert).not.toHaveBeenCalled();
     // The live answer was aborted (the backend's delete needed it), but the
     // queued message was not lost: the failed delete dropped nothing, and
     // the held message dispatches once the failure is known.

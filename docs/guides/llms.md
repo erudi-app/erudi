@@ -135,8 +135,18 @@ curl -X POST http://127.0.0.1:27182/erudi/llms/download/huggingface \
       }'
 ```
 
-`HFDownloadRequest` fields: `link` (required), `name`, `type`, `param_size`, `quantized`
+`HFDownloadRequest` fields: `link` (required, an `owner/name` Hugging Face repo id: each part
+letters, digits, `_`, `.` and `-`, starting and ending with a letter, digit or `_`; anything else,
+a URL or a newline included, is refused with `422`), `name`, `type`, `param_size`, `quantized`
 (default `true`), `category` (default `general`), `published_at` (ISO date of the hit, optional).
+
+The placeholder row's `model_metadata` starts with a `Model ID: <link>` line, followed by a
+`Created:` line when `published_at` reads as a date.
+
+Either way, the placeholder's `model_metadata` ends with a `Source Repo: <repo>` line naming the
+repository the weights are downloaded from (`remote_model_link`: the catalog row's quant, or the
+repo id given by link). Once the download is installed the row's `link` is its local folder, so
+these lines are what name its Hugging Face repositories (see [Installed models](#installed-models)).
 
 ### The format gate
 
@@ -334,6 +344,26 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
 | `sampling_defaults` | Resolved per-model temperature, `top_p`, repetition penalty, the fallback `max_tokens` and the `max_tokens_cap` it is clamped to (both only matter when the engine cannot report its window — see [Output budget](conversations.md#output-budget)), plus the `source` that produced them |
 | `context_window` | The model's trained context window in tokens (`generation_hints.context_length`); `null` when unknown |
 | `allocated_context_window` | The window the engine's loaded child actually runs with; non-null only for the currently loaded model, resolved live and never persisted (see [Context windows](../dev/architecture/engines.md#context-windows)) |
+
+The Models page marks a catalog or search card as installed (its button reads "Installed" and
+offers no second download) when it shares a Hugging Face repository with an installed row
+(`modelRepoKeys` and `isInstalledIn` in `frontend/src/utils/modelCatalog.js`, compared
+case-insensitively). Each side answers to several repositories:
+
+- an installed row: its `Model ID:` line (a catalog download copies its catalog row's: the base
+  repository for a curated base row, the repository itself for a community row; a by-link download
+  writes the repository it fetched) and its `Source Repo:` line (the repository its weights came
+  from);
+- a catalog card: its `Model ID:` line and its `link` (the quant a download fetches);
+- a search hit: its `link`.
+
+So a curated base installed from the catalog marks its catalog card and the search card of the
+quant it downloaded, and a quant downloaded by link marks its search card and the catalog card that
+downloads that quant. A KB assistant carries a copy of its base's metadata, so its base's cards
+read installed too. A row whose weights are gone (`weights_available` is `false`: an orphaned KB
+assistant, a model folder removed by hand) marks no card, so the download that brings the weights
+back stays offered. A model installed before the `Model ID:` line of by-link downloads and the
+`Source Repo:` line were written carries neither of them, and is not backfilled.
 
 KB assistants are ordinary rows flagged with `is_attached_to_kb` and a `kb_id`. They carry a **copy**
 of their base model's `link`, so they share the weights on disk.

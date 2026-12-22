@@ -555,13 +555,20 @@ def _start_download(
     placeholder/job/enqueue logic lives in exactly one place. ``remote_link`` is the
     HF repo id actually fetched; ``remote_model_id`` is the catalog id (by-id) or the
     repo id (by-link), for traceability on the job.
+
+    The placeholder's metadata gains a ``Source Repo: <remote_link>`` line:
+    the repository the weights come from. With the ``Model ID:`` line (the
+    repository the card stands for, a curated row's base) it joins the
+    installed row back to both cards of the Models page (#348), since its
+    ``link`` becomes the local folder.
     """
+    source_line = f"Source Repo: {remote_link}"
     local_llm = llm_repo.create(
         name=name,
         local=2,
         type=type,
         description=description,
-        model_metadata=model_metadata,
+        model_metadata=f"{model_metadata}\n{source_line}" if model_metadata else source_line,
         quantized=quantized,
         param_size=param_size,
         category=category,
@@ -1316,14 +1323,20 @@ async def download_llm_route(
         raise DatabaseException("Failed to start download", trace=str(e))
 
 
-def _created_metadata(published_at: Optional[str]) -> Optional[str]:
-    """A ``Created:`` metadata line for a by-link download, or None.
+def _by_link_metadata(link: str, published_at: Optional[str]) -> str:
+    """The metadata a by-link download starts with.
 
-    Only a value that reads back as a date is stored, so a bad client value
-    never becomes a wrong card date."""
-    if published_at_from_metadata(f"Created: {published_at}") is None:
-        return None
-    return f"Created: {published_at}"
+    ``Model ID:`` names the Hub repository the download fetches: the row's
+    ``link`` becomes its local folder, and this line is what joins the
+    installed model back to that repository's search card (#348), the way a
+    catalog download keeps the line it copies from its catalog row. A
+    ``Created:`` line follows when the search hit carried a date (#561); only
+    a value that reads back as a date is stored, so a bad client value never
+    becomes a wrong card date."""
+    lines = [f"Model ID: {link}"]
+    if published_at_from_metadata(f"Created: {published_at}") is not None:
+        lines.append(f"Created: {published_at}")
+    return "\n".join(lines)
 
 
 @router.post(
@@ -1360,8 +1373,9 @@ async def download_huggingface_route(
             name=name,
             type=type_,
             description=None,
-            # The date the search hit showed stays on the downloaded card (#561).
-            model_metadata=_created_metadata(payload.published_at),
+            # The repository joins the installed row to its search card (#348);
+            # the date the search hit showed stays on the downloaded card (#561).
+            model_metadata=_by_link_metadata(payload.link, payload.published_at),
             quantized=payload.quantized,
             param_size=payload.param_size,
             category=payload.category,

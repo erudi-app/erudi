@@ -800,11 +800,13 @@ async def query_and_respond(
         StreamingResponse: NDJSON event stream (application/x-ndjson), one event
             per line as the turn produces it, for real-time display in frontend.
 
-    With ``regenerate: true`` (the question's row id in
+    With ``regenerate: true`` (the row id of the answer's source message in
     ``regenerate_user_message_id``, a new ``client_turn_id``, no question),
-    the named question and everything after it are removed from both stores
-    and the question runs again as this turn, rebuilt from its stored row
-    (``ConversationService._take_back_for_regenerate``).
+    the named message and everything after it -- later messages included --
+    are removed from both stores and the message runs again as this turn,
+    rebuilt from its stored row
+    (``ConversationService._take_back_for_regenerate``). Its star is kept;
+    the title is never touched.
 
     With ``edit_of_message_id`` (the edited row's id, a new
     ``client_turn_id``, and the edited content like a normal send), the named
@@ -819,9 +821,11 @@ async def query_and_respond(
             payload's ``client_turn_id`` already names a turn of this
             conversation, or 409 (``reason: queue_item_gone``) when its
             ``queue_id`` names no message queued in it; for a regenerate, 409
-            (``reason: nothing_to_regenerate``) when the named question is no
-            user row of the conversation, 409 (``reason: not_last_turn``) when
-            another question follows it; for an edit, 409 (``reason:
+            (``reason: nothing_to_regenerate``) when the named message is no
+            user row of the conversation, 409 (``reason: summarized_zone``)
+            when its row is above the summarized-zone boundary, 409 (``reason:
+            history_unclear``) when it has no turn name and another message
+            follows it; for an edit, 409 (``reason:
             nothing_to_edit``) when the named message is no user row of the
             conversation, 409 (``reason: summarized_zone``) when its row is
             above the summarized-zone boundary, 409 (``reason:

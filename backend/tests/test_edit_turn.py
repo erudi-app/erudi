@@ -243,8 +243,9 @@ class TestSummarizedZone:
         the question of the turn whose answer carries the last marker is
         frozen -- whether the marker was written by the compaction (its turn
         kept) or moved there by a take-back (its turn absorbed) cannot be
-        told from the table. The marker row itself is not below the marker:
-        regenerating that answer (PR-2) stays allowed."""
+        told from the table. The marker row itself is not below the marker;
+        regenerating that answer follows the zone rule of its source message
+        (the question above, frozen here)."""
         rows = [_Row(1, "user"), _Row(2, "llm", [COMPACTION_MARKER])]
         assert in_summarized_zone(rows, 1) is True
         assert in_summarized_zone(rows, 2) is False
@@ -1038,7 +1039,7 @@ def _break_table_write_once(monkeypatch):
     """The edit's table transaction fails once: the thread is truncated, the
     key is set, the table never written."""
     calls = {"n": 0}
-    original = ConversationService._insert_edited_question
+    original = ConversationService._replace_question_rows
 
     def broken(self, *args, **kwargs):
         calls["n"] += 1
@@ -1046,7 +1047,7 @@ def _break_table_write_once(monkeypatch):
             raise RuntimeError("the table write broke")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(ConversationService, "_insert_edited_question", broken)
+    monkeypatch.setattr(ConversationService, "_replace_question_rows", broken)
     return calls
 
 
@@ -1264,7 +1265,8 @@ class TestPendingTruncation:
         events = await _edit(service, conversation.id, target_id, TURN_4, "q1 edited")
         elapsed = time.perf_counter() - started
 
-        assert any(e["t"] == "error" for e in events)
+        error = next(e for e in events if e["t"] == "error")
+        assert "the message was not edited" in str(error.get("detail"))
         # The clear's bound, the thread write's bound and some slack: far
         # under the (unscaled) section wait the later work would pay.
         assert elapsed < 1.5

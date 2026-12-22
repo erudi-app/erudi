@@ -306,6 +306,20 @@ describe("the mirror of a queued message", () => {
     expect(backend.queries("9")[0].body.client_turn_id).not.toBe(mirror.queue_id);
   });
 
+  it("is named in the snapshot by its row's id, so the page can say which row it waits on", async () => {
+    // The end-to-end suite waits for each queued message's row before it lets
+    // the answer go (frontend/e2e/README.md, "The mirror wait").
+    const backend = makeBackend();
+    configureTurnStore({ fetcher: backend.fetcher });
+    send("7", { question: "a" });
+    await waitForQuery(backend, "7");
+    send("7", { question: "b" });
+    await vi.waitFor(() => expect(backend.mirrors("7")).toHaveLength(1));
+    const [queued] = getSnapshot("7").queue;
+    expect(queued.queueId).toBe(backend.mirrors("7")[0].body.queue_id);
+    expect(queued.queueId).not.toBe(queued.turnId);
+  });
+
   it("is never written for an ephemeral conversation", async () => {
     const backend = makeBackend();
     configureTurnStore({ fetcher: backend.fetcher });

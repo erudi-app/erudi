@@ -606,6 +606,7 @@ function QuestionInputBody({
               {images.map((src, idx) => (
                 <div key={idx} className="relative">
                   <img
+                    data-testid="composer-image"
                     src={src}
                     alt={t("chat:composer.attachmentAlt", { index: idx + 1 })}
                     className="h-20 w-20 object-cover rounded-xl border border-white/10"
@@ -642,6 +643,7 @@ function QuestionInputBody({
               {attachments.map((attachment, idx) => (
                 <span
                   key={`${attachment.path}-${idx}`}
+                  data-testid="composer-attachment"
                   className="inline-flex items-center gap-1.5 max-w-full rounded-xl border border-white/10 bg-black/20 px-2 py-1 text-xs text-white/85"
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0 text-white/60" />
@@ -747,6 +749,7 @@ function QuestionInputBody({
           onPaste={handlePaste}
           disabled={disabled}
           data-composer-input=""
+          data-testid="composer-input"
           style={{ maxHeight: "160px" }}
           className={[
             "w-full bg-transparent px-3 md:px-4 py-3 md:py-4",
@@ -763,6 +766,7 @@ function QuestionInputBody({
             // keeps the partial answer; Enter still sends (and queues).
             <button
               onClick={onStop}
+              data-testid="composer-stop"
               className="inline-flex items-center justify-center p-2 text-white/70 hover:text-white transition"
               aria-label={effectiveStopLabel}
               title={effectiveStopLabel}
@@ -772,6 +776,7 @@ function QuestionInputBody({
           ) : (
             <button
               onClick={handleSend}
+              data-testid="composer-send"
               disabled={!canSend}
               className={[
                 "inline-flex items-center justify-center",

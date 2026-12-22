@@ -48,6 +48,18 @@ describe("QuestionInput stop mode", () => {
     expect(box().value).toBe("next question");
   });
 
+  it("names the box, Send and Stop for the end-to-end suite", () => {
+    const { rerender } = render(
+      <QuestionInput draftKey="A" onSend={vi.fn()} onStop={vi.fn()} answering={false} />
+    );
+    expect(screen.getByTestId("composer-input")).toBe(box());
+    expect(screen.getByTestId("composer-send")).toBe(screen.getByRole("button", { name: "Send" }));
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+    rerender(<QuestionInput draftKey="A" onSend={vi.fn()} onStop={vi.fn()} answering />);
+    expect(screen.getByTestId("composer-stop")).toBe(screen.getByRole("button", { name: STOP }));
+    expect(screen.queryByTestId("composer-send")).toBeNull();
+  });
+
   it("Enter still sends while answering (it queues)", () => {
     const onSend = vi.fn();
     render(<QuestionInput draftKey="A" onSend={onSend} onStop={vi.fn()} answering />);

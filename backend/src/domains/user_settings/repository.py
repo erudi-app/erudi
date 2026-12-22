@@ -250,10 +250,9 @@ def read_inference_backend() -> str:
     """The persisted inference-backend preference, on a session of its own.
 
     Used by the FastAPI lifespan, which has no request-scoped session and runs
-    BEFORE the app serves anything. A missing row, an unreadable value or a
-    database that is not ready all mean "auto": the preference exists to let
-    someone REFUSE the GPU, so anything short of an explicit refusal must keep
-    the hardware detection intact.
+    BEFORE the app serves anything. A missing row or an empty value means
+    "auto"; a failed read raises, and the lifespan step
+    (``apply_inference_backend_preference``) keeps the detected engine.
     """
     from src.database.core import SessionLocal
 
@@ -262,9 +261,6 @@ def read_inference_backend() -> str:
         settings = db.query(UserSettings).first()
         value = settings.inference_backend if settings else None
         return value or DEFAULT_INFERENCE_BACKEND
-    except Exception as e:
-        logger.warning(f"Could not read the inference backend preference: {e}")
-        return DEFAULT_INFERENCE_BACKEND
     finally:
         db.close()
 

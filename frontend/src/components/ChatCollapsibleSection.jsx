@@ -194,7 +194,7 @@ export default function ChatCollapsibleSection({
       onRename?.(id, name);
     } catch (err) {
       log.error("Conversation rename failed", failureForLog(err));
-      alert(t("chat:history.renameFailed", { error: requestErrorText(err) }));
+      setErrorMessage(t("chat:history.renameFailed", { error: requestErrorText(err) }));
     } finally {
       setEditingId(null);
     }
@@ -233,7 +233,7 @@ export default function ChatCollapsibleSection({
     } catch (err) {
       conversationDeleteFailed(id);
       log.error("Conversation delete failed", failureForLog(err));
-      alert(t("chat:history.deleteFailed", { error: requestErrorText(err) }));
+      setErrorMessage(t("chat:history.deleteFailed", { error: requestErrorText(err) }));
     } finally {
       deletesInFlight.delete(String(id));
       setEditingId(null);
@@ -288,6 +288,8 @@ export default function ChatCollapsibleSection({
         return (
           <div
             key={conv.id}
+            data-testid="conversation-row"
+            data-conversation-id={conv.id}
             onClick={() => {
               if (!isEditing) {
                 onSelect?.(conv.id);
@@ -320,7 +322,7 @@ export default function ChatCollapsibleSection({
                 className="w-full bg-transparent focus:outline-none focus:ring-0 focus:shadow-none focus:border-transparent border-b border-emerald-400"
               />
             ) : (
-              <span>{rowName(conv)}</span>
+              <span data-testid="conversation-row-name">{rowName(conv)}</span>
             )}
 
             {/* An answer is being written for this conversation, or ended
@@ -373,7 +375,6 @@ export default function ChatCollapsibleSection({
   const handleRefresh = async (e) => {
     e.stopPropagation();
     setLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 300));
     try {
       await onRefresh?.();
     } catch (err) {

@@ -218,7 +218,11 @@
     "takeBack": "Take back my message",
     "takingBack": "Taking back your message…",
     "takeBackFailed": "The take-back could not be confirmed. Your message is back in the composer; the earlier copy may still be in the thread.",
-    "regenerate": "Regenerate the answer"
+    "regenerate": "Regenerate the answer",
+    "edit": "Edit this message",
+    "takeBackLast": "Delete",
+    "takeBackLastHint": "Delete this answer and put my message back in the composer",
+    "takeBackLastMessageHint": "Delete this message and put it back in the composer"
   },
   "queue": {
     "label": "Queued",
@@ -231,14 +235,39 @@
     }
   },
   "regenerate": {
-    "not_last_turn": "This answer could not be regenerated: another message follows this question now.",
     "nothing_to_regenerate": "There is nothing to regenerate: that question is no longer in the conversation.",
+    "summarized_zone": "This message is in the summarized part of the conversation; the conversation cannot go back before a summary.",
     "turn_in_progress": "This answer could not be regenerated: the conversation is still busy. Try again when it has finished.",
     "history_unclear": "This answer could not be regenerated: the conversation's history could not be matched safely, so nothing was changed.",
     "failed": "The answer could not be regenerated; the conversation was left as it was.",
     "unsure": "The connection dropped; the answer may not have been regenerated. The thread shows its current state.",
     "waiting": "Waiting to regenerate…",
     "cancel": "Cancel"
+  },
+  "edit": {
+    "nothing_to_edit": "There is nothing to edit: that message is no longer in the conversation. Your text is back in the composer.",
+    "summarized_zone": "This message is in the summarized part of the conversation; the conversation cannot go back before a summary. Your text is back in the composer.",
+    "turn_in_progress": "This message could not be edited: the conversation is still busy. Your text is back in the composer; try again when it has finished.",
+    "history_unclear": "This message could not be edited: the conversation's history could not be matched safely, so nothing was changed. Your text is back in the composer.",
+    "failed": "The message could not be edited; the conversation was left as it was. Your text is back in the composer.",
+    "unsure": "The connection dropped; the message may not have been edited. Your text is back in the composer and the thread shows its current state.",
+    "waiting": "Waiting to send the edited message…",
+    "cancel": "Cancel"
+  },
+  "takeBackRefused": {
+    "summarized_zone": "This message is in the summarized part of the conversation; the conversation cannot go back before a summary.",
+    "not_last_turn": "This exchange is no longer the last one: nothing was deleted."
+  },
+  "editor": {
+    "label": "Edit your message",
+    "send": "Send",
+    "removeImage": "Remove image {{index}}",
+    "removeDocument": "Remove {{name}}"
+  },
+  "dropFollowing": {
+    "title": "Delete what follows?",
+    "body": "The messages that follow will be deleted.",
+    "confirm": "Confirm"
   },
   "thread": {
     "backToBottom": "Back to the latest message"
@@ -254,9 +283,7 @@
     "memory_one": "{{count}} earlier message was summarized to fit this computer's memory",
     "memory_other": "{{count}} earlier messages were summarized to fit this computer's memory",
     "memoryNoCount": "Earlier messages were summarized to fit this computer's memory",
-    "lost": "Earlier messages could not be summarized and were dropped from what the model sees.",
     "showSummary": "Show summary",
-    "showKeptSummary": "Show the summary the model keeps",
     "hideSummary": "Hide summary",
     "manual_one": "You summarized {{count}} earlier message.",
     "manual_other": "You summarized {{count}} earlier messages.",

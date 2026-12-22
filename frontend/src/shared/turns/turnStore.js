@@ -83,7 +83,9 @@ const EMPTY_SNAPSHOT = Object.freeze({
   engineFailure: null,
   titleDraft: null,
   regenerateNotice: null,
+  editNotice: null,
   retracting: null,
+  takingBack: null,
   hidden: null,
   endedSeq: 0,
   queueNotice: null,
@@ -123,6 +125,9 @@ function ensureRecord(id) {
       // Why the last regenerate wrote nothing (a REGENERATE_REFUSALS reason
       // or REGENERATE_FAILED), until the page has said it.
       regenerateNotice: null,
+      // Why the last edit wrote nothing (an EDIT_REFUSALS reason, "failed" or
+      // "unsure"), until the page has said it.
+      editNotice: null,
       // The old rows a regenerate replaced, out of the thread from the moment
       // it starts until a refetch holds the rewritten question (`coverRegenerate`):
       // per conversation, so a queued turn that settles after it cannot
@@ -144,6 +149,10 @@ function ensureRecord(id) {
       // message is read against it.
       retracting: null,
       retractGate: null,
+      // While the take-back of a finished exchange is in flight
+      // (`takeBackLast`): `{fromRowId}`, the rows the thread dims meanwhile.
+      // It holds `retractGate` too.
+      takingBack: null,
       // The highest persisted row id the backend has named for this
       // conversation (`turn` / `done` ids), raising queued turns' baselines.
       maxKnownRowId: null,
@@ -189,27 +198,45 @@ const userBubbleOf = (item) => ({
   attachmentNames: item.attachmentNames ?? item.attachmentPaths.map(baseName),
 });
 
-// The refusals of a regenerate (backend contract): each has its own notice in
-// the interface language. "failed" is this side's: the request never reached
-// the backend's checks or came back broken, and nothing was rewritten.
+// The refusals of a regenerate and of an edit (backend contract, the
+// `refused` of the stream's error event or the `detail.reason` of a 409):
+// each has its own notice in the interface language. "failed" is this side's:
+// the request never reached the backend's checks or came back broken, and
+// nothing was rewritten. A refusal is the user's gesture answered, never a
+// defect: an INFO record (docs/logging.md).
 export const REGENERATE_REFUSALS = [
-  "not_last_turn",
   "nothing_to_regenerate",
+  "summarized_zone",
   "turn_in_progress",
   "history_unclear",
 ];
+export const EDIT_REFUSALS = [
+  "nothing_to_edit",
+  "summarized_zone",
+  "turn_in_progress",
+  "history_unclear",
+];
+// The refusals of a take-back (`POST .../turns/{id}/retract`, a 409).
+export const TAKE_BACK_REFUSALS = ["not_last_turn", "summarized_zone"];
+
+// An edit or a regenerate: a turn that rewrites the conversation from one of
+// its messages (the message and everything after it leave), named by that
+// message's row.
+const isRewrite = (item) => Boolean(item.regenerate || item.edit);
+const rewriteOf = (item) => item.regenerate?.userMessageId ?? item.edit?.userMessageId ?? null;
+const refusalsOf = (item) => (item.edit ? EDIT_REFUSALS : REGENERATE_REFUSALS);
+// How the log names a rewrite.
+const rewriteKind = (item) => (item.edit ? "Edit" : "Regenerate");
 export const REGENERATE_FAILED = "failed";
 // The connection dropped after the backend answered and before it named the
 // turn: it may or may not have rewritten the thread, so the notice says so.
 export const REGENERATE_UNSURE = "unsure";
 
-// The old rows a regenerate replaces, hidden from the thread while it runs
-// and until a refetch covers it: the targeted question and everything after
-// it, up to the newest row the page knew when it was asked.
+// The old rows an edit or a regenerate replaces, hidden from the thread while
+// it runs and until a refetch covers it: the targeted message and everything
+// after it, up to the newest row the page knew when it was asked.
 const hiddenRowsOf = (item) =>
-  item.regenerate
-    ? { fromRowId: item.regenerate.userMessageId, toRowId: item.baselineRowId ?? Infinity }
-    : null;
+  isRewrite(item) ? { fromRowId: rewriteOf(item), toRowId: item.baselineRowId ?? Infinity } : null;
 
 function buildSnapshot(record) {
   const live = record.live;
@@ -233,19 +260,28 @@ function buildSnapshot(record) {
           firstReply: live.firstReply && !view.firstEventSeen,
           userMessageId: view.userMessageId,
           regenerate: Boolean(live.item.regenerate),
+          // An edit or a regenerate: Stop is its way out, never a take-back.
+          rewrite: isRewrite(live.item),
         }
       : null,
     settled: record.settled,
     queue: record.queue.map((item) => ({
       turnId: item.turnId,
+      // The name of its mirror row (`POST .../queue`), shown on its bubble.
+      queueId: item.queueId,
       user: userBubbleOf(item),
       regenerate: Boolean(item.regenerate),
+      edit: Boolean(item.edit),
+      // The row an edit or a regenerate waiting its turn rewrites from.
+      rewriteOf: rewriteOf(item),
     })),
     memoryWarning: record.memoryWarning,
     engineFailure: record.engineFailure,
     titleDraft: record.titleDraft,
     regenerateNotice: record.regenerateNotice,
+    editNotice: record.editNotice,
     retracting: record.retracting,
+    takingBack: record.takingBack,
     hidden: record.hidden,
     endedSeq: record.endedSeq,
     queueNotice: record.queueNotice,
@@ -588,9 +624,9 @@ async function runTurn(record, item) {
       await record.flusher();
     }
 
-    // A regenerate answers a question already in the conversation: never a
-    // first exchange, never titled.
-    if (!item.regenerate) {
+    // An edit or a regenerate rewrites a conversation that has messages:
+    // never a first exchange, never titled.
+    if (!isRewrite(item)) {
       // The preparation (the first-turn probe and the title) answers to its
       // own signal: Stop during it abandons the title but still sends the
       // message, so the question is persisted and carries the interrupted
@@ -631,18 +667,29 @@ async function runTurn(record, item) {
               regenerate_user_message_id: item.regenerate.userMessageId,
               client_turn_id: item.turnId,
             }
-          : {
-              question: item.question,
-              images: item.images,
-              image_paths: item.imagePaths,
-              attachments: item.attachmentPaths,
-              // The turn's id on this side (backend contract): the `turn`
-              // event echoes it with the persisted user row's id.
-              client_turn_id: item.turnId,
-              // The mirror row this message leaves, deleted with the
-              // question's write (absent for a message never mirrored).
-              queue_id: item.persisted ? item.queueId : undefined,
-            }
+          : item.edit
+            ? {
+                // The edited message's new content, sent like a message
+                // (never mirrored), in place of the message it names.
+                edit_of_message_id: item.edit.userMessageId,
+                question: item.question,
+                images: item.images,
+                image_paths: item.imagePaths,
+                attachments: item.attachmentPaths,
+                client_turn_id: item.turnId,
+              }
+            : {
+                question: item.question,
+                images: item.images,
+                image_paths: item.imagePaths,
+                attachments: item.attachmentPaths,
+                // The turn's id on this side (backend contract): the `turn`
+                // event echoes it with the persisted user row's id.
+                client_turn_id: item.turnId,
+                // The mirror row this message leaves, deleted with the
+                // question's write (absent for a message never mirrored).
+                queue_id: item.persisted ? item.queueId : undefined,
+              }
       ),
     });
     const refusal = res.ok ? null : await refusalReason(res);
@@ -670,10 +717,11 @@ async function runTurn(record, item) {
             }
             return undefined;
           }
-          // A regenerate the backend refused wrote nothing: no red bubble, a
-          // notice and the old rows back (the `done` that follows is empty).
-          if (item.regenerate && evt.t === "error" && REGENERATE_REFUSALS.includes(evt.refused)) {
-            log.info(`Regenerate in conversation ${id} refused: ${evt.refused}`);
+          // An edit or a regenerate the backend refused wrote nothing: no red
+          // bubble, a notice and the old rows back (the `done` that follows
+          // is empty).
+          if (isRewrite(item) && evt.t === "error" && refusalsOf(item).includes(evt.refused)) {
+            log.info(`${rewriteKind(item)} in conversation ${id} refused: ${evt.refused}`);
             live.refusal = evt.refused;
             return undefined;
           }
@@ -726,14 +774,16 @@ async function runTurn(record, item) {
           paint.now();
         }
       }
-    } else if (item.regenerate) {
+    } else if (isRewrite(item)) {
       // Refused by the pre-check (409 with a reason) or failed outright: the
       // backend rewrote nothing either way.
-      const reason = REGENERATE_REFUSALS.includes(refusal) ? refusal : null;
+      const reason = refusalsOf(item).includes(refusal) ? refusal : null;
       if (reason) {
-        log.info(`Regenerate in conversation ${id} refused: ${reason}`);
+        log.info(`${rewriteKind(item)} in conversation ${id} refused: ${reason}`);
       } else {
-        log.error("Server error during regenerate", { status: res.status });
+        log.error(`Server error during ${rewriteKind(item).toLowerCase()}`, {
+          status: res.status,
+        });
       }
       live.refusal = reason ?? REGENERATE_FAILED;
     } else if (refusal === QUEUE_ITEM_GONE) {
@@ -759,9 +809,9 @@ async function runTurn(record, item) {
   } catch (error) {
     if (leftByUser()) {
       log.info(`Message to conversation ${id} abandoned: the user left or deleted it`);
-    } else if (item.regenerate && !live.streamed) {
+    } else if (isRewrite(item) && !live.streamed) {
       // The request never got an answer: nothing was rewritten.
-      log.error("Failed to send the regenerate", error);
+      log.error(`Failed to send the ${rewriteKind(item).toLowerCase()}`, error);
       live.refusal = REGENERATE_FAILED;
     } else {
       // The send itself failed (the title or the POST never answered): the
@@ -843,7 +893,7 @@ function finalizeTurn(record, item, aborted) {
   const lost =
     final.sawError &&
     final.userMessageId === null &&
-    !item.regenerate &&
+    !isRewrite(item) &&
     !queueItemGone &&
     !aborted &&
     !record.dropped;
@@ -879,22 +929,30 @@ function finalizeTurn(record, item, aborted) {
   // old rows come back and the page reads them again. A refusal or a failure
   // says why; a stop the user asked for says nothing, and the question stays
   // in the thread (nothing returns to the composer).
-  if (item.regenerate && (refusal || final.userMessageId === null)) {
+  // An edit that wrote nothing ends the same way, and the content the user
+  // typed goes back into the composer, stopped or not: nothing typed is lost.
+  if (isRewrite(item) && (refusal || final.userMessageId === null)) {
     record.settled = null;
     record.hidden = null;
     // A stop the user asked for wins over any refusal or failure: it says
     // nothing. A dropped connection after the backend answered is not known
     // to have changed nothing.
     const userStopped = aborted || stopRequested;
-    record.regenerateNotice = userStopped
+    const notice = userStopped
       ? null
       : (refusal ?? (final.sawError ? (streamed ? REGENERATE_UNSURE : REGENERATE_FAILED) : null));
+    if (item.edit) {
+      record.editNotice = notice;
+      queueRestore(record.id, composerContentOf([composerItemOf(item)]));
+    } else {
+      record.regenerateNotice = notice;
+    }
     record.endedSeq += 1;
     record.unseen = null;
     publish(record.id);
     return;
   }
-  if (item.regenerate) {
+  if (isRewrite(item)) {
     record.hidden = { ...hiddenRowsOf(item), newUserId: final.userMessageId };
   }
   record.settled = {
@@ -1024,7 +1082,7 @@ async function dispatch(record, item) {
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());
-  if (item.regenerate) {
+  if (isRewrite(item)) {
     record.hidden = { ...hiddenRowsOf(item), newUserId: null };
   }
   publish(record.id);
@@ -1120,13 +1178,14 @@ export function send(
 }
 
 /**
- * "Regenerate the answer": answers the conversation's last question again.
- * A turn like `send` (it takes the engine slot, and waits behind other
- * conversations' turns the same way), whose request names the question's row
- * instead of carrying it. `question`, `images` and `attachmentNames` are that
- * row's, for the bubble the tail shows; `baselineRowId` is the newest row the
- * caller saw: the rows from `userMessageId` up to it are the old exchange,
- * hidden from the thread until the new one is in.
+ * "Regenerate the answer": answers a message of the conversation again, the
+ * last one or any earlier one (everything after it leaves). A turn like
+ * `send` (it takes the engine slot, and waits behind other conversations'
+ * turns the same way), whose request names the message's row instead of
+ * carrying it. `question`, `images` and `attachmentNames` are that row's, for
+ * the bubble the tail shows; `baselineRowId` is the newest row the caller
+ * saw: the rows from `userMessageId` up to it are the old exchanges, hidden
+ * from the thread until the new one is in.
  */
 export function regenerate(
   id,
@@ -1151,19 +1210,67 @@ export function regenerate(
   dispatch(record, item);
 }
 
-/** Cancels this conversation's regenerate waiting for its turn (nothing was sent). */
-export function cancelQueuedRegenerate(id) {
+/**
+ * "Edit this message": the message of row `editOfMessageId` and everything
+ * after it leave the conversation, and the edited content takes its place as
+ * a new turn. A turn like `send` (the engine slot, the wait behind other
+ * conversations' turns), whose request names the edited row
+ * (`edit_of_message_id`) and carries the content as a message does:
+ * `question`, `images` (data URLs) with their `imagePaths`, and the
+ * documents' `attachments` (paths). `baselineRowId` is the newest row the
+ * caller saw: the rows from the edited one up to it are hidden from the
+ * thread until the new message is in. An edit that writes nothing (refused,
+ * failed, cut before the backend named its turn) brings them back, says why
+ * (`editNotice`) and hands the content back to the composer.
+ */
+export function edit(
+  id,
+  {
+    editOfMessageId,
+    question = "",
+    images = [],
+    imagePaths = [],
+    attachments = [],
+    baselineRowId = null,
+  } = {}
+) {
+  const record = ensureRecord(id);
+  record.dropped = false;
+  record.editNotice = null;
+  const item = {
+    turnId: newTurnId(),
+    question,
+    images,
+    imagePaths,
+    attachmentPaths: attachments,
+    baselineRowId,
+    edit: { userMessageId: editOfMessageId },
+    cancelled: false,
+  };
+  record.queue.push(item);
+  publish(record.id);
+  dispatch(record, item);
+}
+
+/**
+ * Cancels this conversation's edit or regenerate waiting for its turn
+ * (nothing was sent). Returns the edits' content, `takeQueued`'s way, for the
+ * composer: what the user typed is never lost; a regenerate carries nothing.
+ */
+export function cancelQueuedRewrite(id) {
   const record = records.get(String(id));
-  if (!record || !record.queue.some((item) => item.regenerate)) {
-    return;
+  if (!record || !record.queue.some(isRewrite)) {
+    return [];
   }
+  const edits = record.queue.filter((item) => item.edit).map(composerItemOf);
   record.queue.forEach((item) => {
-    if (item.regenerate) {
+    if (isRewrite(item)) {
       item.cancelled = true;
     }
   });
-  record.queue = record.queue.filter((item) => !item.regenerate);
+  record.queue = record.queue.filter((item) => !isRewrite(item));
   publish(record.id);
+  return edits;
 }
 
 /**
@@ -1185,6 +1292,15 @@ export function clearRegenerateNotice(id) {
   const record = records.get(String(id));
   if (record?.regenerateNotice) {
     record.regenerateNotice = null;
+    publish(record.id);
+  }
+}
+
+/** The page said why the edit wrote nothing. */
+export function clearEditNotice(id) {
+  const record = records.get(String(id));
+  if (record?.editNotice) {
+    record.editNotice = null;
     publish(record.id);
   }
 }
@@ -1285,6 +1401,81 @@ export async function retract(id, turnId) {
 }
 
 /**
+ * "Delete" on the last exchange once its turn has ended (1.5.0): the backend
+ * removes the conversation's last message and everything after it by the
+ * message's turn name (`clientTurnId`, the same retract as a live take-back,
+ * `POST .../turns/{id}/retract`). Nothing is aborted: the page offers it only
+ * when no turn runs, nothing waits and nothing else is being taken back.
+ * While the request is in flight the thread dims the rows from `fromRowId`
+ * (`takingBack`) and the conversation's next message waits for the answer.
+ * Resolves with `{removed, refused, failed}`: `refused` the reason of a 409
+ * (`TAKE_BACK_REFUSALS`: the message is no longer the last one, or it sits in
+ * the summarized part), nothing removed; `failed` when the backend did not
+ * answer (the exchange may remain). Resolves null when a turn, a queued
+ * message, another take-back or a delete holds the conversation. The page reads the
+ * rows again either way; an emptied conversation is titled again at its next
+ * first message.
+ */
+export async function takeBackLast(id, { clientTurnId, fromRowId } = {}) {
+  const record = ensureRecord(id);
+  if (
+    record.live ||
+    record.queue.length > 0 ||
+    record.retractGate ||
+    record.deleteGate ||
+    !clientTurnId
+  ) {
+    return null;
+  }
+  let openGate;
+  record.retractGate = {
+    promise: new Promise((resolve) => {
+      openGate = resolve;
+    }),
+  };
+  record.takingBack = { fromRowId };
+  publish(record.id);
+  let removed = false;
+  let refused = null;
+  let failed = false;
+  try {
+    const res = await request(
+      `${API_BASE_URL}/conversations/${record.id}/turns/${clientTurnId}/retract`,
+      { method: "POST" }
+    );
+    if (res.ok) {
+      const body = await res.json().catch(() => ({}));
+      removed = body?.removed === true;
+      if (body?.title_reset) {
+        record.probeSettled = false;
+        record.titleDraft = null;
+      }
+    } else {
+      const reason = await refusalReason(res);
+      if (TAKE_BACK_REFUSALS.includes(reason)) {
+        // The user's gesture answered: the backend's own INFO record says it.
+        refused = reason;
+        log.info(`Taking back the last exchange of conversation ${record.id} refused: ${reason}`);
+      } else {
+        failed = true;
+        log.warn(
+          `Taking back the last exchange of conversation ${record.id} failed (HTTP ${res.status})`
+        );
+      }
+    }
+  } catch (error) {
+    failed = true;
+    log.warn(`Taking back the last exchange of conversation ${record.id} failed`, error);
+  }
+  record.takingBack = null;
+  record.retractGate = null;
+  openGate();
+  record.endedSeq += 1;
+  publish(record.id);
+  return { removed, refused, failed };
+}
+
+/**
  * Stop with messages waiting: the queued messages leave the queue and are
  * returned in order, `{question, images, imagePaths, attachments}` each
  * (`composerContentOf` turns them into what the composer restores), so the
@@ -1316,7 +1507,7 @@ export function takeQueued(id) {
 export function takeQueuedItem(id, turnId) {
   const record = records.get(String(id));
   const item = record?.queue.find((queued) => queued.turnId === turnId);
-  if (!item || item.regenerate) {
+  if (!item || isRewrite(item)) {
     return null;
   }
   record.queue = record.queue.filter((queued) => queued !== item);
@@ -1331,7 +1522,7 @@ export function takeQueuedItem(id, turnId) {
  */
 export function takeLastQueued(id) {
   const record = records.get(String(id));
-  const last = record?.queue.filter((queued) => !queued.regenerate).at(-1);
+  const last = record?.queue.filter((queued) => !isRewrite(queued)).at(-1);
   return last ? takeQueuedItem(id, last.turnId) : null;
 }
 

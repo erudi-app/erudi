@@ -66,6 +66,13 @@ describe("QueuedMessage", () => {
     expect(onPullBack).toHaveBeenCalledTimes(2);
   });
 
+  it("names its mirror row for the end-to-end suite", () => {
+    renderMessage({ queueId: "0b6f1c2e-5a7d-4e8f-9a1b-2c3d4e5f6a7b" });
+    expect(screen.getByTestId("queued-message").getAttribute("data-queue-id")).toBe(
+      "0b6f1c2e-5a7d-4e8f-9a1b-2c3d4e5f6a7b"
+    );
+  });
+
   it("shows its images and documents inside the bubble", () => {
     renderMessage({ text: "", images: ["data:image/png;base64,AA"], attachmentNames: ["a.pdf"] });
     const bubble = screen.getByRole("button");

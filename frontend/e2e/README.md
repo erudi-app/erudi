@@ -19,37 +19,49 @@ substitute: the specs test what ships.
 
 ## Layout
 
-| Path                     | What it is                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `groups.json`            | the spec groups: each runs on an app of its own, on a fresh data root            |
-| `playwright.config.js`   | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`       |
-| `fixtures.js`            | the `test` and `expect` every spec imports (below)                               |
-| `globalTeardown.js`      | the end of a run: the whole backend log against what the tests allowed           |
-| `boot.spec.js`           | the app boots on a fresh data root and shows the Models page from what it ships  |
-| `download.spec.js`       | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
-| `helpers/environment.js` | the app under test, from the launcher's environment                              |
-| `helpers/groups.js`      | the group's specs as Playwright's `testMatch`                                    |
-| `helpers/cdp.js`         | the DevTools endpoint, the CDP connection, the app window                        |
-| `helpers/backendApi.js`  | a small client for the backend the app spawned                                   |
-| `helpers/backendLog.js`  | the backend log's records, the ERROR checks and their allowlist                  |
-| `helpers/mockControl.js` | the mock's control directory: holds, releases, journal                           |
-| `helpers/hfFixtures.js`  | the Hugging Face mock's repositories the specs download, and their capabilities  |
-| `helpers/provision.js`   | a model installed through the real download path, for specs that need one        |
-| `reporters/summary.js`   | the run as Markdown, appended to the CI job summary test by test                 |
-| `**/*.test.js`           | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright |
+| Path                      | What it is                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------- |
+| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root            |
+| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`       |
+| `fixtures.js`             | the `test` and `expect` every spec imports (below)                               |
+| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed           |
+| `boot.spec.js`            | the app boots on a fresh data root and shows the Models page from what it ships  |
+| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
+| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded           |
+| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop |
+| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out |
+| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction  |
+| `helpers/environment.js`  | the app under test, from the launcher's environment                              |
+| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                |
+| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection, the app window                        |
+| `helpers/backendApi.js`   | a small client for the backend the app spawned                                   |
+| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                  |
+| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                           |
+| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities  |
+| `helpers/provision.js`    | a model installed through the real download path, for specs that need one        |
+| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns      |
+| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                     |
+| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                 |
+| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright |
 
 ## Groups
 
-`groups.json` maps each group to its spec files (paths under `e2e/`). Every
-`*.spec.js` belongs to exactly one group: `run_e2e_suite.py` refuses to launch
-anything otherwise, and `backend/tests/test_run_e2e_suite.py` fails on a spec in
-no group or in two. A group's specs share one app, one at a time, in file
-order; the next group starts a new app on a new data root. `fresh-install`
-holds `boot.spec.js` alone: it asserts a first launch (the welcome dialog, no
-model installed, a clean boot log), which any spec that installs a model or
-writes a conversation would spoil. `downloads` holds `download.spec.js`: it
-installs models and checks the models folder. A new spec joins the group whose
-starting state it needs, or a new group.
+`groups.json` maps each group to its spec files (paths under `e2e/`) and its
+time budget (`budget_seconds`, [below](#budgets)). Every `*.spec.js` belongs to
+exactly one group: `run_e2e_suite.py` refuses to launch anything otherwise, and
+`backend/tests/test_run_e2e_suite.py` fails on a spec in no group or in two. A
+group's specs share one app, one at a time, in file order; the next group
+starts a new app on a new data root.
+
+| Group           | Specs                           | Why together, or alone                                                                                                                                                                    |
+| --------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fresh-install` | `boot.spec.js`                  | asserts a first launch (the welcome dialog, no model installed, a clean boot log), which any spec that installs a model or writes a conversation would spoil                              |
+| `downloads`     | `download.spec.js`              | installs models and checks the models folder, which another spec's downloads would change                                                                                                 |
+| `conversations` | `chat.spec.js`, `queue.spec.js` | both start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                         |
+| `errors`        | `errors.spec.js`                | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own |
+| `gestures`      | `gestures.spec.js`              | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                      |
+
+A new spec joins the group whose starting state it needs, or a new group.
 
 ## What the launcher hands the suite
 
@@ -90,19 +102,20 @@ from a frozen parent) is first exercised by the chat specs, which load a model.
 The command after `--` runs once the app is up, with the app's environment
 plus:
 
-| Variable                 | Value                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| `ERUDI_E2E_CDP_PORT`     | the DevTools port the app bound                                                      |
-| `ERUDI_E2E_BACKEND_PORT` | the backend's port, from the app log                                                 |
-| `ERUDI_E2E_DATA_ROOT`    | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)  |
-| `ERUDI_E2E_SUMMARY_FILE` | the job summary (when the launcher has one), which `reporters/summary.js` appends to |
-| `ERUDI_E2E_GROUP`        | the group, set by `run_e2e_suite.py`                                                 |
+| Variable                      | Value                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ERUDI_E2E_CDP_PORT`          | the DevTools port the app bound                                                                       |
+| `ERUDI_E2E_BACKEND_PORT`      | the backend's port, from the app log                                                                  |
+| `ERUDI_E2E_DATA_ROOT`         | the data root: `logs/backend.log` (the backend), `logs/erudi-backend.log` (the app)                   |
+| `ERUDI_E2E_SUMMARY_FILE`      | the job summary (when the launcher has one), which `reporters/summary.js` appends to                  |
+| `ERUDI_E2E_GROUP`             | the group, set by `run_e2e_suite.py`                                                                  |
+| `ERUDI_E2E_GLOBAL_TIMEOUT_MS` | Playwright's `globalTimeout`, set by `run_e2e_suite.py` from the group's budget ([Budgets](#budgets)) |
 
 The command is not run when the app did not come up, and is stopped after
-`--command-timeout` (480 s; Playwright's own `globalTimeout` is 450 s). Its exit
-code decides the launcher's. The job summary is written as the run goes: the
-launch facts before the command, a row per test as it ends, the close facts
-last.
+`--command-timeout` (`run_e2e_suite.py` passes the group's budget; 480 s for a
+launch of its own, where Playwright's `globalTimeout` is 450 s). Its exit code
+decides the launcher's. The job summary is written as the run goes: the launch
+facts before the command, a row per test as it ends, the close facts last.
 
 ## Writing a spec
 
@@ -146,15 +159,26 @@ Rules the specs follow:
   `held-<token>` with a request id no earlier call answered for that token (the
   ids are kept for the whole run, so a regenerate that replays the token waits
   for its new hold). Send what the turn must receive while it is held, wait
-  until the app has mirrored each message (its queue entry, or its
-  `data-testid`), and only then `releaseHold(controlDir, token)`.
+  until the app has mirrored each message ([the mirror wait](#the-mirror-wait)),
+  and only then `releaseHold(controlDir, token)`.
 - A hold never released ends after 90 s: the mock cuts the connection and the
   backend logs one ERROR. A spec that lets a hold expire allows exactly that
-  record, for its conversation:
-  `test.use({ allowedBackendErrors: [holdTimeoutError({ threadId: conversationId })] })`
+  record, for its conversation, with `holdTimeoutError({ threadId })`
   (`helpers/backendLog.js`): the message, that conversation and the
-  `httpx.ReadError` traceback must all match, so another stream failure stays an
-  error.
+  cut's traceback (`httpx.ReadError` for a reset, `httpx.RemoteProtocolError`
+  for a stream ended before its last chunk) must all match, so another stream
+  failure stays an error. `[MOCK:error=oom]` leaves one ERROR too, which
+  `childOutOfMemoryError({ threadId })` allows (an `openai.InternalServerError`
+  naming `out of memory`). The conversation is known once the test has started
+  it, so the entry is built when the record is checked, in the test's own
+  `describe`:
+  `test.use({ allowedBackendErrors: [(r) => holdTimeoutError({ threadId: ids.hold })(r)] })`.
+  `[MOCK:error=overflow]` leaves a WARNING only: nothing to allow.
+- **Sentences in the window's language**: a first launch speaks the OS
+  locale's language. A spec that asserts on a sentence of the interface reads
+  it with `localeText(await windowLanguage(appPage), "chat:errors.generationFailed")`
+  (`helpers/locales.js`, the locale files themselves), and compares numbers
+  through `plainNumbers` (`4,097`, `4 097` and `4.097` all read `4097`).
 - `readJournal(controlDir)` reads what each mock recorded (spawn argv,
   requests with their plan, hold transitions); it is how a spec asserts on the
   requests the model received.
@@ -162,6 +186,104 @@ Rules the specs follow:
   `test.describe.configure({ mode: "serial" })`.
 - The run fails when the backend log names a Hugging Face host
   (`globalTeardown.js`, `hubUrls`): every Hub request must go to the mock.
+
+## Reading a conversation
+
+`helpers/conversation.js` drives a conversation the way a user does:
+`startConversation(appPage, modelId, text)` opens the new-conversation page
+with the model (`#/erudi/chat?model=<id>`), sends the first message and answers
+the conversation's id once the window shows it; `sendFromComposer(appPage,
+text)` sends the next ones (Enter, then the composer empties). The window's
+state is read through these `data-testid`:
+
+| `data-testid`                                      | On                                          | Attributes and content                                                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message`                                          | each message of the thread                  | `data-sender` (`user`, `assistant`), `data-row-id` (its stored row, absent while only the turn store holds it), `data-streaming`, `data-error`, `data-interrupted`, `data-curated-kind` |
+| `message-bubble`                                   | its text bubble                             | what the user reads (an error's Details control included)                                                                                                                               |
+| `message-interrupted`                              | the "Answer interrupted" label              |                                                                                                                                                                                         |
+| `queued-message`                                   | a message waiting its turn                  | `data-queue-id`: the name of its row in the backend's queue                                                                                                                             |
+| `queue-notice`                                     | the notice near the composer                | `data-kind` (`queuedHere`, `queuedBehind`, `queuedBehindArena`, `gone`)                                                                                                                 |
+| `composer-input`, `composer-send`, `composer-stop` | the composer                                | Send while nothing answers, Stop while this conversation answers                                                                                                                        |
+| `composer-image`, `composer-attachment`            | the composer's attachments                  | an image's thumbnail; a document's chip (its name)                                                                                                                                      |
+| `message-edit`, `message-regenerate`               | a message's actions                         | Edit on a message of the user, Regenerate on an answer (or a message without one); absent where the message offers neither                                                              |
+| `message-take-back`, `message-take-back-last`      | the take-back                               | Take back my message on the live turn's message; Delete on the last exchange once its turn has ended                                                                                    |
+| `message-editor`                                   | an edit's inline composer                   | `message-editor-input`, `message-editor-send`, `message-editor-cancel`                                                                                                                  |
+| `drop-following-confirm`, `drop-following-cancel`  | the confirmation of an edit or a regenerate | its two buttons (the dialog itself is `role="dialog"`)                                                                                                                                  |
+| `compaction-separator`                             | a compaction's separator                    | `data-manual` (a `/compact` run); inside the `message` it is drawn on                                                                                                                   |
+| `trace-strip`                                      | the reasoning strip                         | `data-expanded`, `data-steps`; `trace-strip-toggle`, and a `trace-row` per step (`data-kind`: `thinking`, `tool_call`, `tool_result`)                                                   |
+| `error-details`                                    | a failure's Details                         | `error-details-toggle`, `error-details-text` (the cause)                                                                                                                                |
+| `conversation-row`                                 | a conversation in the history list          | `data-conversation-id`; `conversation-row-name`, its title                                                                                                                              |
+
+What the model received is in the mock's journal: `turnRequests(readJournal(controlDir))`
+keeps the chat mock's turn requests in order (without the readiness probes, the
+titles and the summaries), and `carrierText(request.body)` is the message the
+mock read for each (the last user message carrying a directive). The journal
+holds the requests of every spec the group's app ran so far: a spec picks its
+own by their carriers, never by their position.
+
+The directives the conversation specs use: `tokens=N` and `delay=Nms` (an
+answer slow enough to be seen streaming, and stopped mid-way), `think` (the
+reasoning strip), `answer-hold=<token>` (an answer held while messages queue
+behind it, or never released), `error=oom` and `error=overflow`. No spec
+covers a tool round yet: a plain conversation offers the model no tool
+(`backend/src/agents/kb_mode.py`, zero tools in plain mode; the web search
+apart, which would reach the internet), and `calculator` and
+`search_knowledge_base` ride the knowledge base's agentic turns only.
+
+### The mirror wait
+
+A message sent while an answer is written shows as queued at once, and the
+window writes it to the backend's queue (`POST /conversations/{id}/queue`)
+afterwards, asynchronously: a queued message is sent only once its row exists,
+and a reload or a quit finds it again there. A spec that releases the held
+answer before that write races it. So, before `releaseHold`, it waits for the
+rows:
+
+```js
+const ids = await queuedIds(appPage); // each queued bubble's data-queue-id
+await waitForMirror(api, conversationId, ids); // GET /conversations/{id}/queue until all are there
+releaseHold(controlDir, token);
+```
+
+`waitForMirror` polls until every id has its row (a late row is waited for, a
+failed read retried) and fails naming the rows still missing.
+
+## Budgets
+
+Each group has a time budget (`budget_seconds` in `groups.json`): the time its
+specs may take, set to twice the slowest run measured on the hosted runners
+(the job summary's `Suite: passed in N s` line of each group, Windows being the
+slowest), rounded up to the half minute, at least two minutes; a new group
+starts from its run on a development machine and is revisited from its first
+job summaries. Today `fresh-install` and `downloads` come from the hosted
+runners (10.5 s and 20.2 s on Windows); `conversations`, `errors` and
+`gestures` from a development machine (about 21 s, 95 s and 9 s), to revisit
+from their first job summaries. `test_run_e2e_suite.py` holds every budget to that shape.
+
+- **Per group**: `run_e2e_suite.py` gives the group's launch the budget as
+  `--command-timeout`, and Playwright's `globalTimeout` (in
+  `ERUDI_E2E_GLOBAL_TIMEOUT_MS`) ends 30 s before it, so Playwright reports
+  first. Past its budget, the suite's process tree is stopped, the app closes
+  the normal way and its close is checked; the group is reported as timed out
+  and the next group runs. Each launch also gets bounds tighter than the
+  launcher's own (DevTools 60 s, the backend's port 120 s, its health 30 s).
+- **Per run**: the run's bound is every group's budget, plus 2 minutes per
+  group for its launch and close (measured under 25 s), plus one worst-case
+  launch and close (every launch bound, and every wait of the close: the
+  suite's kill, the page-close requests, each graceful stage, the app's kill,
+  the port release and its probes, the Hugging Face mock's stop and kill,
+  Xvfb's stop) kept in hand. The run counts the step's timeout from the step's
+  start, which the workflow exports first (`ERUDI_E2E_STEP_STARTED`, read as
+  `--step-started`; without it, from the run's own start), so the setup before
+  the run is counted, and never starts a group whose worst case no longer fits
+  in what is left: that group is reported as not run, so the step's timeout
+  never cuts a launch and never leaves an app running before the next step.
+- **The workflow step**: its `timeout-minutes` is the run's bound plus 2
+  minutes of setup (Xvfb's install), rounded up to the minute
+  (`step_timeout_minutes`); `test_run_e2e_suite.py` fails when the workflow
+  holds another value, and when the step would pass 45 minutes. A group that
+  needs more time is a budget to revisit from its measured runs, never a
+  timeout raised by hand.
 
 ## Installing a model
 
@@ -236,6 +358,16 @@ python scripts/ci/run_e2e_suite.py run frontend/dist/mac-arm64/Erudi.app/Content
 display. `npx playwright show-trace frontend/e2e/test-results/<group>/<test>/trace.zip`
 opens the trace of a failure.
 
+One group (or one of its specs) runs through the launcher alone, its group
+named in the environment:
+
+```bash
+ERUDI_E2E_GROUP=conversations python scripts/ci/launch_packaged_app.py \
+  frontend/dist/mac-arm64/Erudi.app/Contents/MacOS/Erudi --e2e --data-root /tmp/erudi-e2e-chat \
+  --command-cwd frontend -- node node_modules/@playwright/test/cli.js test \
+  --config e2e/playwright.config.js e2e/chat.spec.js
+```
+
 On a Mac where Erudi is installed, add `--arg=--use-mock-keychain` (passed on
 to every launch): the window's network layer reads its cookie key from the
 `Erudi Safe Storage` Keychain item, and when an Erudi signed otherwise created
@@ -250,10 +382,9 @@ local build away from the item; deny the prompt if one is already on screen.
 pull request ready for review and in the merge queue, right after the bare
 launch step and before "Update over v1.1.2". No macOS step runs it there. The
 step is advisory (`continue-on-error`): its outcome never blocks a merge, and no
-check of its own is added. Its timeout, 43 minutes, covers the worst case of
-every group with the launcher's bounds (`test_run_e2e_suite.py` adds them up).
-When it fails, the job summary shows each group and test, one warning
-annotation per failed group says what happened (did not run, timed out, failed,
-closed badly), and the `e2e-failure-<OS>` artifact keeps each group's app and
-backend logs, the mock journal, the results and the Playwright traces for 7
-days.
+check of its own is added. Its timeout is computed from the groups' budgets
+([Budgets](#budgets)). When it fails, the job summary shows each group and
+test, one warning annotation per failed group says what happened (not run for
+lack of time, did not come up, timed out, failed, closed badly), and the
+`e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
+journal, the results and the Playwright traces for 7 days.

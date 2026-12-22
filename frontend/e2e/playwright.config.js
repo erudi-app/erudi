@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
-import { testMatchFor } from "./helpers/groups";
+import { globalTimeoutFor, testMatchFor } from "./helpers/groups";
 
 const group = process.env.ERUDI_E2E_GROUP;
 const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "groups.json"), "utf8"));
@@ -25,9 +25,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  // Under the launcher's own bound for the command (--command-timeout, 480 s),
-  // so a stuck run ends with Playwright's report.
-  globalTimeout: 450_000,
+  // Under the group's budget, which the launcher stops the run at
+  // (run_e2e_suite.py, ERUDI_E2E_GLOBAL_TIMEOUT_MS), so a stuck run ends with
+  // Playwright's report.
+  globalTimeout: globalTimeoutFor(process.env),
   globalTeardown: "./globalTeardown.js",
   reporter: [["list"], ["./reporters/summary.js"]],
 });

@@ -75,10 +75,9 @@ describe("ChatCollapsibleSection interactions", () => {
 
     fireEvent.click(screen.getByLabelText("Refresh conversations"));
 
-    // The list is replaced by a spinner while the refresh is in flight; the
-    // handler debounces 300ms before invoking onRefresh.
+    // The list is replaced by a spinner while the refresh is in flight.
     await waitFor(() => expect(screen.queryByText("My chat")).toBeNull());
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
 
     resolveRefresh();
     await waitFor(() => expect(screen.getByText("My chat")).toBeDefined());

@@ -365,6 +365,10 @@ def apply_inference_backend_preference() -> None:
     A no-op unless the selected engine is ``CUDA_Engine`` and the preference is
     ``"cpu"`` -- MLX has no CPU story on Apple Silicon and an already-CPU
     machine has nothing to change.
+
+    A preference that cannot be read never stops the boot: the setting exists
+    to REFUSE the GPU, so anything short of an explicit refusal keeps the
+    detected engine, with one WARNING naming the reason.
     """
     from src.engines.cpu_engine import CPU_Engine
     from src.engines.cuda_engine import CUDA_Engine
@@ -374,7 +378,15 @@ def apply_inference_backend_preference() -> None:
         return
     if config.LLM_Engine is not CUDA_Engine:
         return
-    if read_inference_backend() != "cpu":
+    try:
+        preference = read_inference_backend()
+    except Exception as exc:
+        logger.warning(
+            "Could not read the inference backend preference, keeping CUDA_Engine: "
+            f"{type(exc).__name__}: {exc}"
+        )
+        return
+    if preference != "cpu":
         return
     logger.info("Inference backend preference is 'cpu': switching CUDA_Engine to CPU_Engine.")
     config.LLM_Engine = CPU_Engine

@@ -11,12 +11,13 @@ import { useTranslation } from "react-i18next";
 // conversation outgrew the model's context (`length`) or this computer's
 // memory bounds it (`memory`). The summary is readable on demand, as plain
 // text (never markdown: it is the model's working memory, shown as written).
-// A lost summary says the earlier messages were dropped, and offers the
-// previous summary the model still keeps, when there is one.
 //
 // A /compact run (#585, `manual: true`) is drawn the same way BELOW the answer
 // it was saved on, with its own copy ("You summarized N earlier messages.")
-// whatever its reason.
+// whatever its reason. The conversation's last automatic compaction is drawn
+// above the first message it kept when that message is on screen (1.5.0,
+// `keptFromSeparator` in utils/messageGestures.js): the page passes it here
+// with that message's row.
 
 const REASON_KEYS = {
   length: { counted: "chat:compaction.length", uncounted: "chat:compaction.lengthNoCount" },
@@ -41,20 +42,20 @@ function CompactionSeparator({ event }) {
   const panelId = useId();
   const count = Number.isInteger(event.summarized) && event.summarized > 0 ? event.summarized : 0;
   const keys = event.manual === true ? MANUAL_KEYS : reasonKeys(event.reason);
-  const lost = event.summary_lost === true;
   let label;
-  if (lost) {
-    label = t("chat:compaction.lost");
-  } else if (count > 0) {
+  if (count > 0) {
     label = t(keys.counted, { count });
   } else {
     label = t(keys.uncounted);
   }
   const summary = typeof event.summary === "string" ? event.summary.trim() : "";
-  const showLabel = lost ? t("chat:compaction.showKeptSummary") : t("chat:compaction.showSummary");
 
   return (
-    <div className="flex flex-col gap-1 text-xs text-[var(--ink-faint)]">
+    <div
+      data-testid="compaction-separator"
+      data-manual={event.manual === true}
+      className="flex flex-col gap-1 text-xs text-[var(--ink-faint)]"
+    >
       <div className="flex items-center gap-3">
         <span aria-hidden="true" className="h-px flex-1 bg-[var(--line)]" />
         <span className="text-center">{label}</span>
@@ -73,7 +74,7 @@ function CompactionSeparator({ event }) {
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span>{open ? t("chat:compaction.hideSummary") : showLabel}</span>
+          <span>{open ? t("chat:compaction.hideSummary") : t("chat:compaction.showSummary")}</span>
         </button>
       )}
       {summary && open && (
@@ -93,7 +94,6 @@ CompactionSeparator.propTypes = {
     summarized: PropTypes.number,
     reason: PropTypes.string,
     summary: PropTypes.string,
-    summary_lost: PropTypes.bool,
     manual: PropTypes.bool,
   }).isRequired,
 };

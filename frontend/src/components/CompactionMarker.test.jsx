@@ -7,7 +7,7 @@ import CompactionMarker from "./CompactionMarker.jsx";
 
 // Where a compaction took over (#614): one separator per `done` event, its copy
 // chosen by the reason and the count, the summary readable on demand as plain
-// text, and an honest line when the summary was lost.
+// text.
 
 const done = (overrides = {}) => ({
   t: "compaction",
@@ -15,7 +15,6 @@ const done = (overrides = {}) => ({
   summarized: 12,
   reason: "length",
   summary: "Ada lives in Lyon.",
-  summary_lost: false,
   ...overrides,
 });
 
@@ -76,23 +75,8 @@ describe("CompactionMarker", () => {
     expect(screen.queryByText("**Ada** lives in Lyon.")).toBeNull();
   });
 
-  it("says a lost summary was dropped, and offers the summary the model keeps", () => {
-    render(
-      <CompactionMarker events={[done({ summary_lost: true, summary: "Ada lives in Lyon." })]} />
-    );
-
-    expect(
-      screen.getByText(
-        "Earlier messages could not be summarized and were dropped from what the model sees."
-      )
-    ).toBeTruthy();
-    expect(screen.queryByText(/were summarized to/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show the summary the model keeps" }));
-    expect(screen.getByText("Ada lives in Lyon.")).toBeTruthy();
-  });
-
   it("offers no toggle when there is no summary text", () => {
-    render(<CompactionMarker events={[done({ summary_lost: true, summary: "" })]} />);
+    render(<CompactionMarker events={[done({ summary: "" })]} />);
 
     expect(screen.queryByRole("button")).toBeNull();
   });

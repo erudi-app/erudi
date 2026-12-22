@@ -166,8 +166,12 @@ def _workflow(name):
 @pytest.mark.unit
 @pytest.mark.parametrize("workflow", ["release.yml", "app-build-smoke.yml"])
 def test_builds_install_only_through_the_locked_script_before_freezing(workflow):
-    (job,) = _workflow(workflow)["jobs"].values()
-    runs = [step.get("run", "") for step in job["steps"]]
+    # app-build-smoke's macOS job aliases the steps of its gate job, so one
+    # set of steps stands for every job of both workflows.
+    (steps,) = {
+        id(job["steps"]): job["steps"] for job in _workflow(workflow)["jobs"].values()
+    }.values()
+    runs = [step.get("run", "") for step in steps]
     (install,) = [i for i, run in enumerate(runs) if "install_backend_requirements.sh" in run]
     (freeze,) = [i for i, run in enumerate(runs) if run.startswith("pyinstaller ")]
     # The script puts its venv on PATH for the steps after it, not its own.
@@ -185,8 +189,10 @@ def test_builds_install_only_through_the_locked_script_before_freezing(workflow)
 
 @pytest.mark.unit
 def test_backend_ci_installs_within_the_prod_lock_and_checks_the_locks_of_its_os():
-    (job,) = _workflow("backend-ci.yml")["jobs"].values()
-    legs = job["strategy"]["matrix"]["include"]
+    jobs = _workflow("backend-ci.yml")["jobs"].values()
+    # The gate job and the macOS job alias one set of steps.
+    (steps,) = {id(job["steps"]): job["steps"] for job in jobs}.values()
+    legs = [leg for job in jobs for leg in job["strategy"]["matrix"]["include"]]
     assert legs
     checked = set()
     for leg in legs:
@@ -201,7 +207,7 @@ def test_backend_ci_installs_within_the_prod_lock_and_checks_the_locks_of_its_os
         ]
         checked |= set(names) | set(build_names)
     assert checked == {path.name for path in ALL_ENTRYPOINTS}, "every lock is checked on its OS"
-    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    runs = "\n".join(step.get("run", "") for step in steps)
     assert "check_backend_lock.py constraints backend/requirements/lock/${{ matrix.lock }}" in runs
     assert "check_backend_lock.py resolution" in runs
 

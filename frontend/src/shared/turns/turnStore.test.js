@@ -18,7 +18,7 @@ vi.mock("../../services/api/client", () => ({
 
 import {
   acknowledgeSettled,
-  cancelQueuedRegenerate,
+  cancelQueuedRewrite,
   coverRegenerate,
   beginConversationDelete,
   clearEngineFailure,
@@ -959,7 +959,7 @@ describe("the turn-ended signal (system notifications)", () => {
 
     regenerate("7", ARGS);
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
-    refused.push('{"t":"error","refused":"not_last_turn","text":"no"}\n{"t":"done"}\n');
+    refused.push('{"t":"error","refused":"summarized_zone","text":"no"}\n{"t":"done"}\n');
     refused.end();
     await vi.waitFor(() => expect(getSnapshot("7").live).toBe(null));
     await vi.waitFor(() => expect(isEngineBusy()).toBe(false));
@@ -1097,7 +1097,7 @@ describe("turnStore.regenerate", () => {
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
   });
 
-  it.each(["not_last_turn", "nothing_to_regenerate", "turn_in_progress", "history_unclear"])(
+  it.each(["nothing_to_regenerate", "summarized_zone", "turn_in_progress", "history_unclear"])(
     "an in-stream refusal (%s) keeps nothing: a notice, the old rows back, no red bubble",
     async (reason) => {
       const ctrl = controlledStream();
@@ -1123,7 +1123,7 @@ describe("turnStore.regenerate", () => {
     }
   );
 
-  it.each(["not_last_turn", "nothing_to_regenerate"])(
+  it.each(["summarized_zone", "nothing_to_regenerate"])(
     "a 409 pre-check (%s) is the same refusal",
     async (reason) => {
       const fetcher = makeFetcher({
@@ -1249,12 +1249,12 @@ describe("turnStore.regenerate, waiting and ending", () => {
     expect(posted7(fetcher)).toBe(false);
   });
 
-  it("cancelQueuedRegenerate drops it before it sends anything", async () => {
+  it("cancelQueuedRewrite drops it before it sends anything", async () => {
     const { other, fetcher } = await busyElsewhere();
     regenerate("7", ARGS);
     expect(getSnapshot("7").queue[0].regenerate).toBe(true);
 
-    cancelQueuedRegenerate("7");
+    cancelQueuedRewrite("7");
     expect(getSnapshot("7").queue).toEqual([]);
     expect(getSnapshot("7").hidden).toBe(null);
 
@@ -1287,7 +1287,7 @@ describe("turnStore.regenerate, waiting and ending", () => {
     regenerate("7", ARGS);
     await vi.waitFor(() => expect(getSnapshot("7").status).toBe("waiting"));
     stop("7");
-    ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} refused","refused":"not_last_turn"}\n`);
+    ctrl.push(`{"t":"error","text":"${ERROR_SENTINEL} refused","refused":"summarized_zone"}\n`);
     ctrl.push('{"t":"done","user_message_id":null,"assistant_message_id":null}\n');
     ctrl.end();
     await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(1));
