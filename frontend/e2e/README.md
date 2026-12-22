@@ -29,6 +29,7 @@ substitute: the specs test what ships.
 | `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
 | `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded           |
 | `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop |
+| `slipped.spec.js`         | messages slipped into an answer at its tool step, on a strict template too       |
 | `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out |
 | `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction  |
 | `helpers/environment.js`  | the app under test, from the launcher's environment                              |
@@ -53,13 +54,13 @@ exactly one group: `run_e2e_suite.py` refuses to launch anything otherwise, and
 group's specs share one app, one at a time, in file order; the next group
 starts a new app on a new data root.
 
-| Group           | Specs                           | Why together, or alone                                                                                                                                                                    |
-| --------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fresh-install` | `boot.spec.js`                  | asserts a first launch (the welcome dialog, no model installed, a clean boot log), which any spec that installs a model or writes a conversation would spoil                              |
-| `downloads`     | `download.spec.js`              | installs models and checks the models folder, which another spec's downloads would change                                                                                                 |
-| `conversations` | `chat.spec.js`, `queue.spec.js` | both start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                         |
-| `errors`        | `errors.spec.js`                | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own |
-| `gestures`      | `gestures.spec.js`              | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                      |
+| Group           | Specs                                              | Why together, or alone                                                                                                                                                                    |
+| --------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fresh-install` | `boot.spec.js`                                     | asserts a first launch (the welcome dialog, no model installed, a clean boot log), which any spec that installs a model or writes a conversation would spoil                              |
+| `downloads`     | `download.spec.js`                                 | installs models and checks the models folder, which another spec's downloads would change                                                                                                 |
+| `conversations` | `chat.spec.js`, `queue.spec.js`, `slipped.spec.js` | all three start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                    |
+| `errors`        | `errors.spec.js`                                   | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own |
+| `gestures`      | `gestures.spec.js`                                 | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                      |
 
 A new spec joins the group whose starting state it needs, or a new group.
 

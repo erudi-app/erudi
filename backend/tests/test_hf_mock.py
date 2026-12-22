@@ -675,7 +675,14 @@ def test_the_e2e_helper_names_the_repositories_the_mock_serves(hf):
     text = (MOCK_DIR.parents[1] / "frontend" / "e2e" / "helpers" / "hfFixtures.js").read_text(
         encoding="utf-8"
     )
-    for name in ("REFERENCE_REPO", "VISION_REPO", "SLOW_REPO", "RATE_LIMITED_REPO", "MLX_REPO"):
+    for name in (
+        "REFERENCE_REPO",
+        "MISTRAL_REPO",
+        "VISION_REPO",
+        "SLOW_REPO",
+        "RATE_LIMITED_REPO",
+        "MLX_REPO",
+    ):
         assert f'link: "{getattr(hf, name)}"' in text, name
     assert f'"{hf.SLOW_HOLD_TOKEN}"' in text
     assert f"{hf.SLOW_SIZE}" in text
