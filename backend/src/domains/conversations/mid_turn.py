@@ -135,6 +135,9 @@ class ConversationMidTurn:
         self.stop = stop
         self.supports_vision = supports_vision
         self.sessions = sessions
+        # The queued messages that could not be prepared, said once each per
+        # turn: every boundary tries them again.
+        self._unprepared: set = set()
 
     @classmethod
     def for_turn(
@@ -157,8 +160,9 @@ class ConversationMidTurn:
         the model reads it (its documents read and its images loaded here,
         outside any lock); ``[]`` once the backend is stopping, and when the
         database is busy (one INFO line) or failed (one WARNING). A message
-        that cannot be prepared ends the head there (one WARNING): it waits
-        for its own turn."""
+        that cannot be prepared ends the head there: one WARNING the first
+        time in this turn, each later boundary trying it again in silence
+        (DEBUG)."""
         if self.stop.requested:
             return []
         try:
@@ -172,8 +176,8 @@ class ConversationMidTurn:
                 candidate = await self._candidate(item)
             except Exception as exc:
                 # Never the turn's failure: this message, and every one after
-                # it, waits for its own turn.
-                self._skipped("read", exc)
+                # it, waits for the next boundary or its own turn.
+                self._unprepared_once(item.queue_id, exc)
                 break
             if candidate is None:
                 break
@@ -306,6 +310,20 @@ class ConversationMidTurn:
                 f"count={len(taken)} of {len(candidates)}"
             )
         return taken
+
+    def _unprepared_once(self, queue_id: str, exc: BaseException) -> None:
+        if queue_id in self._unprepared:
+            logger.debug(
+                f"A queued message of conversation {self.conversation_id} still cannot be "
+                f"prepared: {type(exc).__name__}"
+            )
+            return
+        self._unprepared.add(queue_id)
+        logger.warning(
+            f"A queued message of conversation {self.conversation_id} could not be prepared to "
+            f"slip into the answer; it stays queued",
+            exc_info=exc,
+        )
 
     def _skipped(self, step: str, exc: BaseException) -> None:
         """The record of a boundary that took nothing: the messages stay

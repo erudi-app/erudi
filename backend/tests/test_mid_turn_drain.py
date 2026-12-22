@@ -537,12 +537,17 @@ async def test_a_message_that_cannot_be_prepared_waits_for_its_own_turn(
 
     monkeypatch.setattr(mid_turn_module, "build_user_message", failing)
 
-    with caplog.at_level(logging.WARNING):
-        candidates = await _source(conversation.id, drain).read()
+    source = _source(conversation.id, drain)
+    with caplog.at_level(logging.DEBUG):
+        candidates = await source.read()
+        # The next boundary tries it again, and says nothing more of it.
+        again = await source.read()
 
     assert [c.queue_id for c in candidates] == [G0]
-    (record,) = [r for r in caplog.records if "failed" in r.getMessage()]
-    assert record.levelno == logging.WARNING and record.exc_info is not None
+    assert [c.queue_id for c in again] == [G0]
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and warnings[0].exc_info is not None
+    assert "could not be prepared" in warnings[0].getMessage()
 
 
 async def test_an_ephemeral_conversation_s_message_slips_in_and_its_queue_goes_with_it(

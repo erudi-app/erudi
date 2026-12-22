@@ -572,6 +572,7 @@ A message sent while an answer is written slips into it at its next tool step
 | `Mid-turn read of conversation N skipped: the database was busy (...)` / `Mid-turn take of ...` | `INFO` | the drain's connection, or a queue row's lock, was still busy after 2 s: nothing was taken, the next boundary tries again |
 | `Mid-turn read of conversation N failed; its queued messages stay queued` / `Mid-turn take of ...` | `WARNING` | any other failure, with its traceback: the messages stay queued and run as their own turns |
 | `A queued message does not fit the context window on its own (prompt_tokens=..., context_tokens=...): it stays queued for its own turn, with the K after it` | `INFO` | that message waits for its own turn, which refuses it (`Agent turn refused before generation: kind=message_too_long`, `WARNING`) |
+| `A queued message of conversation N could not be prepared to slip into the answer; it stays queued` | `WARNING` | reading its documents or images failed, with the traceback: once per message and per turn, each later tool step trying it again in silence (`DEBUG`) |
 | `Slipped message: an image was not read again (missing)` | `INFO` | an image of a slipped message could not be read: its row's trace names it |
 
 ## Tracing a bug (QA recipe)
