@@ -238,18 +238,18 @@ def build_summary_prompt(
     ``images``: the request carries image parts), ``{messages}`` left to fill.
 
     The language is read from the last user messages of the conversation being
-    summarized; the previous summary (a human-role message the middleware
-    inserts) and the model's own answers do not count.
+    summarized, a message with images by its text parts (``_user_text``); the
+    previous summary (a human-role message the middleware inserts) and the
+    model's own answers do not count.
     """
     from src.agents.language import language_name
 
     users = [
-        m.content
+        text
         for m in messages
-        if bounds_a_turn(m)
-        and isinstance(m.content, str)
-        and not _is_previous_summary(m)
-        and not m.content.startswith(SUMMARY_MESSAGE_PREFIX)
+        if bounds_a_turn(m) and not _is_previous_summary(m)
+        for text in [_user_text(m.content)]
+        if text and not text.startswith(SUMMARY_MESSAGE_PREFIX)
     ]
     language = language_name(users[-SUMMARY_LANGUAGE_MESSAGES:])
     line = (
@@ -259,6 +259,26 @@ def build_summary_prompt(
     )
     return template.replace("{language_line}", line).replace(
         "{image_line}", SUMMARY_IMAGE_LINE if images else ""
+    )
+
+
+def _user_text(content: Any) -> str:
+    """The words of a user message: its string, or the text parts of a list
+    of parts, each ``[image]`` mention left out."""
+    from src.agents.middleware import IMAGE_MARKER
+
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return " ".join(
+        p["text"]
+        for p in content
+        if isinstance(p, dict)
+        and p.get("type") == "text"
+        and isinstance(p.get("text"), str)
+        and p["text"]
+        and p["text"] != IMAGE_MARKER
     )
 
 
