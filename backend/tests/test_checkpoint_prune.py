@@ -374,7 +374,7 @@ class TestTheRegistry:
         read is left. The pass budget is lifted: the slowed deletes would
         otherwise end a pass on its budget on a slow runner, which is the
         budget's own test, not this one."""
-        monkeypatch.setattr(checkpoint_prunes, "PRUNE_PASS_SECONDS", 120.0)
+        monkeypatch.setattr(prunes_module, "PRUNE_PASS_SECONDS", 120.0)
         url = pg_test_cluster.psycopg_url
         async with open_checkpointer(url) as saver:
             try:
