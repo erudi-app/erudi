@@ -2,6 +2,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 // #228 sibling contract for models: deleting a model must fire exactly ONE
 // DELETE request, and a failed DELETE must surface an error message to the
@@ -119,24 +120,40 @@ describe("ModelCollapsibleSection fetch & render", () => {
 
   it("re-fetches local models when the refresh icon is clicked", async () => {
     tracedFetchMock.mockImplementation(async () => listResponse(localModels));
-    const { container } = render(<ModelCollapsibleSection kind="local" />);
+    render(<ModelCollapsibleSection kind="local" />);
     await finishLoading();
     expect(screen.getByText("gemma-270m")).toBeDefined();
 
     tracedFetchMock.mockClear();
-    fireEvent.click(container.querySelector("svg.lucide-refresh-ccw"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh installed models" }));
+    await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(1));
+    expect(String(tracedFetchMock.mock.calls[0][0])).toContain("/llms/local");
+  });
+
+  it("exposes the refresh control as a named button reachable with Tab and Enter", async () => {
+    tracedFetchMock.mockImplementation(async () => listResponse(localModels));
+    const user = userEvent.setup();
+    render(<ModelCollapsibleSection kind="local" />);
+    await finishLoading();
+
+    const refresh = screen.getByRole("button", { name: "Refresh installed models" });
+    expect(refresh.getAttribute("type")).toBe("button");
+    tracedFetchMock.mockClear();
+    refresh.focus();
+    expect(document.activeElement).toBe(refresh);
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(tracedFetchMock).toHaveBeenCalledTimes(1));
     expect(String(tracedFetchMock.mock.calls[0][0])).toContain("/llms/local");
   });
 
   it("shows an error when the refresh returns a non-ok response", async () => {
     tracedFetchMock.mockImplementationOnce(async () => listResponse(localModels));
-    const { container } = render(<ModelCollapsibleSection kind="local" />);
+    render(<ModelCollapsibleSection kind="local" />);
     await finishLoading();
     expect(screen.getByText("gemma-270m")).toBeDefined();
 
     tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
-    fireEvent.click(container.querySelector("svg.lucide-refresh-ccw"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh installed models" }));
     await waitFor(() => expect(screen.getByText(/Failed to fetch local models/)).toBeDefined());
   });
 

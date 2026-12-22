@@ -132,11 +132,11 @@ describe("ModelInfoModal", () => {
   });
 
   it("Cancel and the header X close without downloading", () => {
-    const { props, container } = setup();
+    const { props } = setup();
     fireEvent.click(screen.getByText("Cancel"));
     expect(props.onClose).toHaveBeenCalledTimes(1);
 
-    const headerX = container.querySelector(".flex-1 + button");
+    const headerX = screen.getByRole("button", { name: "Close" });
     fireEvent.click(headerX);
     expect(props.onClose).toHaveBeenCalledTimes(2);
     expect(props.onDownload).not.toHaveBeenCalled();

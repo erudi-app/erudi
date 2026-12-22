@@ -205,13 +205,17 @@ const CollapsibleSection = forwardRef(
               <span className="font-bold text-lg text-gray-200">{title}</span>
               <TooltipIcon />
               {isLocal && (
-                <RefreshCcw
-                  className="w-4 h-4 text-gray-400 hover:text-gray-200 cursor-pointer transition-colors"
+                <button
+                  type="button"
+                  aria-label={t("landing:installed.refreshTitle")}
+                  className="text-gray-400 hover:text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded transition-colors"
                   onClick={(e) => {
                     e.stopPropagation();
                     reloadLocalModels();
                   }}
-                />
+                >
+                  <RefreshCcw aria-hidden="true" className="w-4 h-4" />
+                </button>
               )}
             </div>
             <div className="flex items-center gap-2">
