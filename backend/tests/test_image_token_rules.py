@@ -3,13 +3,16 @@
 ``src.engines.image_tokens``: the formula per family -- dynamic-resolution
 grids (Qwen-VL), rows with break tokens (Pixtral, Mistral Small), fixed counts
 (Gemma 3), llama.cpp's own bounds per projector type -- read from an MLX
-snapshot's processor configuration or a GGUF projector's header. Fixture
-configs only, never a download.
+snapshot's processor configuration or a GGUF projector's header; and whether
+the server reads one image per request. Fixture configs only, never a
+download.
 """
 
 from __future__ import annotations
 
 import json
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -309,3 +312,47 @@ def test_a_llama_cpp_model_without_a_projector_is_the_unknown_rule(tmp_path):
 
     (tmp_path / "model-q4_k_m.gguf").write_bytes(b"GGUF")
     assert CPU_Engine.image_token_rule(tmp_path).kind == UNKNOWN
+
+
+# ===================== the families that read one image (mlx-vlm) =====================
+
+
+def _snapshot(tmp_path, model_type: str):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "config.json").write_text(
+        json.dumps({"model_type": model_type, "vision_config": {"hidden_size": 8}}),
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def test_a_family_reads_one_image_when_mlx_vlm_says_so(tmp_path, monkeypatch):
+    """The list is mlx-vlm's own, read from the installed package, never a
+    copy: a type it lists reads one image, any other reads them all."""
+    from src.engines.mlx_engine import MLX_Engine
+
+    fake = types.ModuleType("mlx_vlm.prompt_utils")
+    fake.SINGLE_IMAGE_ONLY_MODELS = {"erudi_one_image"}
+    monkeypatch.setitem(sys.modules, "mlx_vlm.prompt_utils", fake)
+
+    assert MLX_Engine.model_reads_one_image(_snapshot(tmp_path / "a", "erudi_one_image"))
+    assert not MLX_Engine.model_reads_one_image(_snapshot(tmp_path / "b", "qwen3_vl"))
+
+
+def test_an_unreadable_snapshot_reads_every_image(tmp_path):
+    from src.engines.mlx_engine import MLX_Engine
+
+    assert MLX_Engine.model_reads_one_image(tmp_path / "missing") is False
+
+
+def test_the_engines_that_do_not_say_read_every_image():
+    from src.engines.base_engine import BaseEngine
+
+    assert BaseEngine.model_reads_one_image("/any/model") is False
+
+
+def test_llama_3_2_vision_reads_one_image_on_the_installed_mlx_vlm(tmp_path):
+    pytest.importorskip("mlx_vlm.prompt_utils")
+    from src.engines.mlx_engine import MLX_Engine
+
+    assert MLX_Engine.model_reads_one_image(_snapshot(tmp_path, "mllama"))

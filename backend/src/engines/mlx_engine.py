@@ -364,6 +364,36 @@ class MLX_Engine(BaseChatServerEngine):
             return None
 
     @classmethod
+    def model_reads_one_image(cls, llm_local_path: Union[str, Path]) -> bool:
+        """Whether mlx-vlm takes one image per request for this snapshot: its
+        ``config.json`` ``model_type`` is in mlx-vlm's own
+        ``SINGLE_IMAGE_ONLY_MODELS`` (read from the installed package, never
+        copied: its ``MessageFormatter`` raises on a second image of those).
+        An unreadable configuration is a vision verdict's business
+        (``model_supports_vision`` says it): False here."""
+        import json
+
+        try:
+            model_dir = cls._resolve_model_artifact(llm_local_path)
+            config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
+        except Exception:
+            # model_supports_vision reports an unreadable configuration.
+            return False
+        model_type = str(config.get("model_type") or "").lower() if isinstance(config, dict) else ""
+        if not model_type:
+            return False
+        try:
+            from mlx_vlm.prompt_utils import SINGLE_IMAGE_ONLY_MODELS
+        except Exception as exc:
+            # Without mlx-vlm the child cannot run either: its own failure says so.
+            logger.warning(
+                f"[MLX_Engine] single-image detection unavailable for {llm_local_path}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            return False
+        return model_type in SINGLE_IMAGE_ONLY_MODELS
+
+    @classmethod
     def image_token_rule(cls, llm_local_path: Union[str, Path]):
         """How the MLX snapshot counts an image, from its processor
         configuration (``src.engines.image_tokens.image_token_rule_for_mlx``:
