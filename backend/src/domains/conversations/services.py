@@ -1806,7 +1806,9 @@ class ConversationService:
         (streamed reasoning), ``tool_call`` / ``tool_result`` (agent activity),
         ``compaction`` (#614: ``phase: "start"`` while earlier messages are being
         summarized, ``phase: "done"`` with ``summarized``, ``reason`` and ``summary``
-        once they were), ``memory_reload``
+        once they were), ``user_injected`` (the messages sent meanwhile that
+        slipped into the answer at a tool boundary, #798: rows of their own,
+        committed before the event; wire only), ``memory_reload``
         (the model reloads; ``reason`` says why: ``memory`` the memory brake
         unloaded or restarted it, ``idle`` the idle delay unloaded it,
         ``manual`` the user did) / ``memory_warning`` (this
