@@ -18,7 +18,12 @@ spawns that backend) and checks, in order:
      before quit`, the health route no longer answers and no `postmaster.pid` is
      left under the data root. Every stage waits longer than Electron itself waits
      for the backend (shutdown_budget.json), so an escalation never cuts the
-     backend's own shutdown short.
+     backend's own shutdown short. An app that ignores every stage is killed
+     with its tree: its process group on POSIX; on Windows the app through
+     the handle this script holds, then its descendants as one process
+     listing shows them, each started no earlier than its parent and killed
+     by itself (never `taskkill /T`: Windows keeps a dead parent's pid in its
+     children's records, so an older process can name the app's pid).
 
 Given a command after `--` (the end-to-end suite, frontend/e2e), the script runs
 it between steps 2 and 3, while the app is up, and hands it the app through the
@@ -63,6 +68,7 @@ given, exited 0); 1 = any of those failed.
 """
 
 import argparse
+import base64
 import dataclasses
 import json
 import os
@@ -244,14 +250,120 @@ def process_group_kwargs() -> dict:
     return {"start_new_session": True}
 
 
-def kill_tree(proc) -> None:
-    if os.name == "nt":
+# Win32_Process through CIM, as JSON, start times in milliseconds since the
+# epoch: sent with -EncodedCommand, so nothing of it is quoted on the way.
+_WINDOWS_LISTING_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$all = @(Get-CimInstance Win32_Process | ForEach-Object {
+  $started = $null
+  if ($_.CreationDate) { $started = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }
+  [pscustomobject]@{
+    pid = [int64]$_.ProcessId
+    ppid = [int64]$_.ParentProcessId
+    started = $started
+    cmd = [string]$_.CommandLine
+  }
+})
+ConvertTo-Json -Compress -InputObject $all
+"""
+WINDOWS_LISTING_SECONDS = 30
+
+
+@dataclasses.dataclass(frozen=True)
+class WinProc:
+    pid: int
+    ppid: int
+    started: float | None  # seconds since the epoch; None when unreadable
+    command: str
+
+
+def parse_windows_processes(text: str) -> list:
+    """The listing script's JSON (an array, or one object); ValueError when
+    it is not one."""
+    data = json.loads(text)
+    entries = [data] if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError("the Windows process listing is not a list")
+    procs = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        pid, ppid, started = entry.get("pid"), entry.get("ppid"), entry.get("started")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (pid, ppid)):
+            continue
+        readable = isinstance(started, (int, float)) and not isinstance(started, bool)
+        procs.append(
+            WinProc(pid, ppid, started / 1000 if readable else None, entry.get("cmd") or "")
+        )
+    if not procs:
+        raise ValueError("the Windows process listing parsed to no process")
+    return procs
+
+
+def windows_processes() -> list:
+    encoded = base64.b64encode(_WINDOWS_LISTING_SCRIPT.encode("utf-16-le")).decode("ascii")
+    argv = ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    done = subprocess.run(argv, capture_output=True, timeout=WINDOWS_LISTING_SECONDS, check=False)
+    if done.returncode != 0:
+        stderr = done.stderr.decode("utf-8", "replace").strip()[:300]
+        raise OSError(f"powershell exited with code {done.returncode}: {stderr}")
+    return parse_windows_processes(done.stdout.decode("utf-8", "replace"))
+
+
+def windows_descendants(root: WinProc, procs: list) -> tuple:
+    """The root's descendants, each started no earlier than its parent, and
+    the processes refused: Windows never updates a process's parent pid when
+    that parent dies, so an older 'child' (or one whose start time cannot be
+    read) names a parent pid reused since, and is not the app's."""
+    children = {}
+    for proc in procs:
+        children.setdefault(proc.ppid, []).append(proc)
+    found, refused, queue = [], [], [root]
+    while queue:
+        parent = queue.pop()
+        for child in children.get(parent.pid, []):
+            if child in found or child in refused or child.pid == root.pid:
+                continue
+            if child.started is None or parent.started is None or child.started < parent.started:
+                refused.append(child)
+                continue
+            found.append(child)
+            queue.append(child)
+    return found, refused
+
+
+def _kill_tree_windows(proc) -> None:
+    """Never `taskkill /T`, which follows recorded parent pids alone: the app
+    through the handle this script holds, then its descendants as one listing
+    shows them, each killed by itself. Without a listing, the app alone."""
+    try:
+        procs = windows_processes()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        log(f"no process listing before the hard kill ({error}): killing the app alone")
+        procs = []
+    root = next((p for p in procs if p.pid == proc.pid), None)
+    proc.kill()
+    if root is None:
+        return
+    found, refused = windows_descendants(root, procs)
+    for child in found:
         subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            ["taskkill", "/F", "/PID", str(child.pid)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
+    for child in refused:
+        log(
+            f"refused a tree kill, started before its recorded parent: pid={child.pid} "
+            f"ppid={child.ppid} started={child.started} command={child.command[:300]}"
+        )
+
+
+def kill_tree(proc) -> None:
+    if os.name == "nt":
+        _kill_tree_windows(proc)
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)

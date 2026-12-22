@@ -223,6 +223,80 @@ def test_stop_app_kills_a_child_that_ignores_every_stage():
     assert proc.poll() is not None
 
 
+# Windows keeps a process's ParentProcessId when its parent dies, so an older
+# process can name a pid the app was given since: the hard kill follows start
+# times, never `taskkill /T`. Fakes: the listing, `taskkill /F /PID` and the OS
+# name; on a real Windows runner only the PowerShell listing and the kills run.
+_WINDOWS_LISTING = json.dumps(
+    [
+        {"pid": 600, "ppid": 1, "started": 1_000_000, "cmd": "Erudi.exe"},
+        {"pid": 601, "ppid": 600, "started": 1_005_000, "cmd": "Erudi.exe --type=gpu"},
+        {"pid": 602, "ppid": 601, "started": 1_006_000, "cmd": "backend.exe"},
+        {"pid": 650, "ppid": 600, "started": 500_000, "cmd": "Runner.Worker.exe"},
+        {"pid": 651, "ppid": 650, "started": 500_100, "cmd": "conhost.exe"},
+        {"pid": 652, "ppid": 600, "started": None, "cmd": None},
+    ]
+)
+
+
+class _HeldApp:
+    pid = 600
+
+    def __init__(self):
+        self.killed = False
+
+    def kill(self):
+        self.killed = True
+
+
+def _windows(monkeypatch, listing):
+    """The Windows branch of kill_tree, its commands recorded, not run."""
+    commands = []
+
+    def run(argv, **kwargs):
+        commands.append(argv)
+        if argv[0] == "powershell":
+            if listing is None:
+                return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"denied")
+            return subprocess.CompletedProcess(argv, 0, stdout=listing.encode(), stderr=b"")
+        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(launch.subprocess, "run", run)
+    monkeypatch.setattr(launch.os, "name", "nt")
+    return commands
+
+
+def test_the_windows_hard_kill_spares_a_process_older_than_its_recorded_parent(monkeypatch, capsys):
+    commands = _windows(monkeypatch, _WINDOWS_LISTING)
+    app = _HeldApp()
+    launch.kill_tree(app)
+    assert app.killed  # the app itself through the handle this script holds
+    kills = [c for c in commands if c[0] == "taskkill"]
+    assert kills == [["taskkill", "/F", "/PID", "601"], ["taskkill", "/F", "/PID", "602"]]
+    out = capsys.readouterr().out
+    assert "pid=650 ppid=600" in out and "Runner.Worker.exe" in out
+    assert "pid=652 ppid=600" in out
+
+
+def test_the_windows_hard_kill_without_a_listing_kills_the_app_alone(monkeypatch, capsys):
+    commands = _windows(monkeypatch, None)
+    app = _HeldApp()
+    launch.kill_tree(app)
+    assert app.killed
+    assert [c for c in commands if c[0] == "taskkill"] == []
+    assert "no process listing" in capsys.readouterr().out
+
+
+def test_the_windows_listing_is_parsed():
+    procs = launch.parse_windows_processes(_WINDOWS_LISTING)
+    assert procs[0] == launch.WinProc(600, 1, 1000.0, "Erudi.exe")
+    assert procs[-1] == launch.WinProc(652, 600, None, "")
+    (one,) = launch.parse_windows_processes('{"pid": 7, "ppid": 1, "started": 5, "cmd": "x"}')
+    assert one.pid == 7
+    with pytest.raises(ValueError):
+        launch.parse_windows_processes("not json")
+
+
 def test_stop_app_survives_a_stage_that_raises():
     proc = _spawn(_STDIN_QUIT)
 
