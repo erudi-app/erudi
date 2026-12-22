@@ -1642,7 +1642,9 @@ export default function ConversationPage() {
   // wherever the user goes.
   // Stop keeps the partial answer (the backend persists it). Messages still
   // queued here leave the queue and come back into this conversation's
-  // composer, in order, above what is typed; nothing is sent by itself.
+  // composer, in order, above what is typed; nothing is sent by itself. The
+  // backend says which come back: one that slipped into the answer stays in
+  // the conversation (the store's `returnQueued`).
   const handleStop = () => {
     returnQueued(id);
     stopTurn(id);
@@ -1727,7 +1729,8 @@ export default function ConversationPage() {
 
   // A queued message comes back into the composer to be edited (a click on
   // it, or Arrow Up in an empty composer for the last one): it leaves the
-  // queue, and lands above anything typed, like every restore.
+  // queue, and lands above anything typed, like every restore, unless the
+  // backend says it slipped into the answer meanwhile.
   const pullBackQueued = (turnId) => {
     returnQueuedItem(id, turnId);
   };
