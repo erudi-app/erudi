@@ -560,6 +560,20 @@ Embedded PostgreSQL stopped
   it was killed (`exited with code ..., signal ... (stop requested)` long after
   `Stopping backend process...` or `Renderer requested a backend restart.`).
 
+## Messages that slip into an answer
+
+A message sent while an answer is written slips into it at its next tool step
+(`docs/guides/conversations.md`, "Messages that slip into the answer"). In
+`backend.log`:
+
+| Line | Level | When |
+|------|-------|------|
+| `Queued message(s) slipped into the answer: conversation=N, count=K of M` | `INFO` | a tool boundary took K of the M messages it read (the first one edited or removed since stops the take) |
+| `Mid-turn read of conversation N skipped: the database was busy (...)` / `Mid-turn take of ...` | `INFO` | the drain's connection, or a queue row's lock, was still busy after 2 s: nothing was taken, the next boundary tries again |
+| `Mid-turn read of conversation N failed; its queued messages stay queued` / `Mid-turn take of ...` | `WARNING` | any other failure, with its traceback: the messages stay queued and run as their own turns |
+| `A queued message does not fit the context window on its own (prompt_tokens=..., context_tokens=...): it stays queued for its own turn, with the K after it` | `INFO` | that message waits for its own turn, which refuses it (`Agent turn refused before generation: kind=message_too_long`, `WARNING`) |
+| `Slipped message: an image was not read again (missing)` | `INFO` | an image of a slipped message could not be read: its row's trace names it |
+
 ## Tracing a bug (QA recipe)
 
 1. Reproduce the problem and note the time (remember: logs are in UTC).
