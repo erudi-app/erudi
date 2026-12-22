@@ -3,18 +3,26 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
-// "Regenerate the answer" (1.4.0): ONE action, on the conversation's last
-// answer (finished, red error, "Answer interrupted") or on a last question
-// that has no answer; never while this conversation has a turn, never on an
-// older answer. It replaces the old exchange: the old rows leave the thread
-// at once, the question shows again with the new answer streaming, and a
-// refusal puts the old rows back with a notice in the interface language.
+// "Regenerate the answer": ONE action per answer (finished, red error,
+// "Answer interrupted"), on every answer since 1.5.0, and on a question that
+// has no answer; never while this conversation has a turn. It replaces the
+// exchange and everything after it: the old rows leave the thread at once,
+// the question shows again with the new answer streaming, and a refusal puts
+// the old rows back with a notice in the interface language. Regenerating an
+// answer that other messages follow asks a confirmation first
+// (ConversationPage.gestures.test.jsx); these tests regenerate the last one.
 
-const { tracedFetchMock, navigateMock, locationMock } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, locationMock, loggerMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   locationMock: { pathname: "/conversation/7", state: null },
+  loggerMock: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
+
+vi.mock("../utils/logger", async (importOriginal) => {
+  const mod = await importOriginal();
+  return { ...mod, createLogger: () => loggerMock };
+});
 
 vi.mock("../services/api/client", () => ({
   default: { get: vi.fn(async () => []) },
@@ -48,7 +56,7 @@ import i18n from "../i18n";
 const conversationDetail = {
   id: 7,
   name: "Named chat",
-  messages: [{ id: 1, sender: "user", content: "x" }],
+  messages: [{ id: 1, sender: "user", content: "x", client_turn_id: "turn-1" }],
   llm_id: 1,
   temperature: 0.7,
   top_p: 0.9,
@@ -104,12 +112,14 @@ const renderWith = async (initialRows) => {
 };
 
 const regenerateButtons = () => screen.queryAllByRole("button", { name: "Regenerate the answer" });
+// The last answer's: regenerating it asks nothing.
+const lastRegenerate = () => regenerateButtons().at(-1);
 const texts = () => screen.queryAllByTestId("bubble").map((n) => n.textContent);
 
 const OLD = [
-  { id: 11, sender: "user", content: "first" },
+  { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
   { id: 12, sender: "llm", content: "first answer" },
-  { id: 13, sender: "user", content: "second" },
+  { id: 13, sender: "user", content: "second", client_turn_id: "turn-13" },
   { id: 14, sender: "llm", content: "second answer" },
 ];
 
@@ -129,14 +139,13 @@ afterEach(async () => {
 });
 
 describe("where Regenerate the answer is offered", () => {
-  it("is on the last answer only, never on an older one", async () => {
+  it("is on every answer, each in its own row", async () => {
     await renderWith(OLD);
 
     const buttons = regenerateButtons();
-    expect(buttons).toHaveLength(1);
-    // The last answer's action row is the one that holds it.
-    const lastBubble = screen.getByText("second answer");
-    expect(lastBubble.closest(".group").contains(buttons[0])).toBe(true);
+    expect(buttons).toHaveLength(2);
+    expect(screen.getByText("first answer").closest(".group").contains(buttons[0])).toBe(true);
+    expect(screen.getByText("second answer").closest(".group").contains(buttons[1])).toBe(true);
   });
 
   it.each([
@@ -144,30 +153,31 @@ describe("where Regenerate the answer is offered", () => {
     ["an interrupted answer", "[The answer was interrupted.]"],
   ])("is on a last answer that ended as %s", async (_label, content) => {
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content },
     ]);
 
     expect(regenerateButtons()).toHaveLength(1);
   });
 
-  it("is on a last question that has no answer, and on that one only", async () => {
+  it("is on a last question that has no answer, never on a question that has one", async () => {
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content: "first answer" },
-      { id: 13, sender: "user", content: "put back after a restart" },
+      { id: 13, sender: "user", content: "put back after a restart", client_turn_id: "turn-13" },
     ]);
 
     const buttons = regenerateButtons();
-    expect(buttons).toHaveLength(1);
+    expect(buttons).toHaveLength(2);
+    expect(screen.getByText("first").closest(".group").contains(buttons[0])).toBe(false);
     const lastQuestion = screen.getByText("put back after a restart");
-    expect(lastQuestion.closest(".group").contains(buttons[0])).toBe(true);
+    expect(lastQuestion.closest(".group").contains(buttons[1])).toBe(true);
   });
 
   it("is not offered while an answer is being written in this conversation", async () => {
     onQuery = () => openStreamOf({ t: "turn", user_message_id: 15 });
     await renderWith(OLD);
-    expect(regenerateButtons()).toHaveLength(1);
+    expect(regenerateButtons()).toHaveLength(2);
 
     fireEvent.click(screen.getByText("SEND"));
 
@@ -214,7 +224,7 @@ describe("regenerating", () => {
     };
     await renderWith(OLD);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     await waitFor(() => expect(queryBodies).toHaveLength(1));
     const body = queryBodies[0];
@@ -237,7 +247,7 @@ describe("regenerating", () => {
     rows = [
       OLD[0],
       OLD[1],
-      { id: 15, sender: "user", content: "second" },
+      { id: 15, sender: "user", content: "second", client_turn_id: "turn-15" },
       { id: 16, sender: "llm", content: "a fresh answer" },
     ];
     await act(async () => {
@@ -247,7 +257,7 @@ describe("regenerating", () => {
     await act(async () => {
       finish();
     });
-    await waitFor(() => expect(regenerateButtons()).toHaveLength(1));
+    await waitFor(() => expect(regenerateButtons()).toHaveLength(2));
     expect(texts()).toEqual(["first answer", "a fresh answer"]);
     expect(screen.queryByText("second answer")).toBeNull();
   });
@@ -255,11 +265,11 @@ describe("regenerating", () => {
   it("works on a last answer that ended in a red error", async () => {
     onQuery = () => openStreamOf({ t: "answer", text: "recovered" });
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content: `${ERROR_SENTINEL} I apologize, it failed.` },
     ]);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     await screen.findByText("recovered");
     expect(queryBodies[0].regenerate_user_message_id).toBe(11);
@@ -269,11 +279,11 @@ describe("regenerating", () => {
   it("works on an interrupted answer", async () => {
     onQuery = () => openStreamOf({ t: "answer", text: "complete this time" });
     await renderWith([
-      { id: 11, sender: "user", content: "first" },
+      { id: 11, sender: "user", content: "first", client_turn_id: "turn-11" },
       { id: 12, sender: "llm", content: "[The answer was interrupted.]" },
     ]);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     await screen.findByText("complete this time");
     expect(screen.queryByText("Answer interrupted")).toBeNull();
@@ -281,9 +291,11 @@ describe("regenerating", () => {
 
   it("answers an unanswered last question", async () => {
     onQuery = () => openStreamOf({ t: "answer", text: "at last" });
-    await renderWith([{ id: 11, sender: "user", content: "never answered" }]);
+    await renderWith([
+      { id: 11, sender: "user", content: "never answered", client_turn_id: "turn-11" },
+    ]);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     await screen.findByText("at last");
     expect(queryBodies[0].regenerate_user_message_id).toBe(11);
@@ -330,7 +342,7 @@ describe("a regenerate in progress", () => {
     onQuery = () => openStreamOf({ t: "turn", user_message_id: 15 });
     await renderWith(OLD);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
     await waitFor(() => expect(queryBodies).toHaveLength(1));
     await screen.findAllByText("second");
     expect(screen.queryByText("Take back my message")).toBeNull();
@@ -350,13 +362,13 @@ describe("a regenerate in progress", () => {
     };
     await renderWith(OLD);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
     await waitFor(() => expect(queryBodies).toHaveLength(1));
     act(() => stopTurn("7"));
     rows = [
       OLD[0],
       OLD[1],
-      { id: 15, sender: "user", content: "second" },
+      { id: 15, sender: "user", content: "second", client_turn_id: "turn-15" },
       { id: 16, sender: "llm", content: "[The answer was interrupted.]" },
     ];
     await act(async () => stream.release());
@@ -366,7 +378,7 @@ describe("a regenerate in progress", () => {
     expect(screen.queryByText("second answer")).toBeNull();
     expect(screen.queryByText("Take back my message")).toBeNull();
     // The interrupted regenerate can be regenerated again.
-    await waitFor(() => expect(regenerateButtons()).toHaveLength(1));
+    await waitFor(() => expect(regenerateButtons()).toHaveLength(2));
   });
 });
 
@@ -385,7 +397,7 @@ describe("a regenerate waiting behind another conversation", () => {
     await renderWith(OLD);
     await holdEngineElsewhere();
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     expect(await screen.findByText("Waiting to regenerate…")).toBeTruthy();
     expect(screen.getByText("second answer")).toBeTruthy();
@@ -396,14 +408,14 @@ describe("a regenerate waiting behind another conversation", () => {
 
     await waitFor(() => expect(screen.queryByText("Waiting to regenerate…")).toBeNull());
     expect(screen.getByText("second answer")).toBeTruthy();
-    expect(regenerateButtons()).toHaveLength(1);
+    expect(regenerateButtons()).toHaveLength(2);
     expect(postedHere()).toBe(0);
   });
 
   it("is cancelled by Escape in this conversation", async () => {
     await renderWith(OLD);
     await holdEngineElsewhere();
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
     await screen.findByText("Waiting to regenerate…");
 
     fireEvent.keyDown(window, { key: "Escape" });
@@ -416,7 +428,7 @@ describe("a regenerate waiting behind another conversation", () => {
     await i18n.changeLanguage("fr");
     await renderWith(OLD);
     await holdEngineElsewhere();
-    fireEvent.click(screen.getAllByRole("button", { name: "Relancer la réponse" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Relancer la réponse" }).at(-1));
 
     expect(await screen.findByText("En attente pour relancer la réponse…")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Annuler" })).toBeTruthy();
@@ -437,8 +449,8 @@ describe("a send that persisted nothing", () => {
 
 describe("a refused regenerate", () => {
   it.each([
-    ["not_last_turn", /another message follows/],
     ["nothing_to_regenerate", /nothing to regenerate/i],
+    ["summarized_zone", /summarized part of the conversation/],
     ["turn_in_progress", /still busy/],
     ["history_unclear", /could not be matched safely/],
   ])("%s: says why and brings the old rows back", async (reason, sentence) => {
@@ -449,27 +461,30 @@ describe("a refused regenerate", () => {
       );
     await renderWith(OLD);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(sentence);
     await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
     // No red bubble, and the action is back.
     expect(screen.queryByText(/refused/)).toBeNull();
-    expect(regenerateButtons()).toHaveLength(1);
+    expect(regenerateButtons()).toHaveLength(2);
+    // A refusal the user's gesture met is no defect: never an ERROR record.
+    expect(loggerMock.error).not.toHaveBeenCalled();
   });
 
   it("a 409 pre-check is the same notice", async () => {
     onQuery = () => ({
       ok: false,
       status: 409,
-      json: async () => ({ error: { detail: { reason: "not_last_turn" } } }),
+      json: async () => ({ error: { detail: { reason: "summarized_zone" } } }),
     });
     await renderWith(OLD);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
-    expect((await screen.findByRole("alert")).textContent).toMatch(/another message follows/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/summarized part/);
+    expect(loggerMock.error).not.toHaveBeenCalled();
     await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
   });
 
@@ -486,7 +501,7 @@ describe("a refused regenerate", () => {
     });
     await renderWith(OLD);
 
-    fireEvent.click(regenerateButtons()[0]);
+    fireEvent.click(lastRegenerate());
 
     expect((await screen.findByRole("alert")).textContent).toMatch(/may not have been regenerated/);
     await waitFor(() => expect(texts()).toEqual(["first answer", "second answer"]));
@@ -496,21 +511,23 @@ describe("a refused regenerate", () => {
     await i18n.changeLanguage("fr");
     onQuery = () =>
       streamOf(
-        { t: "error", text: `${ERROR_SENTINEL} refused`, refused: "not_last_turn" },
+        { t: "error", text: `${ERROR_SENTINEL} refused`, refused: "summarized_zone" },
         { t: "done", user_message_id: null, assistant_message_id: null }
       );
     await renderWith(OLD);
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Relancer la réponse" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Relancer la réponse" }).at(-1));
 
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Cette réponse n'a pas pu/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Ce message fait partie de la partie résumée/
+    );
   });
 });
 
 describe("the interface strings", () => {
   const REASONS = [
-    "not_last_turn",
     "nothing_to_regenerate",
+    "summarized_zone",
     "turn_in_progress",
     "history_unclear",
     "failed",

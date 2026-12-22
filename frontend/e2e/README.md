@@ -30,6 +30,7 @@ substitute: the specs test what ships.
 | `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded           |
 | `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop |
 | `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out |
+| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction  |
 | `helpers/environment.js`  | the app under test, from the launcher's environment                              |
 | `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                |
 | `helpers/cdp.js`          | the DevTools endpoint, the CDP connection, the app window                        |
@@ -58,6 +59,7 @@ starts a new app on a new data root.
 | `downloads`     | `download.spec.js`              | installs models and checks the models folder, which another spec's downloads would change                                                                                                 |
 | `conversations` | `chat.spec.js`, `queue.spec.js` | both start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                         |
 | `errors`        | `errors.spec.js`                | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own |
+| `gestures`      | `gestures.spec.js`              | installs the vision fixture (a message carries an image), lowers a conversation's compaction threshold until it compacts, and takes conversations apart from the end                      |
 
 A new spec joins the group whose starting state it needs, or a new group.
 
@@ -194,17 +196,23 @@ the conversation's id once the window shows it; `sendFromComposer(appPage,
 text)` sends the next ones (Enter, then the composer empties). The window's
 state is read through these `data-testid`:
 
-| `data-testid`                                      | On                                 | Attributes and content                                                                                                                                                                  |
-| -------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `message`                                          | each message of the thread         | `data-sender` (`user`, `assistant`), `data-row-id` (its stored row, absent while only the turn store holds it), `data-streaming`, `data-error`, `data-interrupted`, `data-curated-kind` |
-| `message-bubble`                                   | its text bubble                    | what the user reads (an error's Details control included)                                                                                                                               |
-| `message-interrupted`                              | the "Answer interrupted" label     |                                                                                                                                                                                         |
-| `queued-message`                                   | a message waiting its turn         | `data-queue-id`: the name of its row in the backend's queue                                                                                                                             |
-| `queue-notice`                                     | the notice near the composer       | `data-kind` (`queuedHere`, `queuedBehind`, `queuedBehindArena`, `gone`)                                                                                                                 |
-| `composer-input`, `composer-send`, `composer-stop` | the composer                       | Send while nothing answers, Stop while this conversation answers                                                                                                                        |
-| `trace-strip`                                      | the reasoning strip                | `data-expanded`, `data-steps`; `trace-strip-toggle`, and a `trace-row` per step (`data-kind`: `thinking`, `tool_call`, `tool_result`)                                                   |
-| `error-details`                                    | a failure's Details                | `error-details-toggle`, `error-details-text` (the cause)                                                                                                                                |
-| `conversation-row`                                 | a conversation in the history list | `data-conversation-id`; `conversation-row-name`, its title                                                                                                                              |
+| `data-testid`                                      | On                                          | Attributes and content                                                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message`                                          | each message of the thread                  | `data-sender` (`user`, `assistant`), `data-row-id` (its stored row, absent while only the turn store holds it), `data-streaming`, `data-error`, `data-interrupted`, `data-curated-kind` |
+| `message-bubble`                                   | its text bubble                             | what the user reads (an error's Details control included)                                                                                                                               |
+| `message-interrupted`                              | the "Answer interrupted" label              |                                                                                                                                                                                         |
+| `queued-message`                                   | a message waiting its turn                  | `data-queue-id`: the name of its row in the backend's queue                                                                                                                             |
+| `queue-notice`                                     | the notice near the composer                | `data-kind` (`queuedHere`, `queuedBehind`, `queuedBehindArena`, `gone`)                                                                                                                 |
+| `composer-input`, `composer-send`, `composer-stop` | the composer                                | Send while nothing answers, Stop while this conversation answers                                                                                                                        |
+| `composer-image`, `composer-attachment`            | the composer's attachments                  | an image's thumbnail; a document's chip (its name)                                                                                                                                      |
+| `message-edit`, `message-regenerate`               | a message's actions                         | Edit on a message of the user, Regenerate on an answer (or a message without one); absent where the message offers neither                                                              |
+| `message-take-back`, `message-take-back-last`      | the take-back                               | Take back my message on the live turn's message; Delete on the last exchange once its turn has ended                                                                                    |
+| `message-editor`                                   | an edit's inline composer                   | `message-editor-input`, `message-editor-send`, `message-editor-cancel`                                                                                                                  |
+| `drop-following-confirm`, `drop-following-cancel`  | the confirmation of an edit or a regenerate | its two buttons (the dialog itself is `role="dialog"`)                                                                                                                                  |
+| `compaction-separator`                             | a compaction's separator                    | `data-manual` (a `/compact` run); inside the `message` it is drawn on                                                                                                                   |
+| `trace-strip`                                      | the reasoning strip                         | `data-expanded`, `data-steps`; `trace-strip-toggle`, and a `trace-row` per step (`data-kind`: `thinking`, `tool_call`, `tool_result`)                                                   |
+| `error-details`                                    | a failure's Details                         | `error-details-toggle`, `error-details-text` (the cause)                                                                                                                                |
+| `conversation-row`                                 | a conversation in the history list          | `data-conversation-id`; `conversation-row-name`, its title                                                                                                                              |
 
 What the model received is in the mock's journal: `turnRequests(readJournal(controlDir))`
 keeps the chat mock's turn requests in order (without the readiness probes, the
@@ -248,9 +256,9 @@ specs may take, set to twice the slowest run measured on the hosted runners
 slowest), rounded up to the half minute, at least two minutes; a new group
 starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
-runners (10.5 s and 20.2 s on Windows); `conversations` and `errors` from a
-development machine (about 21 s and 95 s), to revisit from their first job
-summaries. `test_run_e2e_suite.py` holds every budget to that shape.
+runners (10.5 s and 20.2 s on Windows); `conversations`, `errors` and
+`gestures` from a development machine (about 21 s, 95 s and 9 s), to revisit
+from their first job summaries. `test_run_e2e_suite.py` holds every budget to that shape.
 
 - **Per group**: `run_e2e_suite.py` gives the group's launch the budget as
   `--command-timeout`, and Playwright's `globalTimeout` (in

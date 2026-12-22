@@ -734,13 +734,10 @@ correlation described in [Logging & Traceability](../logging.md).
 
 "Regenerate the answer" is the store's `regenerate`: a turn like any other (it takes the engine slot
 and waits behind other conversations' turns) whose request carries `regenerate`,
-`regenerate_user_message_id` and a new `client_turn_id`, and no question. The page offers it on the
-conversation's last answer (finished, red error or "Answer interrupted") and on a last question with
-no answer, never while the conversation has a turn live, settling or waiting. While the regenerate
-runs, and until a refetch covers it, the rows from the targeted question up to the newest row the
-page knew are out of the thread; a refusal (`not_last_turn`, `nothing_to_regenerate`,
-`turn_in_progress`, `history_unclear`, from the 409 pre-check or the stream's `error`) or a request
-that never got an answer keeps no bubble, brings those rows back and shows its own notice.
+`regenerate_user_message_id` and a new `client_turn_id`, and no question. "Edit this message" is
+the store's `edit`, the same kind of turn whose request carries `edit_of_message_id` and the edited
+content. Where the page offers them, and what they show, is in
+[Editing, regenerating and taking back](#editing-regenerating-and-taking-back).
 
 ### When an answer ends out of sight
 
@@ -1193,8 +1190,10 @@ the message's request, which waits for the title, names its turn at once too.
 
 On the user message whose answer is being written (waiting, loading the model or streaming,
 the title phase included), a **Take back my message** action (a pencil icon and the full label) is
-shown on hover and on keyboard focus, first in the message's action row. It is not offered once the
-turn has ended (the last answer then offers **Regenerate**), nor on any other message.
+shown on hover and on keyboard focus, first in the message's action row. It is not offered on the
+message of an edit or a regenerate (Stop is their way out), nor on any other message. Once the
+turn has ended, the same gesture is **Delete**, on the last answer (see
+[Editing, regenerating and taking back](#editing-regenerating-and-taking-back)).
 
 Taking a message back aborts the turn, takes the messages queued behind it, and calls
 `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with the id the message was sent
@@ -1212,13 +1211,103 @@ that it is read against the conversation as it is left.
   (never the ones picked from disk). When it removed the exchange, those images come back with no
   path and the composer saves them again from their bytes, so sending them again shows them in the
   thread and after a reload. Images of the queued messages were not touched and keep their paths.
-- **Failure.** A refusal (`not_last_turn`, 409) or a lost connection never loses the text: the
-  content still goes back into the composer and a notice says that the take-back could not be
-  confirmed (the earlier copy may remain in the thread).
+- **Failure.** A refusal (409) or a lost connection never loses the text: the content still goes
+  back into the composer and a notice says that the take-back could not be confirmed (the earlier
+  copy may remain in the thread).
 - **Where it lands.** The content is queued for the conversation's composer
   (`queueRestore` in `frontend/src/shared/composerDrafts.js`): whichever composer is alive for that
   conversation takes it, when the answer arrives or when it mounts, so leaving the page and coming
   back meanwhile loses nothing.
+
+## Editing, regenerating and taking back
+
+Every message of the conversation offers its gestures in its action row, shown on hover and on
+keyboard focus (`frontend/src/utils/messageGestures.js` decides which, from the rows the page
+fetched):
+
+- **Edit this message** (a pencil icon) on every message of the user, a slipped-in one included;
+- **Regenerate the answer** (a circular arrow) on every answer — finished, red error or "Answer
+  interrupted" — and on a message of the user that has no answer of its own;
+- **Delete** (a bin icon and the label) on the last exchange: on the last answer, or on the last
+  message of the user when it has no answer; its tooltip and accessible name say what it does
+  ("Delete this answer and put my message back in the composer", or "Delete this message and put
+  it back in the composer").
+
+Every action shows the app's green focus ring when reached with the keyboard.
+
+None of them is offered while this conversation has an answer being written, a turn settling,
+messages waiting in its queue, a take-back in flight, a rewrite's old rows still out of the thread
+or a `/compact` running, nor on a row of the summarized part: the backend marks every row
+(`summarized`, see [Read messages](#read-messages)), and the page hides Edit and Regenerate on the
+marked rows and Delete when the last message of the user is marked — the same rule the backend's
+`summarized_zone` refusal applies, so a gesture shown is a gesture the backend accepts. Edit and
+Delete name the message by its turn (`client_turn_id`): a row stored before 1.4.0 offers neither.
+Regenerate names the row, and the backend aligns a message without a turn name by its text, as the
+conversation's last message only: such a message regenerates only while no other message of the
+user follows it (elsewhere the backend answers `history_unclear`). Edit and Regenerate need the
+conversation's model; Delete loads none.
+
+**The confirmation.** An edit or a regenerate drops everything after its message. When at least
+one other message of the user follows that message (the one edited, or the one the regenerated
+answer answers), a dialog asks first: "Delete what follows?", "The messages that follow will be
+deleted.", **Cancel** (which holds the focus) and **Confirm** — the same dialog for both gestures
+(`frontend/src/components/modals/DropFollowingDialog.jsx`), translated, and naming nothing: no
+count, no message, no star, no title. Editing the last message or regenerating the last answer asks
+nothing. Cancel leaves everything as it was (an edit's composer stays open with its text).
+
+**Edit this message** opens an inline composer in place of the message's bubble, prefilled from
+the message's record (`MessageResponse.attachments`, read by `frontend/src/utils/messageRecord.js`):
+the words as typed, the images read again from their files through the main process's image
+reader (an image that cannot be read is left out, one `WARNING` in the renderer log), and the
+documents as chips. The text is edited, an image or a document is removed with its cross; Enter or
+Send sends (after the confirmation when it applies), Shift+Enter breaks the line, Escape or Cancel
+closes it and gives the focus back to the message's Edit button. Its box takes the green focus cue
+of the app's fields. A message that stops being editable while its composer is open (the
+conversation busy, or the message now in the summarized part after a compaction) keeps the
+composer and its text, Send disabled. The edit runs as a turn of the store (`edit`): the edited message and everything after
+it are out of the thread at once, the edited message shows with its new answer streaming, and the
+refetch at its end brings the stored rows. The title is never touched, and the star of the edited
+message falls.
+
+**Regenerate the answer** runs the store's `regenerate` from that answer's message: the message
+and everything after it are out of the thread while it runs and until a refetch covers it, and the
+message shows again, word for word, with the new answer streaming.
+
+**While they wait.** An edit or a regenerate waits behind another conversation's answer like any
+turn; the message (an edit) or the answer (a regenerate) says "Waiting to send the edited
+message…" or "Waiting to regenerate…", with a Cancel. Cancel, Stop or Escape drop it before it
+sends anything; an edit's content then comes back into the composer.
+
+**When nothing is written.** A refusal (`nothing_to_regenerate` or `nothing_to_edit`,
+`summarized_zone`, `turn_in_progress`, `history_unclear`, from the 409 pre-check or the stream's
+`error`) or a request that never got an answer keeps no bubble, brings the old rows back and shows
+its own notice above the composer, in the interface language; an edit's content comes back into
+the composer, nothing typed is lost. A refusal is the user's gesture answered, not a defect: one
+`INFO` line in the renderer log (a request that failed outright stays an `ERROR`).
+
+**Delete** is the [take-back](#take-back-my-message) of a finished exchange: the page reads the last
+message's record first (the removal deletes a pasted image's file), then the store's
+`takeBackLast` calls `POST /erudi/conversations/{id}/turns/{client_turn_id}/retract` with that
+message's turn name. While it runs the rows it removes stay, dimmed, with "Taking back your
+message…", and a message sent meanwhile waits for the answer. Once the backend removed them, the
+composer gets the message back — its words, its images (a pasted one with no path, saved again
+from its bytes) and its documents — above anything typed, and the thread is read again. Pressed
+again, it takes back the exchange before, unpicking the conversation from the end until the
+summarized part, where it is no longer offered. A refusal (`summarized_zone`, `not_last_turn`, a
+409) leaves the thread as it is, puts nothing in the composer and says why; a request the backend
+did not confirm hands the message back all the same and says the take-back could not be confirmed;
+a backend that removed nothing (`removed: false`: the exchange was already gone) hands nothing
+back, and the thread read again shows the conversation as it is. One take-back runs at a time per
+conversation, and none while the conversation is being deleted.
+An emptied conversation takes the default name back and its next first message is titled again.
+
+**The Summary separator** of the conversation's last automatic compaction is drawn above the first
+message the compaction kept — the message of the turn it fired in, named by the stored event's
+`kept_from` — when that message is on screen, the live turn's message included: everything above
+the line is the summarized part, and that message stays editable. A `/compact` run, a separator
+without `kept_from` (stored by 1.4.x, or moved by a truncation) and one whose message is gone keep
+their usual place (see [What the thread shows of a compaction](#what-the-thread-shows-of-a-compaction)),
+and earlier compactions always stay where they were drawn.
 
 ## Session controls in the app: the header and the slash commands
 
@@ -1846,9 +1935,10 @@ already taken back) **and** the take-back's entry did not finish a half-done
 [edit truncation](#edit-a-message) either: when that repair deleted rows (the named turn possibly
 among them), `removed` is true — the conversation did change. The message sent again after a take-back is a new turn
 with a **new** `client_turn_id`: the old one names the taken-back turn, and a query reusing it is a
-409 (`turn_id_reused`) as long as its row exists. The backend accepts a finished turn too; the
-interface offers the action only while the turn runs. An ephemeral conversation is taken back the
-same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
+409 (`turn_id_reused`) as long as its row exists. The interface offers it while the turn runs
+("Take back my message") and on the last exchange once it has ended ("Delete", see
+[Editing, regenerating and taking back](#editing-regenerating-and-taking-back)). An ephemeral
+conversation is taken back the same way. `backend.log` shows one `Turn taken back in conversation N: rows_removed=...,
 thread_messages_removed=..., title_reset=...` line, followed, when the thread was written, by
 `Thread N: older checkpoints deleted: checkpoint_blobs=..., checkpoint_writes=...,
 checkpoints=...`.
@@ -2567,12 +2657,12 @@ answer text from the `model` node only.
   the working window smaller than the allocated one, or the allocated window is unknown and the
   working window comes from the memory ceiling alone. N counts the user messages and the answers
   summarized; with N at 0 the line names no number. "Show summary" reveals the summary as plain
-  text, its inline `<think>` blocks removed when the model wrote any. A separator stored with
-  `summary_lost: true` says "Earlier messages could not be summarized and were dropped from what
-  the model sees." and offers the summary it carries, when there is one. A turn that compacts
+  text, its inline `<think>` blocks removed when the model wrote any. A turn that compacts
   several times shows one separator per compaction, in order. The stored event also carries
-  `kept_from`, which the summarized-zone rule reads (see [Edit a message](#edit-a-message)); the
-  separator rendering does not.
+  `kept_from`, the first message the compaction kept, which the summarized-zone rule reads (see
+  [Edit a message](#edit-a-message)): the conversation's last automatic separator is drawn above
+  that message instead, when it is on screen (see
+  [Editing, regenerating and taking back](#editing-regenerating-and-taking-back)).
 - **When no summary could be written.** A compaction whose summary failed or was rejected sends
   `start` and no `done`: the history is kept, so no separator is drawn, and the pending answer
   shows the model's answer (or the refusal) as usual.

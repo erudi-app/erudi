@@ -356,15 +356,29 @@ An answer belongs to the app, not to the page that shows it: it keeps running wh
 - [ ] When I take back my message and send it again at once, then it is accepted and answered normally — never a red error because the previous turn is still closing.
 - [ ] When the message I take back was the **first** of the conversation, then the conversation's title goes back to the default name; the next first message titles it again.
 - [ ] When the message I take back had a **pasted** image, then the image is back in the composer, and sending it again shows it in the thread and after a reload; an image picked from my disk is never touched.
-- [ ] When the answer has **ended**, then "Take back my message" is no longer offered on that message (taking back only applies to the turn in progress); **Regenerate the answer** is offered instead (below).
+- [ ] When the answer has **ended**, then "Take back my message" is no longer offered on that message; the last answer offers **Delete** instead (below), alongside **Regenerate the answer**.
 - [ ] When an automatic summary of older messages ran during the turn I take back, then the summary marker stays in the thread and the conversation still answers coherently afterwards.
 
 **Regenerate the answer**
-- [ ] When the **last** answer of the conversation is finished or ended in a red error, then a "Regenerate the answer" action is offered on it, and on that answer only; clicking it replaces that answer with a new one to the same message (same text, same attachments), using the conversation's current model and settings.
+- [ ] When an answer of the conversation is finished or ended in a red error, then a "Regenerate the answer" action is offered on it — on **every** answer, not only the last; clicking it on the last answer replaces that answer with a new one to the same message (same text, same attachments), using the conversation's current model and settings, without asking anything.
 - [ ] When I regenerate, then the replaced answer is gone from the thread, after a reload too, and the model does not see it (ask "what did you answer before?"); the red error's **Details**, if any, goes with it.
 - [ ] When the last turn failed, then the former retry gesture is the same action: there is one "Regenerate the answer", never two buttons.
 - [ ] When the conversation ends with a message of mine that has **no answer** (messages put back after a restart, see below), then "Regenerate the answer" is offered on that last message and answers it.
 - [ ] When an answer is being written in this conversation, then "Regenerate the answer" is not offered.
+
+**Edit, regenerate and delete anywhere**
+- [ ] When I hover any of my messages (or reach it with Tab), then a pencil "Edit this message" is offered; clicking it opens an editor in place of the message, filled with its text, its images and its documents; Escape or Cancel leaves the message as it was.
+- [ ] When I edit a message in the **middle** of the conversation and send it, then one dialog asks "Delete what follows?" — "The messages that follow will be deleted.", with Cancel and Confirm, and nothing else (no count, no message names, no star, no title); Confirm removes the edited message and everything below it, the edited message shows with a fresh answer, and the model no longer remembers what was removed (ask it); the conversation's title stays; Cancel keeps the editor open with my text.
+- [ ] When I edit my **last** message, then nothing is asked: the message is replaced and answered again.
+- [ ] When I regenerate an answer in the **middle** of the conversation, then the same dialog asks first (the very same words); Confirm removes everything below that answer's message and answers it again, word for word, with a fresh answer.
+- [ ] When an edit or a regenerate is refused (for example the conversation was summarized meanwhile), then the thread is back as it was, a sentence in my interface language says why, and an edited text comes back into the composer — never a red error bubble.
+- [ ] When an answer is being written, or messages wait in the queue, then no Edit, Regenerate or Delete is offered anywhere in the conversation.
+- [ ] When the last answer is finished, then **Delete** is offered on it (on my last message when it has no answer); clicking it removes that answer and puts my message back in the composer with its images and documents, above anything I had typed; pressing it again takes back the exchange before, unpicking the conversation from the end; after a reload, nothing removed comes back.
+- [ ] When I delete the last exchange and its message had a **pasted** image, then the image is back in the composer, and sending it again shows it in the thread and after a reload.
+- [ ] When the conversation was automatically summarized, then the "N earlier messages were summarized…" line sits **above my message of the turn where the summary ran**: that message and everything below offer Edit, Regenerate and Delete; the messages above the line offer neither Edit nor Regenerate, and the API refuses them politely (`summarized_zone`).
+- [ ] When the conversation was automatically summarized and I press Delete twice, then the first removes the last exchange and the second is no longer offered (the message left is in the summarized part); the conversation still answers coherently afterwards (CH-T3).
+- [ ] When I run `/compact`, then its line sits below the last answer and nothing above it offers Edit, Regenerate or Delete; a new message sent afterwards offers them again.
+- [ ] *(packaged)* When the app is killed during an edit (while its answer streams), then on the next launch the conversation reopens coherently — the edited message, with its answer or the "Answer interrupted" marker, nothing removed comes back — and `backend.log` holds at most one ERROR line about it.
 
 **Queue in the same conversation**
 - [ ] When an answer is being written and I type a new message and press Enter, then it is accepted at once: the composer empties, my message shows in the thread **below the answer being written**, marked as queued, and it stays below that answer as the answer grows; a discreet notice near the composer says the message is queued in this conversation and will be sent when the answer ends. The send button stays the square stop button meanwhile.
