@@ -7,6 +7,7 @@ REST endpoints through the FastAPI test client, including their error paths.
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -169,16 +170,6 @@ class TestHardwareEndpoints:
         assert body["recommended_param_min"] == 5.4
         assert body["recommended_param_max"] == 10.8
 
-    def test_app_startup_unexpected_error_maps_to_500(self, client):
-        with patch.object(
-            Hardware_Service,
-            "get_or_create_profile",
-            side_effect=RuntimeError("surprise"),
-        ):
-            resp = client.get("/erudi/hardware/app_startup")
-        assert resp.status_code == 500
-        assert resp.json()["detail"] == "Internal server error"
-
     def test_detailed_cpu_backend(self, client):
         resp = client.get("/erudi/hardware/detailed")
         assert resp.status_code == 200
@@ -241,16 +232,6 @@ class TestHardwareEndpoints:
         assert hw["mlx_chip_model"] == "Apple M3 Max"
         assert hw["unified_memory"] is True
 
-    def test_detailed_unexpected_error_maps_to_500(self, client):
-        with patch.object(
-            Hardware_Service,
-            "get_or_create_profile",
-            side_effect=RuntimeError("surprise"),
-        ):
-            resp = client.get("/erudi/hardware/detailed")
-        assert resp.status_code == 500
-        assert resp.json()["detail"] == "Internal server error"
-
     def test_refresh_reports_backend(self, client):
         resp = client.post("/erudi/hardware/refresh")
         assert resp.status_code == 200
@@ -258,13 +239,56 @@ class TestHardwareEndpoints:
         assert body["backend_type"] == "cpu"
         assert "refreshed" in body["message"]
 
-    def test_refresh_unexpected_error_maps_to_500(self, client):
+    @pytest.mark.parametrize(
+        ("method", "path", "service_call"),
+        [
+            ("get", "/erudi/hardware/app_startup", "get_or_create_profile"),
+            ("get", "/erudi/hardware/detailed", "get_or_create_profile"),
+            ("post", "/erudi/hardware/refresh", "refresh_profile"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("failure", "code"),
+        [
+            (HardwareException("Failed to detect hardware"), "HARDWARE_ERROR"),
+            (DatabaseException("Failed to retrieve hardware profile"), "DATABASE_ERROR"),
+            (RuntimeError("surprise"), "INTERNAL_SERVER_ERROR"),
+        ],
+    )
+    def test_a_failure_reaches_the_client_with_its_code(
+        self, client, caplog, method, path, service_call, failure, code
+    ):
+        # The interface keys what it says on ``error.type``; one ERROR record.
+        with patch.object(Hardware_Service, service_call, side_effect=failure):
+            resp = getattr(client, method)(path)
+        assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == code
+        assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+    def test_a_database_failure_is_not_reported_as_a_hardware_one(self, client, caplog):
         with patch.object(
-            Hardware_Service, "refresh_profile", side_effect=RuntimeError("surprise")
+            Hardware_Repository,
+            "get_profile",
+            side_effect=DatabaseException("Failed to retrieve hardware profile"),
         ):
+            resp = client.get("/erudi/hardware/app_startup")
+        assert resp.status_code == 500
+        assert resp.json()["error"]["type"] == "DATABASE_ERROR"
+        assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+    def test_a_detection_failure_is_one_hardware_error(self, client, caplog):
+        class BrokenEngine(_FakeCpuEngineType):
+            @classmethod
+            def get_flat_hardware_data(cls):
+                raise RuntimeError("NVML went away")
+
+        with patch.object(config, "LLM_Engine", BrokenEngine):
             resp = client.post("/erudi/hardware/refresh")
         assert resp.status_code == 500
-        assert resp.json()["detail"] == "Internal server error"
+        assert resp.json()["error"]["type"] == "HARDWARE_ERROR"
+        (error,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        # The engine's own error rides in the record's traceback.
+        assert str(error.exc_info[1].__cause__) == "NVML went away"
 
 
 # =====================================================================
