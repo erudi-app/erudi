@@ -4,8 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 // Rename path of ChatCollapsibleSection: pins the PATCH payload (URL, method,
-// headers, body), the onRename callback, and the failure path (alert + no
-// onRename). The delete path is pinned separately in
+// headers, body), the onRename callback, and the failure path (error dialog +
+// no onRename). The delete path is pinned separately in
 // ChatCollapsibleSection.delete.test.jsx.
 
 const { tracedFetchMock, navigateMock } = vi.hoisted(() => ({
@@ -66,7 +66,7 @@ describe("ChatCollapsibleSection rename", () => {
     await waitFor(() => expect(screen.queryByDisplayValue("Renamed chat")).toBeNull());
   });
 
-  it("alerts and skips onRename when the PATCH fails, and still closes editing", async () => {
+  it("says so in the error dialog and skips onRename when the PATCH fails, and still closes editing", async () => {
     tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
     const onRename = vi.fn();
     render(<ChatCollapsibleSection title="Previous Chats" items={items} onRename={onRename} />);
@@ -75,11 +75,12 @@ describe("ChatCollapsibleSection rename", () => {
     fireEvent.change(input, { target: { value: "Renamed chat" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    await waitFor(() => expect(window.alert).toHaveBeenCalledTimes(1));
-    // The status's translated sentence, not a bare "500" (#780).
-    expect(String(window.alert.mock.calls[0][0])).toBe(
-      "Could not rename conversation, try again: API Error: 500"
-    );
+    // The status's translated sentence, not a bare "500" (#780), in the
+    // app's error dialog, never in a native alert.
+    expect(
+      await screen.findByText("Could not rename conversation, try again: API Error: 500")
+    ).toBeTruthy();
+    expect(window.alert).not.toHaveBeenCalled();
     expect(onRename).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
   });

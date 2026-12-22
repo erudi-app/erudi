@@ -13,7 +13,6 @@ const done = (summarized) => ({
   summarized,
   reason: "length",
   summary: "S.",
-  summary_lost: false,
 });
 
 describe("trace events (#614)", () => {

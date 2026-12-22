@@ -2657,9 +2657,7 @@ answer text from the `model` node only.
   the working window smaller than the allocated one, or the allocated window is unknown and the
   working window comes from the memory ceiling alone. N counts the user messages and the answers
   summarized; with N at 0 the line names no number. "Show summary" reveals the summary as plain
-  text, its inline `<think>` blocks removed when the model wrote any. A separator stored with
-  `summary_lost: true` says "Earlier messages could not be summarized and were dropped from what
-  the model sees." and offers the summary it carries, when there is one. A turn that compacts
+  text, its inline `<think>` blocks removed when the model wrote any. A turn that compacts
   several times shows one separator per compaction, in order. The stored event also carries
   `kept_from`, the first message the compaction kept, which the summarized-zone rule reads (see
   [Edit a message](#edit-a-message)): the conversation's last automatic separator is drawn above

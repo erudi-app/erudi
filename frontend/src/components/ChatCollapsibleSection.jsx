@@ -194,7 +194,7 @@ export default function ChatCollapsibleSection({
       onRename?.(id, name);
     } catch (err) {
       log.error("Conversation rename failed", failureForLog(err));
-      alert(t("chat:history.renameFailed", { error: requestErrorText(err) }));
+      setErrorMessage(t("chat:history.renameFailed", { error: requestErrorText(err) }));
     } finally {
       setEditingId(null);
     }
@@ -233,7 +233,7 @@ export default function ChatCollapsibleSection({
     } catch (err) {
       conversationDeleteFailed(id);
       log.error("Conversation delete failed", failureForLog(err));
-      alert(t("chat:history.deleteFailed", { error: requestErrorText(err) }));
+      setErrorMessage(t("chat:history.deleteFailed", { error: requestErrorText(err) }));
     } finally {
       deletesInFlight.delete(String(id));
       setEditingId(null);
@@ -375,7 +375,6 @@ export default function ChatCollapsibleSection({
   const handleRefresh = async (e) => {
     e.stopPropagation();
     setLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 300));
     try {
       await onRefresh?.();
     } catch (err) {
