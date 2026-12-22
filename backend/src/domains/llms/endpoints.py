@@ -555,13 +555,20 @@ def _start_download(
     placeholder/job/enqueue logic lives in exactly one place. ``remote_link`` is the
     HF repo id actually fetched; ``remote_model_id`` is the catalog id (by-id) or the
     repo id (by-link), for traceability on the job.
+
+    The placeholder's metadata gains a ``Source Repo: <remote_link>`` line:
+    the repository the weights come from. With the ``Model ID:`` line (the
+    repository the card stands for, a curated row's base) it joins the
+    installed row back to both cards of the Models page (#348), since its
+    ``link`` becomes the local folder.
     """
+    source_line = f"Source Repo: {remote_link}"
     local_llm = llm_repo.create(
         name=name,
         local=2,
         type=type,
         description=description,
-        model_metadata=model_metadata,
+        model_metadata=f"{model_metadata}\n{source_line}" if model_metadata else source_line,
         quantized=quantized,
         param_size=param_size,
         category=category,

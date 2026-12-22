@@ -113,51 +113,95 @@ class TestHFDownloadEndpoint:
         # A local=2 placeholder was created (download target), distinct from the catalog.
         assert test_db_session.query(Llm).count() == before + 1
 
-    def test_finished_download_names_its_hub_repository(
-        self, monkeypatch, client, test_db_session, tmp_path
-    ):
-        """The installed row says which Hub repository it came from (#348).
 
-        Its ``link`` becomes the local folder, so the ``Model ID:`` metadata
-        line is what joins it back to that repository's search card, the way a
-        catalog download keeps the line it copies from its catalog row."""
-        from src.domains.llms import endpoints
-        from src.domains.llms import repository as llm_repository
+@pytest.fixture
+def downloads_finish(monkeypatch, test_db_session, tmp_path):
+    """Run a download's background task to the end, on the test session.
 
+    The transfer writes one file into the model's folder; the integrity gate,
+    the capability probes and the hints capture are stubbed. The download
+    routes' ``BackgroundTasks`` run inside the test client's request."""
+    from src.domains.llms import endpoints
+    from src.domains.llms import repository as llm_repository
+
+    async def fake_download(*, final_save_dir, **_):
+        Path(final_save_dir).mkdir(parents=True)
+        (Path(final_save_dir) / "model.safetensors").write_bytes(b"\x00" * 16)
+
+    class _Unclosed:
+        """The test session, kept open past the task's ``close()``."""
+
+        def __getattr__(self, name):
+            return getattr(test_db_session, name)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(endpoints.config, "LLM_DIR", tmp_path)
+    monkeypatch.setattr(endpoints, "download_llm", fake_download)
+    monkeypatch.setattr(endpoints, "SessionLocal", _Unclosed)
+    monkeypatch.setattr(endpoints, "_assert_downloaded_artifact_ok", lambda *a: None)
+    monkeypatch.setattr(endpoints, "_capture_hints_for_download", lambda *a: None)
+    for name in ("detect_supports_tools", "detect_wire_tools", "detect_supports_vision"):
+        monkeypatch.setattr(llm_repository, name, lambda link: None)
+    return tmp_path
+
+
+def _installed(client, resp) -> dict:
+    """The installed row a download route's response started."""
+    assert resp.status_code == status.HTTP_200_OK
+    model_id = resp.json()["local_model_id"]
+    return {row["id"]: row for row in client.get("/erudi/llms/local").json()}[model_id]
+
+
+@pytest.mark.unit
+class TestFinishedDownloadNamesItsRepositories:
+    """An installed row names its Hub repositories (#348).
+
+    Its ``link`` becomes the local folder, so its metadata is what joins it
+    back to the cards of the Models page: ``Model ID:`` (the repository the
+    card stands for: a curated row's base, otherwise the repository itself)
+    and ``Source Repo:`` (the repository its weights were downloaded from)."""
+
+    def test_a_by_link_download(self, client, downloads_finish):
         repo = "mlx-community/Some-Model-4bit"
-
-        async def fake_download(*, final_save_dir, **_):
-            Path(final_save_dir).mkdir(parents=True)
-            (Path(final_save_dir) / "model.safetensors").write_bytes(b"\x00" * 16)
-
-        class _Unclosed:
-            """The test session, kept open past the task's ``close()``."""
-
-            def __getattr__(self, name):
-                return getattr(test_db_session, name)
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(endpoints.config, "LLM_DIR", tmp_path)
-        monkeypatch.setattr(endpoints, "download_llm", fake_download)
-        monkeypatch.setattr(endpoints, "SessionLocal", _Unclosed)
-        monkeypatch.setattr(endpoints, "_assert_downloaded_artifact_ok", lambda *a: None)
-        monkeypatch.setattr(endpoints, "_capture_hints_for_download", lambda *a: None)
-        for name in ("detect_supports_tools", "detect_wire_tools", "detect_supports_vision"):
-            monkeypatch.setattr(llm_repository, name, lambda link: None)
-
-        resp = client.post(
-            "/erudi/llms/download/huggingface",
-            json={"link": repo, "name": "Some Model", "published_at": "2026-03-04T10:00:00+00:00"},
+        row = _installed(
+            client,
+            client.post(
+                "/erudi/llms/download/huggingface",
+                json={
+                    "link": repo,
+                    "name": "Some Model",
+                    "published_at": "2026-03-04T10:00:00+00:00",
+                },
+            ),
         )
-        assert resp.status_code == status.HTTP_200_OK
-        model_id = resp.json()["local_model_id"]
-
-        installed = {row["id"]: row for row in client.get("/erudi/llms/local").json()}
-        row = installed[model_id]
-        assert row["link"] == str(tmp_path / str(model_id))
+        assert row["link"] == str(downloads_finish / str(row["id"]))
         lines = row["model_metadata"].split("\n")
         assert f"Model ID: {repo}" in lines
-        # The date of the search hit is kept beside it (#561).
+        assert f"Source Repo: {repo}" in lines
+        # The date of the search hit is kept beside them (#561).
         assert "Created: 2026-03-04T10:00:00+00:00" in lines
+
+    def test_a_curated_base_downloaded_from_the_catalog(
+        self, client, test_db_session, downloads_finish
+    ):
+        base, quant = "meta-llama/Llama-3.2-1B-Instruct", "mlx-community/Llama-3.2-1B-Instruct-4bit"
+        catalog_row = Llm(
+            name="Llama 3.2 1B Instruct",
+            local=0,
+            link=quant,
+            type="llama",
+            quantized=True,
+            param_size=1.0,
+            is_base=True,
+            model_metadata=f"Model ID: {base}\nSize: ~0.7 GB",
+        )
+        test_db_session.add(catalog_row)
+        test_db_session.commit()
+
+        row = _installed(client, client.post(f"/erudi/llms/{catalog_row.id}/download"))
+        assert row["link"] == str(downloads_finish / str(row["id"]))
+        lines = row["model_metadata"].split("\n")
+        assert f"Model ID: {base}" in lines
+        assert f"Source Repo: {quant}" in lines

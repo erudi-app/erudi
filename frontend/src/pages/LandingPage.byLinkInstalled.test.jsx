@@ -3,10 +3,11 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 
-// A model downloaded from the Hugging Face search reads as installed on its
-// search card (#348). Its local row's `link` is the model's folder, so the
-// page joins the two through the `Model ID:` line the backend writes into the
-// row's metadata; the real search panel and card render the result.
+// An installed model reads as installed on the search card of the repository
+// it was downloaded from (#348). Its local row's `link` is the model's folder,
+// so the page joins the two through the `Model ID:` and `Source Repo:` lines
+// the backend writes into the row's metadata; the real search panel and card
+// render the result.
 
 const { tracedFetchMock } = vi.hoisted(() => ({ tracedFetchMock: vi.fn() }));
 
@@ -52,9 +53,10 @@ const searchHit = {
   quantized: true,
 };
 
-// The finished row as GET /llms/local returns it: its link is the folder and
-// its name is the one the download request carried, neither the repo id.
-const installedRow = {
+// A finished by-link download as GET /llms/local returns it: its link is the
+// folder and its name is the one the download request carried, neither the
+// repo id.
+const byLinkRow = {
   id: 42,
   name: "Some Model",
   local: 1,
@@ -64,8 +66,20 @@ const installedRow = {
   quantized: true,
   weights_available: true,
   kb_id: null,
-  model_metadata: `Model ID: ${REPO}\nCreated: 2026-03-04T10:00:00+00:00\nSize: ~2.1 GB`,
+  model_metadata: `Model ID: ${REPO}\nCreated: 2026-03-04T10:00:00+00:00\nSource Repo: ${REPO}\nSize: ~2.1 GB`,
 };
+
+// A curated base downloaded from the catalog: its Model ID is the base
+// repository, and the quant it fetched is only its Source Repo.
+const catalogBaseRow = {
+  ...byLinkRow,
+  id: 43,
+  name: "Some Model Instruct",
+  link: "/data/models/43",
+  model_metadata: `Model ID: some-org/Some-Model\nSource Repo: ${REPO}\nSize: ~2.1 GB`,
+};
+
+let localRows;
 
 const jsonResponse = (payload) => ({ ok: true, status: 200, json: async () => payload });
 
@@ -73,7 +87,7 @@ beforeEach(() => {
   vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(async (url) => {
-    if (String(url).endsWith("/llms/local")) return jsonResponse([installedRow]);
+    if (String(url).endsWith("/llms/local")) return jsonResponse(localRows);
     return jsonResponse([]);
   });
   apiClient.get.mockReset();
@@ -89,8 +103,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a model downloaded from the Hugging Face search (#348)", () => {
-  it("shows Installed on its search card, and offers no second download", async () => {
+describe("the search card of an installed model's repository (#348)", () => {
+  it.each([
+    ["downloaded from the search", byLinkRow],
+    ["downloaded from the catalog as a curated base", catalogBaseRow],
+  ])("shows Installed for a model %s, and offers no second download", async (_, row) => {
+    localRows = [row];
     render(<LandingPage />);
     await waitFor(() =>
       expect(tracedFetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/llms\/local$/))

@@ -24,7 +24,7 @@ import { API_BASE_URL } from "../config/api";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { transformAppStartupInfo } from "../utils/hardwareTransform";
 import { createLogger } from "../utils/logger";
-import { splitByBase, installedRepoKeys, modelRepoKey } from "../utils/modelCatalog";
+import { splitByBase, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
 import { searchCatalog } from "../utils/catalogSearch";
 import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
 import useDebouncedValue from "../shared/hooks/useDebouncedValue";
@@ -339,13 +339,10 @@ export default function LandingPage() {
 
   // Catalog and search cards for models already on disk (#348). The local row
   // and the card are separate records joined only by the Hugging Face repo id
-  // (modelRepoKey), so nothing linked them before and an installed model kept
+  // (modelRepoKeys), so nothing linked them before and an installed model kept
   // an enabled Download button in every browse section.
   const installedKeys = installedRepoKeys(localModels);
-  const isInstalled = (model) => {
-    const key = modelRepoKey(model);
-    return key ? installedKeys.has(key) : false;
-  };
+  const isInstalled = (model) => isInstalledIn(model, installedKeys);
 
   // Installed models an orphaned assistant can be re-bound to: local,
   // non-assistant, weights still on disk (#225).
