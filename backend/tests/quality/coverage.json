@@ -31,7 +31,7 @@
     "mid_turn_insert": {
       "description": "A message sent while an answer is being written slips into the turn at the next tool boundary, as a message of its own.",
       "release": "1.5.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-7"],
       "scenarios": ["CH-M1", "CH-M2", "CH-M3", "CH-M4", "CH-M5", "CH-M6"]
     },
