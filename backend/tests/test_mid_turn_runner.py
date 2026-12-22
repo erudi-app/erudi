@@ -448,3 +448,48 @@ _RULE = _rule()
 def test_a_human_message_without_images_has_no_costs():
     human = runner_module._slipped_human(SlippedCandidate(G1, "text"), _RULE)
     assert human == HumanMessage("text", id=G1)
+
+
+async def test_a_paused_compaction_that_fits_keeps_the_slipped_message(monkeypatch):
+    from langchain.agents import create_agent
+
+    from src.agents.middleware import CompactionState
+
+    _WindowEngine.window = 4000
+    _, summary = _models(monkeypatch, _tool_then())
+    cp = InMemorySaver()
+    history = _alternating(12, 200)
+    seeder = create_agent(
+        ToolableFakeChatModel(messages=iter([])),
+        tools=[],
+        checkpointer=cp,
+        state_schema=CompactionState,
+    )
+    await seeder.aupdate_state(
+        {"configurable": {"thread_id": "p1"}},
+        {"messages": history, COMPACTION_PAUSE_KEY: history[-2].id},
+        as_node="model",
+    )
+
+    await _turn(cp, "p1", _Source([(G1, _text(700, "g"))]))
+
+    assert summary.prompts == []
+    thread = await _state(cp, "p1")
+    assert _ids(thread).count(G1) == 1 and thread[-1].content == "Done."
+    tup = cp.get_tuple({"configurable": {"thread_id": "p1"}})
+    assert tup.checkpoint["channel_values"].get(COMPACTION_PAUSE_KEY) == history[-2].id
+
+
+async def test_nothing_to_summarize_still_keeps_the_slipped_message(monkeypatch):
+    """Over the trigger, but nothing lies before the question: no summary,
+    and the slipped message is written."""
+    _WindowEngine.window = 4000
+    _, summary = _models(monkeypatch, _tool_then())
+    cp = InMemorySaver()
+
+    await _turn(cp, "c1", _Source([(G1, _text(3000, "g"))]))
+
+    assert summary.prompts == []
+    thread = await _state(cp, "c1")
+    assert [m.type for m in thread] == ["human", "ai", "tool", "human", "ai"]
+    assert _ids(thread).count(G1) == 1
