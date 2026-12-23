@@ -750,6 +750,22 @@ def test_the_api_finds_one_release_by_tag_across_pages():
         api.find("v9.9.9")
 
 
+def test_a_notes_edit_names_the_tag_of_the_draft():
+    # GitHub drops the tag of a draft release whose PATCH does not name it: a
+    # body-only edit turned v1.4.99-rehearsal.1's draft into an
+    # `untagged-...` one, which no later lookup by tag found.
+    seen = []
+
+    def opener(request, timeout=None):
+        seen.append(request)
+        return _Response(b"{}")
+
+    release_api.ReleaseApi("o/r", token=None, opener=opener).update_body(9, "Notes.", "v1.5.0")
+    (request,) = seen
+    assert request.get_method() == "PATCH"
+    assert json.loads(request.data) == {"body": "Notes.", "tag_name": "v1.5.0"}
+
+
 def test_two_releases_on_one_tag_is_not_a_choice_the_api_makes():
     def opener(request, timeout=None):
         body = [{"id": 1, "tag_name": "v1.5.0"}, {"id": 2, "tag_name": "v1.5.0"}]
@@ -1377,6 +1393,7 @@ class FakeReleaseApi:
         self._releases = releases
         self.drafts = list(drafts)
         self.calls = []
+        self.tags = []
 
     def releases(self):
         self.calls.append(("GET", "releases"))
@@ -1397,8 +1414,9 @@ class FakeReleaseApi:
     def upload_asset(self, release, name, data, content_type):
         self.calls.append(("POST", name, json.loads(data)))
 
-    def update_body(self, release_id, body):
+    def update_body(self, release_id, body, tag):
         self.calls.append(("PATCH", release_id, body))
+        self.tags.append(tag)
 
 
 def _writes(api):
@@ -1442,6 +1460,8 @@ def test_the_annotation_writes_the_statuses_and_the_block_on_a_draft(tmp_path):
     assert all(s["status"] == "PASS" for s in posted.values())
     (patch,) = [c for c in writes if c[0] == "PATCH"]
     assert patch[2].startswith("Notes.") and rq.MARKERS["cudabundle"][0] in patch[2]
+    # The edit names the draft's tag, without which GitHub drops it.
+    assert api.tags == [TAG]
 
 
 def test_the_draft_is_read_right_before_every_write(tmp_path):
@@ -2829,6 +2849,9 @@ def test_the_publication_runs_when_the_tag_still_names_the_checked_commit(tmp_pa
     done, calls = _run_publish(tmp_path, remote)
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls.startswith(f"release edit {TAG}")
+    # The publication names the tag: GitHub drops a draft's tag on an edit
+    # that does not.
+    assert f"--tag {TAG}" in calls and "--draft=false" in calls
 
 
 @needs_bash
