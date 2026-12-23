@@ -296,20 +296,23 @@ def test_the_suite_step_runs_every_group_on_the_test_app_and_gates():
     assert "--gate --artifact e2e-mac-failure" in note["run"]
 
 
+# The build's estimate (the backend's lock, its freeze and the app's
+# packaging), to revisit from the first tag runs, and the margin the job keeps
+# past the suite step: a build slower than its estimate must not let the
+# job's timeout cut a group mid-run, before the status is written.
+BUILD_ESTIMATE_MINUTES = 30
+END_MARGIN_MINUTES = 10
+
+
 def test_the_timeouts_come_from_the_groups_budgets():
     # The suite step's timeout is the runner's own bound for the groups
     # (run_e2e_suite.py step_timeout_minutes), as on the full-app smoke; the
-    # job's adds the build's allowance.
+    # job's covers the build's estimate, that step and an end margin.
     data, _ = _workflow()
     job = data["jobs"]["e2e-mac"]
     minutes = _step(job["steps"], "End-to-end suite")["timeout-minutes"]
     assert minutes == suite.step_timeout_minutes(suite.load_groups(GROUPS_FILE))
-    assert job["timeout-minutes"] == BUILD_ALLOWANCE_MINUTES + minutes
-
-
-# The build's allowance in the job's timeout: the backend's lock, its freeze
-# and the app's packaging, to revisit from the first tag runs.
-BUILD_ALLOWANCE_MINUTES = 30
+    assert job["timeout-minutes"] >= BUILD_ESTIMATE_MINUTES + minutes + END_MARGIN_MINUTES
 
 
 def test_one_run_per_tag_at_a_time():

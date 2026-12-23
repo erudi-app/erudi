@@ -100,10 +100,12 @@ jobs:
     needs: check
     if: needs.check.outputs.run == 'true'
     runs-on: macos-15
-    # The build's allowance (30 minutes: the backend's lock, its freeze, the
-    # app's packaging) and the suite's step below. Revisit the allowance from
-    # the first tag runs.
-    timeout-minutes: 75
+    # The build's estimate (30 minutes: the backend's lock, its freeze, the
+    # app's packaging), the suite's step below, and 10 minutes of margin, so a
+    # build slower than its estimate never lets this timeout cut a group
+    # before the status is written. Revisit the estimate from the first tag
+    # runs.
+    timeout-minutes: 85
     permissions:
       contents: read
     # One run per tag at a time (a release run and a replay of the same tag).
