@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import os
 import re
 import sys
 import tarfile
@@ -112,7 +113,8 @@ def test_a_verified_archive_installs_its_one_executable(tool, monkeypatch, tmp_p
     assert path.read_bytes() == b"the ccache binary"
     assert [p.name for p in (tmp_path / "ccache").iterdir()] == [path.name]
     assert path.name == ("ccache.exe" if runner_os == "Windows" else "ccache")
-    if runner_os == "Linux":
+    # Windows filesystems carry no execute bit: it is checked where it exists.
+    if runner_os == "Linux" and os.name != "nt":
         assert path.stat().st_mode & 0o111
     # It must start before any compile is handed to it.
     assert calls == [[str(path), "--version"]]
