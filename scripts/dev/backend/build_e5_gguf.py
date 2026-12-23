@@ -36,7 +36,7 @@ runner):
 
 There is no macOS build lock: on a Mac, install
 ``backend/requirements/meta/e5-gguf.txt`` into a venv of its own. CI
-(release.yml, app-build-smoke.yml) builds that venv and runs this script
+(the release builds, app-build-smoke.yml) builds that venv and runs this script
 behind an ``actions/cache`` keyed on this file and the patch, so the
 conversion is paid once per change and OS.
 """

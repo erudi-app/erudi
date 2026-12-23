@@ -8,18 +8,24 @@ Erudi ships via a **release-candidate gate**: a tag builds a signed/notarized
 git tag vX.Y.Z && git push --tags
         │
         ▼
-CI (release.yml): build backend + app, sign + notarize (mac) → publish DRAFT
+CI, two release runs on the tag, one DRAFT:
+  release.yml       macOS, Windows CPU, Linux CPU: build backend + app,
+                    sign + notarize (mac) → publish to the DRAFT
+  release-cuda.yml  Windows CUDA, Linux CUDA (the slowest): the same steps
+                    → publish to the same DRAFT
         │
         ▼
-CI (release-quality.yml, after the release run, two stages): N1 on the draft's
+CI (release-quality.yml, one stage after each release run): N1 on the draft's
 frozen backend, small real models, no GPU → statuses as draft assets + a
-"Quality" block per stage in the draft's notes
+"Quality" block per stage in the draft's notes (`n1` first, `cudabundle`
+once the CUDA installers are built)
         │
         ▼
 QA tester downloads the DRAFT artifact for their platform, runs the scenarios
 below on the EXACT signed bits (same appId, same data dir — no modifications)
         │
-        ├── KO → cancel the tag's running Release / Release quality runs,
+        ├── KO → cancel the tag's running Release / Release CUDA /
+        │        Release quality runs,
         │        delete the draft + tag, fix, re-tag
         ▼
 OK → promote: un-draft + write changelog → latest*.yml goes live → clients are offered it
@@ -30,21 +36,24 @@ clients are untouched until the maintainer promotes it.
 
 ## Read the draft's Quality blocks first
 
-Before downloading anything, read the draft's notes: the `Release quality <tag>`
-run, which starts once the release run has completed, writes one "Quality" block
-per stage (`n1`: the Linux, Windows CPU and macOS installers;
-`cudabundle`: the two CUDA installers, run without a GPU), each between its own
+Before downloading anything, read the draft's notes: each stage's
+`Release quality <tag>` run writes one "Quality" block (`n1`: the Linux, Windows
+CPU and macOS installers, once the `Release` run has completed; `cudabundle`:
+the two CUDA installers, run without a GPU, once the `Release CUDA` run has
+completed, later: the CUDA compile is the slowest), each between its own
 markers, with one row per leg, its status and its first reason; each leg's
 `n1-status-<leg>.json` is among the draft's assets. Start the QA pass once the
-`n1` block reads `PASS`. A red block points at its run: read each red leg's job
+`n1` block reads `PASS`, without waiting for the CUDA installers; test those
+once the `cudabundle` block is written. A red block points at its run: read each red leg's job
 summary (`docs/dev/quality-gates.md`, "Reading a run"). `GATE_RED` on a contract
 is a defect: fix it on `main`, then first cancel every run of the tag still in
-progress (the `Release` run and the `Release quality <tag>` run: an old stage
-would otherwise go on writing to a draft of the same tag), delete the draft and
-the tag, and tag again. `INFRA` is the network: re-run the failed leg from the
-`Release quality <tag>` run, which also rewrites the block. A stage whose block
-is missing did not run its annotation: read the `Release quality <tag>` run (its
-`gate` job says when the release run let nothing through).
+progress (the `Release` and `Release CUDA` runs and the `Release quality <tag>`
+runs: an old stage would otherwise go on writing to a draft of the same tag),
+delete the draft and the tag, and tag again. `INFRA` is the network: re-run the
+failed leg from its `Release quality <tag>` run, which also rewrites the block.
+A stage whose block is missing did not run its annotation: read its
+`Release quality <tag>` run (its `gate` job says when the release run let
+nothing through).
 
 ## Why we test the draft as-is (no isolation tooling)
 
@@ -240,18 +249,22 @@ When all assigned artifacts pass:
 1. Edit the draft GitHub Release: add the changelog.
 2. Un-draft (publish) by running the **Promote release** workflow (Actions →
    "Promote release" → Run workflow → enter the tag). It **refuses to promote
-   unless all 5 platform legs of `release.yml` went green** for that tag — atomic
-   platform parity, so prod never gets version skew or a missing `latest-*.yml`
-   feed (#115). If a leg failed, re-run it from the release run first, then
-   dispatch again. (For a beta, flag prerelease manually instead.)
+   unless all 5 build legs of the tag went green**: the 3 of its `Release` run
+   (`release.yml`) and the 2 of its `Release CUDA` run (`release-cuda.yml`) —
+   atomic platform parity, so prod never gets version skew or a missing
+   `latest-*.yml` or `cuda*.yml` feed (#115). If a leg failed, re-run it from
+   its release run first, then dispatch again. (For a beta, flag prerelease
+   manually instead.)
 3. Verify an installed older build detects + applies the update end-to-end.
 4. Read the tag's **Backend CI** run: on a tag it always runs the real
    `llama-server` contract (the `Real llama-server contract` step of the ubuntu
-   leg), and `release.yml` does not wait on it, so a red step there blocks the
+   leg), and the release workflows do not wait on it, so a red step there blocks the
    promotion by hand.
 5. Read both "Quality" blocks of the draft's notes once more: the promote
-   workflow waits while a quality stage of the tag runs, but does not read the
-   statuses, so a stage that is not `PASS` blocks the promotion by hand.
+   workflow refuses until both stages have written on the draft after their
+   release run last ended (a build leg re-run since makes its stage's statuses
+   stale) and while one of the tag still runs, but does not read what the statuses say, so a stage
+   that is not `PASS` blocks the promotion by hand.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the
 > artifacts built + published, never that inference works on real GPU hardware —

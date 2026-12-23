@@ -1,25 +1,31 @@
 """The release's quality stages, their rehearsal, the promotion's wait, and their tooling.
 
-- ``.github/workflows/release-quality.yml`` runs after a release run
-  (``workflow_run`` on ``release.yml`` completed), from ``main``'s definition:
-  a ``gate`` checks the run was a ``v*`` tag push of this repository with at
-  least one build leg green, the installers are fetched from the draft (a
-  draft is visible only to a token that may write the contents),
-  ``quality.yml`` is called once per stage (``n1``: the frozen backend of each
-  installer; ``cudabundle``: the CUDA installers, without a GPU), and each
-  stage annotates the draft: the statuses as release assets and a "Quality"
-  block in the notes, the draft checked before every write;
-- ``release.yml`` calls no quality workflow: a defect on the quality side can
-  never stop the build legs or the draft;
+- a tag push runs two release workflows, ``release.yml`` (job ``build``: the
+  macOS, Windows CPU and Linux CPU legs) and ``release-cuda.yml`` (job
+  ``build-cuda``: the two CUDA legs, the slowest), whose legs run the steps of
+  one composite action (``.github/actions/release-build``);
+- ``.github/workflows/release-quality.yml`` runs after each release run
+  (``workflow_run`` on either completed), from ``main``'s definition: a
+  ``gate`` checks the run was a ``v*`` tag push of this repository with at
+  least one build leg green and names the stage that follows it (``n1`` after
+  ``release.yml``, ``cudabundle`` after ``release-cuda.yml``), the stage's
+  installers are fetched from the draft (a draft is visible only to a token
+  that may write the contents), ``quality.yml`` is called for that stage
+  (``n1``: the frozen backend of each installer; ``cudabundle``: the CUDA
+  installers, without a GPU), and the stage annotates the draft: the statuses
+  as release assets and a "Quality" block in the notes, the draft checked
+  before every write;
+- the release workflows call no quality workflow: a defect on the quality
+  side can never stop the build legs or the draft;
 - ``release-quality-rehearsal.yml`` plays the same calls on a published
   release and never writes to it;
-- ``release-promote.yml`` refuses while a quality stage of the tag runs, and
-  shares the annotation's concurrency group;
+- ``release-promote.yml`` refuses unless every build leg of both release runs
+  of the tag is green, and while a quality stage of the tag runs;
 - ``scripts/ci/release_api.py`` (the GitHub API),
   ``scripts/ci/fetch_draft_backend.py`` (an installer fetched, verified and
   unpacked to its frozen backend, the status bound to it) and
   ``scripts/ci/release_quality.py`` (the gate, the block, the annotation, the
-  promotion's wait), run here against stand-ins.
+  promotion's checks), run here against stand-ins.
 
 Nothing here reaches GitHub: the workflows are read as data, the scripts run
 against a fake API, fake archives and fake unpackers.
@@ -152,23 +158,24 @@ def test_every_reusable_call_gives_exactly_the_inputs_its_callee_declares():
             assert not (kind == "number" and isinstance(value, bool)), f"{where}: {name}"
 
 
-def test_the_release_run_calls_no_quality_workflow():
-    # The stages follow the release run (workflow_run): an invalid called
+def test_the_release_runs_call_no_quality_workflow():
+    # The stages follow the release runs (workflow_run): an invalid called
     # workflow, a missing input or a permission mismatch on the quality side
     # can never stop the build legs or the draft.
-    data, _ = _workflow("release.yml")
-    for name, job in data["jobs"].items():
-        assert "uses" not in job, name
-    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    for workflow in QUALITY_WORKFLOWS:
-        assert f"./.github/workflows/{workflow}" not in text, workflow
-    assert set(data["jobs"]) == {"build"}
+    for name, job_name in (("release.yml", "build"), ("release-cuda.yml", "build-cuda")):
+        data, _ = _workflow(name)
+        for job in data["jobs"].values():
+            assert "uses" not in job, name
+        text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        for workflow in QUALITY_WORKFLOWS:
+            assert f"./.github/workflows/{workflow}" not in text, (name, workflow)
+        assert set(data["jobs"]) == {job_name}, name
 
 
 def test_release_quality_follows_a_release_run_of_a_tag_of_this_repository():
     data, triggers = _workflow("release-quality.yml")
-    release, _ = _workflow("release.yml")
-    assert triggers == {"workflow_run": {"workflows": [release["name"]], "types": ["completed"]}}
+    names = [_workflow(name)[0]["name"] for name in ("release.yml", "release-cuda.yml")]
+    assert triggers == {"workflow_run": {"workflows": names, "types": ["completed"]}}
     assert data["permissions"] == {}
     # The run's name carries the tag: the promotion finds the stages of a tag by it.
     assert data["run-name"] == "Release quality ${{ github.event.workflow_run.head_branch }}"
@@ -185,8 +192,13 @@ def test_release_quality_follows_a_release_run_of_a_tag_of_this_repository():
     check = _step(gate, "Check the release run")
     assert check["env"]["TAG"] == "${{ github.event.workflow_run.head_branch }}"
     assert check["env"]["RELEASE_RUN"] == "${{ github.event.workflow_run.id }}"
+    # Which release workflow ran decides the stage that follows it.
+    assert check["env"]["WORKFLOW"] == "${{ github.event.workflow_run.path }}"
     assert "release_quality.py gate" in check["run"]
-    assert gate["outputs"]["tag"] == "${{ steps.gate.outputs.tag }}"
+    assert '--workflow "$WORKFLOW"' in check["run"]
+    assert gate["outputs"] == {
+        key: f"${{{{ steps.gate.outputs.{key} }}}}" for key in ("tag", "stage", "legs")
+    }
 
 
 def test_both_stages_run_on_the_gated_tag():
@@ -200,7 +212,11 @@ def test_both_stages_run_on_the_gated_tag():
     for stage, (name, job) in calls.items():
         assert name == f"quality-{stage}"
         assert job["needs"] == ["gate", "fetch-draft"], name
-        assert job["if"] == "${{ !cancelled() && needs.gate.result == 'success' }}", name
+        # Each run of the workflow plays the stage its release run calls for.
+        assert job["if"] == (
+            "${{ !cancelled() && needs.gate.result == 'success'"
+            f" && needs.gate.outputs.stage == '{stage}' }}}}"
+        ), name
         assert job["with"] == {
             "frozen_from": "release:${{ needs.gate.outputs.tag }}",
             "stage": stage,
@@ -212,7 +228,12 @@ def test_both_stages_run_on_the_gated_tag():
 def test_the_stages_never_share_the_called_workflows_concurrency_group():
     # quality.yml groups its runs as quality-<run id>-<stage>; a caller that
     # took the same group would wait on its own callee forever.
-    for name in ("release.yml", "release-quality.yml", "release-quality-rehearsal.yml"):
+    for name in (
+        "release.yml",
+        "release-cuda.yml",
+        "release-quality.yml",
+        "release-quality-rehearsal.yml",
+    ):
         data, _ = _workflow(name)
         groups = [str((data.get("concurrency") or {}).get("group", ""))]
         groups += [
@@ -241,11 +262,10 @@ def _fetch_run(job):
 
 def test_the_draft_is_fetched_once_per_leg_and_handed_on_as_an_artifact():
     data, _ = _workflow("release-quality.yml")
-    n1_leg = _load("scripts/ci/n1_leg.py")
     job = data["jobs"]["fetch-draft"]
     assert job["needs"] == "gate"
-    every = [leg for stage in n1_leg.STAGES.values() for leg in stage]
-    assert job["strategy"]["matrix"] == {"leg": every}
+    # The legs of the stage the gate named (release_quality.py gate, `legs`).
+    assert job["strategy"]["matrix"] == {"leg": "${{ fromJSON(needs.gate.outputs.legs) }}"}
     assert job["strategy"]["fail-fast"] is False
     step = _fetch_run(job)
     assert "--source draft" in step["run"]
@@ -284,7 +304,11 @@ def test_each_stage_annotates_the_draft_after_its_own_legs():
     jobs = {stage: data["jobs"][f"annotate-{stage}"] for stage in ("n1", "cudabundle")}
     for stage, job in jobs.items():
         assert job["needs"] == ["gate", f"quality-{stage}"], stage
-        assert job["if"] == "${{ !cancelled() && needs.gate.result == 'success' }}", stage
+        # A stage skipped in this run writes nothing: its block is the other run's.
+        assert job["if"] == (
+            "${{ !cancelled() && needs.gate.result == 'success'"
+            f" && needs.gate.outputs.stage == '{stage}' }}}}"
+        ), stage
         # The two stages and the promotion of a tag write one at a time, each
         # on a release it has just read.
         assert job["concurrency"] == {
@@ -364,9 +388,22 @@ def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
     assert "release_quality.py busy" in _step(check, "Refuse while a quality stage runs")["run"]
     assert promote["needs"] == "quality-stages"
     names = [s.get("name") for s in promote["steps"]]
-    busy = names.index("Refuse while a quality stage runs")
+    busy = names.index("Check the builds and the stages, right before publishing")
     assert busy == names.index("Promote — un-draft the release") - 1
-    assert "release_quality.py busy" in promote["steps"][busy]["run"]
+    # The last step before the release is published reads it all again, in
+    # this order: every build leg of both release runs green (builds), both
+    # stages written on the draft after those runs ended (statuses), no stage
+    # of the tag running (busy). A leg re-run in between is caught by one of
+    # the three.
+    assert names.index("Checkout code") < busy
+    commands = [
+        line.split("release_quality.py ", 1)[1].split()[0]
+        for line in promote["steps"][busy]["run"].splitlines()
+        if "release_quality.py" in line
+    ]
+    assert commands == ["builds", "statuses", "busy"]
+    assert promote["steps"][busy]["run"].startswith("set -euo pipefail")
+    assert "gh run" not in json.dumps(data)
     for job in (check, promote):
         assert job["permissions"]["actions"] == "read"
     # GitHub keeps one pending job per concurrency group: a promotion in the
@@ -385,7 +422,8 @@ def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
 
 
 @pytest.mark.parametrize(
-    "workflow", ["release.yml", "release-quality.yml", "release-quality-rehearsal.yml"]
+    "workflow",
+    ["release.yml", "release-cuda.yml", "release-quality.yml", "release-quality-rehearsal.yml"],
 )
 def test_no_schedule_no_pull_request_target_no_inherited_secret(workflow):
     data, triggers = _workflow(workflow)
@@ -435,6 +473,188 @@ def test_the_rehearsal_tag_fails_closed(tmp_path):
         assert _input_check(*check, tmp_path, TAG=tag).returncode != 0, repr(tag)
 
 
+# ======================= the build legs =======================
+
+# Every step of a build leg lives in one composite action; each release
+# workflow's build job checks out and runs it, so no leg can drift from another.
+RELEASE_WORKFLOWS = ("release.yml", "release-cuda.yml")
+RELEASE_BUILD = ".github/actions/release-build"
+LEG_INPUTS = ("variant", "reqs", "spec", "release_script", "llama_build", "eb_extra_args")
+# The macOS signing and notarization secrets, handed to the action by the mac leg only.
+SIGNING = {
+    "csc_link": "CSC_LINK",
+    "csc_key_password": "CSC_KEY_PASSWORD",
+    "apple_id": "APPLE_ID",
+    "apple_app_specific_password": "APPLE_ID_PASSWORD",
+    "apple_team_id": "APPLE_TEAM_ID",
+}
+
+
+def _action():
+    return yaml.safe_load((REPO_ROOT / RELEASE_BUILD / "action.yml").read_text(encoding="utf-8"))
+
+
+def _build_jobs():
+    """(workflow, job name, job) for every job of the release workflows."""
+    for workflow in RELEASE_WORKFLOWS:
+        data, _ = _workflow(workflow)
+        for name, job in data["jobs"].items():
+            yield workflow, name, job
+
+
+def _legs(job):
+    return job["strategy"]["matrix"]["include"]
+
+
+def test_every_build_leg_checks_out_then_runs_the_release_build_action():
+    for workflow, name, job in _build_jobs():
+        where = f"{workflow}: {name}"
+        assert job["strategy"]["fail-fast"] is False, where
+        assert job["runs-on"] == "${{ matrix.os }}", where
+        checkout, build = job["steps"]
+        assert checkout["uses"].startswith("actions/checkout@"), where
+        # llama.cpp's source, for the inference binary of the Windows and Linux legs.
+        assert checkout["with"] == {"submodules": "recursive"}, where
+        assert build["uses"] == f"./{RELEASE_BUILD}", where
+        given = build["with"]
+        for key in LEG_INPUTS:
+            assert given.pop(key) == f"${{{{ matrix.{key} }}}}", (where, key)
+        mac = [leg for leg in _legs(job) if leg["variant"] == "mac-arm"]
+        if not mac:
+            assert given == {}, f"{where}: no mac leg, no signing secret"
+            continue
+        assert given == {
+            key: f"${{{{ matrix.variant == 'mac-arm' && secrets.{secret} || '' }}}}"
+            for key, secret in SIGNING.items()
+        }, where
+
+
+def test_every_leg_gives_the_action_what_it_reads():
+    action = _action()
+    assert action["runs"]["using"] == "composite"
+    declared = action["inputs"]
+    assert set(declared) == {*LEG_INPUTS, *SIGNING}
+    for key in ("variant", "reqs", "spec", "release_script"):
+        assert declared[key]["required"] is True, key
+    for _, name, job in _build_jobs():
+        for leg in _legs(job):
+            assert {"os", "variant", "reqs", "spec", "release_script", "eb_extra_args"} <= set(
+                leg
+            ), (name, leg)
+            assert set(leg) <= {"os", *LEG_INPUTS}, (name, leg)
+            assert leg.get("llama_build", "") in ("", "cpu", "cuda"), (name, leg)
+
+
+def test_no_action_reads_a_secret_of_its_own():
+    # A composite action has no `secrets` context: an action that named one
+    # would read nothing, and a leg would build unsigned without a word. The
+    # secrets are the caller's to hand in.
+    actions = sorted((REPO_ROOT / ".github" / "actions").glob("*/action.yml"))
+    assert REPO_ROOT / RELEASE_BUILD / "action.yml" in actions
+    for path in actions:
+        assert "secrets." not in path.read_text(encoding="utf-8"), path.parent.name
+
+
+def test_the_signing_secrets_reach_the_mac_steps_alone():
+    # A composite action reads no `secrets`: the leg hands them in, and only the
+    # steps of the mac leg read them.
+    for step in _action()["runs"]["steps"]:
+        text = json.dumps(step)
+        if step.get("if") == "inputs.variant == 'mac-arm'":
+            continue
+        for key in SIGNING:
+            assert f"inputs.{key}" not in text, step.get("name")
+    # A shell step of a composite action has no default shell.
+    for step in _action()["runs"]["steps"]:
+        if "run" in step:
+            assert step.get("shell") in ("bash", "pwsh"), step.get("name")
+
+
+def test_the_cuda_legs_build_in_a_workflow_of_their_own():
+    # The CUDA legs (Windows about 134 min, Linux about 72) build in their own
+    # run, so the draft's other installers, and the stage that tests them,
+    # never wait for the slowest compile.
+    variants = {}
+    for workflow, name, job in _build_jobs():
+        assert name == {"release.yml": "build", "release-cuda.yml": "build-cuda"}[workflow]
+        # `build (<variant>)`: the name the gate and the promotion read.
+        assert job["name"] == "build (${{ matrix.variant }})", workflow
+        legs = [leg["variant"] for leg in _legs(job)]
+        variants[workflow] = legs
+        for leg in _legs(job):
+            cuda = leg.get("llama_build") == "cuda"
+            assert cuda == (workflow == "release-cuda.yml"), (workflow, leg["variant"])
+    assert variants == {
+        "release.yml": ["mac-arm", "win-cpu", "linux-cpu"],
+        "release-cuda.yml": ["win-cuda", "linux-cuda"],
+    }
+    # Each leg in exactly one workflow, and each workflow is the one whose
+    # stage tests that leg's installer (release_quality.py RELEASES).
+    assert {path.split("/")[-1]: r["builds"] for path, r in rq.RELEASES.items()} == {
+        w: tuple(v) for w, v in variants.items()
+    }
+    assert sorted(r["stage"] for r in rq.RELEASES.values()) == sorted(n1_leg.STAGES)
+    for path, release in rq.RELEASES.items():
+        assert path.startswith(".github/workflows/"), path
+        assert len(release["builds"]) == len(n1_leg.STAGES[release["stage"]]), path
+
+
+def test_the_two_release_workflows_differ_by_their_legs_alone():
+    release, triggers = _workflow("release.yml")
+    cuda, cuda_triggers = _workflow("release-cuda.yml")
+    assert release["name"] == "Release" and cuda["name"] == "Release CUDA"
+    assert triggers == cuda_triggers == {"push": {"tags": ["v*"]}}
+    assert release["permissions"] == cuda["permissions"] == {"contents": "write"}
+    # Concurrency groups span the repository: sharing one, a tag's CUDA run
+    # would wait for its other run to end.
+    assert release["concurrency"] == {
+        "group": "release-${{ github.ref }}",
+        "cancel-in-progress": False,
+    }
+    assert cuda["concurrency"] == {
+        "group": "release-cuda-${{ github.ref }}",
+        "cancel-in-progress": False,
+    }
+    build, build_cuda = release["jobs"]["build"], cuda["jobs"]["build-cuda"]
+    for job in (build, build_cuda):
+        assert "permissions" not in job and "env" not in job and "if" not in job
+    strip = lambda job: {  # noqa: E731
+        **job,
+        "strategy": None,
+        "steps": [
+            {**s, "with": {k: v for k, v in s.get("with", {}).items() if k not in SIGNING}}
+            for s in job["steps"]
+        ],
+    }
+    assert strip(build) == strip(build_cuda)
+    # Each leg's installer goes to the release by its own name; the CUDA
+    # ones keep the names the quality stage fetches (fetch_draft_backend.py).
+    extra = {leg["variant"]: leg["eb_extra_args"] for leg in _legs(build_cuda)}
+    assert "${productName}-Setup-${version}-cuda.${ext}" in extra["win-cuda"]
+    assert "${productName}-${version}-cuda.${ext}" in extra["linux-cuda"]
+    assert fetch_tool.ASSETS["cudabundle-win"][0] == "Erudi-Setup-{version}-cuda.exe"
+    assert fetch_tool.ASSETS["cudabundle-linux"][0] == "Erudi-{version}-cuda.AppImage"
+    for leg in _legs(build_cuda):
+        assert "-c.publish.channel=cuda" in leg["eb_extra_args"], leg["variant"]
+    for leg in _legs(build):
+        assert leg["eb_extra_args"] == "", leg["variant"]
+
+
+def test_the_build_action_runs_every_release_check_on_every_leg():
+    # The checks that hold whatever the leg: none may be skipped on one.
+    steps = {s.get("name"): s for s in _action()["runs"]["steps"]}
+    for name in (
+        "Install backend dependencies",
+        "Build backend bundle",
+        "Check the frozen backend ships python-docx's default parts",
+        "Check the frozen backend is a release build",
+        "Canary boot with the seam variables set",
+    ):
+        assert "if" not in steps[name], name
+    # The three inference-binary checks run on every leg that ships llama-server.
+    assert steps["Verify the bundled inference binary"]["if"] == "inputs.llama_build != ''"
+
+
 # ======================= the release API =======================
 
 release_api = _load("scripts/ci/release_api.py")
@@ -481,6 +701,25 @@ def test_two_releases_on_one_tag_is_not_a_choice_the_api_makes():
 
     with pytest.raises(LookupError, match="2 releases"):
         release_api.ReleaseApi("o/r", token=None, opener=opener).find("v1.5.0")
+
+
+def test_the_api_reads_the_latest_push_run_of_a_workflow_on_a_tag():
+    seen = []
+
+    def opener(request, timeout=None):
+        seen.append(request.full_url)
+        runs = [{"id": 9, "head_branch": "v1.5.0-rc.1"}, {"id": 8, "head_branch": "v1.5.0-rc.1"}]
+        if "branch=v1.5.0-rc.1" not in request.full_url:
+            runs = []
+        return _Response(json.dumps({"workflow_runs": runs}).encode())
+
+    api = release_api.ReleaseApi("o/r", token=None, opener=opener)
+    assert api.tag_run("release-cuda.yml", "v1.5.0-rc.1") == {"id": 9, "head_branch": "v1.5.0-rc.1"}
+    assert seen[0].startswith(
+        "https://api.github.com/repos/o/r/actions/workflows/release-cuda.yml/runs?"
+    )
+    assert "event=push" in seen[0]
+    assert api.tag_run("release-cuda.yml", "v1.5.1") is None
 
 
 def test_a_network_failure_is_an_infra_error():
@@ -1241,49 +1480,161 @@ def test_the_commands_refuse_a_bad_tag_or_stage(tmp_path, monkeypatch):
     assert rq.main([*base, "--tag", TAG, "--stage", "nightly"]) == 2
     for tag in ("1.5.0", "v1.5.0\n", "v1.5.0\nv1.5.1"):
         assert rq.main([*base, "--tag", tag, "--stage", "n1"]) == 2, repr(tag)
-        assert rq.main(["gate", "--repo", "o/r", "--release-run", "1", "--tag", tag]) == 2
+        gate = ["gate", "--repo", "o/r", "--release-run", "1", "--workflow", RELEASE_PATH]
+        assert rq.main([*gate, "--tag", tag]) == 2
         assert rq.main(["busy", "--repo", "o/r", "--tag", tag]) == 2
 
 
-# ---- the gate after a release run, and the promotion's wait ----
+# ---- the gate after a release run, and the promotion's checks ----
+
+RELEASE_PATH = ".github/workflows/release.yml"
+CUDA_PATH = ".github/workflows/release-cuda.yml"
 
 
 class FakeActionsApi:
-    def __init__(self, jobs=(), runs=()):
-        self.jobs = list(jobs)
+    def __init__(self, jobs=(), runs=(), tag_runs=None):
+        self.jobs = jobs if isinstance(jobs, dict) else list(jobs)
         self.runs = list(runs)
+        self.tag_runs = tag_runs or {}
         self.asked = []
 
     def run_jobs(self, run_id):
         self.asked.append(("jobs", run_id))
-        return self.jobs
+        return self.jobs[run_id] if isinstance(self.jobs, dict) else self.jobs
 
     def active_runs(self, workflow):
         self.asked.append(("runs", workflow))
         return self.runs
 
+    def tag_run(self, workflow, tag):
+        self.asked.append(("tag run", workflow, tag))
+        return self.tag_runs.get(workflow)
 
-def _gate(monkeypatch, capsys, api, tag=TAG):
+
+def _gate(monkeypatch, capsys, api, tag=TAG, workflow=RELEASE_PATH):
     monkeypatch.setattr(rq, "_api", lambda repo: api)
-    code = rq.main(["gate", "--repo", "o/r", "--release-run", "77", "--tag", tag])
+    argv = ["gate", "--repo", "o/r", "--release-run", "77", "--tag", tag, "--workflow", workflow]
+    code = rq.main(argv)
     return code, capsys.readouterr().out
 
 
-def test_the_gate_names_the_tag_when_a_build_leg_published_the_draft(monkeypatch, capsys):
+def _outputs(out):
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line and "::" not in line)
+
+
+def test_the_gate_names_the_tag_and_the_stage_when_a_build_leg_published(monkeypatch, capsys):
     jobs = [
-        {"name": "build (macos-15, mac-arm)", "conclusion": "failure"},
-        {"name": "build (ubuntu-22.04, linux-cpu)", "conclusion": "success"},
+        {"name": "build (mac-arm)", "conclusion": "failure"},
+        {"name": "build (linux-cpu)", "conclusion": "success"},
     ]
     api = FakeActionsApi(jobs=jobs)
     code, out = _gate(monkeypatch, capsys, api)
-    assert code == 0 and f"tag={TAG}" in out.splitlines()
+    assert code == 0
+    assert _outputs(out) == {
+        "tag": TAG,
+        "stage": "n1",
+        "legs": json.dumps(list(n1_leg.STAGES["n1"]), separators=(",", ":")),
+    }
     assert api.asked == [("jobs", 77)]
+    assert "build (mac-arm): failure" in out
+
+
+def test_the_cuda_release_run_is_followed_by_the_cudabundle_stage(monkeypatch, capsys):
+    jobs = [{"name": f"build ({v})", "conclusion": "success"} for v in ("win-cuda", "linux-cuda")]
+    code, out = _gate(monkeypatch, capsys, FakeActionsApi(jobs=jobs), workflow=CUDA_PATH)
+    assert code == 0
+    outputs = _outputs(out)
+    assert outputs["stage"] == "cudabundle"
+    assert json.loads(outputs["legs"]) == list(n1_leg.STAGES["cudabundle"])
+
+
+@pytest.mark.parametrize("suffix", ["@refs/tags/v1.5.0", "@main"])
+def test_the_gate_reads_the_workflow_path_without_its_ref(monkeypatch, capsys, suffix):
+    # The Actions API may name a run's workflow with the ref it ran at.
+    jobs = [{"name": "build (win-cuda)", "conclusion": "success"}]
+    api = FakeActionsApi(jobs=jobs)
+    code, out = _gate(monkeypatch, capsys, api, workflow=CUDA_PATH + suffix)
+    assert code == 0 and _outputs(out)["stage"] == "cudabundle"
 
 
 def test_the_gate_stops_when_no_build_leg_succeeded(monkeypatch, capsys):
-    jobs = [{"name": "build (macos-15, mac-arm)", "conclusion": "failure"}]
+    jobs = [{"name": "build (mac-arm)", "conclusion": "failure"}]
     code, out = _gate(monkeypatch, capsys, FakeActionsApi(jobs=jobs))
-    assert code == 1 and "tag=" not in out
+    assert code == 1 and "tag=" not in out and "stage=" not in out
+
+
+def test_the_gate_refuses_a_workflow_that_is_no_release_build(monkeypatch, capsys):
+    jobs = [{"name": "build (linux-cpu)", "conclusion": "success"}]
+    for workflow in (".github/workflows/quality.yml", "release.yml", ""):
+        api = FakeActionsApi(jobs=jobs)
+        code, out = _gate(monkeypatch, capsys, api, workflow=workflow)
+        assert code == 2 and "stage=" not in out, workflow
+        assert api.asked == [], workflow
+
+
+def _green(*variants, conclusion="success"):
+    return [{"name": f"build ({v})", "conclusion": conclusion} for v in variants]
+
+
+def _promotable(jobs_release=None, jobs_cuda=None, runs=None):
+    jobs = {
+        1: _green("mac-arm", "win-cpu", "linux-cpu") if jobs_release is None else jobs_release,
+        2: _green("win-cuda", "linux-cuda") if jobs_cuda is None else jobs_cuda,
+    }
+    tag_runs = {"release.yml": {"id": 1}, "release-cuda.yml": {"id": 2}}
+    if runs is not None:
+        tag_runs = runs
+    return FakeActionsApi(jobs=jobs, tag_runs=tag_runs)
+
+
+def _builds(monkeypatch, capsys, api):
+    monkeypatch.setattr(rq, "_api", lambda repo: api)
+    code = rq.main(["builds", "--repo", "o/r", "--tag", TAG])
+    return code, capsys.readouterr().out
+
+
+def test_the_promotion_counts_the_legs_of_both_release_runs(monkeypatch, capsys):
+    api = _promotable()
+    code, out = _builds(monkeypatch, capsys, api)
+    assert code == 0, out
+    assert "5/5 build legs green" in out
+    assert ("tag run", "release.yml", TAG) in api.asked
+    assert ("tag run", "release-cuda.yml", TAG) in api.asked
+
+
+@pytest.mark.parametrize(
+    "release, cuda, why",
+    [
+        # A CUDA leg still building (no conclusion yet), or red.
+        (None, _green("win-cuda") + _green("linux-cuda", conclusion=None), "build (linux-cuda)"),
+        (None, _green("win-cuda") + _green("linux-cuda", conclusion="failure"), "failure"),
+        # A leg missing from its run (renamed, or never started).
+        (_green("mac-arm", "linux-cpu"), None, "build (win-cpu)"),
+        # A leg in the wrong run: the counts add up, the legs do not.
+        (_green("mac-arm", "win-cpu", "linux-cpu", "win-cuda"), _green("linux-cuda"), "win-cuda"),
+    ],
+)
+def test_the_promotion_refuses_a_leg_that_is_not_green(monkeypatch, capsys, release, cuda, why):
+    code, out = _builds(monkeypatch, capsys, _promotable(release, cuda))
+    assert code == 1
+    assert why in out and "::error" in out
+
+
+def test_the_promotion_refuses_when_a_release_run_is_missing(monkeypatch, capsys):
+    # The tag's CUDA run never started (or the release run was deleted).
+    api = _promotable(runs={"release.yml": {"id": 1}})
+    code, out = _builds(monkeypatch, capsys, api)
+    assert code == 1 and "release-cuda.yml" in out
+    assert "3/5 build legs green" in out
+
+
+def test_the_promotion_refuses_when_the_builds_cannot_be_read(monkeypatch, capsys):
+    class Down(FakeActionsApi):
+        def tag_run(self, workflow, tag):
+            raise rq.release_api.ApiError("connection reset", infra=True)
+
+    code, out = _builds(monkeypatch, capsys, Down())
+    assert code == 1 and "connection reset" in out
 
 
 def test_the_promotion_waits_while_a_stage_of_its_tag_runs(monkeypatch):
@@ -1301,3 +1652,118 @@ def test_the_promotion_refuses_when_the_runs_cannot_be_read(monkeypatch):
 
     monkeypatch.setattr(rq, "_api", lambda repo: Down())
     assert rq.main(["busy", "--repo", "o/r", "--tag", TAG]) == 1
+
+
+# ---- the promotion requires both stages' statuses on the draft ----
+
+# The release runs ended at BUILT; the stages annotated the draft at ANNOTATED.
+BUILT = "2026-12-23T10:00:00Z"
+ANNOTATED = "2026-12-23T10:30:00Z"
+
+
+class FakeDraftApi(FakeReleaseApi):
+    """The draft, and the latest run of each release workflow for the tag."""
+
+    def __init__(self, releases, ended=None):
+        super().__init__(releases)
+        self.ended = {"release.yml": BUILT, "release-cuda.yml": BUILT, **(ended or {})}
+
+    def tag_run(self, workflow, tag):
+        self.calls.append(("GET", "tag run", workflow))
+        when = self.ended.get(workflow)
+        return None if when is None else {"id": 1, "status": "completed", "updated_at": when}
+
+
+def _annotated(stages=("n1", "cudabundle"), legs=None, blocks=None, at=None, ended=None):
+    names = []
+    for stage in stages:
+        names += [
+            (f"n1-status-{leg}.json", (at or {}).get(stage, ANNOTATED))
+            for leg in n1_leg.STAGES[stage]
+        ]
+    if legs is not None:
+        names = [(f"n1-status-{leg}.json", ANNOTATED) for leg in legs]
+    body = "Notes."
+    for stage in stages if blocks is None else blocks:
+        start, end = rq.MARKERS[stage]
+        body += f"\n{start}\nblock\n{end}"
+    installers = [a for stage in n1_leg.STAGES for a in _installers(stage)]
+    release = _draft(body=body, assets=installers)
+    for i, (name, when) in enumerate(names):
+        release["assets"].append({"id": 900 + i, "name": name, "created_at": when})
+    return FakeDraftApi([release], ended=ended)
+
+
+def _statuses(monkeypatch, capsys, api):
+    monkeypatch.setattr(rq, "_api", lambda repo: api)
+    code = rq.main(["statuses", "--repo", "o/r", "--tag", TAG])
+    return code, capsys.readouterr().out
+
+
+def test_the_promotion_finds_both_stages_bound_on_the_draft(monkeypatch, capsys):
+    api = _annotated()
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 0, out
+    # It reads; it never writes.
+    assert _writes(api) == []
+    assert ("GET", "tag run", "release.yml") in api.calls
+    assert ("GET", "tag run", "release-cuda.yml") in api.calls
+
+
+def test_the_promotion_refuses_before_the_cuda_stage_has_annotated(monkeypatch, capsys):
+    # The n1 stage annotated while the CUDA legs still built: nothing of
+    # cudabundle on the draft yet.
+    code, out = _statuses(monkeypatch, capsys, _annotated(stages=("n1",)))
+    assert code == 1
+    for leg in n1_leg.STAGES["cudabundle"]:
+        assert f"n1-status-{leg}.json" in out
+    assert "cudabundle" in out and "::error" in out
+
+
+def test_the_promotion_refuses_statuses_older_than_their_release_run(monkeypatch, capsys):
+    # A CUDA leg re-run after cudabundle annotated the draft: its release run
+    # ended after the statuses were written, and the stage that follows it has
+    # not been created yet (`busy` sees nothing). The old statuses judged the
+    # installers the re-run replaced.
+    api = _annotated(ended={"release-cuda.yml": "2026-12-23T11:00:00Z"})
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 1
+    assert "cudabundle" in out and "older than" in out
+    assert "stage n1" not in out
+
+
+@pytest.mark.parametrize("created", [None, "", "not a time"])
+def test_a_status_without_a_readable_time_is_stale(monkeypatch, capsys, created):
+    api = _annotated()
+    (asset,) = [
+        a for a in api._releases[0]["assets"] if a["name"] == "n1-status-cudabundle-win.json"
+    ]
+    asset["created_at"] = created
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 1 and "n1-status-cudabundle-win.json" in out
+
+
+def test_the_promotion_refuses_when_a_release_run_is_gone(monkeypatch, capsys):
+    api = _annotated(ended={"release-cuda.yml": None})
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 1 and "release-cuda.yml" in out
+
+
+def test_the_promotion_refuses_a_missing_status_or_block(monkeypatch, capsys):
+    every = [leg for stage in n1_leg.STAGES.values() for leg in stage]
+    code, out = _statuses(monkeypatch, capsys, _annotated(legs=every[1:]))
+    assert code == 1 and f"n1-status-{every[0]}.json" in out
+    code, out = _statuses(monkeypatch, capsys, _annotated(blocks=("n1",)))
+    assert code == 1 and "block" in out and "cudabundle" in out
+
+
+def test_the_promotion_refuses_without_one_release_of_the_tag(monkeypatch, capsys):
+    code, out = _statuses(monkeypatch, capsys, FakeDraftApi([]))
+    assert code == 1 and "0 releases" in out
+
+    class Down(FakeDraftApi):
+        def releases(self):
+            raise rq.release_api.ApiError("connection reset", infra=True)
+
+    code, out = _statuses(monkeypatch, capsys, Down([]))
+    assert code == 1 and "connection reset" in out

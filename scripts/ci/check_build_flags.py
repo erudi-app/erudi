@@ -16,8 +16,9 @@ Two claims, both read off the frozen executable, never off the source tree:
    ``SEAM_LOCK`` and ``SEAM_MODULES`` as expected (``absent`` for a release,
    ``present:src.seams`` for a smoke build), and no launcher event.
 
-release.yml runs it with ``--expect-smoke false`` on each of its five legs
-before anything is packaged or published; app-build-smoke.yml with
+The release builds run it with ``--expect-smoke false`` on each of their
+five legs (release.yml's three and release-cuda.yml's two, through
+.github/actions/release-build) before anything is packaged or published; app-build-smoke.yml with
 ``--expect-smoke true`` on its three. Needs PyInstaller, which the build venv
 installs from the lock. Exit codes: 0 = as expected, 1 = not.
 """

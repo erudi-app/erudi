@@ -23,8 +23,10 @@
 # dependency").
 version: 2
 updates:
+  # `/` reads the workflows; the composite actions under .github/actions are
+  # read only where they are named.
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
       day: monday

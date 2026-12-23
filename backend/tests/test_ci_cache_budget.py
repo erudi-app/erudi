@@ -6,7 +6,8 @@
   contract's `llama-server` (Linux, with its sha256). In the same run it
   purges `main`'s superseded entries and every merge-queue and tag entry.
 - Every other workflow, the merge queue, pull requests and tags included,
-  restores (`actions/cache/restore`) and never saves; no `cache:` input on
+  restores (`actions/cache/restore`) and never saves, and so does every local
+  composite action (the release legs' steps, .github/actions/release-build); no `cache:` input on
   `actions/setup-python` or `actions/setup-node` (those save on their own).
 - Every key comes from `scripts/ci/actions_cache.py keys`, so writer and
   readers name the same entry; each cache has one path everywhere (the path
@@ -33,6 +34,7 @@ import yaml
 pytestmark = pytest.mark.unit
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ACTIONS = WORKFLOWS.parent / "actions"
 WARMER = "cache-warmer.yml"
 CLEANUP = "actions-cache-cleanup.yml"
 CACHES = ("pip", "npm", "e5_gguf", "llama_server")
@@ -53,7 +55,9 @@ def _workflows() -> dict:
 
 
 def _jobs():
-    """Every (workflow, job id, job) with steps, aliased step lists once."""
+    """Every (workflow, job id, job) with steps, aliased step lists once, then
+    every local composite action as one job of its own (`runs.steps`): the
+    release legs run theirs from .github/actions/release-build."""
     seen = set()
     for name, workflow in _workflows().items():
         for job_id, job in workflow["jobs"].items():
@@ -62,6 +66,10 @@ def _jobs():
                 continue
             seen.add(id(steps))
             yield name, job_id, job
+    for path in sorted(ACTIONS.glob("*/action.yml")):
+        action = yaml.safe_load(path.read_text(encoding="utf-8"))
+        name = path.relative_to(WORKFLOWS.parent).as_posix()
+        yield name, "runs", {"steps": action["runs"]["steps"]}
 
 
 def _uses(step: dict) -> str:
@@ -87,6 +95,19 @@ def _step(job: dict, name: str) -> dict:
 
 
 # ------------------------------------------------------ one writer, on main
+
+
+def test_the_composite_actions_are_walked_too():
+    # The release legs run their steps from .github/actions/release-build: a
+    # job there is a checkout and a `uses`, so a rule that read the workflows
+    # alone would hold none of the release's caches.
+    walked = {name: job for name, _, job in _jobs()}
+    action = "actions/release-build/action.yml"
+    assert action in walked
+    names = [step.get("name") for step in walked[action]["steps"]]
+    for name in ("Cache keys", "Restore the pip cache", "Restore the npm cache"):
+        assert name in names, name
+    assert "release.yml" in walked and "release-cuda.yml" in walked
 
 
 def test_only_the_warmer_saves_a_cache():

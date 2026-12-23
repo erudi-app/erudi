@@ -4,8 +4,9 @@
 # Usage: scripts/ci/install_backend_requirements.sh <prod requirements file>
 #        scripts/ci/install_backend_requirements.sh backend/requirements/entrypoints/prod/mac-silicon-prod.txt
 #
-# app-build-smoke.yml and release.yml both call this, so the smoke gate installs
-# exactly what a release installs.
+# app-build-smoke.yml and the release builds (.github/actions/release-build, run
+# by release.yml and release-cuda.yml) both call this, so the smoke gate
+# installs exactly what a release installs.
 #
 # It creates a venv under $RUNNER_TEMP (a temporary directory off CI): the
 # runner's Python carries packages of its own (pipx, argcomplete and userpath on

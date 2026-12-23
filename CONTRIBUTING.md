@@ -526,12 +526,13 @@ the driver rather than the toolkit, so a driverless runner cannot load it at all
 and no argument changes that. The Linux CUDA leg checks that every *other*
 dependency resolves; the Windows CUDA leg checks that the CUDA runtime DLLs landed
 next to the server, which is what lets a user run the build with only a driver
-installed. On a release tag, `release.yml` applies the same three checks to the
-copy PyInstaller froze into `backend/dist` — a separate claim, because the freeze
+installed. On a release tag, the release builds (`release.yml` and
+`release-cuda.yml`, whose legs share `.github/actions/release-build`) apply the
+same three checks to the copy PyInstaller froze into `backend/dist` — a separate claim, because the freeze
 copies the file into a new tree and can pick up the wrong flavour, drop a sibling
 runtime library, or lose the executable bit. The CUDA installers carry the CPU
-build as well, for the processor engine: `release.yml` compiles it on the CUDA
-legs, checks each copy at its own path, starts the CPU copy there too, and refuses
+build as well, for the processor engine: `release-cuda.yml` compiles it on the
+CUDA legs, checks each copy at its own path, starts the CPU copy there too, and refuses
 a CPU folder that holds the CUDA runtime. `llamacpp-build.yml` compiles all four
 builds that ship (CPU and CUDA, Linux and Windows). Neither workflow runs
 inference: no CI job runs a llama.cpp model, and the release QA pass on real

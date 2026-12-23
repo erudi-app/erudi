@@ -1,5 +1,6 @@
-"""The GitHub API, as the release's quality stages use it: the releases, and
-the Actions runs and jobs they gate on (`run_jobs`, `active_runs`).
+"""The GitHub API, as the release's quality stages and its promotion use it: the
+releases, and the Actions runs and jobs they gate on (`run_jobs`,
+`active_runs`, `tag_run`).
 
     from release_api import ReleaseApi
     api = ReleaseApi("erudi-app/erudi", token=os.environ["GH_TOKEN"])
@@ -180,6 +181,13 @@ class ReleaseApi:
             if len(found) < PER_PAGE:
                 break
         return jobs
+
+    def tag_run(self, workflow: str, tag: str) -> dict | None:
+        """The latest tag-push run of a workflow file on `tag`, or None."""
+        query = urllib.parse.urlencode({"branch": tag, "event": "push", "per_page": 1})
+        batch = self._json("GET", f"/repos/{self.repo}/actions/workflows/{workflow}/runs?{query}")
+        runs = [r for r in (batch or {}).get("workflow_runs") or [] if r.get("head_branch") == tag]
+        return runs[0] if runs else None
 
     def active_runs(self, workflow: str) -> list[dict]:
         """The runs of a workflow file that have not completed."""

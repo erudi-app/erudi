@@ -79,7 +79,7 @@ if (-not $VenvPython) {
 # No version is pinned here on purpose. The toolkit only compiles llama-server, and any CUDA 12.x can do that. What the
 # toolkit version DOES decide is which GPU architectures nvcc can emit native
 # code for -- 12.8 is the first that knows Blackwell (sm_120), which is why the
-# release installs 12.8 (see .github/workflows/release.yml). Build with an older
+# release installs 12.8 (see .github/actions/release-build). Build with an older
 # 12.x and you get a working binary that reaches Blackwell only through the
 # driver's PTX JIT.
 Write-Step "Detecting CUDA toolkit..."
