@@ -75,6 +75,10 @@ jobs:
             fail_fast: '-x'
     env: &env
       PYTHONUNBUFFERED: 1
+      # The two groups of backend tests the `Tests (...)` steps run on their
+      # own (paths from backend/, globs expanded by bash; see those steps).
+      PROCESS_TREE_TESTS: tests/quality/test_session_*.py tests/test_launch_packaged_app.py tests/test_windows_job.py
+      POSTMASTER_TESTS: tests/test_db_watchdog.py tests/test_postgres_runtime.py
     defaults: &defaults
       run:
         shell: bash # git-bash on Windows: consistent forward-slash paths
@@ -152,10 +156,32 @@ jobs:
       # the shared suite. `--durations=25` lists the 25 slowest tests of each
       # leg, so the per-test cost of the hosted Mac can be read beside the
       # others.
-      - name: Tests
+      #
+      # The suite runs in three steps with the same options, each test in
+      # exactly one (backend/tests/test_ci_merge_queue_legs.py holds the
+      # partition): the tests that start and kill process trees
+      # (PROCESS_TREE_TESTS), the tests that kill a postmaster named by its
+      # `postmaster.pid` (POSTMASTER_TESTS), and the rest, which ignores every
+      # file of the other two. A hosted runner that loses its connection to
+      # GitHub ends the job with no log at all; the step left in progress then
+      # says which group was running. A failed step skips the next ones, as
+      # `-x` stops one run.
+      - name: Tests (process trees)
         run: |
           cd backend
-          venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --durations=25 --ignore=tests/e2e -m "not mlx_only and not quality"
+          venv/${{ matrix.venv_bin }}/python -m pytest $PROCESS_TREE_TESTS ${{ matrix.fail_fast }} -q --durations=25 -m "not mlx_only and not quality"
+
+      - name: Tests (postmaster kills)
+        run: |
+          cd backend
+          venv/${{ matrix.venv_bin }}/python -m pytest $POSTMASTER_TESTS ${{ matrix.fail_fast }} -q --durations=25 -m "not mlx_only and not quality"
+
+      - name: Tests (the rest)
+        run: |
+          cd backend
+          ignored=()
+          for path in $PROCESS_TREE_TESTS $POSTMASTER_TESTS; do ignored+=("--ignore=$path"); done
+          venv/${{ matrix.venv_bin }}/python -m pytest tests/ ${{ matrix.fail_fast }} -q --durations=25 --ignore=tests/e2e "${ignored[@]}" -m "not mlx_only and not quality"
 
       # The eval harness (tools/eval-harness) is its own project: its pyproject.toml
       # is its pytest root, so its tests import `erudi_eval` from there and the
