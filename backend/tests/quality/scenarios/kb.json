@@ -14,6 +14,11 @@
         "tools"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "kb": [
         "nimbus-contract.md",
@@ -80,6 +85,11 @@
         "tools"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "kb": [
         "nimbus-contract.md",
@@ -144,6 +154,11 @@
         "tools"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "kb": [
         "nimbus-contract.md",
@@ -182,6 +197,11 @@
         "tools"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "kb": [
         "nimbus-contract.md",
@@ -253,6 +273,11 @@
       ]
     },
     "profile": "kb_systematic",
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "kb": [
         "nimbus-contract.md",

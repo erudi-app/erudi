@@ -1,0 +1,153 @@
+name: Release quality rehearsal
+
+# Plays a release's two quality stages on a release already published,
+# without ever writing to it (docs/dev/quality-gates.md, "The rehearsal"):
+# the same quality.yml calls as release-quality.yml (`frozen_from`
+# release:<tag>, `stage` n1 then cudabundle, the same permissions), on the
+# installers of the published release. quality.yml's own `fetch` job reads
+# them with this run's read-only token, where a release run's
+# release-quality.yml reads its draft. Each leg's status stays in this run's
+# artifacts (`n1-status-<leg>`, and `release-quality-<stage>` with every leg's
+# status as judged, a missing or stale one as GATE_RED), and the "Quality"
+# block each stage would write goes to the `report` job's summary.
+#
+# Every job holds a read-only token: no job may write to a release, published
+# or draft. What it cannot exercise: the draft's fetch, the annotation's
+# writes and the `workflow_run` trigger of release-quality.yml; a throwaway
+# tag does (docs/dev/quality-gates.md, "The rehearsal").
+#
+#   gh workflow run release-quality-rehearsal.yml -f tag=v1.4.2
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'A published release (vX.Y.Z) whose installers the stages test.'
+        type: string
+        required: true
+
+permissions: {}
+
+# Not quality-<run id>-<stage>: those are quality.yml's own groups, and a
+# caller in one would wait on its callee forever.
+concurrency:
+  group: release-quality-rehearsal-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        # The whole value, never one of its lines (grep would match a line).
+        run: |
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must be vX.Y.Z"
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # No job of the release runs the macOS end-to-end suite yet: this step
+      # holds its place and says so. A tag older than the suite (no
+      # frontend/e2e in its tree) has nothing it could run: it is skipped by
+      # name, never counted as passed. Reading the tag is not the rehearsal's
+      # point: a failure here is reported and the stages still run.
+      - name: e2e-mac (macOS end-to-end suite)
+        continue-on-error: true
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! git fetch --no-tags --depth 1 origin "refs/tags/$TAG"; then
+            echo "::error::the tag $TAG cannot be fetched"
+            exit 1
+          fi
+          if [ -n "$(git ls-tree -d FETCH_HEAD frontend/e2e)" ]; then
+            line="e2e-mac: not run. No job of the release runs the macOS end-to-end suite yet."
+          else
+            line="e2e-mac: skipped. $TAG predates the end-to-end suite (no frontend/e2e in its tree)."
+          fi
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+
+  quality-n1:
+    name: n1
+    needs: check
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/quality.yml
+    with:
+      frozen_from: release:${{ inputs.tag }}
+      stage: n1
+
+  quality-cudabundle:
+    name: cudabundle
+    needs: check
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/quality.yml
+    with:
+      frozen_from: release:${{ inputs.tag }}
+      stage: cudabundle
+
+  # What each stage's annotation would write, to the summary only: the block
+  # and every leg's status as read. Red unless every leg of the stage passed.
+  report:
+    name: report (${{ matrix.stage }})
+    needs: [quality-n1, quality-cudabundle]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [n1, cudabundle]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the statuses
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: n1-status-*
+          merge-multiple: true
+          path: statuses
+
+      - name: Download the ledger the legs applied
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: n1-ledger-${{ matrix.stage }}
+          path: ledger
+
+      - name: Render the stage's block
+        env:
+          TAG: ${{ inputs.tag }}
+          STAGE: ${{ matrix.stage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/ci/release_quality.py render --stage "$STAGE" --tag "$TAG" --statuses statuses --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --ledger-source ledger/ledger-source.json --run-url "$RUN_URL" --out stage-statuses
+
+      - name: Keep the stage's statuses
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-quality-${{ matrix.stage }}
+          path: stage-statuses/
+          if-no-files-found: warn
+          retention-days: 30
+          overwrite: true

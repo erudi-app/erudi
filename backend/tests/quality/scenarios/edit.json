@@ -11,6 +11,11 @@
         "edit_message"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "conversation": {
         "reasoning_effort": "none"

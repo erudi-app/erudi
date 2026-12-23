@@ -229,10 +229,68 @@ def test_a_tag_push_runs_no_source_leg(capsys):
     assert _legs(capsys, "--event", "push") == ([], "")
 
 
-def test_a_release_stage_plays_no_leg_until_a_job_tests_the_frozen_backend():
-    # The paths job refuses every call before it decides; the leg tool does
-    # not know the event at all.
+EVERY_STAGE_LEG = {
+    "n1": ["ubuntu-cpu", "windows-cpu", "macos-mlx"],
+    "cudabundle": ["cudabundle-win", "cudabundle-linux"],
+}
+
+
+def test_a_release_stage_plays_its_legs_and_records_them_as_a_tag_run(capsys):
+    # The stages follow a release run (release-quality.yml, `workflow_run`)
+    # and call the workflow once per stage: the n1 stage on the frozen backend
+    # of every OS, the cudabundle stage on the CUDA installers' backend, both
+    # recorded for the calibration as tag runs.
+    for stage, legs in EVERY_STAGE_LEG.items():
+        assert _legs(capsys, "--event", "workflow_run", "--stage", stage) == (legs, "tag")
+
+
+def test_a_stage_is_asked_by_a_release_run_or_a_dispatch_only(capsys):
+    # A tag push calls no stage: a stage asked of one is a usage error, never
+    # an unrecorded run.
+    assert leg_tool.main(["legs", "--event", "push", "--stage", "n1"]) == 2
+    assert leg_tool.main(["legs", "--event", "workflow_run"]) == 2
+
+
+def test_a_frozen_dispatch_or_rehearsal_records_only_a_calibration(capsys):
+    n1, cuda = EVERY_STAGE_LEG["n1"], EVERY_STAGE_LEG["cudabundle"]
+    # The rehearsal calls the workflow from a dispatch: no purpose, no record.
+    assert _legs(capsys, "--event", "workflow_dispatch", "--stage", "n1") == (n1, "")
+    dispatch = ("--event", "workflow_dispatch", "--purpose")
+    assert _legs(capsys, *dispatch, "run", "--stage", "cudabundle") == (cuda, "")
+    assert _legs(capsys, *dispatch, "calibrate", "--stage", "n1") == (n1, "calibrate")
+
+
+def test_the_cuda_bundles_never_run_from_the_sources(tmp_path, capsys):
+    # Their legs test what the CUDA installers froze: a source run has none.
+    changed = _changed(tmp_path, "backend/src/engines/mlx_engine.py")
+    for argv in (
+        ("--event", "pull_request", "--changed", changed),
+        ("--event", "workflow_dispatch", "--purpose", "run"),
+        ("--event", "workflow_dispatch", "--purpose", "calibrate"),
+    ):
+        legs, _ = _legs(capsys, *argv)
+        assert not [leg for leg in legs if leg.startswith("cudabundle")], argv
+
+
+def test_a_stage_is_never_asked_of_a_pull_request_and_is_one_of_two(tmp_path):
     assert leg_tool.main(["legs", "--event", "workflow_call"]) == 2
+    assert leg_tool.main(["legs", "--event", "workflow_run", "--stage", "nightly"]) == 2
+    changed = _changed(tmp_path, "docs/usage.md")
+    argv = ["legs", "--event", "pull_request", "--changed", changed, "--stage", "n1"]
+    assert leg_tool.main(argv) == 2
+
+
+def test_the_stages_cover_every_leg_once():
+    legs = [leg for stage in leg_tool.STAGES.values() for leg in stage]
+    assert sorted(legs) == sorted(leg_tool.LEGS)
+    assert {k: list(v) for k, v in leg_tool.STAGES.items()} == EVERY_STAGE_LEG
+    for leg in leg_tool.STAGES["cudabundle"]:
+        assert leg_tool.LEGS[leg]["cpu"] is True  # no GPU on the runner: the CPU engine
+
+
+def test_the_calibration_fold_reads_every_leg():
+    fold = _load("scripts/ci/fold_calibration.py")
+    assert set(fold.LEGS) == set(leg_tool.LEGS)
 
 
 def test_a_pull_request_without_its_changed_files_is_a_usage_error(tmp_path):
@@ -527,22 +585,35 @@ def test_the_paths_job_decides_the_legs_with_the_scripts():
 
 @needs_bash
 @pytest.mark.parametrize(
-    "event, purpose, expected_legs, expected_mlx",
+    "event, purpose, stage, frozen, expected_legs, expected_mlx, calibration",
     [
-        ("workflow_dispatch", "run", 3, "true"),
-        ("workflow_dispatch", "calibrate", 3, "false"),
-        ("push", "", 0, "true"),
+        ("workflow_dispatch", "run", "n1", "", 3, "true", ""),
+        ("workflow_dispatch", "calibrate", "n1", "", 3, "false", "calibrate"),
+        ("push", "", "", "", 0, "true", ""),
+        # The release stages and a frozen dispatch: the frozen backend only,
+        # never the source suite (the tag push runs it on its own).
+        ("workflow_run", "", "n1", "release:v1.5.0", 3, "false", "tag"),
+        ("workflow_run", "", "cudabundle", "release:v1.5.0", 2, "false", "tag"),
+        ("workflow_dispatch", "", "cudabundle", "release:v1.4.2", 2, "false", ""),
+        ("workflow_dispatch", "run", "n1", "release:v1.4.2", 3, "false", ""),
     ],
 )
 def test_the_decision_step_runs_off_a_pull_request(
-    tmp_path, event, purpose, expected_legs, expected_mlx
+    tmp_path, event, purpose, stage, frozen, expected_legs, expected_mlx, calibration
 ):
     step = _step(_job("paths"), "Decide which jobs run")
     output = tmp_path / "output"
     result = subprocess.run(
         ["bash", "-c", step["run"]],
         cwd=REPO_ROOT,
-        env={**os.environ, "EVENT": event, "PURPOSE": purpose, "GITHUB_OUTPUT": str(output)},
+        env={
+            **os.environ,
+            "EVENT": event,
+            "PURPOSE": purpose,
+            "STAGE": stage,
+            "FROZEN_FROM": frozen,
+            "GITHUB_OUTPUT": str(output),
+        },
         capture_output=True,
         text=True,
     )
@@ -550,6 +621,17 @@ def test_the_decision_step_runs_off_a_pull_request(
     lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert lines["mlx"] == expected_mlx
     assert len(json.loads(lines["n1_legs"])) == expected_legs
+    assert lines["calibration"] == calibration
+    assert lines["frozen_tag"] == frozen.removeprefix("release:")
+
+
+def test_the_decision_step_reads_the_stage_and_the_frozen_source():
+    job = _job("paths")
+    step = _step(job, "Decide which jobs run")
+    assert step["env"]["STAGE"] == "${{ inputs.stage }}"
+    assert step["env"]["FROZEN_FROM"] == "${{ inputs.frozen_from }}"
+    assert '--stage "$STAGE"' in step["run"]
+    assert job["outputs"]["frozen_tag"] == "${{ steps.surface.outputs.frozen_tag }}"
 
 
 def test_the_ledger_job_reads_main_and_hands_the_ledger_on():
@@ -565,12 +647,19 @@ def test_the_ledger_job_reads_main_and_hands_the_ledger_on():
     (upload,) = [
         s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")
     ]
-    assert upload["with"]["name"] == "n1-ledger"
+    assert upload["with"]["name"] == LEDGER_ARTIFACT
+    # The legs download the very name the job uploads.
+    assert _step(_job("n1"), "Download the ledger")["with"]["name"] == LEDGER_ARTIFACT
+
+
+# Two stages of one release run upload their ledger into the same run: each
+# under its own name, so a stage's legs never read one the other replaces.
+LEDGER_ARTIFACT = "n1-ledger${{ inputs.frozen_from && format('-{0}', inputs.stage) || '' }}"
 
 
 def test_the_legs_are_one_matrix_job_from_the_decision():
     job = _job("n1")
-    assert job["needs"] == ["paths", "ledger"]
+    assert job["needs"] == ["paths", "ledger", "fetch"]
     assert "needs.paths.outputs.n1_legs != '[]'" in job["if"]
     assert "!cancelled()" in job["if"]
     assert job["strategy"]["fail-fast"] is False
@@ -695,6 +784,13 @@ def test_the_artifacts_are_named_per_leg():
     }
     for step in names.values():
         assert step["with"]["overwrite"] is True  # a re-run attempt replaces it
+    # A frozen leg's status travels with what it judged (the release's tag,
+    # the installer's sha256, the run and its attempt), side by side.
+    status_paths = names["n1-status-${{ matrix.leg }}"]["with"]["path"].splitlines()
+    assert status_paths == [
+        "${{ runner.temp }}/n1-session/n1-status-${{ matrix.leg }}.json",
+        "${{ runner.temp }}/n1-session/n1-binding-${{ matrix.leg }}.json",
+    ]
     calibration = names["n1-calibration-${{ matrix.leg }}"]
     assert "needs.paths.outputs.calibration != ''" in calibration["if"]
     assert calibration["with"]["retention-days"] == 90
@@ -771,7 +867,9 @@ def test_the_pip_cache_is_backend_cis_newest_entry_of_the_os():
 def test_the_calibration_job_folds_the_runs_against_mains_ledger():
     job = _job("calibration")
     assert job["needs"] == ["paths", "n1"]
-    assert "needs.paths.outputs.calibration != ''" in job["if"]
+    # A calibration dispatch folds; a tag run records, and the next
+    # calibration dispatch folds its records.
+    assert "needs.paths.outputs.calibration == 'calibrate'" in job["if"]
     assert "!cancelled()" in job["if"]
     # Reading the artifacts of earlier runs needs the Actions API.
     assert job["permissions"] == {"contents": "read", "actions": "read"}
@@ -789,6 +887,8 @@ def test_the_calibration_job_folds_the_runs_against_mains_ledger():
     # API lists: a record is judged by its run, never by what it says of itself.
     assert "scripts/ci/fold_calibration.py fetch" in runs
     assert '--repository-id "$GITHUB_REPOSITORY_ID"' in runs
+    for leg in leg_tool.LEGS:
+        assert f"--leg {leg}" in runs, leg
     assert "--exclude-run" not in runs
     assert "scripts/ci/fold_calibration.py fold" in runs
     assert not [s for s in job["steps"] if "download-artifact@" in s.get("uses", "")]
@@ -970,6 +1070,108 @@ def test_the_verdict_is_told_the_outcome_of_every_step_before_the_session():
         assert any(s.get("id") == step_id for s in job["steps"]), step_id
         assert f"steps.{step_id}.outcome" in str(verdict["env"]), step_id
     assert "--before-session" in verdict["run"]
+    # The frozen backend's fetch says itself whether the network failed: an
+    # installer missing from the release, or unlike its digest, is red.
+    assert (
+        "fetch=${{ steps.frozen.outputs.before_session || 'skipped' }}"
+        in verdict["env"]["BEFORE_SESSION"]
+    )
+
+
+# ---------------- the frozen backend (a release stage, a frozen dispatch) ----------------
+
+FROZEN = "inputs.frozen_from != ''"
+SOURCE = "inputs.frozen_from == ''"
+
+
+def test_a_frozen_leg_starts_the_backend_unpacked_from_the_release():
+    job = _job("n1")
+    assert job["env"]["N1_FROZEN_FROM"] == "${{ inputs.frozen_from }}"
+    download = _step(job, "Download the frozen backend's installer")
+    assert download["uses"].startswith("actions/download-artifact@")
+    assert download["with"]["name"] == "n1-frozen-${{ matrix.leg }}"
+    assert download["if"] == FROZEN
+    extract = _step(job, "Extract the frozen backend")
+    assert extract["id"] == "frozen" and extract["if"] == FROZEN
+    run = extract["run"]
+    assert "scripts/ci/fetch_draft_backend.py extract" in run
+    assert '--github-env "$GITHUB_ENV"' in run and '--github-output "$GITHUB_OUTPUT"' in run
+    assert '--binding "$ERUDI_QUALITY_SESSION/n1-binding-$N1_LEG.json"' in run
+    assert extract["env"]["TAG"] == "${{ needs.paths.outputs.frozen_tag }}"
+    order = [
+        _index(job, name)
+        for name in (
+            "Download the frozen backend's installer",
+            "Extract the frozen backend",
+            "Start the session",
+        )
+    ]
+    assert order == sorted(order)
+    start = _step(job, "Start the session")["run"]
+    assert '--backend-exe "$N1_BACKEND_EXE"' in start
+
+
+@needs_bash
+def test_a_frozen_leg_without_its_backend_never_starts_the_sources(tmp_path):
+    # The extraction names the backend; a frozen leg that has none fails its
+    # start rather than fall back to run.py from the checkout.
+    frozen = {"N1_PROFILES": "default", "N1_FROZEN_FROM": "release:v1.5.0", "N1_BACKEND_EXE": ""}
+    result, calls, _ = _run_step(tmp_path, "Start the session", frozen)
+    assert result.returncode != 0 and calls == []
+    assert "N1_BACKEND_EXE" in result.stdout
+    source = {"N1_PROFILES": "default", "N1_FROZEN_FROM": "", "N1_BACKEND_EXE": ""}
+    result, calls, _ = _run_step(tmp_path / "source", "Start the session", source)
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m tests.quality.session start --leg ubuntu-cpu --profile default"]
+
+
+def test_a_frozen_leg_builds_nothing_and_restores_no_cache():
+    # The frozen bench runs what the release froze: no compile, no
+    # conversion, no cache read.
+    job = _job("n1")
+    for name in (
+        "Find the pip cache folder",
+        "Restore backend-ci's pip cache",
+        "Cache key of the contract's llama-server",
+        "Restore the contract's llama-server (cache)",
+        "Restore the KB embedding GGUF (cache)",
+        "Fetch the llama.cpp submodule",
+        "Compile llama-server (cache miss)",
+        "Produce the KB embedding GGUF (cache miss)",
+    ):
+        assert SOURCE in _step(job, name)["if"], name
+
+
+def test_a_frozen_leg_installs_the_test_tools_alone_at_the_dev_pins():
+    run = _step(_job("n1"), "Create venv & install requirements")["run"]
+    assert '[ -n "$N1_FROZEN_FROM" ]' in run
+    assert "backend/requirements/meta/dev.txt" in run
+    assert "pytest|pytest-asyncio|pytest-timeout" in run
+    dev = (BACKEND / "requirements" / "meta" / "dev.txt").read_text(encoding="utf-8")
+    pins = [
+        line.split("#")[0].strip()
+        for line in dev.splitlines()
+        if line.split("==")[0] in ("pytest", "pytest-asyncio", "pytest-timeout")
+    ]
+    assert len(pins) == 3 and all("==" in pin for pin in pins)
+
+
+def test_the_llama_server_check_starts_the_frozen_server_when_there_is_one():
+    step = _step(_job("n1"), "Check llama-server starts")
+    assert step["if"] == "matrix.cpu"
+    default = "backend/artifacts/llama-cpp/cpu/bin/llama-server"
+    assert "${ERUDI_QUALITY_LLAMA_SERVER:-" + default + "}" in step["run"]
+
+
+def test_a_dispatch_fetches_a_published_release_itself():
+    # A release run's draft is fetched by release-quality.yml (a draft needs a
+    # token that may write); any other frozen run reads a published release.
+    job = _job("fetch")
+    assert job["needs"] == "paths"
+    assert job["permissions"] == {"contents": "read"}
+    assert FROZEN in job["if"] and "github.event_name != 'workflow_run'" in job["if"]
+    run = "\n".join(s.get("run", "") for s in job["steps"])
+    assert "fetch_draft_backend.py fetch" in run and "--source published" in run
 
 
 def test_the_ubuntu_leg_frees_disk_and_every_leg_reports_it():

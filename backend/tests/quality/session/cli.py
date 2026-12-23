@@ -664,7 +664,7 @@ def cmd_status(args) -> int:
         unknown = sorted(set(named) - set(specs))
         if unknown:
             raise ModelSpecError(f"models {unknown} are not in it")
-        matrix = [(key, profile) for key in named for profile in specs[key].profiles]
+        matrix = [(key, profile) for key in named for profile in specs[key].profiles_on(leg)]
     except (OSError, ValueError) as exc:
         matrix_error = f"the models file {args.models} is unreadable: {exc}"
     armed, ledger_error = set(), None

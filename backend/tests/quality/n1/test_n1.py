@@ -41,7 +41,12 @@ def _cases():
     profile = run["profile"] if run else "default"
     declared = load_models(MODELS_FILE)
     planned = [
-        PlannedModel(key, state.model_info(key), declared[key].profiles, declared[key].scenarios)
+        PlannedModel(
+            key,
+            state.model_info(key),
+            declared[key].profiles_on(state.leg),
+            declared[key].scenarios,
+        )
         for key in sorted(state.data["models"])
     ]
     params = []

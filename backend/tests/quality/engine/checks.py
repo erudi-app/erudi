@@ -65,9 +65,17 @@ TOOL_REQUIRED_ARGS = {
 }
 KB_TOOL, WEB_TOOL = "search_knowledge_base", "web_search"
 # The legs, and the engine each leg's backend selects (M7): the CPU legs run on
-# runners without a GPU, the macOS leg on Apple Silicon. A new leg is declared
-# here with the session and the workflow that provide it.
-LEG_ENGINES = {"ubuntu-cpu": "CPU_Engine", "windows-cpu": "CPU_Engine", "macos-mlx": "MLX_Engine"}
+# runners without a GPU, the macOS leg on Apple Silicon. The two `cudabundle`
+# legs run the CUDA installers' frozen backend at a release, on runners
+# without a GPU either: it finds no NVIDIA driver and selects the CPU engine.
+# A new leg is declared here with the session and the workflow that provide it.
+LEG_ENGINES = {
+    "ubuntu-cpu": "CPU_Engine",
+    "windows-cpu": "CPU_Engine",
+    "macos-mlx": "MLX_Engine",
+    "cudabundle-win": "CPU_Engine",
+    "cudabundle-linux": "CPU_Engine",
+}
 TITLE_MAX_CHARS = 80  # L1
 # The backend log's records (src/core/logging.py, FILE_LOG_FORMAT) start with
 # their level in brackets; a traceback prints its own header line.

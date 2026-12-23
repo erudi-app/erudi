@@ -185,7 +185,7 @@ def static_models(specs: dict[str, ModelSpec], leg: str) -> list[PlannedModel]:
         PlannedModel(
             spec.key,
             ModelInfo(spec.key, spec.params_b, spec.capabilities),
-            spec.profiles,
+            spec.profiles_on(leg),
             spec.scenarios,
         )
         for spec in leg_models(specs, leg)
@@ -254,7 +254,7 @@ def leg_profiles(specs: dict[str, ModelSpec], leg: str) -> list[str]:
     """The profiles the leg starts, `default` first."""
     profiles: list[str] = []
     for spec in leg_models(specs, leg):
-        for profile in spec.profiles:
+        for profile in spec.profiles_on(leg):
             if profile not in profiles:
                 profiles.append(profile)
     return sorted(profiles, key=lambda p: (p != "default", profiles.index(p)))

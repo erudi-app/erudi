@@ -5,6 +5,11 @@
     "covers": [
       "#133"
     ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "steps": [
       {
         "do": "model_row",
@@ -28,6 +33,11 @@
         "vision"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "conversation": {
         "reasoning_effort": "none"
@@ -77,6 +87,11 @@
         "vision"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "setup": {
       "conversation": {
         "reasoning_effort": "none"

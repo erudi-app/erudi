@@ -1,0 +1,237 @@
+name: Release quality
+
+# The quality stages of a release, after its release run (docs/dev/quality-gates.md,
+# "The release stages"):
+#
+#   stage n1          the frozen backend of each installer (Linux AppImage,
+#                     Windows CPU setup, macOS zip) plays N1 on its own OS;
+#   stage cudabundle  the frozen backend of the two CUDA installers plays the
+#                     release subset of N1 on a runner without a GPU (it
+#                     selects the CPU engine and the CPU llama-server the
+#                     CUDA installers ship).
+#
+# It follows release.yml (`workflow_run`, once a release run has completed)
+# rather than being called by it: a defect here (an invalid workflow, an input,
+# a permission) can never stop the build legs or the draft. GitHub runs the
+# definition on `main` at that moment: the stages a tag gets, and the quality
+# engine, scenarios and model matrix they play, are main's then, whatever the
+# tag's commit holds.
+#
+# `gate` lets only a release run of a `v*` tag of this repository through, and
+# only when at least one of its build legs succeeded (a draft exists).
+# `fetch-draft` takes each leg's installer from the draft (a draft is visible
+# only to a token that may write the contents) and hands it on as the artifact
+# `n1-frozen-<leg>`; `quality-n1` and `quality-cudabundle` call quality.yml on
+# it (`frozen_from`, `stage`); `annotate-<stage>` writes the stage's verdict on
+# the draft: each leg's `n1-status-<leg>.json` among its assets and the stage's
+# "Quality" block in its notes (scripts/ci/release_quality.py), the draft read
+# again before every write. A missing or stale status is GATE_RED and fails the
+# annotation. A red stage is a red run and a red block, read before the QA pass
+# and the promotion; release-promote.yml waits while a run of this workflow for
+# the tag is in progress (its run name, below, carries the tag).
+#
+# release-quality-rehearsal.yml makes the same quality.yml calls on a published
+# release, and never writes to it.
+#
+# No concurrency group at the workflow level: quality.yml groups its own runs
+# (quality-<run id>-<stage>), and a caller in the same group would wait on its
+# callee forever.
+run-name: Release quality ${{ github.event.workflow_run.head_branch }}
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+# Each job grants itself what it needs.
+permissions: {}
+
+jobs:
+  # The release run's event, repository and tag come from the event payload
+  # GitHub writes; `head_branch` is the tag a tag push ran on. A cancelled
+  # release run is left alone.
+  gate:
+    name: gate
+    if: >-
+      github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_repository.id == github.event.workflow_run.repository.id
+      && github.event.workflow_run.repository.id == github.repository_id
+      && startsWith(github.event.workflow_run.head_branch, 'v')
+      && github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The tag must be a whole release tag (release_quality.py, `fullmatch`),
+      # and one build leg at least must have published its installer.
+      - name: Check the release run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASE_RUN: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ci/release_quality.py gate --repo "$GITHUB_REPOSITORY" --release-run "$RELEASE_RUN" --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+  # Each leg's installer, from the draft. The manifest goes on even when the
+  # fetch failed (a build leg that did not publish its installer, bytes unlike
+  # their digest, the network): the leg reads why from it.
+  fetch-draft:
+    name: fetch (${{ matrix.leg }})
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A draft is listed only to a token that may write the contents. The job
+    # reads: it runs the fetch script and uploads an artifact, nothing else.
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every leg of both stages (scripts/ci/n1_leg.py STAGES).
+        leg: [ubuntu-cpu, windows-cpu, macos-mlx, cudabundle-win, cudabundle-linux]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          LEG: ${{ matrix.leg }}
+        run: python3 scripts/ci/fetch_draft_backend.py fetch --repo "$GITHUB_REPOSITORY" --tag "$TAG" --leg "$LEG" --source draft --out frozen
+
+      - name: Hand the installer to the leg
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: n1-frozen-${{ matrix.leg }}
+          path: frozen/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+  # The stages' legs on the frozen backend. A leg whose installer could not be
+  # fetched starts no session and writes a GATE_RED status (INFRA when the
+  # network stopped the fetch).
+  quality-n1:
+    name: n1
+    needs: [gate, fetch-draft]
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/quality.yml
+    with:
+      frozen_from: release:${{ needs.gate.outputs.tag }}
+      stage: n1
+
+  quality-cudabundle:
+    name: cudabundle
+    needs: [gate, fetch-draft]
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/quality.yml
+    with:
+      frozen_from: release:${{ needs.gate.outputs.tag }}
+      stage: cudabundle
+
+  # Each stage's verdict on the draft, as soon as its own legs are done. The
+  # two annotations of a tag share one concurrency group, and only they do
+  # (GitHub keeps one pending job per group: a third member could evict one),
+  # so they write one at a time; the script reads the release right before
+  # each write and writes nothing more once it finds it published.
+  annotate-n1:
+    name: annotate (n1)
+    needs: [gate, quality-n1]
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-quality-annotate-${{ needs.gate.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # A leg that wrote no status uploaded none: its absence is GATE_RED.
+      - name: Download the statuses
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: n1-status-*
+          merge-multiple: true
+          path: statuses
+
+      - name: Download the ledger the legs applied
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: n1-ledger-n1
+          path: ledger
+
+      - name: Annotate the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          STAGE: n1
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/ci/release_quality.py annotate --repo "$GITHUB_REPOSITORY" --tag "$TAG" --stage "$STAGE" --statuses statuses --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --ledger-source ledger/ledger-source.json --run-url "$RUN_URL"
+
+  annotate-cudabundle:
+    name: annotate (cudabundle)
+    needs: [gate, quality-cudabundle]
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-quality-annotate-${{ needs.gate.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # A leg that wrote no status uploaded none: its absence is GATE_RED.
+      - name: Download the statuses
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: n1-status-*
+          merge-multiple: true
+          path: statuses
+
+      - name: Download the ledger the legs applied
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: n1-ledger-cudabundle
+          path: ledger
+
+      - name: Annotate the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          STAGE: cudabundle
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/ci/release_quality.py annotate --repo "$GITHUB_REPOSITORY" --tag "$TAG" --stage "$STAGE" --statuses statuses --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --ledger-source ledger/ledger-source.json --run-url "$RUN_URL"
