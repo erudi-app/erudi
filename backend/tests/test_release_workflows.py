@@ -397,7 +397,12 @@ def test_the_release_run_tests_the_mac_app_once_per_tag_and_annotates_its_status
     assert call["with"] == {"tag": "${{ needs.gate.outputs.tag }}"}
     assert call["permissions"] == {"contents": "read"}
     assert annotate["needs"] == ["gate", "annotate-n1", "e2e-mac"]
-    assert stage_n1 in annotate["if"] and "needs.e2e-mac.outputs.ran == 'true'" in annotate["if"]
+    # Skipped only when the check said the tag's suite does not run on macOS
+    # (`ran` 'false'): a check that failed leaves `ran` empty, and the
+    # annotation then writes the missing status as GATE_RED on the draft, so
+    # no status of an earlier run stands for this one.
+    assert stage_n1 in annotate["if"] and "needs.e2e-mac.outputs.ran != 'false'" in annotate["if"]
+    assert "ran == 'true'" not in annotate["if"]
     assert annotate["permissions"] == {"contents": "write"}
     (download,) = [
         st

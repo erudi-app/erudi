@@ -38,7 +38,8 @@ name: Release quality
 # the n1 legs) and `annotate-e2e-mac` writes its status
 # (`e2e-mac-status.json`) and its block on the draft, once `annotate-n1` is
 # done: one write of a run at a time in the annotations' group. A tag whose
-# suite does not run on macOS is skipped by name, and annotated with nothing.
+# suite does not run on macOS is skipped by name, and annotated with nothing;
+# a check that failed leaves the missing status on the draft as GATE_RED.
 # A red stage is a red run and a red block, read before the QA pass and the
 # promotion;
 # release-promote.yml waits while a run of this workflow for the tag is in
@@ -234,11 +235,14 @@ jobs:
   # Its status on the draft, after the n1 annotation: the annotations' group
   # holds at most one job of each run (GitHub keeps one pending job per group;
   # a third member could evict the cudabundle annotation's). A tag whose suite
-  # does not run on macOS has nothing to annotate.
+  # does not run on macOS (`ran` 'false') has nothing to annotate; a check
+  # that failed (the tag unreadable, its groups.json malformed) leaves `ran`
+  # empty, and the missing status goes on the draft as GATE_RED, so no status
+  # of an earlier run stands for this one.
   annotate-e2e-mac:
     name: annotate (e2e-mac)
     needs: [gate, annotate-n1, e2e-mac]
-    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1' && needs.e2e-mac.outputs.ran == 'true' }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1' && needs.e2e-mac.outputs.ran != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
