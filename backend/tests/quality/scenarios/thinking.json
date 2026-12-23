@@ -75,6 +75,11 @@
         "thinking"
       ]
     },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
     "steps": [
       {
         "do": "ask",

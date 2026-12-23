@@ -141,12 +141,17 @@ def test_every_leg_has_its_models_and_none_runs_a_cuda_engine(specs):
 def test_the_cuda_bundles_play_the_release_subset(specs, scenarios):
     for leg in CUDA_BUNDLE_LEGS:
         assert {m.key for m in n1_plan.leg_models(specs, leg)} == CUDA_BUNDLE_MODELS
+        # One backend start: the subset runs under `default` alone.
+        assert n1_plan.leg_profiles(specs, leg) == ["default"]
         cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
         ran = {c.scenario for c in cells if c.status == "run"}
         assert ran == CUDA_BUNDLE_SCENARIOS, (leg, sorted(ran ^ CUDA_BUNDLE_SCENARIOS))
-    # Every other leg keeps every scenario it played before the subset.
+    # The subset is the scenario files' own: every scenario outside it lists
+    # the legs it plays on, never a CUDA installer's, whatever model or
+    # profile those legs gain later.
     for scenario in scenarios:
-        if scenario.legs is not None and scenario.id not in CUDA_BUNDLE_SCENARIOS:
+        if scenario.id not in CUDA_BUNDLE_SCENARIOS:
+            assert scenario.legs is not None, scenario.id
             assert not scenario.legs & set(CUDA_BUNDLE_LEGS), scenario.id
 
 
@@ -378,8 +383,9 @@ def test_the_setup_and_prefix_documents_exist(scenarios):
 
 
 @pytest.mark.unit
-def test_a_vision_model_runs_on_every_leg(specs):
-    for leg in LEGS:
+def test_a_vision_model_runs_on_every_source_leg(specs):
+    # The CUDA installers' subset plays no vision scenario.
+    for leg in LEGS - set(CUDA_BUNDLE_LEGS):
         assert any("vision" in spec.capabilities for spec in n1_plan.leg_models(specs, leg)), leg
 
 
@@ -528,7 +534,7 @@ def test_the_plan_lists_every_cell_with_a_reason_when_it_does_not_run(specs, sce
     for leg in LEGS:
         cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
         models = n1_plan.leg_models(specs, leg)
-        expected = {(m.key, p, s.id) for m in models for p in m.profiles for s in scenarios}
+        expected = {(m.key, p, s.id) for m in models for p in m.profiles_on(leg) for s in scenarios}
         assert {(c.model, c.profile, c.scenario) for c in cells} == expected
         for cell in cells:
             assert cell.status in ("run", "not_measured")
@@ -543,7 +549,7 @@ def test_every_model_runs_something_under_each_of_its_profiles(specs, scenarios)
         cells = n1_plan.build_plan(leg, n1_plan.static_models(specs, leg), scenarios)
         runnable = {(c.model, c.profile) for c in cells if c.status == "run"}
         for spec in n1_plan.leg_models(specs, leg):
-            for profile in spec.profiles:
+            for profile in spec.profiles_on(leg):
                 assert (spec.key, profile) in runnable, (leg, spec.key, profile)
 
 

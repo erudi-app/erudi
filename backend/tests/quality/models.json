@@ -59,7 +59,15 @@
         "ctx4096",
         "kb_systematic",
         "web_offline"
-      ]
+      ],
+      "leg_profiles": {
+        "cudabundle-win": [
+          "default"
+        ],
+        "cudabundle-linux": [
+          "default"
+        ]
+      }
     },
     {
       "key": "gemma3-1b",
