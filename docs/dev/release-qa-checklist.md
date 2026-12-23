@@ -35,6 +35,50 @@ OK → promote: un-draft + write changelog → latest*.yml goes live → clients
 A draft is **never** offered by electron-updater (its feed 404s while drafted), so
 clients are untouched until the maintainer promotes it.
 
+## Before tagging
+
+The CUDA legs compile through `main`'s CUDA compile cache (`BUILD.md`, "The CUDA
+compile cache"), which they read on a tag alone: GitHub evicts an entry nobody
+restored for 7 days, and a missing one costs the CUDA legs their full compile
+(about 134 minutes on Windows). Check it before you tag:
+
+1. From a checkout of the commit you will tag, name its two keys:
+
+   ```
+   python scripts/ci/actions_cache.py keys --os Windows --arch X64 | grep '^ccache_cuda='
+   python scripts/ci/actions_cache.py keys --os Linux --arch X64 | grep '^ccache_cuda='
+   ```
+
+2. List `main`'s entries and look for both keys:
+
+   ```
+   gh cache list --key ccache-cuda- --ref refs/heads/main
+   ```
+
+3. If one is missing, write it, wait for the run to go green, then tag:
+
+   ```
+   gh workflow run cuda-compile-cache.yml --ref main
+   ```
+
+   The dispatch compiles `main`'s HEAD, not the commit you will tag. It serves the
+   tag only when the tag's keys are HEAD's keys (the same llama.cpp pin, CUDA build
+   scripts, pinned ccache and key script), which is the case when you tag `main`'s
+   HEAD. For an older commit whose keys differ, no run can write its entry: the
+   legs fall back to the latest entry of their OS by prefix, or compile everything.
+
+4. If the last tag's CUDA legs reported mostly misses under a key that was present
+   (their job summary, "CUDA compile cache", against the writer's: a different
+   runner image or compiler means the entry is stale), delete the entry with your
+   own `gh` (a token that may write the repository's Actions; no workflow deletes
+   it), then dispatch the writer as in step 3:
+
+   ```
+   gh cache delete <ccache-cuda key>
+   ```
+
+A missing or stale entry never fails a release: it only makes the CUDA legs slower.
+
 ## Read the draft's Quality blocks first
 
 Before downloading anything, read the draft's notes: each stage's

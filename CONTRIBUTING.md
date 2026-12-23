@@ -471,6 +471,10 @@ Your runs restore the Actions cache (pip, npm, the e5 GGUF, the contract's
 after each merge. A pull request that changes `backend/requirements/` or
 `frontend/package-lock.json` restores `main`'s previous entry and downloads the
 rest; one that bumps the llama.cpp submodule compiles the contract's server.
+Once merged, a bump of the submodule (or a change to a CUDA build script) also
+starts `cuda-compile-cache.yml`, which compiles the CUDA `llama-server` through
+ccache for the release's CUDA legs (a couple of hours on Windows); nothing waits
+for it.
 
 If your change touches the MLX surface (the MLX engine and its direct
 collaborators, listed in `scripts/ci/mlx_surface.py`), **`quality.yml`** adds a

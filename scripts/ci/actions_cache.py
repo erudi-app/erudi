@@ -6,9 +6,10 @@
 
 The one place a cache key is named. Every workflow step that restores or
 saves a cache takes its key from ``keys`` (``backend/tests/test_ci_cache_budget.py``
-holds the workflows to it), so the only writer, ``cache-warmer.yml`` on
-``main``, and every reader (pull requests, the merge queue, tags, dispatches)
-name the same entry. The keys come from git's object ids (the tree of
+holds the workflows to it), so the writer on ``main`` and every reader (pull
+requests, the merge queue, tags, dispatches) name the same entry. Each cache
+has one writer: ``cache-warmer.yml`` for all of them but the CUDA compile
+cache, which ``cuda-compile-cache.yml`` writes. The keys come from git's object ids (the tree of
 ``backend/requirements``, the blob of ``frontend/package-lock.json``, ...),
 never from ``hashFiles``: a Windows checkout converts line endings, so
 ``hashFiles`` there differs from the Linux runner that plans the warming,
@@ -17,14 +18,20 @@ while an object id is the same on every runner.
 ``keys`` prints ``name=value`` lines for ``$GITHUB_OUTPUT``: ``pip`` and
 ``npm`` (with their ``*_prefix``, the ``restore-keys`` that falls back to
 ``main``'s previous entry), ``e5_gguf`` and ``llama_server`` (exact keys
-only: a stale GGUF or server is never restored). ``--planned`` (the plan's
+only: a stale GGUF or server is never restored), and on Linux and Windows
+``ccache_cuda`` with its prefix: the CUDA compile cache of the release's CUDA
+legs, ``ccache-cuda-<OS>-<llama.cpp commit>-<sha256 of the CUDA toolkit
+version, the OS's CUDA build script and the ccache installer>`` (a stale one
+is a fallback: ccache reuses an object only when its inputs hash the same). ``--planned`` (the plan's
 ``keys`` output) fails a warmer leg whose keys are not the ones the plan
 looked for: it would write entries the plan never finds.
 
 ``plan`` lists ``main``'s entries (``actions: read``) and prints ``keys``
 (every target's keys, as JSON) and ``legs`` (the matrix of the warmer legs
 with a key missing on ``main``; an evicted entry is missing too, so it is
-warmed, never skipped). The macOS leg is in it only when its pip or npm key
+warmed, never skipped). The CUDA compile cache's keys are in ``keys``, so the
+purge knows the current ones, and never start a leg: the warmer does not
+compile CUDA. The macOS leg is in it only when its pip or npm key
 moved (a requirement or ``package-lock.json`` change) or its entry is gone.
 
 ``purge`` lists every entry of the repository (``actions: write``) and
@@ -32,16 +39,16 @@ deletes three kinds:
 
 - on ``main``, a key shaped exactly like one this script names (``MANAGED``:
   its family, runner, Python tag and git ids, nothing else) that is not a
-  current key; a pip or npm one only once the current key of its runner
-  exists, since it is the readers' fallback until then;
+  current key; a pip, npm or CUDA compile one only once the current key of
+  its runner exists, since it is the readers' fallback until then;
 - EVERY entry of a merge-queue or tag ref, whatever its key: those runs
   restore and never write, so anything there is a leftover;
 - the keys of ``actions/setup-python``'s and ``actions/setup-node``'s own
   ``cache:`` input (``LEGACY``), on any ref: no workflow reads them any more.
 
 Anything else is left alone: a key on ``main`` not shaped like a managed one
-(another workflow's, such as a CUDA compile cache), and a pull request's
-entries, which go when it closes (``actions-cache-cleanup.yml``). An entry
+(another workflow's), and a pull request's entries, which go when it closes
+(``actions-cache-cleanup.yml``). An entry
 already gone when it is deleted (HTTP 404) is neither a failure nor counted
 as freed.
 
@@ -106,18 +113,36 @@ TARGETS: List[dict] = [
     },
 ]
 
+# The CUDA compile cache (ccache) of the release's CUDA legs, written by
+# cuda-compile-cache.yml on main, never by the warmer. Its key hashes what
+# makes its objects: the toolkit (the version every Jimver/cuda-toolkit step
+# of the writer and the release installs, held to this value by
+# test_ci_cache_budget.py), the OS's CUDA build script and the pinned ccache.
+CUDA_TOOLKIT = "12.8.1"
+CUDA_BUILD_SCRIPTS = {
+    "Linux": "scripts/dev/backend/build-llamacpp-cuda-linux.sh",
+    "Windows": "scripts/dev/backend/build-llamacpp-cuda-win.ps1",
+}
+CCACHE_INSTALLER = "scripts/ci/install_ccache.py"
+LLAMA_SUBMODULE = "backend/forks/llama-cpp"
+# The caches whose keys the plan names (so the purge keeps the current entry
+# and replaces a superseded one) but whose writer is another workflow: no
+# warmer leg is started for them.
+WRITTEN_ELSEWHERE = {"ccache_cuda": "cuda-compile-cache.yml"}
+
 # The exact shape of every key this script names: the purge touches nothing
 # else on main. A git id is 40 hex digits (sha1) or 64 (sha256 object format);
-# the e5 key's hash is a sha256.
+# the e5 and CUDA compile keys' hashes are sha256.
 _RUNNER = r"[A-Za-z]+-[A-Z0-9]+"
 _GIT_ID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
 MANAGED = re.compile(
     rf"^(?:pip-{_RUNNER}-py3\.[0-9]+-{_GIT_ID}"
     rf"|npm-{_RUNNER}-{_GIT_ID}"
     r"|e5-gguf-[A-Za-z]+-[0-9a-f]{64}"
-    rf"|llama-server-contract-[A-Za-z]+-{_GIT_ID}-{_GIT_ID})$"
+    rf"|llama-server-contract-[A-Za-z]+-{_GIT_ID}-{_GIT_ID}"
+    rf"|ccache-cuda-[A-Za-z]+-{_GIT_ID}-[0-9a-f]{{64}})$"
 )
-PREFIXED = ("pip", "npm")
+PREFIXED = ("pip", "npm", "ccache_cuda")
 # The keys of `cache: pip|npm` on actions/setup-python and actions/setup-node,
 # which no workflow uses any more.
 LEGACY = ("setup-python-", "node-cache-")
@@ -173,11 +198,11 @@ def keys_for(runner_os: str, arch: str, git: Git) -> Dict[str, str]:
             )
         ).encode("ascii")
     ).hexdigest()
-    llama_commit = _submodule_commit(git, "backend/forks/llama-cpp")
+    llama_commit = _submodule_commit(git, LLAMA_SUBMODULE)
     llama_script = _object(git, "scripts/dev/backend/build-llamacpp-cpu-linux.sh")
     pip_prefix = f"pip-{runner_os}-{arch}-py{PYTHON}-"
     npm_prefix = f"npm-{runner_os}-{arch}-"
-    return {
+    keys = {
         "pip": pip_prefix + requirements,
         "pip_prefix": pip_prefix,
         "npm": npm_prefix + lock,
@@ -185,6 +210,20 @@ def keys_for(runner_os: str, arch: str, git: Git) -> Dict[str, str]:
         "e5_gguf": f"e5-gguf-{runner_os}-{e5}",
         "llama_server": f"llama-server-contract-{runner_os}-{llama_commit}-{llama_script}",
     }
+    if runner_os in CUDA_BUILD_SCRIPTS:
+        inputs = hashlib.sha256(
+            " ".join(
+                (
+                    CUDA_TOOLKIT,
+                    _object(git, CUDA_BUILD_SCRIPTS[runner_os]),
+                    _object(git, CCACHE_INSTALLER),
+                )
+            ).encode("ascii")
+        ).hexdigest()
+        ccache_prefix = f"ccache-cuda-{runner_os}-"
+        keys["ccache_cuda"] = f"{ccache_prefix}{llama_commit}-{inputs}"
+        keys["ccache_cuda_prefix"] = ccache_prefix
+    return keys
 
 
 def _target_name(target: dict) -> str:
@@ -192,12 +231,13 @@ def _target_name(target: dict) -> str:
 
 
 def planned_keys(git: Git) -> Dict[str, Dict[str, str]]:
-    """The keys the warmer writes: per target, its caches and their prefixes."""
+    """The current keys of ``main``: per target, the caches the warmer writes
+    and those another workflow writes on that runner, with their prefixes."""
     planned = {}
     for target in TARGETS:
         keys = keys_for(target["runner_os"], target["arch"], git)
         wanted = {}
-        for cache in target["caches"]:
+        for cache in [*target["caches"], *(c for c in WRITTEN_ELSEWHERE if c in keys)]:
             wanted[cache] = keys[cache]
             if cache in PREFIXED:
                 wanted[f"{cache}_prefix"] = keys[f"{cache}_prefix"]
@@ -209,6 +249,10 @@ def _exact(keys: Dict[str, str]) -> Dict[str, str]:
     return {name: key for name, key in keys.items() if not name.endswith("_prefix")}
 
 
+def _warmed(keys: Dict[str, str]) -> Dict[str, str]:
+    return {name: key for name, key in _exact(keys).items() if name not in WRITTEN_ELSEWHERE}
+
+
 # ---------------------------------------------------------------------- plan
 
 
@@ -217,7 +261,7 @@ def plan_legs(planned: Dict[str, Dict[str, str]], entries: List[dict]) -> List[d
     on_main = {entry["key"] for entry in entries if entry.get("ref") == MAIN}
     legs = []
     for target in TARGETS:
-        keys = _exact(planned[_target_name(target)])
+        keys = _warmed(planned[_target_name(target)])
         if all(key in on_main for key in keys.values()):
             continue
         legs.append(
@@ -321,16 +365,23 @@ def _api_from_env() -> Transport:
 # ----------------------------------------------------------------------- CLI
 
 
+def _annotate(message: str) -> None:
+    """A workflow command, on stderr: the ``keys`` and ``plan`` steps send
+    stdout to ``$GITHUB_OUTPUT``, where it would be swallowed (the runner
+    reads workflow commands from either stream)."""
+    print(message, file=sys.stderr)
+
+
 def _keys_command(runner_os: str, arch: str, planned_json: Optional[str]) -> int:
     keys = keys_for(runner_os, arch, _git)
     if planned_json is not None:
         planned = json.loads(planned_json).get(f"{runner_os}-{arch}")
         if planned is None:
-            print(f"::error title=Cache keys::the plan has no target {runner_os}-{arch}")
+            _annotate(f"::error title=Cache keys::the plan has no target {runner_os}-{arch}")
             return FAILED
         differ = sorted(name for name, key in planned.items() if keys.get(name) != key)
         if differ:
-            print(
+            _annotate(
                 f"::error title=Cache keys::the keys of this runner ({runner_os}-{arch}) "
                 f"differ from the plan's for {', '.join(differ)}: the leg would write "
                 f"entries the plan never finds"
@@ -346,14 +397,19 @@ def _plan_command(repo: str) -> int:
     try:
         entries = list_entries(_api_from_env(), repo, ref=MAIN)
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
-        print(f"::error title=Cache plan::main's cache entries could not be listed: {exc}")
+        _annotate(f"::error title=Cache plan::main's cache entries could not be listed: {exc}")
         return FAILED
     legs = plan_legs(planned, entries)
     on_main = {entry["key"] for entry in entries}
     lines = ["| runner | cache | key | on main |", "| --- | --- | --- | --- |"]
     for target, keys in planned.items():
         for name, key in _exact(keys).items():
-            state = "present" if key in on_main else "missing: warmed"
+            if key in on_main:
+                state = "present"
+            elif name in WRITTEN_ELSEWHERE:
+                state = f"missing: written by {WRITTEN_ELSEWHERE[name]}"
+            else:
+                state = "missing: warmed"
             lines.append(f"| {target} | {name} | `{key}` | {state} |")
     _summary(lines)
     print(f"keys={json.dumps(planned, sort_keys=True)}")
@@ -428,7 +484,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _plan_command(args.repo)
         return _purge_command(args.repo, args.keys)
     except CacheKeyError as exc:
-        print(f"::error title=Cache keys::{exc}")
+        _annotate(f"::error title=Cache keys::{exc}")
         return FAILED
 
 
