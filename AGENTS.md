@@ -182,8 +182,9 @@ blocks the pull request forever. A push to `main` re-runs none of them but
 backend-ci's macOS leg: what the duplicate Linux and Windows re-tests did for the
 cache is the cache warmer's job.
 
-**The Actions cache** (10 GB per repository) has one writer, **`cache-warmer.yml`**,
-on every push to `main`; every other run (pull requests, the merge queue, tags,
+**The Actions cache** (10 GB per repository) has one writer per cache, on `main`:
+**`cache-warmer.yml`**, on every push to `main`, for every cache but the CUDA
+compile cache, which **`cuda-compile-cache.yml`** writes (below); every other run (pull requests, the merge queue, tags,
 dispatches) restores `main`'s entries with `actions/cache/restore` and saves none,
 and no workflow sets `cache:` on `actions/setup-python` or `actions/setup-node`.
 Every key comes from `scripts/ci/actions_cache.py keys` (git object ids, the same on
@@ -192,7 +193,8 @@ converted): `pip-<OS>-<arch>-py3.12-<tree of backend/requirements>` and
 `npm-<OS>-<arch>-<blob of package-lock.json>` (restored by prefix too, so a pull
 request whose requirements moved falls back to `main`'s previous entry),
 `e5-gguf-<OS>-<hash>` and `llama-server-contract-<OS>-<submodule commit>-<build
-script blob>` (exact only). The warmer's `plan` job lists `main`'s entries and starts
+script blob>` (exact only), and `ccache-cuda-<OS>-<submodule commit>-<hash>`
+(Windows, Linux; by prefix too). The warmer's `plan` job lists `main`'s entries and starts
 a `warm` leg only on a runner with a key missing (an evicted entry is missing too:
 it is warmed, never skipped): Linux (pip, npm, the e5 GGUF, the contract's
 `llama-server` with its sha256), Windows (pip, npm, the e5 GGUF) and macOS (pip,
@@ -200,7 +202,7 @@ npm), so the macOS leg runs only when the requirements or `package-lock.json` mo
 or its entry is gone. The warmer compiles the server with the dev venv's cmake
 (`meta/dev.txt`), as backend-ci and N1 do on their own misses. Its `purge` job then
 deletes, on `main`, the superseded entries of the keys the script names (matched on
-their whole shape, `MANAGED`; a pip or npm one once its successor exists), every
+their whole shape, `MANAGED`; a pip, npm or CUDA compile one once its successor exists), every
 entry of a merge-queue or tag ref whatever its key, and `actions/setup-python`'s and
 `actions/setup-node`'s own keys on any ref; any other key is left alone.
 **`actions-cache-cleanup.yml`** deletes a pull request's entries when it closes
@@ -209,6 +211,26 @@ entry of a merge-queue or tag ref whatever its key, and `actions/setup-python`'s
 the entries' ids alone, never their keys, which the pull request's author chooses).
 No action may save a cache of its own (`cache:` on the setup actions,
 `use-github-cache` on `Jimver/cuda-toolkit`, set to `false`).
+**The CUDA compile cache** is the ccache folder of a full, cold compile of the
+CUDA `llama-server`, one entry per OS, keyed on the llama.cpp commit and a
+sha256 of the CUDA toolkit version (`CUDA_TOOLKIT` in `actions_cache.py`, which
+every `Jimver/cuda-toolkit` step of the writer and the release must install),
+the OS's CUDA build script and `scripts/ci/install_ccache.py` (ccache 4.14.4,
+downloaded from its release and checked against a pinned sha256, kept off
+`PATH`). `cuda-compile-cache.yml` writes it on a push to `main` that changes one
+of those inputs (a path filter: it is no check) and on dispatch from `main`,
+compiling only on a lookup miss, with the release's own steps (runner image,
+toolkit, lock, ccache, compile command; the tests hold them equal: a hit needs
+the same compiler and command line); the warmer never compiles CUDA. The CUDA
+legs of `.github/actions/release-build`, and nothing else, restore it (by
+prefix too) and compile through it (`CMAKE_{C,CXX,CUDA}_COMPILER_LAUNCHER`,
+`CCACHE_COMPILERCHECK=content`, `CCACHE_MAXSIZE=2G`), then write its hits and
+misses to the job summary. A stale or partial entry costs misses, never a wrong
+object (ccache checks each object's source, headers, command line and
+compiler), and what a CUDA leg ships is still held by its three
+inference-binary checks. Unread for 7 days, an entry is evicted by GitHub: a
+dispatch rewrites it before a tag. Its size and its gain are measured on the
+throwaway tag before anything is claimed (`BUILD.md`, "The CUDA compile cache").
 `backend/tests/test_ci_cache_budget.py` holds all of it, and
 `backend/tests/test_actions_cache.py` the script. To watch on the first runs: the
 Windows entries are written on `windows-latest` and read on `windows-2022` too (the
@@ -220,7 +242,9 @@ keys` while the warmer's `plan` summary lists that key as present has a differen
 version: compare the two runs' cache paths (`Find the pip cache folder`).
 
 Not a gate, but worth knowing: **`llamacpp-build.yml`** compiles the inference
-binary, and is the only thing in CI that does. It is path-filtered to pull
+binary, and is the only pull-request check that does (once merged, a change of
+the llama.cpp pin or of a CUDA build script is compiled again on `main` by
+`cuda-compile-cache.yml`, for the release's CUDA compile cache). It is path-filtered to pull
 requests touching `scripts/dev/backend/build-llamacpp-*` or the llama.cpp
 submodule. Change a compile flag anywhere else and nothing verifies it before a
 release tag. Its four legs are the four builds that ship: CPU and CUDA, on Linux
@@ -240,7 +264,8 @@ A tag runs two release workflows that publish to one draft: `release.yml` (job
 the other installers and the quality stage that tests them never wait for
 them). Every leg, a job named `build (<variant>)`, checks out and runs the one
 composite action `.github/actions/release-build`, so no leg drifts from another;
-the mac leg alone hands it the signing secrets. The CUDA legs compile and
+the mac leg alone hands it the signing secrets. The CUDA legs compile the CUDA
+flavour through `main`'s CUDA compile cache (above), and compile and
 bundle the CPU flavour too (the processor engine runs it), and check each copy
 at its own path: the CPU copy is started there as well, and must not carry the
 CUDA runtime. Neither runs

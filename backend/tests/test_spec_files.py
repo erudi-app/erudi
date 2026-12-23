@@ -280,8 +280,8 @@ def test_release_compiles_the_cpu_flavour_on_the_cuda_legs():
     assert linux["run"].strip() == "bash scripts/dev/backend/build-llamacpp-cpu-linux.sh"
     bundle = names.index("Build backend bundle")
     for step, primary in (
-        (win, "Build llama-server (Windows inference binary)"),
-        (linux, "Build llama-server (Linux inference binary)"),
+        (win, "Build the CUDA llama-server (Windows CUDA leg)"),
+        (linux, "Build the CUDA llama-server (Linux CUDA leg)"),
     ):
         assert names.index(primary) < names.index(step["name"]) < bundle
 

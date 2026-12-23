@@ -14,7 +14,9 @@ name: Release CUDA
 # (cuda.yml, cuda-linux.yml): a distinct channel and a distinct artifact name,
 # so the CUDA installers never clobber the CPU ones' update feed. Each CUDA
 # installer also ships the CPU llama-server (the processor engine runs it),
-# compiled in the same leg.
+# compiled in the same leg. The CUDA llama-server is compiled through ccache,
+# from main's CUDA compile cache (cuda-compile-cache.yml writes it; a tag
+# restores it and never writes; BUILD.md, "The CUDA compile cache").
 #
 # When this run completes, release-quality.yml (`workflow_run`, main's
 # definition) plays its stage `cudabundle` on the frozen backend of these two

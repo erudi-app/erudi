@@ -1,0 +1,218 @@
+name: CUDA compile cache
+
+# Writes the CUDA compile cache the release's CUDA legs restore: the ccache
+# folder of a full, cold compile of the CUDA llama-server, one entry per OS
+# (Windows, Linux), under the key scripts/ci/actions_cache.py names
+# (`ccache-cuda-<OS>-<llama.cpp commit>-<sha256 of the CUDA toolkit version,
+# the OS's CUDA build script and the pinned ccache>`). The only writer of that
+# cache, and it writes nothing else; cache-warmer.yml never compiles CUDA (a
+# full compile takes about 100 minutes on Windows), and its purge replaces a
+# superseded entry once its successor is on main.
+#
+# On a push to main that changes an input of the key, and on dispatch (from
+# main only: an entry saved on another branch is read by that branch alone).
+# Each leg looks its key up first and compiles only on a miss, so a path that
+# does not move the key costs a lookup. A dispatch rewrites an entry the
+# Actions cache evicted (unread for 7 days): the release legs read it on a
+# tag only, so check it exists before tagging (BUILD.md, "The CUDA compile
+# cache").
+#
+# A leg runs the release's own steps (.github/actions/release-build), the
+# same runner image, toolkit, lock (its cmake on Windows), ccache and compile
+# command, held equal by backend/tests/test_ci_cache_budget.py: a hit needs
+# the same compiler and the same command line. The compile starts from an
+# empty cache, so the entry holds one compile's objects, and is saved with its
+# statistics zeroed, so a release's report counts its own compile alone.
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/forks/llama-cpp
+      - scripts/dev/backend/build-llamacpp-cuda-linux.sh
+      - scripts/dev/backend/build-llamacpp-cuda-win.ps1
+      - scripts/ci/install_ccache.py
+      - scripts/ci/actions_cache.py
+      - .github/workflows/cuda-compile-cache.yml
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time; a running one is never cancelled halfway through a save.
+concurrency:
+  group: cuda-compile-cache
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    name: compile (${{ matrix.variant }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    # A full compile: about 100 minutes on Windows, 60 on Linux.
+    timeout-minutes: 240
+    # A save goes through the runner's own cache token, not this one.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The release's CUDA legs (release-cuda.yml): same runner image,
+          # same lock.
+          - os: windows-2022
+            variant: win-cuda
+            reqs: win-cuda-prod.txt
+          - os: ubuntu-22.04
+            variant: linux-cuda
+            reqs: linux-cuda-prod.txt
+    defaults:
+      run:
+        shell: bash # git-bash on Windows
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Look up the CUDA compile cache
+        id: ccache-lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache-cuda
+          key: ${{ steps.cache-keys.outputs.ccache_cuda }}
+          lookup-only: true
+
+      - name: Fetch the llama.cpp submodule
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: |
+          for attempt in 1 2 3; do
+            if git submodule update --init --depth 1 backend/forks/llama-cpp; then
+              exit 0
+            fi
+            echo "::warning::fetching the llama.cpp submodule failed (attempt $attempt)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          echo "::error title=llama.cpp submodule::the llama.cpp submodule could not be fetched in 3 attempts"
+          exit 1
+
+      # ── From here, the release's CUDA leg (.github/actions/release-build).
+      - name: Install CUDA Toolkit (Windows — network)
+        if: steps.ccache-lookup.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: "12.8.1"
+          method: network
+          # Never into the Actions cache: this workflow writes the compile cache alone.
+          use-github-cache: false
+      - name: Install CUDA Toolkit (Linux — toolkit-only, no driver)
+        if: steps.ccache-lookup.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: "12.8.1"
+          method: network
+          # Never into the Actions cache: this workflow writes the compile cache alone.
+          use-github-cache: false
+          # cuda-* compiler + headers, plus the libcublas that ggml-cuda links.
+          sub-packages: '["nvcc", "cudart-dev", "cccl", "nvtx", "nvrtc-dev"]'
+          non-cuda-sub-packages: '["libcublas-dev"]'
+
+      - name: Free disk space (Linux CUDA build)
+        if: steps.ccache-lookup.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                      /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pip cache
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
+
+      # The release's venv on PATH: its cmake is the one the Windows script
+      # finds (the Linux lock has none; both legs then take the image's).
+      - name: Install backend dependencies
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        env:
+          REQS: ${{ matrix.reqs }}
+        shell: bash
+        run: bash scripts/ci/install_backend_requirements.sh "backend/requirements/entrypoints/prod/$REQS"
+
+      - name: Install ccache
+        id: ccache
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        run: python scripts/ci/install_ccache.py --dest "$RUNNER_TEMP/ccache" >> "$GITHUB_OUTPUT"
+
+      - name: Build the CUDA llama-server (Windows CUDA leg)
+        if: steps.ccache-lookup.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CMAKE_CUDA_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CCACHE_DIR: ${{ runner.temp }}/ccache-cuda
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 2G
+        shell: pwsh
+        run: ./scripts/dev/backend/build-llamacpp-cuda-win.ps1
+
+      - name: Build the CUDA llama-server (Linux CUDA leg)
+        if: steps.ccache-lookup.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CMAKE_CUDA_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CCACHE_DIR: ${{ runner.temp }}/ccache-cuda
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 2G
+        shell: bash
+        run: bash scripts/dev/backend/build-llamacpp-cuda-linux.sh
+
+      # Its size (the "Cache size" line, against the 2 GB bound) is the
+      # entry's share of the 10 GB budget; the save step logs it too.
+      - name: Report the CUDA compile cache
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        env:
+          CCACHE: ${{ steps.ccache.outputs.path }}
+          CCACHE_DIR: ${{ runner.temp }}/ccache-cuda
+        shell: bash
+        run: |
+          {
+            echo "### CUDA compile cache"
+            echo '```'
+            "$CCACHE" --show-stats --verbose
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Zero the CUDA compile cache's statistics
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        env:
+          CCACHE: ${{ steps.ccache.outputs.path }}
+          CCACHE_DIR: ${{ runner.temp }}/ccache-cuda
+        run: '"$CCACHE" --zero-stats'
+
+      - name: Save the CUDA compile cache
+        if: steps.ccache-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache-cuda
+          key: ${{ steps.cache-keys.outputs.ccache_cuda }}

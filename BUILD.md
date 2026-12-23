@@ -535,6 +535,7 @@ concurrency group alone, which `backend/tests/test_release_workflows.py` holds).
 The action sets up Python 3.12 and Node 22, installs
 the backend requirements locked (below), compiles
 `llama-server` from the submodule (Windows/Linux only; the CUDA legs compile the
+CUDA build through `main`'s [CUDA compile cache](#the-cuda-compile-cache), and the
 CPU build too, in the same job), runs
 `pyinstaller backend/<spec> --distpath backend/dist`, verifies the frozen tree,
 then `npm ci`, `npm version <tag>` and `npm run release:<platform>`.
@@ -631,6 +632,86 @@ electron-builder literal (a variable's value is never expanded again) and the
 matrix value carries no quotes. From PowerShell every `-c.` argument needs quotes (see
 [Windows (CUDA)](#windows-cuda)). macOS signing and notarization happen
 on the `mac-arm` leg only.
+
+### The CUDA compile cache
+
+The CUDA legs compile the CUDA `llama-server` through
+[ccache](https://ccache.dev), from an Actions cache entry `main` holds, one per
+OS. The CPU compile of every leg, the CUDA legs' included, does not go through
+it.
+
+| | |
+|---|---|
+| Key | `ccache-cuda-<OS>-<llama.cpp commit>-<sha256>`, from `scripts/ci/actions_cache.py keys`; the sha256 covers the CUDA toolkit version (`CUDA_TOOLKIT`), the blob of the OS's CUDA build script and the blob of `scripts/ci/install_ccache.py` (the pinned ccache) |
+| Written by | `.github/workflows/cuda-compile-cache.yml`, and nothing else: on a push to `main` that changes one of those inputs (the llama.cpp submodule pointer, `build-llamacpp-cuda-{linux.sh,win.ps1}`, `install_ccache.py`, `actions_cache.py`, the workflow itself) and on dispatch from `main`. Each leg looks its key up first and compiles only on a miss, from an empty cache, so the entry holds one compile's objects; it is saved with its statistics zeroed |
+| Read by | the `win-cuda` and `linux-cuda` legs of `release-cuda.yml` (`.github/actions/release-build`, steps `Install ccache`, `Restore the CUDA compile cache`, `Build the CUDA llama-server (... CUDA leg)`, `Report the CUDA compile cache`), restore-only, by prefix too (after a llama.cpp bump, before the writer has saved, the previous entry still serves every unchanged object) |
+| Never | written by `cache-warmer.yml` (a full CUDA compile takes hours; the warmer's purge only replaces a superseded entry once its successor exists), nor restored by any other leg |
+
+**Why ccache.** llama.cpp's own release builds cache exactly this compile with it,
+Windows included (MSVC host compiler, `nvcc`, the Ninja generator), and ccache
+knows `nvcc` as a compiler type of its own. The
+Windows script already uses Ninja, which honours CMake's compiler launchers (the
+Visual Studio generator would ignore them), and builds `Release`, whose MSVC flags
+carry no `/Zi` (a shared PDB, which ccache cannot cache). sccache also wraps
+`nvcc`, but its Actions-cache backend writes one entry per object from every run,
+which the one-writer model forbids, and its local mode would bring nothing ccache
+lacks here.
+
+**How the compile goes through it.** `scripts/ci/install_ccache.py` downloads ccache
+4.14.4 from its GitHub release (`linux-x86_64-musl-static`, `windows-x86_64`),
+checks the archive against the sha256 pinned in the script before extracting
+anything, installs the executable under `$RUNNER_TEMP/ccache` and checks it starts;
+a mismatch or a failed download fails the leg. It is never put on `PATH`, where
+ggml's CMake would pick it up for the CPU compile too: the compile step names it
+through the environment, `CMAKE_C_COMPILER_LAUNCHER`, `CMAKE_CXX_COMPILER_LAUNCHER`
+and `CMAKE_CUDA_COMPILER_LAUNCHER` (CMake reads them on the first configure), with
+`CCACHE_DIR=$RUNNER_TEMP/ccache-cuda`, `CCACHE_COMPILERCHECK=content` (the default,
+the compiler's mtime, differs on every fresh runner and would miss everything) and
+`CCACHE_MAXSIZE=2G`. The build scripts are unchanged and build without a cache when
+those variables are unset. A hit needs the same compiler and the same command line,
+so the writer runs the release leg's own steps: the same runner image
+(`windows-2022`, `ubuntu-22.04`), toolkit, lock (whose `cmake` the Windows script
+uses), ccache and compile command, at the same checkout path;
+`backend/tests/test_ci_cache_budget.py` holds them equal, and holds every
+`Jimver/cuda-toolkit` step of both to `CUDA_TOOLKIT`. ccache's `time_macros` sloppiness stays off (llama.cpp's own CMake
+sets it when it finds ccache itself): a file that uses `__DATE__` or `__TIME__`
+never hits, so no cached object carries another compile's time.
+
+**Integrity.** ccache checks each object against its source, the headers it reads,
+the command line and the compiler's content, so a stale or partial entry costs
+misses, never a wrong object. Only `main`'s writer can create an entry a tag
+restores (a tag's own entries are purged), and what a CUDA leg ships is still held
+by its three inference-binary checks ([CI release pipeline](#ci-release-pipeline)).
+The binary is never compared "bit for bit" with an uncached build: the installer
+is signed and the checks are the claim.
+
+**Budget.** The Actions cache holds 10 GB per repository. The estimate per OS is a
+few hundred MB to about 1 GB: the objects are those of the static `ggml-cuda`
+library (five PTX and three native targets) and the server, which ccache stores
+compressed (llama.cpp's own Windows CUDA archive, a few more targets, is about
+400 MB zipped); `CCACHE_MAXSIZE` bounds each entry at 2 GB. With the warmer's
+entries (pip, npm, the e5 GGUF and the contract's server, about 3 to 4 GB) `main`
+stays at about 4 to 6 GB, 8 at worst; for the hours between a llama.cpp bump and
+the next push to `main`, the superseded entries are still there (the readers'
+fallback until the new ones are saved). The N1 weights are not cached, which
+leaves the room. To verify: the writer's job summary shows ccache's
+`Cache size` against the bound and its save step logs the archive's size, and
+`gh cache list --key ccache-cuda- --ref refs/heads/main` lists each entry's size
+and last use.
+
+**Before a tag.** GitHub evicts an entry nobody restored for 7 days, and the
+release legs restore this one on a tag alone. Check `main` holds the current
+entries (`gh cache list --key ccache-cuda-`, against the `ccache_cuda` keys of
+`python scripts/ci/actions_cache.py keys --os Windows --arch X64`, then `--os
+Linux`); if one is gone, dispatch `cuda-compile-cache.yml` on `main` and tag once
+it has saved. A missing entry is never a failure: the leg compiles everything, as
+it did without the cache.
+
+**What is measured, not claimed.** Each CUDA leg writes ccache's statistics (hits,
+misses, uncacheable calls) to its job summary. The gain (the target is the Windows
+CUDA leg from about 134 minutes to about 50 to 70) is measured on the throwaway
+tag, against the last tag's durations, before it is announced; so is the entry's
+size, and whether `nvcc` on Windows hits as it does on Linux.
 
 ### The quality stages
 
