@@ -97,6 +97,17 @@ describe("installGlobalErrorCapture", () => {
     expect(getSessionErrors()[0].count).toBe(1000);
   });
 
+  it("marks an uncaught error and a rejection handled, so Chromium prints no second report", () => {
+    uninstall = installGlobalErrorCapture();
+    const error = new ErrorEvent("error", { message: "kaboom", cancelable: true });
+    window.dispatchEvent(error);
+    expect(error.defaultPrevented).toBe(true);
+    const rejection = new Event("unhandledrejection", { cancelable: true });
+    rejection.reason = new Error("nope");
+    window.dispatchEvent(rejection);
+    expect(rejection.defaultPrevented).toBe(true);
+  });
+
   it("captures an unhandled promise rejection", () => {
     uninstall = installGlobalErrorCapture();
     const event = new Event("unhandledrejection");

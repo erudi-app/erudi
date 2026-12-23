@@ -31,6 +31,15 @@ describe("main-process crash handlers", () => {
     expect(source).toMatch(/webContents\.on\("unresponsive",[\s\S]{0,200}logError\(/);
   });
 
+  it("writes the window's console errors and a failed preload to the app log", () => {
+    // A window that stays empty usually says why only there; which console
+    // errors are written is utils/rendererConsole.js's call.
+    expect(source).toMatch(
+      /webContents\.on\("console-message", createRendererConsoleForwarder\(log\)\)/
+    );
+    expect(source).toMatch(/webContents\.on\("preload-error",[\s\S]{0,200}logError\(/);
+  });
+
   it("introduces no dialog and no exit of its own", () => {
     const start = source.indexOf('process.on("uncaughtExceptionMonitor"');
     const lastHandler = source.indexOf('app.on("render-process-gone"');

@@ -26,7 +26,10 @@ function renderApp() {
   if (!container) {
     return;
   }
-  const root = createRoot(container);
+  // AppErrorBoundary records the error it catches (recordSessionError), so
+  // React's own console report of it is left out: main.js writes the window's
+  // console errors to the app log, and the failure would be recorded twice.
+  const root = createRoot(container, { onCaughtError: () => {} });
   root.render(
     <AppErrorBoundary>
       <App />

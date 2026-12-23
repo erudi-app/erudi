@@ -40,6 +40,7 @@ const {
   switchAppLogForVersion,
 } = require("./utils/appLogVersion");
 const { describeProcessGone, formatMainRecord, stripAnsi } = require("./utils/mainLog");
+const { createRendererConsoleForwarder } = require("./utils/rendererConsole");
 const { createBackendStartTracker, requestStop } = require("./utils/backendStartTracker");
 const { configureUpdater, createUpdaterWiring } = require("./utils/updaterWiring");
 const {
@@ -844,6 +845,16 @@ const createWindow = async () => {
     });
     mainWindow.webContents.on("responsive", () => {
       log("The window's renderer is responding again");
+    });
+
+    // A window that stays empty usually says why only in its console (a
+    // bundle that fails to load or parse, a module that throws before the
+    // renderer's own capture is installed) or in a preload that failed.
+    // utils/rendererConsole.js says which console errors are recorded here
+    // and which their own writer already records.
+    mainWindow.webContents.on("console-message", createRendererConsoleForwarder(log));
+    mainWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
+      logError(`The window's preload script failed: ${path.basename(String(preloadPath))}`, error);
     });
 
     mainWindow.webContents.on("dom-ready", () => {

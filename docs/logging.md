@@ -8,7 +8,7 @@ from the click in the UI down to the backend work it triggered.
 | File | Written by | Contents |
 |------|------------|----------|
 | `backend.log` | Backend (FastAPI process) | Every HTTP request (method, path, status, duration), model generation lifecycle, knowledge-base ingestion phases, RAG searches, and the warnings and failures of the libraries the backend runs on |
-| `erudi-backend.log` | Electron main process | Backend stdout/stderr (launcher lifecycle events), every UI interaction from the renderer — clicks, drops, pastes, committed input values — and every uncaught renderer error, persisted via IPC |
+| `erudi-backend.log` | Electron main process | Backend stdout/stderr (launcher lifecycle events), every UI interaction from the renderer — clicks, drops, pastes, committed input values — every uncaught renderer error, persisted via IPC, and the window's own console errors and a failed preload script |
 
 ### Where to find them
 
@@ -137,7 +137,8 @@ content (see [privacy](privacy.md)), and this page exists to be pasted into a
 public issue. The filter is default-exclude in both readers: a record that does
 not state a level of `WARNING` or above is dropped, along with its continuation
 lines. In `erudi-backend.log` the levelled lines are the renderer's
-(`[renderer:<ns>] WARN|ERROR …`) and the main process's own failures
+(`[renderer:<ns>] WARN|ERROR …`, the window's console errors among them as
+`[renderer:console] ERROR …`) and the main process's own failures
 (`[main] WARN|ERROR …`: a backend that exited, a spawn that failed, a renderer
 that crashed); main's lifecycle chatter carries no level and stays out.
 
@@ -341,6 +342,30 @@ render loop costs one line and a repeat count instead of filling the file.
 A render that throws replaces the screen with a recoverable page carrying the
 error, a *Reload* button and the same report block.
 
+The window's console is recorded too, for what happens before any of that is
+in place. A window that stays empty usually says why only there: a bundle
+that fails to parse, a module that throws while it is evaluated (before the
+capture is installed), a script the Content Security Policy refuses. The main
+process writes each console message at level error as
+`[renderer:console] ERROR <message> (<file>:<line>)`, the file named without
+its folders, which carry the user's name in a packaged app; and a preload
+script that fails as `[main] ERROR The window's preload script failed: …`
+with its stack (`frontend/src/utils/rendererConsole.js`). Each distinct
+console error is written once, and after 100 of them one `WARN` line says
+the rest are not. A failure is still recorded once:
+
+- the renderer logger's own lines (`[<namespace>] …`) are left to the bridge,
+  which already writes them;
+- the capture marks the uncaught error or rejection it records as handled,
+  so Chromium prints no `Uncaught …` line of its own for it;
+- the root is created without React's console report of an error its
+  boundary caught, which the boundary records;
+- the policy's refusal of a remote image (`Loading the image '…' violates …`)
+  is by design and is not written.
+
+A failed request (a 4xx answer, a refused connection) prints nothing the main
+process receives.
+
 ## Logging rules
 
 The Diagnostics page is only as truthful as the records underneath it. Every
@@ -445,7 +470,8 @@ The Electron main process logs the
 backend's exit (`ERROR` unless main asked it to stop), a spawn that failed,
 every `startup_error` it receives, and what no `catch` sees: an uncaught
 exception or unhandled rejection in the main process, a renderer or Chromium
-child process that is gone, a window that stops responding. The backend
+child process that is gone, a window that stops responding, a preload script
+that fails, and the window's console errors. The backend
 launcher (`backend/run.py`) writes every `startup_error` it emits to
 `backend.log` with its traceback, and the lifespan logs a failed startup
 before it propagates, because uvicorn reports it on stderr only.
