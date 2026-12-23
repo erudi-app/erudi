@@ -705,9 +705,11 @@ def test_only_the_smoke_gate_marks_the_packaged_app_as_a_smoke_build():
     # An allowlist: every workflow, every script, the builder config and the
     # package manifest are scanned, and only these may name the marker or the
     # variable. The end-to-end launcher sets the variable for the app it
-    # starts; only the smoke gate packages an app that honours it.
+    # starts; only the smoke gate and the release's macOS test build
+    # (e2e-mac.yml, held below to its one job) package an app that honours it.
     allowed = {
         ".github/workflows/app-build-smoke.yml": {_SMOKE_MARKER, "ERUDI_DISABLE_AUTOUPDATE"},
+        ".github/workflows/e2e-mac.yml": {_SMOKE_MARKER},
         "scripts/ci/launch_packaged_app.py": {"ERUDI_DISABLE_AUTOUPDATE"},
     }
     scanned = [
@@ -793,3 +795,57 @@ def test_release_checks_the_frozen_backend_is_a_release_build_before_publishing(
         names.index("Build and sign (electron-builder, macOS)"),
     )
     assert freeze < names.index(check["name"]) < names.index(canary["name"]) < publish
+
+
+# ── The release's macOS test build (e2e-mac.yml) ─────────────────────────────
+
+
+def _e2e_mac_steps():
+    workflow = _workflow("e2e-mac.yml")
+    return workflow, workflow["jobs"]["e2e-mac"]["steps"]
+
+
+@pytest.mark.unit
+def test_the_mac_test_build_is_a_smoke_build_and_named_in_its_one_job_only():
+    # The release's macOS end-to-end job rebuilds the app as a test build
+    # (the signed installer has no seam): the flag and the marker live in its
+    # freeze and packaging steps, nowhere else of the workflow, and never in
+    # a release file.
+    workflow, steps = _e2e_mac_steps()
+    text = (_BACKEND.parent / ".github/workflows/e2e-mac.yml").read_text(encoding="utf-8")
+    assert text.count("ERUDI_SMOKE_BUILD") == 1 and text.count(_SMOKE_MARKER) == 1
+    freeze = _step(steps, "Freeze the backend as a test build")
+    assert freeze["env"] == {"ERUDI_SMOKE_BUILD": "1"}
+    assert "pyinstaller backend/backend-mac-silicon.spec" in freeze["run"]
+    check = _step(steps, "Check the frozen backend is a test build")
+    assert "scripts/ci/check_build_flags.py" in check["run"]
+    assert "--expect-smoke true" in check["run"]
+    package = _step(steps, "Package the test app (unsigned, never published)")
+    assert f"-c.extraMetadata.{_SMOKE_MARKER}=true" in package["run"]
+    names = [st.get("name") for st in steps]
+    assert names.index(freeze["name"]) < names.index(check["name"]) < names.index(package["name"])
+    for path in _release_files():
+        assert "e2e-mac" not in path.read_text(encoding="utf-8"), path.name
+
+
+@pytest.mark.unit
+def test_the_mac_test_build_can_never_reach_a_release():
+    # Read-only token everywhere, no secret, an unpacked app (no DMG, no zip)
+    # that is never published nor uploaded: the only artifacts are the
+    # status and the failure logs, under names of their own that no
+    # publication or annotation pattern of the N1 stages matches.
+    workflow, steps = _e2e_mac_steps()
+    assert workflow["permissions"] == {}
+    for name, job in workflow["jobs"].items():
+        assert job["permissions"] == {"contents": "read"}, name
+    text = (_BACKEND.parent / ".github/workflows/e2e-mac.yml").read_text(encoding="utf-8")
+    assert "secrets." not in text and "CSC_LINK" not in text and "APPLE_" not in text
+    package = _step(steps, "Package the test app (unsigned, never published)")
+    assert "--mac dir" in package["run"] and "--publish never" in package["run"]
+    assert "-c.mac.identity=-" in package["run"]
+    assert "publish always" not in text and "release:mac" not in text
+    uploads = [st for st in steps if str(st.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert {u["with"]["name"] for u in uploads} == {"e2e-mac-status", "e2e-mac-failure"}
+    for upload in uploads:
+        for path in str(upload["with"]["path"]).split():
+            assert "dist" not in path and not path.endswith((".app", ".dmg", ".zip")), path

@@ -54,8 +54,11 @@ substitute: the specs test what ships.
 
 ## Groups
 
-`groups.json` maps each group to its spec files (paths under `e2e/`) and its
-time budget (`budget_seconds`, [below](#budgets)). Every `*.spec.js` belongs to
+`groups.json` names the runner OSes the suite runs on (`platforms`: `Linux`,
+`Windows`, `macOS`; `run_e2e_suite.py` refuses any other, and the macOS job of
+a release runs only a tag whose manifest names macOS) and maps each group to
+its spec files (paths under `e2e/`) and its time budget (`budget_seconds`,
+[below](#budgets)). Every `*.spec.js` belongs to
 exactly one group: `run_e2e_suite.py` refuses to launch anything otherwise, and
 `backend/tests/test_run_e2e_suite.py` fails on a spec in no group or in two. A
 group's specs share one app, one at a time, in file order; the next group
@@ -502,3 +505,14 @@ test, one warning annotation per failed group says what happened (not run for
 lack of time, did not come up, timed out, failed, closed badly), and the
 `e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
 journal, the results and the Playwright traces for 7 days.
+
+On macOS the suite runs at a release tag, once, in the `Release quality <tag>`
+run that follows `release.yml` (`.github/workflows/e2e-mac.yml`;
+`docs/dev/quality-gates.md`, "The macOS end-to-end job"): a test app built from
+the tag's commit (the signed installer has no seam), every group on the MLX
+engine, with the same budgets and step timeout. That run gates
+(`run_e2e_suite.py run --gate`: its summaries do not say advisory, and
+`annotate --gate --artifact e2e-mac-failure` prints errors): its status
+(`e2e-mac-status.json`) and its "Quality" block go on the draft. A tag whose
+`groups.json` does not name macOS is skipped by name. `gh workflow run
+e2e-mac.yml -f tag=<tag>` replays it on any tag, read-only.

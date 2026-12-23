@@ -9,6 +9,7 @@ to its advisory shape and to a timeout that covers its worst case.
 import importlib.util
 import json
 import pathlib
+import re
 import sys
 import time
 
@@ -31,9 +32,9 @@ E2E_DIR = _ROOT / "frontend" / "e2e"
 GROUPS_FILE = E2E_DIR / "groups.json"
 
 
-def _manifest(tmp_path, groups):
+def _manifest(tmp_path, groups, platforms=("Linux", "Windows", "macOS")):
     path = tmp_path / "groups.json"
-    path.write_text(json.dumps({"groups": groups}))
+    path.write_text(json.dumps({"platforms": list(platforms), "groups": groups}))
     return path
 
 
@@ -116,6 +117,67 @@ def test_a_malformed_manifest_is_refused(tmp_path, groups, expected):
         suite.load_groups(_manifest(tmp_path, groups))
 
 
+@pytest.mark.parametrize(
+    ("platforms", "expected"),
+    [
+        (None, "platforms"),
+        ([], "platforms"),
+        (["Linux", "Linux"], "platforms"),
+        (["linux"], "platforms"),
+        (["Linux", "BeOS"], "platforms"),
+        ("macOS", "platforms"),
+        ([{"os": "macOS"}], "platforms"),
+    ],
+)
+def test_a_manifest_names_the_runner_oses_the_suite_runs_on(tmp_path, platforms, expected):
+    path = tmp_path / "groups.json"
+    data = {"groups": {"a": _group("boot.spec.js")}}
+    if platforms is not None:
+        data["platforms"] = platforms
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match=expected):
+        suite.load_groups(path)
+
+
+def test_a_manifest_refuses_an_unknown_top_level_key(tmp_path):
+    path = _manifest(tmp_path, {"a": _group("boot.spec.js")})
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps({**data, "extra": 1}))
+    with pytest.raises(ValueError, match="unknown key"):
+        suite.load_groups(path)
+
+
+def test_the_suite_runs_on_the_three_runner_oses():
+    # The macOS end-to-end job (e2e-mac.yml) runs only a tag whose manifest
+    # names macOS: the Windows and Linux legs of app-build-smoke.yml and the
+    # macOS job, nothing else.
+    assert suite.load_platforms(GROUPS_FILE) == ("Linux", "Windows", "macOS")
+
+
+def test_the_run_refuses_an_os_the_manifest_does_not_name(tmp_path, monkeypatch):
+    groups = {"fresh-install": _group("boot.spec.js")}
+    e2e = _specs(tmp_path, "boot.spec.js")
+    monkeypatch.setattr(suite.launch, "PLATFORM", "darwin")
+    summary = tmp_path / "summary.md"
+    code = suite.main(
+        [
+            "run",
+            sys.executable,
+            "--root",
+            str(tmp_path / "root"),
+            "--groups",
+            str(_manifest(tmp_path, groups, platforms=("Linux", "Windows"))),
+            "--e2e-dir",
+            str(e2e),
+            "--summary-file",
+            str(summary),
+        ]
+    )
+    assert code == 1
+    assert "does not run on macOS" in summary.read_text(encoding="utf-8")
+    assert not (tmp_path / "root").exists()
+
+
 # ── The run ──────────────────────────────────────────────────────────────────
 
 # Stands in for `playwright test`: records its group, its launch, its data
@@ -142,7 +204,7 @@ sys.exit(1 if failing else 0)
 """
 
 
-def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None, fail_at=None):
+def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None, fail_at=None, extra=()):
     monkeypatch.setenv("FAKE_MODE", "close")
     if fail_group:
         monkeypatch.setenv("FAIL_GROUP", fail_group)
@@ -171,6 +233,7 @@ def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None, fail_a
             str(e2e),
             "--summary-file",
             str(summary),
+            *extra,
             # Forwarded to the launcher: the fake app is a script.
             "--arg",
             str(app),
@@ -420,6 +483,29 @@ def test_annotate_writes_one_warning_per_failed_group(tmp_path, capsys):
         " The job summary lists the tests; the e2e-failure-Linux artifact holds the logs,"
         " the mock journal and the traces."
     ]
+
+
+def test_a_gating_run_is_annotated_as_one_and_names_its_artifact(tmp_path, capsys):
+    # The macOS job of a release gates (its status goes on the draft): its
+    # annotations say so, and name the artifact that job uploads.
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "e2e-result.json").write_text(
+        json.dumps({"groups": [{"name": "errors", "exit": 1, "result": _result(command_exit=1)}]})
+    )
+    argv = ["annotate", "--root", str(root), "--os", "macOS", "--gate"]
+    assert suite.main([*argv, "--artifact", "e2e-mac-failure"]) == 0
+    (line,) = capsys.readouterr().out.strip().splitlines()
+    assert line.startswith("::error title=End-to-end suite::macOS, group errors: failed (exit 1).")
+    assert "the e2e-mac-failure artifact" in line
+
+
+def test_a_gating_run_drops_the_advisory_word_from_every_launch_summary(tmp_path, monkeypatch):
+    groups = {"fresh-install": _group("boot.spec.js")}
+    code, _, _, summary = _run(tmp_path, monkeypatch, groups, extra=["--gate"])
+    assert code == 0, summary
+    assert re.search(r"^### End-to-end: fresh-install \((Linux|macOS|Windows)\)$", summary, re.M)
+    assert "advisory" not in summary
 
 
 def test_annotate_without_a_result_says_the_step_ended_before_writing_one(tmp_path, capsys):

@@ -18,7 +18,8 @@ CI, two release runs on the tag, one DRAFT:
 CI (release-quality.yml, one stage after each release run): N1 on the draft's
 frozen backend, small real models, no GPU → statuses as draft assets + a
 "Quality" block per stage in the draft's notes (`n1` first, `cudabundle`
-once the CUDA installers are built)
+once the CUDA installers are built); beside `n1`, the macOS end-to-end
+suite on a test build of the tag's commit (`e2e-mac`) → its status and block
         │
         ▼
 QA tester downloads the DRAFT artifact for their platform, runs the scenarios
@@ -54,6 +55,23 @@ failed leg from its `Release quality <tag>` run, which also rewrites the block.
 A stage whose block is missing did not run its annotation: read its
 `Release quality <tag>` run (its `gate` job says when the release run let
 nothing through).
+
+The `n1` run also runs the macOS end-to-end suite (`e2e-mac`,
+`docs/dev/quality-gates.md`, "The macOS end-to-end job"): every spec group of
+the tag on a test build of its commit (the signed installer has no seam), on
+the MLX engine with the inference mocked, about 35 to 75 minutes after the
+`Release` run, beside the `n1` legs. Its block (`e2e-mac`) and its asset
+`e2e-mac-status.json` follow the `n1` block. Read it as a stage's: `PASS`, or
+`GATE_RED` with the groups that did not pass and what happened to each (the
+`e2e-mac (macos-15)` job's summary lists every test; the `e2e-mac-failure`
+artifact holds the logs, the mock journal and the traces). A failed group is a
+defect of the app or of the suite on macOS: fix it on `main` and tag again as
+for any red block. A run the runner lost (no status, the block says
+`missing`) is re-run with "Re-run failed jobs" on the `Release quality <tag>`
+run, which rewrites the status and the block. `gh workflow run e2e-mac.yml -f
+tag=<tag>` replays the suite on any tag to investigate, without writing to the
+draft. The promotion does not require this block yet: read it before you
+promote.
 
 ## Why we test the draft as-is (no isolation tooling)
 
@@ -265,6 +283,9 @@ When all assigned artifacts pass:
    release run last ended (a build leg re-run since makes its stage's statuses
    stale) and while one of the tag still runs, but does not read what the statuses say, so a stage
    that is not `PASS` blocks the promotion by hand.
+6. Read the `e2e-mac` block too: the promote workflow does not check it yet,
+   so a block that is not `PASS`, or none on a tag whose suite runs on macOS,
+   blocks the promotion by hand.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the
 > artifacts built + published, never that inference works on real GPU hardware —

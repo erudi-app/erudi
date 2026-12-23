@@ -619,10 +619,14 @@ def _seconds(result, key):
     return f"{result[key]:.1f} s" if result.get(key) is not None else "not reached"
 
 
-def render_launch_summary(result: dict, title: str = "Packaged app launch") -> str:
-    """The first part of the job summary, written before the command runs."""
+def render_launch_summary(
+    result: dict, title: str = "Packaged app launch", gate: bool = False
+) -> str:
+    """The first part of the job summary, written before the command runs.
+    An advisory run (the full-app smoke) says so; a gating one (`--gate`, the
+    macOS job of a release) does not."""
     lines = [
-        f"### {title} ({result.get('os', '?')}, advisory)",
+        f"### {title} ({result.get('os', '?')}{'' if gate else ', advisory'})",
         "",
         f"- Launched: {'yes' if result.get('launched') else 'no'}",
         f"- Time to /json/version: {_seconds(result, 'cdp_seconds')}",
@@ -654,9 +658,9 @@ def render_close_summary(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_summary(result: dict, title: str = "Packaged app launch") -> str:
+def render_summary(result: dict, title: str = "Packaged app launch", gate: bool = False) -> str:
     """The whole job summary: launch facts, the command's outcome, the close."""
-    return render_launch_summary(result, title) + render_close_summary(result)
+    return render_launch_summary(result, title, gate) + render_close_summary(result)
 
 
 def _start_xvfb():
@@ -1068,7 +1072,7 @@ def _launch(args, data_root, result) -> dict:
         _check_launch(proc, started, data_root, args, result)
         # The launch facts reach the job summary now: a step cut by its timeout
         # during the suite or the close still shows them.
-        _write(args.summary_file, render_launch_summary(result, args.summary_title), "a")
+        _write(args.summary_file, render_launch_summary(result, args.summary_title, args.gate), "a")
         result["launch_summary_written"] = True
         if args.command:
             _run_suite(data_root, env, args, result)
@@ -1127,6 +1131,11 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     parser.add_argument("--summary-title", default="Packaged app launch")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="the run gates (the macOS job of a release): the summary does not say advisory",
+    )
     parser.add_argument("--result-file")
     parser.add_argument("--command-cwd", help="working directory of the command after --")
     parser.add_argument(
@@ -1154,11 +1163,11 @@ def main(argv=None) -> int:
         and result["shutdown_clean"]
         and suite_ok(result)
     )
-    print(render_summary(result, args.summary_title), flush=True)
+    print(render_summary(result, args.summary_title, args.gate), flush=True)
     if result.get("launch_summary_written"):
         _write(args.summary_file, render_close_summary(result), "a")
     else:
-        _write(args.summary_file, render_summary(result, args.summary_title), "a")
+        _write(args.summary_file, render_summary(result, args.summary_title, args.gate), "a")
     _write(args.result_file, json.dumps(result, indent=2), "w")
     log("PASS" if ok else "FAIL")
     return 0 if ok else 1

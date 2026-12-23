@@ -2,7 +2,10 @@
 """Run the end-to-end suite against the packaged app, one app per group of specs.
 
 `frontend/e2e/groups.json` sorts the spec files into groups; every spec file
-under `frontend/e2e/` belongs to exactly one. Each group gets an app of its own,
+under `frontend/e2e/` belongs to exactly one. It also names the runner OSes
+the suite runs on (`platforms`: `Linux`, `Windows`, `macOS`); `run` refuses
+any other, and the macOS job of a release (e2e-mac.yml) runs only a tag
+whose manifest names macOS. Each group gets an app of its own,
 started on a fresh data root (`<root>/<group>`) by `launch_packaged_app.py
 --e2e`, which runs Playwright on that group's specs (named in
 `ERUDI_E2E_GROUP`, read by `e2e/playwright.config.js`) and closes the app. A
@@ -39,11 +42,17 @@ an app running.
 saying what happened (did not run, timed out, failed, closed badly), or that
 the step ended before it wrote its result.
 
+`--gate` marks a run that gates rather than advises (the macOS job of a
+release, e2e-mac.yml): its launch summaries do not say advisory, and
+`annotate --gate` prints `::error` lines naming the failure artifact the job
+uploads (`--artifact`; `e2e-failure-<OS>`, the full-app smoke's, by default).
+
 Usage:
-    python scripts/ci/run_e2e_suite.py run <app-executable> --root <dir> [--xvfb]
+    python scripts/ci/run_e2e_suite.py run <app-executable> --root <dir> [--xvfb] [--gate]
         [--groups F] [--e2e-dir D] [--summary-file F] [launcher options]
         [-- <command> ...]
-    python scripts/ci/run_e2e_suite.py annotate --root <dir> --os <name>
+    python scripts/ci/run_e2e_suite.py annotate --root <dir> --os <name> [--gate]
+        [--artifact NAME]
 
 Launcher options it does not know (`--arg`, the timeouts) go to every launch;
 the command after `--` replaces the Playwright run (the tests use it).
@@ -68,7 +77,11 @@ GROUPS_FILE = E2E_DIR / "groups.json"
 RESULT_FILE = "e2e-result.json"
 GROUP_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 GROUP_KEYS = {"description", "specs", "budget_seconds", "launches"}
+MANIFEST_KEYS = {"platforms", "groups"}
+# The runner OSes, by the names GitHub gives them (RUNNER_OS).
+PLATFORMS = ("Linux", "Windows", "macOS")
 ANNOTATION_TITLE = "End-to-end suite (advisory)"
+GATE_ANNOTATION_TITLE = "End-to-end suite"
 
 # The launch bounds each group gets, tighter than the launcher's defaults
 # (which a lone launch on a cold runner keeps): the hosted runners answer
@@ -103,11 +116,47 @@ def default_command() -> list:
     ]
 
 
+def _manifest(path) -> dict:
+    """The manifest, checked whole; ValueError when it is malformed."""
+    data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: an object is required")
+    unknown = set(data) - MANIFEST_KEYS
+    if unknown:
+        raise ValueError(f"{path}: unknown key {sorted(unknown)[0]!r}")
+    platforms = data.get("platforms")
+    if (
+        not isinstance(platforms, list)
+        or not platforms
+        or not all(isinstance(name, str) for name in platforms)
+        or len(set(platforms)) != len(platforms)
+        or not set(platforms) <= set(PLATFORMS)
+    ):
+        raise ValueError(
+            f"{path}: platforms must list the runner OSes the suite runs on,"
+            f" each once, among {', '.join(PLATFORMS)}"
+        )
+    _check_groups(path, data.get("groups"))
+    return data
+
+
+def load_platforms(path) -> tuple:
+    """The runner OSes the manifest names, in its order."""
+    return tuple(_manifest(path)["platforms"])
+
+
+def runner_os(platform: str) -> str:
+    """The runner OS name of a `sys.platform` value."""
+    return {"linux": "Linux", "darwin": "macOS", "win32": "Windows"}.get(platform, platform)
+
+
 def load_groups(path) -> dict:
     """`{name: {"description", "specs"}}`, in the manifest's order; ValueError
     on a malformed manifest."""
-    data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    groups = data.get("groups") if isinstance(data, dict) else None
+    return _manifest(path)["groups"]
+
+
+def _check_groups(path, groups) -> None:
     if not isinstance(groups, dict) or not groups:
         raise ValueError(f"{path}: no group (a 'groups' object is required)")
     for name, entry in groups.items():
@@ -130,7 +179,6 @@ def load_groups(path) -> dict:
         launches = entry.get("launches", 1)
         if not isinstance(launches, int) or isinstance(launches, bool) or launches < 1:
             raise ValueError(f"{where}: launches must be a whole number, 1 or more")
-    return groups
 
 
 def launches_of(group: dict) -> int:
@@ -318,6 +366,7 @@ def _run_launch(args, launcher_options, command, root, name, group, number, coun
                 *(["--xvfb"] if args.xvfb else []),
                 "--e2e",
                 *(["--relaunch"] if relaunch else []),
+                *(["--gate"] if args.gate else []),
                 "--data-root",
                 str(root / name),
                 "--result-file",
@@ -352,6 +401,15 @@ def _run_launch(args, launcher_options, command, root, name, group, number, coun
 
 def run(args, launcher_options, command) -> int:
     groups = load_groups(args.groups)
+    here = runner_os(launch.PLATFORM)
+    if here not in load_platforms(args.groups):
+        text = (
+            f"### End-to-end suite: the suite does not run on {here}\n\n"
+            f"groups.json names {', '.join(load_platforms(args.groups))}.\n"
+        )
+        print(text, flush=True)
+        _append(args.summary_file, text)
+        return 1
     problems = group_problems(groups, args.e2e_dir)
     if problems:
         text = "### End-to-end suite: groups.json does not match the specs\n\n" + "".join(
@@ -407,13 +465,15 @@ def run(args, launcher_options, command) -> int:
 
 
 def annotate(args) -> int:
+    level, title = ("error", GATE_ANNOTATION_TITLE) if args.gate else ("warning", ANNOTATION_TITLE)
+    artifact = args.artifact or f"e2e-failure-{args.os}"
     try:
         outcomes = json.loads((pathlib.Path(args.root) / RESULT_FILE).read_text(encoding="utf-8"))[
             "groups"
         ]
     except (OSError, ValueError, KeyError):
         print(
-            f"::warning title={ANNOTATION_TITLE}::{args.os}: the end-to-end step ended before it"
+            f"::{level} title={title}::{args.os}: the end-to-end step ended before it"
             " wrote its result (a timeout, or a failure before the first launch). See the step"
             " log.",
             flush=True,
@@ -423,9 +483,9 @@ def annotate(args) -> int:
         if outcome["exit"] == 0:
             continue
         print(
-            f"::warning title={ANNOTATION_TITLE}::{args.os}, group {outcome['name']}:"
+            f"::{level} title={title}::{args.os}, group {outcome['name']}:"
             f" {describe(outcome['result'])}. The job summary lists the tests; the"
-            f" e2e-failure-{args.os} artifact holds the logs, the mock journal and the traces.",
+            f" {artifact} artifact holds the logs, the mock journal and the traces.",
             flush=True,
         )
     return 0
@@ -443,6 +503,7 @@ def main(argv=None) -> int:
     run_parser.add_argument("exe", help="the packaged app's executable")
     run_parser.add_argument("--root", required=True, help="parent of the groups' data roots")
     run_parser.add_argument("--xvfb", action="store_true")
+    run_parser.add_argument("--gate", action="store_true", help="a gating run (not advisory)")
     run_parser.add_argument("--groups", default=str(GROUPS_FILE))
     run_parser.add_argument("--e2e-dir", default=str(E2E_DIR))
     run_parser.add_argument("--command-cwd", default=str(FRONTEND))
@@ -456,6 +517,8 @@ def main(argv=None) -> int:
     annotate_parser = sub.add_parser("annotate")
     annotate_parser.add_argument("--root", required=True)
     annotate_parser.add_argument("--os", default=os.environ.get("RUNNER_OS", "?"))
+    annotate_parser.add_argument("--gate", action="store_true", help="a gating run's errors")
+    annotate_parser.add_argument("--artifact", help="the failure artifact the job uploads")
     args, unknown = parser.parse_known_args(argv)
     if args.action == "annotate":
         if unknown:

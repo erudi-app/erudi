@@ -1,0 +1,276 @@
+name: E2E mac
+
+# The macOS end-to-end suite of a release tag (docs/dev/quality-gates.md,
+# "The macOS end-to-end job"). The signed macOS installer carries no seam (a
+# release build), so the job rebuilds the app from the tag's commit as a TEST
+# build, the way the full-app smoke builds its Windows and Linux apps: the
+# backend frozen as a smoke build (the compiled flag that opens the
+# seam lock), the app packaged unsigned (`--mac dir`, signed ad hoc) with the
+# smoke marker, never published. It then runs every group of the tag's
+# frontend/e2e/groups.json against it (scripts/ci/run_e2e_suite.py), on the
+# MLX engine with the inference mock in the MLX child (the launcher's --e2e on
+# macOS), and leaves its status: `e2e-mac-status.json` and its binding (the
+# tag, the commit, this run), as the artifact `e2e-mac-status`.
+#
+# Called by release-quality.yml in the run that follows release.yml (stage
+# n1), whose `annotate-e2e-mac` job writes that status and its "Quality" block
+# on the draft; called by release-quality-rehearsal.yml, which writes nothing;
+# dispatched by hand to replay the suite on any tag (read-only: the status
+# stays in the run's artifacts and the block in its summary). The draft's own
+# status is refreshed by re-running the failed jobs of the tag's
+# release-quality.yml run.
+#
+# The tag's suite runs only when its groups.json names macOS among its
+# `platforms`: a tag that predates the suite or its macOS run (v1.4.2, every
+# tag before this job) is skipped, by name, in the check job's summary, and
+# nothing counts it as passed.
+#
+# Isolation: every job reads the repository only (`contents: read`), no
+# secret is read, the test app is never uploaded (only the status and, on a
+# failure, the logs, under names of their own: `e2e-mac-*`), and nothing here
+# can reach the release. The definition that runs is the caller's ref
+# (`main` for a release run); the build and the suite are the tag's.
+#
+#   gh workflow run e2e-mac.yml -f tag=v1.5.0
+run-name: E2E mac ${{ inputs.tag }}
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'The release tag (vX.Y.Z) whose commit is built and tested.'
+        type: string
+        required: true
+    outputs:
+      ran:
+        description: "'true' when the tag's suite runs on macOS (the job ran it)."
+        value: ${{ jobs.check.outputs.run }}
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag (vX.Y.Z) whose commit is built and tested.'
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  # The tag, its commit, and whether its suite runs on macOS
+  # (scripts/ci/e2e_mac.py ready, reading the tag's groups.json).
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.ready.outputs.run }}
+      commit: ${{ steps.ready.outputs.commit }}
+    steps:
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        # The whole value, never one of its lines (grep would match a line).
+        run: |
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must be vX.Y.Z"
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Find the suite at the tag
+        id: ready
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "refs/tags/$TAG"
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if ! git show "FETCH_HEAD:frontend/e2e/groups.json" > tag-groups.json 2>/dev/null; then
+            rm -f tag-groups.json
+          fi
+          python3 scripts/ci/e2e_mac.py ready --tag "$TAG" --commit "$commit" --manifest tag-groups.json >> "$GITHUB_OUTPUT"
+
+  e2e-mac:
+    name: e2e-mac (macos-15)
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    runs-on: macos-15
+    # The build's allowance (30 minutes: the backend's lock, its freeze, the
+    # app's packaging) and the suite's step below. Revisit the allowance from
+    # the first tag runs.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    # One run per tag at a time (a release run and a replay of the same tag).
+    concurrency:
+      group: e2e-mac-${{ inputs.tag }}
+      cancel-in-progress: false
+    env:
+      PYTHONUNBUFFERED: 1
+      CSC_IDENTITY_AUTO_DISCOVERY: "false" # a test build: never signed with an identity
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The tag's commit, which the test app is built from and whose suite,
+      # launcher and mocks run against it.
+      - name: Checkout the tag's commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+
+      # The release tooling of this definition's ref: it judges the run and
+      # writes its status, whatever the tag's copy holds.
+      - name: Checkout the release tooling
+        uses: actions/checkout@v7
+        with:
+          path: release-tooling
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12" # hard pin: pgserver ships cp312 wheels only
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # Restore only: cache-warmer.yml writes main's entries, with the keys
+      # scripts/ci/actions_cache.py names for this runner.
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pip cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
+
+      - name: Find the npm cache folder
+        id: npm-cache
+        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the npm cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.npm }}
+          restore-keys: ${{ steps.cache-keys.outputs.npm_prefix }}
+
+      # The macOS prod lock, hash-checked, into a fresh venv on PATH (the
+      # release leg's), so the test build freezes what the release shipped.
+      - name: Install backend dependencies
+        id: deps
+        run: bash scripts/ci/install_backend_requirements.sh backend/requirements/entrypoints/prod/mac-silicon-prod.txt
+
+      - name: Freeze the backend as a test build
+        id: freeze
+        env:
+          # A smoke (test) build: the spec compiles SMOKE_BUILD=True into the
+          # PYZ and keeps the seam package (backend/pyi_build_flags.py).
+          ERUDI_SMOKE_BUILD: "1"
+        run: pyinstaller backend/backend-mac-silicon.spec --distpath backend/dist
+
+      - name: Check the frozen backend is a test build
+        id: flags
+        run: python scripts/ci/check_build_flags.py backend/dist/backend/backend --expect-smoke true
+
+      # Unpacked (`--mac dir`): no DMG, no zip, nothing a user could install.
+      # Every file signed ad hoc with the hardened runtime (#690); the smoke
+      # marker lets Electron honour the launcher's updater switch.
+      - name: Package the test app (unsigned, never published)
+        id: package
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          npx electron-builder --mac dir --config electron-builder.yml --publish never -c.mac.identity=- -c.extraMetadata.erudiSmokeBuild=true
+
+      - name: Check the macOS app signature
+        id: signature
+        run: bash scripts/ci/check_mac_app_signature.sh frontend/dist/mac-arm64/Erudi.app
+
+      # Every group of the tag's groups.json, one app each on a fresh data
+      # root, on the MLX engine (run_e2e_suite.py, launch_packaged_app.py
+      # --e2e). Its timeout is computed from the groups' budgets
+      # (run_e2e_suite.py step_timeout_minutes, held by test_e2e_mac.py);
+      # the runner never starts a group that could outlast it, counted from
+      # the step's start, exported first.
+      - name: End-to-end suite
+        id: e2e
+        timeout-minutes: 45
+        env:
+          E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
+        run: |
+          export ERUDI_E2E_STEP_STARTED=$(date +%s)
+          APP=frontend/dist/mac-arm64/Erudi.app/Contents/MacOS/Erudi
+          echo "Test app: '$APP'"
+          test -x "$APP"
+          python scripts/ci/run_e2e_suite.py run "$APP" --root "$E2E_ROOT" --gate
+
+      # Whatever happened above: the status, bound to the tag, its commit and
+      # this run, then the block it would write on the draft, in the summary
+      # (red unless the suite passed). The build's outcome is its last step's:
+      # skipped when an earlier one failed.
+      - name: Write the status
+        if: always()
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
+          BUILD_OUTCOME: ${{ steps.signature.outcome }}
+          SUITE_OUTCOME: ${{ steps.e2e.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python release-tooling/scripts/ci/e2e_mac.py status --root "$E2E_ROOT" --tag "$TAG" --commit "$COMMIT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --build-outcome "$BUILD_OUTCOME" --suite-outcome "$SUITE_OUTCOME" --out e2e-mac-status
+          python release-tooling/scripts/ci/release_quality.py render --stage e2e-mac --statuses e2e-mac-status --tag "$TAG" --commit "$COMMIT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --run-url "$RUN_URL"
+
+      - name: Hand the status on
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-mac-status
+          path: e2e-mac-status/
+          if-no-files-found: warn
+          retention-days: 30
+          overwrite: true
+
+      - name: Upload the end-to-end failure artifacts
+        if: always() && steps.e2e.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-mac-failure
+          path: |
+            ${{ runner.temp }}/erudi-e2e-root/*/launch-output*.log
+            ${{ runner.temp }}/erudi-e2e-root/*/logs/
+            ${{ runner.temp }}/erudi-e2e-root/*/mock-control/
+            ${{ runner.temp }}/erudi-e2e-root/*/electron/**/*.log
+            ${{ runner.temp }}/erudi-e2e-root/*.json
+            frontend/e2e/test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      # One annotation per failed group, saying what happened.
+      - name: Report an end-to-end failure
+        if: always() && steps.e2e.outcome == 'failure'
+        continue-on-error: true
+        env:
+          E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
+        run: python scripts/ci/run_e2e_suite.py annotate --root "$E2E_ROOT" --os "$RUNNER_OS" --gate --artifact e2e-mac-failure

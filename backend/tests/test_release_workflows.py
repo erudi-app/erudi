@@ -126,6 +126,8 @@ def test_every_caller_grants_what_its_callee_declares():
     assert {(w, _local_callee(j["uses"])) for w, _, j in calls} == {
         ("release-quality.yml", "quality.yml"),
         ("release-quality-rehearsal.yml", "quality.yml"),
+        ("release-quality.yml", "e2e-mac.yml"),
+        ("release-quality-rehearsal.yml", "e2e-mac.yml"),
     }
     for workflow, job_name, job in calls:
         granted = job.get("permissions")
@@ -250,7 +252,7 @@ def test_only_the_fetch_and_the_annotations_may_write():
         for name, job in data["jobs"].items()
         if "write" in (job.get("permissions") or {}).values()
     }
-    assert writers == {"fetch-draft", "annotate-n1", "annotate-cudabundle"}
+    assert writers == {"fetch-draft", "annotate-n1", "annotate-cudabundle", "annotate-e2e-mac"}
     for name in writers:
         assert data["jobs"][name]["permissions"] == {"contents": "write"}, name
 
@@ -370,14 +372,47 @@ def test_the_rehearsal_reports_each_stage_to_its_summary():
     assert uploads and uploads[0]["if"] == "always()"
 
 
-def test_the_rehearsal_skips_the_mac_end_to_end_suite_by_name():
-    # No job runs the macOS end-to-end suite at a tag yet; a tag that predates
-    # the suite (frontend/e2e) is said to be skipped, never silently passed.
+def test_the_rehearsal_plays_the_mac_end_to_end_job_as_the_release_run_does():
+    # The same call as the release run's, read-only: a tag whose suite does
+    # not run on macOS (v1.4.2) is skipped by name by the job's check
+    # (scripts/ci/e2e_mac.py ready), never counted as passed.
     data, _ = _workflow("release-quality-rehearsal.yml")
-    assert not any("e2e" in name for name in data["jobs"])
-    step = _step(data["jobs"]["check"], "e2e-mac (macOS end-to-end suite)")
-    assert "frontend/e2e" in step["run"]
-    assert "skipped" in step["run"] and "GITHUB_STEP_SUMMARY" in step["run"]
+    rq_data, _ = _workflow("release-quality.yml")
+    job, release_call = data["jobs"]["e2e-mac"], rq_data["jobs"]["e2e-mac"]
+    assert job["uses"] == release_call["uses"] == "./.github/workflows/e2e-mac.yml"
+    assert job["permissions"] == release_call["permissions"] == {"contents": "read"}
+    assert job["with"] == {"tag": "${{ inputs.tag }}"}
+    assert "secrets" not in job
+    assert not any(name.startswith("annotate") for name in data["jobs"])
+
+
+def test_the_release_run_tests_the_mac_app_once_per_tag_and_annotates_its_status():
+    data, _ = _workflow("release-quality.yml")
+    call, annotate = data["jobs"]["e2e-mac"], data["jobs"]["annotate-e2e-mac"]
+    # Once per tag: in the run that follows release.yml, beside the n1 legs
+    # (it builds its own test app, so it never waits for the draft's fetch).
+    assert call["needs"] == "gate"
+    stage_n1 = "needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1'"
+    assert stage_n1 in call["if"] and "!cancelled()" in call["if"]
+    assert call["with"] == {"tag": "${{ needs.gate.outputs.tag }}"}
+    assert call["permissions"] == {"contents": "read"}
+    assert annotate["needs"] == ["gate", "annotate-n1", "e2e-mac"]
+    assert stage_n1 in annotate["if"] and "needs.e2e-mac.outputs.ran == 'true'" in annotate["if"]
+    assert annotate["permissions"] == {"contents": "write"}
+    (download,) = [
+        st
+        for st in annotate["steps"]
+        if st.get("uses", "").startswith("actions/download-artifact@")
+    ]
+    assert download["with"]["name"] == "e2e-mac-status"
+    assert download["continue-on-error"] is True  # missing: GATE_RED
+    run = _step(annotate, "Annotate the draft")["run"]
+    assert "release_quality.py annotate" in run and '--stage "$STAGE"' in run
+    assert _step(annotate, "Annotate the draft")["env"]["STAGE"] == "e2e-mac"
+    # The tag's commit now, not the one the job built from.
+    assert 'git fetch --no-tags --depth 1 origin "refs/tags/$TAG"' in run
+    assert '--commit "$commit"' in run
+    assert "gh release" not in run and "gh api" not in run
 
 
 def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
@@ -418,12 +453,21 @@ def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
         for name, job in rq_data["jobs"].items()
         if "release-quality-annotate" in str((job.get("concurrency") or {}).get("group", ""))
     ]
-    assert sorted(in_group) == ["annotate-cudabundle", "annotate-n1"]
+    assert sorted(in_group) == ["annotate-cudabundle", "annotate-e2e-mac", "annotate-n1"]
+    # The n1 run's two annotations follow one another: each run has at most
+    # one job in the group, so a pending one is never evicted by a third.
+    assert "annotate-n1" in rq_data["jobs"]["annotate-e2e-mac"]["needs"]
 
 
 @pytest.mark.parametrize(
     "workflow",
-    ["release.yml", "release-cuda.yml", "release-quality.yml", "release-quality-rehearsal.yml"],
+    [
+        "release.yml",
+        "release-cuda.yml",
+        "release-quality.yml",
+        "release-quality-rehearsal.yml",
+        "e2e-mac.yml",
+    ],
 )
 def test_no_schedule_no_pull_request_target_no_inherited_secret(workflow):
     data, triggers = _workflow(workflow)
@@ -434,14 +478,17 @@ def test_no_schedule_no_pull_request_target_no_inherited_secret(workflow):
             assert "secrets" not in job, name
 
 
-@pytest.mark.parametrize("workflow", ["release-quality.yml", "release-quality-rehearsal.yml"])
+@pytest.mark.parametrize(
+    "workflow", ["release-quality.yml", "release-quality-rehearsal.yml", "e2e-mac.yml"]
+)
 def test_the_quality_stages_read_no_secret_but_their_own_token(workflow):
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
     assert "secrets." not in text and "HF_TOKEN" not in text
 
 
 @pytest.mark.parametrize(
-    "workflow", ["release-quality.yml", "release-quality-rehearsal.yml", "release-promote.yml"]
+    "workflow",
+    ["release-quality.yml", "release-quality-rehearsal.yml", "release-promote.yml", "e2e-mac.yml"],
 )
 def test_no_expression_is_expanded_inside_a_script(workflow):
     data, _ = _workflow(workflow)
@@ -1483,6 +1530,137 @@ def test_the_commands_refuse_a_bad_tag_or_stage(tmp_path, monkeypatch):
         gate = ["gate", "--repo", "o/r", "--release-run", "1", "--workflow", RELEASE_PATH]
         assert rq.main([*gate, "--tag", tag]) == 2
         assert rq.main(["busy", "--repo", "o/r", "--tag", tag]) == 2
+
+
+# ---- the macOS end-to-end job's status on the draft ----
+
+COMMIT = "c0ffee" + "0" * 34
+
+
+def _e2e_status(folder: Path, status="PASS", reasons=(), bind=True, **binding):
+    """The e2e-mac job's status (scripts/ci/e2e_mac.py status) and its binding."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "e2e-mac-status.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "leg": "e2e-mac",
+                "status": status,
+                "reasons": list(reasons),
+                "groups": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    if bind:
+        record = {
+            "schema": 1,
+            "leg": "e2e-mac",
+            "tag": TAG,
+            "commit": COMMIT,
+            "run_id": RUN_ID,
+            "run_attempt": 1,
+            **binding,
+        }
+        (folder / "e2e-mac-binding.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def _judge_e2e(folder, attempt=1, commit=COMMIT):
+    return rq.judge("e2e-mac", folder, tag=TAG, run_id=RUN_ID, run_attempt=attempt, commit=commit)
+
+
+def test_the_e2e_mac_stage_has_one_leg_judged_on_its_status_and_binding(tmp_path):
+    folder = tmp_path / "statuses"
+    statuses, substituted = _judge_e2e(folder)
+    assert [leg for leg, _ in statuses] == ["e2e-mac"]
+    assert statuses[0][1]["status"] == "GATE_RED" and set(substituted) == {"e2e-mac"}
+    assert "e2e-mac-status.json: missing" in statuses[0][1]["reasons"][0]
+    _e2e_status(folder)
+    statuses, substituted = _judge_e2e(folder)
+    assert rq.stage_verdict(statuses) == "PASS" and substituted == {}
+    # The N1 stages never read it.
+    assert "e2e-mac" not in [leg for leg, _ in _judge("n1", folder)[0]]
+
+
+@pytest.mark.parametrize(
+    ("binding", "why"),
+    [
+        ({"tag": "v1.4.9"}, "v1.4.9"),
+        ({"commit": "f" * 40}, "ffffffffffff"),
+        ({"run_id": "1"}, "run 1"),
+        ({"run_attempt": 2}, "attempt 2"),
+        ({"leg": "macos-mlx"}, "macos-mlx"),
+        ({"schema": 2}, "no readable binding"),
+    ],
+)
+def test_an_e2e_mac_status_bound_to_anything_else_is_stale(tmp_path, binding, why):
+    # A test app built from another commit (a tag moved since), another tag,
+    # a later attempt or another run never vouches for this tag.
+    folder = tmp_path / "statuses"
+    _e2e_status(folder, **binding)
+    statuses, substituted = _judge_e2e(folder)
+    assert statuses[0][1]["status"] == "GATE_RED"
+    assert why in substituted["e2e-mac"], substituted
+    assert "e2e-mac-status.json is stale" in statuses[0][1]["reasons"][0]
+
+
+def test_an_e2e_mac_status_without_its_binding_is_red(tmp_path):
+    folder = tmp_path / "statuses"
+    _e2e_status(folder, bind=False)
+    statuses, substituted = _judge_e2e(folder)
+    assert statuses[0][1]["status"] == "GATE_RED" and "e2e-mac" in substituted
+
+
+def test_the_e2e_mac_block_names_the_suites_status_and_its_asset(tmp_path):
+    folder = tmp_path / "statuses"
+    _e2e_status(folder, "GATE_RED", ["group gestures: failed (exit 1)"])
+    statuses, _ = _judge_e2e(folder)
+    block = rq.render("e2e-mac", statuses, tag=TAG, run_url="https://x/runs/1")
+    lines = block.splitlines()
+    assert lines[0] == "<!-- erudi-quality:e2e-mac:start -->"
+    assert lines[-1] == "<!-- erudi-quality:e2e-mac:end -->"
+    assert "macOS end-to-end suite" in lines[1]
+    assert "group gestures: failed (exit 1)" in block
+    assert "`e2e-mac-status.json`" in block and "n1-status" not in block
+    assert block.isascii()
+
+
+def test_the_e2e_mac_annotation_writes_its_status_and_block_on_a_draft(tmp_path):
+    folder = tmp_path / "statuses"
+    _e2e_status(folder)
+    n1_block = rq.render("n1", _judge("n1", tmp_path / "none")[0], tag=TAG)
+    stale = ("e2e-mac-status.json", "0" * 64)
+    api = FakeReleaseApi([_draft(body=f"Notes.\n\n{n1_block}\n", assets=[stale])])
+    code = rq.annotate(api, TAG, "e2e-mac", folder, run_id=RUN_ID, run_attempt=1, commit=COMMIT)
+    assert code == 0
+    writes = _writes(api)
+    assert ("DELETE", 300) in writes
+    posted = {c[1]: c[2] for c in writes if c[0] == "POST"}
+    assert set(posted) == {"e2e-mac-status.json"}
+    assert posted["e2e-mac-status.json"]["status"] == "PASS"
+    (patch,) = [c for c in writes if c[0] == "PATCH"]
+    # Its own block is added; the n1 block is left as it was.
+    assert rq.MARKERS["e2e-mac"][0] in patch[2] and n1_block in patch[2]
+    # Every write comes right after a read that finds the draft.
+    for at, call in enumerate(api.calls):
+        if call[0] != "GET":
+            assert api.calls[at - 1][:2] == ("GET", "release 9"), call
+
+
+def test_the_e2e_mac_annotation_needs_the_tags_commit(tmp_path, monkeypatch):
+    monkeypatch.setattr(rq, "_api", lambda repo: pytest.fail("reached the API"))
+    base = ["annotate", "--repo", "o/r", "--statuses", str(tmp_path), "--run-id", "1"]
+    base += ["--run-attempt", "1", "--tag", TAG, "--stage", "e2e-mac"]
+    assert rq.main(base) == 2
+    assert rq.main([*base, "--commit", "c0ffee"]) == 2
+    render = ["render", "--statuses", str(tmp_path), "--run-id", "1", "--run-attempt", "1"]
+    assert rq.main([*render, "--tag", TAG, "--stage", "e2e-mac"]) == 2
+
+
+def test_the_promotion_does_not_require_the_e2e_mac_status_yet():
+    # The promotion's checks are the two N1 stages' (P14 adds e2e-mac): the
+    # release runs and their stages alone.
+    assert {build["stage"] for build in rq.RELEASES.values()} == {"n1", "cudabundle"}
 
 
 # ---- the gate after a release run, and the promotion's checks ----
