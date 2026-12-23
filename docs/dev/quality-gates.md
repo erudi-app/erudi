@@ -425,7 +425,7 @@ G1 compares the same outputs with the golden ones of the leg and the model, `gol
 
 ### The calibration ledger (`calibration.json`)
 
-`{"schema": 1, "triplets": []}`: no gate is armed until calibrated. A triplet `{"leg", "model", "scenario", "step", "check", "gate"}` names a cell of the plan, a step of its scenario and a check of that step (`n1.plan.ledger_problems`, held by `test_n1_files.py`); calibration arms it (`"gate": true`). The ledger is a policy read from `main`: a run at a tag, a rehearsal or a dispatch on a frozen backend reads `origin/main:backend/tests/quality/calibration.json`, never the tag's copy, so a gate disarmed on `main` after the tag applies without a new tag; a pull request reads its own tree. The status records which ledger it applied.
+`{"schema": 1, "triplets": []}`: no gate is armed until calibrated. A triplet `{"leg", "model", "scenario", "step", "check", "gate"}` names a cell of the plan, a step of its scenario and a check of that step (`n1.plan.ledger_problems`, held by `test_n1_files.py`); calibration arms it (`"gate": true`). The ledger is a policy read from `main`: every run that is not a pull request (a dispatch, a release stage at a tag, a rehearsal) reads `main`'s `backend/tests/quality/calibration.json`, never the tag's copy, so a gate disarmed on `main` after the tag applies without a new tag; a pull request reads its own tree. The status records whether it applied a ledger and how many triplets it armed; the job summary of the leg says which one (below, "N1 in CI").
 
 ### Capacity checks: their controls and the gate candidates
 
@@ -468,6 +468,116 @@ python -m tests.quality.session status --dir $S --models tests/quality/models.js
 Add `-k "not ingest and not kb"` when the data root has no embedding model and none may be downloaded (or copy an e5 snapshot into `$S/root/data/models_cache` first), and `-k "not other_weights"` when a single model is provisioned (M2 switches to another one). A `pin` row gets no tools, so the knowledge-base scenarios that need them are skipped with their reason. `--model` restricts the status to the model provisioned: its best is then `PASS_RESTRICTED` (exit 3), never `PASS`. A gate run provisions `--mode download` (the default) every model `python -m tests.quality.n1.plan --leg <leg> --models` lists, and its status covers the whole matrix.
 
 On the CPU legs the ingestion needs the e5 GGUF the installers ship, which a source checkout holds at `backend/artifacts/kb-embedder/multilingual-e5-small-q8_0.gguf` (a frozen backend in its bundle): a leg without it fails the ingestion step at once, by name.
+
+### N1 in CI (`quality.yml`)
+
+The `n1` jobs of `.github/workflows/quality.yml` play N1 on the hosted runners, on a backend started from the sources of the commit under test, one job per leg: `n1 (ubuntu-cpu)` on `ubuntu-latest`, `n1 (windows-cpu)` on `windows-2022`, `n1 (macos-mlx)` on `macos-15`. None is a required check.
+
+**When.** `scripts/ci/n1_leg.py legs` decides, in the `paths` job:
+
+| Event | Legs | Calibration run |
+|---|---|---|
+| pull request (ready, not a draft) touching the engine surface (`scripts/ci/n1_surface.py`) | `ubuntu-cpu`, `windows-cpu`; `macos-mlx` too when it also touches the MLX surface (`scripts/ci/mlx_surface.py`) | no |
+| pull request off the engine surface (a change to `calibration.json` alone included) | none | — |
+| `workflow_dispatch`, `purpose: run` | every leg (and `mlx-integration`, `hf-mock-contract`) | no |
+| `workflow_dispatch`, `purpose: calibrate` | every leg (no `mlx-integration`, no `hf-mock-contract`) | yes |
+| `push` of a `v*` tag | none (the tag's N1 is the release stage) | — |
+| `workflow_call` (inputs `frozen_from: release:vX.Y.Z`, `stage: n1` or `cudabundle`) | refused (below) | — |
+
+`workflow_call` is the release stages' entry, on the frozen backend of the draft. No job tests a frozen backend yet: the `paths` job checks the inputs, then refuses every call (either input alone runs the check), so a stage never passes on the sources; a dispatch's `frozen_from` is refused the same way. No `schedule` (nothing runs at night) and no `merge_group`. On a pull request the legs are advisory (`continue-on-error`): a red leg is a warning annotation and a red job, never a blocked merge. On a dispatch a leg that is not `PASS` fails the run.
+
+The engine surface is narrow on purpose: what decides how a model is served and read. It holds the llama.cpp submodule and the CPU build scripts, the e5 GGUF conversion, the locks (every requirement change regenerates them), the engines, the model factory and the chat model, the embedder children (`embedder_child.py`, `llama_embedder.py`, `mlx_embedder.py`), the wire contract, the quality engine, session, plan, scenarios, corpus and model matrix, and the N1 tooling (`n1_leg.py`, `n1_surface.py`, `fold_calibration.py`). The rest of the backend (the agent runner, the domains, the core, persistence, the launcher) and this workflow are off it; so is the calibration ledger (arming a gate is a policy change). Any change runs N1 on demand, on its own branch:
+
+```bash
+gh workflow run quality.yml --ref <branch> -f purpose=run
+```
+
+The dispatch runs the branch's workflow file and sources on every leg (and `mlx-integration`), applying `main`'s ledger; read it as you would the pull request's own legs. A change to `quality.yml` is validated that way.
+
+**Cost.** A leg holds a hosted runner up to four hours (its bound) and downloads its models every run (about 3.4 GB per CPU leg, 3 GB on macOS, plus the e5 conversion while its cache misses). Measured on the 30 pull requests before the filter was set: a filter over the whole backend ran N1 on 21 of them, about 50 runs in 8 days, some 9,500 CPU-leg minutes and 390 GB downloaded; the narrow surface runs it on 10 of 30, about half of that. The organisation (GitHub Free) has 20 hosted runners at once, 5 of them macOS, shared with the required checks and the merge queue; on pull requests the legs take at most three of them (below, "Concurrency").
+
+**The jobs.**
+
+| Job | Needs | What it does | Permissions |
+|---|---|---|---|
+| `paths` | — | checks the inputs, decides the legs (`n1_legs`, a matrix) and whether the run is a calibration run (`calibration`: `calibrate` or empty) | `contents: read` |
+| `ledger` | `paths` | picks the ledger the legs apply (`n1_leg.py ledger`): the pull request's own tree, else `main`'s (a sparse checkout of `main`); uploads it with where it came from as the artifact `n1-ledger`; a ledger that cannot be read is not uploaded | `contents: read` |
+| `n1` | `paths`, `ledger` | one leg per matrix entry, below; runs even when `ledger` failed (its status is then `GATE_RED`) | `contents: read` |
+| `calibration` | `paths`, `n1` | on a calibration run only: the fold, below | `contents: read`, `actions: read` |
+
+**A leg.** Each step runs from the repository root under bash (git-bash on Windows); the session folder is `$RUNNER_TEMP/n1-session` (`ERUDI_QUALITY_SESSION`).
+
+1. The clock: the first step records when the job started (`N1_JOB_START`), for the tests' budget. On ubuntu, as `release.yml` does, the leg frees about 20 GB of preinstalled tools it never uses, with `df -h /` before and after.
+2. The venv: backend-ci's dev entrypoint within the leg's prod lock (`scripts/ci/check_backend_lock.py constraints`).
+3. On the CPU legs, what `CPU_Engine`, the embedder and the sentinel run: `backend/artifacts/llama-cpp/cpu/bin/llama-server` and the e5 GGUF. On ubuntu the server is backend-ci's real-server contract build, restored with its exact key (`llama-server-contract-<OS>-<submodule commit>-<build script hash>`, written by backend-ci on `main`) and verified against its digest (`llama_contract_infra.py digest verify`: a mismatch fails the leg); a miss compiles it (`build-llamacpp-cpu-linux.sh`). Windows has no cached build: the leg compiles it with the release's script (`build-llamacpp-cpu-win.ps1`). Either way `llama-server --version` must start. The e5 GGUF is looked up under the smoke gate's key (`e5-gguf-<OS>-<hash>`), but that cache is written on pull request and merge-queue refs only, which neither a dispatch nor another pull request can read: it misses until a writer on `main` exists, and the leg converts the GGUF itself as the smoke gate does, in its own venv from the build lock (bounded at 30 minutes).
+4. `python -m tests.quality.n1.plan --leg <leg>` prints the plan to the log and gives the models (`--models`) and the profiles (`--profiles`).
+5. The session, from `backend/`, with the venv's Python:
+   ```bash
+   python -m tests.quality.session start --leg <leg> --profile <first profile>
+   python -m tests.quality.session provision --models tests/quality/models.json --mode download --model <key> ...
+   # for each profile, the backend restarted between them (`profile <name>`):
+   python -m pytest tests/quality/n1 --confcutdir=tests/quality -m quality -rs -p no:cacheprovider --junitxml=<session>/junit-<profile>.xml
+   ```
+   Every model of the leg is provisioned through the app's own download (`--mode download`). These steps never end the job (`continue-on-error`): what goes wrong is recorded in the session and judged by the status. A start that fails skips the provisioning and the tests; a restart that fails ends the profile loop. Before the tests, `n1_leg.py budget` gives them their bound (below, "Bounds").
+6. Always (`if: always()`), with the runner's own Python (the session is standard library only, so this works when the venv was never made):
+   ```bash
+   python -m tests.quality.session stop
+   python -m tests.quality.session status --models tests/quality/models.json --out <session>/n1-status-<leg>.json --ledger ../n1-ledger/calibration.json
+   ```
+   `stop` first; the status covers the leg's whole matrix, never `--model`, and always applies a ledger (a missing one is `GATE_RED`).
+7. Always: `python scripts/ci/n1_leg.py verdict` reads the status through `read_status` (missing or unreadable: `GATE_RED`), writes the job summary (the status; the ledger applied, where from and how many triplets it arms; the reasons; the infra causes; the alerts, D1b among them; the gates red; the probation count; each run's verdict counts; the bytes provisioned; the seconds each step took) and prints the annotation: an error, or a warning on a pull request, carrying the status and its first reason, plus one warning per alert. It exits 0 for `PASS` only, which is what fails or passes the job. It is told the outcome of the steps before the session (`--before-session`: the requirements, the submodule, the compile, the e5 conversion): when no session started and one of them failed, the network or the toolchain stopped the leg, and the verdict writes an `INFRA` status naming the step over the session's `GATE_RED` ("no quality session was started"). Then `df -h` of the runner's work disk goes to the summary.
+8. On a calibration run: `python scripts/ci/fold_calibration.py record` (below).
+9. Always, the artifacts.
+
+| Artifact | Holds | Kept |
+|---|---|---|
+| `n1-ledger` | the ledger applied (`calibration.json`) and `ledger-source.json` (`source`, `commit`, `armed`) | 14 days |
+| `n1-status-<leg>` | `n1-status-<leg>.json` | 30 days |
+| `n1-session-<leg>` | the session's records (`session.json`, `run-*.json`, `stop-*.json`), the backend's and the sentinel's output, the results, the junit reports, `timings.txt` and `root/logs/`; never the weights nor the database | 14 days |
+| `n1-calibration-<leg>` | the run's calibration record (calibration runs only) | 90 days |
+| `n1-fold` | the fold (calibration runs only) | 90 days |
+
+A re-run attempt replaces each artifact of its leg.
+
+**Bounds.** The job is bounded at 240 minutes and every step has its own bound. The tests step's bound is a deadline: `n1_leg.py budget` gives it what the job has left since the first step, minus `N1_RESERVE_MINUTES` (36: the bounds of every step after the tests, 31, and a margin for the job's own setup), at most `N1_TESTS_MAX_MINUTES` (170), and 0 under 10 minutes (the tests then do not start, and the status names the missing runs). Whatever the steps before took, the stop, the status, the verdict and the uploads run before the job ends. `test_n1_ci.py` computes the reserve from the steps' bounds and holds it. A step that runs out is a red status: its run started without a result, or the model was never provisioned (provisioning is bounded at 60 minutes).
+
+**Caches.** Restore only: no job of the workflow writes a cache entry. A leg restores the newest pip entry backend-ci wrote for its OS, by prefix (`setup-python-<OS>-<arch>-`: `actions/setup-python`'s own key names the OS version on Linux, so no exact match is assumed), the contract's `llama-server` and, once a writer on `main` exists, the e5 GGUF. The N1 weights are not cached: the gate's provisioning *is* the app's download (`--mode download`, a user's row, with its capabilities computed by the app), which a cache cannot feed without testing something else (`--mode pin` switches a catalog row to files on disk, which is not a user's state), and the Actions cache budget goes to `main`'s entries. The leg's job summary shows the seconds the provisioning took and the bytes it brought.
+
+**Concurrency.** A new push to a pull request cancels its previous run. On pull requests each leg has one group across all pull requests (`quality-n1-ubuntu-cpu`, `quality-n1-windows-cpu`; `n1 (macos-mlx)` shares `quality-macos` with `mlx-integration`): one job runs and one waits, and GitHub cancels the waiting one when a third queues. A cancelled job did not run: re-run it by hand, or dispatch on the branch. A dispatch gets groups of its own (and a release stage, once it runs, groups named after its stage, since two stages of one release share its run id), so each dispatch takes one macOS runner for its leg: run calibration dispatches one after the other, not side by side.
+
+**Calibration.** A `calibrate` dispatch on `main` (and, once the release stages run, every tag run) is a calibration run. Each leg records it:
+
+```bash
+python scripts/ci/fold_calibration.py record --session <session> --status <session>/n1-status-<leg>.json \
+  --leg <leg> --kind calibrate --models backend/tests/quality/models.json \
+  --scenarios backend/tests/quality/scenarios --out <session>/n1-calibration-<leg>.json
+```
+
+The record (schema 1) carries the run (kind, leg, run id and attempt, commit, ref, time), the runner's stack (reported, never compared), the leg's status, the pin of each of the leg's models and the hash of each scenario as they were, and one entry per verdict of each result: its status, its measured samples and failures, and per paraphrase the samples measured and failed. A run aborted on a silent backend, or started without its result, is left out and named under `excluded`.
+
+The `calibration` job then fetches the records and folds them against `main`'s ledger, models file and scenarios:
+
+```bash
+python scripts/ci/fold_calibration.py fetch --repo <owner/name> --repository-id <id> \
+  --leg ubuntu-cpu --leg windows-cpu --leg macos-mlx --limit 10 --out records
+python scripts/ci/fold_calibration.py fold --records records --ledger <main>/backend/tests/quality/calibration.json \
+  --models <main>/backend/tests/quality/models.json --scenarios <main>/backend/tests/quality/scenarios \
+  --window 10 --ledger-commit <main commit> --out calibration-fold.json
+```
+
+A record is taken from its run, never on its own word. `fetch` lists the runs through the Actions API (`actions: read`): the `workflow_dispatch` runs of `quality.yml` on `main` and the `push` runs of `release.yml` on a `v*` tag, of this repository (the run and its head), newest first, this run included; it downloads each run's `n1-calibration-<leg>` artifact and stamps the record with the run's own id, attempt, commit, ref, time and kind. A pull request, a fork or a dispatch on another branch may upload an artifact of that name; none is listed. Per leg and source it reads on until 10 records hold verdicts; a record without any (a leg that crashed) is written too and fills no place.
+
+The window is, per leg, the last 10 calibration and tag runs of `main` or a `v*` tag (a run's latest attempt), whose status covers the whole leg and that recorded a verdict; there are no nightly runs to count. A run whose leg recorded no verdict within the window's span is a crash (`crashed_runs`): at a tag, an armed gate that does not run is red, so a crash is a disarm signal for every armed gate of the leg. A record entry counts only when the model's pin and the scenario's hash are `main`'s: a run on other weights or another scenario tested something else (`stale_runs`). Per triplet the fold publishes the runs, the verdicts, the samples measured, the failures, the paraphrases measured, the pass rate, `q_upper` (the upper bound at 95 % of the failure rate per sample: 3/n with no failure, the rule of three; Wilson's score bound otherwise) and `p_verdict` (the probability that the verdict fails at a tag: any failing sample of a Σ check; two of three for a Σ capacity or a Κ check, any under three samples). Then:
+
+- `armable`: at least 5 runs in the window, every verdict a pass (an armed gate whose verdict is `not_measured` is red), no failing sample, every paraphrase of the step measured; a Κ check also needs every sample of those runs measured (5 × the scenario's samples at least). `why` names what is missing;
+- `candidates`: the armable triplets not yet armed, written as ledger triplets (`"gate": true`);
+- `disarm`: armed triplets the window contradicts (a crash of the leg; a failing or `not_measured` verdict; a Κ pass rate under 0.98);
+- `armed_unobserved`: armed triplets no run of the window produced;
+- per leg, the family risk per tag (1 − Π(1 − `p_verdict`)) of the armed triplets and of the armed with the candidates, for the Σ checks and the Κ checks; `sigma_over_budget` above 2 % per leg; the number of Κ gates with `kappa_over_cap` above 8.
+
+The fold arms nothing: arming and disarming are pull requests on `main`'s `calibration.json`, which reruns no leg. It exits 2 when the ledger, the models file or the scenarios cannot be read; a record that cannot be read is ignored and named. To fold by hand, run the same two commands with `GH_TOKEN` set (a token that may read the repository's Actions).
+
+**Reading a run.** Start with each leg's job summary: the status and its first reasons. `GATE_RED` names its causes: an armed gate red (the table), a session that went wrong (start, provision, a capability the app did not grant, a stop not clean, an orphan), nothing judged (a run without its result: the tests step ran out, or pytest-timeout ended the run on Windows; or no budget was left for the tests), a D1b drift (refresh the pin), the ledger not read. `INFRA` names the network causes, after the session's retries and its own probe of the Hub, or the step before the session that failed (the requirements, the submodule, the compile, the e5 conversion). Then the `n1-session-<leg>` artifact: `session.json` (defects, infra, drift), `backend-<n>.log`, the results, and `root/logs/backend.log`.
 
 ## Adding a check
 
