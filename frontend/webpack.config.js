@@ -28,10 +28,8 @@ const mode = isDev ? "development" : "production";
 // this app still mounts with it.
 const optimization = {
   minimizer: [
-    new MinimizerPlugin({
-      minify: MinimizerPlugin.terserMinify,
-      minimizerOptions: { compress: { passes: 2 } },
-    }),
+    // The plugin minifies with terser unless told otherwise.
+    new MinimizerPlugin({ minimizerOptions: { compress: { passes: 2 } } }),
   ],
 };
 
