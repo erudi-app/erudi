@@ -624,9 +624,11 @@ PyInstaller, fails when a frozen `docx/templates` has no `docx/parts` beside it.
 The CUDA legs inject `-c.publish.channel=cuda` (plus a distinct artifact name)
 so the GPU builds feed a separate `cuda` auto-update channel while the CPU
 builds feed the default `latest` channel. The electron-builder step runs in bash
-(git-bash on Windows): `-c.publish.channel=cuda` goes through as is, and the
-artifact name's value is single-quoted so bash keeps `${productName}` literal for
-electron-builder. From PowerShell every `-c.` argument needs quotes (see
+(git-bash on Windows) and, like every step of the action, reads its inputs from
+the environment, never pasted into the script's text: it splits the overrides on
+spaces into an array and passes each word as is, so `${productName}` reaches
+electron-builder literal (a variable's value is never expanded again) and the
+matrix value carries no quotes. From PowerShell every `-c.` argument needs quotes (see
 [Windows (CUDA)](#windows-cuda)). macOS signing and notarization happen
 on the `mac-arm` leg only.
 

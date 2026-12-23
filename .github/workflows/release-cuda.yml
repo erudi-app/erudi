@@ -52,14 +52,14 @@ jobs:
             llama_build: cuda
             # Distinct channel (-> cuda.yml) + distinct artifact name so the two
             # Windows installers never clobber each other's update feed.
-            eb_extra_args: "-c.publish.channel=cuda -c.nsis.artifactName='${productName}-Setup-${version}-cuda.${ext}'"
+            eb_extra_args: "-c.publish.channel=cuda -c.nsis.artifactName=${productName}-Setup-${version}-cuda.${ext}"
           - os: ubuntu-22.04 # x64 CUDA — the `cuda` Linux channel (cuda-linux.yml)
             variant: linux-cuda
             reqs: linux-cuda-prod.txt
             spec: backend.spec
             release_script: release:linux
             llama_build: cuda
-            eb_extra_args: "-c.publish.channel=cuda -c.linux.artifactName='${productName}-${version}-cuda.${ext}'"
+            eb_extra_args: "-c.publish.channel=cuda -c.linux.artifactName=${productName}-${version}-cuda.${ext}"
     runs-on: ${{ matrix.os }}
     steps:
       # A local action is read from the checkout. The submodules: llama.cpp's

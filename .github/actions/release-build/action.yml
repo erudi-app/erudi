@@ -156,8 +156,10 @@ runs:
     # fails on any difference from it, and puts the venv on PATH for the
     # steps that follow (pyinstaller below).
     - name: Install backend dependencies
+      env:
+        REQS: ${{ inputs.reqs }}
       shell: bash
-      run: bash scripts/ci/install_backend_requirements.sh backend/requirements/entrypoints/prod/${{ inputs.reqs }}
+      run: bash scripts/ci/install_backend_requirements.sh "backend/requirements/entrypoints/prod/$REQS"
 
     # ── Windows/Linux: compile llama-server from the submodule. The variant-aware
     #    spec then bundles artifacts/llama-cpp/cpu/bin (cpu legs) or both
@@ -165,13 +167,17 @@ runs:
     #    MLX, so it has no llama-server step.
     - name: Build llama-server (Windows inference binary)
       if: runner.os == 'Windows'
+      env:
+        LLAMA_BUILD: ${{ inputs.llama_build }}
       shell: pwsh
-      run: ./scripts/dev/backend/build-llamacpp-${{ inputs.llama_build }}-win.ps1
+      run: '& "./scripts/dev/backend/build-llamacpp-$($env:LLAMA_BUILD)-win.ps1"'
 
     - name: Build llama-server (Linux inference binary)
       if: runner.os == 'Linux'
+      env:
+        LLAMA_BUILD: ${{ inputs.llama_build }}
       shell: bash
-      run: bash scripts/dev/backend/build-llamacpp-${{ inputs.llama_build }}-linux.sh
+      run: bash "scripts/dev/backend/build-llamacpp-$LLAMA_BUILD-linux.sh"
 
     # The CUDA installers also ship the CPU llama-server: the processor
     # engine ("Processor only" in Settings) runs it, because the CUDA build
@@ -227,8 +233,9 @@ runs:
         # A release build, pinned: nothing in the runner's environment can
         # make the specs compile a smoke build (backend/pyi_build_flags.py).
         ERUDI_SMOKE_BUILD: "0"
+        SPEC: ${{ inputs.spec }}
       shell: bash
-      run: pyinstaller backend/${{ inputs.spec }} --distpath backend/dist
+      run: pyinstaller backend/"$SPEC" --distpath backend/dist
 
     # python-docx reads its default parts through <docx/parts>/../templates/;
     # a bundle without docx/parts/ on disk cannot open a .docx saved without
@@ -510,11 +517,19 @@ runs:
         APPLE_ID: ""
         APPLE_APP_SPECIFIC_PASSWORD: ""
         APPLE_TEAM_ID: ""
-      # `-- ${{ inputs.eb_extra_args }}` forwards per-leg overrides to
-      # electron-builder (empty on the cpu legs; channel + artifactName on the
-      # cuda legs).
+        RELEASE_SCRIPT: ${{ inputs.release_script }}
+        EB_EXTRA_ARGS: ${{ inputs.eb_extra_args }}
+      # The leg's overrides go to electron-builder after `--` (empty on the cpu
+      # legs; channel + artifactName on the cuda legs). Every input reaches a
+      # script through the environment, never pasted into its text: the
+      # overrides are split on spaces into an array, each word passed as is
+      # (`${productName}` stays literal: a variable's value is never expanded
+      # again).
       shell: bash
-      run: npm run ${{ inputs.release_script }} -- ${{ inputs.eb_extra_args }}
+      run: |
+        set -euo pipefail
+        read -r -a overrides <<< "$EB_EXTRA_ARGS"
+        npm run "$RELEASE_SCRIPT" -- ${overrides[@]+"${overrides[@]}"}
 
     # macOS is built, verified, then published, so a signature that does not
     # verify never reaches the draft. The first run signs and notarizes and
