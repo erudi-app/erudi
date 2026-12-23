@@ -20,7 +20,11 @@
 - ``release-quality-rehearsal.yml`` plays the same calls on a published
   release and never writes to it;
 - ``release-promote.yml`` refuses unless every build leg of both release runs
-  of the tag is green, and while a quality stage of the tag runs;
+  of the tag is green, unless every quality status on the draft lets the
+  release go (both stages' legs, the macOS end-to-end job when the tag's suite
+  runs on macOS, the capabilities of the release; INFRA, an upstream drift and
+  a planned capability only with their waiver), and while a quality stage of
+  the tag runs; ``dry_run`` checks all of it and publishes nothing;
 - ``scripts/ci/release_api.py`` (the GitHub API),
   ``scripts/ci/fetch_draft_backend.py`` (an installer fetched, verified and
   unpacked to its frozen backend, the status bound to it) and
@@ -1699,12 +1703,6 @@ def test_the_e2e_mac_annotation_needs_the_tags_commit(tmp_path, monkeypatch):
     assert rq.main([*render, "--tag", TAG, "--stage", "e2e-mac"]) == 2
 
 
-def test_the_promotion_does_not_require_the_e2e_mac_status_yet():
-    # The promotion's checks are the two N1 stages' (P14 adds e2e-mac): the
-    # release runs and their stages alone.
-    assert {build["stage"] for build in rq.RELEASES.values()} == {"n1", "cudabundle"}
-
-
 # ---- the gate after a release run, and the promotion's checks ----
 
 RELEASE_PATH = ".github/workflows/release.yml"
@@ -1874,116 +1872,1023 @@ def test_the_promotion_refuses_when_the_runs_cannot_be_read(monkeypatch):
     assert rq.main(["busy", "--repo", "o/r", "--tag", TAG]) == 1
 
 
-# ---- the promotion requires both stages' statuses on the draft ----
+# ---- the promotion reads what the statuses on the draft say ----
 
 # The release runs ended at BUILT; the stages annotated the draft at ANNOTATED.
 BUILT = "2026-12-23T10:00:00Z"
 ANNOTATED = "2026-12-23T10:30:00Z"
+N1_LEGS = [leg for stage in n1_leg.STAGES.values() for leg in stage]
+# The tag's frontend/e2e/groups.json: its suite runs on macOS, or does not.
+ON_MACOS = {
+    "platforms": ["Linux", "Windows", "macOS"],
+    "groups": {"boot": {"description": "Boot.", "specs": ["boot.spec.js"], "budget_seconds": 60}},
+}
+NOT_ON_MACOS = {**ON_MACOS, "platforms": ["Linux", "Windows"]}
+
+
+def _capability(status="active", release="1.5.0"):
+    return {"description": "A capability.", "release": release, "status": status}
+
+
+# The tag's backend/tests/quality/coverage.json.
+COVERAGE = {
+    "capabilities": {
+        "edit_message": _capability(),
+        "image_memory": _capability(),
+        "older_one": _capability(release="1.4.0"),
+    }
+}
+
+
+def _said(leg, status="PASS", **fields):
+    """A leg's status as `read_status` takes it."""
+    return {
+        "schema": 1,
+        "leg": leg,
+        "status": status,
+        "reasons": [],
+        "gates_red": [],
+        "probation_red": [],
+        "infra": [],
+        "alerts": [],
+        "ledger": {"applied": True, "armed": 0},
+        "matrix": {"pairs": [], "restricted": False},
+        "runs": [],
+        **fields,
+    }
+
+
+def _drifted(leg, model="gemma3-1b", defects=(), armed_model=None, infra=(), verdict="pass"):
+    """The status the quality session writes for a leg where `model` drifted
+    (D1b), computed by the session's own code (status.py)."""
+    clean = {
+        "how": "graceful",
+        "returncode": 0,
+        "shutdown_event": True,
+        "cut_short": False,
+        "orphans": [],
+        "unrequested_exit": False,
+    }
+    state = {
+        "schema": 1,
+        "leg": leg,
+        "runs": [{"index": 0, "profile": "default", "state": "stopped", "stop": clean}],
+        "models": {"qwen3-0.6b": {"row_id": 2}},
+        "infra": list(infra),
+        "defects": list(defects),
+        "drift": [{"model": model, "files": ["w.gguf"], "detail": "moved on"}],
+    }
+    result = {
+        "schema": 1,
+        "leg": leg,
+        "profile": "default",
+        "model": {"id": "qwen3-0.6b"},
+        "scenarios": [
+            {
+                "id": "n1.format.hello",
+                "verdicts": [{"step": "s0", "check": "R2", "class": "sigma", "status": verdict}],
+            }
+        ],
+        "summary": {
+            "pass": int(verdict == "pass"),
+            "fail": 0,
+            "not_measured": int(verdict == "not_measured"),
+            "nothing_ran": False,
+        },
+    }
+    run = {"profile": "default", "model": "qwen3-0.6b", "run_id": "r1", "result": result}
+    armed = set()
+    if armed_model:
+        armed.add((leg, armed_model, "n1.format.hello", "s0", "R2"))
+    return rq.status_module.compute_status(
+        state,
+        [run],
+        armed,
+        ledger_applied=True,
+        matrix=[("qwen3-0.6b", "default"), (model, "default")],
+    )
+
+
+def _json_bytes(payload) -> bytes:
+    return payload if isinstance(payload, bytes) else json.dumps(payload).encode()
 
 
 class FakeDraftApi(FakeReleaseApi):
-    """The draft, and the latest run of each release workflow for the tag."""
+    """The draft, its assets' bytes, and the latest run of each release
+    workflow for the tag."""
 
-    def __init__(self, releases, ended=None):
+    def __init__(self, releases, ended=None, contents=None):
         super().__init__(releases)
         self.ended = {"release.yml": BUILT, "release-cuda.yml": BUILT, **(ended or {})}
+        self.contents = contents or {}
 
     def tag_run(self, workflow, tag):
         self.calls.append(("GET", "tag run", workflow))
         when = self.ended.get(workflow)
         return None if when is None else {"id": 1, "status": "completed", "updated_at": when}
 
+    def download_asset(self, asset_id, dest):
+        self.calls.append(("GET", "asset", asset_id))
+        data = self.contents[asset_id]
+        Path(dest).write_bytes(data)
+        return len(data), hashlib.sha256(data).hexdigest()
 
-def _annotated(stages=("n1", "cudabundle"), legs=None, blocks=None, at=None, ended=None):
+
+def _annotated(
+    stages=("n1", "cudabundle"),
+    legs=None,
+    blocks=None,
+    at=None,
+    ended=None,
+    said=None,
+    e2e=("status", "binding", "block"),
+    e2e_said=None,
+    e2e_at=ANNOTATED,
+    binding=None,
+    tag=TAG,
+):
+    """A draft both stages (`stages`) and the macOS job (`e2e`) annotated:
+    each leg's status says PASS unless `said` names it."""
+    said = said or {}
     names = []
     for stage in stages:
         names += [
-            (f"n1-status-{leg}.json", (at or {}).get(stage, ANNOTATED))
+            (f"n1-status-{leg}.json", (at or {}).get(stage, ANNOTATED), said.get(leg, _said(leg)))
             for leg in n1_leg.STAGES[stage]
         ]
     if legs is not None:
-        names = [(f"n1-status-{leg}.json", ANNOTATED) for leg in legs]
+        names = [(f"n1-status-{leg}.json", ANNOTATED, said.get(leg, _said(leg))) for leg in legs]
+    if "status" in e2e:
+        names.append(("e2e-mac-status.json", e2e_at, e2e_said or _said("e2e-mac")))
+    if "binding" in e2e:
+        record = {
+            "schema": 1,
+            "leg": "e2e-mac",
+            "tag": tag,
+            "commit": COMMIT,
+            "run_id": "77",
+            "run_attempt": 1,
+            **(binding or {}),
+        }
+        names.append(("e2e-mac-binding.json", e2e_at, record))
     body = "Notes."
-    for stage in stages if blocks is None else blocks:
+    if blocks is None:
+        blocks = (*stages, *(("e2e-mac",) if "block" in e2e else ()))
+    for stage in blocks:
         start, end = rq.MARKERS[stage]
         body += f"\n{start}\nblock\n{end}"
     installers = [a for stage in n1_leg.STAGES for a in _installers(stage)]
-    release = _draft(body=body, assets=installers)
-    for i, (name, when) in enumerate(names):
+    release = {**_draft(body=body, assets=installers), "tag_name": tag}
+    contents = {}
+    for i, (name, when, payload) in enumerate(names):
         release["assets"].append({"id": 900 + i, "name": name, "created_at": when})
-    return FakeDraftApi([release], ended=ended)
+        contents[900 + i] = _json_bytes(payload)
+    return FakeDraftApi([release], ended=ended, contents=contents)
 
 
-def _statuses(monkeypatch, capsys, api):
+def _statuses(
+    monkeypatch,
+    capsys,
+    api,
+    tmp_path,
+    *,
+    manifest=ON_MACOS,
+    coverage=COVERAGE,
+    commit=COMMIT,
+    tag=TAG,
+    **waivers,
+):
+    """`statuses` as the promotion runs it: the tag's commit and the two files
+    of its tree it reads (absent when None), and the waivers it was given."""
     monkeypatch.setattr(rq, "_api", lambda repo: api)
-    code = rq.main(["statuses", "--repo", "o/r", "--tag", TAG])
+    tree = Path(tmp_path) / "tag-tree"
+    tree.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for name, content in (("groups.json", manifest), ("coverage.json", coverage)):
+        path = tree / name
+        path.unlink(missing_ok=True)
+        if content is not None:
+            path.write_text(
+                content if isinstance(content, str) else json.dumps(content), encoding="utf-8"
+            )
+        files[name] = str(path)
+    argv = ["statuses", "--repo", "o/r", "--tag", tag, "--commit", commit]
+    argv += ["--manifest", files["groups.json"], "--coverage", files["coverage.json"]]
+    for name in ("waive_infra", "waive_drift", "waive_capability"):
+        argv += [f"--{name.replace('_', '-')}", waivers.get(name, "")]
+    code = rq.main(argv)
     return code, capsys.readouterr().out
 
 
-def test_the_promotion_finds_both_stages_bound_on_the_draft(monkeypatch, capsys):
+def test_the_promotion_passes_when_every_status_on_the_draft_passes(monkeypatch, capsys, tmp_path):
     api = _annotated()
-    code, out = _statuses(monkeypatch, capsys, api)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
     assert code == 0, out
     # It reads; it never writes.
     assert _writes(api) == []
     assert ("GET", "tag run", "release.yml") in api.calls
     assert ("GET", "tag run", "release-cuda.yml") in api.calls
+    # Every status it vouches for was read, the macOS job's and its binding included.
+    read = {c[2] for c in api.calls if c[:2] == ("GET", "asset")}
+    names = {a["id"]: a["name"] for a in api._releases[0]["assets"]}
+    assert {names[i] for i in read} == {
+        *(f"n1-status-{leg}.json" for leg in N1_LEGS),
+        "e2e-mac-status.json",
+        "e2e-mac-binding.json",
+    }
+    assert "::error" not in out
 
 
-def test_the_promotion_refuses_before_the_cuda_stage_has_annotated(monkeypatch, capsys):
+def test_the_promotion_refuses_before_the_cuda_stage_has_annotated(monkeypatch, capsys, tmp_path):
     # The n1 stage annotated while the CUDA legs still built: nothing of
     # cudabundle on the draft yet.
-    code, out = _statuses(monkeypatch, capsys, _annotated(stages=("n1",)))
+    code, out = _statuses(monkeypatch, capsys, _annotated(stages=("n1",)), tmp_path)
     assert code == 1
     for leg in n1_leg.STAGES["cudabundle"]:
         assert f"n1-status-{leg}.json" in out
     assert "cudabundle" in out and "::error" in out
 
 
-def test_the_promotion_refuses_statuses_older_than_their_release_run(monkeypatch, capsys):
+def test_the_promotion_refuses_statuses_older_than_their_release_run(monkeypatch, capsys, tmp_path):
     # A CUDA leg re-run after cudabundle annotated the draft: its release run
     # ended after the statuses were written, and the stage that follows it has
     # not been created yet (`busy` sees nothing). The old statuses judged the
     # installers the re-run replaced.
     api = _annotated(ended={"release-cuda.yml": "2026-12-23T11:00:00Z"})
-    code, out = _statuses(monkeypatch, capsys, api)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
     assert code == 1
     assert "cudabundle" in out and "older than" in out
     assert "stage n1" not in out
 
 
 @pytest.mark.parametrize("created", [None, "", "not a time"])
-def test_a_status_without_a_readable_time_is_stale(monkeypatch, capsys, created):
+def test_a_status_without_a_readable_time_is_stale(monkeypatch, capsys, tmp_path, created):
     api = _annotated()
     (asset,) = [
         a for a in api._releases[0]["assets"] if a["name"] == "n1-status-cudabundle-win.json"
     ]
     asset["created_at"] = created
-    code, out = _statuses(monkeypatch, capsys, api)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
     assert code == 1 and "n1-status-cudabundle-win.json" in out
 
 
-def test_the_promotion_refuses_when_a_release_run_is_gone(monkeypatch, capsys):
+def test_the_promotion_refuses_when_a_release_run_is_gone(monkeypatch, capsys, tmp_path):
     api = _annotated(ended={"release-cuda.yml": None})
-    code, out = _statuses(monkeypatch, capsys, api)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
     assert code == 1 and "release-cuda.yml" in out
 
 
-def test_the_promotion_refuses_a_missing_status_or_block(monkeypatch, capsys):
-    every = [leg for stage in n1_leg.STAGES.values() for leg in stage]
-    code, out = _statuses(monkeypatch, capsys, _annotated(legs=every[1:]))
-    assert code == 1 and f"n1-status-{every[0]}.json" in out
-    code, out = _statuses(monkeypatch, capsys, _annotated(blocks=("n1",)))
+@pytest.mark.parametrize("absent", N1_LEGS)
+def test_the_promotion_refuses_a_missing_status_of_either_stage(
+    monkeypatch, capsys, tmp_path, absent
+):
+    legs = [leg for leg in N1_LEGS if leg != absent]
+    code, out = _statuses(monkeypatch, capsys, _annotated(legs=legs), tmp_path)
+    assert code == 1 and f"n1-status-{absent}.json" in out
+
+
+def test_the_promotion_refuses_a_missing_block(monkeypatch, capsys, tmp_path):
+    code, out = _statuses(monkeypatch, capsys, _annotated(blocks=("n1", "e2e-mac")), tmp_path)
     assert code == 1 and "block" in out and "cudabundle" in out
 
 
-def test_the_promotion_refuses_without_one_release_of_the_tag(monkeypatch, capsys):
-    code, out = _statuses(monkeypatch, capsys, FakeDraftApi([]))
+def test_the_promotion_refuses_without_one_release_of_the_tag(monkeypatch, capsys, tmp_path):
+    code, out = _statuses(monkeypatch, capsys, FakeDraftApi([]), tmp_path)
     assert code == 1 and "0 releases" in out
 
     class Down(FakeDraftApi):
         def releases(self):
             raise rq.release_api.ApiError("connection reset", infra=True)
 
-    code, out = _statuses(monkeypatch, capsys, Down([]))
+    code, out = _statuses(monkeypatch, capsys, Down([]), tmp_path)
     assert code == 1 and "connection reset" in out
+
+
+def test_the_promotion_refuses_when_a_status_cannot_be_downloaded(monkeypatch, capsys, tmp_path):
+    class Cut(FakeDraftApi):
+        def download_asset(self, asset_id, dest):
+            raise rq.release_api.ApiError("connection reset", infra=True)
+
+    api = _annotated()
+    api.__class__ = Cut
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
+    assert code == 1 and "connection reset" in out
+
+
+# -- what each leg's status says --
+
+
+@pytest.mark.parametrize("leg", N1_LEGS)
+def test_a_red_leg_of_either_stage_refuses(monkeypatch, capsys, tmp_path, leg):
+    red = _said(leg, "GATE_RED", reasons=["an armed gate did not pass"])
+    code, out = _statuses(monkeypatch, capsys, _annotated(said={leg: red}), tmp_path)
+    assert code == 1
+    assert leg in out and "GATE_RED" in out and "an armed gate did not pass" in out
+
+
+@pytest.mark.parametrize(
+    "content, why",
+    [
+        (b"{not json", "unreadable"),
+        ({"schema": 2, "leg": "ubuntu-cpu", "status": "PASS"}, "not a status"),
+        ({**_said("windows-cpu")}, "the status of leg windows-cpu"),
+    ],
+)
+def test_a_status_read_as_gate_red_refuses(monkeypatch, capsys, tmp_path, content, why):
+    # Read through read_status: an unreadable status, or another leg's, is GATE_RED.
+    code, out = _statuses(monkeypatch, capsys, _annotated(said={"ubuntu-cpu": content}), tmp_path)
+    assert code == 1 and why in out and "ubuntu-cpu" in out
+
+
+def test_a_restricted_pass_is_never_a_pass(monkeypatch, capsys, tmp_path):
+    # PASS_RESTRICTED: a status over part of the leg's matrix (a local run).
+    restricted = _said(
+        "macos-mlx", "PASS_RESTRICTED", matrix={"pairs": [["m", "default"]], "restricted": True}
+    )
+    code, out = _statuses(monkeypatch, capsys, _annotated(said={"macos-mlx": restricted}), tmp_path)
+    assert code == 1 and "PASS_RESTRICTED" in out and "macos-mlx" in out
+    # A status that says PASS over a restricted matrix is no pass either.
+    lying = _said("macos-mlx", matrix={"pairs": [], "restricted": True})
+    code, out = _statuses(monkeypatch, capsys, _annotated(said={"macos-mlx": lying}), tmp_path)
+    assert code == 1 and "restricted" in out
+
+
+INFRA_STATUS = _said(
+    "windows-cpu", "INFRA", infra=[{"stage": "provision", "detail": "the hub did not answer"}]
+)
+
+
+def test_an_infra_leg_refuses_without_its_waiver(monkeypatch, capsys, tmp_path):
+    api = _annotated(said={"windows-cpu": INFRA_STATUS})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
+    assert code == 1 and "windows-cpu" in out and "waive_infra" in out
+
+
+@pytest.mark.parametrize("ref", ["#123", "https://github.com/o/r/issues/123"])
+def test_an_infra_leg_passes_with_a_waiver_naming_it_and_an_issue(
+    monkeypatch, capsys, tmp_path, ref
+):
+    api = _annotated(said={"windows-cpu": INFRA_STATUS})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra=f"windows-cpu={ref}")
+    assert code == 0, out
+    assert "windows-cpu" in out and ref in out
+
+
+@pytest.mark.parametrize(
+    "waiver, why",
+    [
+        ("windows-cpu", "windows-cpu"),  # no issue
+        ("windows-cpu=", "windows-cpu"),
+        ("windows-cpu=123", "123"),  # not an issue reference
+        ("windows-cpu=#0", "#0"),
+        ("windows-cpu=https://github.com/other/repo/issues/123", "other/repo"),
+        ("windows-cpu=https://github.com/o/r/pull/123", "pull/123"),
+        ("windows-cpu=#1;windows-cpu=#2", "twice"),
+        ("windows=#123", "windows"),  # no such leg
+    ],
+)
+def test_an_infra_waiver_is_parsed_strictly(monkeypatch, capsys, tmp_path, waiver, why):
+    api = _annotated(said={"windows-cpu": INFRA_STATUS})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra=waiver)
+    assert code == 1, out
+    assert "waive_infra" in out and why in out
+
+
+def test_an_infra_waiver_on_a_red_leg_is_refused(monkeypatch, capsys, tmp_path):
+    red = _said("windows-cpu", "GATE_RED", reasons=["an armed gate did not pass"])
+    api = _annotated(said={"windows-cpu": red})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra="windows-cpu=#123")
+    assert code == 1
+    assert "waive_infra" in out and "GATE_RED" in out and "windows-cpu" in out
+
+
+def test_an_infra_waiver_on_a_missing_status_is_refused(monkeypatch, capsys, tmp_path):
+    # A missing status is GATE_RED (read_status), never excused as INFRA.
+    legs = [leg for leg in N1_LEGS if leg != "windows-cpu"]
+    api = _annotated(legs=legs)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra="windows-cpu=#123")
+    assert code == 1 and "waive_infra" in out and "GATE_RED" in out
+
+
+def test_an_infra_waiver_that_matches_nothing_is_refused(monkeypatch, capsys, tmp_path):
+    # Every leg passed: a waiver left over from an earlier attempt never passes silently.
+    code, out = _statuses(
+        monkeypatch, capsys, _annotated(), tmp_path, waive_infra="cudabundle-linux=#9"
+    )
+    assert code == 1 and "cudabundle-linux" in out and "matches nothing" in out
+
+
+def test_one_waiver_per_infra_leg(monkeypatch, capsys, tmp_path):
+    other = {**INFRA_STATUS, "leg": "cudabundle-win"}
+    api = _annotated(said={"windows-cpu": INFRA_STATUS, "cudabundle-win": other})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra="windows-cpu=#1")
+    assert code == 1 and "cudabundle-win" in out
+    waiver = "windows-cpu=#1; cudabundle-win=https://github.com/o/r/issues/2"
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra=waiver)
+    assert code == 0, out
+
+
+# -- an upstream drift (D1b) --
+
+
+def test_a_drift_refuses_without_its_waiver(monkeypatch, capsys, tmp_path):
+    api = _annotated(said={"ubuntu-cpu": _drifted("ubuntu-cpu")})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
+    assert code == 1 and "gemma3-1b" in out and "waive_drift" in out
+
+
+def test_a_drift_passes_with_a_waiver_naming_its_model_and_a_reason(monkeypatch, capsys, tmp_path):
+    # The drifted model was kept out: its matrix pairs and its armed gates did
+    # not run. The waiver covers them, and them alone.
+    drifted = _drifted("ubuntu-cpu", armed_model="gemma3-1b")
+    assert drifted["status"] == "GATE_RED" and drifted["gates_red"]
+    api = _annotated(said={"ubuntu-cpu": drifted})
+    waiver = "gemma3-1b=the 1.5.1 tag refreshes the pin"
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_drift=waiver)
+    assert code == 0, out
+    assert "gemma3-1b" in out and "the 1.5.1 tag refreshes the pin" in out
+
+
+def test_a_drift_waiver_covers_the_model_on_every_leg_it_drifted(monkeypatch, capsys, tmp_path):
+    said = {leg: _drifted(leg) for leg in ("ubuntu-cpu", "windows-cpu", "cudabundle-linux")}
+    code, out = _statuses(
+        monkeypatch, capsys, _annotated(said=said), tmp_path, waive_drift="gemma3-1b=refresh"
+    )
+    assert code == 0, out
+
+
+def test_a_drift_waiver_leaves_any_other_red_red(monkeypatch, capsys, tmp_path):
+    defect = {"stage": "provision", "kind": "app_download_failed", "detail": "a 500"}
+    said = {"ubuntu-cpu": _drifted("ubuntu-cpu", defects=[defect])}
+    code, out = _statuses(
+        monkeypatch, capsys, _annotated(said=said), tmp_path, waive_drift="gemma3-1b=refresh"
+    )
+    assert code == 1 and "app_download_failed" in out
+    # An armed gate of another model that did not run is not the drift's.
+    said = {"ubuntu-cpu": _drifted("ubuntu-cpu", armed_model="qwen3-1.7b")}
+    code, out = _statuses(
+        monkeypatch, capsys, _annotated(said=said), tmp_path, waive_drift="gemma3-1b=refresh"
+    )
+    assert code == 1 and "qwen3-1.7b" in out
+
+
+def test_a_drift_waiver_on_an_infra_leg_still_needs_the_infra_waiver(monkeypatch, capsys, tmp_path):
+    cause = {"stage": "provision", "model": "qwen3-1.7b", "detail": "the hub did not answer"}
+    said = {"ubuntu-cpu": _drifted("ubuntu-cpu", infra=[cause])}
+    api = _annotated(said=said)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_drift="gemma3-1b=refresh")
+    assert code == 1 and "waive_infra" in out
+    code, out = _statuses(
+        monkeypatch,
+        capsys,
+        api,
+        tmp_path,
+        waive_drift="gemma3-1b=refresh",
+        waive_infra="ubuntu-cpu=#5",
+    )
+    assert code == 0, out
+
+
+def test_a_drift_waiver_never_covers_a_red_it_cascaded_to_another_model(
+    monkeypatch, capsys, tmp_path
+):
+    # A scenario of another model that needed the drifted one measures
+    # nothing, with no infra mark: an armed gate of that model is red, and
+    # the waiver, which names the drifted model alone, leaves it red.
+    drifted = _drifted("ubuntu-cpu", armed_model="qwen3-0.6b", verdict="not_measured")
+    assert any(g["model"] == "qwen3-0.6b" for g in drifted["gates_red"])
+    api = _annotated(said={"ubuntu-cpu": drifted})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_drift="gemma3-1b=refresh")
+    assert code == 1 and "qwen3-0.6b" in out and "GATE_RED" in out
+
+
+@pytest.mark.parametrize(
+    "waiver, why",
+    [
+        ("gemma3-1b", "gemma3-1b"),  # no reason
+        ("gemma3-1b=  ", "gemma3-1b"),
+        ("gemma3-1b=a; gemma3-1b=b", "twice"),
+        ("gemma-3=refresh", "gemma-3"),  # no such model in the matrix
+    ],
+)
+def test_a_drift_waiver_is_parsed_strictly(monkeypatch, capsys, tmp_path, waiver, why):
+    api = _annotated(said={"ubuntu-cpu": _drifted("ubuntu-cpu")})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_drift=waiver)
+    assert code == 1 and "waive_drift" in out and why in out
+
+
+def test_a_drift_waiver_that_matches_nothing_is_refused(monkeypatch, capsys, tmp_path):
+    api = _annotated(said={"ubuntu-cpu": _drifted("ubuntu-cpu")})
+    waiver = "gemma3-1b=refresh; qwen3-1.7b=refresh"
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_drift=waiver)
+    assert code == 1 and "qwen3-1.7b" in out and "matches nothing" in out
+
+
+# -- the macOS end-to-end job --
+
+
+@pytest.mark.parametrize("absent", ["status", "binding", "block"])
+def test_the_e2e_mac_status_is_required_when_the_tags_suite_runs_on_macos(
+    monkeypatch, capsys, tmp_path, absent
+):
+    present = tuple(part for part in ("status", "binding", "block") if part != absent)
+    code, out = _statuses(monkeypatch, capsys, _annotated(e2e=present), tmp_path)
+    assert code == 1 and "e2e-mac" in out and "::error" in out
+
+
+def test_the_e2e_mac_status_must_pass(monkeypatch, capsys, tmp_path):
+    red = _said("e2e-mac", "GATE_RED", reasons=["group chat: 2 tests failed"])
+    code, out = _statuses(monkeypatch, capsys, _annotated(e2e_said=red), tmp_path)
+    assert code == 1 and "group chat: 2 tests failed" in out
+
+
+def test_the_e2e_mac_status_is_bound_to_the_commit_the_tag_names_now(monkeypatch, capsys, tmp_path):
+    api = _annotated(binding={"commit": "b" * 40})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
+    assert code == 1 and "e2e-mac" in out and "bbbbbbbbbbbb" in out
+    for other in ({"tag": "v1.4.9"}, {"leg": "n1"}, {"schema": 2}):
+        code, out = _statuses(monkeypatch, capsys, _annotated(binding=other), tmp_path)
+        assert code == 1 and "e2e-mac-binding.json" in out, other
+
+
+def test_the_e2e_mac_status_is_newer_than_the_release_run(monkeypatch, capsys, tmp_path):
+    # A Release re-run starts a new Release quality run, which runs the job again.
+    code, out = _statuses(monkeypatch, capsys, _annotated(e2e_at=BUILT), tmp_path)
+    assert code == 1 and "e2e-mac-status.json" in out and "older than" in out
+
+
+def test_the_e2e_mac_requirement_is_read_from_the_tags_tree(monkeypatch, capsys, tmp_path):
+    # A tag whose suite does not run on macOS needs no status, whatever the
+    # draft holds; the decision is never taken from the draft.
+    api = _annotated(e2e=())
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, manifest=NOT_ON_MACOS)
+    assert code == 0, out
+    assert "e2e-mac" in out
+    # A manifest that cannot be read is a defect of the tag.
+    code, out = _statuses(monkeypatch, capsys, _annotated(), tmp_path, manifest="{broken")
+    assert code == 1 and "groups.json" in out
+
+
+OLD_TAG = "v1.4.9"
+
+
+def test_a_tag_before_1_5_0_may_lack_the_files_of_its_tree(monkeypatch, capsys, tmp_path):
+    # 1.5.0 brought frontend/e2e/groups.json's platforms and coverage.json: an
+    # older tag without them runs no macOS suite and declares no capability.
+    api = _annotated(e2e=(), tag=OLD_TAG)
+    code, out = _statuses(
+        monkeypatch, capsys, api, tmp_path, manifest=None, coverage=None, tag=OLD_TAG
+    )
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("absent", ["manifest", "coverage"])
+@pytest.mark.parametrize("tag", [TAG, "v1.5.0-rc.1", "v1.6.0", "v2.0.0"])
+def test_a_tag_from_1_5_0_on_refuses_without_the_files_of_its_tree(
+    monkeypatch, capsys, tmp_path, absent, tag
+):
+    api = _annotated(tag=tag)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, tag=tag, **{absent: None})
+    name = "frontend/e2e/groups.json" if absent == "manifest" else "coverage.json"
+    assert code == 1 and name in out and "1.5.0" in out
+
+
+def test_a_file_present_in_an_older_tags_tree_is_read(monkeypatch, capsys, tmp_path):
+    # The throwaway tag v1.4.99-rehearsal.1 holds both files: its suite runs
+    # on macOS, so the e2e-mac status is required, though its version is older.
+    tag = "v1.4.99-rehearsal.1"
+    code, out = _statuses(monkeypatch, capsys, _annotated(e2e=(), tag=tag), tmp_path, tag=tag)
+    assert code == 1 and "e2e-mac-status.json" in out
+    code, out = _statuses(monkeypatch, capsys, _annotated(tag=tag), tmp_path, tag=tag)
+    assert code == 0, out
+
+
+def test_an_infra_waiver_for_the_e2e_mac_job(monkeypatch, capsys, tmp_path):
+    # The job writes PASS or GATE_RED: a waiver on its red is refused, and one
+    # on a tag whose suite does not run on macOS matches nothing.
+    red = _said("e2e-mac", "GATE_RED", reasons=["the suite ended before it wrote its result"])
+    api = _annotated(e2e_said=red)
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra="e2e-mac=#7")
+    assert code == 1 and "waive_infra" in out and "GATE_RED" in out
+    api = _annotated(e2e=())
+    code, out = _statuses(
+        monkeypatch, capsys, api, tmp_path, manifest=NOT_ON_MACOS, waive_infra="e2e-mac=#7"
+    )
+    assert code == 1 and "matches nothing" in out
+
+
+# -- the capabilities the release declares --
+
+
+def test_a_planned_capability_of_the_release_refuses(monkeypatch, capsys, tmp_path):
+    coverage = {
+        "capabilities": {**COVERAGE["capabilities"], "image_memory": _capability("planned")}
+    }
+    code, out = _statuses(monkeypatch, capsys, _annotated(), tmp_path, coverage=coverage)
+    assert code == 1 and "image_memory" in out and "planned" in out
+    code, out = _statuses(
+        monkeypatch,
+        capsys,
+        _annotated(),
+        tmp_path,
+        coverage=coverage,
+        waive_capability="image_memory=moved to 1.6.0, its scenarios are not ready",
+    )
+    assert code == 0, out
+    assert "image_memory" in out and "moved to 1.6.0" in out
+
+
+def test_only_the_capabilities_of_the_tags_release_are_required(monkeypatch, capsys, tmp_path):
+    later = {"capabilities": {**COVERAGE["capabilities"], "mcp": _capability("planned", "1.6.0")}}
+    code, out = _statuses(monkeypatch, capsys, _annotated(), tmp_path, coverage=later)
+    assert code == 0, out
+    # A pre-release tag cuts the release of its core version.
+    planned = {"capabilities": {"mcp": _capability("planned", "1.5.0")}}
+    code, out = _statuses(
+        monkeypatch, capsys, _annotated(), tmp_path, coverage=planned, tag="v1.5.0-rc.1"
+    )
+    assert code == 1 and "mcp" in out
+
+
+@pytest.mark.parametrize(
+    "waiver, why",
+    [
+        ("image_memory", "image_memory"),  # no reason
+        ("no_such_capability=reason", "no_such_capability"),
+        ("edit_message=reason", "matches nothing"),  # active already
+        ("older_one=reason", "matches nothing"),  # another release's
+    ],
+)
+def test_a_capability_waiver_is_parsed_strictly(monkeypatch, capsys, tmp_path, waiver, why):
+    code, out = _statuses(monkeypatch, capsys, _annotated(), tmp_path, waive_capability=waiver)
+    assert code == 1 and "waive_capability" in out and why in out
+
+
+def test_an_unreadable_coverage_refuses(monkeypatch, capsys, tmp_path):
+    code, out = _statuses(monkeypatch, capsys, _annotated(), tmp_path, coverage="{broken")
+    assert code == 1 and "coverage.json" in out
+
+
+def test_every_refusal_is_reported_at_once(monkeypatch, capsys, tmp_path):
+    # A dry run shows the whole verdict: one problem never hides the next.
+    red = _said("ubuntu-cpu", "GATE_RED", reasons=["red one"])
+    coverage = {"capabilities": {"mcp": _capability("planned")}}
+    api = _annotated(said={"ubuntu-cpu": red}, e2e=("status", "binding"))
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, coverage=coverage)
+    assert code == 1
+    for what in ("red one", "e2e-mac", "mcp"):
+        assert what in out
+
+
+def test_an_unreadable_release_run_time_is_a_named_refusal(monkeypatch, capsys, tmp_path):
+    # The release.yml run dates the n1 statuses and the e2e-mac one alike.
+    api = _annotated(ended={"release.yml": "not a time"})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path)
+    assert code == 1 and "no release.yml run" in out
+
+
+def test_status_content_never_writes_a_workflow_command(monkeypatch, capsys, tmp_path):
+    # A reason is the status's own text: printed in an ::error line, its line
+    # breaks and percent signs are escaped, so it cannot start a command.
+    reason = "red\n::stop-commands::x\r100%"
+    red = _said("ubuntu-cpu", "GATE_RED", reasons=[reason])
+    infra = _said("windows-cpu", "INFRA", infra=[{"stage": "s", "detail": "hub\n::warning::y"}])
+    api = _annotated(said={"ubuntu-cpu": red, "windows-cpu": infra})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra="windows-cpu=#3")
+    assert code == 1
+    assert "red%0A::stop-commands::x%0D100%25" in out
+    for line in out.splitlines():
+        assert not line.startswith("::stop-commands") and not line.startswith("::warning"), line
+
+
+def test_the_matrix_is_read_only_for_a_drift_waiver(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(rq, "MODELS_FILE", tmp_path / "absent-models.json")
+    code, out = _statuses(monkeypatch, capsys, _annotated(), tmp_path)
+    assert code == 0, out
+    api = _annotated(said={"ubuntu-cpu": _drifted("ubuntu-cpu")})
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_drift="gemma3-1b=refresh")
+    assert code == 1 and "absent-models.json" in out
+
+
+@pytest.mark.parametrize(
+    "value, fields",
+    [
+        ("PASS", {"reasons": ["a red reason"]}),
+        ("PASS", {"gates_red": [{"model": "m", "scenario": "s", "step": "0", "check": "R2"}]}),
+        ("PASS", {"infra": [{"stage": "provision", "detail": "the hub"}]}),
+        ("INFRA", {"reasons": ["a red reason"], "infra": [{"stage": "s", "detail": "d"}]}),
+        (
+            "INFRA",
+            {
+                "gates_red": [{"model": "m", "scenario": "s", "step": "0", "check": "R2"}],
+                "infra": [{"stage": "s", "detail": "d"}],
+            },
+        ),
+        ("INFRA", {"infra": []}),
+    ],
+)
+def test_a_status_that_contradicts_itself_is_gate_red(monkeypatch, capsys, tmp_path, value, fields):
+    # status.py writes PASS with nothing red nor infra, and INFRA with infra
+    # causes and nothing red (n1_leg.py's INFRA likewise): anything else is red.
+    odd = _said("windows-cpu", value, **fields)
+    api = _annotated(said={"windows-cpu": odd})
+    waiver = "windows-cpu=#3" if value == "INFRA" else ""
+    code, out = _statuses(monkeypatch, capsys, api, tmp_path, waive_infra=waiver)
+    assert code == 1 and "windows-cpu" in out and "GATE_RED" in out
+
+
+def test_a_newline_does_not_separate_waivers(monkeypatch, capsys, tmp_path):
+    other = {**INFRA_STATUS, "leg": "cudabundle-win"}
+    api = _annotated(said={"windows-cpu": INFRA_STATUS, "cudabundle-win": other})
+    code, out = _statuses(
+        monkeypatch, capsys, api, tmp_path, waive_infra="windows-cpu=#1\ncudabundle-win=#2"
+    )
+    assert code == 1 and "waive_infra" in out
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_verdict_goes_to_the_job_summary(monkeypatch, capsys, tmp_path, refused):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    said = {"ubuntu-cpu": _said("ubuntu-cpu", "GATE_RED", reasons=["x"])} if refused else None
+    code, _ = _statuses(monkeypatch, capsys, _annotated(said=said), tmp_path)
+    assert code == int(refused)
+    text = summary.read_text(encoding="utf-8")
+    assert ("refuses the promotion" if refused else "lets the release go") in text
+
+
+# -- the promotion workflow --
+
+
+def test_the_promotion_takes_its_waivers_and_dry_run_as_inputs():
+    data, on = _workflow("release-promote.yml")
+    inputs = on["workflow_dispatch"]["inputs"]
+    assert inputs["dry_run"]["type"] == "boolean" and inputs["dry_run"]["default"] is False
+    for name in ("waive_infra", "waive_drift", "waive_capability"):
+        assert inputs[name]["type"] == "string" and inputs[name]["required"] is False
+        assert inputs[name].get("default", "") == ""
+    promote = data["jobs"]["promote"]
+    check = _step(promote, "Check the builds and the stages, right before publishing")
+    # Inputs reach the shell through env, never interpolated into the script.
+    assert "${{" not in check["run"]
+    env = {**promote.get("env", {}), **check.get("env", {})}
+    for name in ("waive_infra", "waive_drift", "waive_capability", "dry_run"):
+        assert env[name.upper()] == f"${{{{ inputs.{name} }}}}", name
+    for name in ("WAIVE_INFRA", "WAIVE_DRIFT", "WAIVE_CAPABILITY"):
+        flag = f"--{name.lower().replace('_', '-')}"
+        assert f'{flag} "${name}"' in check["run"], name
+    # The tag's commit and the two files of its tree the check reads, read in
+    # the same step, right before publishing.
+    run = check["run"]
+    assert 'git fetch --no-tags --depth 1 origin "refs/tags/$TAG"' in run
+    for path in ("frontend/e2e/groups.json", "backend/tests/quality/coverage.json"):
+        assert path in run
+    for flag in ('--commit "$commit"', "--manifest", "--coverage"):
+        assert flag in run
+
+
+def test_a_dry_run_runs_every_check_and_publishes_nothing():
+    data, _ = _workflow("release-promote.yml")
+    promote = data["jobs"]["promote"]
+    # The busy check of the first job does not keep a dry run from the others.
+    assert "inputs.dry_run" in promote["if"] and "needs.quality-stages.result" in promote["if"]
+    publish = _step(promote, "Promote — un-draft the release")
+    assert publish["if"] == "${{ !inputs.dry_run }}"
+    check = _step(promote, "Check the builds and the stages, right before publishing")
+    assert "DRY_RUN" in check["run"]
+    # The only step that writes is the publication.
+    writes = [s.get("name") for s in promote["steps"] if "gh release" in str(s.get("run", ""))]
+    assert writes == ["Promote — un-draft the release"]
+
+
+CHECK_STEP = "Check the builds and the stages, right before publishing"
+PUBLISH_STEP = "Promote — un-draft the release"
+GUARD_STEP = "Refuse a dispatch from another ref than main"
+
+
+def _tools(tmp_path, scripts):
+    """Stand-ins on PATH: {name: shell body}."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in scripts.items():
+        tool = bin_dir / name
+        tool.write_text("#!/bin/sh\n" + body)
+        tool.chmod(0o755)
+    return bin_dir
+
+
+def _bash_step(tmp_path, step, bin_dir, **env):
+    full = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "TAG": TAG,
+        "GITHUB_REPOSITORY": "o/r",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        **env,
+    }
+    return subprocess.run(["bash", "-c", step["run"]], env=full, capture_output=True, text=True)
+
+
+def _run_check(tmp_path, dry_run="false", refuse=(), tree=None, listing_fails=False):
+    """The check step under bash: git serves `tree` ({path: (kind, content)})
+    for the tag's commit, python3 logs each check and the files it is given,
+    and refuses the checks named in `refuse`."""
+    data, _ = _workflow("release-promote.yml")
+    check = _step(data["jobs"]["promote"], CHECK_STEP)
+    store = tmp_path / "tree"
+    store.mkdir()
+    for path, (kind, content) in (tree or {}).items():
+        key = path.replace("/", "_")
+        (store / f"{key}.entry").write_text(f"100644 {kind} {'f' * 40}\t{path}\n")
+        if content is not None:
+            (store / f"{key}.content").write_text(content)
+    log = tmp_path / "log"
+    git = f"""case "$1" in
+  fetch) exit 0 ;;
+  rev-parse) echo {COMMIT} ;;
+  ls-tree) [ "$2" = {COMMIT} ] && [ -z "{"x" if listing_fails else ""}" ] || exit 2
+    f="{store}/$(printf '%s' "$4" | tr / _).entry"; [ -f "$f" ] && cat "$f"; exit 0 ;;
+  show) path="${{2#{COMMIT}:}}"; cat "{store}/$(printf '%s' "$path" | tr / _).content" ;;
+  *) exit 2 ;;
+esac
+"""
+    python = f"""cmd="$2"
+echo "$cmd" >> "{log}"
+if [ "$cmd" = statuses ]; then
+  while [ $# -gt 0 ]; do
+    case "$1" in --manifest|--coverage|--commit)
+      if [ "$1" = --commit ]; then echo "$1 $2" >> "{log}";
+      elif [ -f "$2" ]; then echo "$1 $(cat "$2")" >> "{log}"; else echo "$1 absent" >> "{log}"; fi ;;
+    esac
+    shift
+  done
+fi
+case " {' '.join(refuse)} " in *" $cmd "*) exit 1 ;; esac
+exit 0
+"""
+    bin_dir = _tools(tmp_path, {"git": git, "python3": python})
+    done = _bash_step(
+        tmp_path,
+        check,
+        bin_dir,
+        DRY_RUN=dry_run,
+        WAIVE_INFRA="",
+        WAIVE_DRIFT="",
+        WAIVE_CAPABILITY="",
+    )
+    lines = log.read_text().splitlines() if log.exists() else []
+    return done, lines
+
+
+@needs_bash
+def test_the_check_step_runs_every_check_in_a_dry_run(tmp_path):
+    done, lines = _run_check(tmp_path, dry_run="true", refuse=("builds",))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert [line for line in lines if not line.startswith("--")] == ["builds", "statuses", "busy"]
+    assert "would refuse" in (tmp_path / "summary").read_text()
+
+
+@needs_bash
+@pytest.mark.parametrize("refused", ["builds", "statuses", "busy"])
+def test_a_real_run_stops_at_the_first_refusal(tmp_path, refused):
+    done, lines = _run_check(tmp_path, refuse=(refused,))
+    assert done.returncode == 1, done.stdout + done.stderr
+    ran = [line for line in lines if not line.startswith("--")]
+    assert (
+        ran == ["builds", "statuses", "busy"][: ["builds", "statuses", "busy"].index(refused) + 1]
+    )
+
+
+@needs_bash
+def test_a_real_run_that_passes_hands_the_checked_commit_to_the_publication(tmp_path):
+    done, lines = _run_check(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"--commit {COMMIT}" in lines
+    assert f"commit={COMMIT}" in (tmp_path / "output").read_text().splitlines()
+
+
+@needs_bash
+def test_the_check_step_reads_the_files_of_the_tags_tree(tmp_path):
+    tree = {
+        "frontend/e2e/groups.json": ("blob", '{"platforms": ["macOS"]}'),
+    }
+    done, lines = _run_check(tmp_path, tree=tree)
+    assert done.returncode == 0, done.stdout + done.stderr
+    # The blob is served to statuses; the file the tree lacks stays absent.
+    assert '--manifest {"platforms": ["macOS"]}' in lines
+    assert "--coverage absent" in lines
+
+
+@needs_bash
+@pytest.mark.parametrize("kind", ["tree", "commit"])
+@pytest.mark.parametrize("dry_run", ["true", "false"])
+def test_a_tree_or_a_gitlink_in_place_of_a_file_refuses(tmp_path, kind, dry_run):
+    tree = {"backend/tests/quality/coverage.json": (kind, None)}
+    done, lines = _run_check(tmp_path, dry_run=dry_run, tree=tree)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "::error title=Promotion::backend/tests/quality/coverage.json" in done.stdout
+    assert kind in done.stdout
+    if dry_run == "true":
+        assert "would refuse" in (tmp_path / "summary").read_text()
+    else:
+        assert lines == []  # refused before any check ran
+
+
+@needs_bash
+def test_a_tree_that_cannot_be_listed_refuses(tmp_path):
+    # Never read as a file the tree lacks.
+    done, lines = _run_check(tmp_path, listing_fails=True)
+    assert done.returncode == 1 and lines == []
+    assert "cannot be listed" in done.stdout
+
+
+def _run_publish(tmp_path, remote, checked=COMMIT):
+    data, _ = _workflow("release-promote.yml")
+    publish = _step(data["jobs"]["promote"], PUBLISH_STEP)
+    calls = tmp_path / "gh-calls"
+    git = f"""[ "$1" = ls-remote ] || exit 2
+printf '%s' "{remote}"
+"""
+    gh = f'echo "$@" >> "{calls}"\n'
+    bin_dir = _tools(tmp_path, {"git": git, "gh": gh})
+    done = _bash_step(tmp_path, publish, bin_dir, CHECKED_COMMIT=checked)
+    return done, calls.read_text() if calls.exists() else ""
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "remote",
+    [
+        f"{COMMIT}\trefs/tags/{TAG}\n",  # a lightweight tag
+        f"{'a' * 40}\trefs/tags/{TAG}\n{COMMIT}\trefs/tags/{TAG}^{{}}\n",  # annotated
+    ],
+)
+def test_the_publication_runs_when_the_tag_still_names_the_checked_commit(tmp_path, remote):
+    done, calls = _run_publish(tmp_path, remote)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls.startswith(f"release edit {TAG}")
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "remote",
+    [
+        f"{'b' * 40}\trefs/tags/{TAG}\n",  # moved since the checks
+        f"{COMMIT}\trefs/tags/{TAG}\n{'b' * 40}\trefs/tags/{TAG}^{{}}\n",  # moved, annotated
+        "",  # deleted
+    ],
+)
+def test_the_publication_refuses_a_tag_moved_since_the_checks(tmp_path, remote):
+    done, calls = _run_publish(tmp_path, remote)
+    assert done.returncode == 1
+    assert calls == ""
+    assert "::error title=Promotion::" in done.stdout
+
+
+def test_both_jobs_start_by_refusing_another_ref_than_main():
+    data, _ = _workflow("release-promote.yml")
+    for name, job in data["jobs"].items():
+        first = job["steps"][0]
+        assert first["name"] == GUARD_STEP, name
+        assert "if" not in first and "continue-on-error" not in first, name
+    publish = _step(data["jobs"]["promote"], PUBLISH_STEP)
+    assert publish["env"]["CHECKED_COMMIT"] == "${{ steps.check.outputs.commit }}"
+    assert _step(data["jobs"]["promote"], CHECK_STEP)["id"] == "check"
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "ref, code",
+    [
+        ("refs/heads/main", 0),
+        ("refs/tags/v1.4.2", 1),
+        ("refs/heads/release-old", 1),
+        ("refs/heads/main-old", 1),
+        ("", 1),
+    ],
+)
+def test_the_ref_guard(tmp_path, ref, code):
+    data, _ = _workflow("release-promote.yml")
+    for job in data["jobs"].values():
+        done = _bash_step(tmp_path, job["steps"][0], tmp_path, GITHUB_REF=ref)
+        assert done.returncode == code, done.stdout + done.stderr
+        assert ("::error title=Promotion::" in done.stdout) == bool(code)
+
+
+def test_the_promotion_reads_the_statuses_and_no_quality_report():
+    # The promotion's evidence is the statuses on the draft, read by
+    # `statuses`: no report is uploaded, judged or required at promotion.
+    text = (WORKFLOWS / "release-promote.yml").read_text(encoding="utf-8").lower()
+    assert "report" not in text and "judge" not in text
+    commands = rq._parser()._subparsers._group_actions[0].choices
+    assert set(commands) == {"render", "annotate", "gate", "busy", "builds", "statuses"}
+
+
+def test_a_malformed_status_field_still_refuses_with_its_reason(monkeypatch, capsys, tmp_path):
+    # read_status checks the schema, the status and the leg: the other fields
+    # may be anything, and a malformed one is named, never a crash.
+    odd = _said("ubuntu-cpu", "GATE_RED", reasons="one reason", alerts={"x": 1}, matrix=[1])
+    code, out = _statuses(monkeypatch, capsys, _annotated(said={"ubuntu-cpu": odd}), tmp_path)
+    assert code == 1 and "GATE_RED: one reason" in out

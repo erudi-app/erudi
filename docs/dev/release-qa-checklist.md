@@ -114,8 +114,8 @@ for any red block. A run the runner lost (no status, the block says
 `missing`) is re-run with "Re-run failed jobs" on the `Release quality <tag>`
 run, which rewrites the status and the block. `gh workflow run e2e-mac.yml -f
 tag=<tag>` replays the suite on any tag to investigate, without writing to the
-draft. The promotion does not require this block yet: read it before you
-promote.
+draft. The promotion requires this status `PASS` whenever the tag's suite
+runs on macOS.
 
 ## Why we test the draft as-is (no isolation tooling)
 
@@ -309,27 +309,39 @@ then stays on that channel. So QA must, per release:
 When all assigned artifacts pass:
 
 1. Edit the draft GitHub Release: add the changelog.
-2. Un-draft (publish) by running the **Promote release** workflow (Actions →
-   "Promote release" → Run workflow → enter the tag). It **refuses to promote
-   unless all 5 build legs of the tag went green**: the 3 of its `Release` run
-   (`release.yml`) and the 2 of its `Release CUDA` run (`release-cuda.yml`) —
-   atomic platform parity, so prod never gets version skew or a missing
-   `latest-*.yml` or `cuda*.yml` feed (#115). If a leg failed, re-run it from
-   its release run first, then dispatch again. (For a beta, flag prerelease
-   manually instead.)
-3. Verify an installed older build detects + applies the update end-to-end.
-4. Read the tag's **Backend CI** run: on a tag it always runs the real
+2. Read the tag's **Backend CI** run: on a tag it always runs the real
    `llama-server` contract (the `Real llama-server contract` step of the ubuntu
-   leg), and the release workflows do not wait on it, so a red step there blocks the
-   promotion by hand.
-5. Read both "Quality" blocks of the draft's notes once more: the promote
-   workflow refuses until both stages have written on the draft after their
-   release run last ended (a build leg re-run since makes its stage's statuses
-   stale) and while one of the tag still runs, but does not read what the statuses say, so a stage
-   that is not `PASS` blocks the promotion by hand.
-6. Read the `e2e-mac` block too: the promote workflow does not check it yet,
-   so a block that is not `PASS`, or none on a tag whose suite runs on macOS,
-   blocks the promotion by hand.
+   leg), and neither the release workflows nor the promotion wait on it, so a
+   red step there blocks the promotion by hand.
+3. Run the **Promote release** workflow with `dry_run` ticked first (Actions →
+   "Promote release" → Run workflow, "Use workflow from" left on `main`, enter
+   the tag, tick `dry_run`): it runs every check below and writes the verdict
+   ("would promote" or "would refuse", with every refusal) to its job
+   summary, and publishes nothing. A dispatch from any other ref than `main`
+   is refused.
+4. Un-draft (publish) by running it again without `dry_run`. It **refuses to
+   promote unless all 5 build legs of the tag went green**: the 3 of its
+   `Release` run (`release.yml`) and the 2 of its `Release CUDA` run
+   (`release-cuda.yml`) — atomic platform parity, so prod never gets version
+   skew or a missing `latest-*.yml` or `cuda*.yml` feed (#115). If a leg
+   failed, re-run it from its release run first, then dispatch again. It also
+   refuses unless every quality status on the draft is current and `PASS`
+   (both stages' legs, and the `e2e-mac` job when the tag's suite runs on
+   macOS) and every capability of the release is `active`
+   (`docs/dev/quality-gates.md`, "What the promotion requires"). What is not
+   `PASS` is fixed and re-run, or promoted over with a waiver, an input of the
+   dispatch, entries separated by `;`:
+   - `waive_infra`: `<leg>=<issue>` (`windows-cpu=#123`), a leg whose status is
+     `INFRA`, with the issue that tracks the failure; never a `GATE_RED` leg;
+   - `waive_drift`: `<model>=<reason>`, a model an upstream drift (D1b) kept
+     out, the reason the release may ship without it;
+   - `waive_capability`: `<capability>=<reason>`, a capability of the release
+     that is not `active`.
+   A waiver that matches nothing refuses the promotion: give only the ones
+   the dry run asked for. The release is published only while the tag still
+   names the commit the checks read: a tag moved meanwhile refuses. (For a
+   beta, flag prerelease manually instead.)
+5. Verify an installed older build detects + applies the update end-to-end.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the
 > artifacts built + published, never that inference works on real GPU hardware —
