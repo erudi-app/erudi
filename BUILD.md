@@ -519,7 +519,10 @@ resolved by the backend itself in `src/launcher/runtime_paths.py`.
 | `linux-cpu` | `ubuntu-22.04` | `linux-cpu-prod.txt` | `backend-cpu.spec` | cpu |
 | `linux-cuda` | `ubuntu-22.04` | `linux-cuda-prod.txt` | `backend.spec` | cuda + cpu |
 
-Each leg: checks out with submodules, sets up Python 3.12 and Node 22, installs
+Each leg checks out with submodules and runs the composite action
+`.github/actions/release-build`, the one definition of a leg's steps (the leg
+hands in its matrix values and, on the mac leg alone, the signing secrets): it
+sets up Python 3.12 and Node 22, installs
 the backend requirements locked (below), compiles
 `llama-server` from the submodule (Windows/Linux only; the CUDA legs compile the
 CPU build too, in the same job), runs
@@ -562,9 +565,10 @@ set and ignores them: it must reach `ready`, its `backend.log` must say `seam va
 but seam inactive` (a backend that stopped checking cannot pass by saying nothing) and
 never `inference mock active` nor `inference mock refused` (either means an open lock),
 and no file under `backend/dist`, which electron-builder packages next, may be newer than
-the stamp taken before the boot. The canary is the only step of
-`release.yml` that sets a seam variable, and the freeze step's `ERUDI_SMOKE_BUILD: "0"` is
-the workflow's only mention of the smoke variable (`backend/tests/test_spec_files.py`).
+the stamp taken before the boot. The canary is the only step of the release builds
+that sets a seam variable, and the freeze step's `ERUDI_SMOKE_BUILD: "0"` is their only
+mention of the smoke variable, in the action and the release workflows alike
+(`backend/tests/test_spec_files.py`).
 
 Every leg installs its requirements through
 `scripts/ci/install_backend_requirements.sh`. It creates a fresh venv under

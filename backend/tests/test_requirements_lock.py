@@ -163,14 +163,27 @@ def _workflow(name):
     return yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("workflow", ["release.yml", "app-build-smoke.yml"])
-def test_builds_install_only_through_the_locked_script_before_freezing(workflow):
+def _release_build_steps():
+    import yaml
+
+    path = REPO_ROOT / ".github/actions/release-build/action.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["runs"]["steps"]
+
+
+def _smoke_steps():
     # app-build-smoke's macOS job aliases the steps of its gate job, so one
-    # set of steps stands for every job of both workflows.
+    # set of steps stands for every job of the workflow.
     (steps,) = {
-        id(job["steps"]): job["steps"] for job in _workflow(workflow)["jobs"].values()
+        id(job["steps"]): job["steps"] for job in _workflow("app-build-smoke.yml")["jobs"].values()
     }.values()
+    return steps
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("build", ["release-build", "app-build-smoke"])
+def test_builds_install_only_through_the_locked_script_before_freezing(build):
+    # Every leg of the release workflows runs the release-build action's steps.
+    steps = _release_build_steps() if build == "release-build" else _smoke_steps()
     runs = [step.get("run", "") for step in steps]
     (install,) = [i for i, run in enumerate(runs) if "install_backend_requirements.sh" in run]
     (freeze,) = [i for i, run in enumerate(runs) if run.startswith("pyinstaller ")]

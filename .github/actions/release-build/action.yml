@@ -1,0 +1,516 @@
+name: Release build leg
+description: >-
+  Every step of one leg of the release builds, after the checkout: the backend
+  frozen and checked, the app packaged, signed (macOS) and published to the
+  tag's draft.
+
+# The one definition of a release build leg. release.yml runs it on each of its
+# legs, after `actions/checkout` with the submodules (a local action is read
+# from the checkout), so no leg can drift from another.
+#
+# A composite action reads no `secrets` and no `matrix`: the leg hands in its
+# matrix values and, on the mac leg alone, the signing and notarization
+# secrets; the publish token is the job's own (`github.token`). A shell step
+# names its shell (bash, git-bash on Windows; pwsh for the Windows llama.cpp
+# scripts): the job's `defaults` do not reach into an action.
+inputs:
+  variant:
+    description: "The leg: mac-arm, win-cpu, win-cuda, linux-cpu or linux-cuda."
+    required: true
+  reqs:
+    description: "The prod entrypoint of the leg's lock (backend/requirements/entrypoints/prod/)."
+    required: true
+  spec:
+    description: "The PyInstaller spec (backend/)."
+    required: true
+  release_script:
+    description: "The frontend npm script that packages and publishes (release:win, release:linux, release:mac)."
+    required: true
+  llama_build:
+    description: "The llama-server flavour the leg compiles: cpu, cuda (which compiles the cpu one too), or empty (MLX)."
+    required: false
+    default: ""
+  eb_extra_args:
+    description: "Arguments appended to the electron-builder call (the cuda channel and artifact name)."
+    required: false
+    default: ""
+  csc_link:
+    description: "macOS signing certificate (mac leg only)."
+    required: false
+    default: ""
+  csc_key_password:
+    description: "Its password (mac leg only)."
+    required: false
+    default: ""
+  apple_id:
+    description: "Apple ID for the notarization (mac leg only)."
+    required: false
+    default: ""
+  apple_app_specific_password:
+    description: "Its app-specific password (mac leg only)."
+    required: false
+    default: ""
+  apple_team_id:
+    description: "Apple team (mac leg only)."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.12" # hard pin: pgserver ships cp312 wheels only
+        cache: pip
+        cache-dependency-path: backend/requirements/**/*.txt
+
+    - name: Set up Node.js 22
+      uses: actions/setup-node@v7
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
+    # ── CUDA toolkit (cuda legs only) ────────────────────────────────────────
+    # Needed to COMPILE the CUDA llama-server. Compilation does NOT need a GPU
+    # (only execution does), so this runs fine on the GPU-less runner. The pinned
+    # runners keep the host toolchain in CUDA 12.6.3's supported range — notably
+    # Windows = VS 2022 / MSVC 14.4x (windows-latest drifted to VS 2026 / MSVC
+    # 14.51, which nvcc cannot parse → CMake CUDA compiler-id fails). The install
+    # differs per OS:
+    #   Windows → network install (works as-is).
+    #   Linux   → toolkit-only via apt sub-packages — no driver (the `cuda` meta-
+    #             package's nvidia-driver-560-open/dkms can't configure on a GPU-
+    #             less runner) and, unlike the local `--toolkit` runfile, no multi-
+    #             GB transient extraction that filled the small ubuntu / mid-build.
+    # 12.8 is deliberate, not just "recent": it is the first toolkit whose nvcc
+    # can emit native code for Blackwell (sm_120, the RTX 50 series). Built with
+    # anything older, those cards still work -- the driver JIT-compiles them from
+    # PTX -- but they pay a compile on first load and run Ada-generation code
+    # paths. The build scripts add 120-real only when the toolkit is >= 12.8, so
+    # a contributor on an older 12.x can still build.
+    - name: Install CUDA Toolkit (Windows — network)
+      if: inputs.llama_build == 'cuda' && runner.os == 'Windows'
+      uses: Jimver/cuda-toolkit@v0.2.36
+      with:
+        cuda: "12.8.1"
+        method: network
+    - name: Install CUDA Toolkit (Linux — toolkit-only, no driver)
+      if: inputs.llama_build == 'cuda' && runner.os == 'Linux'
+      uses: Jimver/cuda-toolkit@v0.2.36
+      with:
+        cuda: "12.8.1"
+        method: network
+        # cuda-* compiler + headers, plus the libcublas that ggml-cuda links.
+        sub-packages: '["nvcc", "cudart-dev", "cccl", "nvtx", "nvrtc-dev"]'
+        non-cuda-sub-packages: '["libcublas-dev"]'
+
+    # Headroom insurance for the CUDA compile: drop preinstalled
+    # bloat we never use (~20 GB) so a thin-disk runner can't run out mid-build.
+    - name: Free disk space (Linux CUDA build)
+      if: inputs.llama_build == 'cuda' && runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                    /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+        sudo docker image prune --all --force || true
+        df -h /
+
+    # ── Backend: Python deps + PyInstaller ───────────────────────────────────
+    # The script installs the lock (backend + PyInstaller) into a fresh venv,
+    # fails on any difference from it, and puts the venv on PATH for the
+    # steps that follow (pyinstaller below).
+    - name: Install backend dependencies
+      shell: bash
+      run: bash scripts/ci/install_backend_requirements.sh backend/requirements/entrypoints/prod/${{ inputs.reqs }}
+
+    # ── Windows/Linux: compile llama-server from the submodule. The variant-aware
+    #    spec then bundles artifacts/llama-cpp/cpu/bin (cpu legs) or both
+    #    cuda/bin and cpu/bin (cuda legs) into the frozen backend. mac is
+    #    MLX, so it has no llama-server step.
+    - name: Build llama-server (Windows inference binary)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./scripts/dev/backend/build-llamacpp-${{ inputs.llama_build }}-win.ps1
+
+    - name: Build llama-server (Linux inference binary)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: bash scripts/dev/backend/build-llamacpp-${{ inputs.llama_build }}-linux.sh
+
+    # The CUDA installers also ship the CPU llama-server: the processor
+    # engine ("Processor only" in Settings) runs it, because the CUDA build
+    # initialises the card even with -ngl 0 and does not start at all
+    # without an NVIDIA driver. backend.spec refuses to build the CUDA
+    # variant without both flavours. Compiled here, in the same leg and from
+    # the same checkout, rather than handed over from the cpu legs.
+    - name: Build the CPU llama-server too (Windows CUDA leg)
+      if: inputs.llama_build == 'cuda' && runner.os == 'Windows'
+      shell: pwsh
+      run: ./scripts/dev/backend/build-llamacpp-cpu-win.ps1
+
+    - name: Build the CPU llama-server too (Linux CUDA leg)
+      if: inputs.llama_build == 'cuda' && runner.os == 'Linux'
+      shell: bash
+      run: bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
+
+    # ── Windows/Linux: the KB embedding GGUF the installers bundle (#594).
+    #    Converted reproducibly from the pinned e5 snapshot with the
+    #    converter patch kept in the repo; the script verifies the result
+    #    against its pinned sha256. The conversion runs in its OWN venv,
+    #    installed hash-checked from the per-OS build lock
+    #    (lock/{win,linux}-e5-gguf.txt) and never put on PATH: the app's
+    #    prod lock carries neither sentencepiece nor protobuf, and the
+    #    frozen backend must not inherit conversion packages. Cached per OS
+    #    on the script+patch hash; the produce step still runs on a hit —
+    #    it re-hashes the restored file first, so a corrupt cache entry can
+    #    never reach a release.
+    - name: Restore the KB embedding GGUF (cache)
+      if: inputs.llama_build != ''
+      uses: actions/cache@v6
+      with:
+        path: backend/artifacts/kb-embedder
+        key: e5-gguf-${{ runner.os }}-${{ hashFiles('scripts/dev/backend/build_e5_gguf.py', 'scripts/dev/backend/e5-conversion.patch') }}
+
+    - name: Produce the KB embedding GGUF
+      if: inputs.llama_build != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${RUNNER_OS}" = "Windows" ]; then
+          lock=win-e5-gguf.txt; venv_py=e5-gguf-venv/Scripts/python
+        else
+          lock=linux-e5-gguf.txt; venv_py=e5-gguf-venv/bin/python
+        fi
+        python -m venv e5-gguf-venv
+        "$venv_py" -m pip install --quiet --disable-pip-version-check -r "backend/requirements/lock/$lock" --require-hashes --no-deps
+        "$venv_py" scripts/ci/check_backend_lock.py installed "backend/requirements/lock/$lock"
+        "$venv_py" scripts/dev/backend/build_e5_gguf.py
+
+    - name: Build backend bundle
+      env:
+        # A release build, pinned: nothing in the runner's environment can
+        # make the specs compile a smoke build (backend/pyi_build_flags.py).
+        ERUDI_SMOKE_BUILD: "0"
+      shell: bash
+      run: pyinstaller backend/${{ inputs.spec }} --distpath backend/dist
+
+    # python-docx reads its default parts through <docx/parts>/../templates/;
+    # a bundle without docx/parts/ on disk cannot open a .docx saved without
+    # a styles part (TextEdit): macOS and Linux fail with ENOENT, only
+    # Windows normalises the `..` lexically, and it surfaces when a user
+    # drops such a file (#705). Checked on every leg: it only walks the
+    # frozen tree.
+    - name: Check the frozen backend ships python-docx's default parts
+      shell: bash
+      run: python scripts/ci/check_docx_default_parts.py backend/dist
+
+    # The installer refuses systems below the floor; this refuses a frozen
+    # backend that would not load on the systems the installer accepts.
+    - name: Check the frozen backend's macOS floor
+      if: runner.os == 'macOS'
+      shell: bash
+      run: bash scripts/ci/check_macos_floor.sh backend/dist "$MACOS_FLOOR"
+
+    # backend.spec already refuses to build without llama-server, but it can
+    # only check what it was handed: PyInstaller could still drop the file on
+    # its way into the bundle. Verify the frozen tree on disk before anything
+    # is packaged, so a release can never publish an app that loads a model
+    # and then fails at the first message. mac is MLX and has no such binary,
+    # hence the llama_build guard.
+    #
+    # This checks the copy in backend/dist, which is a different claim from
+    # the one llamacpp-build.yml makes about the compiled artifact: the freeze
+    # copies the file into a new tree and can pick up the wrong flavour, drop
+    # a sibling runtime library, or lose the executable bit.
+    - name: Verify the bundled inference binary
+      if: inputs.llama_build != ''
+      env:
+        LLAMA_FLAVOUR: ${{ inputs.llama_build }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Not `[ ... ] && exe=...`: under `set -e` a false test would exit 1.
+        if [ "${RUNNER_OS}" = "Windows" ]; then
+          exe="llama-server.exe"
+        else
+          exe="llama-server"
+        fi
+        # Each flavour is looked up at its own explicit path. A CUDA bundle
+        # carries two servers (cuda/bin for CUDA_Engine, cpu/bin for the
+        # processor engine), and a bare search by name would be satisfied
+        # by either one.
+        locate() {
+          local matches count
+          matches=$(find backend/dist -type f -path "*/artifacts/llama-cpp/$1/bin/$exe")
+          count=$(printf '%s' "$matches" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly one $exe under artifacts/llama-cpp/$1/bin in the frozen backend, found $count. The $LLAMA_FLAVOUR build would ship without the $1 inference engine; refusing to package." >&2
+            find backend/dist -type d -name "llama-cpp" -exec ls -R {} + >&2 || true
+            return 1
+          fi
+          printf '%s\n' "$matches"
+        }
+        cpu_exe=$(locate cpu)
+        cpu_dir=$(dirname "$cpu_exe")
+        echo "Found the CPU inference binary: $cpu_exe"
+        # The KB embedding GGUF (#594): exactly one copy, byte-identical to
+        # the produced file. Without it every Knowledge Base on this
+        # install would be gated on a download that does not exist.
+        gguf=$(find backend/dist -type f -path "*/artifacts/kb-embedder/multilingual-e5-small-q8_0.gguf")
+        count=$(printf '%s' "$gguf" | grep -c . || true)
+        if [ "$count" -ne 1 ]; then
+          echo "::error::Expected exactly one multilingual-e5-small-q8_0.gguf under artifacts/kb-embedder in the frozen backend, found $count. The Knowledge Base embedder would have no model; refusing to package." >&2
+          exit 1
+        fi
+        frozen_sha=$(sha256sum "$gguf" | cut -d' ' -f1)
+        source_sha=$(sha256sum backend/artifacts/kb-embedder/multilingual-e5-small-q8_0.gguf | cut -d' ' -f1)
+        if [ "$frozen_sha" != "$source_sha" ]; then
+          echo "::error::The frozen KB embedding GGUF differs from the produced file ($frozen_sha != $source_sha); the freeze corrupted it."
+          exit 1
+        fi
+        echo "Found the KB embedding GGUF: $gguf"
+        if [ "$LLAMA_FLAVOUR" = "cuda" ]; then
+          cuda_exe=$(locate cuda)
+          echo "Found the CUDA inference binary: $cuda_exe"
+        elif [ -n "$(find backend/dist -type d -path '*/artifacts/llama-cpp/cuda' -print)" ]; then
+          # The CPU spec ships the CPU flavour alone: a CUDA copy here is the
+          # freeze picking up the wrong flavour.
+          echo "::error::The $LLAMA_FLAVOUR bundle carries a llama-cpp/cuda/bin directory; the CPU installers must not ship the CUDA build."
+          exit 1
+        fi
+        if [ "${RUNNER_OS}" = "Windows" ]; then
+          # The MSVC C++ runtime ships beside each server (#144), so it loads
+          # on a machine without the VC++ redistributable.
+          for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+            if [ ! -f "$cpu_dir/$dll" ]; then
+              echo "::error::$dll is missing next to the CPU llama-server.exe; it would not start on a machine without the VC++ redistributable."
+              ls -la "$cpu_dir"
+              exit 1
+            fi
+          done
+          # A CPU folder holding the CUDA runtime is the CUDA build copied
+          # into the wrong flavour's directory.
+          if [ -f "$cpu_dir/cudart64_12.dll" ]; then
+            echo "::error::cudart64_12.dll sits next to the CPU llama-server.exe: llama-cpp/cpu/bin holds the CUDA build."
+            ls -la "$cpu_dir"
+            exit 1
+          fi
+        fi
+        # The Windows CUDA bundle carries its own CUDA runtime so a user needs
+        # only an NVIDIA driver, never the toolkit. If those DLLs go missing
+        # the installer still builds and then fails to start the engine on
+        # every machine, so treat their absence as a release blocker too.
+        if [ "${RUNNER_OS}" = "Windows" ] && [ "$LLAMA_FLAVOUR" = "cuda" ]; then
+          cuda_dir=$(dirname "$cuda_exe")
+          for dll in cudart64_12.dll cublas64_12.dll cublasLt64_12.dll; do
+            if [ ! -f "$cuda_dir/$dll" ]; then
+              echo "::error::$dll is missing next to the CUDA llama-server.exe; the CUDA build would require the user to install the CUDA toolkit."
+              ls -la "$cuda_dir"
+              exit 1
+            fi
+          done
+          echo "CUDA runtime DLLs present next to the CUDA server."
+        fi
+        # cuBLAS belongs beside the CUDA server alone (cuda/bin). PyInstaller
+        # scans llama-server.exe's imports and, with the toolkit on PATH, can
+        # collect cublas64_12.dll and cublasLt64_12.dll (643 MB) into the top
+        # of _internal as well; nothing in the backend loads them. The spec
+        # strips and guards them; this checks the frozen tree on disk, on
+        # every Windows leg (a CPU bundle carries no cuBLAS at all).
+        if [ "${RUNNER_OS}" = "Windows" ]; then
+          stray=$(find backend/dist -type f -iname 'cublas*.dll' -not -path '*/artifacts/llama-cpp/cuda/bin/*')
+          if [ -n "$stray" ]; then
+            echo "::error::cuBLAS DLL(s) outside artifacts/llama-cpp/cuda/bin in the frozen backend (dead weight, ~750 MB on the CUDA installer):"
+            echo "$stray" >&2
+            exit 1
+          fi
+          echo "No cuBLAS DLL outside cuda/bin."
+        fi
+        # Presence is not startability: `find` matches a filename, and would
+        # be just as happy with a truncated file, a wrong-architecture build,
+        # or one whose libraries do not resolve. So start the bundled copy.
+        # `--version` prints the build header from llama.cpp's common/arg.cpp
+        # and calls exit(0) inside the argument parser, before
+        # llama_backend_init() -- it loads no model and needs no accelerator.
+        #
+        # The CPU copy is started on every leg, the CUDA legs included: it
+        # links no NVIDIA library. The CUDA copy cannot be started here.
+        # ggml compiles its VMM path in by default (GGML_CUDA_NO_VMM is OFF),
+        # so a CUDA build links the CUDA driver library -- libcuda.so.1 on
+        # Linux, nvcuda.dll on Windows -- which ships with the NVIDIA driver
+        # rather than the toolkit. These runners have no driver, so the
+        # loader would fail before main() reads argv, and no choice of
+        # argument avoids that. Linux CUDA gets the next-strongest claim
+        # instead: resolve the bundled copy's dependencies without running
+        # it. Windows CUDA has no equivalent tool here and keeps the DLL
+        # adjacency check above. Either way a CUDA binary is first RUN by
+        # release QA on real hardware (docs/dev/release-qa-checklist.md).
+        #
+        # Same trap as the exe name above, from the other direction: not
+        # `if ! out=$("$cpu_exe" --version)`, because inside that `if` $? is
+        # the status of the negation rather than of the binary. Capture it on
+        # the || branch, which `set -e` also leaves alone.
+        status=0
+        out=$("$cpu_exe" --version 2>&1) || status=$?
+        echo "$out"
+        if [ "$status" -ne 0 ]; then
+          echo "::error::$cpu_exe is bundled but does not start: --version exited $status. Packaging it would ship an app that loads a model and then fails at the first message."
+          exit 1
+        fi
+        # Exit 0 alone is not enough. An empty file with the executable bit
+        # set is run by the shell as an empty script and exits 0, so require
+        # the build header llama.cpp actually prints ("version: <version>
+        # (build <n>, commit <sha>)", on stderr) before calling this a
+        # working binary.
+        if ! echo "$out" | grep -q "^version: "; then
+          echo "::error::$cpu_exe exited 0 but printed no llama.cpp build header, so the bundled file is not a working llama-server."
+          exit 1
+        fi
+        echo "The bundled CPU inference binary starts."
+        if [ "$LLAMA_FLAVOUR" = "cuda" ] && [ "${RUNNER_OS}" = "Linux" ]; then
+          # The CUDA binary cannot be started, but its dependencies can still
+          # be resolved without running it -- and this is the copy where that
+          # matters most. PyInstaller walked a tree and wrote the file into a
+          # new one; if the freeze lost a library the server needs, nothing
+          # else in the pipeline would notice. The DLL adjacency check above
+          # is Windows-only (#449), so this is the only claim the Linux CUDA
+          # copy gets.
+          status=0
+          deps=$(ldd "$cuda_exe" 2>&1) || status=$?
+          echo "$deps"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::ldd could not read $cuda_exe (exit $status): the bundled file is not a usable dynamic executable for this architecture."
+            exit 1
+          fi
+          # grep exits 1 when it matches nothing, which is the passing case.
+          missing=$(echo "$deps" | grep "not found" | grep -v "libcuda\.so\.1") || missing=""
+          if [ -n "$missing" ]; then
+            echo "::error::$cuda_exe has unresolved dependencies beyond the NVIDIA driver library. Packaging it would ship an app whose inference engine cannot load:"
+            echo "$missing"
+            exit 1
+          fi
+          echo "Every dependency of the bundled CUDA binary resolves except libcuda.so.1, which comes from the NVIDIA driver."
+        elif [ "$LLAMA_FLAVOUR" = "cuda" ]; then
+          echo "CUDA build on ${RUNNER_OS}: not started here, because it links nvcuda.dll from the NVIDIA driver and this runner has none. The DLL check above is the claim this leg makes for it; release QA on real hardware is what runs it."
+        fi
+
+    # The specs compile SMOKE_BUILD into the PYZ (backend/pyi_build_flags.py):
+    # False here, where the freeze step pins the build variable off, and a
+    # release leaves src.seams, the package reserved for seam code, out of
+    # its analysis (backend/src/core/build_flags.py). Checked on the frozen
+    # backend of every leg, before anything is packaged or published: its
+    # PYZ table of contents holds the generated flags module with
+    # SMOKE_BUILD=False and no seam module, and `backend --build-flags`
+    # prints SMOKE_BUILD=False, a closed seam lock and no seam module.
+    - name: Check the frozen backend is a release build
+      shell: bash
+      run: |
+        set -euo pipefail
+        exe=backend/dist/backend/backend
+        if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+        python scripts/ci/check_build_flags.py "$exe" --expect-smoke false
+
+    # The canary: the release backend boots with every seam variable set to
+    # a value no seam could use. The lock is closed in a release, so the
+    # lifespan logs that it ignores them (src/core/build_flags.py): the boot
+    # reaches `ready`, and its backend.log (under ERUDI_DATA_ROOT) says
+    # "seam variable set but seam inactive" and never "inference mock
+    # active" nor "inference mock refused" (either would mean an open lock).
+    # Requiring the INFO line keeps a backend that stopped checking from
+    # passing by silence. The only step of the release builds that sets a
+    # seam variable (backend/tests/test_spec_files.py). The boot writes nothing
+    # into backend/dist, which electron-builder packages next: any file
+    # there newer than the stamp fails the step.
+    - name: Canary boot with the seam variables set
+      env:
+        ERUDI_DATA_ROOT: ${{ runner.temp }}/erudi-canary
+        ERUDI_FORCE_CPU: "1"
+        ERUDI_MOCK_INFERENCE_ARGV: '["erudi-canary-must-be-ignored"]'
+        ERUDI_MOCK_MLX_SERVER: erudi-canary-must-be-ignored
+        ERUDI_MOCK_MLX_EMBEDDER: erudi-canary-must-be-ignored
+        ERUDI_MOCK_EMBEDDER_ARGV: '["erudi-canary-must-be-ignored"]'
+        SMOKE_TIMEOUT: "300" # a first boot: the embedded cluster's initdb
+      shell: bash
+      run: |
+        set -euo pipefail
+        exe=backend/dist/backend/backend
+        if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+        stamp="${RUNNER_TEMP}/erudi-canary.stamp"
+        touch "$stamp"
+        python scripts/ci/smoke_boot.py "$exe" --port 27182 \
+          --log-file "$ERUDI_DATA_ROOT/logs/backend.log" \
+          --forbid-in-log "inference mock active" \
+          --forbid-in-log "inference mock refused" \
+          --require-in-log "seam variable set but seam inactive"
+        written=$(find backend/dist -newer "$stamp")
+        if [ -n "$written" ]; then
+          echo "::error::The canary boot wrote into backend/dist, which is packaged next:"
+          echo "$written"
+          exit 1
+        fi
+
+    # ── Frontend: webpack build → electron-builder package + sign + publish ──
+    - name: Install frontend dependencies
+      working-directory: frontend
+      shell: bash
+      run: npm ci
+
+    - name: Sync version from tag
+      working-directory: frontend
+      shell: bash
+      run: |
+        TAG="${GITHUB_REF_NAME#v}"
+        npm version "$TAG" --no-git-tag-version --allow-same-version
+
+    - name: Build, sign and publish (electron-builder)
+      if: inputs.variant != 'mac-arm'
+      working-directory: frontend
+      env:
+        GH_TOKEN: ${{ github.token }}
+        # The Windows and Linux installers stay unsigned for now (SignPath
+        # later): no signing variable reaches electron-builder here.
+        CSC_LINK: ""
+        CSC_KEY_PASSWORD: ""
+        APPLE_ID: ""
+        APPLE_APP_SPECIFIC_PASSWORD: ""
+        APPLE_TEAM_ID: ""
+      # `-- ${{ inputs.eb_extra_args }}` forwards per-leg overrides to
+      # electron-builder (empty on the cpu legs; channel + artifactName on the
+      # cuda legs).
+      shell: bash
+      run: npm run ${{ inputs.release_script }} -- ${{ inputs.eb_extra_args }}
+
+    # macOS is built, verified, then published, so a signature that does not
+    # verify never reaches the draft. The first run signs and notarizes and
+    # publishes nothing; the second packs the DMG and zip from the verified app
+    # (--prepackaged skips electron-builder's pack, signing and notarization
+    # steps, and goes through the same publish pipeline: DMG, zip, blockmaps and
+    # latest-mac.yml).
+    - name: Build and sign (electron-builder, macOS)
+      if: inputs.variant == 'mac-arm'
+      working-directory: frontend
+      env:
+        CSC_LINK: ${{ inputs.csc_link }}
+        CSC_KEY_PASSWORD: ${{ inputs.csc_key_password }}
+        APPLE_ID: ${{ inputs.apple_id }}
+        APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.apple_app_specific_password }}
+        APPLE_TEAM_ID: ${{ inputs.apple_team_id }}
+      shell: bash
+      run: |
+        npm run build
+        npx electron-builder --mac --config electron-builder.yml --publish never
+
+    - name: Verify the macOS app signature
+      if: inputs.variant == 'mac-arm'
+      shell: bash
+      run: bash scripts/ci/check_mac_app_signature.sh --release frontend/dist/mac-arm64/Erudi.app
+
+    - name: Publish the macOS artifacts (electron-builder)
+      if: inputs.variant == 'mac-arm'
+      working-directory: frontend
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: npx electron-builder --mac --config electron-builder.yml --prepackaged dist/mac-arm64/Erudi.app --publish always

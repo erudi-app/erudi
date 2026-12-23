@@ -586,7 +586,7 @@ jobs:
           mkdir -p "$session"
           echo "ERUDI_QUALITY_SESSION=$session" >> "$GITHUB_ENV"
 
-      # As release.yml: drop preinstalled bloat the leg never uses (about
+      # As the release builds: drop preinstalled bloat the leg never uses (about
       # 20 GB) so the models, the venv and the compile fit.
       - name: Free disk space (ubuntu)
         if: runner.os == 'Linux'

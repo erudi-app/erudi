@@ -97,8 +97,8 @@ jobs:
       #    the cache the release workflow shares; on a miss the conversion
       #    fetches the llama.cpp submodule (converter + gguf-py — the smoke
       #    checkout skips submodules) and runs in its OWN venv from the
-      #    per-OS build lock, hash-checked and never on PATH, exactly as in
-      #    release.yml.
+      #    per-OS build lock, hash-checked and never on PATH, exactly as the
+      #    release builds do (.github/actions/release-build).
       - name: Restore the KB embedding GGUF (cache)
         if: runner.os != 'macOS'
         id: e5-gguf-cache

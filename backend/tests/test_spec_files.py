@@ -191,9 +191,9 @@ def test_smoke_workflow_is_the_only_place_that_opts_out():
     """The opt-out belongs to the boot-only gate, never to a release."""
     root = _BACKEND.parent
     smoke = (root / ".github/workflows/app-build-smoke.yml").read_text(encoding="utf-8")
-    release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert "ERUDI_ALLOW_MISSING_INFERENCE_BINARY" in smoke
-    assert "ERUDI_ALLOW_MISSING_INFERENCE_BINARY" not in release
+    for path in _release_files():
+        assert "ERUDI_ALLOW_MISSING_INFERENCE_BINARY" not in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.unit
@@ -238,12 +238,24 @@ def test_release_workflow_rejects_cublas_outside_cuda_bin():
     assert "artifacts/llama-cpp/cuda/bin" in run
 
 
+# The release's build legs: each workflow's job checks out and runs the one
+# composite action that holds every step of a leg (.github/actions/release-build).
+_RELEASE_WORKFLOWS = ("release.yml",)
+_RELEASE_BUILD = ".github/actions/release-build/action.yml"
+
+
+def _release_files():
+    root = _BACKEND.parent
+    return [root / ".github/workflows" / name for name in _RELEASE_WORKFLOWS] + [
+        root / _RELEASE_BUILD
+    ]
+
+
 def _release_steps():
     import yaml  # langchain-core's dependency, in every lock (and meta/dev.txt)
 
-    root = _BACKEND.parent
-    workflow = yaml.safe_load((root / ".github/workflows/release.yml").read_text(encoding="utf-8"))
-    return workflow["jobs"]["build"]["steps"]
+    action = yaml.safe_load((_BACKEND.parent / _RELEASE_BUILD).read_text(encoding="utf-8"))
+    return action["runs"]["steps"]
 
 
 def _step(steps, name):
@@ -262,9 +274,9 @@ def test_release_compiles_the_cpu_flavour_on_the_cuda_legs():
     names = [s.get("name") for s in steps]
     win = _step(steps, "Build the CPU llama-server too (Windows CUDA leg)")
     linux = _step(steps, "Build the CPU llama-server too (Linux CUDA leg)")
-    assert win["if"] == "matrix.llama_build == 'cuda' && runner.os == 'Windows'"
+    assert win["if"] == "inputs.llama_build == 'cuda' && runner.os == 'Windows'"
     assert win["run"].strip() == "./scripts/dev/backend/build-llamacpp-cpu-win.ps1"
-    assert linux["if"] == "matrix.llama_build == 'cuda' && runner.os == 'Linux'"
+    assert linux["if"] == "inputs.llama_build == 'cuda' && runner.os == 'Linux'"
     assert linux["run"].strip() == "bash scripts/dev/backend/build-llamacpp-cpu-linux.sh"
     bundle = names.index("Build backend bundle")
     for step, primary in (
@@ -334,10 +346,13 @@ def test_release_and_smoke_check_the_frozen_bundle_ships_the_docx_parts():
     import yaml
 
     root = _BACKEND.parent
-    for workflow, job in (("release.yml", "build"), ("app-build-smoke.yml", None)):
-        data = yaml.safe_load((root / ".github/workflows" / workflow).read_text(encoding="utf-8"))
-        jobs = data["jobs"]
-        steps = jobs[job]["steps"] if job else next(iter(jobs.values()))["steps"]
+    smoke = yaml.safe_load(
+        (root / ".github/workflows/app-build-smoke.yml").read_text(encoding="utf-8")
+    )
+    for workflow, steps in (
+        (_RELEASE_BUILD, _release_steps()),
+        ("app-build-smoke.yml", next(iter(smoke["jobs"].values()))["steps"]),
+    ):
         names = [s.get("name") for s in steps]
         step = _step(steps, "Check the frozen backend ships python-docx's default parts")
         assert "scripts/ci/check_docx_default_parts.py backend/dist" in step["run"], workflow
@@ -382,11 +397,10 @@ def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes
     assert check["run"].strip() == f"bash {script} frontend/dist/mac-arm64/Erudi.app"
     assert names.index(build["name"]) < names.index(check["name"])
 
-    release = yaml.safe_load((root / ".github/workflows/release.yml").read_text(encoding="utf-8"))
-    steps = release["jobs"]["build"]["steps"]
+    steps = _release_steps()
     names = [s.get("name") for s in steps]
     generic = _step(steps, "Build, sign and publish (electron-builder)")
-    assert generic["if"] == "matrix.variant != 'mac-arm'"
+    assert generic["if"] == "inputs.variant != 'mac-arm'"
     build = _step(steps, "Build and sign (electron-builder, macOS)")
     assert "--publish never" in build["run"]
     assert "--publish always" not in build["run"]
@@ -396,7 +410,7 @@ def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes
     assert "--prepackaged dist/mac-arm64/Erudi.app" in publish["run"]
     assert "--publish always" in publish["run"]
     for step in (build, verify, publish):
-        assert step["if"] == "matrix.variant == 'mac-arm'"
+        assert step["if"] == "inputs.variant == 'mac-arm'"
     assert names.index(build["name"]) < names.index(verify["name"]) < names.index(publish["name"])
 
 
@@ -645,9 +659,10 @@ def test_the_local_build_scripts_check_they_froze_a_release_build(script, freeze
 def test_release_freezes_with_the_smoke_build_variable_pinned_off():
     # Pinned to "0" on the freeze step, so nothing in the runner's environment
     # can turn a release into a smoke build, and named nowhere else.
-    root = _BACKEND.parent
-    text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert text.count("ERUDI_SMOKE_BUILD") == 1
+    (*workflows, action) = _release_files()
+    assert action.read_text(encoding="utf-8").count("ERUDI_SMOKE_BUILD") == 1
+    for workflow in workflows:
+        assert "ERUDI_SMOKE_BUILD" not in workflow.read_text(encoding="utf-8"), workflow.name
     freeze = _step(_release_steps(), "Build backend bundle")
     assert freeze["env"]["ERUDI_SMOKE_BUILD"] == "0"
 
@@ -697,6 +712,7 @@ def test_only_the_smoke_gate_marks_the_packaged_app_as_a_smoke_build():
     }
     scanned = [
         *sorted((root / ".github/workflows").iterdir()),
+        *sorted(p for p in (root / ".github/actions").rglob("*") if p.is_file()),
         *sorted(
             p for p in (root / "scripts").rglob("*") if p.is_file() and "__pycache__" not in p.parts
         ),
@@ -704,6 +720,7 @@ def test_only_the_smoke_gate_marks_the_packaged_app_as_a_smoke_build():
         root / "frontend/package.json",
     ]
     assert root / ".github/workflows/release.yml" in scanned
+    assert root / _RELEASE_BUILD in scanned
     for path in scanned:
         relative = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -719,17 +736,17 @@ def _mentions(step, needle):
 
 @pytest.mark.unit
 def test_only_the_canary_sets_seam_variables_in_release():
-    workflow = _workflow("release.yml")
-    for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
-        assert variable not in str(workflow.get("env", {}))
-    for job_name, job in workflow["jobs"].items():
+    # The release workflows set none (their jobs only check out and run the
+    # build action); in the action, the canary is the only step that does.
+    for name in _RELEASE_WORKFLOWS:
+        text = (_BACKEND.parent / ".github/workflows" / name).read_text(encoding="utf-8")
         for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
-            assert variable not in str(job.get("env", {})), job_name
-        for step in job["steps"]:
-            if step.get("name") == "Canary boot with the seam variables set":
-                continue
-            for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
-                assert not _mentions(step, variable), (job_name, step.get("name"))
+            assert variable not in text, (name, variable)
+    for step in _release_steps():
+        if step.get("name") == "Canary boot with the seam variables set":
+            continue
+        for variable in (*_SEAM_VARIABLES, "ERUDI_MOCK_"):
+            assert not _mentions(step, variable), step.get("name")
 
 
 @pytest.mark.unit

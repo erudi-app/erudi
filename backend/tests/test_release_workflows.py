@@ -435,6 +435,108 @@ def test_the_rehearsal_tag_fails_closed(tmp_path):
         assert _input_check(*check, tmp_path, TAG=tag).returncode != 0, repr(tag)
 
 
+# ======================= the build legs =======================
+
+# Every step of a build leg lives in one composite action; each release
+# workflow's build job checks out and runs it, so no leg can drift from another.
+RELEASE_WORKFLOWS = ("release.yml",)
+RELEASE_BUILD = ".github/actions/release-build"
+LEG_INPUTS = ("variant", "reqs", "spec", "release_script", "llama_build", "eb_extra_args")
+# The macOS signing and notarization secrets, handed to the action by the mac leg only.
+SIGNING = {
+    "csc_link": "CSC_LINK",
+    "csc_key_password": "CSC_KEY_PASSWORD",
+    "apple_id": "APPLE_ID",
+    "apple_app_specific_password": "APPLE_ID_PASSWORD",
+    "apple_team_id": "APPLE_TEAM_ID",
+}
+
+
+def _action():
+    return yaml.safe_load((REPO_ROOT / RELEASE_BUILD / "action.yml").read_text(encoding="utf-8"))
+
+
+def _build_jobs():
+    """(workflow, job name, job) for every job of the release workflows."""
+    for workflow in RELEASE_WORKFLOWS:
+        data, _ = _workflow(workflow)
+        for name, job in data["jobs"].items():
+            yield workflow, name, job
+
+
+def _legs(job):
+    return job["strategy"]["matrix"]["include"]
+
+
+def test_every_build_leg_checks_out_then_runs_the_release_build_action():
+    for workflow, name, job in _build_jobs():
+        where = f"{workflow}: {name}"
+        assert job["strategy"]["fail-fast"] is False, where
+        assert job["runs-on"] == "${{ matrix.os }}", where
+        checkout, build = job["steps"]
+        assert checkout["uses"].startswith("actions/checkout@"), where
+        # llama.cpp's source, for the inference binary of the Windows and Linux legs.
+        assert checkout["with"] == {"submodules": "recursive"}, where
+        assert build["uses"] == f"./{RELEASE_BUILD}", where
+        given = build["with"]
+        for key in LEG_INPUTS:
+            assert given.pop(key) == f"${{{{ matrix.{key} }}}}", (where, key)
+        mac = [leg for leg in _legs(job) if leg["variant"] == "mac-arm"]
+        if not mac:
+            assert given == {}, f"{where}: no mac leg, no signing secret"
+            continue
+        assert given == {
+            key: f"${{{{ matrix.variant == 'mac-arm' && secrets.{secret} || '' }}}}"
+            for key, secret in SIGNING.items()
+        }, where
+
+
+def test_every_leg_gives_the_action_what_it_reads():
+    action = _action()
+    assert action["runs"]["using"] == "composite"
+    declared = action["inputs"]
+    assert set(declared) == {*LEG_INPUTS, *SIGNING}
+    for key in ("variant", "reqs", "spec", "release_script"):
+        assert declared[key]["required"] is True, key
+    for _, name, job in _build_jobs():
+        for leg in _legs(job):
+            assert {"os", "variant", "reqs", "spec", "release_script", "eb_extra_args"} <= set(
+                leg
+            ), (name, leg)
+            assert set(leg) <= {"os", *LEG_INPUTS}, (name, leg)
+            assert leg.get("llama_build", "") in ("", "cpu", "cuda"), (name, leg)
+
+
+def test_the_signing_secrets_reach_the_mac_steps_alone():
+    # A composite action reads no `secrets`: the leg hands them in, and only the
+    # steps of the mac leg read them.
+    for step in _action()["runs"]["steps"]:
+        text = json.dumps(step)
+        if step.get("if") == "inputs.variant == 'mac-arm'":
+            continue
+        for key in SIGNING:
+            assert f"inputs.{key}" not in text, step.get("name")
+    # A shell step of a composite action has no default shell.
+    for step in _action()["runs"]["steps"]:
+        if "run" in step:
+            assert step.get("shell") in ("bash", "pwsh"), step.get("name")
+
+
+def test_the_build_action_runs_every_release_check_on_every_leg():
+    # The checks that hold whatever the leg: none may be skipped on one.
+    steps = {s.get("name"): s for s in _action()["runs"]["steps"]}
+    for name in (
+        "Install backend dependencies",
+        "Build backend bundle",
+        "Check the frozen backend ships python-docx's default parts",
+        "Check the frozen backend is a release build",
+        "Canary boot with the seam variables set",
+    ):
+        assert "if" not in steps[name], name
+    # The three inference-binary checks run on every leg that ships llama-server.
+    assert steps["Verify the bundled inference binary"]["if"] == "inputs.llama_build != ''"
+
+
 # ======================= the release API =======================
 
 release_api = _load("scripts/ci/release_api.py")

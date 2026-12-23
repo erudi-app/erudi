@@ -74,9 +74,9 @@ jobs:
           python-version: "3.12"
 
       # Compiling needs the toolkit but NOT a GPU, so a GPU-less runner is fine.
-      # Kept in step with release.yml: 12.8 is the first toolkit whose nvcc can
-      # emit native code for Blackwell (sm_120), which the build scripts add
-      # only when they detect >= 12.8.
+      # Kept in step with the release builds (.github/actions/release-build):
+      # 12.8 is the first toolkit whose nvcc can emit native code for Blackwell
+      # (sm_120), which the build scripts add only when they detect >= 12.8.
       - name: Install CUDA Toolkit (Windows)
         if: matrix.cuda && runner.os == 'Windows'
         uses: Jimver/cuda-toolkit@v0.2.36
