@@ -18,6 +18,8 @@ one of them.
 """
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -211,3 +213,23 @@ def test_backend_ci_runs_every_test_file_in_exactly_one_tests_step():
     assert loop in rest
     assert "-m pytest tests/ ${{ matrix.fail_fast }}" in rest
     assert '--ignore=tests/e2e "${ignored[@]}"' in rest
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("group", ["PROCESS_TREE_TESTS", "POSTMASTER_TESTS"])
+def test_each_tests_step_of_its_own_selects_at_least_one_test(group):
+    """A step whose files select no test under the CI marker expression
+    fails (pytest exits 5): the group would be stale, not empty."""
+    gate = _load("backend-ci.yml")["jobs"]["backend-ci"]
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
+        + ["-m", "not mlx_only and not quality", *_expand(gate["env"][group])],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    # `N tests collected`, or `N/M tests collected (K deselected)`.
+    selected = re.search(r"^(\d+)(?:/\d+)? tests? collected", done.stdout, re.MULTILINE)
+    assert selected and int(selected.group(1)) > 0, done.stdout[-500:]

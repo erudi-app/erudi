@@ -165,7 +165,8 @@ jobs:
       # file of the other two. A hosted runner that loses its connection to
       # GitHub ends the job with no log at all; the step left in progress then
       # says which group was running. A failed step skips the next ones, as
-      # `-x` stops one run.
+      # `-x` stops one run. A group whose files select no test fails its step
+      # (pytest exits 5): the same test checks each selects at least one.
       - name: Tests (process trees)
         run: |
           cd backend
