@@ -957,6 +957,7 @@ def test_the_macos_e2e_environment_runs_the_mlx_engine_on_the_mlx_seams(tmp_path
     assert env["ERUDI_DISABLE_AUTOUPDATE"] == "1"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
 def test_the_macos_e2e_launch_overrides_a_forced_processor_engine(tmp_path, monkeypatch, capsys):
     command, seen_file = _command(tmp_path)
     monkeypatch.setenv("ERUDI_FORCE_CPU", "1")
