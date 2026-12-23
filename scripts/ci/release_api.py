@@ -211,8 +211,12 @@ class ReleaseApi:
         url = f"{base}?{urllib.parse.urlencode({'name': name})}"
         self._call(self._request("POST", url, data, content_type=content_type))
 
-    def update_body(self, release_id: int, body: str) -> None:
-        self._json("PATCH", f"/repos/{self.repo}/releases/{int(release_id)}", {"body": body})
+    def update_body(self, release_id: int, body: str, tag: str) -> None:
+        """The release's notes. The edit names the tag: GitHub drops the tag of a
+        draft release whose PATCH does not name it (it turns `untagged-...`), and
+        no lookup by tag finds the draft again."""
+        payload = {"body": body, "tag_name": tag}
+        self._json("PATCH", f"/repos/{self.repo}/releases/{int(release_id)}", payload)
 
 
 def from_environment(repo: str) -> ReleaseApi:

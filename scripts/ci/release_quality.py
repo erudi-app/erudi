@@ -518,7 +518,7 @@ def annotate(
             _command("error", "Quality annotation", f"{exc}: the notes are left as they are")
             return RED
         draft_now()
-        api.update_body(release["id"], body)
+        api.update_body(release["id"], body, tag)
     except _Published:
         _command(
             "error",

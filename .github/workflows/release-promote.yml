@@ -189,5 +189,6 @@ jobs:
             echo "::error title=Promotion::the tag $TAG now names ${now:-no commit}, not the commit the checks read (${CHECKED_COMMIT:-none}): nothing is published; dispatch again"
             exit 1
           fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          # --tag: GitHub drops the tag of a draft whose edit does not name it.
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --tag "$TAG" --draft=false
           echo "✅ Promoted $TAG — latest*.yml feeds are live; clients auto-update within their channel."
