@@ -1,10 +1,17 @@
-"""The Actions cache budget: one writer on `main`, readers everywhere else.
+"""The Actions cache budget: one writer per cache on `main`, readers everywhere else.
 
-- `cache-warmer.yml` runs on every push to `main` and is the only workflow
-  that writes a cache entry: pip and npm per runner (the macOS leg only when
-  its keys moved or its entry is gone), the e5 GGUF (Linux, Windows) and the
-  contract's `llama-server` (Linux, with its sha256). In the same run it
-  purges `main`'s superseded entries and every merge-queue and tag entry.
+- `cache-warmer.yml` runs on every push to `main` and writes every cache but
+  one: pip and npm per runner (the macOS leg only when its keys moved or its
+  entry is gone), the e5 GGUF (Linux, Windows) and the contract's
+  `llama-server` (Linux, with its sha256). In the same run it purges `main`'s
+  superseded entries (the CUDA compile cache's included) and every
+  merge-queue and tag entry.
+- `cuda-compile-cache.yml` writes the CUDA compile cache (ccache, Windows and
+  Linux) and nothing else: on a push to `main` that changes one of its
+  inputs (the llama.cpp pin, the CUDA build scripts, the pinned ccache, the
+  key script), compiled on a lookup miss only, cold, with the release's
+  toolchain. The warmer never compiles it. The release's CUDA legs restore it
+  (by prefix too) and compile through ccache; no other leg names it.
 - Every other workflow, the merge queue, pull requests and tags included,
   restores (`actions/cache/restore`) and never saves, and so does every local
   composite action (the release legs' steps, .github/actions/release-build); no `cache:` input on
@@ -20,6 +27,7 @@
   queue already tested are gone (`test_ci_merge_queue_legs.py`).
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -36,9 +44,14 @@ pytestmark = pytest.mark.unit
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 ACTIONS = WORKFLOWS.parent / "actions"
 WARMER = "cache-warmer.yml"
+CUDA_WRITER = "cuda-compile-cache.yml"
 CLEANUP = "actions-cache-cleanup.yml"
-CACHES = ("pip", "npm", "e5_gguf", "llama_server")
-PREFIXED = ("pip", "npm")
+RELEASE_BUILD = "actions/release-build/action.yml"
+WARMED = ("pip", "npm", "e5_gguf", "llama_server")
+CACHES = (*WARMED, "ccache_cuda")
+PREFIXED = ("pip", "npm", "ccache_cuda")
+# Which workflow saves which cache: one writer each.
+WRITERS = {WARMER: set(WARMED), CUDA_WRITER: {"ccache_cuda"}}
 KEYS_RUN = 'python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH"'
 
 
@@ -110,13 +123,23 @@ def test_the_composite_actions_are_walked_too():
     assert "release.yml" in walked and "release-cuda.yml" in walked
 
 
-def test_only_the_warmer_saves_a_cache():
+def test_each_cache_has_one_writer_on_main():
+    saved: dict[str, set] = {}
     for name, job_id, job, step in _cache_steps():
         uses = _uses(step)
-        if name == WARMER:
-            assert uses.startswith(("actions/cache/restore@", "actions/cache/save@")), step
+        if uses.startswith("actions/cache/save@"):
+            saved.setdefault(name, set()).add(_key_name(step["with"]["key"]))
         else:
             assert uses.startswith("actions/cache/restore@"), (name, job_id, step.get("name"))
+    assert saved == WRITERS
+
+
+def test_the_warmer_never_compiles_the_cuda_compile_cache():
+    # A full CUDA compile takes hours: it belongs to its own writer, never to
+    # the run every merge starts.
+    text = (WORKFLOWS / WARMER).read_text(encoding="utf-8")
+    for word in ("ccache", "build-llamacpp-cuda", "Jimver/cuda-toolkit"):
+        assert word not in text, word
 
 
 # Actions that save to the Actions cache on their own, and the input that
@@ -170,7 +193,7 @@ def test_the_warmer_saves_each_cache_only_on_a_lookup_miss():
     saves = {
         _key_name(s["with"]["key"]): s for s in steps if _uses(s).startswith("actions/cache/save@")
     }
-    assert set(saves) == set(CACHES) == set(lookups)
+    assert set(saves) == set(WARMED) == set(lookups)
     for cache, save in saves.items():
         assert f"steps.{lookups[cache]}.outputs.cache-hit != 'true'" in save["if"], cache
 
@@ -179,7 +202,7 @@ def test_every_restored_cache_has_its_writer():
     restored = {
         _key_name(step["with"]["key"])
         for name, _, _, step in _cache_steps()
-        if name != WARMER and _uses(step).startswith("actions/cache/restore@")
+        if name not in WRITERS and _uses(step).startswith("actions/cache/restore@")
     }
     assert restored == set(CACHES)
 
@@ -216,13 +239,14 @@ def test_each_cache_has_one_path_everywhere():
             "backend/artifacts/llama-cpp/cpu/bin/llama-server\n"
             "backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256"
         },
+        "ccache_cuda": {CCACHE_DIR},
     }
 
 
 def test_the_cache_folders_are_found_the_same_way_everywhere():
     for name, job_id, job, step in _cache_steps():
         cache = _key_name(step["with"]["key"])
-        if cache not in PREFIXED:
+        if cache not in ("pip", "npm"):
             continue
         ids = [s.get("id") for s in job["steps"]]
         folder = job["steps"][ids.index(f"{cache}-cache")]["run"]
@@ -344,6 +368,325 @@ def test_the_purge_runs_after_the_legs_even_when_none_ran():
     (run,) = [s for s in purge["steps"] if "actions_cache.py purge" in s.get("run", "")]
     assert run["env"]["KEYS"] == "${{ needs.plan.outputs.keys }}"
     assert '--keys "$KEYS"' in run["run"]
+
+
+# -------------------------------------------------- the CUDA compile cache
+
+CCACHE_DIR = "${{ runner.temp }}/ccache-cuda"
+LAUNCHER = "${{ steps.ccache.outputs.path }}"
+# What the CUDA compiles run with, in the writer and in the release alike:
+# ccache as CMake's launcher of every language the build compiles (nvcc
+# included), the compiler checked by content (its mtime differs on every
+# fresh runner, so `mtime` would miss everything) and a bounded entry: 1 GB
+# per OS, so even two entries per OS (a superseded one and its successor)
+# and the warmer's 3 to 4 GB stay under the repository's 10 GB.
+CCACHE_ENV = {
+    "CMAKE_C_COMPILER_LAUNCHER": LAUNCHER,
+    "CMAKE_CXX_COMPILER_LAUNCHER": LAUNCHER,
+    "CMAKE_CUDA_COMPILER_LAUNCHER": LAUNCHER,
+    "CCACHE_DIR": CCACHE_DIR,
+    "CCACHE_COMPILERCHECK": "content",
+    "CCACHE_MAXSIZE": "1G",
+}
+CUDA_COMPILES = {
+    "Build the CUDA llama-server (Windows CUDA leg)": (
+        "Windows",
+        "pwsh",
+        "./scripts/dev/backend/build-llamacpp-cuda-win.ps1",
+    ),
+    "Build the CUDA llama-server (Linux CUDA leg)": (
+        "Linux",
+        "bash",
+        "bash scripts/dev/backend/build-llamacpp-cuda-linux.sh",
+    ),
+}
+CCACHE_REPORT = "Report the CUDA compile cache"
+# The steps the writer runs exactly as the release's CUDA legs do: the same
+# toolkit, the same toolchain (the lock's cmake on Windows), the same ccache,
+# the same compile. A hit needs the same compiler and the same command line.
+SHARED = (
+    "Install CUDA Toolkit (Windows — network)",
+    "Install CUDA Toolkit (Linux — toolkit-only, no driver)",
+    "Free disk space (Linux CUDA build)",
+    "Install backend dependencies",
+    "Install ccache",
+    *CUDA_COMPILES,
+    CCACHE_REPORT,
+)
+MISS = "steps.ccache-lookup.outputs.cache-hit != 'true'"
+
+
+def _key_script():
+    spec = importlib.util.spec_from_file_location(
+        "erudi_actions_cache_budget", WORKFLOWS.parents[1] / "scripts/ci/actions_cache.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _writer_job() -> dict:
+    (job,) = _load(CUDA_WRITER)["jobs"].values()
+    return job
+
+
+def _release_steps() -> list:
+    return yaml.safe_load((ACTIONS / "release-build" / "action.yml").read_text(encoding="utf-8"))[
+        "runs"
+    ]["steps"]
+
+
+def test_the_cuda_writer_runs_when_an_input_of_its_key_changes_on_main():
+    workflow = _load(CUDA_WRITER)
+    script = _key_script()
+    triggers = _triggers(workflow)
+    assert set(triggers) == {"push", "workflow_dispatch"}
+    assert triggers["workflow_dispatch"] is None
+    push = triggers["push"]
+    assert push["branches"] == ["main"]
+    # Every input of the key, so a change that moves the key compiles it,
+    # and the workflow itself. A path that does not move the key costs a
+    # lookup: the compile runs on a miss alone.
+    assert set(push["paths"]) == {
+        script.LLAMA_SUBMODULE,
+        *script.CUDA_BUILD_SCRIPTS.values(),
+        script.CCACHE_INSTALLER,
+        "scripts/ci/actions_cache.py",
+        f".github/workflows/{CUDA_WRITER}",
+    }
+    assert workflow["permissions"] == {}
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+
+
+def test_the_cuda_writer_writes_mains_entries_alone_with_what_it_needs():
+    job = _writer_job()
+    # A dispatch from another branch would save an entry that branch alone reads.
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    # A save goes through the runner's own cache token, not this one.
+    assert job["permissions"] == {"contents": "read"}
+    assert isinstance(job["timeout-minutes"], int) and job["timeout-minutes"] <= 360
+    (checkout,) = [s for s in job["steps"] if _uses(s).startswith("actions/checkout@")]
+    assert checkout["with"] == {"persist-credentials": False}
+    assert job["strategy"]["fail-fast"] is False
+    assert job["runs-on"] == "${{ matrix.os }}"
+
+
+def test_the_cuda_writer_compiles_on_the_release_cuda_legs_runners():
+    (release,) = _load("release-cuda.yml")["jobs"].values()
+    legs = lambda job: {  # noqa: E731
+        (leg["os"], leg["reqs"]) for leg in job["strategy"]["matrix"]["include"]
+    }
+    assert legs(_writer_job()) == legs(release)
+
+
+def test_the_cuda_writer_compiles_on_a_lookup_miss_alone_and_cold():
+    steps = _writer_job()["steps"]
+    names = [s.get("name") for s in steps]
+    (lookup,) = [
+        s
+        for s in steps
+        if _uses(s).startswith("actions/cache/restore@")
+        and _key_name(s["with"]["key"]) == "ccache_cuda"
+    ]
+    assert lookup["id"] == "ccache-lookup"
+    # Cold: the entry holds one compile's objects, never a previous entry's.
+    assert lookup["with"]["lookup-only"] is True
+    assert "restore-keys" not in lookup["with"]
+    for step in steps[names.index(lookup["name"]) + 1 :]:
+        assert MISS in step.get("if", ""), step.get("name")
+    (save,) = [s for s in steps if _uses(s).startswith("actions/cache/save@")]
+    assert _key_name(save["with"]["key"]) == "ccache_cuda"
+    assert save["with"]["path"] == CCACHE_DIR
+
+
+def test_the_cuda_writer_compiles_as_the_release_does():
+    writer = {s.get("name"): s for s in _writer_job()["steps"]}
+    release = {s.get("name"): s for s in _release_steps()}
+    for name in SHARED:
+        mine, theirs = writer[name], release[name]
+        for field in ("uses", "with", "run", "shell"):
+            assert mine.get(field) == theirs.get(field), (name, field)
+        env = lambda step: {  # noqa: E731
+            k: v for k, v in step.get("env", {}).items() if k != "REQS"
+        }
+        assert env(mine) == env(theirs), name
+        for runner_os in ("Windows", "Linux"):
+            only = f"runner.os == '{runner_os}'"
+            assert (only in mine.get("if", "")) == (only in theirs.get("if", "")), name
+        if name != "Install backend dependencies":  # every leg's, the CUDA ones included
+            assert "inputs.llama_build == 'cuda'" in theirs["if"], name
+    assert writer["Install backend dependencies"]["env"]["REQS"] == "${{ matrix.reqs }}"
+    # The writer compiles the CUDA flavour alone: the CPU one is not cached.
+    assert not any("build-llamacpp-cpu" in s.get("run", "") for s in writer.values())
+
+
+def test_the_cuda_toolkit_is_the_one_the_key_names():
+    toolkit = _key_script().CUDA_TOOLKIT
+    jimver = [
+        step
+        for steps in (_writer_job()["steps"], _release_steps())
+        for step in steps
+        if _uses(step).startswith("Jimver/cuda-toolkit@")
+    ]
+    assert len(jimver) == 4
+    for step in jimver:
+        assert step["with"]["cuda"] == toolkit, step["name"]
+
+
+def test_the_cuda_writer_saves_its_entry_with_the_statistics_zeroed():
+    steps = _writer_job()["steps"]
+    names = [s.get("name") for s in steps]
+    zero = _step({"steps": steps}, "Zero the CUDA compile cache's statistics")
+    assert zero["env"] == {"CCACHE": LAUNCHER, "CCACHE_DIR": CCACHE_DIR}
+    assert zero["run"].strip() == '"$CCACHE" --zero-stats'
+    (save,) = [s for s in steps if _uses(s).startswith("actions/cache/save@")]
+    for compile_ in CUDA_COMPILES:
+        assert names.index(compile_) < names.index(CCACHE_REPORT)
+    # A release's report then counts its own compile alone.
+    assert names.index(CCACHE_REPORT) < names.index(zero["name"]) < names.index(save["name"])
+
+
+def test_the_compile_cache_is_reported_to_the_job_summary_even_after_a_failure():
+    # A failed compile still reports what it hit and missed.
+    conditions = {
+        CUDA_WRITER: f"always() && {MISS}",
+        RELEASE_BUILD: "always() && inputs.llama_build == 'cuda'",
+    }
+    for where, steps in ((CUDA_WRITER, _writer_job()["steps"]), (RELEASE_BUILD, _release_steps())):
+        report = _step({"steps": steps}, CCACHE_REPORT)
+        assert report["env"] == {"CCACHE": LAUNCHER, "CCACHE_DIR": CCACHE_DIR}, where
+        assert report["run"].strip() == "bash scripts/ci/ccache_report.sh", where
+        assert report["if"] == conditions[where], where
+
+
+REPORT = WORKFLOWS.parents[1] / "scripts" / "ci" / "ccache_report.sh"
+needs_bash = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None, reason="runs the report under bash"
+)
+
+
+def _report(tmp_path, ccache: str | None, configured: bool = True) -> str:
+    build = tmp_path / "backend/forks/llama-cpp/build-cuda/CMakeFiles/3.31.6"
+    if configured:
+        build.mkdir(parents=True)
+        (build / "CMakeCXXCompiler.cmake").write_text(
+            'set(CMAKE_CXX_COMPILER "C:/VS/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe")\n'
+            'set(CMAKE_CXX_COMPILER_ARG1 "")\n'
+            'set(CMAKE_CXX_COMPILER_VERSION "19.44.35211.0")\n'
+        )
+        (build / "CMakeCUDACompiler.cmake").write_text(
+            'set(CMAKE_CUDA_COMPILER "C:/CUDA/v12.8/bin/nvcc.exe")\n'
+            'set(CMAKE_CUDA_HOST_COMPILER "")\n'
+            'set(CMAKE_CUDA_COMPILER_VERSION "12.8.93")\n'
+        )
+    summary = tmp_path / "summary.md"
+    env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "ImageOS": "win22",
+        "ImageVersion": "20261214.1",
+        "CCACHE_DIR": str(tmp_path / "ccache-cuda"),
+    }
+    if ccache is not None:
+        fake = tmp_path / "fake-ccache"
+        fake.write_text(f'#!/bin/sh\necho {ccache} "$@"\n')
+        fake.chmod(0o755)
+        env["CCACHE"] = str(fake)
+    done = subprocess.run(
+        ["bash", str(REPORT)], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    return summary.read_text(encoding="utf-8")
+
+
+@needs_bash
+def test_the_report_names_the_image_and_the_compilers_beside_the_statistics(tmp_path):
+    # An image update (a new MSVC) between the write and the tag misses
+    # everything under an unchanged key: the two summaries show it.
+    text = _report(tmp_path, "Hits: 812")
+    assert "win22 20261214.1" in text
+    assert "MSVC/14.44.35207/bin/Hostx64/x64/cl.exe" in text and "19.44.35211.0" in text
+    assert "nvcc.exe" in text and "12.8.93" in text
+    assert "Hits: 812 --show-stats --verbose" in text
+
+
+@needs_bash
+def test_the_report_of_a_leg_that_never_got_to_compile_still_writes(tmp_path):
+    text = _report(tmp_path, None, configured=False)
+    assert "win22 20261214.1" in text
+    assert "not configured" in text and "ccache is not installed" in text
+
+
+def test_the_release_restores_the_cuda_compile_cache_on_the_cuda_legs_alone():
+    steps = _release_steps()
+    names = [s.get("name") for s in steps]
+    (restore,) = [
+        s
+        for s in steps
+        if _uses(s).startswith("actions/cache/restore@")
+        and _key_name(s["with"]["key"]) == "ccache_cuda"
+    ]
+    assert restore["if"] == "inputs.llama_build == 'cuda'"
+    # By prefix too: after a llama.cpp bump, before the writer has saved the
+    # new entry, most objects still hit in the previous one.
+    assert restore["with"]["restore-keys"] == "${{ steps.cache-keys.outputs.ccache_cuda_prefix }}"
+    install = _step({"steps": steps}, "Install ccache")
+    assert install["if"] == "inputs.llama_build == 'cuda'"
+    assert install["id"] == "ccache"
+    for name, (runner_os, _, _) in CUDA_COMPILES.items():
+        cpu = f"Build the CPU llama-server too ({runner_os} CUDA leg)"
+        assert (
+            names.index("Install ccache")
+            < names.index(restore["name"])
+            < names.index(name)
+            < names.index(cpu)
+            < names.index("Build backend bundle")
+        ), name
+
+
+def test_the_launcher_is_set_on_the_cuda_compiles_alone():
+    release = {s.get("name"): s for s in _release_steps()}
+    for name, (runner_os, shell, run) in CUDA_COMPILES.items():
+        step = release[name]
+        assert step["if"] == f"inputs.llama_build == 'cuda' && runner.os == '{runner_os}'"
+        assert step["shell"] == shell and step["run"].strip() == run
+        assert step["env"] == CCACHE_ENV
+    # The other legs (and the CPU compile of a CUDA leg) compile as before.
+    for runner_os in ("Windows", "Linux"):
+        generic = release[f"Build llama-server ({runner_os} inference binary)"]
+        assert generic["if"] == f"runner.os == '{runner_os}' && inputs.llama_build != 'cuda'"
+    for workflow, job_id, job in _jobs():
+        for step in job["steps"]:
+            env = step.get("env", {})
+            touched = [k for k in env if "COMPILER_LAUNCHER" in k or k.startswith("CCACHE")]
+            if not touched:
+                continue
+            assert workflow in (CUDA_WRITER, RELEASE_BUILD), (workflow, step.get("name"))
+            assert step["name"] in (
+                *CUDA_COMPILES,
+                CCACHE_REPORT,
+                "Zero the CUDA compile cache's statistics",
+            ), (workflow, step.get("name"))
+
+
+def test_ccache_is_installed_by_the_pinned_script_in_two_places_only():
+    for workflow, job_id, job in _jobs():
+        for step in job["steps"]:
+            run = step.get("run", "")
+            if "ccache" not in run.lower() or "CCACHE" in step.get("env", {}):
+                continue
+            assert workflow in (CUDA_WRITER, RELEASE_BUILD), (workflow, step.get("name"))
+            assert step["name"] == "Install ccache"
+            assert run.strip() == (
+                'python scripts/ci/install_ccache.py --dest "$RUNNER_TEMP/ccache" '
+                '>> "$GITHUB_OUTPUT"'
+            )
+
+
+def test_no_expression_is_expanded_inside_the_cuda_writers_scripts():
+    for step in _writer_job()["steps"]:
+        assert "${{" not in step.get("run", ""), step.get("name")
 
 
 # ------------------------------------------------------------ the cleanup
@@ -576,3 +919,20 @@ def test_docs_installs_its_tooling_without_a_cache():
     build = _load("docs.yml")["jobs"]["build"]
     (python,) = [s for s in build["steps"] if _uses(s).startswith("actions/setup-python@")]
     assert "cache" not in python["with"]
+
+
+def test_the_release_checklist_checks_the_cuda_compile_cache_before_tagging():
+    # The release legs read the entry on a tag alone, and GitHub evicts one
+    # unread for 7 days: tagging is where it is checked.
+    text = (WORKFLOWS.parents[1] / "docs/dev/release-qa-checklist.md").read_text(encoding="utf-8")
+    before, _, _ = text.partition("## Read the draft's Quality blocks first")
+    assert "## Before tagging" in before
+    section = before.split("## Before tagging", 1)[1]
+    for needle in (
+        "python scripts/ci/actions_cache.py keys --os Windows --arch X64",
+        "python scripts/ci/actions_cache.py keys --os Linux --arch X64",
+        "gh cache list --key ccache-cuda- --ref refs/heads/main",
+        "gh workflow run cuda-compile-cache.yml --ref main",
+        "gh cache delete",
+    ):
+        assert needle in section, needle
