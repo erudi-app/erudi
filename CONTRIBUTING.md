@@ -150,7 +150,9 @@ Every functional or technical change adapts, in the same pull request:
   children are mocked in the end-to-end suite, so any change to how Erudi
   talks to `llama-server` or `mlx_vlm.server` (argv, endpoints, SSE shape,
   `/props`, `/v1/settings`, `/v1/cache/reset`, reasoning or tool-call fields)
-  updates the matching mock in the same pull request;
+  updates the matching mock in the same pull request; the same holds for the
+  Hugging Face mock (`tools/inference-mock/hf_mock_server.py`) when Erudi
+  calls the Hub differently;
 - **the interface contracts between layers**:
   - API: routes and request schemas (`backend/tests/quality/api_surface.json`);
   - DB: every schema change ships its Alembic migration, and
@@ -174,7 +176,12 @@ flag. `test_wire_field_reads.py` extracts the SSE and response fields the
 parsers read from the code and compares them to the contract. A minimal
 real-server contract runs against a real `llama-server` when one of its inputs
 changes (the submodule pin, the wire contract, the mock) and on every release
-tag, so the mock cannot drift silently. `test_api_surface.py` fails on an
+tag, so the mock cannot drift silently; the full real-server suites
+(`backend/tests/contract/test_real_llama_server_contract.py`,
+`backend/tests/contract/test_real_mlx_server_contract.py`) run the mock suite's test ids
+against each real server on demand, and `backend/tests/contract/test_hf_mock_contract.py`
+holds the Hugging Face mock to the real Hub (`quality.yml`, job
+`hf-mock-contract`). `test_api_surface.py` fails on an
 unclassified route or request property, and `test_event_registry.py` fails on
 an unregistered stream event. What CI cannot judge, whether the end-to-end
 scenarios still describe the feature, is on the author and the reviewer: the
