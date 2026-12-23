@@ -362,11 +362,10 @@ def terminate_identified(pid: int, started) -> str:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    process_terminate, query_limited, error_invalid_parameter = 0x0001, 0x1000, 87
-    handle = kernel32.OpenProcess(process_terminate | query_limited, False, pid)
+    kernel32 = _kernel32()
+    access = 0x0001 | 0x1000 | 0x00100000  # TERMINATE, QUERY_LIMITED, SYNCHRONIZE
+    error_invalid_parameter, error_access_denied, still_active = 87, 5, 259
+    handle = kernel32.OpenProcess(access, False, pid)
     if not handle:
         gone = ctypes.get_last_error() == error_invalid_parameter
         return "gone" if gone else "denied"
@@ -375,16 +374,44 @@ def terminate_identified(pid: int, started) -> str:
         if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
             return "denied"
         code = wintypes.DWORD()
-        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:
-            return "gone"  # exited (259: STILL_ACTIVE); its object outlives it
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != still_active:
+            return "gone"  # exited; its object outlives it
         created = filetime_epoch(times[0].dwHighDateTime, times[0].dwLowDateTime)
         if started is None or abs(created - started) > SAME_START_SECONDS:
             return "other"
-        if not kernel32.TerminateProcess(handle, 1):
-            return "denied"
-        return "killed"
+        if kernel32.TerminateProcess(handle, 1):
+            return "killed"
+        # A process that exits while it is being terminated answers access
+        # denied: it is gone, not refused (WAIT_OBJECT_0: it has exited).
+        denied = ctypes.get_last_error() == error_access_denied
+        return "gone" if denied and kernel32.WaitForSingleObject(handle, 0) == 0 else "denied"
     finally:
         kernel32.CloseHandle(handle)
+
+
+def _kernel32():
+    """kernel32 with the signatures `terminate_identified` calls (a HANDLE
+    is pointer-wide: never let ctypes default it to a C int)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    filetime = ctypes.POINTER(wintypes.FILETIME)
+    signatures = {
+        "OpenProcess": (wintypes.HANDLE, (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)),
+        "GetProcessTimes": (
+            wintypes.BOOL,
+            (wintypes.HANDLE, filetime, filetime, filetime, filetime),
+        ),
+        "GetExitCodeProcess": (wintypes.BOOL, (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))),
+        "TerminateProcess": (wintypes.BOOL, (wintypes.HANDLE, wintypes.UINT)),
+        "WaitForSingleObject": (wintypes.DWORD, (wintypes.HANDLE, wintypes.DWORD)),
+        "CloseHandle": (wintypes.BOOL, (wintypes.HANDLE,)),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        function = getattr(kernel32, name)
+        function.restype, function.argtypes = restype, argtypes
+    return kernel32
 
 
 def _describe(proc) -> str:
@@ -404,17 +431,19 @@ def _kill_tree_windows(proc) -> None:
         log(f"no process listing before the hard kill ({error}): killing the app alone")
         procs = []
     root = next((p for p in procs if p.pid == proc.pid), None)
-    if root is not None:
-        found, refused = windows_descendants(root, procs)
-        for child in reversed(found):
-            outcome = terminate_identified(child.pid, child.started)
-            if outcome == "other":
-                log(f"refused a kill, its pid names another process now: {_describe(child)}")
-            elif outcome == "denied":
-                log(f"refused a kill, the system denied it: {_describe(child)}")
-        for child in refused:
-            log(f"refused a tree kill, started before its recorded parent: {_describe(child)}")
-    proc.kill()
+    try:
+        if root is not None:
+            found, refused = windows_descendants(root, procs)
+            for child in reversed(found):
+                outcome = terminate_identified(child.pid, child.started)
+                if outcome == "other":
+                    log(f"refused a kill, its pid names another process now: {_describe(child)}")
+                elif outcome == "denied":
+                    log(f"refused a kill, the system denied it: {_describe(child)}")
+            for child in refused:
+                log(f"refused a tree kill, started before its recorded parent: {_describe(child)}")
+    finally:
+        proc.kill()  # the app last, through the handle this script holds
 
 
 def kill_tree(proc) -> None:

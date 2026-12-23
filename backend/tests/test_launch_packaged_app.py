@@ -291,6 +291,18 @@ def test_the_windows_hard_kill_reports_a_pid_that_names_another_process(monkeypa
     assert "another process now: pid=602" in capsys.readouterr().out
 
 
+def test_the_windows_hard_kill_reaches_the_app_even_when_a_descendant_s_kill_fails(monkeypatch):
+    _, killed = _windows(monkeypatch, _WINDOWS_LISTING)
+
+    def failing(pid, started):
+        raise OSError("kernel32 unavailable")
+
+    monkeypatch.setattr(launch, "terminate_identified", failing)
+    with pytest.raises(OSError):
+        launch.kill_tree(_HeldApp(killed))
+    assert killed == ["app, through its handle"]
+
+
 def test_the_windows_hard_kill_without_a_listing_kills_the_app_alone(monkeypatch, capsys):
     _, killed = _windows(monkeypatch, None)
     launch.kill_tree(_HeldApp(killed))
