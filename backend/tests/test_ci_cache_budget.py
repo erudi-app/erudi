@@ -444,12 +444,61 @@ def test_pull_request_target_is_the_cleanups_alone():
             assert "pull_request_target" not in _triggers(workflow), name
 
 
+# What a `run:` script must never interpolate: the event payload and the
+# head branch (both chosen by whoever opens the pull request), the inputs,
+# and the index form that reaches either without the dotted name.
+FORBIDDEN_IN_RUN = ("github.event", "github.head_ref", "github[", "inputs.", "inputs[")
+
+
+def _expressions(text: str) -> list[str]:
+    """Every `${{ ... }}` of ``text``, read as GitHub reads it: a `}`, a line
+    break or a `}}` inside a quoted string does not end the expression (a
+    quote is doubled to escape it). An unterminated one runs to the end."""
+    found, start = [], text.find("${{")
+    while start != -1:
+        i, quoted = start + 3, False
+        while i < len(text):
+            if text[i] == "'":
+                quoted = not quoted
+            elif not quoted and text.startswith("}}", i):
+                break
+            i += 1
+        found.append(text[start + 3 : i])
+        start = text.find("${{", i + 2)
+    return found
+
+
+def _forbidden(expression: str) -> list[str]:
+    compact = re.sub(r"\s+", "", expression)
+    return [name for name in FORBIDDEN_IN_RUN if name.replace(" ", "") in compact]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "echo ${{ github.event.pull_request.title }}",
+        "echo ${{ format('{0}}', github.event.pull_request.title) }}",
+        "echo ${{\n  github.event.pull_request.title\n}}",
+        "git checkout ${{ github.head_ref }}",
+        "echo ${{ github['event']['pull_request']['title'] }}",
+        "echo ${{ github [ 'head_ref' ] }}",
+        "echo ${{ inputs.purpose }}",
+    ],
+)
+def test_the_scan_finds_a_hostile_interpolation(text):
+    assert any(_forbidden(e) for e in _expressions(text)), text
+
+
+def test_the_scan_lets_a_harmless_one_through():
+    text = "echo ${{ matrix.os }} ${{ runner.temp }} ${{ github.workspace }}"
+    assert not any(_forbidden(e) for e in _expressions(text))
+
+
 def test_no_run_script_interpolates_the_event():
     for name, job_id, job in _jobs():
         for step in job["steps"]:
-            for expression in re.findall(r"\$\{\{[^}]*\}\}", step.get("run", "")):
-                assert "github.event" not in expression, (name, job_id, step.get("name"))
-                assert "inputs." not in expression, (name, job_id, step.get("name"))
+            for expression in _expressions(step.get("run", "")):
+                assert not _forbidden(expression), (name, job_id, step.get("name"))
 
 
 # ---------------------------------------------- no re-test of main's tree
