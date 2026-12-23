@@ -12,10 +12,28 @@
 
 const path = require("path");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
+const MinimizerPlugin = require("minimizer-webpack-plugin");
 const baseRules = require("./webpack.rules");
 
 const isDev = process.env.NODE_ENV !== "production";
 const mode = isDev ? "development" : "production";
+
+// Production JavaScript is minified by terser, with the options webpack used
+// before 5.114 (`compress.passes: 2`), not by the minifier webpack 5.114 made
+// its default. That minifier miscompiles code silently: in 5.114.0 and 5.114.1
+// it dropped the read of `update.payload` in ReactDOM's update queue, so the
+// packaged window stayed empty without an error (webpack/webpack#24314), and
+// more wrong-output fixes landed after 5.114.2 (#24363, #24375). Return to
+// webpack's default once a release carries them and a production build of
+// this app still mounts with it.
+const optimization = {
+  minimizer: [
+    new MinimizerPlugin({
+      minify: MinimizerPlugin.terserMinify,
+      minimizerOptions: { compress: { passes: 2 } },
+    }),
+  ],
+};
 
 const RENDERER_OUT = path.resolve(__dirname, ".webpack/renderer/main_window");
 
@@ -70,6 +88,7 @@ const main = {
   output: { path: path.resolve(__dirname, ".webpack/main"), filename: "index.js" },
   module: { rules: baseRules },
   resolve,
+  optimization,
   // Keep the real runtime __dirname so main.js can resolve sibling resources
   // (renderer index.html, preload, icons) relative to the .webpack/main dir.
   node: { __dirname: false, __filename: false },
@@ -85,6 +104,7 @@ const preload = {
   output: { path: RENDERER_OUT, filename: "preload.js" },
   module: { rules: baseRules },
   resolve,
+  optimization,
   node: { __dirname: false, __filename: false },
   devtool: isDev ? "source-map" : false,
 };
@@ -103,6 +123,7 @@ const renderer = {
   },
   module: { rules: rendererRules },
   resolve,
+  optimization,
   plugins: [
     new HtmlWebpackPlugin({
       template: "./public/index.html",
