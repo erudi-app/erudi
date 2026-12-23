@@ -52,7 +52,10 @@ its status is `e2e-mac-status.json` (scripts/ci/e2e_mac.py), its binding
 `e2e-mac-binding.json`, and what the binding must name is the tag, the commit
 the job built its test app from (`--commit`, required: the tag's commit when
 the annotation runs, so a tag moved since makes the status stale) and this
-run at this attempt or an earlier one. The promotion does not read it yet.
+run at this attempt or an earlier one. Beside the status, the annotation
+uploads `e2e-mac-binding.json`: the tag, that commit, this run and attempt,
+so a reader of the draft tells a current status from a leftover one. The
+promotion does not read them yet.
 
 The block sits between two markers of its own stage
 (`<!-- erudi-quality:<stage>:start -->` ... `:end -->`), so the two stages of a
@@ -424,15 +427,31 @@ def annotate(
             raise _Published()
         return fresh
 
+    uploads = [(status_name(stage, leg), status) for leg, status in statuses]
+    if stage == E2E_STAGE:
+        # What the status was held to, beside it: a reader of the draft tells
+        # a current status from a leftover one by the commit and the run.
+        uploads.append(
+            (
+                binding_name(stage, E2E_STAGE),
+                {
+                    "schema": 1,
+                    "leg": E2E_STAGE,
+                    "tag": tag,
+                    "commit": commit,
+                    "run_id": str(run_id),
+                    "run_attempt": int(run_attempt),
+                },
+            )
+        )
     try:
-        for leg, status in statuses:
-            name = status_name(stage, leg)
+        for name, payload in uploads:
             for asset in release.get("assets") or []:
                 if asset.get("name") == name:
                     draft_now()
                     api.delete_asset(asset["id"])
             draft_now()
-            api.upload_asset(release, name, _status_bytes(status), "application/json")
+            api.upload_asset(release, name, _status_bytes(payload), "application/json")
         fresh = draft_now()
         try:
             body = splice(fresh.get("body"), stage, block)

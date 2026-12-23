@@ -1641,8 +1641,18 @@ def test_the_e2e_mac_annotation_writes_its_status_and_block_on_a_draft(tmp_path)
     writes = _writes(api)
     assert ("DELETE", 300) in writes
     posted = {c[1]: c[2] for c in writes if c[0] == "POST"}
-    assert set(posted) == {"e2e-mac-status.json"}
+    assert set(posted) == {"e2e-mac-status.json", "e2e-mac-binding.json"}
     assert posted["e2e-mac-status.json"]["status"] == "PASS"
+    # Beside it, what the annotation held it to: a reader of the draft (the
+    # promotion) tells a current status from a leftover one by the commit.
+    assert posted["e2e-mac-binding.json"] == {
+        "schema": 1,
+        "leg": "e2e-mac",
+        "tag": TAG,
+        "commit": COMMIT,
+        "run_id": RUN_ID,
+        "run_attempt": 1,
+    }
     (patch,) = [c for c in writes if c[0] == "PATCH"]
     # Its own block is added; the n1 block is left as it was.
     assert rq.MARKERS["e2e-mac"][0] in patch[2] and n1_block in patch[2]
@@ -1650,6 +1660,33 @@ def test_the_e2e_mac_annotation_writes_its_status_and_block_on_a_draft(tmp_path)
     for at, call in enumerate(api.calls):
         if call[0] != "GET":
             assert api.calls[at - 1][:2] == ("GET", "release 9"), call
+
+
+def test_a_missing_e2e_mac_status_goes_up_red_with_its_binding_replacing_the_old_ones(tmp_path):
+    # A check or a job that left no status: the draft gets GATE_RED for this
+    # commit and run, never keeps an earlier run's status and binding.
+    old = [("e2e-mac-status.json", "0" * 64), ("e2e-mac-binding.json", "1" * 64)]
+    api = FakeReleaseApi([_draft(assets=old)])
+    code = rq.annotate(
+        api, TAG, "e2e-mac", tmp_path / "none", run_id=RUN_ID, run_attempt=2, commit=COMMIT
+    )
+    assert code == 1  # substituted
+    writes = _writes(api)
+    assert ("DELETE", 300) in writes and ("DELETE", 301) in writes
+    posted = {c[1]: c[2] for c in writes if c[0] == "POST"}
+    assert posted["e2e-mac-status.json"]["status"] == "GATE_RED"
+    assert posted["e2e-mac-binding.json"]["commit"] == COMMIT
+    assert posted["e2e-mac-binding.json"]["run_attempt"] == 2
+
+
+def test_the_n1_stages_publish_no_binding_asset(tmp_path):
+    folder = tmp_path / "statuses"
+    for leg in n1_leg.STAGES["cudabundle"]:
+        _status(folder, leg)
+    api = FakeReleaseApi([_draft(assets=_installers("cudabundle"))])
+    assert _annotate(api, "cudabundle", folder) == 0
+    names = {c[1] for c in _writes(api) if c[0] == "POST"}
+    assert not any("binding" in name for name in names)
 
 
 def test_the_e2e_mac_annotation_needs_the_tags_commit(tmp_path, monkeypatch):
