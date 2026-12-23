@@ -610,6 +610,7 @@ def test_macos_scales_every_budget_by_its_factor_and_the_step_with_them():
         assert suite.group_worst_seconds(group, "macOS") == suite.group_worst_seconds(scaled[name])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")
 def test_a_run_on_macos_gives_each_launch_its_scaled_budget(tmp_path, monkeypatch):
     groups = {"fresh-install": _group("boot.spec.js", budget=120)}
     code, _, runs, summary = _run(tmp_path, monkeypatch, groups, platform="darwin")
