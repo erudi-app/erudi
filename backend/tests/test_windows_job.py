@@ -10,9 +10,7 @@ instead of relying on Python code reacting in time.
 from __future__ import annotations
 
 import json
-import os
 import platform
-import signal
 import subprocess
 import sys
 import textwrap
@@ -76,7 +74,12 @@ def test_grandchild_dies_with_hard_killed_intermediary(tmp_path):
         stderr=subprocess.DEVNULL,
     )
 
-    child_pid: int | None = None
+    import psutil
+
+    # The grandchild as a process object, taken while it lives: its checks
+    # and its kill compare its creation time, never its pid alone (a pid
+    # freed by the job's kill may name any new process by then).
+    grandchild: psutil.Process | None = None
     try:
         # Skip past any log lines the import path writes to the same stdout
         # (e.g. the logger.info in bind_children_to_this_process itself) --
@@ -95,41 +98,30 @@ def test_grandchild_dies_with_hard_killed_intermediary(tmp_path):
                 payload = candidate
                 break
         assert payload is not None, "intermediary never reported the grandchild pid"
-        child_pid = payload["child_pid"]
+        grandchild = psutil.Process(payload["child_pid"])
 
         # Hard-kill the intermediary the same way Task Manager "End task"
-        # would: no cleanup, no signal delivered to its children.
-        os.kill(intermediary.pid, signal.SIGTERM)
+        # would (TerminateProcess, through the handle this test holds): no
+        # cleanup, no signal delivered to its children.
+        intermediary.terminate()
         intermediary.wait(timeout=10)
 
         deadline = time.time() + 10
-        while time.time() < deadline and _pid_alive(child_pid):
+        while time.time() < deadline and grandchild.is_running():
             time.sleep(0.5)
-        assert not _pid_alive(child_pid), (
-            f"grandchild (pid {child_pid}) survived the intermediary's hard kill: "
+        assert not grandchild.is_running(), (
+            f"grandchild (pid {grandchild.pid}) survived the intermediary's hard kill: "
             "the job-object binding did not cascade (#341 regression)"
         )
     finally:
-        if child_pid is not None and _pid_alive(child_pid):
-            _best_effort_kill(child_pid)
+        if grandchild is not None and grandchild.is_running():
+            try:
+                grandchild.kill()  # psutil refuses a pid that names another process now
+            except psutil.Error:
+                pass  # gone, or no longer the grandchild: nothing of ours to end
         if intermediary.poll() is None:
-            _best_effort_kill(intermediary.pid)
+            intermediary.kill()
         try:
             intermediary.stdout.close()
         except OSError:
             pass
-
-
-def _pid_alive(pid: int) -> bool:
-    import psutil
-
-    return psutil.pid_exists(pid)
-
-
-def _best_effort_kill(pid: int | None) -> None:
-    if pid is None:
-        return
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
-        pass
