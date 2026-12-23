@@ -394,6 +394,8 @@ export default function DragDropArea({ onFilesAdded }) {
             {selectedFiles.map((filePath, index) => (
               <div
                 key={index}
+                data-testid="kb-file"
+                data-path={filePath}
                 className="flex items-center justify-between p-3 rounded-lg bg-white/5 border border-white/10 group hover:bg-white/10 transition flex-shrink-0" // Add flex-shrink-0
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -450,6 +452,7 @@ export default function DragDropArea({ onFilesAdded }) {
       {noticeParts.length > 0 && (
         <div
           role="alert"
+          data-testid="kb-file-notice"
           className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs"
         >
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -460,6 +463,7 @@ export default function DragDropArea({ onFilesAdded }) {
       {/* hidden native file input */}
       <input
         ref={inputRef}
+        data-testid="kb-file-input"
         type="file"
         multiple
         accept={KB_ACCEPT_ATTR}

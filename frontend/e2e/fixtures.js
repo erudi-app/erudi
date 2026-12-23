@@ -5,7 +5,8 @@
  * - `appPage`: the app's window, over CDP. One connection per worker (one
  *   worker, one app); each test is traced, and a failing test keeps its trace
  *   and a screenshot under test-results/.
- * - `api`: the backend the app spawned (helpers/backendApi.js).
+ * - `api`: the backend the app runs (helpers/backendApi.js), the one the app
+ *   log named last.
  * - `controlDir`: the inference mock's control directory (helpers/mockControl.js).
  * - `backendLog`, automatic: a test fails on an ERROR or CRITICAL record the
  *   backend wrote since the previous test settled (the first test: since the
@@ -19,7 +20,7 @@ import { chromium, expect, test as base } from "@playwright/test";
 import { createBackendApi } from "./helpers/backendApi";
 import { BackendLog, LogCursor, recordAllowedErrors } from "./helpers/backendLog";
 import { connectToApp } from "./helpers/cdp";
-import { readE2eEnvironment } from "./helpers/environment";
+import { currentBackendUrl, readE2eEnvironment } from "./helpers/environment";
 
 export const test = base.extend({
   allowedBackendErrors: [[], { option: true }],
@@ -79,8 +80,10 @@ export const test = base.extend({
     }
   },
 
+  // The backend the app runs now: a backend restarted by an earlier test
+  // (the inference engine switch) may answer on another port.
   api: async ({ e2e }, use) => {
-    await use(createBackendApi(e2e.backendUrl));
+    await use(createBackendApi(currentBackendUrl(e2e)));
   },
 
   controlDir: async ({ e2e }, use) => {

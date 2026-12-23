@@ -1,0 +1,244 @@
+/**
+ * kb: a knowledge-base assistant made from a model installed through the
+ * app's download path, as a user makes it: the Knowledge Base page, the
+ * model, a name, a document picked through the file input, Create and the
+ * confirmation. The document is ingested for real (reader, chunking, the
+ * embedding double in the embedding child's place, the vector store). The
+ * model's chat template gives it verified tool calls, so its turns are agentic
+ * on their own (no `ERUDI_KB_AGENTIC`): the model calls `search_knowledge_base`
+ * (`[MOCK:tool=search_knowledge_base]`), the excerpt comes back as the tool's
+ * result, shows in the reasoning strip and reaches the model's next request,
+ * whose answer (`[MOCK:echo-history]`) quotes it. The calculator, offered on
+ * agentic turns only, answers a tool round the same way.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { BackendLog } from "./helpers/backendLog";
+import {
+  carrierText,
+  sendFromComposer,
+  startConversation,
+  turnRequests,
+} from "./helpers/conversation";
+import { readJournal } from "./helpers/mockControl";
+import { pollUntil } from "./helpers/poll";
+import { provisionModel } from "./helpers/provision";
+import { expect, test } from "./fixtures";
+
+test.describe.configure({ mode: "serial" });
+
+const ASSISTANT = "Harbour Assistant";
+// The document's one fact, which only the knowledge base knows.
+const FACT = "The tide at Port Erudi peaks at seventeen minutes past noon";
+const DOCUMENT = `Harbour office notes.\n\n${FACT}, as the harbour office recorded it.\n`;
+const ASK_DOCUMENTS =
+  "When does the tide peak at Port Erudi? [MOCK:tool=search_knowledge_base][MOCK:echo-history]";
+const ASK_CALCULATOR = "What is six times seven? [MOCK:tool=calculator][MOCK:echo-history]";
+
+// How long the assistant's job may take, from the confirmation to its result.
+const INGESTION_MS = 60_000;
+
+let model = null;
+let assistant = null;
+let conversationId = null;
+
+const answers = (page) => page.locator('[data-testid="message"][data-sender="assistant"]');
+const bubbleOf = (message) => message.getByTestId("message-bubble");
+const toolNames = (body) => (body.tools || []).map((t) => t.function?.name).sort();
+
+/** The stored rows once the last one is the answer to `question`. */
+async function rowsAnswering(api, question) {
+  return pollUntil(
+    async () => {
+      const all = (await api.get(`/conversations/${conversationId}`)).messages;
+      const at = all.findIndex((r) => r.sender === "user" && r.content === question);
+      return at >= 0 && all[at + 1]?.sender === "llm" && at + 2 === all.length ? all : null;
+    },
+    { timeoutMs: 20_000, what: `the stored answer to ${JSON.stringify(question)}` }
+  );
+}
+
+/** The model's two requests for one question: the tool hop, then the answer hop. */
+function toolRound(controlDir, question) {
+  const hops = turnRequests(readJournal(controlDir)).filter(
+    (r) => carrierText(r.body) === question
+  );
+  expect(hops.map((r) => r.plan)).toEqual(["tool_call", "text"]);
+  return hops;
+}
+
+/** The tool message the answer hop carried, and the call it answers. */
+function toolExchange(answerHop) {
+  const messages = answerHop.body.messages;
+  const tool = messages.findLast((m) => m.role === "tool");
+  const call = messages.flatMap((m) => m.tool_calls || []).find((c) => c.id === tool.tool_call_id);
+  return { tool, call };
+}
+
+/** Opens the answer's reasoning strip and answers its tool rows' texts. */
+async function traceRows(answer) {
+  const strip = answer.getByTestId("trace-strip");
+  await expect(strip).toHaveAttribute("data-expanded", "false");
+  await strip.getByTestId("trace-strip-toggle").click();
+  await expect(strip).toHaveAttribute("data-expanded", "true");
+  const read = async (kind) =>
+    strip.locator(`[data-testid="trace-row"][data-kind="${kind}"]`).allTextContents();
+  return { calls: await read("tool_call"), results: await read("tool_result") };
+}
+
+test("a model installed through the download path, its tool calls verified", async ({ api }) => {
+  model = await provisionModel(api);
+  expect(model.supports_tools).toBe(true);
+  expect(model.supports_tools_wire).toBe(true);
+});
+
+test("the Knowledge Base page is open, its embedding model available", async ({ appPage, api }) => {
+  // The window's start, then (macOS) the gate's download: each its own bound.
+  test.setTimeout(30_000 + 60_000 + 30_000);
+  const status = "/knowledge_base/embedding-model/status";
+  await appPage.getByTestId("loading-screen").waitFor({ state: "detached", timeout: 30_000 });
+  await appPage.evaluate(() => {
+    window.location.hash = "#/erudi/attach_knowledge_base";
+  });
+  const gate = appPage.getByTestId("embedding-gate");
+  if (!(await api.get(status)).available) {
+    // macOS only: the gate downloads the e5 snapshot from the Hugging Face
+    // mock (download.spec.js asserts that download).
+    await expect(gate).toHaveAttribute("data-state", "prompt");
+    await gate.getByTestId("embedding-gate-download").click();
+    await expect(gate).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+    await gate.getByTestId("embedding-gate-close").click();
+  }
+  await expect(gate).toHaveCount(0);
+  expect(await api.get(status)).toMatchObject({ available: true });
+});
+
+test("an assistant is made from the model and a document, which is ingested", async ({
+  appPage,
+  api,
+  e2e,
+}) => {
+  // The ingestion's own bound (measured at 2.3 s on a development machine)
+  // and the form's steps around it.
+  test.setTimeout(INGESTION_MS + 30_000);
+  const document = path.join(e2e.dataRoot, "e2e-documents", "harbour-notes.txt");
+  fs.mkdirSync(path.dirname(document), { recursive: true });
+  fs.writeFileSync(document, DOCUMENT);
+
+  const row = appPage.locator(`[data-testid="kb-model"][data-model-id="${model.id}"]`);
+  await row.click();
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await appPage.getByTestId("kb-assistant-name").fill(ASSISTANT);
+  await appPage.getByTestId("kb-file-input").setInputFiles(document);
+  // The file is listed by its absolute path (resolved by Electron), nothing refused.
+  const listed = appPage.getByTestId("kb-file");
+  await expect(listed).toHaveCount(1);
+  expect(path.basename(await listed.getAttribute("data-path"))).toBe("harbour-notes.txt");
+  await expect(appPage.getByTestId("kb-file-notice")).toHaveCount(0);
+
+  await appPage.getByTestId("kb-create").click();
+  // The success message stays 3 s before the form resets: watched from before
+  // the confirmation, polled on a timer.
+  const success = appPage.waitForFunction(
+    () => document.querySelector('[data-testid="kb-result"]')?.dataset.state || null,
+    null,
+    { timeout: INGESTION_MS, polling: 100 }
+  );
+  await appPage.getByTestId("kb-confirm").click();
+  expect(await (await success).jsonValue()).toBe("success");
+
+  assistant = await pollUntil(
+    async () => (await api.get("/llms/local")).find((m) => m.name === ASSISTANT) || null,
+    { timeoutMs: 15_000, what: `the assistant ${ASSISTANT}` }
+  );
+  expect(await api.get(`/knowledge_base/${assistant.id}/status`)).toMatchObject({
+    status: "completed",
+  });
+  // Its own row over the base model's weights, with the base model's tool calls.
+  expect(assistant).toMatchObject({
+    is_attached_to_kb: true,
+    supports_tools: true,
+    supports_tools_wire: true,
+  });
+  expect(assistant.id).not.toBe(model.id);
+});
+
+test("an agentic turn searches the documents and the answer quotes the excerpt", async ({
+  appPage,
+  api,
+  controlDir,
+  e2e,
+}) => {
+  conversationId = await startConversation(appPage, assistant.id, ASK_DOCUMENTS);
+  const answer = answers(appPage).last();
+  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });
+  await expect(answer).toHaveAttribute("data-error", "false");
+
+  // The tool round, in the reasoning strip: the call, then the excerpt.
+  const { calls, results } = await traceRows(answer);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatch(/^search_knowledge_base\(/);
+  expect(results).toHaveLength(1);
+  expect(results[0]).toContain(FACT);
+
+  // What the model received: the knowledge base's tool beside the calculator
+  // on the first hop, then the tool's result (the excerpt) on the second,
+  // answering the call it made.
+  const [toolHop, answerHop] = toolRound(controlDir, ASK_DOCUMENTS);
+  expect(toolNames(toolHop.body)).toEqual(["calculator", "search_knowledge_base"]);
+  const { tool, call } = toolExchange(answerHop);
+  expect(call.function.name).toBe("search_knowledge_base");
+  expect(tool.content).toContain(FACT);
+  expect(tool.content).toContain("harbour-notes.txt");
+
+  // The answer quotes the request it got (echo-history), the excerpt included.
+  await expect(bubbleOf(answer)).toContainText(FACT);
+  await expect(bubbleOf(answer)).toContainText("tools: calculator, search_knowledge_base");
+
+  // Agentic on the model's own verified capability, not on a debug flag.
+  const log = new BackendLog(e2e.backendLog).textSince(0);
+  expect(log).toContain(
+    `Turn mode: agentic KB (kb_id=${assistant.kb_id}, decided_by=per-model verified wire capability`
+  );
+  expect(log).toContain(
+    `Tool search_knowledge_base returned 1 excerpt(s) (kb_id=${assistant.kb_id})`
+  );
+
+  // The stored answer keeps the tool round in its trace.
+  const stored = await rowsAnswering(api, ASK_DOCUMENTS);
+  const trace = stored.at(-1).trace || [];
+  expect(trace.filter((e) => e.t === "tool_call").map((e) => e.name)).toEqual([
+    "search_knowledge_base",
+  ]);
+  expect(trace.find((e) => e.t === "tool_result").text).toContain(FACT);
+});
+
+test("the calculator answers a tool round on the same agentic conversation", async ({
+  appPage,
+  api,
+  controlDir,
+}) => {
+  await sendFromComposer(appPage, ASK_CALCULATOR);
+  const answer = answers(appPage).last();
+  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });
+  await expect(answer).toHaveAttribute("data-error", "false");
+
+  const { calls, results } = await traceRows(answer);
+  expect(calls).toEqual([expect.stringMatching(/^calculator\(.*6\*7/)]);
+  expect(results).toEqual([expect.stringContaining("42")]);
+
+  const [toolHop, answerHop] = toolRound(controlDir, ASK_CALCULATOR);
+  expect(toolNames(toolHop.body)).toEqual(["calculator", "search_knowledge_base"]);
+  const { tool, call } = toolExchange(answerHop);
+  expect(call.function.name).toBe("calculator");
+  expect(JSON.parse(call.function.arguments)).toEqual({ expression: "6*7" });
+  expect(tool.content).toBe("42");
+  await expect(bubbleOf(answer)).toContainText('"42"');
+
+  const stored = await rowsAnswering(api, ASK_CALCULATOR);
+  const trace = stored.at(-1).trace || [];
+  expect(trace.find((e) => e.t === "tool_result")).toMatchObject({
+    name: "calculator",
+    text: "42",
+  });
+});

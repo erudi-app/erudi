@@ -1023,3 +1023,130 @@ def test_a_hugging_face_mock_that_does_not_start_stops_the_launch(tmp_path, monk
 
 def test_the_hugging_face_mock_is_the_checkouts():
     assert (launch.REPO_ROOT / launch.HF_MOCK).is_file()
+
+
+# ── A second launch on the same data root (--relaunch) ───────────────────────
+
+
+def test_a_relaunch_reuses_the_data_root_and_answers_for_its_own_launch(tmp_path, monkeypatch):
+    # The first launch leaves its DevTools port file, its ready and stop lines
+    # in the app log, and the Hugging Face mock's port file behind. The second
+    # launch must wait for its own app (published late here) and its own mock,
+    # never take the first launch's ports for the new ones.
+    command, seen_file = _command(tmp_path)
+    monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    code, first, _ = _run_main(tmp_path, monkeypatch, "close", extra=["--e2e"], command=command)
+    assert code == 0, first
+    root = tmp_path / "root"
+    marker = root / "data" / "kept.txt"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("from the first launch")
+
+    code, second, _ = _run_main(
+        tmp_path,
+        monkeypatch,
+        "close",
+        extra=["--e2e", "--relaunch", "--cdp-timeout", "30", "--health-timeout", "30"],
+        command=command,
+        FAKE_PUBLISH_DELAY="2",
+    )
+    assert code == 0, second
+    assert marker.read_text() == "from the first launch"  # nothing was wiped
+    assert second["cdp_seconds"] >= 2 and second["health_seconds"] >= 2
+    seen = json.loads(seen_file.read_text())
+    assert seen["ERUDI_E2E_CDP_PORT"] == str(second["cdp_port"])
+    assert seen["ERUDI_E2E_BACKEND_PORT"] == str(second["health_port"])
+    # The suite of the second launch talks to the second Hugging Face mock.
+    assert seen["HF_ENDPOINT"] == second["hf_endpoint"]
+    assert seen["hf_answer"] == {"standardEnvVars": [], "harnesses": {}}
+    assert second["shutdown_clean"] and second["backend_stop_logged"]
+    # Each launch keeps its own output.
+    assert (root / "launch-output.log").is_file()
+    assert (root / "launch-output-2.log").is_file()
+
+
+def test_a_rotated_app_log_is_read_from_its_start(tmp_path):
+    # main.js rotates the app log: a log now shorter than the launch's start
+    # offset was rotated during the launch, and all of it is this launch's.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "erudi-backend.log").write_text(
+        "[t] Backend reported ready on port 27190; confirming health...\n"
+        "[t] Stopping backend process before quit\n"
+    )
+    start = 10_000
+    assert launch.read_backend_port(tmp_path, start) == 27190
+    assert launch.STOP_MARKER in launch.read_app_log(tmp_path, start)
+
+
+def test_a_devtools_port_file_that_cannot_be_removed_fails_the_launch_cleanly(
+    tmp_path, monkeypatch
+):
+    # A file the OS refuses to remove (a handle still open on Windows) fails
+    # the launch with a result, never an exception out of the suite.
+    stale = tmp_path / "root" / "electron" / "DevToolsActivePort"
+    stale.mkdir(parents=True)  # unlink() refuses a directory on every OS
+    code, result, _ = _run_main(tmp_path, monkeypatch, "close")
+    assert code == 1
+    assert result["launched"] is False
+    assert any("DevToolsActivePort" in e for e in result["errors"]), result["errors"]
+
+
+def test_a_relaunch_needs_its_own_graceful_stop_line(tmp_path, monkeypatch):
+    # The first launch's `Stopping backend process before quit` does not count
+    # for the second one.
+    code, first, _ = _run_main(tmp_path, monkeypatch, "close", extra=["--e2e"])
+    assert code == 0, first
+    code, second, _ = _run_main(
+        tmp_path, monkeypatch, "close", extra=["--e2e", "--relaunch"], FAKE_SILENT="1"
+    )
+    assert code == 1
+    assert second["backend_stop_logged"] is False
+    assert any("Stopping backend process" in e for e in second["errors"]), second["errors"]
+
+
+def test_a_relaunch_refuses_a_data_root_with_no_earlier_launch(tmp_path, monkeypatch):
+    command, seen_file = _command(tmp_path)
+    code, result, _ = _run_main(
+        tmp_path, monkeypatch, "close", extra=["--e2e", "--relaunch"], command=command
+    )
+    assert code == 1
+    assert result["launched"] is False
+    assert any("no earlier launch" in e for e in result["errors"]), result["errors"]
+    assert not seen_file.exists()
+
+
+def test_a_relaunch_is_an_end_to_end_launch(tmp_path):
+    with pytest.raises(SystemExit):
+        launch.main([sys.executable, "--data-root", str(tmp_path), "--relaunch"])
+
+
+def test_the_backend_gone_check_follows_the_port_the_app_named_last(tmp_path, monkeypatch):
+    # A backend restarted during the suite (the inference engine switch) may
+    # come back on another port: the close checks the one the app named last,
+    # among the lines of this launch only.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    app_log = logs / "erudi-backend.log"
+    app_log.write_text("[t] Backend reported ready on port 27100; confirming health...\n")
+    start = app_log.stat().st_size
+    with open(app_log, "a") as handle:
+        handle.write("[t] Backend reported ready on port 27101; confirming health...\n")
+        handle.write("[t] Renderer requested a backend restart.\n")
+        handle.write("[t] Backend reported ready on port 27102; confirming health...\n")
+        handle.write("[t] Stopping backend process before quit\n")
+    polled = []
+
+    def fake_poll(url, timeout, **kwargs):
+        polled.append(url)
+        return launch.PollResult(False, 0.0, detail="refused")
+
+    monkeypatch.setattr(launch, "poll_http", fake_poll)
+    monkeypatch.setattr(launch, "PLATFORM", "linux")
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    result = {"health_port": 27101, "cdp_port": None, "errors": [], "app_log_start": start}
+    args = type("Args", (), {"grace": 1})()
+    launch._check_shutdown(proc, tmp_path, args, result)
+    assert polled and all(":27102/" in url for url in polled), polled
+    assert result["backend_stop_logged"] is True

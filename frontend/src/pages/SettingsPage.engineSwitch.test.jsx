@@ -109,6 +109,7 @@ describe("SettingsPage — switching the inference engine", () => {
     renderPage();
     const select = await screen.findByLabelText("Inference engine");
     await waitFor(() => expect(select.value).toBe("cpu"));
+    expect(screen.getByTestId("settings-inference-backend")).toBe(select);
 
     fireEvent.change(select, { target: { value: "auto" } });
 
