@@ -67,10 +67,12 @@ KILL_WAIT_S = 60.0  # the backend's exit after the hard kill
 READER_JOIN_S = 10.0  # the stdout reader, after the exit
 ORPHAN_SETTLE_S = 5.0  # a child the backend stopped may take a moment to leave
 PG_STOP_TIMEOUT_S = 30  # pg_ctl stop -m immediate -t <this>
-# The listings of a stop: the snapshot just before stdin closes, the sweep's
-# first, the last one its settle loop starts, the one after a pg_ctl stop,
-# and one spare; the kills reuse the sweep's last listing.
-STOP_LISTINGS = 5
+# The listings of a stop: the snapshot just before stdin closes, the hard
+# kill's (Windows: the backend's tree), the sweep's first, the last one its
+# settle loop starts, the one after a pg_ctl stop, and one spare; the kills
+# reuse the listing before them, and each kill is one system call through a
+# handle (Windows) or a signal (POSIX): no wait of its own.
+STOP_LISTINGS = 6
 # How often the supervisor snapshots the backend's descendants while it runs.
 SNAPSHOT_INTERVAL_S = 30.0
 # What run.py logs when it gives up waiting for its own shutdown (the hard
@@ -260,14 +262,73 @@ def is_running(identity: dict[str, Any] | None) -> bool | None:
 
 
 def _kill_pid(pid: int) -> None:
-    """One process, never its group nor its tree."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=60)
-        return
+    """One process by its number, never its group nor its tree (POSIX only:
+    Windows kills go through a handle, `_win_terminate`)."""
     try:
         os.kill(pid, signal.SIGKILL)
     except OSError:
         pass  # already gone: what the kill wanted
+
+
+# How far a handle's creation time may sit from the listing's start time:
+# the listing reads the same clock, rounded to the microsecond.
+_SAME_START_S = 0.01
+
+
+def _filetime_epoch(high: int, low: int) -> float:
+    """A Windows FILETIME (100 ns ticks since 1601-01-01 UTC) in seconds
+    since the epoch."""
+    return ((high << 32) | low) / 10**7 - 11644473600
+
+
+def _win_terminate(pid: int, started: float | None) -> str:
+    """Terminate the process through a handle, only when that handle's
+    creation time is the listed one: a pid freed since the listing (every
+    process of a job object dies with its root) may name any process by the
+    time of the kill, and a handle pins the process it names. `killed`,
+    `gone` (no such process, or exited), `other` (the pid names another
+    process now) or `denied`."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    process_terminate, query_limited, error_invalid_parameter = 0x0001, 0x1000, 87
+    handle = kernel32.OpenProcess(process_terminate | query_limited, False, pid)
+    if not handle:
+        gone = ctypes.get_last_error() == error_invalid_parameter
+        return "gone" if gone else "denied"
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return "denied"
+        code = wintypes.DWORD()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:
+            return "gone"  # exited (259: STILL_ACTIVE); its object outlives it
+        created = _filetime_epoch(times[0].dwHighDateTime, times[0].dwLowDateTime)
+        if started is None or abs(created - started) > _SAME_START_S:
+            return "other"
+        if not kernel32.TerminateProcess(handle, 1):
+            return "denied"
+        return "killed"
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _kill(proc: Proc) -> None:
+    """One listed process, never its group nor its tree: on Windows through
+    a handle whose creation time must be the listed start (else refused and
+    written on stderr; a process already gone is skipped); on POSIX by its
+    number, which the session checked against the listing just before."""
+    if os.name != "nt":
+        _kill_pid(proc.pid)
+        return
+    outcome = _win_terminate(proc.pid, start_epoch(proc.started))
+    if outcome == "other":
+        report_refused("a kill: its pid names another process now", [proc])
+    elif outcome == "denied":
+        report_refused("a kill: the system denied it", [proc])
 
 
 def _tree(root: Proc, procs: list[Proc], refused: list[Proc] | None = None) -> list[Proc]:
@@ -356,8 +417,10 @@ def kill_identified(
         except OSError:
             pass  # not a group leader any more: the process alone below
     refused: list[Proc] = []
-    for proc in _tree(match[0], procs, refused) if tree else match:
-        _kill_pid(proc.pid)
+    # Leaves first, the root last: on Windows a root killed first takes the
+    # processes of its job object with it, and their pids are free again.
+    for proc in reversed(_tree(match[0], procs, refused) if tree else match):
+        _kill(proc)
     report_refused("a tree kill: it started before its recorded parent", refused)
     return True
 
@@ -457,6 +520,11 @@ class Watch:
         root = next((proc for proc in procs if proc.pid == self.pid), None)
         if self.started and root is None:
             # Gone: on Windows its children still name its pid as their parent.
+            # Safe only because the supervisor holds the backend's Popen
+            # handle: Windows never gives a pid to a new process while a
+            # handle to the old one is open, so no child of another process
+            # can name it. On POSIX a dead parent's children are reparented,
+            # so this root names none.
             root = Proc(self.pid, 0, self.started, "")
         if root is None or (self.started and root.started != self.started):
             return  # unlisted, or its pid names another process now
@@ -731,9 +799,11 @@ class BackendProcess:
         On Windows never `taskkill /T`, which takes every process whose
         recorded parent pid is the backend's, and Windows never updates that
         pid when a parent dies: an older process can name a pid the backend
-        was given since. The backend goes through the handle this process
-        holds; its descendants as one listing shows them, each started no
-        earlier than its parent (`_tree`), each killed by itself. Without a
+        was given since. Its descendants as one listing shows them, each
+        started no earlier than its parent (`_tree`), go first, leaves first,
+        each through a handle checked against its listed start (`_kill`);
+        the backend last, through the handle this process holds (its job
+        object then ends whatever it started since the listing). Without a
         listing the backend goes alone, and the sweep reports what it left."""
         assert self.proc is not None
         if os.name == "nt":
@@ -743,12 +813,14 @@ class BackendProcess:
                 print(f"session: hard kill of the backend alone: {exc}", file=sys.stderr)
                 procs = []
             root = next((proc for proc in procs if proc.pid == self.proc.pid), None)
-            self.proc.kill()
             if root is not None:
                 refused: list[Proc] = []
-                for proc in _tree(root, procs, refused)[1:]:
-                    _kill_pid(proc.pid)
+                # Leaves first: the backend's job object would take them all
+                # with it, and their freed pids could be anyone's by the kill.
+                for proc in reversed(_tree(root, procs, refused)[1:]):
+                    _kill(proc)
                 report_refused("a tree kill: it started before its recorded parent", refused)
+            self.proc.kill()  # the root last, through the handle this process holds
             return
         try:
             os.killpg(self.proc.pid, signal.SIGKILL)  # the group its start created
