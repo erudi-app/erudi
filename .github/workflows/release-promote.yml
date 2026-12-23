@@ -8,9 +8,10 @@ name: Promote release
 # auto-update feed.
 # It replaces the raw `gh release edit <tag> --draft=false` with a gated one-click step;
 # the human QA gate stays (you choose when to dispatch), the atomicity is enforced here.
-# It refuses while a quality stage of the tag (release-quality.yml) still runs, checked
-# first and again right before it publishes. It does not read the stages' statuses:
-# read the draft's "Quality" blocks first.
+# It refuses until both quality stages of the tag (release-quality.yml) have written on
+# the draft (each leg's status among its assets, each stage's block in its notes), and
+# while one still runs, checked first and again right before it publishes. It does not
+# read what the statuses say: read the draft's "Quality" blocks first.
 on:
   workflow_dispatch:
     inputs:
@@ -69,6 +70,13 @@ jobs:
       # its release run first.
       - name: Require every build leg green
         run: python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+
+      # Both stages annotated the draft: `n1` after release.yml's run and
+      # `cudabundle` after release-cuda.yml's, every leg's status among its
+      # assets and each stage's block in its notes. Their verdicts are the
+      # maintainer's to read.
+      - name: Require both stages' statuses on the draft
+        run: python3 scripts/ci/release_quality.py statuses --repo "$GITHUB_REPOSITORY" --tag "$TAG"
 
       - name: Refuse while a quality stage runs
         run: python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"

@@ -320,11 +320,13 @@ status was substituted (missing, unreadable, stale). A red leg is a red run and
 a red block, which the maintainer reads before the QA pass (from the first
 green block, `n1`) and the promotion; `release-promote.yml` refuses unless
 every build leg of both release runs of the tag is green
-(`release_quality.py builds`) and while a `Release quality <tag>` run is in
+(`release_quality.py builds`), until both stages have written on the draft
+(`release_quality.py statuses`: every leg's status among its assets, each
+stage's block in its notes) and while a `Release quality <tag>` run is in
 progress (checked first and again as its last step before publishing), joins
 no concurrency group (the annotations' group, `release-quality-annotate-<tag>`,
-holds the two annotate jobs alone, so none is evicted), and does not read the
-statuses. No job takes a `quality-` concurrency group (quality.yml's own).
+holds the two annotate jobs alone, so none is evicted), and does not read what
+the statuses say. No job takes a `quality-` concurrency group (quality.yml's own).
 `release-quality-rehearsal.yml` (`workflow_dispatch`, `tag`) makes the same two
 calls on a published release with read-only tokens only, renders each stage's
 block to its job summary and keeps the statuses in the run's artifacts; it holds

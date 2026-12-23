@@ -392,12 +392,16 @@ def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
     assert busy == names.index("Promote — un-draft the release") - 1
     assert "release_quality.py busy" in promote["steps"][busy]["run"]
     # Every build leg of both release runs of the tag green (release_quality.py
-    # builds), read after the checkout and before the wait.
+    # builds), then both stages' statuses and blocks on the draft
+    # (release_quality.py statuses), read after the checkout and before the wait.
     builds = names.index("Require every build leg green")
-    assert names.index("Checkout code") < builds < busy
-    assert promote["steps"][builds]["run"].strip() == (
-        'python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"'
-    )
+    statuses = names.index("Require both stages' statuses on the draft")
+    assert names.index("Checkout code") < builds < statuses < busy
+    for index, command in ((builds, "builds"), (statuses, "statuses")):
+        assert promote["steps"][index]["run"].strip() == (
+            f"python3 scripts/ci/release_quality.py {command}"
+            ' --repo "$GITHUB_REPOSITORY" --tag "$TAG"'
+        )
     assert "gh run" not in json.dumps(data)
     for job in (check, promote):
         assert job["permissions"]["actions"] == "read"
@@ -1628,3 +1632,65 @@ def test_the_promotion_refuses_when_the_runs_cannot_be_read(monkeypatch):
 
     monkeypatch.setattr(rq, "_api", lambda repo: Down())
     assert rq.main(["busy", "--repo", "o/r", "--tag", TAG]) == 1
+
+
+# ---- the promotion requires both stages' statuses on the draft ----
+
+
+def _annotated(stages=("n1", "cudabundle"), legs=None, blocks=None, draft=True):
+    names = []
+    for stage in stages:
+        names += [f"n1-status-{leg}.json" for leg in n1_leg.STAGES[stage]]
+    if legs is not None:
+        names = [f"n1-status-{leg}.json" for leg in legs]
+    body = "Notes."
+    for stage in stages if blocks is None else blocks:
+        start, end = rq.MARKERS[stage]
+        body += f"\n{start}\nblock\n{end}"
+    installers = [a for stage in n1_leg.STAGES for a in _installers(stage)]
+    release = _draft(draft=draft, body=body, assets=installers + [(n, "0" * 64) for n in names])
+    return FakeReleaseApi([release])
+
+
+def _statuses(monkeypatch, capsys, api):
+    monkeypatch.setattr(rq, "_api", lambda repo: api)
+    code = rq.main(["statuses", "--repo", "o/r", "--tag", TAG])
+    return code, capsys.readouterr().out
+
+
+def test_the_promotion_finds_both_stages_bound_on_the_draft(monkeypatch, capsys):
+    api = _annotated()
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 0, out
+    # It reads; it never writes.
+    assert _writes(api) == []
+
+
+def test_the_promotion_refuses_before_the_cuda_stage_has_annotated(monkeypatch, capsys):
+    # The n1 stage annotated while the CUDA legs still built: nothing of
+    # cudabundle on the draft yet.
+    code, out = _statuses(monkeypatch, capsys, _annotated(stages=("n1",)))
+    assert code == 1
+    for leg in n1_leg.STAGES["cudabundle"]:
+        assert f"n1-status-{leg}.json" in out
+    assert "cudabundle" in out and "::error" in out
+
+
+def test_the_promotion_refuses_a_missing_status_or_block(monkeypatch, capsys):
+    every = [leg for stage in n1_leg.STAGES.values() for leg in stage]
+    code, out = _statuses(monkeypatch, capsys, _annotated(legs=every[1:]))
+    assert code == 1 and f"n1-status-{every[0]}.json" in out
+    code, out = _statuses(monkeypatch, capsys, _annotated(blocks=("n1",)))
+    assert code == 1 and "block" in out and "cudabundle" in out
+
+
+def test_the_promotion_refuses_without_one_release_of_the_tag(monkeypatch, capsys):
+    code, out = _statuses(monkeypatch, capsys, FakeReleaseApi([]))
+    assert code == 1 and "0 releases" in out
+
+    class Down(FakeReleaseApi):
+        def releases(self):
+            raise rq.release_api.ApiError("connection reset", infra=True)
+
+    code, out = _statuses(monkeypatch, capsys, Down([]))
+    assert code == 1 and "connection reset" in out

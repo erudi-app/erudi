@@ -261,8 +261,9 @@ When all assigned artifacts pass:
    leg), and the release workflows do not wait on it, so a red step there blocks the
    promotion by hand.
 5. Read both "Quality" blocks of the draft's notes once more: the promote
-   workflow waits while a quality stage of the tag runs, but does not read the
-   statuses, so a stage that is not `PASS` blocks the promotion by hand.
+   workflow refuses until both stages have written on the draft and while one
+   of the tag still runs, but does not read what the statuses say, so a stage
+   that is not `PASS` blocks the promotion by hand.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the
 > artifacts built + published, never that inference works on real GPU hardware —

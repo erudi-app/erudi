@@ -1,6 +1,7 @@
 """The release's quality stages: the gate after a release run, each stage's
 "Quality" block and the draft's annotation, and the promotion's checks (the
-build legs of both release runs green, no stage running).
+build legs of both release runs green, both stages written on the draft, no
+stage running).
 
     python scripts/ci/release_quality.py gate --repo <owner/name> --release-run <id> --tag vX.Y.Z \\
         --workflow .github/workflows/release.yml|.github/workflows/release-cuda.yml
@@ -12,6 +13,7 @@ build legs of both release runs green, no stage running).
         [--ledger-source <file>] [--run-url <url>]
     python scripts/ci/release_quality.py busy --repo <owner/name> --tag vX.Y.Z
     python scripts/ci/release_quality.py builds --repo <owner/name> --tag vX.Y.Z
+    python scripts/ci/release_quality.py statuses --repo <owner/name> --tag vX.Y.Z
 
 **The release runs.** A tag push runs two release workflows (`RELEASES`), each
 publishing its installers to the one draft and each followed by its own
@@ -74,6 +76,13 @@ or when the runs cannot be read; 0 otherwise. The promotion runs it.
 the tag holds every one of its build legs, each concluded `success`, and no
 other; 1 otherwise (a run missing, a leg missing, red, still running, or in
 the other workflow), or when the runs cannot be read. The promotion runs it.
+
+**statuses** exits 0 when the release of the tag (exactly one) carries, for
+both stages, every leg's `n1-status-<leg>.json` among its assets and the
+stage's block in its notes; 1 otherwise (the `cudabundle` stage not yet
+written while the CUDA legs build, an annotation that failed before it wrote),
+or when the release cannot be read. It reads what is there, never what a
+status says: the maintainer reads the blocks. The promotion runs it.
 
 Standard library only.
 """
@@ -464,6 +473,35 @@ def builds(api, tag: str) -> int:
     return DONE
 
 
+def statuses(api, tag: str) -> int:
+    try:
+        release = api.find(tag)
+    except LookupError as exc:
+        print(f"::error title=Promotion::{exc}")
+        return RED
+    assets = {a.get("name") for a in release.get("assets") or []}
+    body = release.get("body") or ""
+    problems = []
+    for stage, legs in STAGES.items():
+        missing = [f"n1-status-{leg}.json" for leg in legs if f"n1-status-{leg}.json" not in assets]
+        if missing:
+            problems.append(f"stage {stage}: no {', '.join(missing)} on the release")
+        start, end = MARKERS[stage]
+        if start not in body or end not in body:
+            problems.append(f"stage {stage}: no block in the release notes")
+    for problem in problems:
+        print(f"::error title=Promotion::{problem}")
+    if problems:
+        print(
+            f"::error title=Promotion::refusing to promote {tag}: both quality stages must"
+            " have annotated the draft (release-quality.yml). Wait for the stage, or re-run"
+            " its annotation, then dispatch again."
+        )
+        return RED
+    print(f"Both quality stages of {tag} are on the release: read their blocks.")
+    return DONE
+
+
 # ------------------------------------------------------------- commands
 
 
@@ -565,6 +603,17 @@ def cmd_builds(args) -> int:
         return RED
 
 
+def cmd_statuses(args) -> int:
+    if not _check_tag(args.tag):
+        return USAGE
+    try:
+        return statuses(_api(args.repo), args.tag)
+    except release_api.ApiError as exc:
+        # Fail closed, as the other checks of the promotion.
+        print(f"::error title=Promotion::the release cannot be read: {exc.detail}")
+        return RED
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="release_quality.py")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -599,6 +648,11 @@ def _parser() -> argparse.ArgumentParser:
     builds_.add_argument("--repo", required=True)
     builds_.add_argument("--tag", required=True)
     builds_.set_defaults(handler=cmd_builds)
+
+    statuses_ = commands.add_parser("statuses", help="whether both stages are on the draft")
+    statuses_.add_argument("--repo", required=True)
+    statuses_.add_argument("--tag", required=True)
+    statuses_.set_defaults(handler=cmd_statuses)
     return parser
 
 
