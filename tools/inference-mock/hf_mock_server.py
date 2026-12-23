@@ -27,10 +27,11 @@ Hub's own shapes (held to the real Hub by
   other file to the resolve cache, ``/api/resolve-cache/...``); both serve
   the bytes with ``ETag``, ``Content-Length`` and ``Range``.
 
-Two repositories script a behaviour: the rate-limited one answers 429 to the
+Two repositories of each format (GGUF for the llama.cpp engines, MLX for the
+MLX engine) script a behaviour: the rate-limited one answers 429 to the
 first ``--rate-limited-requests`` GETs of its weights, then serves them; the
-slow one (the template model padded to 12 MiB, so a download counts its
-progress in blocks) holds the first range of a transfer of its weights that
+slow one (weights padded to 12 MiB, so a download counts its progress in
+blocks) holds the first range of a transfer of its weights that
 does not start at byte 0 (and that range's retries) on the token ``hf-slow``,
 through the control directory the inference mock uses (``held-<token>``
 written, ``release-<token>`` consumed). While held, the answer's headers are
@@ -64,6 +65,7 @@ import re
 import select
 import shutil
 import socket
+import socketserver
 import struct
 import sys
 import threading
@@ -92,7 +94,13 @@ VISION_REPO = f"{ORG}/Erudi-Fixture-Vision-GGUF"
 SLOW_REPO = f"{ORG}/Erudi-Fixture-Slow-GGUF"
 #: The template model whose weights answer 429 first.
 RATE_LIMITED_REPO = f"{ORG}/Erudi-Fixture-RateLimited-GGUF"
+#: The MLX snapshots: the same roles for the MLX engine (macOS).
 MLX_REPO = f"{ORG}/Erudi-Fixture-MLX"
+MLX_MISTRAL_REPO = f"{ORG}/Erudi-Fixture-Mistral-MLX"
+#: The MLX snapshot declared a Qwen2-VL: vision on, several images per request.
+MLX_VISION_REPO = f"{ORG}/Erudi-Fixture-Vision-MLX"
+MLX_SLOW_REPO = f"{ORG}/Erudi-Fixture-Slow-MLX"
+MLX_RATE_LIMITED_REPO = f"{ORG}/Erudi-Fixture-RateLimited-MLX"
 #: The MLX snapshot declared a LLaVA 1.6: vision on, one image per request.
 MLX_ONE_IMAGE_REPO = f"{ORG}/Erudi-Fixture-OneImage-MLX"
 #: The snapshot the macOS embedding gate downloads
@@ -316,21 +324,29 @@ def _gguf_repo(
     )
 
 
-def _mlx_repo(mlx, root: Path, repo_id: str, variant: str, downloads: int) -> Repo:
-    folder = mlx.build(root / "repos" / repo_id.replace("/", "--"), variant)
+def _mlx_repo(
+    mlx, root: Path, repo_id: str, variant: str, downloads: int, *, size=None, **behaviour
+) -> Repo:
+    """An MLX repository holding the ``variant`` snapshot (its weights exactly
+    ``size`` bytes when given)."""
+    folder = root / "repos" / repo_id.replace("/", "--")
+    if folder.exists():
+        shutil.rmtree(folder)
+    mlx.build(folder, variant, size)
     _write(folder, ".gitattributes", GITATTRIBUTES.encode("utf-8"))
     files = {p.name: _repo_file(p.name, p) for p in sorted(folder.iterdir()) if p.is_file()}
-    vision = variant == "one-image"
+    model_type = mlx.config(variant)["model_type"]
+    vision = "vision_config" in mlx.config(variant)
     pipeline = "image-text-to-text" if vision else "text-generation"
     tags = [
         "mlx",
         "safetensors",
-        mlx.ONE_IMAGE_MODEL_TYPE if vision else "qwen2",
+        model_type,
         pipeline,
         "conversational",
         "license:apache-2.0",
     ]
-    parameters = mlx.HIDDEN_SIZE * len(mlx.VOCABULARY)
+    parameters = mlx.HIDDEN_SIZE * len(mlx.vocabulary(variant))
     return Repo(
         id=repo_id,
         files=files,
@@ -341,6 +357,7 @@ def _mlx_repo(mlx, root: Path, repo_id: str, variant: str, downloads: int) -> Re
         likes=downloads // 100,
         card_data={"library_name": "mlx", "license": "apache-2.0", "tags": ["mlx"]},
         safetensors={"parameters": {"F16": parameters}, "total": parameters},
+        **behaviour,
     )
 
 
@@ -432,7 +449,19 @@ def build_repos(fixtures_dir) -> Dict[str, Repo]:
         _gguf_repo(gguf, root, NO_TEMPLATE_REPO, "no-template", downloads=1500),
         _gguf_repo(gguf, root, MISTRAL_REPO, "mistral", downloads=1200),
         _mlx_repo(mlx, root, MLX_REPO, "text", downloads=900),
+        _mlx_repo(mlx, root, MLX_VISION_REPO, "vision", downloads=850),
         _mlx_repo(mlx, root, MLX_ONE_IMAGE_REPO, "one-image", downloads=800),
+        _mlx_repo(mlx, root, MLX_RATE_LIMITED_REPO, "text", downloads=750, rate_limited=True),
+        _mlx_repo(
+            mlx,
+            root,
+            MLX_SLOW_REPO,
+            "text",
+            downloads=700,
+            size=SLOW_SIZE,
+            hold_token=SLOW_HOLD_TOKEN,
+        ),
+        _mlx_repo(mlx, root, MLX_MISTRAL_REPO, "mistral", downloads=650),
         _e5_repo(root),
     ]
     return {repo.id: repo for repo in repos}
@@ -598,6 +627,12 @@ class HfMockServer(ThreadingHTTPServer):
     """One thread per connection: a held transfer blocks nothing else."""
 
     daemon_threads = True
+
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, config: Config):
         self.config = config

@@ -109,6 +109,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # tests hold these names to it) and the doubles they start, in the checkout.
 MOCK_INFERENCE_ARGV = "ERUDI_MOCK_INFERENCE_ARGV"
 MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
+MOCK_MLX_SERVER = "ERUDI_MOCK_MLX_SERVER"
+MOCK_MLX_EMBEDDER = "ERUDI_MOCK_MLX_EMBEDDER"
+# The engine the end-to-end run drives, for the suite (the fixtures it
+# installs follow it): `mlx` on macOS, `llama` (the llama.cpp engines) elsewhere.
+E2E_ENGINE = "ERUDI_E2E_ENGINE"
+# Chromium's switch that keeps the app away from the login keychain (macOS).
+MOCK_KEYCHAIN_SWITCH = "--use-mock-keychain"
 MOCK_SERVER = pathlib.Path("tools/inference-mock/mock_server.py")
 EMBEDDING_DOUBLE = pathlib.Path("backend/tests/fixtures/fake_llama_embedding_server.py")
 # The Hub every Hugging Face request of the app goes to (HF_ENDPOINT): the
@@ -612,10 +619,14 @@ def _seconds(result, key):
     return f"{result[key]:.1f} s" if result.get(key) is not None else "not reached"
 
 
-def render_launch_summary(result: dict, title: str = "Packaged app launch") -> str:
-    """The first part of the job summary, written before the command runs."""
+def render_launch_summary(
+    result: dict, title: str = "Packaged app launch", gate: bool = False
+) -> str:
+    """The first part of the job summary, written before the command runs.
+    An advisory run (the full-app smoke) says so; a gating one (`--gate`, the
+    macOS job of a release) does not."""
     lines = [
-        f"### {title} ({result.get('os', '?')}, advisory)",
+        f"### {title} ({result.get('os', '?')}{'' if gate else ', advisory'})",
         "",
         f"- Launched: {'yes' if result.get('launched') else 'no'}",
         f"- Time to /json/version: {_seconds(result, 'cdp_seconds')}",
@@ -647,9 +658,9 @@ def render_close_summary(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_summary(result: dict, title: str = "Packaged app launch") -> str:
+def render_summary(result: dict, title: str = "Packaged app launch", gate: bool = False) -> str:
     """The whole job summary: launch facts, the command's outcome, the close."""
-    return render_launch_summary(result, title) + render_close_summary(result)
+    return render_launch_summary(result, title, gate) + render_close_summary(result)
 
 
 def _start_xvfb():
@@ -783,21 +794,37 @@ def control_dir(data_root) -> pathlib.Path:
     return control
 
 
-def e2e_environment(data_root, hf_endpoint, repo_root=REPO_ROOT, python=sys.executable) -> dict:
+def e2e_environment(
+    data_root, hf_endpoint, repo_root=REPO_ROOT, python=sys.executable, platform=None
+) -> dict:
     """The end-to-end environment (`--e2e`) for an app under `data_root`.
 
-    The chat seam starts the inference mock in llama mode and the embedding
-    seam the embedding double, both with `python` (it must import `tokenizers`
-    for the double: the build venv does). `hf_endpoint` is the Hugging Face
-    mock's (`start_hf_mock`).
+    On Windows and Linux the app runs a llama.cpp engine: the chat seam starts
+    the inference mock in llama mode and the embedding seam the embedding
+    double, both with `python` (it must import `tokenizers` for the double:
+    the build venv does). On macOS (`platform`, this machine's by default) it
+    runs the MLX engine, the one a Mac user gets: the processor engine is not
+    forced, and the MLX seams run the inference mock, in its mlx mode for the
+    chat and its mlx-embeddings mode for the knowledge base, inside the
+    frozen MLX child. `ERUDI_E2E_ENGINE` tells the suite which engine it
+    drives. `hf_endpoint` is the Hugging Face mock's (`start_hf_mock`).
     """
-    return {
-        MOCK_INFERENCE_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / MOCK_SERVER)]),
-        MOCK_EMBEDDER_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / EMBEDDING_DOUBLE)]),
+    repo_root = pathlib.Path(repo_root)
+    env = {
         "ERUDI_MOCK_CONTROL_DIR": str(control_dir(data_root)),
         "HF_ENDPOINT": hf_endpoint,
         "ERUDI_DISABLE_AUTOUPDATE": "1",
     }
+    if (platform or PLATFORM) == "darwin":
+        env[MOCK_MLX_SERVER] = str(repo_root / MOCK_SERVER)
+        env[MOCK_MLX_EMBEDDER] = str(repo_root / MOCK_SERVER)
+        env["ERUDI_FORCE_CPU"] = ""
+        env[E2E_ENGINE] = "mlx"
+    else:
+        env[MOCK_INFERENCE_ARGV] = json.dumps([python, str(repo_root / MOCK_SERVER)])
+        env[MOCK_EMBEDDER_ARGV] = json.dumps([python, str(repo_root / EMBEDDING_DOUBLE)])
+        env[E2E_ENGINE] = "llama"
+    return env
 
 
 def start_hf_mock(data_root, repo_root=REPO_ROOT, python=sys.executable) -> tuple:
@@ -983,16 +1010,17 @@ def _launch(args, data_root, result) -> dict:
 
     env = dict(os.environ)
     env["ERUDI_DATA_ROOT"] = str(data_root)
-    env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner
-    env.setdefault("ERUDI_LOG_LEVEL", "DEBUG")
     if args.e2e:
-        # The run is what the specs assume (mocked, offline, no updater): these
-        # values replace the caller's. The log names the variable, never the
-        # value it replaced (an endpoint or an argv may carry a token).
+        # The run is what the specs assume (mocked, offline, no updater, the
+        # engine of the OS): these values replace the caller's. The log names
+        # the variable, never the value it replaced (an endpoint or an argv
+        # may carry a token).
         for name, value in e2e_environment(data_root, result["hf_endpoint"]).items():
             if env.get(name) not in (None, value):
                 log(f"{name} overridden for the end-to-end run")
             env[name] = value
+    env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner
+    env.setdefault("ERUDI_LOG_LEVEL", "DEBUG")
 
     xvfb = None
     if args.xvfb:
@@ -1005,6 +1033,11 @@ def _launch(args, data_root, result) -> dict:
             return result
 
     command = [args.exe, *args.arg, "--remote-debugging-port=0"]
+    if PLATFORM == "darwin":
+        # Chromium reads its cookie key from the login keychain; an item an
+        # Erudi signed otherwise created makes macOS ask, and until the prompt
+        # is answered the window sends no request and the app ignores SIGTERM.
+        command.append(MOCK_KEYCHAIN_SWITCH)
     proc = None
     try:
         # Only this launch's files and lines count: Chromium writes its port
@@ -1039,7 +1072,7 @@ def _launch(args, data_root, result) -> dict:
         _check_launch(proc, started, data_root, args, result)
         # The launch facts reach the job summary now: a step cut by its timeout
         # during the suite or the close still shows them.
-        _write(args.summary_file, render_launch_summary(result, args.summary_title), "a")
+        _write(args.summary_file, render_launch_summary(result, args.summary_title, args.gate), "a")
         result["launch_summary_written"] = True
         if args.command:
             _run_suite(data_root, env, args, result)
@@ -1098,6 +1131,11 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     parser.add_argument("--summary-title", default="Packaged app launch")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="the run gates (the macOS job of a release): the summary does not say advisory",
+    )
     parser.add_argument("--result-file")
     parser.add_argument("--command-cwd", help="working directory of the command after --")
     parser.add_argument(
@@ -1125,11 +1163,11 @@ def main(argv=None) -> int:
         and result["shutdown_clean"]
         and suite_ok(result)
     )
-    print(render_summary(result, args.summary_title), flush=True)
+    print(render_summary(result, args.summary_title, args.gate), flush=True)
     if result.get("launch_summary_written"):
         _write(args.summary_file, render_close_summary(result), "a")
     else:
-        _write(args.summary_file, render_summary(result, args.summary_title), "a")
+        _write(args.summary_file, render_summary(result, args.summary_title, args.gate), "a")
     _write(args.result_file, json.dumps(result, indent=2), "w")
     log("PASS" if ok else "FAIL")
     return 0 if ok else 1

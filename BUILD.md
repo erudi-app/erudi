@@ -119,7 +119,7 @@ Every spec freezes one of two builds, and compiles which one into the backend.
 
 | | Release build | Smoke (test) build |
 |---|---|---|
-| Built by | the release workflows, `release.yml` and `release-cuda.yml` (variable pinned to `0` in `.github/actions/release-build`), and the local build scripts | `app-build-smoke.yml` |
+| Built by | the release workflows, `release.yml` and `release-cuda.yml` (variable pinned to `0` in `.github/actions/release-build`), and the local build scripts | `app-build-smoke.yml`, and the macOS test app of a release tag (`e2e-mac.yml`) |
 | `ERUDI_SMOKE_BUILD` at build time | unset, empty or `0` | `1` |
 | `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
 | `src.seams` | excluded from the analysis | hidden-imported, with what its modules and the inference mock import |
@@ -165,7 +165,7 @@ checks a frozen backend from the outside: its PYZ table of contents (read with
 of `src.seams` (for a smoke build, every module of `src/seams/`); the compiled module must be exactly what `pyi_build_flags` writes for the
 expected value (its code object is compared, never run); and `backend --build-flags` must
 print the lines above and no launcher event. The smoke gate runs it with `true` on its
-three legs, the release builds with `false` on their five (`release.yml`'s three,
+three legs (and `e2e-mac.yml` on its macOS test build), the release builds with `false` on their five (`release.yml`'s three,
 `release-cuda.yml`'s two), and the local build scripts
 (`scripts/build/build-mac-silicon.sh`, `scripts/build/build-win-cuda.ps1`) with `false`
 before they package anything.
@@ -173,8 +173,9 @@ before they package anything.
 The packaged app carries the same distinction. The smoke gate runs electron-builder with
 `-c.extraMetadata.erudiSmokeBuild=true`, which writes the key into the `package.json` packed
 in the asar. `backend/tests/test_spec_files.py` scans every workflow, every script,
-`electron-builder.yml` and `package.json`: only `app-build-smoke.yml` may name the key, and
-only it and the end-to-end launcher (`scripts/ci/launch_packaged_app.py`, which sets the
+`electron-builder.yml` and `package.json`: only `app-build-smoke.yml` and the packaging step
+of `e2e-mac.yml`'s one job (a read-only job that publishes and uploads nothing of the app)
+may name the key, never a release file, and only `app-build-smoke.yml` and the end-to-end launcher (`scripts/ci/launch_packaged_app.py`, which sets the
 variable for the app it starts) may name `ERUDI_DISABLE_AUTOUPDATE`. Electron reads it (`frontend/src/utils/smokeBuild.js`)
 for one switch: started with `ERUDI_DISABLE_AUTOUPDATE=1`, a smoke app never loads its
 updater and logs `Automatic updates are off: smoke build started with
@@ -773,9 +774,32 @@ red run and a red block. Re-running a failed leg of a `Release quality <tag>`
 run re-runs its stage's annotation; re-running a failed build leg re-runs, once
 its release run completes again, the stage that follows that run alone.
 
+The `n1` run also runs the macOS end-to-end suite, beside its legs
+(`.github/workflows/e2e-mac.yml`; `docs/dev/quality-gates.md`, "The macOS
+end-to-end job"). The signed macOS installer is a release build, without the
+seams the suite needs, so the job builds a test app from the tag's commit on
+`macos-15`, the way the full-app smoke builds its apps ("Smoke builds and
+release builds"): the prod lock, the backend frozen with the smoke flag and
+checked (`check_build_flags.py --expect-smoke true`), the app packaged
+unpacked with the smoke marker and signed ad hoc, never published and never
+uploaded:
+
+```bash
+ERUDI_SMOKE_BUILD=1 pyinstaller backend/backend-mac-silicon.spec --distpath backend/dist
+cd frontend && npm ci && npm run build && npx electron-builder --mac dir \
+  --config electron-builder.yml --publish never -c.mac.identity=- \
+  -c.extraMetadata.erudiSmokeBuild=true
+```
+
+It runs every spec group against it on the MLX engine and leaves
+`e2e-mac-status.json`, bound to the tag, its commit and the run, which
+`annotate-e2e-mac` writes on the draft with its own "Quality" block. A tag
+whose `frontend/e2e/groups.json` does not name macOS among its `platforms` is
+skipped by name.
+
 Before a release, `release-quality-rehearsal.yml` (`workflow_dispatch`, input
-`tag`) plays the same two stages on a release already published, with read-only
-tokens: nothing is written to that release, the statuses stay in the run's
+`tag`) plays the same two stages and the macOS end-to-end job on a release
+already published, with read-only tokens: nothing is written to that release, the statuses stay in the run's
 artifacts and each stage's block goes to its job summary. It cannot exercise
 the two release workflows' legs through the shared action (signing, build-flag
 checks, canary), the draft's fetch, the annotation's writes nor the

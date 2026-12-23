@@ -13,7 +13,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { BackendLog, hubUrls } from "./helpers/backendLog";
-import { HF_FIXTURES, SLOW_HOLD_TOKEN, hfRequests } from "./helpers/hfFixtures";
+import {
+  HF_FIXTURES,
+  OTHER_ENGINE_FIXTURES,
+  SLOW_HOLD_TOKEN,
+  hfRequests,
+} from "./helpers/hfFixtures";
 import { localeText, windowLanguage } from "./helpers/locales";
 import { readJournal, releaseHold, waitForHold } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
@@ -91,12 +96,15 @@ test("the Hugging Face search lists the fixture repositories of the mock", async
       timeout: 30_000,
     });
   }
-  // The CPU engine searches its own format only.
-  await expect(results.locator(`[data-link="${HF_FIXTURES.mlx.link}"]`)).toHaveCount(0);
+  // Each engine searches its own format only.
+  await expect(
+    results.locator(`[data-link="${OTHER_ENGINE_FIXTURES.reference.link}"]`)
+  ).toHaveCount(0);
   const searches = hfRequests(readJournal(controlDir), "/api/models").filter(
     (r) => r.path === "/api/models" && r.status === 200
   );
-  expect(searches.some((r) => /(^|&)filter=gguf(&|$)/.test(r.query))).toBe(true);
+  const format = new RegExp(`(^|&)filter=${HF_FIXTURES.reference.format}(&|$)`);
+  expect(searches.some((r) => format.test(r.query))).toBe(true);
 });
 
 test("a download cancelled mid-transfer leaves no row and no partial weights", async ({
@@ -166,7 +174,7 @@ test("a transfer the Hub rate-limits waits and completes", async ({ api, control
   const weights = hfRequests(
     readJournal(controlDir),
     `/${HF_FIXTURES.rateLimited.link}/resolve/`
-  ).filter((r) => r.method === "GET" && r.path.endsWith(".gguf"));
+  ).filter((r) => r.method === "GET" && r.path.endsWith(`/${HF_FIXTURES.rateLimited.weights[0]}`));
   expect(weights[0].status).toBe(429);
   expect(weights.slice(1).map((r) => r.status)).toContain(302);
 });

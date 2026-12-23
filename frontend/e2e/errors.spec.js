@@ -8,6 +8,10 @@
  * with the engine's own numbers. A hold nobody releases: the mock cuts the
  * connection after 90 s and the turn ends in error. Each test allows exactly
  * the ERROR record its failure leaves, for its own conversation.
+ *
+ * The overflow runs on the llama.cpp engines only: the mock reproduces
+ * llama-server's `exceed_context_size_error`, and mlx_vlm reports an overflow
+ * as a text detail the mock does not reproduce (tools/inference-mock/README.md).
  */
 import { childOutOfMemoryError, holdTimeoutError } from "./helpers/backendLog";
 import {
@@ -17,6 +21,7 @@ import {
   startConversation,
   turnRequests,
 } from "./helpers/conversation";
+import { E2E_ENGINE } from "./helpers/hfFixtures";
 import { localeText, windowLanguage } from "./helpers/locales";
 import { readJournal, waitForHold } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
@@ -115,6 +120,7 @@ test("a prompt over the window says so, with the engine's own numbers", async ({
   api,
   controlDir,
 }) => {
+  test.skip(E2E_ENGINE === "mlx", "the mock reproduces llama-server's overflow error only");
   // A first exchange gives the conversation a history: the refusal is then
   // about the conversation, not about the message alone.
   const opening = "Tell me plenty [MOCK:tokens=600]";

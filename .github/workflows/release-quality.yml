@@ -32,8 +32,16 @@ name: Release quality
 # writes the stage's verdict on the draft: each leg's `n1-status-<leg>.json`
 # among its assets and the stage's "Quality" block in its notes
 # (scripts/ci/release_quality.py), the draft read again before every write.
-# A missing or stale status is GATE_RED and fails the annotation. A red stage
-# is a red run and a red block, read before the QA pass and the promotion;
+# A missing or stale status is GATE_RED and fails the annotation. The run
+# that follows release.yml also runs the macOS end-to-end suite on a test
+# build of the tag's commit (`e2e-mac`, .github/workflows/e2e-mac.yml, beside
+# the n1 legs) and `annotate-e2e-mac` writes its status
+# (`e2e-mac-status.json`) and its block on the draft, once `annotate-n1` is
+# done: one write of a run at a time in the annotations' group. A tag whose
+# suite does not run on macOS is skipped by name, and annotated with nothing;
+# a check that failed leaves the missing status on the draft as GATE_RED.
+# A red stage is a red run and a red block, read before the QA pass and the
+# promotion;
 # release-promote.yml waits while a run of this workflow for the tag is in
 # progress (its run name, below, carries the tag: both stages' runs share it).
 #
@@ -210,6 +218,65 @@ jobs:
           STAGE: n1
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 scripts/ci/release_quality.py annotate --repo "$GITHUB_REPOSITORY" --tag "$TAG" --stage "$STAGE" --statuses statuses --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --ledger-source ledger/ledger-source.json --run-url "$RUN_URL"
+
+  # The macOS end-to-end suite of the tag: in each run that follows
+  # release.yml (so again when a Release run is re-run), beside the n1 legs
+  # (a test build of the tag's commit; it never reads the draft).
+  e2e-mac:
+    name: e2e-mac
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-mac.yml
+    with:
+      tag: ${{ needs.gate.outputs.tag }}
+
+  # Its status on the draft, after the n1 annotation: the annotations' group
+  # holds at most one job of each run (GitHub keeps one pending job per group;
+  # a third member could evict the cudabundle annotation's). A tag whose suite
+  # does not run on macOS (`ran` 'false') has nothing to annotate; a check
+  # that failed (the tag unreadable, its groups.json malformed) leaves `ran`
+  # empty, and the missing status goes on the draft as GATE_RED, so no status
+  # of an earlier run stands for this one.
+  annotate-e2e-mac:
+    name: annotate (e2e-mac)
+    needs: [gate, annotate-n1, e2e-mac]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1' && needs.e2e-mac.outputs.ran != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-quality-annotate-${{ needs.gate.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # A job that wrote no status uploaded none: its absence is GATE_RED.
+      - name: Download the status
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-mac-status
+          path: statuses
+
+      # The commit the tag names now: a status built from another (a tag
+      # moved since) is stale.
+      - name: Annotate the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          STAGE: e2e-mac
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "refs/tags/$TAG"
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          python3 scripts/ci/release_quality.py annotate --repo "$GITHUB_REPOSITORY" --tag "$TAG" --stage "$STAGE" --statuses statuses --commit "$commit" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --run-url "$RUN_URL"
 
   annotate-cudabundle:
     name: annotate (cudabundle)

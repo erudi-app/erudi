@@ -41,6 +41,7 @@ import hashlib
 import json
 import math
 import os
+import socketserver
 import struct
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,6 +55,14 @@ TOKENIZER_FILE = _BACKEND / "src" / "ingestion" / "e5_tokenizer.json.gz"
 BOS_ID, EOS_ID = 0, 2
 WINDOW = 512
 DIMENSIONS = 384
+
+
+class _Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def _load_tokenizer():
@@ -170,7 +179,7 @@ def main() -> None:
         def log_message(self, fmt, *args):
             print(f"fake-llama-server: {fmt % args}", file=sys.stderr, flush=True)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = _Server(("127.0.0.1", port), Handler)
     print(f"fake llama-server (embedding) listening on port {port}", file=sys.stderr, flush=True)
     try:
         server.serve_forever()

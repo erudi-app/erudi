@@ -327,10 +327,12 @@ jobs:
   # maintainer runs the full backend suite on a Mac and notes the run, with its
   # commit, on the pull request; nothing in CI enforces it. GitHub
   # cannot drop one `include` entry by event, and a job-level `if` cannot read
-  # `matrix`, hence a job of its own.
+  # `matrix`, hence a job of its own. Its failure fails the job and never the
+  # run (`continue-on-error`): an advisory leg does not turn a run red.
   backend-ci-macos:
     name: backend-ci (${{ matrix.os }})
     if: github.event_name != 'merge_group'
+    continue-on-error: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: *timeout
     permissions: *permissions

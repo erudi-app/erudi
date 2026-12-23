@@ -50,6 +50,7 @@ import os
 import re
 import select
 import socket
+import socketserver
 import struct
 import sys
 import threading
@@ -961,6 +962,12 @@ class MockServer(ThreadingHTTPServer):
     """One thread per connection, so ``/health`` answers during a hold."""
 
     daemon_threads = True
+
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, config: Config, journal: Optional[Journal] = None):
         self.config = config

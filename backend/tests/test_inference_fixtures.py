@@ -247,3 +247,92 @@ class TestMlxFixture:
         )
         assert result.returncode == 0, result.stderr
         assert (tmp_path / "out" / "config.json").is_file()
+
+
+class TestMlxVariants:
+    """The MLX counterparts of the GGUF fixtures: the macOS suite runs the MLX
+    engine, which installs MLX snapshots only."""
+
+    def test_each_variant_is_small_and_the_same_every_time(self, mlx_builder, tmp_path):
+        for variant in mlx_builder.VARIANTS:
+            first = mlx_builder.build(tmp_path / "a" / variant, variant)
+            again = mlx_builder.build(tmp_path / "b" / variant, variant)
+            assert _tree(again) == _tree(first), variant
+            assert sum(len(b) for b in _tree(first).values()) < ONE_MB, variant
+
+    def test_each_variant_passes_the_integrity_gate_and_loads_its_tokenizer(
+        self, mlx_builder, tmp_path
+    ):
+        from src.engines import integrity
+        from src.engines.mlx_engine import MLX_Engine
+
+        for variant in mlx_builder.VARIANTS:
+            snapshot = mlx_builder.build(tmp_path / variant, variant)
+            integrity.validate_hf_snapshot(snapshot)
+            tokenizer = MLX_Engine._load_capability_tokenizer(snapshot)
+            assert tokenizer.encode("hello world", add_special_tokens=False), variant
+            assert MLX_Engine.compute_supports_tools(snapshot) is True, variant
+            assert MLX_Engine._trained_window_of(snapshot) == 4096, variant
+
+    def test_the_vision_variant_reads_every_image_at_the_gguf_projectors_cost(
+        self, mlx_builder, tmp_path
+    ):
+        from src.engines.image_tokens import image_token_rule_for_mlx, rule_from_mmproj
+        from src.engines.mlx_engine import MLX_Engine
+
+        snapshot = mlx_builder.build(tmp_path / "vision", "vision")
+        assert MLX_Engine.model_supports_vision(snapshot) is True
+        assert MLX_Engine.model_reads_one_image(snapshot) is False
+        # The GGUF vision fixture's projector: Qwen2-VL, 14-pixel patches
+        # merged 2 x 2. The specs count an image at one formula on both engines.
+        mlx_rule = image_token_rule_for_mlx(snapshot)
+        gguf_rule = rule_from_mmproj(
+            {"clip.projector_type": "qwen2vl_merger", "clip.vision.patch_size": 14}
+        )
+        assert (
+            (mlx_rule.kind, mlx_rule.factor)
+            == (gguf_rule.kind, gguf_rule.factor)
+            == (
+                gguf_rule.kind,
+                28,
+            )
+        )
+
+    def test_the_mistral_variant_carries_the_gguf_fixtures_strict_template(
+        self, mlx_builder, gguf_builder, tmp_path
+    ):
+        from src.engines.mlx_engine import MLX_Engine
+
+        snapshot = mlx_builder.build(tmp_path / "mistral", "mistral")
+        settings = json.loads((snapshot / "tokenizer_config.json").read_text("utf-8"))
+        assert settings["chat_template"] == gguf_builder.MISTRAL_V03_TEMPLATE
+        assert MLX_Engine.model_supports_vision(snapshot) is False
+        tokenizer = MLX_Engine._load_capability_tokenizer(snapshot)
+        assert tokenizer.bos_token == "<s>" and tokenizer.eos_token == "</s>"
+
+    @pytest.mark.parametrize(
+        ("variant", "parser"),
+        [("text", "json_tools"), ("vision", "json_tools"), ("mistral", "mistral")],
+    )
+    def test_mlx_vlm_infers_each_variants_tool_parser(self, mlx_builder, tmp_path, variant, parser):
+        tool_parsers = pytest.importorskip("mlx_vlm.tool_parsers")
+        snapshot = mlx_builder.build(tmp_path / variant, variant)
+        template = json.loads((snapshot / "tokenizer_config.json").read_text("utf-8"))
+        assert tool_parsers._infer_tool_parser(template["chat_template"]) == parser
+
+    def test_padded_weights_are_exactly_the_size_asked_and_still_a_safetensors(
+        self, mlx_builder, tmp_path
+    ):
+        from src.engines import integrity
+
+        size = 12 * ONE_MB
+        snapshot = mlx_builder.build(tmp_path / "slow", "text", size)
+        raw = (snapshot / "model.safetensors").read_bytes()
+        assert len(raw) == size
+        (length,) = struct.unpack_from("<Q", raw, 0)
+        header = json.loads(raw[8 : 8 + length])
+        ends = sorted(v["data_offsets"][1] for k, v in header.items() if k != "__metadata__")
+        # The tensors fill the file to its last byte: a valid safetensors.
+        assert 8 + length + ends[-1] == size
+        assert mlx_builder.PADDING_TENSOR in header
+        integrity.validate_hf_snapshot(snapshot)

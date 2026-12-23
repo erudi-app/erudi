@@ -11,6 +11,9 @@ name: Release quality rehearsal
 # status as judged, a missing or stale one as GATE_RED), and the "Quality"
 # block each stage would write goes to the `report` job's summary.
 #
+# The macOS end-to-end job runs too (e2e-mac.yml, the same call as the
+# release run's, its status kept in this run's artifacts).
+#
 # Every job holds a read-only token: no job may write to a release, published
 # or draft. What it cannot exercise: the draft's fetch, the annotation's
 # writes and the `workflow_run` trigger of release-quality.yml; a throwaway
@@ -51,32 +54,19 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # No job of the release runs the macOS end-to-end suite yet: this step
-      # holds its place and says so. A tag older than the suite (no
-      # frontend/e2e in its tree) has nothing it could run: it is skipped by
-      # name, never counted as passed. Reading the tag is not the rehearsal's
-      # point: a failure here is reported and the stages still run.
-      - name: e2e-mac (macOS end-to-end suite)
-        continue-on-error: true
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          if ! git fetch --no-tags --depth 1 origin "refs/tags/$TAG"; then
-            echo "::error::the tag $TAG cannot be fetched"
-            exit 1
-          fi
-          if [ -n "$(git ls-tree -d FETCH_HEAD frontend/e2e)" ]; then
-            line="e2e-mac: not run. No job of the release runs the macOS end-to-end suite yet."
-          else
-            line="e2e-mac: skipped. $TAG predates the end-to-end suite (no frontend/e2e in its tree)."
-          fi
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+  # The macOS end-to-end suite of the tag, as the release run plays it (a
+  # test build of the tag's commit), read-only: its status stays in this
+  # run's artifacts (`e2e-mac-status`) and its block in the job's summary. A
+  # tag whose suite does not run on macOS (v1.4.2, every tag before the job)
+  # is skipped by name in its check job's summary.
+  e2e-mac:
+    name: e2e-mac
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-mac.yml
+    with:
+      tag: ${{ inputs.tag }}
 
   quality-n1:
     name: n1

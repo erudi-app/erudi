@@ -5,12 +5,13 @@ which fails the step that asked)."""
 
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 import pytest
 
 from tests.quality.engine import SessionError
 from tests.quality.session.api import BackendApi, LiveSession
+from tests._helpers import LoopbackThreadingHTTPServer
 
 
 def _error(kind):
@@ -104,7 +105,7 @@ class _Backend:
                     return self._send(200, {"busy": backend.busy, "holder": None, "waiting": 0})
                 return self._send(404, {"detail": "not found"})
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
 

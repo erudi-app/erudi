@@ -10,8 +10,17 @@ without its prompt cache.
 """
 
 import json
+import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class _Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def main(argv):
@@ -44,7 +53,7 @@ def main(argv):
                 handle.write(json.dumps(body) + "\n")
             return self._send(200, {"choices": [{"message": {"content": "Paris."}}]})
 
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    _Server(("127.0.0.1", port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
  */
 import fs from "node:fs";
 import { BackendLog } from "./helpers/backendLog";
+import { E2E_ENGINE } from "./helpers/hfFixtures";
 import { expect, test } from "./fixtures";
 
 test.describe.configure({ mode: "serial" });
@@ -54,12 +55,21 @@ test("the Models page shows no model installed and the shipped catalog", async (
   await expect(cards.first()).toBeVisible();
 });
 
+// The seams the launcher arms for the engine of the run, in the order the
+// startup check names them (SEAM_VARIABLES, backend/src/core/build_flags.py).
+const ARMED_SEAMS = {
+  llama: "ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV",
+  mlx: "ERUDI_MOCK_MLX_SERVER, ERUDI_MOCK_MLX_EMBEDDER",
+};
+
 test("the smoke build runs with its seams armed and no updater", async ({ appPage, e2e }) => {
   // The lifespan's startup check (backend/src/core/build_flags.py): the lock
   // of a smoke build is open and the launcher set the two seams of this OS.
-  expect(new BackendLog(e2e.backendLog).textSince(0)).toMatch(
-    /^\[WARNING\] .* - inference mock active: ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV$/m
+  const active = new RegExp(
+    `^\\[WARNING\\] .* - inference mock active: ${ARMED_SEAMS[E2E_ENGINE]}$`,
+    "m"
   );
+  expect(new BackendLog(e2e.backendLog).textSince(0)).toMatch(active);
   // ERUDI_DISABLE_AUTOUPDATE in a smoke build: main never loads the updater.
   expect(fs.readFileSync(e2e.appLog, "utf8")).toContain(
     "Automatic updates are off: smoke build started with ERUDI_DISABLE_AUTOUPDATE=1"

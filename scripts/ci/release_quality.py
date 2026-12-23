@@ -5,12 +5,12 @@ stage running).
 
     python scripts/ci/release_quality.py gate --repo <owner/name> --release-run <id> --tag vX.Y.Z \\
         --workflow .github/workflows/release.yml|.github/workflows/release-cuda.yml
-    python scripts/ci/release_quality.py render --stage n1|cudabundle --statuses <dir> \\
-        --tag vX.Y.Z --run-id <id> --run-attempt <n> [--ledger-source <file>] [--run-url <url>] \\
-        [--out <dir>]
+    python scripts/ci/release_quality.py render --stage n1|cudabundle|e2e-mac --statuses <dir> \\
+        --tag vX.Y.Z --run-id <id> --run-attempt <n> [--commit <sha>] [--ledger-source <file>] \\
+        [--run-url <url>] [--out <dir>]
     python scripts/ci/release_quality.py annotate --repo <owner/name> --tag vX.Y.Z \\
-        --stage n1|cudabundle --statuses <dir> --run-id <id> --run-attempt <n> \\
-        [--ledger-source <file>] [--run-url <url>]
+        --stage n1|cudabundle|e2e-mac --statuses <dir> --run-id <id> --run-attempt <n> \\
+        [--commit <sha>] [--ledger-source <file>] [--run-url <url>]
     python scripts/ci/release_quality.py busy --repo <owner/name> --tag vX.Y.Z
     python scripts/ci/release_quality.py builds --repo <owner/name> --tag vX.Y.Z
     python scripts/ci/release_quality.py statuses --repo <owner/name> --tag vX.Y.Z
@@ -45,6 +45,17 @@ without its binding, or bound to anything else, is stale: GATE_RED. A status
 read in place of the leg's own (missing, unreadable, stale) is *substituted*.
 The stage is PASS when every leg is PASS, INFRA when the legs that are not are
 INFRA alone, GATE_RED otherwise (a restricted pass is never a pass).
+
+**The macOS end-to-end job** (`e2e-mac`, `.github/workflows/e2e-mac.yml`,
+run in the `n1` stage's run) is judged the same way, as a stage of one leg:
+its status is `e2e-mac-status.json` (scripts/ci/e2e_mac.py), its binding
+`e2e-mac-binding.json`, and what the binding must name is the tag, the commit
+the job built its test app from (`--commit`, required: the tag's commit when
+the annotation runs, so a tag moved since makes the status stale) and this
+run at this attempt or an earlier one. Beside the status, the annotation
+uploads `e2e-mac-binding.json`: the tag, that commit, this run and attempt,
+so a reader of the draft tells a current status from a leftover one. The
+promotion does not read them yet.
 
 The block sits between two markers of its own stage
 (`<!-- erudi-quality:<stage>:start -->` ... `:end -->`), so the two stages of a
@@ -135,7 +146,11 @@ n1_leg = _load("n1_leg", HERE / "n1_leg.py")
 release_api = _load("release_api", HERE / "release_api.py")
 fetch_tool = _load("fetch_draft_backend", HERE / "fetch_draft_backend.py")
 
-STAGES = n1_leg.STAGES
+# The N1 stages (their legs: n1_leg.STAGES), then the macOS end-to-end job,
+# judged as a stage of one leg bound to the tag's commit.
+E2E_STAGE = "e2e-mac"
+STAGES = {**n1_leg.STAGES, E2E_STAGE: (E2E_STAGE,)}
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 MARKERS = {
     stage: (f"<!-- erudi-quality:{stage}:start -->", f"<!-- erudi-quality:{stage}:end -->")
     for stage in STAGES
@@ -143,7 +158,17 @@ MARKERS = {
 TITLES = {
     "n1": "N1 on the frozen backend of each installer",
     "cudabundle": "N1 on the CUDA installers' frozen backend, without a GPU",
+    E2E_STAGE: "the macOS end-to-end suite on a test build of the tag's commit",
 }
+
+
+def status_name(stage: str, leg: str) -> str:
+    """The file (and the release asset) of a leg's status."""
+    return f"{E2E_STAGE}-status.json" if stage == E2E_STAGE else f"n1-status-{leg}.json"
+
+
+def binding_name(stage: str, leg: str) -> str:
+    return f"{E2E_STAGE}-binding.json" if stage == E2E_STAGE else f"n1-binding-{leg}.json"
 
 
 def _say(message: str) -> None:
@@ -170,28 +195,38 @@ def _raw(path: Path):
 
 
 def binding_problem(
-    folder: Path, leg: str, tag: str, run_id: str, run_attempt: int, digests: dict | None
+    folder: Path,
+    leg: str,
+    tag: str,
+    run_id: str,
+    run_attempt: int,
+    digests: dict | None,
+    stage: str | None = None,
+    commit: str | None = None,
 ) -> str | None:
-    """Why the leg's status cannot vouch for this tag's installer in this run,
-    or None when it can."""
-    record = _raw(Path(folder) / f"n1-binding-{leg}.json")
+    """Why the leg's status cannot vouch for this tag's installer (the e2e-mac
+    job: this tag's commit) in this run, or None when it can."""
+    e2e = stage == E2E_STAGE
+    record = _raw(Path(folder) / binding_name(stage, leg))
     if not isinstance(record, dict) or record.get("schema") != 1:
-        return "no readable binding (which installer, which run it judged)"
-    expected_asset = fetch_tool.asset_name(leg, tag)
+        what = "which commit" if e2e else "which installer"
+        return f"no readable binding ({what}, which run it judged)"
     if record.get("leg") != leg:
         return f"judged leg {record.get('leg')}, not {leg}"
     if record.get("tag") != tag:
         return f"judged the release {record.get('tag')}, not {tag}"
+    if e2e:
+        if record.get("commit") != commit:
+            return (
+                f"built from {str(record.get('commit'))[:12]}," f" the tag is at {str(commit)[:12]}"
+            )
+        return _run_problem(record, run_id, run_attempt)
+    expected_asset = fetch_tool.asset_name(leg, tag)
     if record.get("asset") != expected_asset:
         return f"judged {record.get('asset')}, not {expected_asset}"
-    if str(record.get("run_id")) != str(run_id):
-        return f"written by run {record.get('run_id')}, not this run {run_id}"
-    try:
-        attempt = int(record.get("run_attempt"))
-    except (TypeError, ValueError):
-        return "no run attempt"
-    if attempt > int(run_attempt):
-        return f"written by attempt {attempt}, after this attempt {run_attempt}"
+    problem = _run_problem(record, run_id, run_attempt)
+    if problem:
+        return problem
     if digests is not None:
         current = digests.get(expected_asset)
         if not current:
@@ -204,6 +239,19 @@ def binding_problem(
     return None
 
 
+def _run_problem(record: dict, run_id: str, run_attempt: int) -> str | None:
+    """Why a binding was not written by this run at this attempt or an earlier one."""
+    if str(record.get("run_id")) != str(run_id):
+        return f"written by run {record.get('run_id')}, not this run {run_id}"
+    try:
+        attempt = int(record.get("run_attempt"))
+    except (TypeError, ValueError):
+        return "no run attempt"
+    if attempt > int(run_attempt):
+        return f"written by attempt {attempt}, after this attempt {run_attempt}"
+    return None
+
+
 def judge(
     stage: str,
     folder: Path,
@@ -212,22 +260,26 @@ def judge(
     run_id: str,
     run_attempt: int,
     digests: dict | None = None,
+    commit: str | None = None,
 ) -> tuple[list[tuple[str, dict]], dict[str, str]]:
     """(leg, status) for each leg of the stage, and the legs whose status was
     substituted (missing, unreadable, stale) with why."""
     folder = Path(folder)
     statuses, substituted = [], {}
     for leg in STAGES[stage]:
-        path = folder / f"n1-status-{leg}.json"
+        name = status_name(stage, leg)
+        path = folder / name
         status = status_module.read_status(path, leg=leg)
         if status != _raw(path):
             substituted[leg] = (status.get("reasons") or ["unreadable"])[0]
         else:
-            problem = binding_problem(folder, leg, tag, run_id, run_attempt, digests)
+            problem = binding_problem(
+                folder, leg, tag, run_id, run_attempt, digests, stage=stage, commit=commit
+            )
             if problem:
                 substituted[leg] = problem
                 status = status_module.read_status(folder / "absent", leg=leg)
-                status["reasons"] = [f"n1-status-{leg}.json is stale: {problem}"]
+                status["reasons"] = [f"{name} is stale: {problem}"]
         statuses.append((leg, status))
     return statuses, substituted
 
@@ -285,7 +337,10 @@ def render(stage, statuses, tag=None, ledger=None, run_url=None) -> str:
             f"Calibration ledger: {_cell(ledger.get('source'))} @ {commit},"
             f" {_cell(ledger.get('armed', 0))} armed triplets."
         )
-    lines.append("Each leg's status is the asset `n1-status-<leg>.json` of this release.")
+    if stage == E2E_STAGE:
+        lines.append(f"The status is the asset `{status_name(stage, E2E_STAGE)}` of this release.")
+    else:
+        lines.append("Each leg's status is the asset `n1-status-<leg>.json` of this release.")
     if run_url:
         lines.append(f"Run: {_cell(run_url)}")
     lines.append(end)
@@ -339,6 +394,7 @@ def annotate(
     run_attempt: int,
     ledger: dict | None = None,
     run_url: str | None = None,
+    commit: str | None = None,
 ) -> int:
     """Write the stage's statuses and block on the draft of `tag`, each write
     right after a read of the release that finds it a draft."""
@@ -354,7 +410,13 @@ def annotate(
         )
         return RED
     statuses, substituted = judge(
-        stage, folder, tag=tag, run_id=run_id, run_attempt=run_attempt, digests=_digests(release)
+        stage,
+        folder,
+        tag=tag,
+        run_id=run_id,
+        run_attempt=run_attempt,
+        digests=_digests(release),
+        commit=commit,
     )
     block = render(stage, statuses, tag, ledger, run_url)
     _summary(block)
@@ -365,15 +427,31 @@ def annotate(
             raise _Published()
         return fresh
 
+    uploads = [(status_name(stage, leg), status) for leg, status in statuses]
+    if stage == E2E_STAGE:
+        # What the status was held to, beside it: a reader of the draft tells
+        # a current status from a leftover one by the commit and the run.
+        uploads.append(
+            (
+                binding_name(stage, E2E_STAGE),
+                {
+                    "schema": 1,
+                    "leg": E2E_STAGE,
+                    "tag": tag,
+                    "commit": commit,
+                    "run_id": str(run_id),
+                    "run_attempt": int(run_attempt),
+                },
+            )
+        )
     try:
-        for leg, status in statuses:
-            name = f"n1-status-{leg}.json"
+        for name, payload in uploads:
             for asset in release.get("assets") or []:
                 if asset.get("name") == name:
                     draft_now()
                     api.delete_asset(asset["id"])
             draft_now()
-            api.upload_asset(release, name, _status_bytes(status), "application/json")
+            api.upload_asset(release, name, _status_bytes(payload), "application/json")
         fresh = draft_now()
         try:
             body = splice(fresh.get("body"), stage, block)
@@ -561,8 +639,16 @@ def _check_tag(tag: str) -> bool:
     return False
 
 
+def _check_commit(args) -> bool:
+    """The e2e-mac stage is judged against the tag's commit, a full sha."""
+    if args.stage != E2E_STAGE or COMMIT_RE.fullmatch(args.commit or ""):
+        return True
+    _say(f"--stage {E2E_STAGE} needs --commit, the tag's commit (a full sha)")
+    return False
+
+
 def cmd_render(args) -> int:
-    if not _check_tag(args.tag):
+    if not _check_tag(args.tag) or not _check_commit(args):
         return USAGE
     statuses, substituted = judge(
         args.stage,
@@ -570,6 +656,7 @@ def cmd_render(args) -> int:
         tag=args.tag,
         run_id=args.run_id,
         run_attempt=args.run_attempt,
+        commit=args.commit,
     )
     block = render(args.stage, statuses, args.tag, _ledger(args.ledger_source), args.run_url)
     print(block)
@@ -580,12 +667,12 @@ def cmd_render(args) -> int:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         for leg, status in statuses:
-            (out / f"n1-status-{leg}.json").write_bytes(_status_bytes(status))
+            (out / status_name(args.stage, leg)).write_bytes(_status_bytes(status))
     return DONE if stage_verdict(statuses) == status_module.PASS else RED
 
 
 def cmd_annotate(args) -> int:
-    if not _check_tag(args.tag):
+    if not _check_tag(args.tag) or not _check_commit(args):
         return USAGE
     try:
         return annotate(
@@ -597,6 +684,7 @@ def cmd_annotate(args) -> int:
             run_attempt=args.run_attempt,
             ledger=_ledger(args.ledger_source),
             run_url=args.run_url,
+            commit=args.commit,
         )
     except release_api.ApiError as exc:
         print(f"::error title=Quality annotation::{exc.detail}")
@@ -662,6 +750,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--tag", required=True)
         command.add_argument("--run-id", required=True)
         command.add_argument("--run-attempt", required=True, type=int)
+        command.add_argument("--commit", help=f"the tag's commit (--stage {E2E_STAGE})")
         command.add_argument("--ledger-source")
         command.add_argument("--run-url")
         if name == "render":

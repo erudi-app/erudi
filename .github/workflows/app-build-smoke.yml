@@ -377,7 +377,10 @@ jobs:
   # pull request behind it. The macOS packaging is checked at the release tag
   # (release.yml, then the draft's QA). GitHub cannot drop one `include` entry
   # by event, and a job-level `if` cannot read `matrix`, hence a job of its own.
+  # Its failure fails the job and never the run (`continue-on-error`): an
+  # advisory leg does not turn a run red.
   app-smoke-macos:
+    continue-on-error: true
     if: >-
       github.event_name != 'merge_group'
       && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)

@@ -456,7 +456,9 @@ request ready for review. Its **Linux leg
 is advisory** — Linux has never had a manual pass on real hardware, so a red Linux
 leg is a warning worth reading rather than a merge blocker. Its **macOS leg is
 advisory too** and never runs in the merge queue; the macOS packaging is checked
-at the release tag.
+at the release tag. The macOS jobs of the smoke and of backend-ci carry
+`continue-on-error`: a red macOS leg shows on its job and leaves the run green,
+so read the job, not only the run.
 
 Every gate runs twice: once on your pull request, then again in the merge queue on
 your branch merged with `main` (the macOS legs only on the pull request). A green pull request can still fail in the queue if

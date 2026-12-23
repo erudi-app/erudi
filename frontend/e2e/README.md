@@ -54,8 +54,11 @@ substitute: the specs test what ships.
 
 ## Groups
 
-`groups.json` maps each group to its spec files (paths under `e2e/`) and its
-time budget (`budget_seconds`, [below](#budgets)). Every `*.spec.js` belongs to
+`groups.json` names the runner OSes the suite runs on (`platforms`: `Linux`,
+`Windows`, `macOS`; `run_e2e_suite.py` refuses any other, and the macOS job of
+a release runs only a tag whose manifest names macOS) and maps each group to
+its spec files (paths under `e2e/`) and its time budget (`budget_seconds`,
+[below](#budgets)). Every `*.spec.js` belongs to
 exactly one group: `run_e2e_suite.py` refuses to launch anything otherwise, and
 `backend/tests/test_run_e2e_suite.py` fails on a spec in no group or in two. A
 group's specs share one app, one at a time, in file order; the next group
@@ -85,9 +88,11 @@ job summary has one section per launch (`End-to-end: relaunch (launch 2 of
 
 A new spec joins the group whose starting state it needs, or a new group.
 
-`images.spec.js` runs CH-I1 to CH-I3 on Windows and Linux (the vision fixture is a GGUF) and CH-I4,
-a family that reads one image per request, on macOS only (it needs the MLX engine): CH-I4 runs in
-the macOS end-to-end run at the release tag (E6), and no job on a pull request runs it.
+Every spec runs on every OS, each engine on its own fixtures ([Installing a model](#installing-a-model)).
+Two tests run on one engine only, and skip on the other with the reason: CH-I4 in `images.spec.js`,
+a family that reads one image per request, needs the MLX engine (it runs in the macOS job of a
+release, never on a pull request); the context-window overflow of `errors.spec.js` needs the
+llama.cpp engines (the mock reproduces llama-server's error, not mlx_vlm's text detail).
 
 ## What the launcher hands the suite
 
@@ -105,13 +110,17 @@ fails the launch, with its result. The close checks that the backend the app
 named last no longer answers: a backend restarted during the suite may answer
 on another port than the one the launch checked.
 
-| Variable                    | Value                                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `ERUDI_MOCK_INFERENCE_ARGV` | `[<python>, <repo>/tools/inference-mock/mock_server.py]`: the chat mock in llama mode            |
-| `ERUDI_MOCK_EMBEDDER_ARGV`  | `[<python>, <repo>/backend/tests/fixtures/fake_llama_embedding_server.py]`: the embedding double |
-| `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                    |
-| `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there      |
-| `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                            |
+| Variable                    | Value                                                                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `ERUDI_MOCK_INFERENCE_ARGV` | Windows, Linux: `[<python>, <repo>/tools/inference-mock/mock_server.py]`: the chat mock in llama mode                        |
+| `ERUDI_MOCK_EMBEDDER_ARGV`  | Windows, Linux: `[<python>, <repo>/backend/tests/fixtures/fake_llama_embedding_server.py]`: the embedding double             |
+| `ERUDI_MOCK_MLX_SERVER`     | macOS: `<repo>/tools/inference-mock/mock_server.py`, run in the MLX child in place of `mlx_vlm.server` (its mlx mode)        |
+| `ERUDI_MOCK_MLX_EMBEDDER`   | macOS: the same mock, run in the knowledge base's MLX child (its mlx-embeddings mode)                                        |
+| `ERUDI_FORCE_CPU`           | macOS: empty, so the app runs the MLX engine, the one a Mac user gets                                                        |
+| `ERUDI_E2E_ENGINE`          | `llama` (Windows, Linux) or `mlx` (macOS): the engine the specs drive, whose fixtures they install (`helpers/hfFixtures.js`) |
+| `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                                                |
+| `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there                                  |
+| `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                                                        |
 
 Before the app, `--e2e` starts the Hugging Face mock
 (`tools/inference-mock/hf_mock_server.py`, its README's "The Hugging Face
@@ -126,9 +135,16 @@ never the value. `<python>` is the interpreter that runs the launcher; the
 embedding double needs `tokenizers`, which the backend's venv has. The seams arm
 only in a smoke build, and the updater switch only in an app packaged with the
 smoke marker (`erudiSmokeBuild`, `frontend/src/utils/smokeBuild.js`): a release
-ignores both. The launcher also sets `ERUDI_FORCE_CPU=1` unless it is set, so
-every OS runs the CPU engine and its chat child is the llama-mode mock; the MLX
-seams (`ERUDI_MOCK_MLX_SERVER`, `ERUDI_MOCK_MLX_EMBEDDER`) are not set.
+ignores both. On Windows and Linux the launcher also sets `ERUDI_FORCE_CPU=1`
+unless it is set, so the app runs the CPU engine and its chat child is the
+llama-mode mock. On macOS the app runs the MLX engine: the MLX child (the
+`mp.Process`, the frozen build's multiprocessing bootstrap, the runner's own
+code) runs the mock in place of `mlx_vlm.server`, and the knowledge base's
+embedding child too. On macOS every launch of the launcher also passes
+`--use-mock-keychain` to the app: Chromium keeps its cookie key out of the
+login keychain, so no keychain prompt holds the window (an `Erudi Safe
+Storage` item another Erudi created would make macOS ask, and until the prompt
+is answered no request leaves the window and the app ignores SIGTERM).
 
 `boot.spec.js` proves the seams are armed in the packaged backend (its startup
 line `inference mock active: ...`); it starts no model, so the frozen backend
@@ -327,6 +343,16 @@ covers the group's longest test: Playwright's global timeout (the budget less
 150 s, the first half minute whose global timeout reaches 120 s.
 `test_run_e2e_suite.py` holds every budget to that shape.
 
+On macOS every budget is multiplied by a factor (`BUDGET_FACTORS` in
+`run_e2e_suite.py`, 1.5; 1 on Windows and Linux, where the budgets are
+measured): the hosted macOS runner (3 vCPU, the frozen MLX child) is slower.
+The factor is an estimate, to recalibrate from the `Suite: passed in N s`
+lines of the first tag's macOS job summary; a development Mac (Apple M-series)
+ran every group within its plain budget (`errors` 97 s, `conversations` 38 s,
+`assistants` 28 s). Every bound below uses the budgets as scaled for the OS
+the run is on, the step's timeout included (`step_timeout_minutes(groups,
+"macOS")` for the macOS job).
+
 - **Per group**: `run_e2e_suite.py` gives each launch of the group the budget as
   `--command-timeout`, and Playwright's `globalTimeout` (in
   `ERUDI_E2E_GLOBAL_TIMEOUT_MS`) ends 30 s before it, so Playwright reports
@@ -377,15 +403,21 @@ the job completes, none left `null`), checks those capabilities against the
 fixture's and answers the row: its `id` to chat with, its `link`
 (`<data root>/data/models/<id>`). The default `timeoutMs` is 120 s.
 
-| Fixture (`HF_FIXTURES`) | Repository                                                               | Capabilities                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `reference`             | `erudi-e2e/Erudi-Fixture-Template-GGUF`: the `template` GGUF             | tools, wire tools, no vision                                                                             |
-| `vision`                | `erudi-e2e/Erudi-Fixture-Vision-GGUF`: the model and its projector       | tools, wire tools, vision                                                                                |
-| `mistral`               | `erudi-e2e/Erudi-Fixture-Mistral-GGUF`: the strict Mistral v0.3 template | tools, wire tools, no vision; an empty answer before a user message after another or after a tool result |
-| `slow`                  | `erudi-e2e/Erudi-Fixture-Slow-GGUF`: the model padded to 12 MiB          | as `reference`; its transfer holds on `SLOW_HOLD_TOKEN` (`hf-slow`) past its first range                 |
-| `rateLimited`           | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF`                               | as `reference`; its weights answer 429 once, then are served                                             |
-| `mlx`                   | `erudi-e2e/Erudi-Fixture-MLX`                                            | for an app on the MLX engine; the CPU engine's search does not list it                                   |
-| `mlxOneImage`           | `erudi-e2e/Erudi-Fixture-OneImage-MLX`                                   | as `mlx`, vision on, a family mlx-vlm serves one image per request (LLaVA 1.6)                           |
+Each engine installs its own format only (the search and the by-link download
+are filtered on it): the llama.cpp engines GGUF files, the MLX engine MLX
+snapshots. `HF_FIXTURES` holds the fixtures of the engine the run drives
+(`ERUDI_E2E_ENGINE`, set by the launcher; `E2E_ENGINE` in the helper), one per
+role, so a spec names the role, never the format; `OTHER_ENGINE_FIXTURES`
+holds the other engine's, which this engine's search never lists.
+
+| Role (`HF_FIXTURES`) | GGUF repository (Windows, Linux)                                         | MLX repository (macOS)                                           | Capabilities                                                                                             |
+| -------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `reference`          | `erudi-e2e/Erudi-Fixture-Template-GGUF`: the `template` GGUF             | `erudi-e2e/Erudi-Fixture-MLX`: the `text` snapshot               | tools, wire tools, no vision                                                                             |
+| `vision`             | `erudi-e2e/Erudi-Fixture-Vision-GGUF`: the model and its projector       | `erudi-e2e/Erudi-Fixture-Vision-MLX`: a Qwen2-VL snapshot        | tools, wire tools, vision; an image costs the same tokens on both (Qwen2-VL, 14-pixel patches, 2 x 2)    |
+| `mistral`            | `erudi-e2e/Erudi-Fixture-Mistral-GGUF`: the strict Mistral v0.3 template | `erudi-e2e/Erudi-Fixture-Mistral-MLX`: the same template         | tools, wire tools, no vision; an empty answer before a user message after another or after a tool result |
+| `slow`               | `erudi-e2e/Erudi-Fixture-Slow-GGUF`: the model padded to 12 MiB          | `erudi-e2e/Erudi-Fixture-Slow-MLX`: its weights padded to 12 MiB | as `reference`; its transfer holds on `SLOW_HOLD_TOKEN` (`hf-slow`) past its first range                 |
+| `rateLimited`        | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF`                               | `erudi-e2e/Erudi-Fixture-RateLimited-MLX`                        | as `reference`; its weights answer 429 once, then are served                                             |
+| `oneImage`           | none                                                                     | `erudi-e2e/Erudi-Fixture-OneImage-MLX`: a LLaVA 1.6 snapshot     | as `vision`, a family mlx-vlm serves one image per request                                               |
 
 A plain conversation carries no tool (the backend's `kb_mode.plan_turn`), so a
 turn the mock answers with a tool step (`tool=`, `tool-hold`) runs on a
@@ -399,7 +431,10 @@ const assistant = await provisionKnowledgeBaseAssistant(api, model, {
 });
 ```
 
-It posts `POST /knowledge_base/create`, waits for the job to be `completed`
+It first makes sure the knowledge base's embedding model is there
+(`provideEmbeddingModel`: on macOS it downloads it, as the gate of the
+Create Assistant page asks a user to; elsewhere it ships with the app), then
+posts `POST /knowledge_base/create`, waits for the job to be `completed`
 (a failed one throws `KnowledgeBaseFailedError`, with its code) and answers the
 assistant's row, after checking it carries tools (`supports_tools` and
 `supports_tools_wire`, inherited from the base): its turns get the calculator
@@ -415,8 +450,9 @@ them (`method`, `path`, `query`, `range`, `status`).
 The knowledge base's embedding model: on Windows and Linux the e5 GGUF ships
 with the app and `GET /knowledge_base/embedding-model/status` answers
 `available: true`; on macOS the gate downloads a fake e5 snapshot from the
-mock through its dialog (`download.spec.js` holds both branches; the macOS one
-runs where a macOS end-to-end job runs, which no pull request does).
+mock through its dialog (`download.spec.js` and `kb.spec.js` hold both
+branches; the macOS one runs in the macOS job of a release, which no pull
+request runs).
 
 ## Running it locally
 
@@ -462,19 +498,10 @@ A group of two launches runs that way twice on the same data root: the second
 command with `--relaunch` and `ERUDI_E2E_LAUNCH=2 ERUDI_E2E_LAUNCHES=2` (the
 first with `ERUDI_E2E_LAUNCH=1 ERUDI_E2E_LAUNCHES=2`).
 
-On a Mac the knowledge base embeds through the MLX embedding child, whatever
-engine the chat runs on, and `--e2e` arms only the Windows and Linux seams:
-for `kb.spec.js`, export `ERUDI_MOCK_MLX_EMBEDDER=<repo>/tools/inference-mock/mock_server.py`
-before the run (the launcher passes a variable it does not set through to the
-app), so the embedding child is the mock in its mlx-embeddings mode.
-
-On a Mac where Erudi is installed, add `--arg=--use-mock-keychain` (passed on
-to every launch): the window's network layer reads its cookie key from the
-`Erudi Safe Storage` Keychain item, and when an Erudi signed otherwise created
-that item, macOS asks whether the local build may use it. Until that prompt is
-answered no request from the window leaves (the window stays on the loading
-screen) and the app does not quit on SIGTERM. Chromium's mock keychain keeps the
-local build away from the item; deny the prompt if one is already on screen.
+On a Mac the run is the release's macOS job's: the MLX engine with the mock in
+its MLX child and in the knowledge base's, the MLX fixtures, and Chromium's
+mock keychain, so an installed Erudi's `Erudi Safe Storage` item never brings
+up a keychain prompt (deny one already on screen).
 
 ## In CI
 
@@ -488,3 +515,14 @@ test, one warning annotation per failed group says what happened (not run for
 lack of time, did not come up, timed out, failed, closed badly), and the
 `e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
 journal, the results and the Playwright traces for 7 days.
+
+On macOS the suite runs at a release tag, in each `Release quality <tag>`
+run that follows `release.yml` (again when a Release run is re-run) (`.github/workflows/e2e-mac.yml`;
+`docs/dev/quality-gates.md`, "The macOS end-to-end job"): a test app built from
+the tag's commit (the signed installer has no seam), every group on the MLX
+engine, its budgets and its step's timeout scaled by the macOS factor ([Budgets](#budgets)). That run gates
+(`run_e2e_suite.py run --gate`: its summaries do not say advisory, and
+`annotate --gate --artifact e2e-mac-failure` prints errors): its status
+(`e2e-mac-status.json`) and its "Quality" block go on the draft. A tag whose
+`groups.json` does not name macOS is skipped by name. `gh workflow run
+e2e-mac.yml -f tag=<tag>` replays it on any tag, read-only.
