@@ -98,7 +98,11 @@
       "postcss-selector-parser": "^6.1.5"
     },
     "app-builder-lib": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.1",
+      "semver": "^7.8.6"
+    },
+    "electron-updater": {
+      "semver": "^7.8.6"
     },
     "@electron/universal": {
       "minimatch": "^11.0.1",

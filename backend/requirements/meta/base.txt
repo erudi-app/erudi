@@ -25,7 +25,7 @@ tokenizers==0.22.2
 # PyInstaller hook collects the image plugins.
 pillow==13.0.0
 python-dotenv==1.2.2
-pypdf==6.21.4
+pypdf==7.4.2
 tqdm==4.67.1
 # fastapi/starlette bumped by the mlx-vlm swap: mlx-vlm requires starlette>=1
 # (a 0.x->1.x major), which pulls a compatible fastapi. Validated against the

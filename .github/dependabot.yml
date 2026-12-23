@@ -61,6 +61,11 @@ updates:
       - dependency-name: electron
       - dependency-name: electron-builder
       - dependency-name: electron-updater
+      # ESLint is a development tool that never ships: its majors (a rewrite of
+      # the whole configuration from 9 on) are taken when the team chooses, not
+      # proposed every week. Its minor and patch releases still come through.
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
 
   # The documentation site is the one Python tree that is safe to automate: it
   # is six packages, it ships to nobody, and `mkdocs build --strict` in CI is a
