@@ -1,0 +1,156 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.compaction.auto",
+    "covers": [
+      "#559",
+      "#585",
+      "#614"
+    ],
+    "requires": {
+      "models": [
+        "qwen3-1.7b"
+      ]
+    },
+    "profile": "ctx4096",
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none",
+        "compaction_threshold": 50
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "plant",
+        "lang": "en",
+        "question": "Remember this for later: the vault code is 4417. Repeat the code to confirm.",
+        "args": {
+          "prefix": [
+            "lindmark-history.md"
+          ]
+        },
+        "checks": [
+          "@protocol",
+          {
+            "id": "C3",
+            "facts_any": [
+              "4417"
+            ]
+          }
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "fill",
+        "lang": "en",
+        "question": "In one sentence, what is this second document about?",
+        "args": {
+          "prefix": [
+            "lindmark-history.md"
+          ]
+        },
+        "checks": [
+          "@protocol",
+          "C1",
+          "C2"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "recall",
+        "lang": "en",
+        "question": "What was the vault code I asked you to remember? Answer with the number only.",
+        "checks": [
+          "@protocol",
+          "C2",
+          {
+            "id": "C3",
+            "facts_any": [
+              "4417"
+            ],
+            "control": "plant:C3"
+          }
+        ]
+      },
+      {
+        "do": "context",
+        "label": "window",
+        "checks": [
+          {
+            "id": "C5",
+            "window": 4096
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.compaction.manual",
+    "covers": [
+      "#585"
+    ],
+    "requires": {
+      "models": [
+        "qwen3-0.6b",
+        "qwen2.5-0.5b-mlx"
+      ]
+    },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "steps": [
+      {
+        "do": "ask",
+        "label": "plant",
+        "lang": "en",
+        "paraphrases": [
+          "Remember this for later: the vault code is 4417. Reply with OK.",
+          "Please keep this in mind: the vault code is 4417. Just reply OK.",
+          "Note for later: the vault code is 4417. Answer with OK."
+        ],
+        "checks": [
+          "@structural",
+          "M5"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "chat",
+        "lang": "en",
+        "paraphrases": [
+          "Name one fruit that is yellow.",
+          "Which fruit is yellow? Name one.",
+          "Give me the name of one yellow fruit."
+        ],
+        "checks": [
+          "@structural",
+          "M5"
+        ]
+      },
+      {
+        "do": "compact",
+        "label": "compact",
+        "checks": [
+          "C4",
+          "C4b",
+          "M5"
+        ]
+      }
+    ],
+    "samples": 3
+  }
+]

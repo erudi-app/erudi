@@ -266,7 +266,7 @@ def supervise(folder: Path, index: int) -> int:
         failure, backend = failed.failure, failed.backend
         report.update(state="failed", kind=failure.kind, code=failure.code, detail=failure.detail)
         if backend.proc is not None:
-            watch = Watch(backend.pid)
+            watch = Watch(backend.pid, (backend.identity or {}).get("started"))
             protect = run.get("protect")
             report["stop"] = _finish(
                 backend, state.root, FAILED_START_GRACE_S, protect, watch, report
@@ -274,7 +274,7 @@ def supervise(folder: Path, index: int) -> int:
         report["events"] = backend.events[-20:]
         write_json(path, report)
         return DEFECT
-    watch = Watch(backend.pid)
+    watch = Watch(backend.pid, (backend.identity or {}).get("started"))
     watch.take()
     report.update(state="ready", port=port, watched=watch.to_json())
     report["snapshot_failures"] = watch.failures
@@ -664,7 +664,7 @@ def cmd_status(args) -> int:
         unknown = sorted(set(named) - set(specs))
         if unknown:
             raise ModelSpecError(f"models {unknown} are not in it")
-        matrix = [(key, profile) for key in named for profile in specs[key].profiles]
+        matrix = [(key, profile) for key in named for profile in specs[key].profiles_on(leg)]
     except (OSError, ValueError) as exc:
         matrix_error = f"the models file {args.models} is unreadable: {exc}"
     armed, ledger_error = set(), None

@@ -21,7 +21,9 @@
       "family": "qwen3",
       "legs": [
         "ubuntu-cpu",
-        "windows-cpu"
+        "windows-cpu",
+        "cudabundle-win",
+        "cudabundle-linux"
       ],
       "profiles": [
         "default"
@@ -48,11 +50,24 @@
       "family": "qwen3",
       "legs": [
         "ubuntu-cpu",
-        "windows-cpu"
+        "windows-cpu",
+        "cudabundle-win",
+        "cudabundle-linux"
       ],
       "profiles": [
-        "default"
-      ]
+        "default",
+        "ctx4096",
+        "kb_systematic",
+        "web_offline"
+      ],
+      "leg_profiles": {
+        "cudabundle-win": [
+          "default"
+        ],
+        "cudabundle-linux": [
+          "default"
+        ]
+      }
     },
     {
       "key": "gemma3-1b",
@@ -100,6 +115,41 @@
       ],
       "profiles": [
         "default"
+      ]
+    },
+    {
+      "key": "qwen3.5-0.8b",
+      "repo": "lmstudio-community/Qwen3.5-0.8B-GGUF",
+      "revision": "26bab2c9369648924251c0ebb3dae012f5147707",
+      "files": [
+        {
+          "name": "Qwen3.5-0.8B-Q4_K_M.gguf",
+          "sha256": "f5b14da98939b60bbe1019a964eba656407e1e0b64f1fe3003ff6d650e93bfec",
+          "size": 527502816
+        },
+        {
+          "name": "mmproj-Qwen3.5-0.8B-BF16.gguf",
+          "sha256": "6fdd1b4bdc3d2ae8bd15d783e23260dd07dcf83f45604a21dabfd6efad8f8bc5",
+          "size": 207345952
+        }
+      ],
+      "params_b": 0.8,
+      "capabilities": [
+        "thinking",
+        "vision"
+      ],
+      "catalog_link": "lmstudio-community/Qwen3.5-0.8B-GGUF",
+      "via": "catalog",
+      "family": "qwen3.5",
+      "legs": [
+        "ubuntu-cpu",
+        "windows-cpu"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "scenarios": [
+        "n1.vision."
       ]
     },
     {
@@ -273,7 +323,9 @@
         "macos-mlx"
       ],
       "profiles": [
-        "default"
+        "default",
+        "kb_systematic",
+        "web_offline"
       ]
     },
     {
@@ -380,6 +432,80 @@
       ],
       "profiles": [
         "default"
+      ]
+    },
+    {
+      "key": "qwen3.5-0.8b-mlx",
+      "repo": "mlx-community/Qwen3.5-0.8B-4bit",
+      "revision": "da28692b5f139cb0ec58a356b437486b7dac7462",
+      "files": [
+        {
+          "name": "chat_template.jinja",
+          "git_blob": "0ef09f214eaa6d9bca297988afc1454b5827b2c7",
+          "size": 7755
+        },
+        {
+          "name": "config.json",
+          "git_blob": "f2a232ff3224989be3b1a4db407475dbef3247f6",
+          "size": 3112
+        },
+        {
+          "name": "model.safetensors",
+          "sha256": "f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e",
+          "size": 625229487
+        },
+        {
+          "name": "model.safetensors.index.json",
+          "git_blob": "e9a7b6207ef38295c02bbdb5e5e98a27161a4a51",
+          "size": 71473
+        },
+        {
+          "name": "preprocessor_config.json",
+          "git_blob": "2ea84a437d448ff71b08df68fdd949d5cc4ebb64",
+          "size": 390
+        },
+        {
+          "name": "processor_config.json",
+          "git_blob": "7ad6acdf4203f22b7b990e36ccc3a1fe38563d5e",
+          "size": 1300
+        },
+        {
+          "name": "tokenizer.json",
+          "sha256": "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4",
+          "size": 19989343
+        },
+        {
+          "name": "tokenizer_config.json",
+          "git_blob": "a068e2468cff426a9b105006e74e044030a6faf4",
+          "size": 1139
+        },
+        {
+          "name": "video_preprocessor_config.json",
+          "git_blob": "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe",
+          "size": 385
+        },
+        {
+          "name": "vocab.json",
+          "git_blob": "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176",
+          "size": 6722759
+        }
+      ],
+      "params_b": 0.8,
+      "capabilities": [
+        "thinking",
+        "vision"
+      ],
+      "catalog_link": "mlx-community/Qwen3.5-0.8B-4bit",
+      "via": "catalog",
+      "family": "qwen3.5",
+      "legs": [
+        "macos-mlx"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "scenarios": [
+        "n1.vision."
       ]
     }
   ]

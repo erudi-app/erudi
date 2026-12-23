@@ -13,12 +13,21 @@ spawns that backend) and checks, in order:
      `Backend reported ready on port N` (`<root>/logs/erudi-backend.log`), and
      `/erudi/health/` answers there with `status` and `db` both `ok`;
   3. the app closes the way the OS closes it (page close on Windows and Linux,
-     SIGTERM, a non-forced `taskkill` on Windows), so main's `before-quit` stops
-     the backend and its PostgreSQL: the app log says `Stopping backend process
-     before quit`, the health route no longer answers and no `postmaster.pid` is
-     left under the data root. Every stage waits longer than Electron itself waits
-     for the backend (shutdown_budget.json), so an escalation never cuts the
-     backend's own shutdown short.
+     SIGTERM, a non-forced `taskkill` of the app's pid alone on Windows: its
+     main process owns the windows and ends its own children), so main's
+     `before-quit` stops the backend and its PostgreSQL: the app log says
+     `Stopping backend process before quit`, the health route no longer
+     answers and no `postmaster.pid` is left under the data root. Every stage
+     waits longer than Electron itself waits for the backend
+     (shutdown_budget.json), so an escalation never cuts the backend's own
+     shutdown short. An app that ignores every stage is killed with its tree:
+     its process group on POSIX; on Windows its descendants as one process
+     listing shows them, each started no earlier than its parent, leaves
+     first, each through a handle whose creation time must be the listed
+     start, then the app through the handle this script holds (never
+     `taskkill /T`: Windows keeps a dead parent's pid in its children's
+     records, so an older process can name the app's pid; and never a pid by
+     its number: a pid one kill frees may name a new process by the next).
 
 Given a command after `--` (the end-to-end suite, frontend/e2e), the script runs
 it between steps 2 and 3, while the app is up, and hands it the app through the
@@ -38,8 +47,13 @@ updater off (`ERUDI_DISABLE_AUTOUPDATE=1`, honoured by a packaged smoke build
 only). When the Hugging Face mock does not come up, the app is not launched. These
 values replace the caller's, and the log names each variable it replaced
 (never the replaced value). `--e2e` refuses a data root that is not empty: the
-specs assume a first launch. The seams arm only in a smoke build (BUILD.md,
-"Smoke builds and release builds").
+specs assume a first launch. `--e2e --relaunch` is the opposite: the data root
+must hold an earlier launch (its data, its logs, the mock's control
+directory), which the app starts on again, as after a quit. A relaunch reads
+only what its own launch writes: the DevTools port file and the Hugging Face
+mock's port file are removed before the start, and the app log's ready and
+stop lines count from where the log ended when the app started. The seams arm
+only in a smoke build (BUILD.md, "Smoke builds and release builds").
 
 The job summary is written as the run goes: the launch facts before the
 command, the command's own lines while it runs (it gets the summary file in
@@ -55,7 +69,7 @@ passes $GITHUB_STEP_SUMMARY) and a JSON result to --result-file.
 
 Usage:
     python scripts/ci/launch_packaged_app.py <app-executable> --data-root <dir>
-        [--xvfb] [--e2e] [--summary-file F] [--result-file F] [--summary-title T]
+        [--xvfb] [--e2e [--relaunch]] [--summary-file F] [--result-file F] [--summary-title T]
         [--command-cwd DIR] [--command-timeout S] [-- <command> ...]
 
 Exit codes: 0 = launched, answered, closed cleanly (and the command, when
@@ -63,6 +77,7 @@ given, exited 0); 1 = any of those failed.
 """
 
 import argparse
+import base64
 import dataclasses
 import json
 import os
@@ -190,31 +205,65 @@ def wait_for(read, timeout, interval=0.3, alive=None):
         time.sleep(interval)
 
 
+def devtools_port_file(data_root) -> pathlib.Path:
+    return pathlib.Path(data_root) / "electron" / "DevToolsActivePort"
+
+
 def read_devtools_port(data_root) -> int | None:
     """The port Chromium bound for --remote-debugging-port=0 (first line of
     DevToolsActivePort in the user data folder, `<root>/electron`)."""
     try:
-        text = (pathlib.Path(data_root) / "electron" / "DevToolsActivePort").read_text()
+        text = devtools_port_file(data_root).read_text()
         return int(text.splitlines()[0])
     except (OSError, ValueError, IndexError):
         return None
+
+
+def launch_output_path(data_root, relaunch: bool = False) -> pathlib.Path:
+    """The app's own output: `launch-output.log`, then `launch-output-N.log`
+    for each relaunch on the same data root, so no launch overwrites
+    another's."""
+    root = pathlib.Path(data_root)
+    if not relaunch:
+        return root / "launch-output.log"
+    number = 2
+    while (root / f"launch-output-{number}.log").exists():
+        number += 1
+    return root / f"launch-output-{number}.log"
 
 
 def app_log_path(data_root) -> pathlib.Path:
     return pathlib.Path(data_root) / "logs" / "erudi-backend.log"
 
 
-def read_app_log(data_root) -> str:
+def app_log_size(data_root) -> int:
+    """Where the app log ends now: what a launch started now writes comes after."""
     try:
-        return app_log_path(data_root).read_text(encoding="utf-8", errors="replace")
+        return app_log_path(data_root).stat().st_size
+    except OSError:
+        return 0
+
+
+def read_app_log(data_root, start: int = 0) -> str:
+    """The app log from byte `start` (an earlier launch's lines come before it).
+    A log now shorter than `start` was rotated (main.js) since: all of it is
+    newer than `start`, and it is read whole."""
+    try:
+        with open(app_log_path(data_root), "rb") as handle:
+            if start > os.fstat(handle.fileno()).st_size:
+                start = 0
+            handle.seek(start)
+            return handle.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
 
 
-def read_backend_port(data_root) -> int | None:
-    """The port named by the last `Backend reported ready on port N` app log line."""
+def read_backend_port(data_root, start: int = 0) -> int | None:
+    """The port named by the last `Backend reported ready on port N` app log
+    line written from byte `start`: the backend the app runs now, also after a
+    restart during the suite (the inference engine switch)."""
     port = None
-    for line in read_app_log(data_root).splitlines():
+    for line in read_app_log(data_root, start).splitlines():
         if READY_MARKER in line:
             tail = line.split(READY_MARKER, 1)[1]
             digits = "".join(ch for ch in tail.split(";")[0] if ch.isdigit())
@@ -244,14 +293,201 @@ def process_group_kwargs() -> dict:
     return {"start_new_session": True}
 
 
+# Win32_Process through CIM, as JSON, start times in milliseconds since the
+# epoch: sent with -EncodedCommand, so nothing of it is quoted on the way.
+_WINDOWS_LISTING_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$all = @(Get-CimInstance Win32_Process | ForEach-Object {
+  $started = $null
+  if ($_.CreationDate) { $started = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }
+  [pscustomobject]@{
+    pid = [int64]$_.ProcessId
+    ppid = [int64]$_.ParentProcessId
+    started = $started
+    cmd = [string]$_.CommandLine
+  }
+})
+ConvertTo-Json -Compress -InputObject $all
+"""
+WINDOWS_LISTING_SECONDS = 30
+
+
+@dataclasses.dataclass(frozen=True)
+class WinProc:
+    pid: int
+    ppid: int
+    started: float | None  # seconds since the epoch; None when unreadable
+    command: str
+
+
+def parse_windows_processes(text: str) -> list:
+    """The listing script's JSON (an array, or one object); ValueError when
+    it is not one."""
+    data = json.loads(text)
+    entries = [data] if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError("the Windows process listing is not a list")
+    procs = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        pid, ppid, started = entry.get("pid"), entry.get("ppid"), entry.get("started")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (pid, ppid)):
+            continue
+        readable = isinstance(started, (int, float)) and not isinstance(started, bool)
+        procs.append(
+            WinProc(pid, ppid, started / 1000 if readable else None, entry.get("cmd") or "")
+        )
+    if not procs:
+        raise ValueError("the Windows process listing parsed to no process")
+    return procs
+
+
+def windows_processes() -> list:
+    encoded = base64.b64encode(_WINDOWS_LISTING_SCRIPT.encode("utf-16-le")).decode("ascii")
+    argv = ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    done = subprocess.run(argv, capture_output=True, timeout=WINDOWS_LISTING_SECONDS, check=False)
+    if done.returncode != 0:
+        stderr = done.stderr.decode("utf-8", "replace").strip()[:300]
+        raise OSError(f"powershell exited with code {done.returncode}: {stderr}")
+    procs = parse_windows_processes(done.stdout.decode("utf-8", "replace"))
+    if not any(p.pid == os.getpid() for p in procs):
+        # A script that broke must not pass for a machine without the app.
+        raise ValueError("the Windows process listing misses this very process")
+    return procs
+
+
+def windows_descendants(root: WinProc, procs: list) -> tuple:
+    """The root's descendants, each started no earlier than its parent, and
+    the processes refused: Windows never updates a process's parent pid when
+    that parent dies, so an older 'child' (or one whose start time cannot be
+    read) names a parent pid reused since, and is not the app's."""
+    children = {}
+    for proc in procs:
+        children.setdefault(proc.ppid, []).append(proc)
+    found, refused, queue = [], [], [root]
+    while queue:
+        parent = queue.pop()
+        for child in children.get(parent.pid, []):
+            if child in found or child in refused or child.pid == root.pid:
+                continue
+            if child.started is None or parent.started is None or child.started < parent.started:
+                refused.append(child)
+                continue
+            found.append(child)
+            queue.append(child)
+    return found, refused
+
+
+# How far a handle's creation time may sit from the listed start (the
+# listing truncates it to the millisecond).
+SAME_START_SECONDS = 0.01
+
+
+def filetime_epoch(high: int, low: int) -> float:
+    """A Windows FILETIME (100 ns ticks since 1601-01-01 UTC) in seconds
+    since the epoch."""
+    return ((high << 32) | low) / 10**7 - 11644473600
+
+
+def terminate_identified(pid: int, started) -> str:
+    """Terminate the process through a handle, only when that handle's
+    creation time is the listed start: a pid freed since the listing (the
+    app's processes die together, in one job object) may name any process by
+    the time of the kill, and a handle pins the process it names. `killed`,
+    `gone` (no such process, or exited), `other` (the pid names another
+    process now) or `denied`."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = _kernel32()
+    access = 0x0001 | 0x1000 | 0x00100000  # TERMINATE, QUERY_LIMITED, SYNCHRONIZE
+    error_invalid_parameter, error_access_denied, still_active = 87, 5, 259
+    handle = kernel32.OpenProcess(access, False, pid)
+    if not handle:
+        gone = ctypes.get_last_error() == error_invalid_parameter
+        return "gone" if gone else "denied"
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return "denied"
+        code = wintypes.DWORD()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != still_active:
+            return "gone"  # exited; its object outlives it
+        created = filetime_epoch(times[0].dwHighDateTime, times[0].dwLowDateTime)
+        if started is None or abs(created - started) > SAME_START_SECONDS:
+            return "other"
+        if kernel32.TerminateProcess(handle, 1):
+            return "killed"
+        # A process that exits while it is being terminated answers access
+        # denied: it is gone, not refused (WAIT_OBJECT_0: it has exited).
+        denied = ctypes.get_last_error() == error_access_denied
+        return "gone" if denied and kernel32.WaitForSingleObject(handle, 0) == 0 else "denied"
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _kernel32():
+    """kernel32 with the signatures `terminate_identified` calls (a HANDLE
+    is pointer-wide: never let ctypes default it to a C int)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    filetime = ctypes.POINTER(wintypes.FILETIME)
+    signatures = {
+        "OpenProcess": (wintypes.HANDLE, (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)),
+        "GetProcessTimes": (
+            wintypes.BOOL,
+            (wintypes.HANDLE, filetime, filetime, filetime, filetime),
+        ),
+        "GetExitCodeProcess": (wintypes.BOOL, (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))),
+        "TerminateProcess": (wintypes.BOOL, (wintypes.HANDLE, wintypes.UINT)),
+        "WaitForSingleObject": (wintypes.DWORD, (wintypes.HANDLE, wintypes.DWORD)),
+        "CloseHandle": (wintypes.BOOL, (wintypes.HANDLE,)),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        function = getattr(kernel32, name)
+        function.restype, function.argtypes = restype, argtypes
+    return kernel32
+
+
+def _describe(proc) -> str:
+    return f"pid={proc.pid} ppid={proc.ppid} started={proc.started} command={proc.command[:300]}"
+
+
+def _kill_tree_windows(proc) -> None:
+    """Never `taskkill /T`, which follows recorded parent pids alone, and
+    never a pid by its number: the app's descendants as one listing shows
+    them, each started no earlier than its parent, leaves first, each
+    through a handle checked against its listed start (a process already
+    gone is skipped); then the app, through the handle this script holds.
+    Without a listing, the app alone."""
+    try:
+        procs = windows_processes()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        log(f"no process listing before the hard kill ({error}): killing the app alone")
+        procs = []
+    root = next((p for p in procs if p.pid == proc.pid), None)
+    try:
+        if root is not None:
+            found, refused = windows_descendants(root, procs)
+            for child in reversed(found):
+                outcome = terminate_identified(child.pid, child.started)
+                if outcome == "other":
+                    log(f"refused a kill, its pid names another process now: {_describe(child)}")
+                elif outcome == "denied":
+                    log(f"refused a kill, the system denied it: {_describe(child)}")
+            for child in refused:
+                log(f"refused a tree kill, started before its recorded parent: {_describe(child)}")
+    finally:
+        proc.kill()  # the app last, through the handle this script holds
+
+
 def kill_tree(proc) -> None:
     if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+        _kill_tree_windows(proc)
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -285,9 +521,11 @@ def close_pages(cdp_port: int) -> None:
 
 def _taskkill(proc) -> None:
     # No /F: a close request, not a termination (a hard kill would skip the
-    # backend's lifespan).
+    # backend's lifespan). No /T: the app alone, whose main process owns the
+    # windows and ends its own children; a tree by recorded parent pids could
+    # reach a process that only names a pid reused since.
     subprocess.run(
-        ["taskkill", "/PID", str(proc.pid), "/T"],
+        ["taskkill", "/PID", str(proc.pid)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -473,7 +711,10 @@ def _check_launch(proc, started, data_root, args, result) -> None:
             result["errors"].append(f"/json/version: {cdp.detail}")
             log(f"/json/version FAILED: {cdp.detail}")
 
-    backend_port = wait_for(lambda: read_backend_port(data_root), args.health_timeout, alive=alive)
+    start = result.get("app_log_start", 0)
+    backend_port = wait_for(
+        lambda: read_backend_port(data_root, start), args.health_timeout, alive=alive
+    )
     if backend_port is None:
         result["errors"].append(f"app log never said '{READY_MARKER}N'")
         log(f"app log never said '{READY_MARKER}N'")
@@ -502,12 +743,16 @@ def _check_shutdown(proc, data_root, args, result) -> None:
     result["errors"].extend(stop.errors)
     log(f"app closed through {stop.stage} in {stop.elapsed:.1f}s (graceful={stop.graceful})")
 
-    result["backend_stop_logged"] = STOP_MARKER in read_app_log(data_root)
+    start = result.get("app_log_start", 0)
+    result["backend_stop_logged"] = STOP_MARKER in read_app_log(data_root, start)
     log(f"'{STOP_MARKER}' in the app log: {result['backend_stop_logged']}")
 
     backend_gone = True
-    if result["health_port"]:
-        url = f"http://127.0.0.1:{result['health_port']}{HEALTH_PATH}"
+    # The backend the app named last: a restart during the suite may have
+    # moved it to another port than the one the launch checked.
+    last_port = read_backend_port(data_root, start) or result.get("health_port")
+    if last_port:
+        url = f"http://127.0.0.1:{last_port}{HEALTH_PATH}"
         deadline = (
             time.monotonic() + BACKEND_GONE_WAIT_SECONDS
         )  # the backend's own moment to release the port
@@ -562,7 +807,9 @@ def start_hf_mock(data_root, repo_root=REPO_ROOT, python=sys.executable) -> tupl
     RuntimeError when it is not listening within HF_MOCK_START_SECONDS."""
     control = control_dir(data_root)
     port_file = control / "hf-mock.port"
-    with open(control / "hf-mock.log", "wb") as output:
+    # A relaunch finds the earlier mock's port file: this mock writes its own.
+    port_file.unlink(missing_ok=True)
+    with open(control / "hf-mock.log", "ab") as output:
         proc = subprocess.Popen(
             [
                 python,
@@ -678,6 +925,10 @@ def run(args) -> dict:
             sys.platform, sys.platform
         ),
         "launched": False,
+        "relaunch": bool(args.relaunch),
+        # Where the app log ended when the app started: the launch's own
+        # lines (ready, stop) come after it.
+        "app_log_start": 0,
         "cdp_port": None,
         "cdp_seconds": None,
         "health_seconds": None,
@@ -695,7 +946,12 @@ def run(args) -> dict:
         "errors": [],
     }
     data_root = pathlib.Path(args.data_root).resolve()
-    if args.e2e and data_root.is_dir() and any(data_root.iterdir()):
+    if args.relaunch and not (data_root.is_dir() and any(data_root.iterdir())):
+        message = f"data root {data_root} holds no earlier launch: --relaunch needs one"
+        result["errors"].append(message)
+        log(message)
+        return result
+    if args.e2e and not args.relaunch and data_root.is_dir() and any(data_root.iterdir()):
         # The specs assume a first launch: an earlier run's data would change
         # what they see (the welcome dialog, the installed models, the log).
         message = f"data root {data_root} is not empty: --e2e needs a fresh one (a first launch)"
@@ -723,7 +979,7 @@ def run(args) -> dict:
 def _launch(args, data_root, result) -> dict:
     """The app's launch, the command and the close, once the data root (and,
     with --e2e, the Hugging Face mock) is ready."""
-    output_log = data_root / "launch-output.log"
+    output_log = launch_output_path(data_root, args.relaunch)
 
     env = dict(os.environ)
     env["ERUDI_DATA_ROOT"] = str(data_root)
@@ -749,10 +1005,21 @@ def _launch(args, data_root, result) -> dict:
             return result
 
     command = [args.exe, *args.arg, "--remote-debugging-port=0"]
-    log(f"launching: {' '.join(command)}")
-    log(f"ERUDI_DATA_ROOT={data_root}")
     proc = None
     try:
+        # Only this launch's files and lines count: Chromium writes its port
+        # file anew, and an earlier launch's lines stay before `app_log_start`.
+        # A port file the OS will not remove fails the launch, with a result.
+        try:
+            devtools_port_file(data_root).unlink(missing_ok=True)
+        except OSError as error:
+            message = f"{devtools_port_file(data_root)} could not be removed: {error}"
+            result["errors"].append(message)
+            log(message)
+            return result
+        result["app_log_start"] = app_log_size(data_root)
+        log(f"launching: {' '.join(command)}")
+        log(f"ERUDI_DATA_ROOT={data_root}")
         with open(output_log, "wb") as sink:
             try:
                 started = time.monotonic()
@@ -824,6 +1091,11 @@ def main(argv=None) -> int:
         action="store_true",
         help="start the app in the end-to-end environment (seams armed, offline, no updater)",
     )
+    parser.add_argument(
+        "--relaunch",
+        action="store_true",
+        help="with --e2e: start the app again on a data root an earlier launch used",
+    )
     parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     parser.add_argument("--summary-title", default="Packaged app launch")
     parser.add_argument("--result-file")
@@ -841,6 +1113,8 @@ def main(argv=None) -> int:
         at = argv.index("--")
         argv, command = argv[:at], argv[at + 1 :]
     args = parser.parse_args(argv)
+    if args.relaunch and not args.e2e:
+        parser.error("--relaunch is a second end-to-end launch: it needs --e2e")
     args.command = command
 
     result = run(args)

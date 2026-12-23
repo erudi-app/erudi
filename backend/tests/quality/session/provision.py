@@ -91,7 +91,9 @@ _ENTRY_KEYS = {
     "family",
     "legs",
     "profiles",
+    "leg_profiles",
     "via",
+    "scenarios",
 }
 _FILE_KEYS = {"name", "sha256", "git_blob", "size"}
 
@@ -146,6 +148,18 @@ class ModelSpec:
     legs: frozenset[str] = LEGS
     profiles: tuple[str, ...] = ("default",)
     via: str = "catalog"  # how the app downloads it: its catalog row, or a search hit
+    # The scenario id prefixes it plays (None: every scenario that applies):
+    # a model kept for one family (the vision models) costs no other run.
+    scenarios: tuple[str, ...] | None = None
+    # The legs that start fewer of its profiles than `profiles` declares:
+    # (leg, profiles) pairs, each a subset of `profiles` holding `default`
+    # (the CUDA installers' legs play their release subset under `default`).
+    leg_profiles: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def profiles_on(self, leg: str | None) -> tuple[str, ...]:
+        """The profiles the model plays under on `leg` (None: every one it
+        declares)."""
+        return dict(self.leg_profiles).get(leg, self.profiles)
 
 
 def _file_spec(raw: Any, key: str) -> FileSpec:
@@ -218,9 +232,29 @@ def _model_spec(raw: Any) -> ModelSpec:
         or len(set(profiles)) != len(profiles)
     ):
         raise ModelSpecError(f"{key}: profiles must be a list among {sorted(PROFILES)}")
+    leg_profiles = raw.get("leg_profiles", {})
+    if not isinstance(leg_profiles, dict):
+        raise ModelSpecError(f"{key}: leg_profiles must map a leg to its profiles")
+    for leg, subset in leg_profiles.items():
+        if leg not in legs:
+            raise ModelSpecError(f"{key}: leg_profiles names {leg!r}, not one of its legs")
+        if (
+            not isinstance(subset, list)
+            or "default" not in subset
+            or set(subset) - set(profiles)
+            or len(set(subset)) != len(subset)
+        ):
+            raise ModelSpecError(
+                f"{key}: leg_profiles[{leg!r}] must list `default` and others of its profiles"
+            )
     via = raw.get("via", "catalog")
     if via not in ("catalog", "link"):
         raise ModelSpecError(f"{key}: via must be 'catalog' or 'link'")
+    only = raw.get("scenarios")
+    if only is not None and (
+        not isinstance(only, list) or not only or not all(isinstance(p, str) and p for p in only)
+    ):
+        raise ModelSpecError(f"{key}: scenarios must list scenario id prefixes")
     return ModelSpec(
         key,
         repo,
@@ -233,6 +267,8 @@ def _model_spec(raw: Any) -> ModelSpec:
         frozenset(legs),
         tuple(profiles),
         via,
+        tuple(only) if only is not None else None,
+        tuple((leg, tuple(subset)) for leg, subset in sorted(leg_profiles.items())),
     )
 
 

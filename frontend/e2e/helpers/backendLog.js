@@ -170,9 +170,14 @@ export class BackendLog {
     return this.read().length;
   }
 
-  /** The text written since `mark`. */
+  /**
+   * The text written since `mark`, its line ends read as LF: the backend's log
+   * handler writes in text mode, CRLF on Windows, and a pattern anchored at a
+   * line's end must read the same text on every OS. `mark` stays a byte
+   * offset of the file as written.
+   */
   textSince(mark) {
-    return this.read().subarray(mark).toString("utf8");
+    return this.read().subarray(mark).toString("utf8").replace(/\r\n/g, "\n");
   }
 
   /** @param {number} mark @param {Array} [allowlist] */
@@ -200,7 +205,8 @@ export class LogCursor {
    */
   settle(allowlist = []) {
     const buffer = this.log.read();
-    const errors = parseLogRecords(buffer.subarray(this.position).toString("utf8")).filter(isError);
+    const text = buffer.subarray(this.position).toString("utf8").replace(/\r\n/g, "\n");
+    const errors = parseLogRecords(text).filter(isError);
     this.position = buffer.length;
     const unexpected = unexpectedErrors(errors, allowlist);
     return { unexpected, allowed: errors.filter((r) => !unexpected.includes(r)) };

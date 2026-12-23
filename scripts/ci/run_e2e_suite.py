@@ -7,7 +7,11 @@ started on a fresh data root (`<root>/<group>`) by `launch_packaged_app.py
 --e2e`, which runs Playwright on that group's specs (named in
 `ERUDI_E2E_GROUP`, read by `e2e/playwright.config.js`) and closes the app. A
 group whose specs need a first launch (`boot.spec.js`) never shares its app
-with specs that leave models or conversations behind.
+with specs that leave models or conversations behind. A group with
+`"launches": 2` is launched twice on its data root: once the first launch
+passed and its app closed, the app starts again on the same root
+(`--relaunch`) and the specs run a second time, told which launch they run in
+(`ERUDI_E2E_LAUNCH` of `ERUDI_E2E_LAUNCHES`); its budget is per launch.
 
 `run` checks the manifest against the files first and launches nothing when
 they disagree. Every group runs, whatever the outcome of the previous ones;
@@ -63,7 +67,7 @@ E2E_DIR = FRONTEND / "e2e"
 GROUPS_FILE = E2E_DIR / "groups.json"
 RESULT_FILE = "e2e-result.json"
 GROUP_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-GROUP_KEYS = {"description", "specs", "budget_seconds"}
+GROUP_KEYS = {"description", "specs", "budget_seconds", "launches"}
 ANNOTATION_TITLE = "End-to-end suite (advisory)"
 
 # The launch bounds each group gets, tighter than the launcher's defaults
@@ -123,7 +127,16 @@ def load_groups(path) -> dict:
         budget = entry.get("budget_seconds")
         if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
             raise ValueError(f"{where}: budget_seconds must be a whole number of seconds")
+        launches = entry.get("launches", 1)
+        if not isinstance(launches, int) or isinstance(launches, bool) or launches < 1:
+            raise ValueError(f"{where}: launches must be a whole number, 1 or more")
     return groups
+
+
+def launches_of(group: dict) -> int:
+    """How many times the group's app is launched on its data root: 1, or 2
+    for a group that checks what a quit and a relaunch keep."""
+    return group.get("launches", 1)
 
 
 def group_problems(groups: dict, e2e_dir) -> list:
@@ -198,20 +211,29 @@ def close_bound_seconds() -> float:
 
 
 def group_worst_seconds(group: dict) -> float:
-    """The longest one group can take: its launch, its budget, its close."""
-    return launch_bound_seconds() + group["budget_seconds"] + close_bound_seconds()
+    """The longest one group can take: for each of its launches, the launch,
+    the budget, the close."""
+    return launches_of(group) * (
+        launch_bound_seconds() + group["budget_seconds"] + close_bound_seconds()
+    )
 
 
 def run_seconds(groups: dict) -> float:
-    """The run's own bound: every group's budget and overhead, plus one
-    worst-case launch and close beyond a group's overhead, so the last group
-    still has its worst case left when the others kept to their budgets."""
-    return (
-        sum(group["budget_seconds"] + GROUP_OVERHEAD_SECONDS for group in groups.values())
-        + launch_bound_seconds()
-        + close_bound_seconds()
-        - GROUP_OVERHEAD_SECONDS
-    )
+    """The run's own bound: every group's budget and overhead (for each of its
+    launches), plus a reserve: at least one worst-case launch and close beyond
+    a group's overhead, and as much more as a group of several launches needs
+    when the groups after it cannot carry its other launches' worst case. So
+    every group still has its worst case left when the ones before it kept
+    to their budgets."""
+    allowances = [
+        launches_of(group) * (group["budget_seconds"] + GROUP_OVERHEAD_SECONDS)
+        for group in groups.values()
+    ]
+    spare = launch_bound_seconds() + close_bound_seconds() - GROUP_OVERHEAD_SECONDS
+    reserve = spare
+    for at, group in enumerate(groups.values()):
+        reserve = max(reserve, launches_of(group) * spare - sum(allowances[at + 1 :]))
+    return sum(allowances) + reserve
 
 
 def step_timeout_minutes(groups: dict) -> int:
@@ -237,7 +259,15 @@ def global_timeout_ms(budget_seconds: int) -> int:
 
 
 def describe(result: dict) -> str:
-    """What happened to one group, in a few words."""
+    """What happened to one group, in a few words; for a group of several
+    launches, of the launch that decided its outcome."""
+    what = _describe_launch(result)
+    if result.get("launches", 1) > 1:
+        return f"launch {result['launch']} of {result['launches']}: {what}"
+    return what
+
+
+def _describe_launch(result: dict) -> str:
     errors = result.get("errors") or []
     why = f" ({errors[0]})" if errors else ""
     if result.get("skipped"):
@@ -265,6 +295,59 @@ def _append(path, text) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(text)
+
+
+def _run_launch(args, launcher_options, command, root, name, group, number, count) -> tuple:
+    """One launch of a group's app, its specs run while it is up: (exit code,
+    the launcher's result). A second launch starts on the data root the first
+    one left (`--relaunch`); the specs read which launch they run in from
+    `ERUDI_E2E_LAUNCH` and `ERUDI_E2E_LAUNCHES`."""
+    relaunch = number > 1
+    title = f"End-to-end: {name}" + (f" (launch {number} of {count})" if count > 1 else "")
+    result_file = root / (
+        f"{name}.launch-{number}.result.json" if relaunch else f"{name}.result.json"
+    )
+    os.environ["ERUDI_E2E_GROUP"] = name
+    os.environ["ERUDI_E2E_LAUNCH"] = str(number)
+    os.environ["ERUDI_E2E_LAUNCHES"] = str(count)
+    os.environ["ERUDI_E2E_GLOBAL_TIMEOUT_MS"] = str(global_timeout_ms(group["budget_seconds"]))
+    try:
+        code = launch.main(
+            [
+                args.exe,
+                *(["--xvfb"] if args.xvfb else []),
+                "--e2e",
+                *(["--relaunch"] if relaunch else []),
+                "--data-root",
+                str(root / name),
+                "--result-file",
+                str(result_file),
+                "--summary-title",
+                title,
+                "--command-cwd",
+                str(args.command_cwd),
+                *(["--summary-file", args.summary_file] if args.summary_file else []),
+                *launch_options(group["budget_seconds"]),
+                # The caller's options come last and win (the tests).
+                *launcher_options,
+                "--",
+                *command,
+            ]
+        )
+    finally:
+        for variable in (
+            "ERUDI_E2E_GROUP",
+            "ERUDI_E2E_LAUNCH",
+            "ERUDI_E2E_LAUNCHES",
+            "ERUDI_E2E_GLOBAL_TIMEOUT_MS",
+        ):
+            os.environ.pop(variable, None)
+    try:
+        result = json.loads(result_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        result = {"errors": ["the launcher wrote no result"]}
+    result.update(launch=number, launches=count)
+    return code, result
 
 
 def run(args, launcher_options, command) -> int:
@@ -295,39 +378,24 @@ def run(args, launcher_options, command) -> int:
         launch.log(
             f"group {name}: {', '.join(group['specs'])} (budget {group['budget_seconds']} s)"
         )
-        result_file = root / f"{name}.result.json"
-        os.environ["ERUDI_E2E_GROUP"] = name
-        os.environ["ERUDI_E2E_GLOBAL_TIMEOUT_MS"] = str(global_timeout_ms(group["budget_seconds"]))
-        try:
-            code = launch.main(
-                [
-                    args.exe,
-                    *(["--xvfb"] if args.xvfb else []),
-                    "--e2e",
-                    "--data-root",
-                    str(root / name),
-                    "--result-file",
-                    str(result_file),
-                    "--summary-title",
-                    f"End-to-end: {name}",
-                    "--command-cwd",
-                    str(args.command_cwd),
-                    *(["--summary-file", args.summary_file] if args.summary_file else []),
-                    *launch_options(group["budget_seconds"]),
-                    # The caller's options come last and win (the tests).
-                    *launcher_options,
-                    "--",
-                    *command,
-                ]
+        count = launches_of(group)
+        results = []
+        code = 0
+        for number in range(1, count + 1):
+            code, result = _run_launch(
+                args, launcher_options, command, root, name, group, number, count
             )
-        finally:
-            os.environ.pop("ERUDI_E2E_GROUP", None)
-            os.environ.pop("ERUDI_E2E_GLOBAL_TIMEOUT_MS", None)
-        try:
-            result = json.loads(result_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            result = {"errors": ["the launcher wrote no result"]}
-        outcomes.append({"name": name, "exit": code, "result": result})
+            results.append(result)
+            if code != 0:
+                if number < count:
+                    text = f"\nLaunch {number + 1} of {count} not run: launch {number} failed.\n"
+                    launch.log(f"group {name}: {text.strip()}")
+                    _append(args.summary_file, text)
+                break
+        outcome = {"name": name, "exit": code, "result": results[-1]}
+        if count > 1:
+            outcome["launches"] = results
+        outcomes.append(outcome)
     (root / RESULT_FILE).write_text(json.dumps({"groups": outcomes}, indent=2), encoding="utf-8")
     failed = [o["name"] for o in outcomes if o["exit"] != 0]
     line = f"\n### End-to-end suite: {len(outcomes)} groups, " + (

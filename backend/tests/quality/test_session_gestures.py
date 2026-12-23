@@ -63,6 +63,10 @@ class Backend:
                     )
                 if self.path == "/erudi/llms/loaded":
                     return self._send(200, {"llm_id": 5, "name": "m"})
+                if self.path == "/erudi/llms/5":
+                    return self._send(200, {"id": 5, "supports_vision": False})
+                if self.path == "/erudi/conversations/8/context":
+                    return self._send(200, {"window": {"allocated": 4096, "model_loaded": True}})
                 if self.path == "/erudi/conversations/8":
                     return self._send(200, {"id": 8, "name": "Capital of France"})
                 if self.path == "/erudi/conversations/8/queue":
@@ -85,6 +89,11 @@ class Backend:
                     return self._send(200, {"removed": True, "title_reset": False})
                 if self.path == "/erudi/conversations/8/queue":
                     return self._send(201, {"queue_id": body["queue_id"], "position": 0})
+                if self.path == "/erudi/conversations/8/compact":
+                    return self._send(200, {"summarized": 3, "reason": "manual"})
+                if self.path == "/erudi/conversations/9/compact":
+                    failed = {"type": "COMPACTION_FAILED", "message": "nothing was changed"}
+                    return self._send(503, {"success": False, "error": failed})
                 if self.path == "/erudi/conversations/8/generate_title":
                     return self._send(200, None, text="Capital of France")
                 if self.path == "/erudi/knowledge_base/embedding-model/download":
@@ -376,3 +385,116 @@ def test_a_stream_that_falls_silent_aborts_the_run(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ---- the gestures of the capacity scenarios and the remaining contracts ----------
+
+
+@pytest.mark.unit
+def test_compact_context_and_the_model_row(live):
+    session, backend = live
+    assert session.compact(8) == {"summarized": 3, "reason": "manual"}
+    assert session.context(8)["window"]["allocated"] == 4096
+    assert session.model_row()["supports_vision"] is False
+    assert ("POST", "/erudi/conversations/8/compact", None) in backend.requests
+    refused = session.compact(9)
+    assert refused == {"failed": "COMPACTION_FAILED", "message": "nothing was changed"}
+
+
+@pytest.mark.unit
+def test_a_corpus_document_is_read_by_name_and_never_outside_the_corpus(live):
+    session, _ = live
+    assert session.corpus_text("a.md") == "# A\n"
+    for name in ("../a.md", "missing.md"):
+        with pytest.raises(SessionError):
+            session.corpus_text(name)
+
+
+@pytest.mark.unit
+def test_a_knowledge_base_setup_builds_its_assistant_once(live):
+    """`setup.kb` names corpus documents: the first conversation builds the
+    assistant (an ingestion on the session's model), every later one with the
+    same documents opens on it again, with the setup's conversation settings."""
+    session, backend = live
+    setup = {"kb": ["a.md"], "conversation": {"web_search_enabled": True}}
+    assert session.open_conversation(setup) == 12
+    assert session.open_conversation(setup) == 12
+    creates = [p for _, p, _ in backend.requests if p == "/erudi/knowledge_base/create"]
+    assert len(creates) == 1
+    opened = [b for _, p, b in backend.requests if p == "/erudi/conversations/"]
+    assert opened == [{"llm_id": 31, "web_search_enabled": True}] * 2
+
+
+@pytest.mark.unit
+def test_a_knowledge_base_that_fails_to_build_is_a_session_error(live):
+    session, backend = live
+    backend.embedding = {"available": False, "downloading": False, "error": "e5 GGUF missing"}
+    with pytest.raises(SessionError, match="e5 GGUF missing"):
+        session.open_conversation({"kb": ["a.md"]})
+
+
+@pytest.mark.unit
+def test_another_provisioned_model_and_a_closed_port(live):
+    import socket
+
+    session, backend = live
+    session.others = {"llama3.2-1b": 7}
+    assert session.open_other_conversation(["gemma3-1b", "llama3.2-1b"], {}) == (12, 7)
+    opened = [b for _, p, b in backend.requests if p == "/erudi/conversations/"]
+    assert opened[-1] == {"llm_id": 7}
+    with pytest.raises(SessionError, match="gemma3-1b"):
+        session.open_other_conversation(["gemma3-1b"], {})
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        assert session.port_answers(port) is True
+    assert session.port_answers(port) is False
+
+
+@pytest.mark.unit
+def test_another_model_the_infra_kept_out_is_an_infra_not_a_session_error(live):
+    from tests.quality.engine import SessionInfra
+
+    session, _ = live
+    session.infra_models = {"llama3.2-1b"}
+    with pytest.raises(SessionInfra, match="llama3.2-1b"):
+        session.open_other_conversation(["llama3.2-1b", "llama3.2-1b-mlx"], {})
+
+
+@pytest.mark.unit
+def test_a_knowledge_base_is_built_once_per_backend_start_across_runs(live):
+    """Each N1 test is a run with its own live session: the assistant built by
+    one is reused by the next ones of the same backend start (`kb_cache`)."""
+    session, backend = live
+    cache = {}
+    session.kb_cache = cache
+    session.open_conversation({"kb": ["a.md"]})
+    again = LiveSession(BackendApi(backend.url), 5, corpus_dir=session.corpus_dir, kb_cache=cache)
+    again.open_conversation({"kb": ["a.md"]})
+    creates = [p for _, p, _ in backend.requests if p == "/erudi/knowledge_base/create"]
+    assert len(creates) == 1 and cache == {"5|a.md": 31}
+
+
+@pytest.mark.unit
+def test_the_run_reuses_the_knowledge_bases_of_its_backend_start(tmp_path):
+    state = _state(tmp_path, ["thinking"], {})
+    state.data["runs"] = [{"index": 0, "profile": "default", "state": "ready"}]
+    cache = state.kb_cache()
+    cache["2|a.md"] = 31
+    state.save()
+    reloaded = SessionState.load(state.folder)
+    assert reloaded.kb_cache() == {"2|a.md": 31}
+    reloaded.data["runs"].append({"index": 1, "profile": "ctx4096", "state": "ready"})
+    assert reloaded.kb_cache() == {}, "a new backend start builds its own"
+
+
+@pytest.mark.unit
+def test_the_engine_is_told_the_matrix_capabilities_beside_the_granted_ones(tmp_path):
+    """V1 holds the app's vision verdict to the matrix: the engine is told what
+    the matrix declares, beside what the run may use."""
+    granted = {"supports_tools": True, "supports_tools_wire": True, "supports_vision": False}
+    state = _state(tmp_path, ["thinking", "tools", "vision"], granted)
+    info = state.model_info("qwen3-1.7b")
+    assert info.capabilities == {"thinking", "tools"}
+    assert info.declared == {"thinking", "tools", "vision"}

@@ -58,7 +58,10 @@ export async function connectToApp(chromium, cdpUrl, { timeoutMs = 30000, interv
   const deadline = Date.now() + timeoutMs;
   const left = () => Math.max(1, deadline - Date.now());
   await waitForDevTools(cdpUrl, { timeoutMs: left(), intervalMs });
-  const browser = await chromium.connectOverCDP(cdpUrl, { timeout: left() });
+  // `isLocal`: the app runs on this machine (the launcher started it), so
+  // Playwright hands the window file paths (`setInputFiles`), which Electron
+  // resolves to real files, instead of uploading path-less copies.
+  const browser = await chromium.connectOverCDP(cdpUrl, { timeout: left(), isLocal: true });
   let seen = [];
   try {
     const page = await pollUntil(

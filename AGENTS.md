@@ -138,7 +138,7 @@ frontend/src/
 
 `nodeIntegration` is off — anything renderer-needs-from-Node goes through `preload.js` via `contextBridge.exposeInMainWorld` and `ipcMain.handle`.
 
-`frontend/e2e/` holds the Playwright end-to-end suite (`@playwright/test`, pinned with the lock): specs (`*.spec.js`) that drive the **packaged** app over CDP, never `npm start`, with the inference children replaced by the mocks of `tools/inference-mock/`; their helpers (CDP, backend API, backend log and its ERROR allowlist, the mock's control directory) carry Vitest unit tests (`e2e/**/*.test.js`). `frontend/e2e/groups.json` puts every spec in exactly one group (checked by `backend/tests/test_run_e2e_suite.py`); `scripts/ci/run_e2e_suite.py` starts one app per group on a fresh data root (`scripts/ci/launch_packaged_app.py --e2e`) and runs that group's specs while it is up. Each test fails on a backend ERROR record written since the previous test unless it allows it, and the run fails on any ERROR record of the whole log no test allowed. A spec reads UI state through `data-testid` attributes. See `frontend/e2e/README.md`.
+`frontend/e2e/` holds the Playwright end-to-end suite (`@playwright/test`, pinned with the lock): specs (`*.spec.js`) that drive the **packaged** app over CDP, never `npm start`, with the inference children replaced by the mocks of `tools/inference-mock/`; their helpers (CDP, backend API, backend log and its ERROR allowlist, the mock's control directory) carry Vitest unit tests (`e2e/**/*.test.js`). `frontend/e2e/groups.json` puts every spec in exactly one group (checked by `backend/tests/test_run_e2e_suite.py`); `scripts/ci/run_e2e_suite.py` starts one app per group on a fresh data root (`scripts/ci/launch_packaged_app.py --e2e`) and runs that group's specs while it is up; a group with `"launches": 2` then quits its app and starts it again on the same data root (`--relaunch`, the close of each launch checked) for a second run of its specs, which see the launch they run in (`ERUDI_E2E_LAUNCH`) and what the first launch kept (`helpers/relaunch.js`). Each test fails on a backend ERROR record written since the previous test unless it allows it, and the run fails on any ERROR record of the whole log no test allowed. A spec reads UI state through `data-testid` attributes. See `frontend/e2e/README.md`.
 
 ## Conventions
 
@@ -166,9 +166,9 @@ frontend/src/
 
 ## CI gates (must pass before merge)
 
-- **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, three legs; the dev entrypoint installed within the versions of the leg's prod lock): `check_backend_lock.py resolution` on the prod locks of the leg's OS, `compileall`, `ruff check backend scripts tools`, `ruff format --check backend scripts tools`, `from src.main import app`, `pytest tests/ -q --durations=25 --ignore=tests/e2e -m "not mlx_only and not quality"` (the 25 slowest tests of each leg listed in its log), then the eval harness suite (`tools/eval-harness`, its own pytest root, run from that folder with the same venv and `--timeout=300`, without `-x` so a leg reports every harness failure at once, and advisory (`continue-on-error`, a warning annotation on failure) because the harness is the team's measurement tool, not the product: a few dozen deterministic tests (process classification, and the quit that signals only the elected Erudi main, by PID, after checking it again, disk accounting, report comparison, parsers), no sleep, no sampling, no model, no network; the step runs even when the backend tests failed). Every leg runs with `-x`. The `ubuntu-latest` and `windows-latest` legs (job `backend-ci`) gate merges; the `macos-15` leg is a job of its own (`backend-ci-macos`, the same steps through YAML anchors, the same check name `backend-ci (macos-15)`) that is advisory on pull requests, runs on pushes to `main` and on `v*` tags, and never runs in the merge queue (GitHub's hosted macOS runners are scarce). Before queuing a pull request, the maintainer runs the full backend suite on a Mac and notes the run, with its commit, in a comment on the pull request; this is a practice, nothing in CI enforces it. Each push to `main` runs backend-ci in a concurrency group of its own commit, so every merged commit gets its macOS run. `backend/tests/test_ci_merge_queue_legs.py` holds which check runs on which event and the required check names. `pytest.ini` sets `timeout = 600` so a hung test fails instead of consuming the job. The Ubuntu leg runs against `CPU_Engine` only — keep CPU paths working. It also runs the minimal real-server contract in its own step: `llama-server` compiled from the submodule (cached by its commit) answering the engine wire contract the inference mock is held to; it runs only when the change touches one of its inputs (`INPUT_PATHS` of `scripts/ci/llama_contract_infra.py`: the llama.cpp pin, `wire_contract.json` and its generator, the real-server test and its helpers, the inference mock, the server's build script, that script, the workflow) and on every release tag (`v*`, which backend-ci runs on: the systematic real-contract run, which `release.yml` does not wait on and the maintainer reads before promoting), a base that cannot be read running it, and a failure is a failure (a submodule that cannot be fetched fails after three tries); the server's cache is written by pushes to `main` only, with its sha256 (`docs/dev/contracts.md`, "Engine wire contract").
+- **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, three legs; the dev entrypoint installed within the versions of the leg's prod lock): `check_backend_lock.py resolution` on the prod locks of the leg's OS, `compileall`, `ruff check backend scripts tools`, `ruff format --check backend scripts tools`, `from src.main import app`, `pytest tests/ -q --durations=25 --ignore=tests/e2e -m "not mlx_only and not quality"` (the 25 slowest tests of each leg listed in its log) in three steps with those options, each test in exactly one: `Tests (process trees)` (`PROCESS_TREE_TESTS`: the quality session's tests, `test_launch_packaged_app.py`, `test_windows_job.py`), `Tests (postmaster kills)` (`POSTMASTER_TESTS`: `test_db_watchdog.py`, `test_postgres_runtime.py`) and `Tests (the rest)`, which ignores every file of the other two, so a runner that loses its connection (the job then ends with no log) shows which group was running (`test_ci_merge_queue_legs.py` holds the partition); then the eval harness suite (`tools/eval-harness`, its own pytest root, run from that folder with the same venv and `--timeout=300`, without `-x` so a leg reports every harness failure at once, and advisory (`continue-on-error`, a warning annotation on failure) because the harness is the team's measurement tool, not the product: a few dozen deterministic tests (process classification, and the quit that signals only the elected Erudi main, by PID, after checking it again, disk accounting, report comparison, parsers), no sleep, no sampling, no model, no network; the step runs even when the backend tests failed). Every leg runs with `-x`. The `ubuntu-latest` and `windows-latest` legs (job `backend-ci`) gate merges; the `macos-15` leg is a job of its own (`backend-ci-macos`, the same steps through YAML anchors, the same check name `backend-ci (macos-15)`) that is advisory on pull requests, runs on pushes to `main` and on `v*` tags, and never runs in the merge queue (GitHub's hosted macOS runners are scarce). Before queuing a pull request, the maintainer runs the full backend suite on a Mac and notes the run, with its commit, in a comment on the pull request; this is a practice, nothing in CI enforces it. Each push to `main` runs backend-ci in a concurrency group of its own commit, so every merged commit gets its macOS run. `backend/tests/test_ci_merge_queue_legs.py` holds which check runs on which event and the required check names. `pytest.ini` sets `timeout = 600` so a hung test fails instead of consuming the job. The Ubuntu leg runs against `CPU_Engine` only — keep CPU paths working. It also runs the minimal real-server contract in its own step: `llama-server` compiled from the submodule (cached by its commit) answering the engine wire contract the inference mock is held to; it runs only when the change touches one of its inputs (`INPUT_PATHS` of `scripts/ci/llama_contract_infra.py`: the llama.cpp pin, `wire_contract.json` and its generator, the real-server test and its helpers, the inference mock, the server's build script, that script, the workflow) and on every release tag (`v*`, which backend-ci runs on: the systematic real-contract run, which `release.yml` does not wait on and the maintainer reads before promoting), a base that cannot be read running it, and a failure is a failure (a submodule that cannot be fetched fails after three tries); the server's cache is written by pushes to `main` only, with its sha256 (`docs/dev/contracts.md`, "Engine wire contract").
 - **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`): `npm ci`, `npm run lint:check`, `npm run format:check`, `npm run test:run` (Vitest, the end-to-end helpers' unit tests included), `npm run build` (webpack bundles of main, preload and renderer, on every push; the full-app smoke compiles them too, on ready-for-review PRs and in the merge queue).
-- **Full-app smoke** (`.github/workflows/app-build-smoke.yml`): builds the complete shippable app on Windows and Linux (job `app-smoke`) and on macOS (job `app-smoke-macos`, the same steps through YAML anchors, advisory: on a ready pull request and on dispatch, never in the merge queue; the macOS packaging is gated at the release tag by `release.yml` and the draft's QA), its backend frozen as a smoke build (`ERUDI_SMOKE_BUILD=1`, checked with `scripts/ci/check_build_flags.py --expect-smoke true`), then boots the BUNDLED backend and asserts it reaches `ready`. Like `release.yml`, it installs the backend's lock, hash-checked, into a fresh venv and fails when the venv differs from it (`scripts/ci/install_backend_requirements.sh`). An advisory step (`continue-on-error`, 15 min) then launches the packaged app itself on each leg (`scripts/ci/launch_packaged_app.py`: `--remote-debugging-port=0` read back from `<root>/electron/DevToolsActivePort`, a throwaway `ERUDI_DATA_ROOT`, Xvfb on Linux), waits for `/json/version` and for the backend named by the app log's `Backend reported ready on port N` to answer `status` and `db` `ok`, quits the app (page close on Windows and Linux, SIGTERM, a non-forced `taskkill`; each stage waits longer than `BACKEND_SHUTDOWN_GRACE_MS`) and checks the app log shows the graceful backend stop and no postmaster is left; durations go to the job summary and its logs are uploaded for 7 days on failure. On Windows and Linux only, a second advisory step (`continue-on-error`) runs the Playwright end-to-end suite (`frontend/e2e`, `scripts/ci/run_e2e_suite.py`: one app per spec group, each on a fresh data root, within the time budget `groups.json` gives the group, measured from real runs: a group past its budget is stopped and reported, the runner never starts a group that could outlast the step, and the step's timeout is computed from the budgets (`step_timeout_minutes`, held by `test_run_e2e_suite.py`; `frontend/e2e/README.md`, "Budgets"), never raised by hand), each app started with `--e2e` (the inference-mock seams armed with the checkout's doubles, `HF_ENDPOINT` on the Hugging Face mock the launcher starts beside the app (`tools/inference-mock/hf_mock_server.py`: the fixture models, the e5 snapshot; nothing reaches the Hub), `ERUDI_DISABLE_AUTOUPDATE=1`, honoured only because the smoke gate packages the app with the `erudiSmokeBuild` marker, `-c.extraMetadata`): the job summary gets, as the run goes, each group's launch facts, one row per test and the close facts; a failure adds one warning annotation per failed group saying what happened, and uploads the logs, the mock journal and the Playwright traces for 7 days. The workflow's token is read-only (`permissions: contents: read`). No macOS step runs the suite, on a pull request or in the merge queue. The Windows leg also installs a pinned published release (v1.1.2) and updates it with the new installer (`scripts/ci/check_win_update_over_release.ps1`, see `BUILD.md`, "Windows update over an existing install"). It is the heaviest gate and the one most likely to fail on a packaging change — it runs on `pull_request` (ready for review) and in the merge queue (Windows and Linux there). The Windows leg is the required check; **the Linux leg is advisory**, not required: Linux has never had a manual pass on real hardware, so its signal is not yet trusted enough to block a merge. Read it, don't ignore it.
+- **Full-app smoke** (`.github/workflows/app-build-smoke.yml`): builds the complete shippable app on Windows and Linux (job `app-smoke`) and on macOS (job `app-smoke-macos`, the same steps through YAML anchors, advisory: on a ready pull request and on dispatch, never in the merge queue; the macOS packaging is gated at the release tag by `release.yml` and the draft's QA), its backend frozen as a smoke build (`ERUDI_SMOKE_BUILD=1`, checked with `scripts/ci/check_build_flags.py --expect-smoke true`), then boots the BUNDLED backend and asserts it reaches `ready`. Like `release.yml`, it installs the backend's lock, hash-checked, into a fresh venv and fails when the venv differs from it (`scripts/ci/install_backend_requirements.sh`). An advisory step (`continue-on-error`, 15 min) then launches the packaged app itself on each leg (`scripts/ci/launch_packaged_app.py`: `--remote-debugging-port=0` read back from `<root>/electron/DevToolsActivePort`, a throwaway `ERUDI_DATA_ROOT`, Xvfb on Linux), waits for `/json/version` and for the backend named by the app log's `Backend reported ready on port N` to answer `status` and `db` `ok`, quits the app (page close on Windows and Linux, SIGTERM, a non-forced `taskkill`; each stage waits longer than `BACKEND_SHUTDOWN_GRACE_MS`) and checks the app log shows the graceful backend stop and no postmaster is left; durations go to the job summary and its logs are uploaded for 7 days on failure. On Windows and Linux only, a second advisory step (`continue-on-error`) runs the Playwright end-to-end suite (`frontend/e2e`, `scripts/ci/run_e2e_suite.py`: one app per spec group, each on a fresh data root (two launches on one root for a group that checks what a relaunch keeps), within the time budget `groups.json` gives the group, measured from real runs: a group past its budget is stopped and reported, the runner never starts a group that could outlast the step, and the step's timeout is computed from the budgets (`step_timeout_minutes`, held by `test_run_e2e_suite.py`; `frontend/e2e/README.md`, "Budgets"), never raised by hand), each app started with `--e2e` (the inference-mock seams armed with the checkout's doubles, `HF_ENDPOINT` on the Hugging Face mock the launcher starts beside the app (`tools/inference-mock/hf_mock_server.py`: the fixture models, the e5 snapshot; nothing reaches the Hub), `ERUDI_DISABLE_AUTOUPDATE=1`, honoured only because the smoke gate packages the app with the `erudiSmokeBuild` marker, `-c.extraMetadata`): the job summary gets, as the run goes, each group's launch facts, one row per test and the close facts; a failure adds one warning annotation per failed group saying what happened, and uploads the logs, the mock journal and the Playwright traces for 7 days. The workflow's token is read-only (`permissions: contents: read`). No macOS step runs the suite, on a pull request or in the merge queue. The Windows leg also installs a pinned published release (v1.1.2) and updates it with the new installer (`scripts/ci/check_win_update_over_release.ps1`, see `BUILD.md`, "Windows update over an existing install"). It is the heaviest gate and the one most likely to fail on a packaging change — it runs on `pull_request` (ready for review) and in the merge queue (Windows and Linux there). The Windows leg is the required check; **the Linux leg is advisory**, not required: Linux has never had a manual pass on real hardware, so its signal is not yet trusted enough to block a merge. Read it, don't ignore it.
 
 The required checks of `main` are `backend-ci (ubuntu-latest)`, `backend-ci (windows-latest)`,
 `frontend-ci` and `app-smoke (windows-latest, win-cpu-prod.txt, backend-cpu.spec, dist:win)`.
@@ -198,8 +198,10 @@ of `release.yml` compile and bundle the CPU flavour too (the processor engine ru
 it), and check each copy at its own path: the CPU copy is started there as well,
 and must not carry the CUDA runtime. Neither runs
 inference: no CI job runs a llama.cpp model, only the release QA pass on real
-hardware does. The MLX engine is the exception: `quality.yml`, below, runs it on
-a real model.
+hardware does. The exceptions are in `quality.yml`, below: it runs the MLX engine
+on a real model, and its N1 legs run small real models on the CPU engine and the
+MLX engine, from the sources or, after a release run, on the frozen backend of
+the draft's installers.
 
 Not a gate either, and it must never become a required check:
 **`quality.yml`**, the tests on real models and against the real Hub. Its
@@ -220,14 +222,63 @@ The surface (`scripts/ci/mlx_surface.py`, kept honest by
 collaborators; the agent layer the end-to-end tests also go through
 (`runner.py`, `chat_model.py`) is left off it, because it changes too often for
 the macOS runners, and is covered at the tag and on dispatch. The `paths` job
-skips the suite otherwise, which is why this workflow may filter. Dispatch
-inputs: `purpose` `run` runs the suite, `calibrate` runs no test job;
-`frozen_from` is read by no job, so any non-empty value fails the run. Never in
+skips the suite otherwise, which is why this workflow may filter. Its `n1` jobs
+play the N1 gate (`docs/dev/quality-gates.md`, "N1 in CI"), one leg per job, on
+a backend started from the sources: `ubuntu-cpu` and `windows-cpu` on pull
+requests that touch the engine surface (`scripts/ci/n1_surface.py`: narrow on
+purpose, the inference binary and its build, the locks, the engines, the model
+factory and chat model, the embedder children, the wire contract and the
+quality gate itself; anything else, this workflow included, runs N1 by a
+dispatch on its branch, `gh workflow run quality.yml --ref <branch> -f
+purpose=run`), `macos-mlx` when the MLX surface is touched too, the three on
+dispatch. With `frozen_from: release:vX.Y.Z` (a release stage, a frozen
+dispatch) the legs of a stage play instead the frozen backend unpacked from
+that release's installers (`scripts/ci/fetch_draft_backend.py`: `n1`, the
+three legs on the Linux AppImage, the Windows CPU setup and the macOS zip;
+`cudabundle`, `cudabundle-win` and `cudabundle-linux` on the two CUDA
+installers, without a GPU, so `CPU_Engine` and the CPU `llama-server` they
+ship, on a subset of the scenarios); a frozen leg builds nothing, restores no
+cache, installs the test tools alone and never runs the suite. A leg starts the session, provisions its models through the app's own
+download (`--mode download`), runs `pytest tests/quality/n1` under each profile,
+then always stops and writes `n1-status-<leg>.json`; the status alone is its
+verdict (`scripts/ci/n1_leg.py verdict`: the job summary, an annotation, a
+failed job unless `PASS`; `INFRA` when the requirements, the submodule, the
+compile, the e5 conversion or, on a frozen leg, the installer's fetch failed for
+the network before any session), advisory on a pull request. The job is bounded at 240 minutes, every step too, and the tests' bound
+is a deadline (`n1_leg.py budget`: the time left minus the reserve the steps
+after them need, at most 170) so the stop, the status and the uploads always
+run. The ledger it applies is the pull request's own, else `main`'s (the
+`ledger` job). It restores backend-ci's pip cache (by prefix) and the
+real-server contract's `llama-server` (verified against its digest; compiled on
+a miss, and always on Windows) read-only, and converts the e5 GGUF while the
+smoke gate's cache cannot be read from it; the weights are downloaded by the app
+on every run, never cached. Dispatch inputs: `purpose` `run` runs the three N1
+legs, the suite and the mock contract; `calibrate` runs them and records each
+leg's verdicts
+(`scripts/ci/fold_calibration.py record`, the artifact `n1-calibration-<leg>`,
+kept 90 days), and the `calibration` job folds the last ten calibration and tag
+runs per leg into what may be armed, what to disarm and the risk bounds (it
+arms nothing), reading the records only through the runs the Actions API lists
+(dispatches on `main`, and the `Release quality <tag>` runs of
+`release-quality.yml`, of this repository) and stamping each with its run's
+metadata; `frozen_from` (`release:vX.Y.Z`, a published release) and `stage`
+(`n1` or `cudabundle`) replay a release stage, its installers fetched by the
+workflow's own `fetch` job with its read-only token. `workflow_call` (inputs
+`frozen_from`, `stage`, no purpose) is the release stages' entry:
+`release-quality.yml` after a release run (the event there is `workflow_run`),
+which records each leg as a tag calibration run, and
+`release-quality-rehearsal.yml`; a call without its frozen source is refused,
+and its groups and ledger artifact carry the stage. A frozen leg writes beside
+its status what it judged (`n1-binding-<leg>.json`), and fails its start when
+the extraction named no backend. A tag push runs the suite, not N1. Never in
 the merge queue, never at night (no `schedule`), nothing on a draft pull
-request. A new push cancels the pull request's own run; across pull requests at
-most one of its macOS jobs runs at a time (`concurrency: quality-macos`), and
-GitHub cancels a pending one when another queues: a cancelled job did not run,
-re-run it by hand. The MLX fixture skips instead of failing when it cannot run,
+request. A new push cancels the pull request's own run; across pull requests
+each N1 leg runs one job at a time (`concurrency: quality-n1-<leg>`, one running
+and one pending, so the legs hold at most three of the organisation's 20 hosted
+runners), and at most one of its macOS jobs (mlx-integration, the macOS N1 leg)
+runs at a time (`quality-macos`); GitHub cancels a pending job when another
+queues: a cancelled job did not run, re-run it by hand. The MLX
+fixture skips instead of failing when it cannot run,
 so `scripts/ci/check_mlx_junit.py` reads the junit report and fails the job
 unless the sentinel test passed, none failed and every skip is one of the
 opt-in ones it lists (an xfail, or a module-level skip of a module with no
@@ -236,6 +287,43 @@ separate step that reports without gating: it failed once on the runner and
 passes on a Mac, and the cause is not established; it stays advisory until it
 is. On a failure the step keeps the whole response in the assertion and the
 child's log (`ERUDI_TEST_ARTIFACTS_DIR`), and the job uploads both.
+
+**The release's quality stages** (`docs/dev/quality-gates.md`, "The release
+stages"). `release-quality.yml` runs when a release run completes
+(`workflow_run` on `release.yml`); `release.yml` calls nothing of it, so a
+defect on the quality side never stops the build legs or the draft. GitHub
+runs `main`'s definition at that moment: the stages a tag gets, and the engine
+and scenarios they play, are `main`'s then. Its run is named `Release quality
+<tag>`. A `gate` lets only a `v*` tag push of this repository through, with at
+least one build leg green (`release_quality.py gate`); `fetch-draft`
+(`contents: write`: a draft is listed only to a token that may write) takes
+each leg's installer from the draft; `quality-n1` and `quality-cudabundle` call
+`quality.yml` with `frozen_from: release:<tag>`; `annotate-<stage>`
+(`contents: write`, `scripts/ci/release_quality.py`) holds each status to its
+binding (the tag, the installer's sha256 the draft still holds, this run at no
+later attempt; else stale, `GATE_RED`), puts each leg's `n1-status-<leg>.json`
+among the draft's assets and rewrites the stage's "Quality" block between its
+own markers in the draft's notes, reading the release right before every
+write and writing nothing more once it finds it published; it fails when a
+status was substituted (missing, unreadable, stale). A red leg is a red run and
+a red block, which the maintainer reads before the QA pass and the promotion;
+`release-promote.yml` refuses while a `Release quality <tag>` run is in
+progress (checked first and again as its last step before publishing), joins
+no concurrency group (the annotations' group, `release-quality-annotate-<tag>`,
+holds the two annotate jobs alone, so none is evicted), and does not read the
+statuses. No job takes a `quality-` concurrency group (quality.yml's own).
+`release-quality-rehearsal.yml` (`workflow_dispatch`, `tag`) makes the same two
+calls on a published release with read-only tokens only, renders each stage's
+block to its job summary and keeps the statuses in the run's artifacts; it holds
+the place of the macOS end-to-end suite at a tag (`e2e-mac`), skipped by name
+for a tag older than `frontend/e2e`. It cannot exercise the draft's fetch, the
+annotation's writes nor the `workflow_run` trigger: the throwaway tag
+`v1.4.99-rehearsal.1` must run them before the 1.5.0 tag.
+`backend/tests/test_release_workflows.py` holds the trigger and the gate,
+`release.yml` calling no quality workflow, the permissions (each caller grants
+what its callee declares) and the inputs of every call, the stages, the draft
+checks, the promotion's wait, the rehearsal's read-only tokens and the
+triggers (no `schedule`, no `pull_request_target`).
 
 ## Logs
 

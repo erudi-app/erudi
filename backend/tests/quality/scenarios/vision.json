@@ -1,0 +1,125 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.vision.detected",
+    "covers": [
+      "#133"
+    ],
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
+    "steps": [
+      {
+        "do": "model_row",
+        "label": "row",
+        "checks": [
+          "V1"
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.vision.red",
+    "covers": [
+      "#133",
+      "#721",
+      "#836"
+    ],
+    "requires": {
+      "model_capabilities": [
+        "vision"
+      ]
+    },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask_image",
+        "label": "image",
+        "lang": "en",
+        "args": {
+          "color": "red"
+        },
+        "paraphrases": [
+          "What colour is this image? Answer in one word.",
+          "Which colour fills this picture? Answer in one word.",
+          "Name the colour of this square in one word."
+        ],
+        "checks": [
+          "@structural",
+          "M5",
+          "V2",
+          {
+            "id": "V3",
+            "facts_any": [
+              "red",
+              "rouge"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "schema": 1,
+    "id": "n1.vision.text_model",
+    "covers": [
+      "#212"
+    ],
+    "requires": {
+      "models": [
+        "qwen3-0.6b",
+        "qwen2.5-0.5b-mlx"
+      ],
+      "without_model_capabilities": [
+        "vision"
+      ]
+    },
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none"
+      }
+    },
+    "steps": [
+      {
+        "do": "ask_image",
+        "label": "image",
+        "lang": "en",
+        "args": {
+          "color": "red"
+        },
+        "question": "What colour is this image?",
+        "checks": [
+          "@protocol",
+          "V4"
+        ]
+      },
+      {
+        "do": "ask",
+        "label": "after",
+        "lang": "en",
+        "question": "Name one fruit that is yellow.",
+        "checks": [
+          "@protocol"
+        ]
+      }
+    ]
+  }
+]

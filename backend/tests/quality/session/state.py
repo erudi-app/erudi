@@ -226,7 +226,28 @@ class SessionState:
             params_b=float(model["params_b"]),
             capabilities=frozenset(model["capabilities"]) - withheld,
             special_tokens=frozenset(tokens),
+            declared_capabilities=frozenset(model["capabilities"]),
         )
+
+    def infra_models(self) -> set[str]:
+        """The models the infrastructure kept out of the session."""
+        return {cause["model"] for cause in self.data.get("infra") or [] if cause.get("model")}
+
+    def kb_cache(self) -> dict[str, int]:
+        """The knowledge-base assistants built on the current backend start,
+        by "<model row>|<documents>": the runs of one start (one per N1 test)
+        build each once."""
+        run = self.current_run()
+        index = str(run.get("index")) if run else "none"
+        return self.data.setdefault("kb_assistants", {}).setdefault(index, {})
+
+    def other_rows(self, key: str) -> dict[str, int]:
+        """The row ids of the other models the session provisioned, by key."""
+        return {
+            other: entry["row_id"]
+            for other, entry in self.data["models"].items()
+            if other != key and isinstance(entry, dict) and entry.get("row_id") is not None
+        }
 
 
 def run_model(
@@ -238,10 +259,13 @@ def run_model(
     model: ModelInfo | None = None,
     app_capabilities: frozenset[str] = frozenset(),
     duration_medians: Mapping[tuple[str, str], float] | None = None,
+    goldens: Mapping[tuple[str, str], tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     """Play the scenarios on one provisioned model under the current profile,
     and record the run: started first, its result after. A run that dies in
-    between leaves its start without a result, which the status counts red."""
+    between leaves its start without a result, which the status counts red.
+    `goldens` are the sentinel outputs recorded for this leg and model, per
+    (scenario id, step label) (G1)."""
     run = state.current_run()
     if run is None or run.get("state") != "ready":
         raise RuntimeError("no backend ready in this session")
@@ -254,6 +278,9 @@ def run_model(
             model_entry["row_id"],
             model_dir=Path(model_entry["link"]),
             log_dir=state.folder,
+            others=state.other_rows(key),
+            infra_models=state.infra_models(),
+            kb_cache=state.kb_cache(),
         )
     context = RunContext(
         leg=state.leg,
@@ -261,10 +288,12 @@ def run_model(
         profile=run["profile"],
         app_capabilities=app_capabilities,
         duration_medians=dict(duration_medians or {}),
+        goldens=dict(goldens or {}),
     )
     run_id = state.record_started(run["profile"], key)
     result = run_scenarios(scenarios, session, context)
     state.record_result(run["profile"], key, run_id, result)
+    state.save()  # the knowledge bases this run built, for the next runs
     aborted = result["summary"].get("aborted")
     if aborted:
         # A backend gone silent: no later run starts on this session, and the

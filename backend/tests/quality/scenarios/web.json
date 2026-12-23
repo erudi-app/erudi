@@ -1,0 +1,47 @@
+[
+  {
+    "schema": 1,
+    "id": "n1.web.offline",
+    "covers": [
+      "#310"
+    ],
+    "requires": {
+      "model_capabilities": [
+        "tools"
+      ]
+    },
+    "profile": "web_offline",
+    "legs": [
+      "ubuntu-cpu",
+      "windows-cpu",
+      "macos-mlx"
+    ],
+    "setup": {
+      "conversation": {
+        "reasoning_effort": "none",
+        "web_search_enabled": true
+      }
+    },
+    "samples": 3,
+    "steps": [
+      {
+        "do": "ask",
+        "label": "search",
+        "lang": "en",
+        "paraphrases": [
+          "Search the web for today's weather forecast in Paris.",
+          "Look up on the internet the latest news about the Paris metro.",
+          "Use a web search to find today's exchange rate between the euro and the dollar."
+        ],
+        "checks": [
+          "@protocol",
+          {
+            "id": "O1",
+            "first_tool": "web_search"
+          },
+          "O10"
+        ]
+      }
+    ]
+  }
+]

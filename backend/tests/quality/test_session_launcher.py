@@ -183,7 +183,8 @@ def _at(hms):
 @pytest.fixture
 def machine(monkeypatch, tmp_path):
     """A described machine: `machine.procs` is what the listing shows,
-    `machine.killed` the pids killed one by one; a group kill fails the test."""
+    `machine.killed` the pids killed one by one (through `_kill`, faked on
+    every OS); a group kill fails the test."""
     root = tmp_path / "root"
 
     class Machine:
@@ -205,7 +206,9 @@ def machine(monkeypatch, tmp_path):
     m.procs.append(m.same_second)
     m.killed = []
     monkeypatch.setattr(launcher, "list_processes", lambda: list(m.procs))
-    monkeypatch.setattr(launcher, "_kill_pid", lambda pid: m.killed.append(pid))
+    # The one kill entry point (`_kill`), on every OS: a fake of the POSIX
+    # kill alone would let a Windows run reach the real handle kill.
+    monkeypatch.setattr(launcher, "_kill", lambda proc: m.killed.append(proc.pid) or "killed")
     monkeypatch.setattr(
         launcher.os, "killpg", lambda *a: pytest.fail("a group was killed"), raising=False
     )
@@ -349,8 +352,10 @@ def test_a_snapshot_records_its_failure(monkeypatch):
 
 @pytest.mark.unit
 def test_a_snapshot_keeps_every_descendant_it_ever_saw(monkeypatch):
-    first = [Proc(os.getpid(), 1, "t", "pytest"), Proc(10, 9, "a", "b"), Proc(11, 10, "c", "d")]
-    second = [Proc(os.getpid(), 1, "t", "pytest"), Proc(10, 9, "a", "b"), Proc(12, 10, "e", "f")]
+    me, backend = Proc(os.getpid(), 1, _at("08:00:00"), "pytest"), Proc(9, 1, _at("10:00:00"), "x")
+    ten = Proc(10, 9, _at("10:00:01"), "b")
+    first = [me, backend, ten, Proc(11, 10, _at("10:00:02"), "d")]
+    second = [me, backend, ten, Proc(12, 10, _at("10:00:03"), "f")]
     listings = iter([first, second])
     monkeypatch.setattr(launcher, "list_processes", lambda: next(listings))
     watch = launcher.Watch(9)
@@ -358,6 +363,256 @@ def test_a_snapshot_keeps_every_descendant_it_ever_saw(monkeypatch):
     watch.take()
     assert sorted(p.pid for p in watch.procs) == [10, 11, 12]
     assert watch.failures == []
+
+
+# ---- a parent pid Windows never updates --------------------------------------
+#
+# Windows keeps a process's ParentProcessId when its parent dies, so an old
+# process can name a pid a fresh process of ours was given since. A child
+# never starts before its parent: such a process is not a descendant, and is
+# never killed with the tree.
+
+
+def _stale_machine():
+    """The backend (600), its real child (601) and grandchild (602), and an
+    older process (650, with its own child 651) whose recorded parent pid is
+    the backend's by reuse, plus a 'child' whose start time cannot be read."""
+    backend = Proc(600, 1, _at("10:00:00"), "python run.py")
+    child = Proc(601, 600, _at("10:00:05"), "llama-server")
+    grandchild = Proc(602, 601, _at("10:00:06"), "llama-server helper")
+    stale = Proc(650, 600, _at("08:00:00"), "C:\\actions-runner\\bin\\Runner.Worker.exe")
+    stale_child = Proc(651, 650, _at("08:00:01"), "conhost.exe")
+    unreadable = Proc(652, 600, "", "unknown")
+    me = Proc(os.getpid(), 1, _at("07:00:00"), "pytest")
+    return [me, backend, child, grandchild, stale, stale_child, unreadable]
+
+
+@pytest.mark.unit
+def test_a_process_older_than_its_recorded_parent_is_not_a_descendant():
+    procs = _stale_machine()
+    assert sorted(p.pid for p in launcher.descendants(600, procs)) == [601, 602]
+
+
+@pytest.mark.unit
+def test_a_parent_missing_from_the_listing_has_no_descendants():
+    assert launcher.descendants(999, _stale_machine()) == []
+
+
+@pytest.mark.unit
+def test_a_snapshot_records_no_process_older_than_the_backend(monkeypatch):
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    watch = launcher.Watch(600, started=_at("10:00:00"))
+    watch.take()
+    assert sorted(p.pid for p in watch.procs) == [601, 602]
+
+
+@pytest.mark.unit
+def test_a_snapshot_of_a_pid_that_is_no_longer_the_backend_records_nothing(monkeypatch):
+    """The backend exited and was reaped: its pid may name another process."""
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    watch = launcher.Watch(600, started=_at("09:00:00"))
+    watch.take()
+    assert watch.procs == [] and watch.failures == []
+
+
+@pytest.mark.unit
+def test_a_snapshot_after_the_backend_exited_keeps_its_children_by_start_time(monkeypatch):
+    """Windows: the backend is gone, its children still name its pid."""
+    monkeypatch.setattr(
+        launcher, "list_processes", lambda: [p for p in _stale_machine() if p.pid != 600]
+    )
+    watch = launcher.Watch(600, started=_at("10:00:00"))
+    watch.take()
+    assert sorted(p.pid for p in watch.procs) == [601, 602]
+
+
+def _on_windows(monkeypatch, outcome="killed"):
+    """The OS name faked to Windows; each kill through a handle recorded as
+    (pid, start) and answered `outcome`; a kill by pid number fails the test."""
+    killed = []
+
+    def terminate(pid, started):
+        killed.append(pid)
+        return outcome(pid) if callable(outcome) else outcome
+
+    monkeypatch.setattr(launcher, "_win_terminate", terminate, raising=False)
+    monkeypatch.setattr(
+        launcher, "_kill_pid", lambda pid: pytest.fail(f"pid {pid} was killed by its number")
+    )
+    monkeypatch.setattr(launcher.os, "name", "nt")
+    return killed
+
+
+@pytest.mark.unit
+def test_an_identified_tree_kill_spares_an_older_process_and_says_so(monkeypatch, capsys):
+    killed = _on_windows(monkeypatch)
+    identity = {"pid": 600, "started": _at("10:00:00")}
+    assert kill_identified(identity, procs=_stale_machine(), tree=True) is True
+    # Leaves first, the root last: a root killed first takes its job object's
+    # processes with it, and their freed pids could be anyone's by the next kill.
+    assert killed == [602, 601, 600]
+    err = capsys.readouterr().err
+    assert "pid=650 ppid=600" in err and "Runner.Worker.exe" in err
+    assert "pid=652 ppid=600" in err
+
+
+@pytest.mark.unit
+def test_the_sweep_never_kills_a_watched_process_older_than_the_backend(machine, capsys):
+    """A snapshot taken before the start-time rule (or edited by hand) named
+    an older process: it is refused, and the refusal is written down."""
+    old = Proc(709, 600, _at("09:00:00"), "C:\\actions-runner\\Runner.Listener.exe")
+    machine.procs.append(old)
+    found = _sweep(machine, watched=[*machine.watched, old])
+    assert 709 not in machine.killed and 706 in machine.killed
+    (entry,) = [o for o in found if o["pid"] == 709]
+    assert "older than the backend" in entry["why"]
+    assert "pid=709 ppid=600" in capsys.readouterr().err
+
+
+def _n1_windows_listing():
+    """The N1 Windows leg of PR #869 (run 51201398903): what its supervisor's
+    snapshots saw, trimmed. The `start` command that spawned the supervisor
+    (its venv redirector 1396 is that command's child) had exited, and its
+    pid, 2848, had gone to a llama-server since; Windows kept 2848 as the
+    redirector's parent. The old rule followed it and recorded the
+    supervisor (6396) and its console host (3704) as the backend's
+    descendants; the sweep then killed that conhost as an orphan (GATE_RED)."""
+    iso = "2026-12-22T23:{}Z".format
+    return [
+        Proc(768, 1396, iso("56:08.4385770"), "venv\\Scripts\\python.exe run.py"),
+        Proc(6796, 768, iso("56:08.4425060"), "python.exe run.py --port 27182"),
+        Proc(2848, 6796, iso("59:43.1980970"), "llama-server.exe -m qwen3.gguf"),
+        Proc(3096, 2848, iso("59:43.2000130"), "\\??\\C:\\Windows\\system32\\conhost.exe 0x4"),
+        Proc(1396, 2848, iso("56:08.0399480"), "venv\\Scripts\\python.exe -m session _supervise"),
+        Proc(6396, 1396, iso("56:08.0429980"), "python.exe -m session _supervise"),
+        Proc(3704, 6396, iso("56:08.0442560"), "\\??\\C:\\Windows\\system32\\conhost.exe 0x4"),
+        Proc(5804, 6396, iso("59:47.0350240"), "powershell -NoProfile -EncodedCommand x"),
+    ]
+
+
+@pytest.mark.unit
+def test_the_supervisor_s_own_console_host_is_never_a_backend_orphan(monkeypatch, tmp_path):
+    procs = _n1_windows_listing()
+    monkeypatch.setattr(launcher, "list_processes", lambda: list(procs))
+    watch = launcher.Watch(768, started=procs[0].started)
+    watch.take()
+    assert sorted(p.pid for p in watch.procs) == [2848, 3096, 6796]
+    # The backend stopped: its tree is gone; the supervisor sweeps from 6396.
+    procs[:] = procs[4:]
+    killed = _on_windows(monkeypatch)
+    monkeypatch.setattr(launcher.os, "getpid", lambda: 6396)
+    found = sweep(tmp_path / "root", watched=watch.procs, since=watch.started, protect=[], settle=0)
+    assert killed == [] and found == []
+
+
+class _HeldChild:
+    """A Popen the session holds: its kill goes through the handle."""
+
+    pid = 600
+
+    def __init__(self):
+        self.killed = False
+
+    def kill(self):
+        self.killed = True
+
+
+def _no_taskkill_tree(argv, **kwargs):
+    assert "/T" not in [a.upper() for a in argv], f"a tree kill by parent pid: {argv}"
+    raise AssertionError(f"unexpected command: {argv}")
+
+
+@pytest.mark.unit
+def test_the_hard_kill_on_windows_follows_start_times_not_parent_pids(monkeypatch, capsys):
+    """Fakes: the listing, the kill through a handle and the OS name. What
+    runs on a Windows runner (OpenProcess, GetProcessTimes, TerminateProcess)
+    is covered by the Windows-only tests below."""
+    listings = []
+    monkeypatch.setattr(launcher, "list_processes", lambda: listings.append(1) or _stale_machine())
+    killed = _on_windows(monkeypatch)
+    monkeypatch.setattr(launcher.subprocess, "run", _no_taskkill_tree)
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    backend.proc.kill = lambda: killed.append("backend, through its handle")
+    backend.kill_tree()
+    assert killed == [602, 601, "backend, through its handle"]
+    assert listings == [1]  # the one listing `STOP_LISTINGS` counts for it
+    assert "pid=650 ppid=600" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_a_pid_that_names_another_process_by_kill_time_is_left_alone(monkeypatch, capsys):
+    """Between the listing and the kill a process may exit and its pid go to
+    another: the handle's creation time differs, so nothing is killed."""
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    _on_windows(monkeypatch, outcome=lambda pid: "other" if pid == 601 else "killed")
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    backend.kill_tree()
+    err = capsys.readouterr().err
+    assert "pid=601 ppid=600" in err and "another process" in err
+
+
+@pytest.mark.unit
+def test_the_backend_is_killed_even_when_a_descendant_s_kill_fails(monkeypatch):
+    def failing(pid):
+        raise OSError("kernel32 unavailable")
+
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    _on_windows(monkeypatch, outcome=failing)
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    with pytest.raises(OSError):
+        backend.kill_tree()
+    assert backend.proc.killed  # the root, through its handle, whatever came before
+
+
+@pytest.mark.unit
+def test_an_identified_tree_kill_reaches_its_root_even_when_a_leaf_s_kill_fails(monkeypatch):
+    def failing_leaf(pid):
+        if pid == 602:
+            raise OSError("kernel32 unavailable")
+        return "killed"
+
+    killed = _on_windows(monkeypatch, outcome=failing_leaf)
+    identity = {"pid": 600, "started": _at("10:00:00")}
+    with pytest.raises(OSError):
+        kill_identified(identity, procs=_stale_machine(), tree=True)
+    assert killed[-1] == 600
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("outcome", ["other", "denied", "gone"])
+def test_a_refused_kill_is_never_reported_as_a_kill(monkeypatch, outcome):
+    """The CLI writes 'killed by identity' from this answer."""
+    _on_windows(monkeypatch, outcome=outcome)
+    identity = {"pid": 600, "started": _at("10:00:00")}
+    assert kill_identified(identity, procs=_stale_machine()) is False
+    assert kill_identified(identity, procs=_stale_machine(), tree=True) is False
+
+
+@pytest.mark.unit
+def test_a_windows_creation_time_reads_as_the_listing_s_epoch():
+    # 2026-12-13T10:00:00.5Z as a FILETIME: 100 ns ticks since 1601-01-01.
+    ticks = (calendar.timegm((2026, 12, 13, 10, 0, 0)) + 11644473600) * 10**7 + 5 * 10**6
+    assert launcher._filetime_epoch(ticks >> 32, ticks & 0xFFFFFFFF) == pytest.approx(
+        start_epoch("2026-12-13T10:00:00.5000000Z")
+    )
+
+
+@pytest.mark.unit
+def test_the_hard_kill_on_windows_without_a_listing_kills_the_backend_alone(monkeypatch, capsys):
+    def broken():
+        raise ProcessListingError("powershell: timed out")
+
+    monkeypatch.setattr(launcher, "list_processes", broken)
+    killed = _on_windows(monkeypatch)
+    monkeypatch.setattr(launcher.subprocess, "run", _no_taskkill_tree)
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    backend.kill_tree()
+    assert backend.proc.killed and killed == []
+    assert "powershell: timed out" in capsys.readouterr().err
 
 
 # ---- real processes -----------------------------------------------------------
@@ -476,6 +731,34 @@ def test_a_pid_is_killed_only_when_its_start_time_matches():
         child.wait()
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(os.name != "nt", reason="OpenProcess, GetProcessTimes, TerminateProcess")
+def test_a_windows_kill_goes_through_a_handle_whose_creation_time_matches():
+    import psutil
+
+    child = _sleeper()
+    tree = _tree_of(child)  # a venv's python.exe starts the base interpreter
+    leaf = tree[-1]
+    identity = {"pid": leaf.pid, "started": leaf.started}
+    try:
+        began = start_epoch(leaf.started)
+        assert began == pytest.approx(psutil.Process(leaf.pid).create_time(), abs=0.01)
+        assert launcher._win_terminate(leaf.pid, began + 5) == "other"
+        time.sleep(0.5)
+        assert launcher.is_running(identity), "a handle whose creation time differs was terminated"
+        assert launcher._win_terminate(leaf.pid, began) == "killed"
+        deadline = time.monotonic() + 10
+        while launcher.is_running(identity) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not launcher.is_running(identity)
+        assert launcher._win_terminate(leaf.pid, began) in ("gone", "other")
+    finally:
+        for proc in reversed(tree):
+            launcher._kill(proc)
+        child.kill()
+        child.wait()
+
+
 @pytest.mark.unit
 def test_an_unknown_identity_is_never_killed():
     assert kill_identified(None) is False
@@ -554,7 +837,8 @@ def test_the_sweep_lists_the_processes_at_most_as_often_as_the_budget_counts(mac
 
     monkeypatch.setattr(launcher, "list_processes", counted)
     _sweep(machine)  # no settle, no postmaster stopped: the sweep's own listings
-    assert len(calls) <= launcher.STOP_LISTINGS - 1  # one is the snapshot before the stop
+    # One is the snapshot before the stop, one the forced stop's (Windows).
+    assert len(calls) <= launcher.STOP_LISTINGS - 2
 
 
 @pytest.mark.unit

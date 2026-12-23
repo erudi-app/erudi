@@ -14,6 +14,11 @@ name: Release
 # inference (no GPU runner, and the CUDA binaries need an NVIDIA driver to load at
 # all), so a tag publishes a DRAFT that is QA'd on real hardware before promotion
 # (release.yml only builds + publishes the draft — see docs/dev/release-qa-checklist.md).
+#
+# When this run completes, release-quality.yml (`workflow_run`, main's definition)
+# tests the frozen backend inside the draft's installers and annotates the draft
+# (docs/dev/quality-gates.md, "The release stages"). This workflow calls nothing
+# of it: a defect on the quality side can never stop the build legs or the draft.
 on:
   push:
     tags:

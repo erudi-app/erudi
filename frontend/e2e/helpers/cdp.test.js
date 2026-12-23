@@ -88,7 +88,7 @@ describe("pickAppPage", () => {
 
 function fakeChromium({ pagesAfterMs = 0, urls = [RENDERER] } = {}) {
   const created = Date.now();
-  const calls = { connected: [], closed: 0 };
+  const calls = { connected: [], options: [], closed: 0 };
   const browser = {
     contexts: () => [
       { pages: () => (Date.now() - created >= pagesAfterMs ? urls.map((u) => page(u)) : []) },
@@ -100,8 +100,9 @@ function fakeChromium({ pagesAfterMs = 0, urls = [RENDERER] } = {}) {
   return {
     calls,
     chromium: {
-      connectOverCDP: async (endpoint) => {
+      connectOverCDP: async (endpoint, options) => {
         calls.connected.push(endpoint);
+        calls.options.push(options);
         return browser;
       },
     },
@@ -118,6 +119,9 @@ describe("connectToApp", () => {
       intervalMs: 20,
     });
     expect(fake.calls.connected).toEqual([url]);
+    // The app runs on this machine: Playwright hands the window file paths
+    // (setInputFiles), which Electron resolves, instead of uploading copies.
+    expect(fake.calls.options[0]).toMatchObject({ isLocal: true });
     expect(browser).toBe(fake.browser);
     expect(found.url()).toBe(RENDERER);
   });

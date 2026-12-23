@@ -11,9 +11,15 @@ renamed required check never reports, and the queue waits on it forever.
 
 The job-level `if` expressions are evaluated here for each event, so what is
 checked is the set of check names GitHub creates, not the text of the YAML.
+
+backend-ci runs the backend suite in three steps (the process-tree tests, the
+postmaster tests, the rest) with the same options, each test file in exactly
+one of them.
 """
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -146,12 +152,84 @@ def test_the_macos_job_runs_the_gate_jobs_steps(name, shared):
     assert len(keys) == 1, keys
 
 
+TEST_STEPS = ("Tests (process trees)", "Tests (postmaster kills)", "Tests (the rest)")
+BACKEND = Path(__file__).resolve().parents[1]
+
+
+def _test_steps(gate: dict) -> list[dict]:
+    steps = [step for step in gate["steps"] if step.get("name", "").startswith("Tests")]
+    assert [step["name"] for step in steps] == list(TEST_STEPS)
+    return steps
+
+
 def test_backend_ci_reports_the_slowest_tests_of_every_leg_fail_fast():
     workflow = _load("backend-ci.yml")
     gate = workflow["jobs"]["backend-ci"]
-    (tests,) = [step for step in gate["steps"] if step.get("name") == "Tests"]
-    assert "${{ matrix.fail_fast }}" in tests["run"]
-    assert "--durations=25" in tests["run"]
+    for step in _test_steps(gate):
+        run = step["run"]
+        assert "${{ matrix.fail_fast }} -q --durations=25" in run, step["name"]
+        assert '-m "not mlx_only and not quality"' in run, step["name"]
+        # Each runs only when the ones before it passed, as -x stops one run.
+        assert "if" not in step and "continue-on-error" not in step, step["name"]
     for job in workflow["jobs"].values():
         for leg in job["strategy"]["matrix"]["include"]:
             assert leg["fail_fast"] == "-x", leg["os"]
+
+
+def _expand(words: str) -> list[str]:
+    """The files bash expands those words to, from backend/ (a word that
+    matches nothing would reach pytest as a missing file)."""
+    files = []
+    for word in words.split():
+        matches = sorted(path.relative_to(BACKEND).as_posix() for path in BACKEND.glob(word))
+        assert matches, f"{word} matches no file"
+        files += matches
+    return files
+
+
+def test_backend_ci_runs_every_test_file_in_exactly_one_tests_step():
+    """The process-tree tests and the postmaster tests run in steps of their
+    own, so a lost runner shows which group was running; the third step
+    ignores every file of the other two, so each test runs exactly once."""
+    gate = _load("backend-ci.yml")["jobs"]["backend-ci"]
+    trees, postmaster = (
+        _expand(gate["env"]["PROCESS_TREE_TESTS"]),
+        _expand(gate["env"]["POSTMASTER_TESTS"]),
+    )
+    assert len(set(trees)) == len(trees) and len(set(postmaster)) == len(postmaster)
+    assert not set(trees) & set(postmaster)
+    for path in trees + postmaster:
+        assert re.fullmatch(r"tests/(?!e2e/)([\w/]+/)?test_\w+\.py", path), path
+    sessions = {
+        p.relative_to(BACKEND).as_posix() for p in BACKEND.glob("tests/quality/test_session_*.py")
+    }
+    assert sessions <= set(trees) and "tests/test_launch_packaged_app.py" in trees
+    assert {"tests/test_db_watchdog.py", "tests/test_postgres_runtime.py"} == set(postmaster)
+
+    first, second, rest = (step["run"] for step in _test_steps(gate))
+    assert "-m pytest $PROCESS_TREE_TESTS ${{ matrix.fail_fast }}" in first
+    assert "-m pytest $POSTMASTER_TESTS ${{ matrix.fail_fast }}" in second
+    loop = 'for path in $PROCESS_TREE_TESTS $POSTMASTER_TESTS; do ignored+=("--ignore=$path"); done'
+    assert loop in rest
+    assert "-m pytest tests/ ${{ matrix.fail_fast }}" in rest
+    assert '--ignore=tests/e2e "${ignored[@]}"' in rest
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("group", ["PROCESS_TREE_TESTS", "POSTMASTER_TESTS"])
+def test_each_tests_step_of_its_own_selects_at_least_one_test(group):
+    """A step whose files select no test under the CI marker expression
+    fails (pytest exits 5): the group would be stale, not empty."""
+    gate = _load("backend-ci.yml")["jobs"]["backend-ci"]
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
+        + ["-m", "not mlx_only and not quality", *_expand(gate["env"][group])],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    # `N tests collected`, or `N/M tests collected (K deselected)`.
+    selected = re.search(r"^(\d+)(?:/\d+)? tests? collected", done.stdout, re.MULTILINE)
+    assert selected and int(selected.group(1)) > 0, done.stdout[-500:]

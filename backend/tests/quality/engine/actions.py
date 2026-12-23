@@ -11,13 +11,18 @@ which M5 and K2 read.
 
 from __future__ import annotations
 
+import base64
 import json
+import re
+import struct
 import uuid
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
+from .checks import CHILD_STOPPING
 from .session_api import Session, SessionError
 from .turn import Turn
 
@@ -45,6 +50,13 @@ def _corpus_name(v: Any) -> bool:
 
 def _int_at_least(n: int) -> Callable[[Any], bool]:
     return lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= n
+
+
+_MODEL_KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
+
+
+def _model_keys(v: Any) -> bool:
+    return isinstance(v, list) and bool(v) and all(_is_text(k) and _MODEL_KEY.match(k) for k in v)
 
 
 @dataclass(frozen=True)
@@ -123,13 +135,137 @@ def _new_turn_id() -> str:
     return str(uuid.uuid4())
 
 
+def _question(session, step, question: str) -> str:
+    """The question as sent: the corpus documents the step names first
+    (`args.prefix`, in order, a name repeated as often as listed), to fill the
+    window (compaction)."""
+    prefix = step.args.get("prefix")
+    if not prefix:
+        return question
+    return "\n\n".join([*(session.corpus_text(name) for name in prefix), question])
+
+
 def ask(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
     """Send the question as a new turn, record every line, wait for the
     generation lock to be released, then read the conversation's rows back."""
-    payload = {**step.payload, "question": question, "client_turn_id": _new_turn_id()}
+    payload = {
+        **step.payload,
+        "question": _question(session, step, question),
+        "client_turn_id": _new_turn_id(),
+    }
     return _streamed(
         session, conversation, payload, clock=clock, sleep=sleep, first_load=first_load
     )
+
+
+# The colours `ask_image` paints its square in (V2, V3, V4).
+IMAGE_COLORS = {"red": (220, 20, 20), "green": (20, 160, 40), "blue": (20, 60, 220)}
+IMAGE_SIDE = 64
+
+
+def png_data_url(rgb: tuple[int, int, int], side: int = IMAGE_SIDE) -> str:
+    """A square PNG of one colour, as the data URL the app sends (`images`)."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    row = b"\x00" + bytes(rgb) * side  # filter type 0, then the pixels
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)  # 8-bit RGB
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(row * side))
+        + chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def ask_image(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Ask the question with a square of one colour attached (V2, V3, V4)."""
+    payload = {
+        **step.payload,
+        "question": question,
+        "client_turn_id": _new_turn_id(),
+        "images": [png_data_url(IMAGE_COLORS[step.args.get("color", "red")])],
+    }
+    return _streamed(
+        session, conversation, payload, clock=clock, sleep=sleep, first_load=first_load
+    )
+
+
+def edit(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Edit a question of the conversation (`args.user_message`, counted from
+    0, the first by default) into the step's question: that question and
+    everything after it leave, and the edited one is answered (H6, B4; #846)."""
+    rows = _rows(session, conversation)
+    users = [row for row in rows if row.get("sender") == "user"]
+    index = step.args.get("user_message", 0)
+    if index >= len(users):
+        raise SessionError(f"the conversation holds {len(users)} question(s), no {index}")
+    target = users[index]
+    at = rows.index(target)
+    payload = {
+        **step.payload,
+        "question": question,
+        "client_turn_id": _new_turn_id(),
+        "edit_of_message_id": target["id"],
+    }
+    facts = {"edited_id": target["id"], "removed_ids": [row["id"] for row in rows[at:]]}
+    return _streamed(
+        session,
+        conversation,
+        payload,
+        clock=clock,
+        sleep=sleep,
+        first_load=first_load,
+        facts=facts,
+    )
+
+
+def switch_ask(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Ask the question in a new conversation on another provisioned model
+    (the first of `args.to` the session holds): its child replaces the loaded
+    one. Then probe every port the log says a child was stopped on (M2)."""
+    other_conversation, other_id = session.open_other_conversation(list(step.args["to"]), {})
+    payload = {**step.payload, "question": question, "client_turn_id": _new_turn_id()}
+    turn = _streamed(
+        session, other_conversation, payload, clock=clock, sleep=sleep, first_load=True
+    )
+    log = turn.facts.get("_log") or ""
+    turn.facts.update(
+        switched_to=other_id,
+        loaded_after_turn=session.loaded_model(),
+        stopped_ports_answer={
+            port: session.port_answers(int(port)) for port in CHILD_STOPPING.findall(log)
+        },
+    )
+    return turn
+
+
+def compact(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Compact the conversation now (`/compact`), reading its context before
+    and after (C4)."""
+    mark = session.log_mark()
+    facts = {"context_before": session.context(conversation)}
+    facts["compact"] = session.compact(conversation)
+    _wait_for_lock(session, clock, sleep)
+    facts["context_after"] = session.context(conversation)
+    return Turn.from_lines({}, [], facts=_logged(session, mark, facts))
+
+
+def context(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Read the conversation's context usage and window (C5)."""
+    mark = session.log_mark()
+    facts = {"context": session.context(conversation)}
+    return Turn.from_lines({}, [], facts=_logged(session, mark, facts))
+
+
+def model_row(session, conversation, step, question, *, clock, sleep, first_load) -> Turn:
+    """Read the model's row, with the capabilities the app computed (V1)."""
+    mark = session.log_mark()
+    facts = {"row": session.model_row()}
+    return Turn.from_lines({}, [], facts=_logged(session, mark, facts))
 
 
 def _last_exchange(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -331,10 +467,23 @@ ACTIONS: dict[str, Callable[..., Turn]] = {
     "diagnose": diagnose,
     "ingest": ingest,
     "sentinel": sentinel,
+    "ask_image": ask_image,
+    "edit": edit,
+    "switch_ask": switch_ask,
+    "compact": compact,
+    "context": context,
+    "model_row": model_row,
 }
 
 ACTION_SPECS: dict[str, ActionSpec] = {
-    "ask": ActionSpec(),
+    "ask": ActionSpec(
+        args={
+            "prefix": (
+                lambda v: isinstance(v, list) and bool(v) and all(_corpus_name(d) for d in v),
+                "a non-empty list of corpus file names",
+            )
+        }
+    ),
     "regenerate": ActionSpec(question="none"),
     "retract": ActionSpec(question="none"),
     "stop": ActionSpec(
@@ -361,4 +510,17 @@ ACTION_SPECS: dict[str, ActionSpec] = {
             "max_tokens": (_int_at_least(1), "a positive integer"),
         },
     ),
+    "ask_image": ActionSpec(
+        args={"color": (lambda v: v in IMAGE_COLORS, f"one of {sorted(IMAGE_COLORS)}")},
+    ),
+    "edit": ActionSpec(
+        args={"user_message": (_int_at_least(0), "the index of a question, from 0")},
+    ),
+    "switch_ask": ActionSpec(
+        args={"to": (_model_keys, "a non-empty list of model keys")},
+        required_args=frozenset({"to"}),
+    ),
+    "compact": ActionSpec(question="none"),
+    "context": ActionSpec(question="none"),
+    "model_row": ActionSpec(question="none"),
 }

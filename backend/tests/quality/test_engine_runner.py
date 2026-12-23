@@ -153,7 +153,13 @@ def test_the_result_is_machine_readable(tmp_path):
     assert result["schema"] == RESULT_SCHEMA
     assert result["leg"] == "ubuntu-cpu"
     assert result["model"]["id"] == "qwen3-1.7b"
-    assert result["summary"] == {PASS: 1, FAIL: 0, NOT_MEASURED: 0, "nothing_ran": False}
+    assert result["summary"] == {
+        PASS: 1,
+        FAIL: 0,
+        NOT_MEASURED: 0,
+        "alert": 0,
+        "nothing_ran": False,
+    }
     path = tmp_path / "out" / "result.json"
     write_result(result, path)
     assert json.loads(path.read_text(encoding="utf-8")) == result
@@ -305,7 +311,7 @@ def test_skipped_scenarios_are_reported_with_their_reason():
     assert "vision" in entry["skipped"]
     assert session.asked == []
     # every scenario skipped: a run that judged nothing, which the caller counts red
-    assert result["summary"] == {PASS: 0, FAIL: 0, NOT_MEASURED: 0, "nothing_ran": True}
+    assert result["summary"] == {PASS: 0, FAIL: 0, NOT_MEASURED: 0, "alert": 0, "nothing_ran": True}
 
 
 @pytest.mark.unit
@@ -475,3 +481,122 @@ def test_a_silent_backend_aborts_the_rest_of_the_run():
         assert entries[sid]["verdicts"], sid
         assert all(v["status"] == FAIL for v in entries[sid]["verdicts"]), sid
         assert "no line from the backend" in entries[sid]["verdicts"][0]["detail"], sid
+
+
+class SentinelSession(FakeSession):
+    def __init__(self, outputs, **kw):
+        super().__init__({}, **kw)
+        self.outputs = outputs
+
+    def sentinel(self, prompt, runs, max_tokens):
+        return list(self.outputs)
+
+
+def _sentinel_run(outputs, goldens):
+    sentinel = load_scenario(
+        {
+            "schema": 1,
+            "id": "n1.sentinel.temperature_zero",
+            "steps": [{"do": "sentinel", "label": "direct", "question": "Q?", "checks": ["G1"]}],
+        }
+    )
+    clock = FakeClock()
+    session = SentinelSession(outputs, clock=clock)
+    ctx = RunContext(leg="ubuntu-cpu", model=MODEL, goldens=goldens)
+    return run_scenarios([sentinel], session, ctx, clock=clock, sleep=clock.sleep)
+
+
+PRIMES = "2, 3, 5, 7, 11"
+PRIMES_SHA = "428cb33a8727427829f77c8c319b1ce74d00d1ed13a63d57853f7f1d39dc7498"
+
+
+@pytest.mark.unit
+def test_an_alert_check_never_fails_its_verdict():
+    """G1 compares the sentinel's outputs with the golden recorded for the
+    (scenario, step) of this leg and model: a difference is an alert, named on
+    the verdict, never a failure."""
+    goldens = {("n1.sentinel.temperature_zero", "direct"): ("0" * 64,)}
+    result = _sentinel_run([PRIMES] * 3, goldens)
+    found = verdict(result, "G1", sid="n1.sentinel.temperature_zero", step="direct")
+    assert found["class"] == "alert"
+    assert found["status"] == "alert"
+    assert found["alerts"] and PRIMES_SHA in found["alerts"][0]
+    assert result["summary"]["alert"] == 1 and result["summary"]["fail"] == 0
+
+
+@pytest.mark.unit
+def test_an_alert_check_passes_on_its_golden_and_is_not_measured_without_one():
+    key = ("n1.sentinel.temperature_zero", "direct")
+    found = verdict(
+        _sentinel_run([PRIMES] * 3, {key: (PRIMES_SHA,)}),
+        "G1",
+        sid="n1.sentinel.temperature_zero",
+        step="direct",
+    )
+    assert found["status"] == PASS and found["alerts"] == []
+    missing = verdict(
+        _sentinel_run([PRIMES] * 3, {}), "G1", sid="n1.sentinel.temperature_zero", step="direct"
+    )
+    assert missing["status"] == NOT_MEASURED
+    assert PRIMES_SHA in missing["detail"], "the hashes to record are in the detail"
+
+
+@pytest.mark.unit
+def test_a_contract_whose_capacity_condition_never_held_is_not_measured():
+    """O7 is judged after the tool turn its control names: a model that never
+    called the tool leaves it unexercised, never failed (a Κ condition)."""
+    tool_then_follow = scenario(
+        [{"id": "O1", "first_tool": "search_knowledge_base"}],
+        extra_steps=[
+            {
+                "do": "ask",
+                "label": "follow",
+                "question": "Thanks.",
+                "checks": [{"id": "O7", "control": "ask:O1"}],
+            }
+        ],
+    )
+    result, _ = run([tool_then_follow])
+    found = verdict(result, "O7", step="follow")
+    assert found["status"] == NOT_MEASURED, found
+
+
+@pytest.mark.unit
+def test_a_conditional_contract_whose_condition_never_held_is_not_measured():
+    """O10 judges a web search that failed offline: no search, nothing to judge."""
+    result, _ = run([scenario(["O10"])])
+    assert verdict(result, "O10")["status"] == NOT_MEASURED
+
+
+class InfraSession(FakeSession):
+    def open_other_conversation(self, models, setup):
+        from tests.quality.engine import SessionInfra
+
+        raise SessionInfra("llama3.2-1b was kept out by the network at its provisioning")
+
+
+@pytest.mark.unit
+def test_another_model_kept_out_by_the_infra_leaves_the_switch_not_measured():
+    switch = scenario(
+        ["@structural"],
+        samples=1,
+        paraphrases=["Hi?"],
+        extra_steps=[
+            {
+                "do": "switch_ask",
+                "label": "switched",
+                "question": "Hello?",
+                "args": {"to": ["llama3.2-1b"]},
+                "checks": ["M2"],
+            }
+        ],
+    )
+    clock = FakeClock()
+    session = InfraSession({}, clock=clock)
+    result = run_scenarios(
+        [switch], session, RunContext(leg="ubuntu-cpu", model=MODEL), clock=clock, sleep=clock.sleep
+    )
+    found = verdict(result, "M2", step="switched")
+    assert found["status"] == NOT_MEASURED
+    assert "kept out by the network" in found["infra"]
+    assert verdict(result, "S1")["status"] == "pass", "the other steps are judged as usual"

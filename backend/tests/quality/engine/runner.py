@@ -11,11 +11,14 @@ into one verdict by the check's class:
   fails twice in the run fails every verdict it failed in, across scenarios;
 - `kappa`: passes with at least two measured passes and at most one failing
   sample in three measured; a single measured pass and no failure is
-  `not_measured`.
+  `not_measured`;
+- `alert`: never fails. A measured sample that failed raises an alert: the
+  verdict's status is `alert` and its `alerts` say why (G1); otherwise it
+  passes.
 
 `not_measured` samples are left out of the count. A verdict with no measured
 sample fails for the sigma classes (the scenario never exercised a contract it
-declares) and is `not_measured` for `kappa`.
+declares) and is `not_measured` for `kappa` and `alert`.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ from typing import Any
 
 from .actions import ACTIONS
 from .checks import (
+    ALERT,
+    CHECKS,
     FAIL,
     KAPPA,
     NOT_MEASURED,
@@ -37,12 +42,16 @@ from .checks import (
     run_check,
 )
 from .context import CheckContext, RunContext
-from .report import build_result
+from .report import ALERT_STATUS, build_result
 from .scenario import CheckSpec, Scenario, question_for, skip_reason
-from .session_api import Session, SessionAborted, SessionError
+from .session_api import Session, SessionAborted, SessionError, SessionInfra
 from .turn import Turn
 
 KAPPA_MIN_PASSES = 2
+# The detail of an outcome whose positive control did not pass (a Κ
+# condition): the check was never exercised in that sample.
+CONTROL_MISSED = "positive control"
+INFRA_PREFIX = "infra: "
 
 
 def _evaluate(
@@ -53,7 +62,7 @@ def _evaluate(
         status = by_label.get(label, {}).get(check_id)
         if status != PASS:
             return Outcome(
-                NOT_MEASURED, f"positive control {label}:{check_id} did not pass ({status})"
+                NOT_MEASURED, f"{CONTROL_MISSED} {label}:{check_id} did not pass ({status})"
             )
     return run_check(spec.id, turn, spec.params, ctx)
 
@@ -109,6 +118,11 @@ def _run_sample(
                 )
             except SessionAborted:
                 raise  # the run ends: _run_scenario and run_scenarios record it
+            except SessionInfra as exc:
+                # A model the network kept out of the session: this step is
+                # not measured, and says why; the sample goes on.
+                record["session_infra"] = str(exc)
+                outcomes = [Outcome(NOT_MEASURED, f"{INFRA_PREFIX}{exc}") for _ in step.checks]
             except SessionError as exc:
                 broken = str(exc)
                 record["session_error"] = broken
@@ -122,6 +136,7 @@ def _run_sample(
                     known_events=run.known_events,
                     duration_median_s=run.duration_medians.get((scenario.id, step.label)),
                     leg=run.leg,
+                    golden=run.goldens.get((scenario.id, step.label)),
                 )
                 outcomes = [_evaluate(spec, turn, ctx, by_label) for spec in step.checks]
             first_load = False
@@ -134,6 +149,10 @@ def _run_sample(
     return {"index": index, "steps": steps}, first_load
 
 
+def _is_infra(outcome: dict[str, Any]) -> bool:
+    return outcome["status"] == NOT_MEASURED and outcome["detail"].startswith(INFRA_PREFIX)
+
+
 def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -> dict[str, Any]:
     rows = []
     for sample in samples:
@@ -143,9 +162,17 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
     cls = rows[0][2]["class"]
     measured = [r for r in rows if r[2]["status"] != NOT_MEASURED]
     failed = [r for r in measured if r[2]["status"] == FAIL]
+    infra = [r[2]["detail"][len(INFRA_PREFIX) :] for r in rows if _is_infra(r[2])]
+    unmet = all(_is_infra(r[2]) or r[2]["detail"].startswith(CONTROL_MISSED) for r in rows)
     if not measured:
-        # A sigma contract the scenario never exercised is a failure, not an absence.
-        status = NOT_MEASURED if cls == KAPPA else FAIL
+        # A sigma contract the scenario never exercised is a failure, not an
+        # absence; unless its occasion is a capacity that never showed (a
+        # positive control missed, a conditional contract such as O10) or the
+        # infrastructure kept the step out.
+        excused = cls in (KAPPA, ALERT) or CHECKS[check_id].conditional or unmet
+        status = NOT_MEASURED if excused else FAIL
+    elif cls == ALERT:
+        status = ALERT_STATUS if failed else PASS
     elif cls == SIGMA:
         status = FAIL if failed else PASS
     elif len(failed) > len(measured) // 3:  # at most one failing sample in three
@@ -175,7 +202,10 @@ def _verdict(step_number: int, label: str, check_id: str, samples: list[dict]) -
             for i, step, o in failed
         ],
         "attention": [],
+        "alerts": [o["detail"] for _, _, o in failed] if cls == ALERT else [],
     }
+    if infra and not measured:
+        verdict["infra"] = infra[0]
     if cls == SIGMA_CAPACITY and status == PASS:
         verdict["attention"] = [
             {
@@ -210,6 +240,7 @@ def _failed_start(scenario: Scenario, run: RunContext, error: str) -> dict[str, 
             "failures": 0,
             "failed_samples": [],
             "attention": [],
+            "alerts": [],
         }
         for step in scenario.steps
         for spec in step.checks

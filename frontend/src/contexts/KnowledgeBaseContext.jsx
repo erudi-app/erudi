@@ -239,6 +239,7 @@ export function KnowledgeBaseProvider({ children }) {
                   {t("common:actions.cancel")}
                 </button>
                 <button
+                  data-testid="kb-confirm"
                   onClick={startCreation}
                   className="px-4 py-2 border border-emerald-500 text-emerald-500 rounded-full hover:bg-emerald-500/10 transition-shadow shadow-none hover:shadow-lg"
                 >

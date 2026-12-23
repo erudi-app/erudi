@@ -31,6 +31,16 @@ describe("ModelLibrary", () => {
     expect(selected.className).toContain("border-emerald-400/30");
   });
 
+  it("names each model, its id and whether it is selected, and the name field", () => {
+    render(<ModelLibrary models={models} selectedModel="m2" onModelSelect={() => {}} />);
+    const rows = screen.getAllByTestId("kb-model");
+    expect(rows.map((r) => [r.dataset.modelId, r.dataset.selected])).toEqual([
+      ["m1", "false"],
+      ["m2", "true"],
+    ]);
+    expect(screen.getByTestId("kb-assistant-name").tagName).toBe("INPUT");
+  });
+
   it("invokes onRefresh from the refresh icon", () => {
     const onRefresh = vi.fn();
     render(<ModelLibrary models={models} onRefresh={onRefresh} />);
