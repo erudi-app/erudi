@@ -134,7 +134,8 @@ test("a message sent during a tool step slips in after the tool's result (CH-M1)
   // The model read it after the tool's result, as a message of its own.
   const turn = echoedTurn(stored[2].content);
   expect(turn[0]).toMatch(/^user: "Compute it/);
-  expect(turn[1]).toMatch(/^assistant: "" tool_call=calculator/);
+  // An answer that calls a tool carries no text: the client sends null.
+  expect(turn[1]).toMatch(/^assistant: null tool_call=calculator/);
   expect(turn[2]).toMatch(/^tool id=/);
   expect(turn[3]).toBe(`user: "${slipped}"`);
   // The window shows it between the question and the answer, out of the queue.
