@@ -8,10 +8,14 @@
  * put a recoverable screen on the glass.
  */
 import React from "react";
+import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
-import AppErrorBoundary from "./AppErrorBoundary";
+import AppErrorBoundary, {
+  APP_ERROR_BOUNDARY_TEST_ID,
+  caughtByAppErrorBoundary,
+} from "./AppErrorBoundary";
 import { getSessionErrors, resetSessionErrors } from "../utils/errorCapture";
 import i18n from "../i18n";
 
@@ -44,6 +48,53 @@ describe("AppErrorBoundary", () => {
       </AppErrorBoundary>
     );
     expect(screen.getByText("all good")).toBeTruthy();
+  });
+
+  it("marks its recovery page, so a launch check can tell it from a mounted app", () => {
+    // The page fills #root like the app does: without the mark, a window
+    // whose first render crashed reads as rendered.
+    render(
+      <AppErrorBoundary>
+        <Boom />
+      </AppErrorBoundary>
+    );
+    expect(APP_ERROR_BOUNDARY_TEST_ID).toBe("app-error-boundary");
+    expect(screen.getByTestId("app-error-boundary")).toBeTruthy();
+  });
+
+  it("names the errors it caught itself, and no other boundary's", () => {
+    let caughtInfo = null;
+    class Other extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { failed: false };
+      }
+      static getDerivedStateFromError() {
+        return { failed: true };
+      }
+      render() {
+        return this.state.failed ? <p>other</p> : this.props.children;
+      }
+    }
+    Other.propTypes = { children: PropTypes.node };
+    render(
+      <AppErrorBoundary>
+        <Boom />
+      </AppErrorBoundary>,
+      { onCaughtError: (_error, info) => (caughtInfo = info) }
+    );
+    expect(caughtByAppErrorBoundary(caughtInfo)).toBe(true);
+    cleanup();
+    render(
+      <AppErrorBoundary>
+        <Other>
+          <Boom />
+        </Other>
+      </AppErrorBoundary>,
+      { onCaughtError: (_error, info) => (caughtInfo = info) }
+    );
+    expect(caughtByAppErrorBoundary(caughtInfo)).toBe(false);
+    expect(caughtByAppErrorBoundary(undefined)).toBe(false);
   });
 
   it("records the error in the session buffer, the way the global handlers do", () => {

@@ -7,6 +7,13 @@ import ReportProblem from "./ReportProblem";
 import { recordSessionError } from "../utils/errorCapture";
 
 /**
+ * The test id of the recovery page. The packaged app's launch check
+ * (scripts/ci/launch_packaged_app.py) reads it: the page fills `#root` as the
+ * app does, and a window whose first render crashed must not read as mounted.
+ */
+export const APP_ERROR_BOUNDARY_TEST_ID = "app-error-boundary";
+
+/**
  * Root error boundary.
  *
  * `window.onerror` does not see an exception thrown during a React render:
@@ -60,7 +67,10 @@ class AppErrorBoundary extends React.Component {
       .join("\n");
 
     return (
-      <div className="min-h-screen w-full bg-[var(--canvas)] flex items-center justify-center p-8">
+      <div
+        data-testid={APP_ERROR_BOUNDARY_TEST_ID}
+        className="min-h-screen w-full bg-[var(--canvas)] flex items-center justify-center p-8"
+      >
         <div className="w-full max-w-2xl space-y-6 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-8">
           <div className="flex items-start gap-3.5">
             <div className="mt-0.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-2.5">
@@ -96,5 +106,15 @@ AppErrorBoundary.propTypes = {
   children: PropTypes.node,
   t: PropTypes.func.isRequired,
 };
+
+/**
+ * Whether React's `onCaughtError` was called for an error this boundary
+ * caught, which it records itself (componentDidCatch).
+ * @param {{errorBoundary?: *}|undefined} info - React's error info.
+ * @returns {boolean}
+ */
+export function caughtByAppErrorBoundary(info) {
+  return info?.errorBoundary instanceof AppErrorBoundary;
+}
 
 export default withTranslation()(AppErrorBoundary);

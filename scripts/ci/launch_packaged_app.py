@@ -8,7 +8,18 @@ spawns that backend) and checks, in order:
   1. the app starts with `--remote-debugging-port=0`; Chromium writes the port it
      got to `<root>/electron/DevToolsActivePort` (the user data folder main.js
      moves under ERUDI_DATA_ROOT), and `GET /json/version` answers on plain HTTP
-     with an Electron user agent;
+     with an Electron user agent; then the window renders: over the app
+     page's DevTools WebSocket (its `file://` page, never a `devtools://`
+     one), `Runtime.evaluate` finds an element in its `#root` (React
+     mounted: the loading screen renders without a backend), and not the
+     app's error page (`data-testid="app-error-boundary"`, shown when the
+     first render throws). The render is read within what is left of
+     --cdp-timeout after `/json/version` answered, each read bounded by that
+     and by CDP_REQUEST_SECONDS. A window that stays empty fails the launch
+     with what it showed (its URL, its document's state, whether `#root`
+     exists, or the exception the page answered with), a window on the error
+     page fails it at once, and the app's log tails printed after it carry
+     the window's console errors (`[renderer:console]`, main.js);
   2. the backend the app spawned: its port is read from the app log line
      `Backend reported ready on port N` (`<root>/logs/erudi-backend.log`), and
      `/erudi/health/` answers there with `status` and `db` both `ok`;
@@ -32,7 +43,8 @@ spawns that backend) and checks, in order:
 Given a command after `--` (the end-to-end suite, frontend/e2e), the script runs
 it between steps 2 and 3, while the app is up, and hands it the app through the
 environment: `ERUDI_E2E_CDP_PORT`, `ERUDI_E2E_BACKEND_PORT`,
-`ERUDI_E2E_DATA_ROOT`. The command does not run when the app did not come up;
+`ERUDI_E2E_DATA_ROOT`. The command does not run when the app did not come up
+(DevTools, the window's render or the backend's health missing);
 it is stopped after --command-timeout seconds; the app is closed and checked
 after it whatever its outcome.
 
@@ -79,16 +91,19 @@ given, exited 0); 1 = any of those failed.
 import argparse
 import base64
 import dataclasses
+import hashlib
 import json
 import os
 import pathlib
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HEALTH_PATH = "/erudi/health/"
@@ -137,8 +152,26 @@ XVFB_START_SECONDS = 20
 KILL_WAIT_SECONDS = 30
 BACKEND_GONE_WAIT_SECONDS = 15
 # One request of the close: a DevTools call (the page list, a page's close)
-# and a probe of the backend's health.
+# and a probe of the backend's health. Also each read of the window's render.
 CDP_REQUEST_SECONDS = 5
+# How often the window's `#root` is read until it holds an element.
+RENDER_POLL_SECONDS = 0.5
+# The largest DevTools message read: an answer to the render read is a few
+# hundred bytes; anything past this is not one.
+CDP_MESSAGE_MAX_BYTES = 1 << 20
+# RFC 6455's key suffix, hashed into the server's Sec-WebSocket-Accept.
+WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+# What the window shows: read in the page, returned by value.
+# The recovery page AppErrorBoundary shows when the app's render throws
+# (APP_ERROR_BOUNDARY_TEST_ID, frontend/src/components/AppErrorBoundary.jsx):
+# it fills #root as the app does.
+ERROR_PAGE_SELECTOR = '[data-testid="app-error-boundary"]'
+WINDOW_STATE_EXPRESSION = (
+    "(() => { const root = document.getElementById('root');"
+    " return { url: location.href, readyState: document.readyState,"
+    " root: root !== null, children: root ? root.childElementCount : 0,"
+    f" crashed: document.querySelector('{ERROR_PAGE_SELECTOR}') !== null }}; }})()"
+)
 BACKEND_PROBE_SECONDS = 2.0
 XVFB_STOP_SECONDS = 10
 _T0 = time.monotonic()
@@ -291,6 +324,241 @@ def is_electron(body: str) -> bool:
         return "Electron/" in json.loads(body).get("User-Agent", "")
     except ValueError:
         return False
+
+
+class CdpError(Exception):
+    """A DevTools call that did not give an answer."""
+
+
+class PageException(CdpError):
+    """The page answered, with an exception: the evaluation threw."""
+
+
+def _remaining(deadline: float) -> float:
+    """Seconds left before `deadline`; CdpError once it has passed."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise CdpError("the DevTools request ran out of time")
+    return left
+
+
+def _ws_send_text(sock, text: str) -> None:
+    """One masked text frame (a client must mask, RFC 6455 5.3)."""
+    payload = text.encode("utf-8")
+    header = bytearray([0x81])
+    if len(payload) < 126:
+        header.append(0x80 | len(payload))
+    elif len(payload) < 1 << 16:
+        header.append(0x80 | 126)
+        header += len(payload).to_bytes(2, "big")
+    else:
+        header.append(0x80 | 127)
+        header += len(payload).to_bytes(8, "big")
+    mask = os.urandom(4)
+    sock.sendall(bytes(header) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+
+def _read_exact(sock, reader, size: int, deadline: float) -> bytes:
+    sock.settimeout(_remaining(deadline))
+    data = reader.read(size)
+    if data is None or len(data) != size:
+        raise CdpError("the DevTools connection closed mid-message")
+    return data
+
+
+def _ws_receive_text(sock, reader, deadline: float) -> str:
+    """The next text message, its fragments joined; control frames skipped."""
+    parts = []
+    total = 0
+    while True:
+        first, second = _read_exact(sock, reader, 2, deadline)
+        opcode = first & 0x0F
+        length = second & 0x7F
+        if length == 126:
+            length = int.from_bytes(_read_exact(sock, reader, 2, deadline), "big")
+        elif length == 127:
+            length = int.from_bytes(_read_exact(sock, reader, 8, deadline), "big")
+        mask = _read_exact(sock, reader, 4, deadline) if second & 0x80 else None
+        total += length
+        if total > CDP_MESSAGE_MAX_BYTES:
+            raise CdpError(f"DevTools message over {CDP_MESSAGE_MAX_BYTES} bytes")
+        payload = _read_exact(sock, reader, length, deadline) if length else b""
+        if mask:
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        if opcode == 0x8:
+            raise CdpError("the DevTools connection was closed")
+        if opcode in (0x9, 0xA):
+            continue  # ping, pong: nothing this one-request client answers
+        parts.append(payload)
+        if first & 0x80:
+            return b"".join(parts).decode("utf-8", "replace")
+
+
+def cdp_evaluate(ws_url: str, expression: str, timeout: float = CDP_REQUEST_SECONDS):
+    """Evaluate `expression` in a page over its DevTools WebSocket and return
+    its value (`returnByValue`), within `timeout` seconds in all. Stdlib only:
+    one connection, one request. Raises CdpError (PageException when the
+    evaluation threw) or OSError when no value comes back."""
+    url = urllib.parse.urlsplit(ws_url)
+    if url.scheme != "ws" or not url.hostname or not url.port:
+        raise CdpError(f"not a DevTools WebSocket URL: {ws_url!r}")
+    deadline = time.monotonic() + timeout
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    with socket.create_connection((url.hostname, url.port), timeout=_remaining(deadline)) as sock:
+        sock.settimeout(_remaining(deadline))
+        sock.sendall(
+            (
+                f"GET {url.path or '/'} HTTP/1.1\r\n"
+                f"Host: {url.hostname}:{url.port}\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+        )
+        reader = sock.makefile("rb")
+        sock.settimeout(_remaining(deadline))
+        status = reader.readline(1024)
+        if b" 101 " not in status:
+            raise CdpError(f"no WebSocket upgrade: {status.decode('latin-1').strip()!r}")
+        expected = base64.b64encode(
+            hashlib.sha1((key + WEBSOCKET_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        accepted = None
+        while True:
+            sock.settimeout(_remaining(deadline))
+            line = reader.readline(8192)
+            if line in (b"", b"\r\n", b"\n"):
+                break
+            name, _, value = line.decode("latin-1").partition(":")
+            if name.strip().lower() == "sec-websocket-accept":
+                accepted = value.strip()
+        if accepted != expected:
+            raise CdpError("the WebSocket upgrade did not answer this request's key")
+        _ws_send_text(
+            sock,
+            json.dumps(
+                {
+                    "id": 1,
+                    "method": "Runtime.evaluate",
+                    "params": {"expression": expression, "returnByValue": True},
+                }
+            ),
+        )
+        while True:
+            message = json.loads(_ws_receive_text(sock, reader, deadline))
+            if not isinstance(message, dict):
+                raise CdpError(f"not a DevTools message: {str(message)[:200]}")
+            if message.get("id") == 1:
+                break
+    if "error" in message:
+        raise CdpError(f"Runtime.evaluate: {message['error']}")
+    answer = message.get("result")
+    if not isinstance(answer, dict):
+        raise CdpError(f"not a Runtime.evaluate answer: {str(answer)[:200]}")
+    if "exceptionDetails" in answer:
+        details = answer["exceptionDetails"]
+        text = details.get("text") if isinstance(details, dict) else details
+        raise PageException(str(text))
+    value = answer.get("result")
+    return value.get("value") if isinstance(value, dict) else None
+
+
+def app_page(targets) -> dict | None:
+    """The app's window among the DevTools targets: a page with a WebSocket,
+    never a DevTools window (`devtools://`), the packaged app's `file://`
+    page first, then any other (the dev server's)."""
+    if not isinstance(targets, list):
+        return None
+    pages = [
+        t
+        for t in targets
+        if isinstance(t, dict)
+        and t.get("type") == "page"
+        and t.get("webSocketDebuggerUrl")
+        and not str(t.get("url", "")).startswith("devtools://")
+    ]
+    pages.sort(key=lambda t: not str(t.get("url", "")).startswith("file://"))
+    return pages[0] if pages else None
+
+
+def window_state(cdp_port: int, timeout: float = CDP_REQUEST_SECONDS) -> dict:
+    """What the app's window shows: its URL, its document's state, whether
+    `#root` exists, how many elements it holds, and whether it is the app's
+    error page. Within `timeout` seconds in all; raises CdpError (or OSError)
+    when there is no page to read."""
+    deadline = time.monotonic() + timeout
+    base = f"http://127.0.0.1:{cdp_port}"
+    with urllib.request.urlopen(f"{base}/json/list", timeout=_remaining(deadline)) as response:
+        targets = json.loads(response.read())
+    page = app_page(targets)
+    if page is None:
+        raise CdpError("no page target yet")
+    state = cdp_evaluate(
+        page["webSocketDebuggerUrl"], WINDOW_STATE_EXPRESSION, _remaining(deadline)
+    )
+    if not isinstance(state, dict):
+        raise CdpError(f"unexpected window state: {state!r}")
+    return state
+
+
+@dataclasses.dataclass
+class RenderResult:
+    ok: bool
+    elapsed: float
+    detail: str = ""
+    # The window shows the app's error page: its first render crashed.
+    crashed: bool = False
+
+
+def describe_window(state: dict | None, detail: str, exception: str | None = None) -> str:
+    """The last thing seen of a window that did not render, for the error."""
+    if exception is not None:
+        return f"the page answered with an exception ({exception})"
+    if state is None:
+        return f"no page answered ({detail})"
+    root = (
+        f"#root holds {state.get('children', 0)} element(s)"
+        if state.get("root")
+        else "no #root element"
+    )
+    return f"{root}, document {state.get('readyState', '?')}, at {state.get('url', '?')}"
+
+
+def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
+    """Read the window until its `#root` holds an element, within `timeout`
+    seconds exactly: each read gets what is left of it, at most
+    CDP_REQUEST_SECONDS. The app's error page ends the wait at once (it
+    stays until a reload). A failure's detail says what the window showed."""
+    start = time.monotonic()
+    deadline = start + timeout
+    state = None
+    exception = None
+    detail = "no time left to read the window"
+    while True:
+        if alive is not None and not alive():
+            return RenderResult(False, time.monotonic() - start, "app exited while waiting")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return RenderResult(
+                False, time.monotonic() - start, describe_window(state, detail, exception)
+            )
+        try:
+            state, exception = window_state(cdp_port, min(CDP_REQUEST_SECONDS, left)), None
+            if state.get("crashed"):
+                return RenderResult(
+                    False,
+                    time.monotonic() - start,
+                    describe_window(state, "", None),
+                    crashed=True,
+                )
+            if state.get("children", 0) > 0:
+                return RenderResult(True, time.monotonic() - start)
+            detail = "empty"
+        except PageException as error:
+            state, exception = None, str(error)
+        except (CdpError, OSError, ValueError) as error:
+            state, exception = None, None
+            detail = f"{type(error).__name__}: {error}"
+        time.sleep(max(0.0, min(RENDER_POLL_SECONDS, deadline - time.monotonic())))
 
 
 def process_group_kwargs() -> dict:
@@ -630,6 +898,7 @@ def render_launch_summary(
         "",
         f"- Launched: {'yes' if result.get('launched') else 'no'}",
         f"- Time to /json/version: {_seconds(result, 'cdp_seconds')}",
+        f"- Window rendered: {_seconds(result, 'render_seconds')}",
         f"- Backend health: {_seconds(result, 'health_seconds')}"
         + (f" (port {result['health_port']})" if result.get("health_port") else ""),
     ]
@@ -718,6 +987,24 @@ def _check_launch(proc, started, data_root, args, result) -> None:
         if cdp.ok:
             result["cdp_seconds"] = round(time.monotonic() - started, 1)
             log(f"/json/version answered on {port} at +{result['cdp_seconds']}s")
+            left = args.cdp_timeout - (time.monotonic() - started)
+            render = wait_for_render(port, left, alive=alive)
+            if render.ok:
+                result["render_seconds"] = round(time.monotonic() - started, 1)
+                log(f"the window rendered at +{result['render_seconds']}s")
+            else:
+                if render.crashed:
+                    message = (
+                        "the window shows the app's error page: its first render "
+                        f"crashed ({render.detail}); the error is in the app log"
+                    )
+                else:
+                    message = (
+                        f"the window never rendered: no element in #root "
+                        f"{args.cdp_timeout:g}s after the launch ({render.detail})"
+                    )
+                result["errors"].append(message)
+                log(message)
         else:
             result["errors"].append(f"/json/version: {cdp.detail}")
             log(f"/json/version FAILED: {cdp.detail}")
@@ -912,7 +1199,11 @@ def run_command(command, env, cwd, timeout) -> tuple:
 
 def _run_suite(data_root, env, args, result) -> None:
     """Between the launch and the close: the command, with the app's ports."""
-    if result["cdp_seconds"] is None or result["health_seconds"] is None:
+    if (
+        result["cdp_seconds"] is None
+        or result["render_seconds"] is None
+        or result["health_seconds"] is None
+    ):
         log("the app did not come up: the command is not run")
         return
     suite_env = {
@@ -958,6 +1249,7 @@ def run(args) -> dict:
         "app_log_start": 0,
         "cdp_port": None,
         "cdp_seconds": None,
+        "render_seconds": None,
         "health_seconds": None,
         "health_port": None,
         "shutdown_clean": False,
@@ -1099,7 +1391,12 @@ def main(argv=None) -> int:
     parser.add_argument("exe", help="the packaged app's executable")
     parser.add_argument("--arg", action="append", default=[], help="extra argument for the app")
     parser.add_argument("--data-root", required=True, help="throwaway ERUDI_DATA_ROOT")
-    parser.add_argument("--cdp-timeout", type=float, default=DEFAULT_CDP_TIMEOUT_SECONDS)
+    parser.add_argument(
+        "--cdp-timeout",
+        type=float,
+        default=DEFAULT_CDP_TIMEOUT_SECONDS,
+        help="seconds, from the launch, for /json/version to answer and then the window to render",
+    )
     parser.add_argument(
         "--health-timeout",
         type=float,
@@ -1159,6 +1456,7 @@ def main(argv=None) -> int:
     ok = (
         result["launched"]
         and result["cdp_seconds"] is not None
+        and result["render_seconds"] is not None
         and result["health_seconds"] is not None
         and result["shutdown_clean"]
         and suite_ok(result)

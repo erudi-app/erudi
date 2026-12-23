@@ -144,6 +144,15 @@ export function resetSessionErrors() {
   notifySessionErrorListeners();
 }
 
+/** Cancel an event's default handling; an event that cannot be cancelled is left as it is. */
+function markHandled(event) {
+  try {
+    if (typeof event?.preventDefault === "function") event.preventDefault();
+  } catch {
+    // A capture mechanism that throws is worse than no capture mechanism.
+  }
+}
+
 /**
  * Attach the `error` and `unhandledrejection` listeners.
  *
@@ -157,12 +166,17 @@ export function installGlobalErrorCapture() {
   if (typeof window === "undefined") return () => {};
   if (activeUninstall) return activeUninstall;
 
+  // Each handler marks its event handled once it has recorded it: Chromium
+  // then prints no "Uncaught ..." line of its own, which main.js would write
+  // to the app log a second time (utils/rendererConsole.js). The capture's
+  // own record still prints in the console, through the logger.
   const onError = (event) => {
     recordSessionError({
       origin: "window.onerror",
       message: event?.message || event?.error?.message,
       stack: event?.error?.stack,
     });
+    markHandled(event);
   };
 
   const onRejection = (event) => {
@@ -172,6 +186,7 @@ export function installGlobalErrorCapture() {
       message: reason?.message ?? reason,
       stack: reason?.stack,
     });
+    markHandled(event);
   };
 
   window.addEventListener("error", onError);
