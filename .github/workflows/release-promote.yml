@@ -9,9 +9,11 @@ name: Promote release
 # It replaces the raw `gh release edit <tag> --draft=false` with a gated one-click step;
 # the human QA gate stays (you choose when to dispatch), the atomicity is enforced here.
 # It refuses until both quality stages of the tag (release-quality.yml) have written on
-# the draft (each leg's status among its assets, each stage's block in its notes), and
-# while one still runs, checked first and again right before it publishes. It does not
-# read what the statuses say: read the draft's "Quality" blocks first.
+# the draft after their release run last ended (each leg's status among its assets,
+# each stage's block in its notes), and while one still runs: checked first, then the
+# builds, the stages and the running stages again in one step right before it
+# publishes. It does not read what the statuses say: read the draft's "Quality" blocks
+# first.
 on:
   workflow_dispatch:
     inputs:
@@ -64,22 +66,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # The latest run of release.yml and of release-cuda.yml for the tag, each
-      # holding its own build legs (`build (<variant>)`), every one green: a
-      # leg missing, red or still running refuses. Re-run any failed leg from
-      # its release run first.
-      - name: Require every build leg green
-        run: python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
-
-      # Both stages annotated the draft: `n1` after release.yml's run and
-      # `cudabundle` after release-cuda.yml's, every leg's status among its
-      # assets and each stage's block in its notes. Their verdicts are the
-      # maintainer's to read.
-      - name: Require both stages' statuses on the draft
-        run: python3 scripts/ci/release_quality.py statuses --repo "$GITHUB_REPOSITORY" --tag "$TAG"
-
-      - name: Refuse while a quality stage runs
-        run: python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+      # Read right before the release is published, in this order: every
+      # build leg of the tag green (the latest run of release.yml and of
+      # release-cuda.yml, each holding its own `build (<variant>)` legs: a leg
+      # missing, red or still running refuses; re-run it from its release run
+      # first), both stages written on the draft after those runs last ended
+      # (each leg's status among its assets, each stage's block in its notes; a
+      # leg re-run since makes them stale), and no quality stage of the tag
+      # running. Their verdicts are the maintainer's to read.
+      - name: Check the builds and the stages, right before publishing
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+          python3 scripts/ci/release_quality.py statuses --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+          python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
 
       - name: Promote — un-draft the release
         run: |

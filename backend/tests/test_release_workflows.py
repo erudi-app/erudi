@@ -388,20 +388,21 @@ def test_the_promotion_waits_for_the_quality_stages_of_its_tag():
     assert "release_quality.py busy" in _step(check, "Refuse while a quality stage runs")["run"]
     assert promote["needs"] == "quality-stages"
     names = [s.get("name") for s in promote["steps"]]
-    busy = names.index("Refuse while a quality stage runs")
+    busy = names.index("Check the builds and the stages, right before publishing")
     assert busy == names.index("Promote — un-draft the release") - 1
-    assert "release_quality.py busy" in promote["steps"][busy]["run"]
-    # Every build leg of both release runs of the tag green (release_quality.py
-    # builds), then both stages' statuses and blocks on the draft
-    # (release_quality.py statuses), read after the checkout and before the wait.
-    builds = names.index("Require every build leg green")
-    statuses = names.index("Require both stages' statuses on the draft")
-    assert names.index("Checkout code") < builds < statuses < busy
-    for index, command in ((builds, "builds"), (statuses, "statuses")):
-        assert promote["steps"][index]["run"].strip() == (
-            f"python3 scripts/ci/release_quality.py {command}"
-            ' --repo "$GITHUB_REPOSITORY" --tag "$TAG"'
-        )
+    # The last step before the release is published reads it all again, in
+    # this order: every build leg of both release runs green (builds), both
+    # stages written on the draft after those runs ended (statuses), no stage
+    # of the tag running (busy). A leg re-run in between is caught by one of
+    # the three.
+    assert names.index("Checkout code") < busy
+    commands = [
+        line.split("release_quality.py ", 1)[1].split()[0]
+        for line in promote["steps"][busy]["run"].splitlines()
+        if "release_quality.py" in line
+    ]
+    assert commands == ["builds", "statuses", "busy"]
+    assert promote["steps"][busy]["run"].startswith("set -euo pipefail")
     assert "gh run" not in json.dumps(data)
     for job in (check, promote):
         assert job["permissions"]["actions"] == "read"
@@ -1655,20 +1656,42 @@ def test_the_promotion_refuses_when_the_runs_cannot_be_read(monkeypatch):
 
 # ---- the promotion requires both stages' statuses on the draft ----
 
+# The release runs ended at BUILT; the stages annotated the draft at ANNOTATED.
+BUILT = "2026-12-23T10:00:00Z"
+ANNOTATED = "2026-12-23T10:30:00Z"
 
-def _annotated(stages=("n1", "cudabundle"), legs=None, blocks=None, draft=True):
+
+class FakeDraftApi(FakeReleaseApi):
+    """The draft, and the latest run of each release workflow for the tag."""
+
+    def __init__(self, releases, ended=None):
+        super().__init__(releases)
+        self.ended = {"release.yml": BUILT, "release-cuda.yml": BUILT, **(ended or {})}
+
+    def tag_run(self, workflow, tag):
+        self.calls.append(("GET", "tag run", workflow))
+        when = self.ended.get(workflow)
+        return None if when is None else {"id": 1, "status": "completed", "updated_at": when}
+
+
+def _annotated(stages=("n1", "cudabundle"), legs=None, blocks=None, at=None, ended=None):
     names = []
     for stage in stages:
-        names += [f"n1-status-{leg}.json" for leg in n1_leg.STAGES[stage]]
+        names += [
+            (f"n1-status-{leg}.json", (at or {}).get(stage, ANNOTATED))
+            for leg in n1_leg.STAGES[stage]
+        ]
     if legs is not None:
-        names = [f"n1-status-{leg}.json" for leg in legs]
+        names = [(f"n1-status-{leg}.json", ANNOTATED) for leg in legs]
     body = "Notes."
     for stage in stages if blocks is None else blocks:
         start, end = rq.MARKERS[stage]
         body += f"\n{start}\nblock\n{end}"
     installers = [a for stage in n1_leg.STAGES for a in _installers(stage)]
-    release = _draft(draft=draft, body=body, assets=installers + [(n, "0" * 64) for n in names])
-    return FakeReleaseApi([release])
+    release = _draft(body=body, assets=installers)
+    for i, (name, when) in enumerate(names):
+        release["assets"].append({"id": 900 + i, "name": name, "created_at": when})
+    return FakeDraftApi([release], ended=ended)
 
 
 def _statuses(monkeypatch, capsys, api):
@@ -1683,6 +1706,8 @@ def test_the_promotion_finds_both_stages_bound_on_the_draft(monkeypatch, capsys)
     assert code == 0, out
     # It reads; it never writes.
     assert _writes(api) == []
+    assert ("GET", "tag run", "release.yml") in api.calls
+    assert ("GET", "tag run", "release-cuda.yml") in api.calls
 
 
 def test_the_promotion_refuses_before_the_cuda_stage_has_annotated(monkeypatch, capsys):
@@ -1695,6 +1720,35 @@ def test_the_promotion_refuses_before_the_cuda_stage_has_annotated(monkeypatch, 
     assert "cudabundle" in out and "::error" in out
 
 
+def test_the_promotion_refuses_statuses_older_than_their_release_run(monkeypatch, capsys):
+    # A CUDA leg re-run after cudabundle annotated the draft: its release run
+    # ended after the statuses were written, and the stage that follows it has
+    # not been created yet (`busy` sees nothing). The old statuses judged the
+    # installers the re-run replaced.
+    api = _annotated(ended={"release-cuda.yml": "2026-12-23T11:00:00Z"})
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 1
+    assert "cudabundle" in out and "older than" in out
+    assert "stage n1" not in out
+
+
+@pytest.mark.parametrize("created", [None, "", "not a time"])
+def test_a_status_without_a_readable_time_is_stale(monkeypatch, capsys, created):
+    api = _annotated()
+    (asset,) = [
+        a for a in api._releases[0]["assets"] if a["name"] == "n1-status-cudabundle-win.json"
+    ]
+    asset["created_at"] = created
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 1 and "n1-status-cudabundle-win.json" in out
+
+
+def test_the_promotion_refuses_when_a_release_run_is_gone(monkeypatch, capsys):
+    api = _annotated(ended={"release-cuda.yml": None})
+    code, out = _statuses(monkeypatch, capsys, api)
+    assert code == 1 and "release-cuda.yml" in out
+
+
 def test_the_promotion_refuses_a_missing_status_or_block(monkeypatch, capsys):
     every = [leg for stage in n1_leg.STAGES.values() for leg in stage]
     code, out = _statuses(monkeypatch, capsys, _annotated(legs=every[1:]))
@@ -1704,10 +1758,10 @@ def test_the_promotion_refuses_a_missing_status_or_block(monkeypatch, capsys):
 
 
 def test_the_promotion_refuses_without_one_release_of_the_tag(monkeypatch, capsys):
-    code, out = _statuses(monkeypatch, capsys, FakeReleaseApi([]))
+    code, out = _statuses(monkeypatch, capsys, FakeDraftApi([]))
     assert code == 1 and "0 releases" in out
 
-    class Down(FakeReleaseApi):
+    class Down(FakeDraftApi):
         def releases(self):
             raise rq.release_api.ApiError("connection reset", infra=True)
 

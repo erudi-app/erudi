@@ -321,9 +321,11 @@ a red block, which the maintainer reads before the QA pass (from the first
 green block, `n1`) and the promotion; `release-promote.yml` refuses unless
 every build leg of both release runs of the tag is green
 (`release_quality.py builds`), until both stages have written on the draft
-(`release_quality.py statuses`: every leg's status among its assets, each
-stage's block in its notes) and while a `Release quality <tag>` run is in
-progress (checked first and again as its last step before publishing), joins
+after their release run last ended (`release_quality.py statuses`: every leg's
+status among its assets, uploaded after the run's `updated_at`, so a build leg
+re-run since makes them stale; each stage's block in its notes) and while a
+`Release quality <tag>` run is in progress (checked first; the three checks run
+again in one step right before publishing), joins
 no concurrency group (the annotations' group, `release-quality-annotate-<tag>`,
 holds the two annotate jobs alone, so none is evicted), and does not read what
 the statuses say. No job takes a `quality-` concurrency group (quality.yml's own).

@@ -261,8 +261,9 @@ When all assigned artifacts pass:
    leg), and the release workflows do not wait on it, so a red step there blocks the
    promotion by hand.
 5. Read both "Quality" blocks of the draft's notes once more: the promote
-   workflow refuses until both stages have written on the draft and while one
-   of the tag still runs, but does not read what the statuses say, so a stage
+   workflow refuses until both stages have written on the draft after their
+   release run last ended (a build leg re-run since makes its stage's statuses
+   stale) and while one of the tag still runs, but does not read what the statuses say, so a stage
    that is not `PASS` blocks the promotion by hand.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the

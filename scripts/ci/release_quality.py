@@ -64,7 +64,8 @@ rewritten) comes right after a read of the release that finds it a draft;
 once a read finds it published, nothing more is written. A release published
 between that read and the write can still take that one write; the promotion
 (`release-promote.yml`) narrows that window: it refuses while a quality stage
-of the tag runs (`busy`), first and again as its last step before publishing.
+of the tag runs (`busy`), first and again, with `builds` and `statuses`, in
+its last step before publishing.
 Exit 0 when the annotation is written and no status was substituted, 1 when a
 status was substituted (after writing the annotation, which says so), when it
 is refused or fails, 2 on a usage error or the network.
@@ -79,10 +80,12 @@ other; 1 otherwise (a run missing, a leg missing, red, still running, or in
 the other workflow), or when the runs cannot be read. The promotion runs it.
 
 **statuses** exits 0 when the release of the tag (exactly one) carries, for
-both stages, every leg's `n1-status-<leg>.json` among its assets and the
-stage's block in its notes; 1 otherwise (the `cudabundle` stage not yet
-written while the CUDA legs build, an annotation that failed before it wrote),
-or when the release cannot be read. It reads what is there, never what a
+both stages, every leg's `n1-status-<leg>.json` among its assets, each
+uploaded after the latest run of the stage's release workflow last ended (its
+`updated_at`), and the stage's block in its notes; 1 otherwise (the
+`cudabundle` stage not yet written while the CUDA legs build, an annotation
+that failed before it wrote, a status older than a build leg re-run since,
+whose stage may not have started yet), or when the release cannot be read. It reads what is there, never what a
 status says: the maintainer reads the blocks. The promotion runs it.
 
 Standard library only.
@@ -96,6 +99,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -474,32 +478,62 @@ def builds(api, tag: str) -> int:
     return DONE
 
 
+def _time(value) -> datetime | None:
+    """An API timestamp (`2026-12-23T10:00:00Z`), or None when there is none to read."""
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def statuses(api, tag: str) -> int:
     try:
         release = api.find(tag)
     except LookupError as exc:
         print(f"::error title=Promotion::{exc}")
         return RED
-    assets = {a.get("name") for a in release.get("assets") or []}
+    assets = {a.get("name"): a for a in release.get("assets") or []}
     body = release.get("body") or ""
     problems = []
-    for stage, legs in STAGES.items():
-        missing = [f"n1-status-{leg}.json" for leg in legs if f"n1-status-{leg}.json" not in assets]
+    for path, build in RELEASES.items():
+        stage, workflow = build["stage"], Path(path).name
+        names = [f"n1-status-{leg}.json" for leg in STAGES[stage]]
+        missing = [name for name in names if name not in assets]
         if missing:
             problems.append(f"stage {stage}: no {', '.join(missing)} on the release")
         start, end = MARKERS[stage]
         if start not in body or end not in body:
             problems.append(f"stage {stage}: no block in the release notes")
+        # A status judged the installers its release run had published when
+        # the stage ran. A build leg re-run since replaced them, and the stage
+        # that follows the re-run may not have started yet: a status written
+        # before the run last ended is stale.
+        run = api.tag_run(workflow, tag)
+        ended = _time((run or {}).get("updated_at"))
+        if ended is None:
+            problems.append(f"stage {stage}: no {workflow} run of {tag} to date its statuses by")
+            continue
+        for name in names:
+            if name in missing:
+                continue
+            written = _time(assets[name].get("created_at"))
+            if written is None or written <= ended:
+                problems.append(
+                    f"stage {stage}: {name} is older than the {workflow} run {run.get('id')}"
+                    f" (written {assets[name].get('created_at')}, run ended {run.get('updated_at')})"
+                )
     for problem in problems:
         print(f"::error title=Promotion::{problem}")
     if problems:
         print(
             f"::error title=Promotion::refusing to promote {tag}: both quality stages must"
-            " have annotated the draft (release-quality.yml). Wait for the stage, or re-run"
-            " its annotation, then dispatch again."
+            " have annotated the draft (release-quality.yml) after their release run last"
+            " ended. Wait for the stage, or re-run its annotation, then dispatch again."
         )
         return RED
-    print(f"Both quality stages of {tag} are on the release: read their blocks.")
+    print(
+        f"Both quality stages of {tag} are on the release, after their builds: read their blocks."
+    )
     return DONE
 
 

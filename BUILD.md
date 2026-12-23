@@ -690,12 +690,15 @@ one concluded green (`release_quality.py builds`: the three of `release.yml`,
 the two of `release-cuda.yml`; a leg missing, red, still running or in the other
 workflow refuses), which prevents a partial release with a missing
 `latest-*.yml` or `cuda*.yml` feed. It refuses until both quality stages have
-written on the draft (`release_quality.py statuses`: every leg's
-`n1-status-<leg>.json` among its assets and each stage's block in its notes), so
-the draft cannot be promoted while the CUDA legs build and before `cudabundle`
-has annotated it. It also refuses while a `Release quality <tag>` run is in
-progress, checked first and again as its last step before publishing. It does
-not read what the statuses say: the maintainer reads the blocks.
+written on the draft after their release run last ended (`release_quality.py
+statuses`: every leg's `n1-status-<leg>.json` among its assets, uploaded after
+the run's `updated_at`, and each stage's block in its notes), so the draft
+cannot be promoted while the CUDA legs build, before `cudabundle` has annotated
+it, nor on the statuses of installers a re-run build leg has since replaced
+(its stage may not have started yet). It also refuses while a
+`Release quality <tag>` run is in progress, checked first, and the three checks
+run again in one step right before the release is published. It does not read
+what the statuses say: the maintainer reads the blocks.
 
 Between the two, once the draft's "Quality" blocks are read, run the manual QA
 pass on the real signed artifact: `docs/dev/release-qa-checklist.md`.
