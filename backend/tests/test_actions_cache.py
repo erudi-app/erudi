@@ -14,6 +14,9 @@ on every runner.
 - ``purge`` deletes ``main``'s superseded entries, every entry of a
   merge-queue or tag ref (those runs never write one) and the keys no
   workflow reads any more.
+- The CUDA compile cache (``ccache-cuda-<OS>-<submodule commit>-<hash>``) is
+  named here too, so the purge replaces a superseded one, but it is written by
+  ``cuda-compile-cache.yml`` alone: the plan never starts a warmer leg for it.
 """
 
 from __future__ import annotations
@@ -37,6 +40,9 @@ E5_SCRIPT = "3" * 40
 E5_PATCH = "4" * 40
 LLAMA_COMMIT = "5" * 40
 LLAMA_SCRIPT = "6" * 40
+CUDA_LINUX_SCRIPT = "7" * 40
+CUDA_WIN_SCRIPT = "8" * 40
+CCACHE_INSTALLER = "a" * 40
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +61,9 @@ def fake_git(args):
         ("rev-parse", "HEAD:scripts/dev/backend/build_e5_gguf.py"): E5_SCRIPT,
         ("rev-parse", "HEAD:scripts/dev/backend/e5-conversion.patch"): E5_PATCH,
         ("rev-parse", "HEAD:scripts/dev/backend/build-llamacpp-cpu-linux.sh"): LLAMA_SCRIPT,
+        ("rev-parse", "HEAD:scripts/dev/backend/build-llamacpp-cuda-linux.sh"): CUDA_LINUX_SCRIPT,
+        ("rev-parse", "HEAD:scripts/dev/backend/build-llamacpp-cuda-win.ps1"): CUDA_WIN_SCRIPT,
+        ("rev-parse", "HEAD:scripts/ci/install_ccache.py"): CCACHE_INSTALLER,
         ("ls-tree", "HEAD", "backend/forks/llama-cpp"): (
             f"160000 commit {LLAMA_COMMIT}\tbackend/forks/llama-cpp"
         ),
@@ -129,6 +138,64 @@ def test_the_e5_key_moves_with_either_of_its_inputs(cache):
         assert cache.keys_for("Windows", "X64", moved(path, "9" * 40))["e5_gguf"] != base, path
 
 
+def _moved(path, value):
+    def git(args):
+        if args == ["rev-parse", f"HEAD:{path}"]:
+            return 0, value + "\n"
+        return fake_git(args)
+
+    return git
+
+
+def test_the_cuda_compile_cache_key_names_the_submodule_and_hashes_the_rest(cache):
+    for runner_os in ("Linux", "Windows"):
+        keys = cache.keys_for(runner_os, "X64", fake_git)
+        prefix = f"ccache-cuda-{runner_os}-"
+        assert keys["ccache_cuda_prefix"] == prefix
+        assert keys["ccache_cuda"].startswith(f"{prefix}{LLAMA_COMMIT}-")
+        assert cache.MANAGED.match(keys["ccache_cuda"]), runner_os
+    linux = cache.keys_for("Linux", "X64", fake_git)["ccache_cuda"]
+    windows = cache.keys_for("Windows", "X64", fake_git)["ccache_cuda"]
+    assert linux.split("-")[-1] != windows.split("-")[-1]
+
+
+def test_the_cuda_compile_cache_key_moves_with_each_of_its_inputs(cache):
+    base = {
+        os_: cache.keys_for(os_, "X64", fake_git)["ccache_cuda"] for os_ in ("Linux", "Windows")
+    }
+
+    def key(runner_os, git):
+        return cache.keys_for(runner_os, "X64", git)["ccache_cuda"]
+
+    # The pinned ccache moves both; each OS's build script moves its own key alone.
+    installer = _moved("scripts/ci/install_ccache.py", "9" * 40)
+    assert key("Linux", installer) != base["Linux"] and key("Windows", installer) != base["Windows"]
+    linux_script = _moved("scripts/dev/backend/build-llamacpp-cuda-linux.sh", "9" * 40)
+    assert key("Linux", linux_script) != base["Linux"]
+    assert key("Windows", linux_script) == base["Windows"]
+    win_script = _moved("scripts/dev/backend/build-llamacpp-cuda-win.ps1", "9" * 40)
+    assert key("Windows", win_script) != base["Windows"]
+    assert key("Linux", win_script) == base["Linux"]
+
+    def bumped(args):
+        if args[0] == "ls-tree":
+            return 0, f"160000 commit {'b' * 40}\tbackend/forks/llama-cpp\n"
+        return fake_git(args)
+
+    assert key("Linux", bumped) == f"ccache-cuda-Linux-{'b' * 40}-" + base["Linux"].split("-")[-1]
+
+
+def test_the_cuda_compile_cache_key_moves_with_the_toolkit(cache, monkeypatch):
+    base = cache.keys_for("Windows", "X64", fake_git)["ccache_cuda"]
+    monkeypatch.setattr(cache, "CUDA_TOOLKIT", "12.9.0")
+    assert cache.keys_for("Windows", "X64", fake_git)["ccache_cuda"] != base
+
+
+def test_macos_has_no_cuda_compile_cache(cache):
+    keys = cache.keys_for("macOS", "ARM64", fake_git)
+    assert "ccache_cuda" not in keys and "ccache_cuda_prefix" not in keys
+
+
 def test_each_runner_names_its_own_keys(cache):
     linux = cache.keys_for("Linux", "X64", fake_git)
     mac = cache.keys_for("macOS", "ARM64", fake_git)
@@ -177,6 +244,29 @@ def test_every_target_installs_an_existing_entrypoint_and_lock(cache):
         dev = REPO_ROOT / "backend/requirements/entrypoints/dev" / target["reqs"]
         lock = REPO_ROOT / "backend/requirements/lock" / target["lock"]
         assert dev.is_file() and lock.is_file(), target
+
+
+def test_the_plan_names_the_cuda_compile_keys_and_never_warms_them(cache):
+    current = _current(cache)
+    for target in ("Linux-X64", "Windows-X64"):
+        assert (
+            current[target]["ccache_cuda"]
+            == cache.keys_for(*target.split("-"), fake_git)["ccache_cuda"]
+        )
+    assert "ccache_cuda" not in current["macOS-ARM64"]
+    # main holds every key but the CUDA compile caches: no warmer leg.
+    entries = [
+        _entry(i, key)
+        for i, key in enumerate(
+            key
+            for keys in current.values()
+            for name, key in keys.items()
+            if not name.endswith("_prefix") and name != "ccache_cuda"
+        )
+    ]
+    assert cache.plan_legs(current, entries) == []
+    for target in cache.TARGETS:
+        assert "ccache_cuda" not in target["caches"], target["os"]
 
 
 def test_nothing_is_warmed_when_main_holds_every_key(cache):
@@ -267,6 +357,22 @@ def test_the_plan_command_reads_mains_entries_and_prints_the_legs(
     assert "missing" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
+def test_the_plan_summary_names_the_cuda_compile_caches_writer(
+    cache, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(cache, "_git", fake_git)
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(cache, "_transport", lambda token: FakeApi([]))
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    assert cache.main(["plan", "--repo", "erudi-app/erudi"]) == 0
+    capsys.readouterr()
+    rows = [line for line in summary.read_text(encoding="utf-8").splitlines() if "ccache" in line]
+    assert len(rows) == 2
+    for row in rows:
+        assert "cuda-compile-cache.yml" in row and "warmed" not in row, row
+
+
 def test_the_plan_fails_when_main_cannot_be_listed(cache, monkeypatch, capsys):
     monkeypatch.setattr(cache, "_git", fake_git)
 
@@ -296,6 +402,20 @@ def test_a_prefix_entry_stays_while_the_current_one_is_missing(cache):
     old_pip = current["Linux-X64"]["pip"].replace(TREE, "0" * 40)
     old_npm = current["macOS-ARM64"]["npm"].replace(LOCK, "0" * 40)
     assert cache.stale_entries(current, [_entry(1, old_pip), _entry(2, old_npm)]) == []
+
+
+def test_a_superseded_cuda_compile_cache_goes_once_its_successor_exists(cache):
+    # The release restores it by prefix: the previous one is the fallback
+    # until cuda-compile-cache.yml has saved the current one.
+    current = _current(cache)
+    new = current["Windows-X64"]["ccache_cuda"]
+    old = new.replace(LLAMA_COMMIT, "0" * 40)
+    assert cache.stale_entries(current, [_entry(1, old)]) == []
+    stale = cache.stale_entries(current, [_entry(1, old), _entry(2, new)])
+    assert [(entry["id"], reason) for entry, reason in stale] == [(1, "superseded on main")]
+    # One OS's successor does not supersede the other's.
+    linux_old = current["Linux-X64"]["ccache_cuda"].replace(LLAMA_COMMIT, "0" * 40)
+    assert cache.stale_entries(current, [_entry(1, linux_old), _entry(2, new)]) == []
 
 
 def test_an_exact_key_entry_that_is_not_current_is_purged(cache):
@@ -334,8 +454,8 @@ def test_queue_and_tag_refs_and_legacy_keys_are_purged(cache):
 @pytest.mark.parametrize(
     "key",
     [
-        # Keys another workflow may write on main one day (the CUDA compile
-        # cache of the release), sharing a family's first word.
+        # Keys another workflow may write on main one day, sharing a family's
+        # first word.
         "pip-Windows-X64-py3.12-cuda-" + "a" * 40,
         "npm-Linux-X64-" + "a" * 39,
         "e5-gguf-Linux-" + "a" * 40,
@@ -343,6 +463,10 @@ def test_queue_and_tag_refs_and_legacy_keys_are_purged(cache):
         "llama-server-contract-Linux-" + "a" * 40,
         "pip-Linux-X64-py3.12-" + "A" * 40,
         "pip-Linux-X64-py3x12-" + "a" * 40,
+        "ccache-cuda-Linux-" + "a" * 40,
+        "ccache-cuda-Linux-" + "a" * 40 + "-" + "b" * 63,
+        "ccache-cuda-Linux-X64-" + "a" * 40 + "-" + "b" * 64,
+        "ccache-Linux-" + "a" * 40 + "-" + "b" * 64,
     ],
 )
 def test_a_main_key_not_shaped_like_a_managed_one_is_left_alone(cache, key):
@@ -429,3 +553,11 @@ def test_the_keys_of_this_checkout_can_be_named(cache):
     # The real git, on the real tree: every object the keys name exists.
     keys = cache.planned_keys(cache._git)
     assert set(keys) == {"Linux-X64", "Windows-X64", "macOS-ARM64"}
+    for target in ("Linux-X64", "Windows-X64"):
+        assert cache.MANAGED.match(keys[target]["ccache_cuda"]), target
+
+
+def test_the_cuda_compile_cache_inputs_exist(cache):
+    for path in (*cache.CUDA_BUILD_SCRIPTS.values(), cache.CCACHE_INSTALLER):
+        assert (REPO_ROOT / path).is_file(), path
+    assert set(cache.CUDA_BUILD_SCRIPTS) == {"Linux", "Windows"}

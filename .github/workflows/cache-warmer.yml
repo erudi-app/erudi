@@ -1,10 +1,12 @@
 name: Cache warmer
 
-# The only workflow that writes the Actions cache. Every other run (pull
-# requests, the merge queue, tags, dispatches) restores main's entries and
-# never saves one: an entry another run trusts comes from main's code alone,
-# and the cache budget (10 GB per repository) holds one entry per runner and
-# cache instead of one per ref.
+# The workflow that writes the Actions cache, every cache but one: the CUDA
+# compile cache of the release's CUDA legs is written by cuda-compile-cache.yml
+# alone (a full CUDA compile takes hours; this run never starts one). Every
+# other run (pull requests, the merge queue, tags, dispatches) restores main's
+# entries and never saves one: an entry another run trusts comes from main's
+# code alone, and the cache budget (10 GB per repository) holds one entry per
+# runner and cache instead of one per ref.
 #
 # On every push to main (a merged pull request), and nothing else: the Linux
 # and Windows legs of backend-ci and frontend-ci no longer run there, since the
@@ -23,8 +25,8 @@ name: Cache warmer
 #   package-lock.json change) or its entry is gone, so a merge costs no macOS
 #   minute otherwise.
 # - `purge`, after the legs (even when none ran): main's superseded entries
-#   (a pip or npm one once its successor exists: until then it is the
-#   readers' fallback), every merge-queue and tag entry (those runs restore,
+#   (a pip, npm or CUDA compile one once its successor exists: until then it
+#   is the readers' fallback), every merge-queue and tag entry (those runs restore,
 #   so anything there is a leftover) and the keys no workflow reads any more.
 #   A pull request's entries go when it closes (actions-cache-cleanup.yml).
 on:
