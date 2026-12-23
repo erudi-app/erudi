@@ -12,9 +12,16 @@ internet.
 
 The suite never starts the app. `scripts/ci/run_e2e_suite.py` starts one app
 per group of specs, each on a fresh data root, through
-`scripts/ci/launch_packaged_app.py`, which waits for the DevTools endpoint and
-the backend's health, runs the group's specs while the app is up, then quits
-the app and checks its shutdown. `npm start` and a headless browser are no
+`scripts/ci/launch_packaged_app.py`, which waits for the DevTools endpoint,
+for the window to render and for the backend's health, runs the group's specs
+while the app is up, then quits the app and checks its shutdown. The window
+renders when its `#root` holds an element, read in the page over its DevTools
+WebSocket (`Runtime.evaluate`): the loading screen renders without a backend,
+so a window still empty within the DevTools bound of the launch is an app that
+did not come up. The launch fails, its specs do not run, and the error says
+what the window showed (its URL, its document's state, whether `#root`
+exists); the app log printed after it carries the window's console errors
+(`[renderer:console] ERROR`, `frontend/src/utils/rendererConsole.js`). `npm start` and a headless browser are no
 substitute: the specs test what ships.
 
 ## Layout
@@ -359,7 +366,8 @@ the run is on, the step's timeout included (`step_timeout_minutes(groups,
   first. Past its budget, the suite's process tree is stopped, the app closes
   the normal way and its close is checked; the group is reported as timed out
   and the next group runs. Each launch also gets bounds tighter than the
-  launcher's own (DevTools 60 s, the backend's port 120 s, its health 30 s).
+  launcher's own (DevTools and the window's render 60 s, the backend's port
+  120 s, its health 30 s).
 - **Per run**: the run's bound is every group's budget, plus 2 minutes per
   group for its launch and close (measured under 25 s), each counted once per
   launch of the group, plus one worst-case

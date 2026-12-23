@@ -232,8 +232,9 @@ jobs:
 
       # Advisory while it is broken in (continue-on-error): launch the whole
       # PACKAGED app, not only its backend, the way a user does. The script waits
-      # for the DevTools endpoint (/json/version, plain HTTP) and for the backend
-      # the app spawned, then quits the app through its normal quit path so the
+      # for the DevTools endpoint (/json/version, plain HTTP), for the window to
+      # render (an element in its #root, read over CDP) and for the backend the
+      # app spawned, then quits the app through its normal quit path so the
       # backend and its PostgreSQL stop with it, and publishes the durations in
       # the job summary. It runs against a throwaway ERUDI_DATA_ROOT. It is
       # before "Update over v1.1.2" on purpose: nothing may be left running

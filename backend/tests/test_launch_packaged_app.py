@@ -443,6 +443,7 @@ def test_summary_states_each_fact_the_workflow_publishes():
             "os": "Linux",
             "launched": True,
             "cdp_seconds": 4.2,
+            "render_seconds": 5.0,
             "health_seconds": 31.0,
             "health_port": 27182,
             "shutdown_clean": True,
@@ -455,11 +456,13 @@ def test_summary_states_each_fact_the_workflow_publishes():
     )
     assert "Launched: yes" in text
     assert "/json/version: 4.2 s" in text
+    assert "Window rendered: 5.0 s" in text
     assert "Backend health: 31.0 s" in text
     assert "Clean shutdown: yes" in text
     assert "Graceful backend stop logged: yes" in text
     failed = launch.render_summary({"os": "Linux", "launched": False, "errors": ["boom"]})
     assert "Launched: no" in failed
+    assert "Window rendered: not reached" in failed
     assert "Clean shutdown: no" in failed
     assert "boom" in failed
 
@@ -482,8 +485,13 @@ def test_run_reports_a_launch_that_cannot_start(tmp_path):
 # A stand-in for the packaged app: two HTTP servers (DevTools, backend health),
 # the files Electron and main.js write, and a quit trigger chosen by FAKE_MODE:
 # close = GET /json/close/<id>, sigterm = SIGTERM, deaf = nothing but a kill.
+# Its page answers `Runtime.evaluate` over a DevTools WebSocket with the window
+# FAKE_WINDOW names: rendered (the default), blank, late (rendered from
+# FAKE_RENDER_DELAY seconds after the start), throws (the evaluation raises).
 _FAKE_APP = """
-import http.server, json, os, pathlib, signal, socketserver, sys, threading
+import base64, hashlib, http.server, json, os, pathlib, signal, socketserver, sys, threading, time
+T0 = time.monotonic()
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 root = pathlib.Path(os.environ["ERUDI_DATA_ROOT"])
 mode = os.environ["FAKE_MODE"]
 (root / "logs").mkdir(parents=True, exist_ok=True)
@@ -499,12 +507,54 @@ def reply(handler, payload):
     handler.send_header("Content-Length", str(len(body)))
     handler.end_headers()
     handler.wfile.write(body)
+def window():
+    kind = os.environ.get("FAKE_WINDOW", "rendered")
+    late = time.monotonic() - T0 >= float(os.environ.get("FAKE_RENDER_DELAY", "2"))
+    rendered = kind == "rendered" or (kind == "late" and late)
+    return {"url": "file:///app/index.html", "readyState": "complete", "root": True,
+            "children": 1 if rendered else 0}
+def frame(payload, opcode=0x1, fin=True):
+    body = payload.encode()
+    first = (0x80 if fin else 0) | opcode
+    size = bytes([len(body)]) if len(body) < 126 else bytes([126]) + len(body).to_bytes(2, "big")
+    return bytes([first]) + size + body
+def evaluate(handler):
+    key = handler.headers["Sec-WebSocket-Key"]
+    accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+    handler.send_response(101)
+    handler.send_header("Upgrade", "websocket")
+    handler.send_header("Connection", "Upgrade")
+    handler.send_header("Sec-WebSocket-Accept", accept)
+    handler.end_headers()
+    handler.close_connection = True
+    first, second = handler.rfile.read(2)
+    length = second & 0x7F
+    if length == 126:
+        length = int.from_bytes(handler.rfile.read(2), "big")
+    mask = handler.rfile.read(4)
+    request = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(handler.rfile.read(length))))
+    assert request["method"] == "Runtime.evaluate" and request["params"]["returnByValue"]
+    if os.environ.get("FAKE_WINDOW") == "throws":
+        result = {"result": {"type": "object"}, "exceptionDetails": {"text": "Uncaught"}}
+    else:
+        result = {"result": {"type": "object", "value": window()}}
+    answer = json.dumps({"id": request["id"], "result": result})
+    # An event first, as DevTools may send one, then the answer in two
+    # fragments around a ping.
+    handler.wfile.write(frame(json.dumps({"method": "Runtime.executionContextCreated"})))
+    handler.wfile.write(frame(answer[:10], fin=False))
+    handler.wfile.write(frame("", opcode=0x9))
+    handler.wfile.write(frame(answer[10:], opcode=0x0))
+    handler.wfile.flush()
 class Cdp(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/json/version":
             reply(self, {"Browser": "Chrome/1", "User-Agent": "Mozilla/5.0 Electron/30.0"})
         elif self.path == "/json/list":
-            reply(self, [{"id": "P1", "type": "page"}])
+            ws = f"ws://127.0.0.1:{self.server.server_address[1]}/devtools/page/P1"
+            reply(self, [{"id": "P1", "type": "page", "webSocketDebuggerUrl": ws}])
+        elif self.path == "/devtools/page/P1":
+            evaluate(self)
         elif self.path == "/json/close/P1":
             reply(self, "closing")
             if mode == "close":
@@ -577,6 +627,75 @@ def _reap(proc):
     if proc.poll() is None:
         launch.kill_tree(proc)
         proc.wait(timeout=10)
+
+
+def test_the_window_is_read_over_the_page_s_devtools_websocket(tmp_path):
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        state = launch.window_state(_published_port(root))
+    finally:
+        _reap(proc)
+    assert state == {
+        "url": "file:///app/index.html",
+        "readyState": "complete",
+        "root": True,
+        "children": 1,
+    }
+
+
+def test_the_render_wait_returns_once_the_window_holds_an_element(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WINDOW", "late")
+    monkeypatch.setenv("FAKE_RENDER_DELAY", "2")
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        result = launch.wait_for_render(_published_port(root), 60)
+    finally:
+        _reap(proc)
+    assert result.ok, result.detail
+
+
+def test_a_window_that_stays_empty_is_reported_with_what_it_shows(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WINDOW", "blank")
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        result = launch.wait_for_render(_published_port(root), 1)
+    finally:
+        _reap(proc)
+    assert not result.ok
+    assert result.detail == (
+        "#root holds 0 element(s), document complete, at file:///app/index.html"
+    )
+
+
+def test_an_evaluation_that_throws_is_no_render(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WINDOW", "throws")
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        result = launch.wait_for_render(_published_port(root), 1)
+    finally:
+        _reap(proc)
+    assert not result.ok
+    assert result.detail == "no page answered (CdpError: Runtime.evaluate threw: Uncaught)"
+
+
+def test_the_render_wait_gives_up_at_once_when_the_app_has_exited():
+    started = time.monotonic()
+    result = launch.wait_for_render(1, 30, alive=lambda: False)
+    assert not result.ok
+    assert "exited" in result.detail
+    assert time.monotonic() - started < 5
+
+
+def test_the_render_wait_names_a_devtools_endpoint_that_does_not_answer():
+    result = launch.wait_for_render(1, 0.5)
+    assert not result.ok
+    assert result.detail.startswith("no page answered (")
+
+
+def test_only_a_devtools_websocket_url_is_evaluated():
+    for url in ("http://127.0.0.1:9222/devtools/page/P1", "ws:///devtools/page/P1", "nope"):
+        with pytest.raises(launch.CdpError):
+            launch.cdp_evaluate(url, "1")
 
 
 def test_page_close_stage_quits_an_app_that_exits_on_json_close(tmp_path):
@@ -702,7 +821,38 @@ def test_run_closes_a_fake_app_through_the_page_close_path(tmp_path, monkeypatch
     assert result["shutdown_stage"] == "cdp-close-pages"
     assert result["backend_stop_logged"]
     assert result["health_port"] and result["cdp_port"]
+    assert result["render_seconds"] is not None
+    assert "Window rendered: " in summary.read_text(encoding="utf-8")
     assert "Clean shutdown: yes" in summary.read_text(encoding="utf-8")
+
+
+def test_a_window_that_never_renders_fails_the_launch_and_skips_the_command(tmp_path, monkeypatch):
+    # A blank window is the app not coming up: the backend may be healthy and
+    # the DevTools endpoint answer, the user still sees nothing. The wait is
+    # cut to 2 s here; its bound in a run is --cdp-timeout from the launch.
+    wait = launch.wait_for_render
+    monkeypatch.setattr(
+        launch, "wait_for_render", lambda port, timeout, alive=None: wait(port, 2, alive)
+    )
+    command, seen = _command(tmp_path)
+    code, result, summary = _run_main(
+        tmp_path, monkeypatch, "close", command=command, FAKE_WINDOW="blank"
+    )
+    assert code == 1
+    assert result["render_seconds"] is None
+    assert result["cdp_seconds"] is not None and result["health_seconds"] is not None
+    assert result["command_exit"] is None
+    assert not seen.exists()
+    [error] = [e for e in result["errors"] if "never rendered" in e]
+    assert error == (
+        "the window never rendered: no element in #root 180s after the launch "
+        "(#root holds 0 element(s), document complete, at file:///app/index.html)"
+    )
+    text = summary.read_text(encoding="utf-8")
+    assert "Window rendered: not reached" in text
+    assert error in text
+    # The app is still closed the normal way.
+    assert result["shutdown_clean"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")

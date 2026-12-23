@@ -364,7 +364,10 @@ the rest are not. A failure is still recorded once:
   is by design and is not written.
 
 A failed request (a 4xx answer, a refused connection) prints nothing the main
-process receives.
+process receives. A window that mounts nothing without any error says nothing
+here: the launch check of the packaged app in CI reads the window itself and
+fails when its `#root` stays empty (`scripts/ci/launch_packaged_app.py`,
+[frontend/e2e/README.md](https://github.com/erudi-app/erudi/blob/main/frontend/e2e/README.md)).
 
 ## Logging rules
 
