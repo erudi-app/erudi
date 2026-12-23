@@ -974,7 +974,18 @@ def test_the_macos_e2e_launch_overrides_a_forced_processor_engine(tmp_path, monk
 
 
 @pytest.mark.parametrize(
-    ("platform", "mode", "mock_keychain"), [("darwin", "sigterm", True), ("linux", "close", False)]
+    ("platform", "mode", "mock_keychain"),
+    [
+        pytest.param(
+            "darwin",
+            "sigterm",
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="SIGTERM is a hard kill on Windows"
+            ),
+        ),
+        ("linux", "close", False),
+    ],
 )
 def test_a_macos_launch_never_reads_the_login_keychain(
     tmp_path, monkeypatch, platform, mode, mock_keychain
