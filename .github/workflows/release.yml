@@ -88,15 +88,41 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12" # hard pin: pgserver ships cp312 wheels only
-          cache: pip
-          cache-dependency-path: backend/requirements/**/*.txt
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+
+      # Restore only: a tag never writes a cache entry. cache-warmer.yml
+      # writes main's, with the keys scripts/ci/actions_cache.py names for
+      # this runner; what is installed from them is still hash-checked (the
+      # lock, package-lock.json's integrity).
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pip cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
+
+      - name: Find the npm cache folder
+        id: npm-cache
+        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the npm cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.npm }}
+          restore-keys: ${{ steps.cache-keys.outputs.npm_prefix }}
 
       # ── CUDA toolkit (cuda legs only) ────────────────────────────────────────
       # Needed to COMPILE the CUDA llama-server. Compilation does NOT need a GPU
@@ -122,12 +148,16 @@ jobs:
         with:
           cuda: "12.8.1"
           method: network
+          # Never into the Actions cache: only cache-warmer.yml writes it.
+          use-github-cache: false
       - name: Install CUDA Toolkit (Linux — toolkit-only, no driver)
         if: matrix.llama_build == 'cuda' && runner.os == 'Linux'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "12.8.1"
           method: network
+          # Never into the Actions cache: only cache-warmer.yml writes it.
+          use-github-cache: false
           # cuda-* compiler + headers, plus the libcublas that ggml-cuda links.
           sub-packages: '["nvcc", "cudart-dev", "cccl", "nvtx", "nvrtc-dev"]'
           non-cuda-sub-packages: '["libcublas-dev"]'
@@ -184,16 +214,16 @@ jobs:
       #    installed hash-checked from the per-OS build lock
       #    (lock/{win,linux}-e5-gguf.txt) and never put on PATH: the app's
       #    prod lock carries neither sentencepiece nor protobuf, and the
-      #    frozen backend must not inherit conversion packages. Cached per OS
-      #    on the script+patch hash; the produce step still runs on a hit —
-      #    it re-hashes the restored file first, so a corrupt cache entry can
-      #    never reach a release.
+      #    frozen backend must not inherit conversion packages. Restored from
+      #    main's entry per OS (cache-warmer.yml writes it; a tag never does);
+      #    the produce step still runs on a hit — it re-hashes the restored
+      #    file first, so a corrupt cache entry can never reach a release.
       - name: Restore the KB embedding GGUF (cache)
         if: matrix.llama_build != ''
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: backend/artifacts/kb-embedder
-          key: e5-gguf-${{ runner.os }}-${{ hashFiles('scripts/dev/backend/build_e5_gguf.py', 'scripts/dev/backend/e5-conversion.patch') }}
+          key: ${{ steps.cache-keys.outputs.e5_gguf }}
 
       - name: Produce the KB embedding GGUF
         if: matrix.llama_build != ''

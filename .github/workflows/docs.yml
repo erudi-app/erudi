@@ -79,11 +79,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # No pip cache: the documentation tooling is small, and the Actions
+      # cache holds only what cache-warmer.yml writes on main.
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: docs/requirements.txt
       # Stdlib only: runs before the tooling is installed.
       - name: Test the publishing script
         run: python -m unittest discover -s scripts/docs -p "test_*.py"

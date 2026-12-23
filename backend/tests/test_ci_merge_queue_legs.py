@@ -5,7 +5,9 @@ Linux and Windows legs of backend-ci and the Windows leg of app-build-smoke
 (the fourth, frontend-ci, is out of this file's scope). The macOS legs are
 advisory and never run in the merge queue (GitHub's hosted macOS runners are
 scarce); they still run on pull requests, and backend-ci's on pushes to main
-and release tags. Each macOS leg is a job of its own whose steps alias the
+and release tags. A push to main runs backend-ci's macOS leg alone: the merge
+queue already ran the Linux and Windows legs on that tree, and the caches the
+pull requests restore are written by cache-warmer.yml (test_ci_cache_budget.py). Each macOS leg is a job of its own whose steps alias the
 gate job's (YAML anchors: the same objects once loaded), so the checks keep their names byte for byte: a
 renamed required check never reports, and the queue waits on it forever.
 
@@ -51,7 +53,7 @@ def _triggers(workflow: dict) -> dict:
 _TOKEN = re.compile(r"\s*(\(|\)|&&|\|\||==|!=|'[^']*'|[A-Za-z_][A-Za-z0-9_.-]*)")
 
 
-def _runs(job: dict, event: str, draft: bool = False) -> bool:
+def _runs(job: dict, event: str, draft: bool = False, ref_type: str = "branch") -> bool:
     """Evaluate the job's `if` the way GitHub does, for the expressions used here."""
     expression = job.get("if")
     if expression is None:
@@ -62,6 +64,7 @@ def _runs(job: dict, event: str, draft: bool = False) -> bool:
     context = {
         "github.event_name": repr(event),
         "github.event.pull_request.draft": repr(draft) if event == "pull_request" else "None",
+        "github.ref_type": repr(ref_type),
         "true": "True",
         "false": "False",
     }
@@ -83,10 +86,12 @@ def _runs(job: dict, event: str, draft: bool = False) -> bool:
     return bool(eval("".join(python), {"__builtins__": {}}, {}))
 
 
-def _check_names(workflow: dict, event: str, draft: bool = False) -> set[str]:
+def _check_names(
+    workflow: dict, event: str, draft: bool = False, ref_type: str = "branch"
+) -> set[str]:
     names = set()
     for job in workflow["jobs"].values():
-        if not _runs(job, event, draft):
+        if not _runs(job, event, draft, ref_type):
             continue
         for leg in job["strategy"]["matrix"]["include"]:
             names.add(
@@ -101,8 +106,16 @@ def test_backend_ci_keeps_macos_out_of_the_merge_queue_only():
     assert _triggers(workflow)["push"] == {"branches": ["main"], "tags": ["v*"]}
     gates = {"backend-ci (ubuntu-latest)", "backend-ci (windows-latest)"}
     assert _check_names(workflow, "merge_group") == gates
-    for event, draft in (("pull_request", False), ("pull_request", True), ("push", False)):
-        assert _check_names(workflow, event, draft) == gates | {BACKEND_MACOS}, event
+    for draft in (False, True):
+        assert _check_names(workflow, "pull_request", draft) == gates | {BACKEND_MACOS}
+    # A release tag runs every leg (the systematic real-server contract run).
+    assert _check_names(workflow, "push", ref_type="tag") == gates | {BACKEND_MACOS}
+
+
+def test_a_push_to_main_runs_backend_cis_macos_leg_alone():
+    # The queue tested the merged tree on Linux and Windows; the macOS leg is
+    # the only automated macOS signal a merged commit gets.
+    assert _check_names(_load("backend-ci.yml"), "push") == {BACKEND_MACOS}
 
 
 def test_app_smoke_keeps_macos_out_of_the_merge_queue_only():

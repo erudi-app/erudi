@@ -15,9 +15,9 @@ ledger a leg applies, and the leg's verdict.
 
 ``legs`` prints two lines for ``$GITHUB_OUTPUT``: ``n1_legs=<JSON>``, the
 matrix of the legs the run plays (each entry: the leg, its runner, its venv
-folder, its requirements, the OS part of backend-ci's pip cache key, whether
-it runs the CPU engine), and ``calibration=<calibrate|>``, the kind of
-calibration run this is (empty when it is none). From the sources, a pull
+folder, its requirements, whether it runs the CPU engine), and
+``calibration=<calibrate|>``, the kind of calibration run this is (empty when
+it is none). From the sources, a pull
 request plays the CPU legs when it touches the engine surface
 (`n1_surface.py`), and the macOS leg when it touches the MLX surface
 (`mlx_surface.py`) as well; a dispatch plays the three source legs; a tag
@@ -73,8 +73,7 @@ REPO_ROOT = HERE.parents[1]
 STATUS_MODULE = REPO_ROOT / "backend" / "tests" / "quality" / "session" / "status.py"
 
 # One entry per N1 leg (the legs of backend/tests/quality/engine/checks.py,
-# LEG_ENGINES). `pip_os` is the part of actions/setup-python's cache key that
-# names the runner, so a leg restores backend-ci's pip entry of its OS.
+# LEG_ENGINES).
 LEGS: dict[str, dict] = {
     "ubuntu-cpu": {
         "leg": "ubuntu-cpu",
@@ -82,7 +81,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "bin",
         "reqs": "linux-cpu.txt",
         "lock": "linux-cpu-prod.txt",
-        "pip_os": "Linux-x64",
         "cpu": True,
     },
     # The runner release.yml builds the Windows CPU llama-server on.
@@ -92,7 +90,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "Scripts",
         "reqs": "win-cpu.txt",
         "lock": "win-cpu-prod.txt",
-        "pip_os": "Windows-x64",
         "cpu": True,
     },
     "macos-mlx": {
@@ -101,7 +98,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "bin",
         "reqs": "mac-silicon.txt",
         "lock": "mac-silicon-prod.txt",
-        "pip_os": "macOS-arm64",
         "cpu": False,
     },
     # The CUDA installers' frozen backend, at a release only: a runner has no
@@ -114,7 +110,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "Scripts",
         "reqs": "win-cuda.txt",
         "lock": "win-cuda-prod.txt",
-        "pip_os": "Windows-x64",
         "cpu": True,
     },
     "cudabundle-linux": {
@@ -123,7 +118,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "bin",
         "reqs": "linux-cuda.txt",
         "lock": "linux-cuda-prod.txt",
-        "pip_os": "Linux-x64",
         "cpu": True,
     },
 }

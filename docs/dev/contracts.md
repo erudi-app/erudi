@@ -336,11 +336,12 @@ its generator `scripts/dev/wire_contract.py`, `test_real_llama_contract.py`
 and its helpers `_real_llama.py` and `_wire.py`, the inference mock the test
 runs against the real server (`tools/inference-mock/mock_server.py`,
 `backend/tests/_inference_mock.py`),
-`scripts/dev/backend/build-llamacpp-cpu-linux.sh`, the script itself and
-`.github/workflows/backend-ci.yml`. The
+`scripts/dev/backend/build-llamacpp-cpu-linux.sh`, the script itself,
+`.github/workflows/backend-ci.yml` and `.github/workflows/cache-warmer.yml`. The
 `inputs-changed` command compares `HEAD` with the base (the pull request's
-base, the merge group's base, or the commit before a push to `main`, fetched
-with `--depth 1` when the checkout lacks it). A release tag (`v*`, which
+base or the merge group's base, fetched with `--depth 1` when the checkout
+lacks it); a push to `main` runs no ubuntu leg, the merge queue having tested
+that tree. A release tag (`v*`, which
 backend-ci runs on) always runs it: that run is the systematic real-server
 contract run. `release.yml` does not wait on it, so the maintainer reads the
 tag's backend-ci run before promoting the draft
@@ -353,13 +354,18 @@ run, the job summary carries one line saying the contract was not needed.
 
 When it runs, the leg fetches the llama.cpp submodule (`--depth 1`, three
 tries, the step fails after the third), restores the CPU `llama-server` from
-the Actions cache (key: the submodule's commit from `git ls-tree` and the hash
-of `build-llamacpp-cpu-linux.sh`), checks a restored binary against the sha256
-stored beside it (a mismatch fails the job), or compiles it with that script
-on a miss (about 6 minutes on a hosted runner), and runs the suite with
-`ERUDI_LLAMA_CONTRACT_SERVER` pointing at it. Only pushes to `main` write the
-cache entry, with the digest: a pull request or a tag restores it and never
-writes one, so a pull request that bumps the submodule compiles the server.
+the Actions cache (key `llama-server-contract-Linux-<submodule commit>-<blob of
+build-llamacpp-cpu-linux.sh>`, named by `scripts/ci/actions_cache.py keys`),
+checks a restored binary against the sha256 stored beside it (a mismatch fails
+the job), or compiles it with that script on a miss (about 6 minutes on a
+hosted runner), and runs the suite with `ERUDI_LLAMA_CONTRACT_SERVER` pointing
+at it. Only `cache-warmer.yml` writes the entry: on every push to `main` whose
+key `main` does not hold yet (a pin or build script change, or an evicted
+entry), it compiles the server, checks it starts (`--version`), records its
+digest (`llama_contract_infra.py digest write`) and saves both. A pull request,
+the merge queue or a tag restores it and never writes one, so a pull request
+that bumps the submodule compiles the server. The warmer workflow is one of
+the contract's inputs: it builds the binary the runs restore.
 
 A miss is never a skip, and a failure is a failure: no step is skipped for
 infrastructure, and a submodule that cannot be fetched fails the job. A server

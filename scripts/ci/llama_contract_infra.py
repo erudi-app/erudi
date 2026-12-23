@@ -19,8 +19,9 @@ read means nothing shows the inputs are untouched: it runs. When it does not
 run, a line in ``$GITHUB_STEP_SUMMARY`` says so.
 
 ``digest write`` stores the sha256 of the compiled server beside it
-(``<binary>.sha256``), cached with it; ``digest verify`` fails when a
-restored binary does not match it, or has none.
+(``<binary>.sha256``), cached with it by ``cache-warmer.yml`` on ``main``;
+``digest verify`` fails when a restored binary does not match it, or has
+none.
 
 Reads ``GITHUB_STEP_SUMMARY``. Standard library only.
 """
@@ -38,8 +39,9 @@ from typing import Callable, List, Optional, Sequence, Tuple
 # What the contract depends on: the submodule pin (a gitlink), the recorded
 # wire contract and what generates it, the real-server test and its helper, the
 # inference mock and its test wrapper (the test runs the mock against the real
-# server), the script that compiles the server, this script, and the workflow
-# whose steps run the contract.
+# server), the script that compiles the server, this script, the workflow
+# whose steps run the contract, and the workflow that compiles the server the
+# runs restore.
 INPUT_PATHS = (
     "backend/forks/llama-cpp",
     "backend/tests/fixtures/wire_contract.json",
@@ -52,6 +54,7 @@ INPUT_PATHS = (
     "scripts/dev/backend/build-llamacpp-cpu-linux.sh",
     "scripts/ci/llama_contract_infra.py",
     ".github/workflows/backend-ci.yml",
+    ".github/workflows/cache-warmer.yml",
 )
 
 Git = Callable[[Sequence[str]], Tuple[int, str]]
