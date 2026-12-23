@@ -61,3 +61,43 @@ def test_pr_template_asks_for_it_under_how_i_verified_it():
     assert f'CONTRIBUTING.md "{SECTION_TITLE}"' in text
     assert "(API, DB, subprocesses)" in text
     assert "or this change touches none of them" in text
+
+
+def _contributing_section() -> str:
+    markdown = CONTRIBUTING.read_text(encoding="utf-8")
+    heading = next(h for h in _headings(markdown) if SECTION_TITLE in h)
+    return " ".join(_section(markdown, heading).split())
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "the automated end-to-end tests",
+        "the mocks",
+        "the interface contracts between layers",
+        "CI enforces the mechanical part",
+        "What CI cannot judge",
+        "pull-request template",
+    ],
+)
+def test_contributing_section_carries_its_key_phrases(phrase):
+    assert phrase in _contributing_section()
+
+
+def test_contributing_section_names_files_that_exist():
+    """Every path or test file the section names is in the repository."""
+    section = _contributing_section()
+    names = set(re.findall(r"`([\w./-]+\.(?:py|json|md|js))`", section))
+    assert names, "the section names no file"
+    tests_dir = REPO_ROOT / "backend" / "tests"
+    for name in sorted(names):
+        candidates = [REPO_ROOT / name]
+        if "/" not in name:
+            candidates += list(tests_dir.rglob(name)) + list((REPO_ROOT / "scripts").rglob(name))
+        assert any(c.exists() for c in candidates), f"`{name}` is not in the repository"
+
+
+def test_agents_guide_carries_the_convention():
+    agents = " ".join((REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert f"**{SECTION_TITLE}, in the same change**" in agents
+    assert f"`CONTRIBUTING.md` ({SECTION_TITLE})" in agents
