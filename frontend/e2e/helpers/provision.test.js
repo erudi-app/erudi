@@ -4,7 +4,9 @@ import { createBackendApi } from "./backendApi";
 import { HF_FIXTURES, hfRequests } from "./hfFixtures";
 import {
   DownloadFailedError,
+  EmbeddingModelError,
   KnowledgeBaseFailedError,
+  provideEmbeddingModel,
   provisionKnowledgeBaseAssistant,
   provisionModel,
   waitForDownload,
@@ -147,10 +149,38 @@ describe("waitForFinalModel", () => {
  * A backend whose knowledge-base job goes pending -> indexing -> `terminal`,
  * for the assistant row `row` it creates from the base model 42.
  */
-function fakeKnowledgeBase({ terminal = "completed", row = {} } = {}) {
-  const state = { statusPolls: 0, posted: null };
+function fakeKnowledgeBase({
+  terminal = "completed",
+  row = {},
+  embedding = { available: true },
+  downloadError = null,
+} = {}) {
+  const state = { statusPolls: 0, posted: null, embeddingDownloads: 0, embeddingPolls: 0 };
   const handler = async (req, res) => {
+    if (req.url === "/erudi/knowledge_base/embedding-model/status") {
+      state.embeddingPolls += 1;
+      // The download, once asked, runs two polls before it lands or fails.
+      if (state.embeddingDownloads && state.embeddingPolls > 2) {
+        return json(res, 200, {
+          available: !downloadError,
+          downloading: false,
+          error: downloadError,
+        });
+      }
+      return json(res, 200, {
+        downloading: state.embeddingDownloads > 0,
+        error: null,
+        ...embedding,
+      });
+    }
+    if (req.method === "POST" && req.url === "/erudi/knowledge_base/embedding-model/download") {
+      state.embeddingDownloads += 1;
+      return json(res, 200, { started: true });
+    }
     if (req.method === "POST" && req.url === "/erudi/knowledge_base/create") {
+      if (!embedding.available && !state.embeddingDownloads) {
+        return json(res, 200, { msg: "created", model_id: 44 });
+      }
       state.posted = await readBody(req);
       return json(res, 200, { msg: "created", model_id: 43 });
     }
@@ -178,7 +208,46 @@ function fakeKnowledgeBase({ terminal = "completed", row = {} } = {}) {
   return { state, handler };
 }
 
+describe("provideEmbeddingModel", () => {
+  it("asks nothing where the embedding model ships with the app", async () => {
+    const backend = fakeKnowledgeBase();
+    const api = createBackendApi(await serve(backend.handler));
+    expect(await provideEmbeddingModel(api, { intervalMs: 5 })).toMatchObject({ available: true });
+    expect(backend.state.embeddingDownloads).toBe(0);
+  });
+
+  it("downloads it the way the gate does, and waits until it is there (macOS)", async () => {
+    const backend = fakeKnowledgeBase({ embedding: { available: false } });
+    const api = createBackendApi(await serve(backend.handler));
+    expect(await provideEmbeddingModel(api, { intervalMs: 5 })).toMatchObject({ available: true });
+    expect(backend.state.embeddingDownloads).toBe(1);
+  });
+
+  it("fails with the backend's error when the download fails", async () => {
+    const backend = fakeKnowledgeBase({
+      embedding: { available: false },
+      downloadError: "the Hub did not answer",
+    });
+    const api = createBackendApi(await serve(backend.handler));
+    const error = await provideEmbeddingModel(api, { intervalMs: 5 }).catch((e) => e);
+    expect(error).toBeInstanceOf(EmbeddingModelError);
+    expect(error.message).toContain("the Hub did not answer");
+  });
+});
+
 describe("provisionKnowledgeBaseAssistant", () => {
+  it("provides the embedding model first, as the Create Assistant page asks a Mac user to", async () => {
+    const backend = fakeKnowledgeBase({ embedding: { available: false } });
+    const api = createBackendApi(await serve(backend.handler));
+    const row = await provisionKnowledgeBaseAssistant(
+      api,
+      { id: 42 },
+      { name: "Notes", paths: ["/data/notes.txt"], intervalMs: 5 }
+    );
+    expect(backend.state.embeddingDownloads).toBe(1);
+    expect(row).toMatchObject({ id: 43 });
+  });
+
   it("creates the assistant from the base model and answers its row once indexed", async () => {
     const backend = fakeKnowledgeBase();
     const api = createBackendApi(await serve(backend.handler));
@@ -219,11 +288,12 @@ describe("provisionKnowledgeBaseAssistant", () => {
 
   it("gives up after its timeout, naming the assistant", async () => {
     const api = createBackendApi(
-      await serve(async (req, res) =>
-        req.method === "POST"
+      await serve(async (req, res) => {
+        if (req.url.endsWith("/embedding-model/status")) return json(res, 200, { available: true });
+        return req.method === "POST"
           ? json(res, 200, { model_id: 44 })
-          : json(res, 200, { status: "indexing" })
-      )
+          : json(res, 200, { status: "indexing" });
+      })
     );
     await expect(
       provisionKnowledgeBaseAssistant(

@@ -31,7 +31,13 @@ from pathlib import Path
 
 import pytest
 
-from tests._inference_mock import HF_MOCK_SERVER, MAKE_FIXTURE_GGUF, MOCK_DIR, load
+from tests._inference_mock import (
+    HF_MOCK_SERVER,
+    MAKE_FIXTURE_GGUF,
+    MAKE_FIXTURE_MLX,
+    MOCK_DIR,
+    load,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -132,6 +138,35 @@ def test_the_slow_repository_is_the_template_model_padded_past_two_blocks(server
     padded, plain = parse_header(weights.local_path), parse_header(reference.local_path)
     assert padded.fields["tokenizer.chat_template"] == plain.fields["tokenizer.chat_template"]
     assert padded.tensors == plain.tensors
+
+
+def test_the_mlx_repositories_serve_the_fixture_builders_snapshots(server, hf, tmp_path):
+    # The MLX engine (the macOS suite) installs the same roles from MLX
+    # snapshots: the reference, the strict Mistral template, a vision model
+    # reading several images, one reading one, the slow and the rate-limited.
+    mlx = load(MAKE_FIXTURE_MLX)
+    for repo_id, variant in (
+        (hf.MLX_REPO, "text"),
+        (hf.MLX_MISTRAL_REPO, "mistral"),
+        (hf.MLX_VISION_REPO, "vision"),
+        (hf.MLX_ONE_IMAGE_REPO, "one-image"),
+        (hf.MLX_RATE_LIMITED_REPO, "text"),
+    ):
+        built = mlx.build(tmp_path / variant, variant)
+        repo = server.repos[repo_id]
+        for local in built.iterdir():
+            assert repo.files[local.name].data() == local.read_bytes(), (repo_id, local.name)
+        assert repo.library_name == "mlx" and "mlx" in repo.tags, repo_id
+        vision = "vision_config" in mlx.config(variant)
+        assert repo.pipeline_tag == ("image-text-to-text" if vision else "text-generation")
+    assert server.repos[hf.MLX_RATE_LIMITED_REPO].rate_limited is True
+
+
+def test_the_slow_mlx_repository_holds_like_the_slow_gguf_one(server, hf):
+    slow, gguf = server.repos[hf.MLX_SLOW_REPO], server.repos[hf.SLOW_REPO]
+    assert slow.hold_token == gguf.hold_token == hf.SLOW_HOLD_TOKEN
+    weights = slow.files["model.safetensors"]
+    assert weights.lfs and weights.size == hf.SLOW_SIZE
 
 
 def test_the_e5_snapshot_holds_exactly_the_files_the_gate_checks(server, hf):
@@ -238,7 +273,17 @@ def test_the_search_finds_the_runnable_fixtures_of_the_requested_format(api, hf)
     assert hf.REFERENCE_REPO in gguf and hf.SLOW_REPO in gguf and hf.VISION_REPO in gguf
     assert hf.MLX_REPO not in gguf and hf.E5_REPO not in gguf
     mlx = [m.id for m in api.list_models(filter="mlx", search="fixture", expand=expand)]
-    assert sorted(mlx) == sorted([hf.MLX_REPO, hf.MLX_ONE_IMAGE_REPO])
+    assert sorted(mlx) == sorted(
+        [
+            hf.MLX_REPO,
+            hf.MLX_VISION_REPO,
+            hf.MLX_ONE_IMAGE_REPO,
+            hf.MLX_RATE_LIMITED_REPO,
+            hf.MLX_SLOW_REPO,
+            hf.MLX_MISTRAL_REPO,
+        ]
+    )
+    assert hf.REFERENCE_REPO not in mlx
     assert [m.id for m in api.list_models(filter="gguf", search="no such words")] == []
 
 
@@ -682,6 +727,10 @@ def test_the_e2e_helper_names_the_repositories_the_mock_serves(hf):
         "SLOW_REPO",
         "RATE_LIMITED_REPO",
         "MLX_REPO",
+        "MLX_MISTRAL_REPO",
+        "MLX_VISION_REPO",
+        "MLX_SLOW_REPO",
+        "MLX_RATE_LIMITED_REPO",
         "MLX_ONE_IMAGE_REPO",
     ):
         assert f'link: "{getattr(hf, name)}"' in text, name

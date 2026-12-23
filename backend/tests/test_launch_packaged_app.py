@@ -519,6 +519,7 @@ assert "--remote-debugging-port=0" in sys.argv
 (root / "app-env.json").write_text(
     json.dumps({k: v for k, v in os.environ.items() if k.startswith(("ERUDI_", "HF_ENDPOINT"))})
 )
+(root / "app-argv.json").write_text(json.dumps(sys.argv[1:]))
 # Signal handlers first: the port files are the readiness signal, and a test
 # may signal the app the moment it sees them.
 if mode == "sigterm":
@@ -902,26 +903,82 @@ def test_the_e2e_environment_arms_the_seams_with_the_checkout_doubles(tmp_path):
     from src.core import build_flags
 
     env = launch.e2e_environment(
-        tmp_path, "http://127.0.0.1:4242", launch.REPO_ROOT, "/venv/bin/python"
+        tmp_path, "http://127.0.0.1:4242", launch.REPO_ROOT, "/venv/bin/python", "linux"
     )
     # The names the backend reads (one source: src/core/build_flags.py).
     assert launch.MOCK_INFERENCE_ARGV == build_flags.MOCK_INFERENCE_ARGV
     assert launch.MOCK_EMBEDDER_ARGV == build_flags.MOCK_EMBEDDER_ARGV
+    assert launch.MOCK_MLX_SERVER == build_flags.MOCK_MLX_SERVER
+    assert launch.MOCK_MLX_EMBEDDER == build_flags.MOCK_MLX_EMBEDDER
     inference = json.loads(env[build_flags.MOCK_INFERENCE_ARGV])
     embedder = json.loads(env[build_flags.MOCK_EMBEDDER_ARGV])
     assert inference == ["/venv/bin/python", str(launch.REPO_ROOT / launch.MOCK_SERVER)]
     assert embedder == ["/venv/bin/python", str(launch.REPO_ROOT / launch.EMBEDDING_DOUBLE)]
     assert (launch.REPO_ROOT / launch.MOCK_SERVER).is_file()
     assert (launch.REPO_ROOT / launch.EMBEDDING_DOUBLE).is_file()
-    # The MLX seams belong to the macOS run, which is not on pull requests.
+    # The MLX seams belong to the macOS run (below).
     assert build_flags.MOCK_MLX_SERVER not in env
     assert build_flags.MOCK_MLX_EMBEDDER not in env
+    assert env["ERUDI_E2E_ENGINE"] == "llama"
+    assert "ERUDI_FORCE_CPU" not in env  # the launch's default, which a caller may set
     control = pathlib.Path(env["ERUDI_MOCK_CONTROL_DIR"])
     assert control == tmp_path / "mock-control"
     assert control.is_dir()
     # Every Hugging Face request goes to the mock the launcher started.
     assert env["HF_ENDPOINT"] == "http://127.0.0.1:4242"
     assert env["ERUDI_DISABLE_AUTOUPDATE"] == "1"
+
+
+def test_the_macos_e2e_environment_runs_the_mlx_engine_on_the_mlx_seams(tmp_path):
+    # Apple silicon runs the MLX engine, the one a Mac user gets: the MLX
+    # seams run the checkout's mock (in its mlx and mlx-embeddings modes) in
+    # the MLX child, the processor engine is not forced, and the suite is
+    # told which engine it drives (the fixtures it installs follow it).
+    from src.core import build_flags
+
+    env = launch.e2e_environment(
+        tmp_path, "http://127.0.0.1:4242", launch.REPO_ROOT, "/venv/bin/python", "darwin"
+    )
+    mock = str(launch.REPO_ROOT / launch.MOCK_SERVER)
+    assert env[build_flags.MOCK_MLX_SERVER] == mock
+    assert env[build_flags.MOCK_MLX_EMBEDDER] == mock
+    assert build_flags.MOCK_INFERENCE_ARGV not in env
+    assert build_flags.MOCK_EMBEDDER_ARGV not in env
+    assert env["ERUDI_FORCE_CPU"] == ""
+    assert env["ERUDI_E2E_ENGINE"] == "mlx"
+    assert env["HF_ENDPOINT"] == "http://127.0.0.1:4242"
+    assert env["ERUDI_DISABLE_AUTOUPDATE"] == "1"
+
+
+def test_the_macos_e2e_launch_overrides_a_forced_processor_engine(tmp_path, monkeypatch, capsys):
+    command, seen_file = _command(tmp_path)
+    monkeypatch.setenv("ERUDI_FORCE_CPU", "1")
+    code, result, _ = _run_main(
+        tmp_path, monkeypatch, "sigterm", platform="darwin", extra=["--e2e"], command=command
+    )
+    assert code == 0, result
+    app_env = json.loads((tmp_path / "root" / "app-env.json").read_text())
+    for env in (app_env, json.loads(seen_file.read_text())):
+        assert env["ERUDI_FORCE_CPU"] == ""
+        assert env["ERUDI_E2E_ENGINE"] == "mlx"
+        assert "ERUDI_MOCK_INFERENCE_ARGV" not in env
+    assert "ERUDI_FORCE_CPU overridden" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("platform", "mode", "mock_keychain"), [("darwin", "sigterm", True), ("linux", "close", False)]
+)
+def test_a_macos_launch_never_reads_the_login_keychain(
+    tmp_path, monkeypatch, platform, mode, mock_keychain
+):
+    # Chromium reads its cookie key from the login keychain: an item another
+    # Erudi created makes macOS ask, and until the prompt is answered the
+    # window sends no request and the app ignores SIGTERM. The mock keychain
+    # keeps every launch of this script away from it.
+    code, result, _ = _run_main(tmp_path, monkeypatch, mode, platform=platform)
+    assert code == 0, result
+    argv = json.loads((tmp_path / "root" / "app-argv.json").read_text())
+    assert ("--use-mock-keychain" in argv) is mock_keychain
 
 
 def test_the_e2e_flag_puts_the_environment_on_the_app_and_the_suite(tmp_path, monkeypatch):

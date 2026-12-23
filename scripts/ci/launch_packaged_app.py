@@ -109,6 +109,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 # tests hold these names to it) and the doubles they start, in the checkout.
 MOCK_INFERENCE_ARGV = "ERUDI_MOCK_INFERENCE_ARGV"
 MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
+MOCK_MLX_SERVER = "ERUDI_MOCK_MLX_SERVER"
+MOCK_MLX_EMBEDDER = "ERUDI_MOCK_MLX_EMBEDDER"
+# The engine the end-to-end run drives, for the suite (the fixtures it
+# installs follow it): `mlx` on macOS, `llama` (the llama.cpp engines) elsewhere.
+E2E_ENGINE = "ERUDI_E2E_ENGINE"
+# Chromium's switch that keeps the app away from the login keychain (macOS).
+MOCK_KEYCHAIN_SWITCH = "--use-mock-keychain"
 MOCK_SERVER = pathlib.Path("tools/inference-mock/mock_server.py")
 EMBEDDING_DOUBLE = pathlib.Path("backend/tests/fixtures/fake_llama_embedding_server.py")
 # The Hub every Hugging Face request of the app goes to (HF_ENDPOINT): the
@@ -783,21 +790,37 @@ def control_dir(data_root) -> pathlib.Path:
     return control
 
 
-def e2e_environment(data_root, hf_endpoint, repo_root=REPO_ROOT, python=sys.executable) -> dict:
+def e2e_environment(
+    data_root, hf_endpoint, repo_root=REPO_ROOT, python=sys.executable, platform=None
+) -> dict:
     """The end-to-end environment (`--e2e`) for an app under `data_root`.
 
-    The chat seam starts the inference mock in llama mode and the embedding
-    seam the embedding double, both with `python` (it must import `tokenizers`
-    for the double: the build venv does). `hf_endpoint` is the Hugging Face
-    mock's (`start_hf_mock`).
+    On Windows and Linux the app runs a llama.cpp engine: the chat seam starts
+    the inference mock in llama mode and the embedding seam the embedding
+    double, both with `python` (it must import `tokenizers` for the double:
+    the build venv does). On macOS (`platform`, this machine's by default) it
+    runs the MLX engine, the one a Mac user gets: the processor engine is not
+    forced, and the MLX seams run the inference mock, in its mlx mode for the
+    chat and its mlx-embeddings mode for the knowledge base, inside the
+    frozen MLX child. `ERUDI_E2E_ENGINE` tells the suite which engine it
+    drives. `hf_endpoint` is the Hugging Face mock's (`start_hf_mock`).
     """
-    return {
-        MOCK_INFERENCE_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / MOCK_SERVER)]),
-        MOCK_EMBEDDER_ARGV: json.dumps([python, str(pathlib.Path(repo_root) / EMBEDDING_DOUBLE)]),
+    repo_root = pathlib.Path(repo_root)
+    env = {
         "ERUDI_MOCK_CONTROL_DIR": str(control_dir(data_root)),
         "HF_ENDPOINT": hf_endpoint,
         "ERUDI_DISABLE_AUTOUPDATE": "1",
     }
+    if (platform or PLATFORM) == "darwin":
+        env[MOCK_MLX_SERVER] = str(repo_root / MOCK_SERVER)
+        env[MOCK_MLX_EMBEDDER] = str(repo_root / MOCK_SERVER)
+        env["ERUDI_FORCE_CPU"] = ""
+        env[E2E_ENGINE] = "mlx"
+    else:
+        env[MOCK_INFERENCE_ARGV] = json.dumps([python, str(repo_root / MOCK_SERVER)])
+        env[MOCK_EMBEDDER_ARGV] = json.dumps([python, str(repo_root / EMBEDDING_DOUBLE)])
+        env[E2E_ENGINE] = "llama"
+    return env
 
 
 def start_hf_mock(data_root, repo_root=REPO_ROOT, python=sys.executable) -> tuple:
@@ -983,16 +1006,17 @@ def _launch(args, data_root, result) -> dict:
 
     env = dict(os.environ)
     env["ERUDI_DATA_ROOT"] = str(data_root)
-    env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner
-    env.setdefault("ERUDI_LOG_LEVEL", "DEBUG")
     if args.e2e:
-        # The run is what the specs assume (mocked, offline, no updater): these
-        # values replace the caller's. The log names the variable, never the
-        # value it replaced (an endpoint or an argv may carry a token).
+        # The run is what the specs assume (mocked, offline, no updater, the
+        # engine of the OS): these values replace the caller's. The log names
+        # the variable, never the value it replaced (an endpoint or an argv
+        # may carry a token).
         for name, value in e2e_environment(data_root, result["hf_endpoint"]).items():
             if env.get(name) not in (None, value):
                 log(f"{name} overridden for the end-to-end run")
             env[name] = value
+    env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner
+    env.setdefault("ERUDI_LOG_LEVEL", "DEBUG")
 
     xvfb = None
     if args.xvfb:
@@ -1005,6 +1029,11 @@ def _launch(args, data_root, result) -> dict:
             return result
 
     command = [args.exe, *args.arg, "--remote-debugging-port=0"]
+    if PLATFORM == "darwin":
+        # Chromium reads its cookie key from the login keychain; an item an
+        # Erudi signed otherwise created makes macOS ask, and until the prompt
+        # is answered the window sends no request and the app ignores SIGTERM.
+        command.append(MOCK_KEYCHAIN_SWITCH)
     proc = None
     try:
         # Only this launch's files and lines count: Chromium writes its port

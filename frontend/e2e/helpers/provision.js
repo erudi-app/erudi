@@ -114,6 +114,47 @@ export async function provisionModel(
   return row;
 }
 
+export class EmbeddingModelError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "EmbeddingModelError";
+  }
+}
+
+const EMBEDDING_STATUS = "/knowledge_base/embedding-model/status";
+
+/**
+ * The knowledge base's embedding model, available: on Windows and Linux it
+ * ships with the app; on macOS it is downloaded on demand, which the gate of
+ * the Knowledge Base pages asks a user for (`POST
+ * /knowledge_base/embedding-model/download`, from the Hugging Face mock).
+ * Answers the final status; throws `EmbeddingModelError` when the download
+ * fails or outlasts `timeoutMs`. download.spec.js and kb.spec.js drive the
+ * gate itself; a spec that only needs an assistant calls this.
+ * @param {ReturnType<import("./backendApi").createBackendApi>} api
+ * @param {{timeoutMs?: number, intervalMs?: number}} [options]
+ */
+export async function provideEmbeddingModel(api, { timeoutMs = 60000, intervalMs = 250 } = {}) {
+  let status = await api.get(EMBEDDING_STATUS);
+  if (status.available) return status;
+  await api.post("/knowledge_base/embedding-model/download", {});
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    status = await api.get(EMBEDDING_STATUS);
+    if (status.available) return status;
+    if (status.error && !status.downloading) {
+      throw new EmbeddingModelError(`the embedding model download failed: ${status.error}`);
+    }
+    if (Date.now() >= deadline) {
+      throw new EmbeddingModelError(
+        `the embedding model is not available after ${timeoutMs} ms` +
+          ` (downloading=${status.downloading})`
+      );
+    }
+    await sleep(intervalMs);
+  }
+}
+
 export class KnowledgeBaseFailedError extends Error {
   constructor(llmId, status) {
     super(
@@ -135,7 +176,9 @@ export class KnowledgeBaseFailedError extends Error {
  * `kb_mode.plan_turn`, #129): a turn has tool steps only on an assistant whose
  * model carries tools (`supports_tools` and `supports_tools_wire`, inherited
  * from its base), which then gets the calculator and the knowledge-base
- * search. Throws when the job fails, and when the assistant would carry none.
+ * search. The embedding model is provided first, as the Create Assistant page
+ * asks a Mac user to (`provideEmbeddingModel`). Throws when the job fails, and
+ * when the assistant would carry none.
  * @param {ReturnType<import("./backendApi").createBackendApi>} api
  * @param {{id: number}} baseModel
  * @param {{name: string, paths: string[], timeoutMs?: number, intervalMs?: number}} options
@@ -145,6 +188,7 @@ export async function provisionKnowledgeBaseAssistant(
   baseModel,
   { name, paths, timeoutMs = 120000, intervalMs = 250 }
 ) {
+  await provideEmbeddingModel(api, { timeoutMs, intervalMs });
   const created = await api.post("/knowledge_base/create", {
     selectedModel: baseModel.id,
     modelName: name,

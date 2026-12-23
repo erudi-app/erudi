@@ -16,6 +16,7 @@ import {
   turnRequests,
 } from "./helpers/conversation";
 import { readE2eEnvironment } from "./helpers/environment";
+import { HF_FIXTURES } from "./helpers/hfFixtures";
 import { readJournal } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
 import { provisionModel } from "./helpers/provision";
@@ -66,7 +67,7 @@ onLaunch(launch, 1, () => {
   }) => {
     const model = await provisionModel(api);
     const weights = filesUnder(model.link);
-    expect(Object.keys(weights).some((name) => name.endsWith(".gguf"))).toBe(true);
+    expect(Object.keys(weights)).toEqual(expect.arrayContaining(HF_FIXTURES.reference.weights));
 
     const conversationId = await startConversation(appPage, model.id, BEFORE);
     const answer = answers(appPage).last();

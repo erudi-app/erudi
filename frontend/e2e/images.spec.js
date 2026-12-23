@@ -12,14 +12,15 @@
  * The messages with images are sent through the API (the window's file
  * picker is the OS's), as the window posts them: the data URL and the picked
  * file. On Windows and Linux the app runs llama.cpp and the vision fixture is
- * a GGUF with its projector; the one-image family is an MLX one (mlx-vlm's
- * single-image models), so CH-I4 runs on macOS only, where the app runs the
- * MLX engine: in the macOS end-to-end run at the release tag (E6), never in a
- * job on a pull request.
+ * a GGUF with its Qwen2-VL projector; on macOS it runs the MLX engine and the
+ * vision fixture is a Qwen2-VL snapshot, which costs an image the same
+ * tokens. The one-image family is an MLX one (mlx-vlm's single-image
+ * models), so CH-I4 runs on the MLX engine only: in the macOS end-to-end run
+ * at the release tag (`e2e-mac`), never in a job on a pull request.
  */
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { HF_FIXTURES } from "./helpers/hfFixtures";
+import { E2E_ENGINE, HF_FIXTURES } from "./helpers/hfFixtures";
 import { png, queryWithImage } from "./helpers/images";
 import { readJournal, releaseHold, waitForHold } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
@@ -28,11 +29,9 @@ import { expect, test } from "./fixtures";
 
 test.describe.configure({ mode: "serial" });
 
-// The packaged app runs the MLX engine on macOS, llama.cpp elsewhere.
-const ON_MLX = process.platform === "darwin";
-
 // 448 x 448 is sent at 224 x 224 (half each side): 8 x 8 cells of 28 pixels
-// on the vision fixture's projector (Qwen2-VL, 14-pixel patches merged 2 x 2).
+// on the vision fixture's Qwen2-VL (14-pixel patches merged 2 x 2), the GGUF's
+// projector or the MLX snapshot's configuration.
 const SIDE = 448;
 const FORMULA_TOKENS = 64;
 const RED = png(SIDE, SIDE, [200, 30, 30]);
@@ -42,7 +41,9 @@ let model = null;
 
 const rows = async (api, id) => (await api.get(`/conversations/${id}`)).messages;
 const imagesIn = (text) => (text.match(/<image_url>/g) || []).length;
-const userLines = (echo) => echo.split("\n").filter((line) => / user: /.test(line));
+// The request's own user messages: an earlier echo the history carries back
+// as an answer holds user lines (and images) of its own, never at a line start.
+const userLines = (echo) => echo.split("\n").filter((line) => /^#\d+ user: /.test(line));
 
 /** The stored rows once there are `count` of them and the last is an answer. */
 async function storedRows(api, id, count) {
@@ -70,8 +71,6 @@ async function send(api, e2e, id, question, image, count) {
 }
 
 test.describe("a model that sees images", () => {
-  test.skip(ON_MLX, "the vision fixture is a GGUF: llama.cpp engines only");
-
   test("installed through the download path", async ({ api }) => {
     model = await provisionModel(api, { fixture: HF_FIXTURES.vision });
     expect(model.supports_vision).toBe(true);
@@ -173,10 +172,10 @@ test.describe("a model that sees images", () => {
 });
 
 test.describe("a family that reads one image per request", () => {
-  test.skip(!ON_MLX, "mlx-vlm's single-image families: the MLX engine (macOS) only");
+  test.skip(E2E_ENGINE !== "mlx", "mlx-vlm's single-image families: the MLX engine (macOS) only");
 
   test("only the last image goes, and the turns stay healthy (CH-I4)", async ({ api, e2e }) => {
-    const oneImage = await provisionModel(api, { fixture: HF_FIXTURES.mlxOneImage });
+    const oneImage = await provisionModel(api, { fixture: HF_FIXTURES.oneImage });
     expect(oneImage.supports_vision).toBe(true);
     const id = await newConversation(api, oneImage);
     await send(api, e2e, id, "First photo [MOCK:tokens=2]", RED, 2);
@@ -186,8 +185,8 @@ test.describe("a family that reads one image per request", () => {
 
     for (const echo of [second.at(-1).content, third.at(-1).content]) {
       expect(echo.startsWith("[echo-history]")).toBe(true);
-      expect(imagesIn(echo)).toBe(1);
       const users = userLines(echo);
+      expect(imagesIn(users.join("\n"))).toBe(1);
       expect(users[0]).toContain("First photo [mock:tokens=2] [image]");
       expect(users[1]).toContain('"Second photo [mock:echo-history]" + <image_url>');
     }

@@ -16,7 +16,7 @@ through its seams, which a release build does not carry
 |---|---|
 | `mock_server.py` | the mock: llama, mlx and mlx-embeddings modes, `--list-devices` |
 | `make_fixture_gguf.py` | four GGUF model folders (`template`, `no-template`, `mistral`, `vision`) |
-| `make_fixture_mlx.py` | an MLX model snapshot (`text`, `one-image`) |
+| `make_fixture_mlx.py` | an MLX model snapshot (`text`, `vision`, `one-image`, `mistral`) |
 | `CONTRACT` | the hash of the engine wire contract the mock implements |
 | `hf_mock_server.py` | the Hugging Face mock: the Hub surface the app downloads from, served from these fixtures ([below](#the-hugging-face-mock)) |
 
@@ -342,7 +342,7 @@ only use 1 image.`
 
 ```bash
 python tools/inference-mock/make_fixture_gguf.py <out-dir> [variant ...]
-python tools/inference-mock/make_fixture_mlx.py <out-dir> [text|one-image]
+python tools/inference-mock/make_fixture_mlx.py <out-dir> [text|vision|one-image|mistral]
 ```
 
 Both write the same bytes on every run and every OS. Each model is under 1 MB
@@ -357,7 +357,13 @@ and its weights are zeros. The GGUF tensors are float16 (`general.file_type`
 | GGUF `mistral` | the Mistral v0.3 template | tools on; strict alternation (the runner inserts an empty assistant message between two user messages); tool-call ids of 9 characters |
 | GGUF `vision` | the `template` model and `mmproj-erudi-fixture-vision-f16.gguf` (a `clip` GGUF: projector type `qwen2vl_merger`, patch size 14) | tools on, vision on; an image costs llama.cpp's Qwen2-VL count (one token per 28 x 28 cell, 8 to 4096), the family `gguf:qwen2vl_merger:grid:28:8:4096` |
 | MLX `text` | `config.json`, `tokenizer.json`, `tokenizer_config.json`, `model.safetensors`, `README.md` | trained window 4096, tools on, mlx-vlm parser `json_tools`, no vision |
-| MLX `one-image` | the same snapshot, its `config.json` a LLaVA 1.6 (`model_type: llava_next`, a `vision_config`) | as `text`, vision on; mlx-vlm serves it one image per request, so Erudi sends it the last image only and the mock refuses a second |
+| MLX `vision` | the same snapshot, its `config.json` a Qwen2-VL (`model_type: qwen2_vl`, a `vision_config` with 14-pixel patches merged 2 x 2) | as `text`, vision on, every image of a request; an image costs what the GGUF `vision` projector's does (one token per 28 x 28 cell) |
+| MLX `one-image` | the same snapshot, its `config.json` a LLaVA 1.6 (`model_type: llava_next`, a `vision_config` whose 4 heads divide its width, as the real config class requires) | as `text`, vision on; mlx-vlm serves it one image per request, so Erudi sends it the last image only and the mock refuses a second |
+| MLX `mistral` | a `mistral` snapshot whose `tokenizer_config.json` carries the GGUF `mistral` template, its vocabulary the Mistral special tokens | tools on, mlx-vlm parser `mistral`; strict alternation and 9-character tool-call ids, as the GGUF `mistral` |
+
+`make_fixture_mlx.build(out_dir, variant, size)` pads the weights to exactly
+`size` bytes with one more zero tensor (`erudi.padding`), so the file stays a
+valid safetensors: the slow MLX repository below.
 
 Each GGUF is a `qwen2` header: 2 blocks, a 4096-token trained window, 64-wide
 embeddings and 4 heads (2 KV heads). The CPU engine sizes its window from that
@@ -405,8 +411,12 @@ do.
 | `erudi-e2e/Erudi-Fixture-NoTemplate-GGUF`, `-Mistral-GGUF` | the `no-template` and `mistral` GGUFs | |
 | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF` | the `template` model | the first `--rate-limited-requests` GETs of its weights on `/resolve` answer 429 (`Retry-After: 1`, `RateLimit: "resolvers";r=0;t=1`), then they are served |
 | `erudi-e2e/Erudi-Fixture-Slow-GGUF` | the `template` model padded with zeros to 12 MiB | the first range of a transfer of its weights that does not start at byte 0 holds on the token `hf-slow` |
-| `erudi-e2e/Erudi-Fixture-MLX` | the MLX snapshot | |
+| `erudi-e2e/Erudi-Fixture-MLX` | the MLX `text` snapshot: the MLX engine's reference model | |
+| `erudi-e2e/Erudi-Fixture-Vision-MLX` | the `vision` MLX snapshot | |
 | `erudi-e2e/Erudi-Fixture-OneImage-MLX` | the `one-image` MLX snapshot | |
+| `erudi-e2e/Erudi-Fixture-Mistral-MLX` | the `mistral` MLX snapshot | |
+| `erudi-e2e/Erudi-Fixture-RateLimited-MLX` | the `text` snapshot | as `Erudi-Fixture-RateLimited-GGUF`, on its `model.safetensors` |
+| `erudi-e2e/Erudi-Fixture-Slow-MLX` | the `text` snapshot, its weights padded to 12 MiB | as `Erudi-Fixture-Slow-GGUF`, on its `model.safetensors` |
 | `intfloat/multilingual-e5-small` | a fake e5 snapshot: the seven files `embedding_model.REQUIRED_FILES` lists, small and recognisably fake | |
 
 The slow model is three of fsspec's 4 MiB reads: the download reads its first
