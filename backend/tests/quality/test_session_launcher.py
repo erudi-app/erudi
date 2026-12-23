@@ -551,6 +551,44 @@ def test_a_pid_that_names_another_process_by_kill_time_is_left_alone(monkeypatch
 
 
 @pytest.mark.unit
+def test_the_backend_is_killed_even_when_a_descendant_s_kill_fails(monkeypatch):
+    def failing(pid):
+        raise OSError("kernel32 unavailable")
+
+    monkeypatch.setattr(launcher, "list_processes", _stale_machine)
+    _on_windows(monkeypatch, outcome=failing)
+    backend = launcher.BackendProcess(["x"], {}, Path("log"), Path("."))
+    backend.proc = _HeldChild()
+    with pytest.raises(OSError):
+        backend.kill_tree()
+    assert backend.proc.killed  # the root, through its handle, whatever came before
+
+
+@pytest.mark.unit
+def test_an_identified_tree_kill_reaches_its_root_even_when_a_leaf_s_kill_fails(monkeypatch):
+    def failing_leaf(pid):
+        if pid == 602:
+            raise OSError("kernel32 unavailable")
+        return "killed"
+
+    killed = _on_windows(monkeypatch, outcome=failing_leaf)
+    identity = {"pid": 600, "started": _at("10:00:00")}
+    with pytest.raises(OSError):
+        kill_identified(identity, procs=_stale_machine(), tree=True)
+    assert killed[-1] == 600
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("outcome", ["other", "denied", "gone"])
+def test_a_refused_kill_is_never_reported_as_a_kill(monkeypatch, outcome):
+    """The CLI writes 'killed by identity' from this answer."""
+    _on_windows(monkeypatch, outcome=outcome)
+    identity = {"pid": 600, "started": _at("10:00:00")}
+    assert kill_identified(identity, procs=_stale_machine()) is False
+    assert kill_identified(identity, procs=_stale_machine(), tree=True) is False
+
+
+@pytest.mark.unit
 def test_a_windows_creation_time_reads_as_the_listing_s_epoch():
     # 2026-12-13T10:00:00.5Z as a FILETIME: 100 ns ticks since 1601-01-01.
     ticks = (calendar.timegm((2026, 12, 13, 10, 0, 0)) + 11644473600) * 10**7 + 5 * 10**6

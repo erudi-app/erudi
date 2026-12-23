@@ -7,8 +7,9 @@ those events, never a port it guessed. It stops the backend the way Electron
 does (`frontend/src/utils/backendShutdown.js`): it closes the backend's stdin
 (`ERUDI_WATCH_STDIN=1`), waits as long as Electron waits
 (`backend/tests/fixtures/shutdown_budget.json`), then kills the process group
-its start created (on Windows the backend through its handle, then its
-descendants by start time, never `taskkill /T`: see `_tree`).
+its start created (on Windows its descendants by start time, leaves first,
+each through a handle checked against its start, then the backend last
+through its own handle; never `taskkill /T`: see `_tree`).
 
 Afterwards nothing the backend started may still run (`sweep`). An orphan is:
 1. a process still alive with the identity (pid and start time) of one of
@@ -261,13 +262,15 @@ def is_running(identity: dict[str, Any] | None) -> bool | None:
     return any(p.pid == identity["pid"] and p.started == identity["started"] for p in procs)
 
 
-def _kill_pid(pid: int) -> None:
+def _kill_pid(pid: int) -> bool:
     """One process by its number, never its group nor its tree (POSIX only:
-    Windows kills go through a handle, `_win_terminate`)."""
+    Windows kills go through a handle, `_win_terminate`). False when it was
+    already gone."""
     try:
         os.kill(pid, signal.SIGKILL)
     except OSError:
-        pass  # already gone: what the kill wanted
+        return False  # already gone: what the kill wanted
+    return True
 
 
 # How far a handle's creation time may sit from the listing's start time:
@@ -291,44 +294,75 @@ def _win_terminate(pid: int, started: float | None) -> str:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    process_terminate, query_limited, error_invalid_parameter = 0x0001, 0x1000, 87
-    handle = kernel32.OpenProcess(process_terminate | query_limited, False, pid)
+    kernel32 = _kernel32()
+    access = 0x0001 | 0x1000 | 0x00100000  # TERMINATE, QUERY_LIMITED, SYNCHRONIZE
+    error_invalid_parameter, error_access_denied, still_active = 87, 5, 259
+    handle = kernel32.OpenProcess(access, False, pid)
     if not handle:
         gone = ctypes.get_last_error() == error_invalid_parameter
         return "gone" if gone else "denied"
+
+    def exited() -> bool:
+        return kernel32.WaitForSingleObject(handle, 0) == 0  # WAIT_OBJECT_0
+
     try:
         times = [wintypes.FILETIME() for _ in range(4)]
         if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
             return "denied"
         code = wintypes.DWORD()
-        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:
-            return "gone"  # exited (259: STILL_ACTIVE); its object outlives it
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != still_active:
+            return "gone"  # exited; its object outlives it
         created = _filetime_epoch(times[0].dwHighDateTime, times[0].dwLowDateTime)
         if started is None or abs(created - started) > _SAME_START_S:
             return "other"
-        if not kernel32.TerminateProcess(handle, 1):
-            return "denied"
-        return "killed"
+        if kernel32.TerminateProcess(handle, 1):
+            return "killed"
+        # A process that exits while it is being terminated answers access
+        # denied: it is gone, not refused.
+        denied = ctypes.get_last_error() == error_access_denied
+        return "gone" if denied and exited() else "denied"
     finally:
         kernel32.CloseHandle(handle)
 
 
-def _kill(proc: Proc) -> None:
+def _kernel32():
+    """kernel32 with the signatures `_win_terminate` calls (a HANDLE is
+    pointer-wide: never let ctypes default it to a C int)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    signatures = {
+        "OpenProcess": (wintypes.HANDLE, (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)),
+        "GetProcessTimes": (
+            wintypes.BOOL,
+            (wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4),
+        ),
+        "GetExitCodeProcess": (wintypes.BOOL, (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))),
+        "TerminateProcess": (wintypes.BOOL, (wintypes.HANDLE, wintypes.UINT)),
+        "WaitForSingleObject": (wintypes.DWORD, (wintypes.HANDLE, wintypes.DWORD)),
+        "CloseHandle": (wintypes.BOOL, (wintypes.HANDLE,)),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        function = getattr(kernel32, name)
+        function.restype, function.argtypes = restype, argtypes
+    return kernel32
+
+
+def _kill(proc: Proc) -> str:
     """One listed process, never its group nor its tree: on Windows through
     a handle whose creation time must be the listed start (else refused and
     written on stderr; a process already gone is skipped); on POSIX by its
-    number, which the session checked against the listing just before."""
+    number, which the session checked against the listing just before.
+    `killed`, `gone`, `other` or `denied` (`_win_terminate`)."""
     if os.name != "nt":
-        _kill_pid(proc.pid)
-        return
+        return "killed" if _kill_pid(proc.pid) else "gone"
     outcome = _win_terminate(proc.pid, start_epoch(proc.started))
     if outcome == "other":
         report_refused("a kill: its pid names another process now", [proc])
     elif outcome == "denied":
         report_refused("a kill: the system denied it", [proc])
+    return outcome
 
 
 def _tree(root: Proc, procs: list[Proc], refused: list[Proc] | None = None) -> list[Proc]:
@@ -385,7 +419,8 @@ def kill_identified(
     floor: float | None = None,
 ) -> bool:
     """Kill the process only when its pid still names the process identified
-    (pid and start time, in `procs` or a fresh listing); True when killed.
+    (pid and start time, in `procs` or a fresh listing); True only when that
+    process was killed (not when it was gone, refused or denied).
 
     `own_group`: the backend, which leads the group its start created
     (POSIX), goes with that group; never used on another process. `tree`: its
@@ -417,12 +452,16 @@ def kill_identified(
         except OSError:
             pass  # not a group leader any more: the process alone below
     refused: list[Proc] = []
-    # Leaves first, the root last: on Windows a root killed first takes the
-    # processes of its job object with it, and their pids are free again.
-    for proc in reversed(_tree(match[0], procs, refused) if tree else match):
-        _kill(proc)
-    report_refused("a tree kill: it started before its recorded parent", refused)
-    return True
+    descendants = _tree(match[0], procs, refused)[1:] if tree else []
+    try:
+        # Leaves first, the root last: on Windows a root killed first takes
+        # the processes of its job object with it, and their pids are free.
+        for proc in reversed(descendants):
+            _kill(proc)
+        report_refused("a tree kill: it started before its recorded parent", refused)
+    finally:
+        outcome = _kill(match[0])
+    return outcome == "killed"
 
 
 def requester_lineage() -> list[int] | None:
@@ -813,14 +852,16 @@ class BackendProcess:
                 print(f"session: hard kill of the backend alone: {exc}", file=sys.stderr)
                 procs = []
             root = next((proc for proc in procs if proc.pid == self.proc.pid), None)
-            if root is not None:
-                refused: list[Proc] = []
-                # Leaves first: the backend's job object would take them all
-                # with it, and their freed pids could be anyone's by the kill.
-                for proc in reversed(_tree(root, procs, refused)[1:]):
-                    _kill(proc)
-                report_refused("a tree kill: it started before its recorded parent", refused)
-            self.proc.kill()  # the root last, through the handle this process holds
+            try:
+                if root is not None:
+                    refused: list[Proc] = []
+                    # Leaves first: the backend's job object would take them
+                    # all with it, and their freed pids could be anyone's.
+                    for proc in reversed(_tree(root, procs, refused)[1:]):
+                        _kill(proc)
+                    report_refused("a tree kill: it started before its recorded parent", refused)
+            finally:
+                self.proc.kill()  # the root last, through the handle this process holds
             return
         try:
             os.killpg(self.proc.pid, signal.SIGKILL)  # the group its start created
