@@ -20,6 +20,8 @@ import urllib.request
 import pytest
 import yaml
 
+from tests._helpers import LoopbackHTTPServer
+
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location(
     "launch_packaged_app", _ROOT / "scripts" / "ci" / "launch_packaged_app.py"
@@ -51,7 +53,7 @@ class _Server:
             def log_message(self, *a):
                 pass
 
-        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
@@ -417,7 +419,7 @@ def test_close_pages_over_plain_http_closes_every_page_target():
         def log_message(self, *a):
             pass
 
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    httpd = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         launch.close_pages(httpd.server_address[1])
@@ -481,7 +483,7 @@ def test_run_reports_a_launch_that_cannot_start(tmp_path):
 # the files Electron and main.js write, and a quit trigger chosen by FAKE_MODE:
 # close = GET /json/close/<id>, sigterm = SIGTERM, deaf = nothing but a kill.
 _FAKE_APP = """
-import http.server, json, os, pathlib, signal, sys, threading
+import http.server, json, os, pathlib, signal, socketserver, sys, threading
 root = pathlib.Path(os.environ["ERUDI_DATA_ROOT"])
 mode = os.environ["FAKE_MODE"]
 (root / "logs").mkdir(parents=True, exist_ok=True)
@@ -526,8 +528,13 @@ if mode == "sigterm":
     signal.signal(signal.SIGTERM, lambda *a: quit_event.set())
 if mode == "deaf" and hasattr(signal, "SIGTERM"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-cdp = http.server.HTTPServer(("127.0.0.1", 0), Cdp)
-health = http.server.HTTPServer(("127.0.0.1", 0), Health)
+class Server(http.server.HTTPServer):
+    def server_bind(self):
+        # No reverse DNS lookup: see tests/_helpers.py, _NoReverseLookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+cdp = Server(("127.0.0.1", 0), Cdp)
+health = Server(("127.0.0.1", 0), Health)
 for server in (cdp, health):
     threading.Thread(target=server.serve_forever, daemon=True).start()
 import time

@@ -46,6 +46,7 @@ import contextlib
 import hashlib
 import json
 import os
+import socketserver
 import sys
 import tempfile
 import threading
@@ -84,6 +85,14 @@ _ENV_CLEARED = (
     "ERUDI_MOCK_EMBEDDER_ARGV",
     "ERUDI_CTX",
 )
+
+
+class _Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 #: The llama.cpp chat spawns the contract records: engine, model folder
@@ -729,7 +738,7 @@ class _CaptureHandler(BaseHTTPRequestHandler):
 @contextlib.contextmanager
 def _capture_server() -> Iterator[str]:
     _CaptureHandler.recorded = []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _CaptureHandler)
+    server = _Server(("127.0.0.1", 0), _CaptureHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

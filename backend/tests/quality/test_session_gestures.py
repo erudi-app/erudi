@@ -6,7 +6,7 @@ about (a capability counts only when the app granted it to the row)."""
 import json
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -19,6 +19,7 @@ from tests.quality.session.api import (
     sentinel_request,
 )
 from tests.quality.session.state import SessionState
+from tests._helpers import LoopbackThreadingHTTPServer
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -106,7 +107,7 @@ class Backend:
                     return self._send(201, {"id": 12, "llm_id": body["llm_id"]})
                 return self._send(404, {"detail": "no"})
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
 
@@ -374,7 +375,7 @@ def test_a_stream_that_falls_silent_aborts_the_run(monkeypatch):
             self.wfile.flush()
             _time.sleep(3)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Silent)
+    server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Silent)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(api_module, "STREAM_TIMEOUT_S", 0.5)
     try:

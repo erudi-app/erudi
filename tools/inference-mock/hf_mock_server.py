@@ -65,6 +65,7 @@ import re
 import select
 import shutil
 import socket
+import socketserver
 import struct
 import sys
 import threading
@@ -626,6 +627,12 @@ class HfMockServer(ThreadingHTTPServer):
     """One thread per connection: a held transfer blocks nothing else."""
 
     daemon_threads = True
+
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, config: Config):
         self.config = config

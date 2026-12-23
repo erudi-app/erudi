@@ -26,7 +26,7 @@ are then checked against the pins:
 import hashlib
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -42,6 +42,7 @@ from tests.quality.session.provision import (
     load_model_specs,
     pinned_dir,
 )
+from tests._helpers import LoopbackThreadingHTTPServer
 
 REPO = "Qwen/Qwen3-1.7B-GGUF"
 REVISION = "90862c4b9d2787eaed51d12237eafdfe7c5f6077"
@@ -199,7 +200,7 @@ class FakeApp:
                 row.update(body)
                 return self._send(200, row)
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.api = BackendApi(f"http://127.0.0.1:{self._server.server_address[1]}")
 

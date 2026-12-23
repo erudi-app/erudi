@@ -12,7 +12,7 @@ switched to ready on that folder.
 
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 import pytest
 
@@ -28,6 +28,7 @@ from tests.quality.session.provision import (
     load_model_specs,
     pinned_dir,
 )
+from tests._helpers import LoopbackThreadingHTTPServer
 
 REPO = "Qwen/Qwen3-0.6B-GGUF"
 REVISION = "23749fefcc72300e3a2ad315e1317431b06b590a"
@@ -241,7 +242,7 @@ class _FakeApi:
                         return self._send(200, row)
                 return self._send(404, {"detail": "not found"})
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
 

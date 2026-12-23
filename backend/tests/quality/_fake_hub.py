@@ -10,7 +10,9 @@ reads as a connection cut mid-transfer.
 
 import hashlib
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+
+from tests._helpers import LoopbackThreadingHTTPServer
 
 
 def sha256(data: bytes) -> str:
@@ -55,7 +57,7 @@ class FakeHub:
                 if not head:
                     self.wfile.write(data[: len(data) // 2] if hub.truncate else data)
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
     @property

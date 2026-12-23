@@ -12,6 +12,9 @@ Imported explicitly by test files (not auto-discovered by pytest).
 
 from __future__ import annotations
 
+import http.server
+import socketserver
+
 
 def is_mlx_platform() -> bool:
     """Return True iff `BaseEngine.get_engine()` resolves to `MLX_Engine`."""
@@ -212,3 +215,26 @@ def isolate_mlx_runner(monkeypatch, *, real_buffer_cache: bool = False) -> None:
     for name in runner._IN_CHILD_PATCHES:
         monkeypatch.setattr(runner, name, lambda: True)
     monkeypatch.setattr(sys, "argv", list(sys.argv))
+
+
+class _NoReverseLookup:
+    """``http.server.HTTPServer.server_bind`` without its reverse DNS lookup.
+
+    The stock ``server_bind`` names the server with ``socket.getfqdn(host)``, a
+    PTR query that takes about 30 s on GitHub's hosted macOS runners
+    (actions/runner-images#8649) and that no test reads. Every HTTP server
+    the tests, the fixtures, the mocks and the tools start skips it;
+    ``tests/test_loopback_http_servers.py`` holds every one of them to it.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class LoopbackHTTPServer(_NoReverseLookup, http.server.HTTPServer):
+    pass
+
+
+class LoopbackThreadingHTTPServer(_NoReverseLookup, http.server.ThreadingHTTPServer):
+    pass

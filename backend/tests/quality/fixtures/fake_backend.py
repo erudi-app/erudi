@@ -30,6 +30,7 @@ does (`_cleanup_orphaned_models`): weights provisioned there would vanish.
 import json
 import os
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -55,6 +56,14 @@ WATCHED_ENV = (
     "ERUDI_NO_PARENT_WATCHDOG",
     "HF_TOKEN",
 )
+
+
+class _Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def emit(event):
@@ -177,7 +186,7 @@ def main():
         emit({"event": "startup_error", "code": "DATA_DIR_IN_USE", "message": "held"})
         sys.exit(1)
     boot()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
+    server = _Server(("127.0.0.1", 0), Api)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     emit({"event": "starting", "port": port, "data_path": str(DATA), "first_run": False})
