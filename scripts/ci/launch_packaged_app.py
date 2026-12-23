@@ -13,17 +13,21 @@ spawns that backend) and checks, in order:
      `Backend reported ready on port N` (`<root>/logs/erudi-backend.log`), and
      `/erudi/health/` answers there with `status` and `db` both `ok`;
   3. the app closes the way the OS closes it (page close on Windows and Linux,
-     SIGTERM, a non-forced `taskkill` on Windows), so main's `before-quit` stops
-     the backend and its PostgreSQL: the app log says `Stopping backend process
-     before quit`, the health route no longer answers and no `postmaster.pid` is
-     left under the data root. Every stage waits longer than Electron itself waits
-     for the backend (shutdown_budget.json), so an escalation never cuts the
-     backend's own shutdown short. An app that ignores every stage is killed
-     with its tree: its process group on POSIX; on Windows the app through
-     the handle this script holds, then its descendants as one process
-     listing shows them, each started no earlier than its parent and killed
-     by itself (never `taskkill /T`: Windows keeps a dead parent's pid in its
-     children's records, so an older process can name the app's pid).
+     SIGTERM, a non-forced `taskkill` of the app's pid alone on Windows: its
+     main process owns the windows and ends its own children), so main's
+     `before-quit` stops the backend and its PostgreSQL: the app log says
+     `Stopping backend process before quit`, the health route no longer
+     answers and no `postmaster.pid` is left under the data root. Every stage
+     waits longer than Electron itself waits for the backend
+     (shutdown_budget.json), so an escalation never cuts the backend's own
+     shutdown short. An app that ignores every stage is killed with its tree:
+     its process group on POSIX; on Windows its descendants as one process
+     listing shows them, each started no earlier than its parent, leaves
+     first, each through a handle whose creation time must be the listed
+     start, then the app through the handle this script holds (never
+     `taskkill /T`: Windows keeps a dead parent's pid in its children's
+     records, so an older process can name the app's pid; and never a pid by
+     its number: a pid one kill frees may name a new process by the next).
 
 Given a command after `--` (the end-to-end suite, frontend/e2e), the script runs
 it between steps 2 and 3, while the app is up, and hands it the app through the
@@ -308,7 +312,11 @@ def windows_processes() -> list:
     if done.returncode != 0:
         stderr = done.stderr.decode("utf-8", "replace").strip()[:300]
         raise OSError(f"powershell exited with code {done.returncode}: {stderr}")
-    return parse_windows_processes(done.stdout.decode("utf-8", "replace"))
+    procs = parse_windows_processes(done.stdout.decode("utf-8", "replace"))
+    if not any(p.pid == os.getpid() for p in procs):
+        # A script that broke must not pass for a machine without the app.
+        raise ValueError("the Windows process listing misses this very process")
+    return procs
 
 
 def windows_descendants(root: WinProc, procs: list) -> tuple:
@@ -333,32 +341,80 @@ def windows_descendants(root: WinProc, procs: list) -> tuple:
     return found, refused
 
 
+# How far a handle's creation time may sit from the listed start (the
+# listing truncates it to the millisecond).
+SAME_START_SECONDS = 0.01
+
+
+def filetime_epoch(high: int, low: int) -> float:
+    """A Windows FILETIME (100 ns ticks since 1601-01-01 UTC) in seconds
+    since the epoch."""
+    return ((high << 32) | low) / 10**7 - 11644473600
+
+
+def terminate_identified(pid: int, started) -> str:
+    """Terminate the process through a handle, only when that handle's
+    creation time is the listed start: a pid freed since the listing (the
+    app's processes die together, in one job object) may name any process by
+    the time of the kill, and a handle pins the process it names. `killed`,
+    `gone` (no such process, or exited), `other` (the pid names another
+    process now) or `denied`."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    process_terminate, query_limited, error_invalid_parameter = 0x0001, 0x1000, 87
+    handle = kernel32.OpenProcess(process_terminate | query_limited, False, pid)
+    if not handle:
+        gone = ctypes.get_last_error() == error_invalid_parameter
+        return "gone" if gone else "denied"
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return "denied"
+        code = wintypes.DWORD()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:
+            return "gone"  # exited (259: STILL_ACTIVE); its object outlives it
+        created = filetime_epoch(times[0].dwHighDateTime, times[0].dwLowDateTime)
+        if started is None or abs(created - started) > SAME_START_SECONDS:
+            return "other"
+        if not kernel32.TerminateProcess(handle, 1):
+            return "denied"
+        return "killed"
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _describe(proc) -> str:
+    return f"pid={proc.pid} ppid={proc.ppid} started={proc.started} command={proc.command[:300]}"
+
+
 def _kill_tree_windows(proc) -> None:
-    """Never `taskkill /T`, which follows recorded parent pids alone: the app
-    through the handle this script holds, then its descendants as one listing
-    shows them, each killed by itself. Without a listing, the app alone."""
+    """Never `taskkill /T`, which follows recorded parent pids alone, and
+    never a pid by its number: the app's descendants as one listing shows
+    them, each started no earlier than its parent, leaves first, each
+    through a handle checked against its listed start (a process already
+    gone is skipped); then the app, through the handle this script holds.
+    Without a listing, the app alone."""
     try:
         procs = windows_processes()
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         log(f"no process listing before the hard kill ({error}): killing the app alone")
         procs = []
     root = next((p for p in procs if p.pid == proc.pid), None)
+    if root is not None:
+        found, refused = windows_descendants(root, procs)
+        for child in reversed(found):
+            outcome = terminate_identified(child.pid, child.started)
+            if outcome == "other":
+                log(f"refused a kill, its pid names another process now: {_describe(child)}")
+            elif outcome == "denied":
+                log(f"refused a kill, the system denied it: {_describe(child)}")
+        for child in refused:
+            log(f"refused a tree kill, started before its recorded parent: {_describe(child)}")
     proc.kill()
-    if root is None:
-        return
-    found, refused = windows_descendants(root, procs)
-    for child in found:
-        subprocess.run(
-            ["taskkill", "/F", "/PID", str(child.pid)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    for child in refused:
-        log(
-            f"refused a tree kill, started before its recorded parent: pid={child.pid} "
-            f"ppid={child.ppid} started={child.started} command={child.command[:300]}"
-        )
 
 
 def kill_tree(proc) -> None:
@@ -397,9 +453,11 @@ def close_pages(cdp_port: int) -> None:
 
 def _taskkill(proc) -> None:
     # No /F: a close request, not a termination (a hard kill would skip the
-    # backend's lifespan).
+    # backend's lifespan). No /T: the app alone, whose main process owns the
+    # windows and ends its own children; a tree by recorded parent pids could
+    # reach a process that only names a pid reused since.
     subprocess.run(
-        ["taskkill", "/PID", str(proc.pid), "/T"],
+        ["taskkill", "/PID", str(proc.pid)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
