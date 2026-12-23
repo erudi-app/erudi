@@ -52,7 +52,7 @@ def _class_body(text: str, match: re.Match) -> str:
 
 def test_no_server_is_built_on_the_stock_bind():
     built = [
-        f"{file.relative_to(REPO_ROOT)}:{text[: match.start()].count(chr(10)) + 1}"
+        f"{file.relative_to(REPO_ROOT).as_posix()}:{text[: match.start()].count(chr(10)) + 1}"
         for file, text in _sources()
         for match in _STOCK_BUILT.finditer(text)
     ]
@@ -63,7 +63,7 @@ def test_every_server_class_binds_without_the_lookup():
     seen, unbound = [], []
     for file, text in _sources():
         for match in _SUBCLASS.finditer(text):
-            where = f"{file.relative_to(REPO_ROOT)}:{text[: match.start()].count(chr(10)) + 1}"
+            where = f"{file.relative_to(REPO_ROOT).as_posix()}:{text[: match.start()].count(chr(10)) + 1}"
             seen.append(where)
             if "_NoReverseLookup" in match.group(2):
                 continue
