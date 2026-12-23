@@ -15,9 +15,12 @@ name: Promote release
 # written on the draft after their release run last ended and PASS (INFRA only
 # with `waive_infra`, an upstream drift only with `waive_drift`), and every
 # capability of the tag's release active (or `waive_capability`); and while a
-# quality stage still runs: checked first, then the builds, the statuses and the
-# running stages again in one step right before it publishes. `dry_run` runs
-# every check, prints the verdict and publishes nothing.
+# quality stage still runs: checked first, and again with the builds and the
+# statuses in one step right before it publishes, which then publishes only
+# while the tag still names the commit it checked. `dry_run` runs every check,
+# prints the verdict and publishes nothing. It runs from `main` only: a
+# dispatch from any other ref (a tag, an old branch) would run that ref's older
+# workflow and checks, and both jobs refuse it first.
 on:
   workflow_dispatch:
     inputs:
@@ -39,7 +42,7 @@ on:
         required: false
         default: ""
       waive_capability:
-        description: "Capabilities of the release left planned: <capability>=<reason>, separated by ';'"
+        description: "Capabilities of the release not active: <capability>=<reason>, separated by ';'"
         type: string
         required: false
         default: ""
@@ -59,6 +62,14 @@ jobs:
       contents: read
       actions: read
     steps:
+      # The promotion runs main's definition and scripts only.
+      - name: Refuse a dispatch from another ref than main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Promotion::dispatched from ${GITHUB_REF:-no ref}: the promotion runs from main only (Use workflow from: main), so no older workflow or check promotes"
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -86,6 +97,14 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ inputs.tag }}
     steps:
+      # The promotion runs main's definition and scripts only.
+      - name: Refuse a dispatch from another ref than main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Promotion::dispatched from ${GITHUB_REF:-no ref}: the promotion runs from main only (Use workflow from: main), so no older workflow or check promotes"
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -103,6 +122,7 @@ jobs:
       # read here, not from the draft: whether its suite runs on macOS, the
       # capabilities its release declares.
       - name: Check the builds and the stages, right before publishing
+        id: check
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           WAIVE_INFRA: ${{ inputs.waive_infra }}
@@ -114,13 +134,6 @@ jobs:
           commit=$(git rev-parse 'FETCH_HEAD^{commit}')
           tree="$RUNNER_TEMP/tag-tree"
           mkdir -p "$tree"
-          # A file the tag's tree lacks stays absent: an older tag's suite does
-          # not run on macOS, and it declares no capability.
-          for path in frontend/e2e/groups.json backend/tests/quality/coverage.json; do
-            if git cat-file -e "$commit:$path" 2>/dev/null; then
-              git show "$commit:$path" > "$tree/$(basename "$path")"
-            fi
-          done
           refused=0
           check() {
             if ! "$@"; then
@@ -129,6 +142,25 @@ jobs:
               if [ "$DRY_RUN" != true ]; then exit 1; fi
             fi
           }
+          # A file of the tag's tree, copied when it is a file (a blob). One
+          # the tree lacks stays absent, and statuses decides by the tag's
+          # version; a directory or a submodule in its place cannot be read.
+          tag_file() {
+            local entry kind
+            if ! entry=$(git ls-tree "$commit" -- "$1"); then
+              echo "::error title=Promotion::the tree of the tag cannot be listed at $1"
+              return 1
+            fi
+            [ -n "$entry" ] || return 0
+            kind=$(printf '%s\n' "$entry" | awk 'NR == 1 { print $2 }')
+            if [ "$kind" != blob ]; then
+              echo "::error title=Promotion::$1 is a $kind in the tree of the tag, not a file: it cannot be read"
+              return 1
+            fi
+            git show "$commit:$1" > "$2"
+          }
+          check tag_file frontend/e2e/groups.json "$tree/groups.json"
+          check tag_file backend/tests/quality/coverage.json "$tree/coverage.json"
           check python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
           check python3 scripts/ci/release_quality.py statuses --repo "$GITHUB_REPOSITORY" --tag "$TAG" --commit "$commit" --manifest "$tree/groups.json" --coverage "$tree/coverage.json" --waive-infra "$WAIVE_INFRA" --waive-drift "$WAIVE_DRIFT" --waive-capability "$WAIVE_CAPABILITY"
           check python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
@@ -137,10 +169,25 @@ jobs:
             echo "Dry run: $TAG $verdict. Nothing was published." | tee -a "$GITHUB_STEP_SUMMARY"
             exit "$refused"
           fi
+          # The commit checked, which the publication holds the tag to.
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
+      # The tag may have moved since the checks: publish only while it still
+      # names the commit they read (an annotated tag by its peeled commit).
       - name: Promote — un-draft the release
         if: ${{ !inputs.dry_run }}
+        env:
+          CHECKED_COMMIT: ${{ steps.check.outputs.commit }}
         run: |
           set -euo pipefail
+          refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          now=$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$TAG^{}" '$2 == ref { print $1 }')
+          if [ -z "$now" ]; then
+            now=$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$TAG" '$2 == ref { print $1 }')
+          fi
+          if [ -z "$CHECKED_COMMIT" ] || [ "$now" != "$CHECKED_COMMIT" ]; then
+            echo "::error title=Promotion::the tag $TAG now names ${now:-no commit}, not the commit the checks read (${CHECKED_COMMIT:-none}): nothing is published; dispatch again"
+            exit 1
+          fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
           echo "✅ Promoted $TAG — latest*.yml feeds are live; clients auto-update within their channel."

@@ -727,14 +727,17 @@ every capability of the tag's release `active` in its `coverage.json`. So the
 draft cannot be promoted while the CUDA legs build, before `cudabundle` has
 annotated it, on the statuses of installers a re-run build leg has since
 replaced (its stage may not have started yet), nor over a red status. `INFRA`,
-an upstream drift and a capability left `planned` pass only with a waiver
+an upstream drift and a capability that is not `active` pass only with a waiver
 naming them (`waive_infra`, `waive_drift`, `waive_capability`, inputs of the
 dispatch), and a waiver that matches nothing refuses
 (`docs/dev/quality-gates.md`, "What the promotion requires"). It also refuses
-while a `Release quality <tag>` run is in progress, checked first, and the
-three checks run again in one step right before the release is published.
-`dry_run` runs every check, writes the verdict to the job summary and
-publishes nothing.
+while a `Release quality <tag>` run is in progress, checked first and again
+in one step right before the release is published, after `builds` and
+`statuses`; the publication then runs only while the tag still names the
+commit those checks read. It runs from `main` only: both jobs refuse a
+dispatch from another ref, whose older workflow would check less. `dry_run`
+runs every check, writes the verdict to the job summary and publishes
+nothing.
 
 Between the two, once the draft's "Quality" blocks are read, run the manual QA
 pass on the real signed artifact: `docs/dev/release-qa-checklist.md`.

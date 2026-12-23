@@ -113,19 +113,30 @@ of the promotion shows the whole verdict), or when the release cannot be read:
   (`--coverage`, absent when it has none; `release` the tag's core version,
   `v1.5.0-rc.1` cutting `1.5.0`) `active`.
 
-PASS_RESTRICTED (a status over part of the leg's matrix) is never a pass.
-INFRA passes only with a `--waive-infra` naming the leg and the issue that
-tracks it (`#<n>` or this repository's issue URL); an upstream drift (an
-`alerts` entry with `check: "D1b"`) only with a `--waive-drift` naming that
-model and a reason, which covers what the drift made red (its D1b reason, its
-model's matrix pairs no run covered, its model's armed gates that did not run)
-and nothing else; a `planned` capability only with a `--waive-capability`
-naming it and a reason. Each waiver is `<name>=<value>`, entries separated by
-`;`. A malformed waiver, a name that is no leg, no model of the N1 matrix
-(`backend/tests/quality/models.json`) or no capability, a name given twice, a
+A tag of 1.5.0 or later (its core version; the release that brought both
+files) is refused when its tree lacks `groups.json` or `coverage.json`, or when
+its `groups.json` names no `platforms`; an older tag without them runs no
+macOS suite and declares no capability. A file present is always read.
+
+A PASS that carries a reason, an armed gate red or an infra cause, and an
+INFRA that carries a reason, an armed gate red or no infra cause, contradict
+what status.py writes: GATE_RED. PASS_RESTRICTED (a status over part of the
+leg's matrix) is never a pass. INFRA passes only with a `--waive-infra` naming
+the leg and the issue that tracks it (`#<n>` or this repository's issue URL);
+an upstream drift (an `alerts` entry with `check: "D1b"`) only with a
+`--waive-drift` naming that model and a reason, which covers its D1b reason,
+the reasons naming its matrix pairs no run covered and its armed gates that
+did not run, and nothing else (a red the drift cascaded into another model's
+scenarios stays red); a capability that is not `active` only with a
+`--waive-capability` naming it and a reason. Each waiver is `<name>=<value>`,
+entries separated by `;` and by nothing else. A malformed waiver, a name that
+is no leg, no model of the N1 matrix (`backend/tests/quality/models.json`,
+read only for a drift waiver) or no capability, a name given twice, a
 `waive_infra` on a leg that is GATE_RED (a missing or stale status included),
 and a waiver that matches nothing are refusals: a stale waiver never passes
-silently. The promotion runs it.
+silently. Every `::error` line escapes `%`, CR and LF, so no text of a status
+or the draft writes a workflow command. The verdict goes to the job summary.
+The promotion runs it.
 
 Standard library only.
 """
@@ -199,6 +210,23 @@ def status_name(stage: str, leg: str) -> str:
 
 def binding_name(stage: str, leg: str) -> str:
     return f"{E2E_STAGE}-binding.json" if stage == E2E_STAGE else f"n1-binding-{leg}.json"
+
+
+def _escape(text) -> str:
+    """Text for a workflow command (`::error ...::<text>`): `%`, CR and LF
+    escaped, so text read from a status or the draft never ends the line and
+    starts a command of its own."""
+    return str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _command(kind: str, title: str, message) -> None:
+    print(f"::{kind} title={title}::{_escape(message)}")
+
+
+def _plain(text) -> str:
+    """A plain log line: no line break of its own, so none of its text starts a
+    line (a workflow command) by itself."""
+    return str(text).replace("\r", " ").replace("\n", " ")
 
 
 def _say(message: str) -> None:
@@ -431,12 +459,13 @@ def annotate(
     try:
         release = api.find(tag)
     except LookupError as exc:
-        print(f"::error title=Quality annotation::{exc}: nothing annotated")
+        _command("error", "Quality annotation", f"{exc}: nothing annotated")
         return RED
     if release.get("draft") is not True:
-        print(
-            f"::error title=Quality annotation::the release {tag} is not a draft:"
-            " a published release is never annotated"
+        _command(
+            "error",
+            "Quality annotation",
+            f"the release {tag} is not a draft:" " a published release is never annotated",
         )
         return RED
     statuses, substituted = judge(
@@ -486,20 +515,21 @@ def annotate(
         try:
             body = splice(fresh.get("body"), stage, block)
         except ValueError as exc:
-            print(f"::error title=Quality annotation::{exc}: the notes are left as they are")
+            _command("error", "Quality annotation", f"{exc}: the notes are left as they are")
             return RED
         draft_now()
         api.update_body(release["id"], body)
     except _Published:
-        print(
-            f"::error title=Quality annotation::the release {tag} was published meanwhile:"
-            " nothing more is written to it"
+        _command(
+            "error",
+            "Quality annotation",
+            f"the release {tag} was published meanwhile:" " nothing more is written to it",
         )
         return RED
     print(f"Annotated the draft {tag}: the {stage} block and {len(statuses)} statuses.")
     if substituted:
         for leg, why in substituted.items():
-            print(f"::error title=Quality annotation::{leg}: status substituted (GATE_RED): {why}")
+            _command("error", "Quality annotation", f"{leg}: status substituted (GATE_RED): {why}")
         return RED
     return DONE
 
@@ -513,16 +543,20 @@ def gate(api, run_id: int, tag: str, workflow: str) -> int:
     builds = [j for j in jobs if str(j.get("name", "")).startswith("build ")]
     green = [j for j in builds if j.get("conclusion") == "success"]
     if not green:
-        print(
-            f"::error title=Release quality::no build leg of the release run {run_id} succeeded"
-            f" ({len(builds)} legs): {tag} has no draft to test"
+        _command(
+            "error",
+            "Release quality",
+            f"no build leg of the release run {run_id} succeeded"
+            f" ({len(builds)} legs): {tag} has no draft to test",
         )
         return RED
     for job in builds:
         if job.get("conclusion") != "success":
-            print(
-                f"::warning title=Release quality::{job.get('name')}: {job.get('conclusion')};"
-                " its installer is missing from the draft, and its legs are red"
+            _command(
+                "warning",
+                "Release quality",
+                f"{job.get('name')}: {job.get('conclusion')};"
+                " its installer is missing from the draft, and its legs are red",
             )
     print(f"tag={tag}")
     print(f"stage={stage}")
@@ -535,9 +569,11 @@ def busy(api, tag: str) -> int:
     active = [r for r in api.active_runs(STAGE_WORKFLOW) if r.get("display_title") == title]
     if active:
         ids = ", ".join(str(r.get("id")) for r in active)
-        print(
-            f"::error title=Promotion::a quality stage of {tag} is still running (run {ids}):"
-            " promote once it has annotated the draft"
+        _command(
+            "error",
+            "Promotion",
+            f"a quality stage of {tag} is still running (run {ids}):"
+            " promote once it has annotated the draft",
         )
         return RED
     print(f"No quality stage of {tag} is running.")
@@ -576,11 +612,13 @@ def builds(api, tag: str) -> int:
             problems.append(f"{name}: not a leg of {workflow} (run {run['id']})")
     print(f"Release {tag}: {green}/{total} build legs green.")
     for problem in problems:
-        print(f"::error title=Promotion::{problem}")
+        _command("error", "Promotion", f"{problem}")
     if problems:
-        print(
-            f"::error title=Promotion::refusing to promote {tag}: every build leg of both"
-            " release runs must be green. Re-run the failed leg(s), then dispatch again."
+        _command(
+            "error",
+            "Promotion",
+            f"refusing to promote {tag}: every build leg of both"
+            " release runs must be green. Re-run the failed leg(s), then dispatch again.",
         )
         return RED
     return DONE
@@ -599,6 +637,11 @@ def _time(value) -> datetime | None:
 
 MODELS_FILE = REPO_ROOT / "backend" / "tests" / "quality" / "models.json"
 CORE_VERSION_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)")
+# The release that brought the two files of a tag's tree the promotion reads
+# (frontend/e2e/groups.json's `platforms`, backend/tests/quality/coverage.json):
+# a tag of it or later without them is refused, an older one runs no macOS
+# suite and declares no capability. A file present is read, whatever the tag.
+TREE_FILES_SINCE = (1, 5, 0)
 # Every leg whose status the promotion reads, the macOS end-to-end job's included.
 PROMOTED_LEGS = (*(leg for stage in n1_leg.STAGES.values() for leg in stage), E2E_STAGE)
 DRIFT_CHECK = "D1b"  # an upstream drift, under a status's `alerts` (status.py)
@@ -629,9 +672,11 @@ class Waivers:
                 )
             else:
                 self.infra[leg] = ref
-        models = _matrix_models(problems)
+        drifts = _entries("waive_drift", "<model>=<reason>", drift, problems)
+        # The matrix is read for a drift waiver only: nothing else needs it.
+        models = _matrix_models(problems) if drifts else set()
         self.drift = {}
-        for model, reason in _entries("waive_drift", "<model>=<reason>", drift, problems).items():
+        for model, reason in drifts.items():
             if models is not None and model not in models:
                 problems.append(
                     f"waive_drift: {model} is no model of the N1 matrix"
@@ -647,7 +692,7 @@ class Waivers:
 
 def _entries(kind: str, shape: str, text: str | None, problems: list) -> dict[str, str]:
     entries: dict[str, str] = {}
-    for raw in re.split(r"[;\n]", text or ""):
+    for raw in (text or "").split(";"):
         entry = raw.strip()
         if not entry:
             continue
@@ -712,6 +757,26 @@ def _red_beyond(status: dict, drifted: list[str]) -> list[str]:
     return red
 
 
+def _contradiction(status: dict, value) -> str | None:
+    """Why a PASS or INFRA status says otherwise than its own value, or None.
+    status.py writes PASS with nothing red and no infra cause, and INFRA with
+    infra causes and nothing red (n1_leg.py's INFRA likewise); a status that
+    carries more is read as GATE_RED."""
+    if value not in (status_module.PASS, status_module.INFRA):
+        return None
+    reasons, gates = _listed(status, "reasons"), _listed(status, "gates_red")
+    causes = [c for c in _listed(status, "infra") if isinstance(c, dict)]
+    if reasons:
+        return f"a reason: {reasons[0]}"
+    if gates:
+        return f"{len(gates)} armed gates red"
+    if value == status_module.PASS and _listed(status, "infra"):
+        return "infra causes"
+    if value == status_module.INFRA and not causes:
+        return "no infra cause"
+    return None
+
+
 def judge_for_promotion(leg: str, status: dict, waivers: Waivers, problems: list, lines: list):
     """Whether the leg's status (read through `read_status`) lets the release
     go: PASS; GATE_RED for an upstream drift alone, each drifted model waived
@@ -735,6 +800,9 @@ def judge_for_promotion(leg: str, status: dict, waivers: Waivers, problems: list
         problems.append(
             f"{leg}: {value} over a restricted matrix (part of the leg's models): never a pass"
         )
+        value = status_module.GATE_RED
+    elif contradiction := _contradiction(status, value):
+        problems.append(f"{leg}: {value} that contradicts itself ({contradiction}): GATE_RED")
         value = status_module.GATE_RED
     elif value == status_module.GATE_RED:
         red = _red_beyond(status, drifted)
@@ -789,6 +857,8 @@ def _download_json(api, asset: dict, folder: Path) -> Path:
 def _written_after(asset: dict, run: dict, workflow: str) -> str | None:
     """Why an asset does not postdate the run (a stale one), or None."""
     written, ended = _time(asset.get("created_at")), _time(run.get("updated_at"))
+    if ended is None:
+        return f"no {workflow} run to date {asset.get('name')} by"
     if written is None or written <= ended:
         return (
             f"{asset.get('name')} is older than the {workflow} run {run.get('id')}"
@@ -813,10 +883,21 @@ def _e2e_binding_problem(path: Path, tag: str, commit: str) -> str | None:
     return None
 
 
+def _core(tag: str) -> tuple[int, int, int]:
+    """The tag's core version: `v1.5.0-rc.1` is (1, 5, 0)."""
+    return tuple(int(part) for part in CORE_VERSION_RE.match(tag).group(1).split("."))
+
+
 def _capabilities(path: Path, tag: str, waivers: Waivers, problems: list, lines: list) -> None:
     """Every capability the tag's release declares (coverage.json of its tree,
     `release` its core version) must be `active`, unless waived."""
     version = CORE_VERSION_RE.match(tag).group(1)
+    if not path.is_file() and _core(tag) >= TREE_FILES_SINCE:
+        problems.append(
+            f"the tree of {tag} has no backend/tests/quality/coverage.json: from 1.5.0 on,"
+            " a release declares its capabilities there"
+        )
+        return
     if not path.is_file():
         declared = {}
         lines.append(f"{tag} declares no capability (no coverage.json in its tree).")
@@ -893,19 +974,23 @@ def statuses(
                     " a waiver that matches nothing"
                 )
     for line in lines:
-        print(line)
+        print(_plain(line))
     for problem in problems:
-        print(f"::error title=Promotion::{problem}")
+        _command("error", "Promotion", f"{problem}")
     _summary(
         f"### Promotion checks of {_cell(tag)}\n\n"
         + "\n".join(f"- {_cell(line)}" for line in lines)
         + "".join(f"\n- **refused**: {_cell(problem)}" for problem in problems)
+        + f"\n\n**Verdict**: {_cell(tag)}"
+        + (" refuses the promotion." if problems else " lets the release go.")
     )
     if problems:
-        print(
-            f"::error title=Promotion::refusing to promote {tag}: every quality status on the"
+        _command(
+            "error",
+            "Promotion",
+            f"refusing to promote {tag}: every quality status on the"
             " draft must be current and PASS (INFRA and an upstream drift only with their"
-            " waiver), and every capability of its release active (or waived)."
+            " waiver), and every capability of its release active (or waived).",
         )
         return RED
     print(f"Every quality status of {tag} on the draft lets it go.")
@@ -925,10 +1010,11 @@ def _read_the_draft(api, tag, commit, manifest, release, folder, waivers, proble
         # the stage ran. A build leg re-run since replaced them, and the stage
         # that follows the re-run may not have started yet: a status written
         # before the run last ended is stale.
-        run = runs[workflow] = api.tag_run(workflow, tag)
+        run = api.tag_run(workflow, tag)
         if _time((run or {}).get("updated_at")) is None:
             problems.append(f"stage {stage}: no {workflow} run of {tag} to date its statuses by")
             run = None
+        runs[workflow] = run
         for leg in STAGES[stage]:
             name = status_name(stage, leg)
             if name not in assets:
@@ -948,6 +1034,20 @@ def _read_the_draft(api, tag, commit, manifest, release, folder, waivers, proble
 def _read_e2e(api, tag, commit, manifest, assets, body, runs, folder, waivers, problems, lines):
     """The macOS end-to-end job's status, when the tag's own tree says its
     suite runs on macOS (`e2e_mac.py ready`), never what the draft holds."""
+    if _core(tag) >= TREE_FILES_SINCE:
+        data = _raw(manifest) if manifest.is_file() else None
+        why = None
+        if not manifest.is_file():
+            why = "has no frontend/e2e/groups.json"
+        elif isinstance(data, dict) and "platforms" not in data:
+            why = "has a frontend/e2e/groups.json that names no platforms"
+        if why:
+            problems.append(
+                f"{E2E_STAGE}: the tree of {tag} {why}: from 1.5.0 on, a release names there"
+                " the platforms its end-to-end suite runs on"
+            )
+            _unjudged(E2E_STAGE, waivers, problems)
+            return
     try:
         needed, line = e2e_mac.readiness(manifest, tag)
     except ValueError as exc:
@@ -1035,7 +1135,7 @@ def cmd_render(args) -> int:
     print(block)
     _summary(block)
     for leg, why in substituted.items():
-        print(f"::error title=Quality ({args.stage})::{leg}: status substituted (GATE_RED): {why}")
+        _command("error", f"Quality ({args.stage})", f"{leg}: status substituted (GATE_RED): {why}")
     if args.out:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
@@ -1060,7 +1160,7 @@ def cmd_annotate(args) -> int:
             commit=args.commit,
         )
     except release_api.ApiError as exc:
-        print(f"::error title=Quality annotation::{exc.detail}")
+        _command("error", "Quality annotation", f"{exc.detail}")
         return USAGE if exc.infra else RED
 
 
@@ -1076,7 +1176,7 @@ def cmd_gate(args) -> int:
     try:
         return gate(_api(args.repo), args.release_run, args.tag, workflow)
     except release_api.ApiError as exc:
-        print(f"::error title=Release quality::the release run's jobs: {exc.detail}")
+        _command("error", "Release quality", f"the release run's jobs: {exc.detail}")
         return RED
 
 
@@ -1087,7 +1187,7 @@ def cmd_busy(args) -> int:
         return busy(_api(args.repo), args.tag)
     except release_api.ApiError as exc:
         # Fail closed: a promotion that cannot tell waits.
-        print(f"::error title=Promotion::the quality stages' runs cannot be read: {exc.detail}")
+        _command("error", "Promotion", f"the quality stages' runs cannot be read: {exc.detail}")
         return RED
 
 
@@ -1098,7 +1198,7 @@ def cmd_builds(args) -> int:
         return builds(_api(args.repo), args.tag)
     except release_api.ApiError as exc:
         # Fail closed: a promotion that cannot read the builds does not publish.
-        print(f"::error title=Promotion::the release runs cannot be read: {exc.detail}")
+        _command("error", "Promotion", f"the release runs cannot be read: {exc.detail}")
         return RED
 
 
@@ -1122,7 +1222,7 @@ def cmd_statuses(args) -> int:
         )
     except release_api.ApiError as exc:
         # Fail closed, as the other checks of the promotion.
-        print(f"::error title=Promotion::the release cannot be read: {exc.detail}")
+        _command("error", "Promotion", f"the release cannot be read: {exc.detail}")
         return RED
 
 

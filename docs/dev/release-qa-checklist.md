@@ -270,9 +270,11 @@ When all assigned artifacts pass:
    leg), and neither the release workflows nor the promotion wait on it, so a
    red step there blocks the promotion by hand.
 3. Run the **Promote release** workflow with `dry_run` ticked first (Actions →
-   "Promote release" → Run workflow → enter the tag, tick `dry_run`): it runs
-   every check below and writes the verdict ("would promote" or "would
-   refuse", with every refusal) to its job summary, and publishes nothing.
+   "Promote release" → Run workflow, "Use workflow from" left on `main`, enter
+   the tag, tick `dry_run`): it runs every check below and writes the verdict
+   ("would promote" or "would refuse", with every refusal) to its job
+   summary, and publishes nothing. A dispatch from any other ref than `main`
+   is refused.
 4. Un-draft (publish) by running it again without `dry_run`. It **refuses to
    promote unless all 5 build legs of the tag went green**: the 3 of its
    `Release` run (`release.yml`) and the 2 of its `Release CUDA` run
@@ -290,9 +292,11 @@ When all assigned artifacts pass:
    - `waive_drift`: `<model>=<reason>`, a model an upstream drift (D1b) kept
      out, the reason the release may ship without it;
    - `waive_capability`: `<capability>=<reason>`, a capability of the release
-     still `planned`.
+     that is not `active`.
    A waiver that matches nothing refuses the promotion: give only the ones
-   the dry run asked for. (For a beta, flag prerelease manually instead.)
+   the dry run asked for. The release is published only while the tag still
+   names the commit the checks read: a tag moved meanwhile refuses. (For a
+   beta, flag prerelease manually instead.)
 5. Verify an installed older build detects + applies the update end-to-end.
 
 > The gate is the **safety net**, not the QA: a green matrix only proves the

@@ -367,13 +367,15 @@ re-run since makes them stale, each stage's block in its notes, and each status
 downloaded and `PASS`; the `e2e-mac` status, binding and block when the tag's
 own `groups.json` runs the suite on macOS, bound to the commit the tag names
 now and `PASS`; every capability of the tag's release `active` in its
-`coverage.json`; `INFRA`, an upstream drift and a `planned` capability only
+`coverage.json`; `INFRA`, an upstream drift and a capability not `active` only
 with the dispatch's `waive_infra` (`<leg>=<issue>`), `waive_drift`
 (`<model>=<reason>`) or `waive_capability` (`<capability>=<reason>`), a waiver
 that matches nothing refused; quality-gates.md, "What the promotion requires")
-and while a `Release quality <tag>` run is in progress (checked first; the
-three checks run again in one step right before publishing; `dry_run` runs
-them all and publishes nothing), and joins
+and while a `Release quality <tag>` run is in progress (checked first, and
+again after `builds` and `statuses` in one step right before publishing,
+which then publishes only while the tag still names the commit they read;
+`dry_run` runs them all and publishes nothing), runs from `main` only (both
+jobs refuse another ref), and joins
 no concurrency group (the annotations' group, `release-quality-annotate-<tag>`,
 holds the annotate jobs alone, at most one of each run at a time, so none is
 evicted). No job takes a `quality-`
