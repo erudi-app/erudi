@@ -183,7 +183,8 @@ def _at(hms):
 @pytest.fixture
 def machine(monkeypatch, tmp_path):
     """A described machine: `machine.procs` is what the listing shows,
-    `machine.killed` the pids killed one by one; a group kill fails the test."""
+    `machine.killed` the pids killed one by one (through `_kill`, faked on
+    every OS); a group kill fails the test."""
     root = tmp_path / "root"
 
     class Machine:
@@ -205,7 +206,9 @@ def machine(monkeypatch, tmp_path):
     m.procs.append(m.same_second)
     m.killed = []
     monkeypatch.setattr(launcher, "list_processes", lambda: list(m.procs))
-    monkeypatch.setattr(launcher, "_kill_pid", lambda pid: m.killed.append(pid))
+    # The one kill entry point (`_kill`), on every OS: a fake of the POSIX
+    # kill alone would let a Windows run reach the real handle kill.
+    monkeypatch.setattr(launcher, "_kill", lambda proc: m.killed.append(proc.pid) or "killed")
     monkeypatch.setattr(
         launcher.os, "killpg", lambda *a: pytest.fail("a group was killed"), raising=False
     )
