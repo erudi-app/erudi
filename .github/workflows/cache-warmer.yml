@@ -114,10 +114,14 @@ jobs:
           PLANNED: ${{ needs.plan.outputs.keys }}
         run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" --planned "$PLANNED" >> "$GITHUB_OUTPUT"
 
-      # ── pip
+      # ── Look every cache up first: what is missing decides what is built.
       - name: Find the pip cache folder
         id: pip-cache
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Find the npm cache folder
+        id: npm-cache
+        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
 
       - name: Look up the pip cache
         id: pip-lookup
@@ -127,40 +131,6 @@ jobs:
           key: ${{ steps.cache-keys.outputs.pip }}
           lookup-only: true
 
-      # What the readers install: the dev entrypoint within the versions of
-      # the prod lock (backend-ci, N1, the quality jobs), then the prod lock
-      # through the builds' own script (the smoke gate, the release), kept off
-      # this job's PATH and environment.
-      - name: Fill the pip cache
-        if: steps.pip-lookup.outputs.cache-hit != 'true'
-        timeout-minutes: 20
-        env:
-          REQS: ${{ matrix.reqs }}
-          LOCK: ${{ matrix.lock }}
-          VENV_BIN: ${{ matrix.venv_bin }}
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          python -m venv backend/venv
-          py="backend/venv/$VENV_BIN/python"
-          "$py" scripts/ci/check_backend_lock.py constraints "backend/requirements/lock/$LOCK" > backend/venv/lock-constraints.txt
-          "$py" -m pip install -r "backend/requirements/entrypoints/dev/$REQS" -c backend/venv/lock-constraints.txt
-          env -u GITHUB_PATH -u GITHUB_ENV bash scripts/ci/install_backend_requirements.sh "backend/requirements/entrypoints/prod/$LOCK"
-
-      # Before the e5 conversion, whose own venv (torch included) would
-      # otherwise end up in the pip entry.
-      - name: Save the pip cache
-        if: steps.pip-lookup.outputs.cache-hit != 'true'
-        timeout-minutes: 15
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.pip-cache.outputs.dir }}
-          key: ${{ steps.cache-keys.outputs.pip }}
-
-      # ── npm
-      - name: Find the npm cache folder
-        id: npm-cache
-        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
-
       - name: Look up the npm cache
         id: npm-lookup
         uses: actions/cache/restore@v6
@@ -169,24 +139,6 @@ jobs:
           key: ${{ steps.cache-keys.outputs.npm }}
           lookup-only: true
 
-      # The packages only (no install script runs): the cache holds the
-      # tarballs `npm ci` fetches, checked against package-lock.json's
-      # integrity when a reader installs them.
-      - name: Fill the npm cache
-        if: steps.npm-lookup.outputs.cache-hit != 'true'
-        timeout-minutes: 15
-        working-directory: frontend
-        run: npm ci --ignore-scripts
-
-      - name: Save the npm cache
-        if: steps.npm-lookup.outputs.cache-hit != 'true'
-        timeout-minutes: 10
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.npm-cache.outputs.dir }}
-          key: ${{ steps.cache-keys.outputs.npm }}
-
-      # ── the e5 GGUF (Linux, Windows) and the contract's llama-server (Linux)
       - name: Look up the KB embedding GGUF
         id: e5-lookup
         if: matrix.e5
@@ -207,6 +159,64 @@ jobs:
           key: ${{ steps.cache-keys.outputs.llama_server }}
           lookup-only: true
 
+      # ── pip
+      # The dev entrypoint within the versions of the prod lock, as backend-ci,
+      # N1 and the quality jobs install it. Also made when only the server is
+      # missing: the compile takes cmake from this venv (meta/dev.txt), as
+      # backend-ci and N1 do on their own misses, so every copy of the server
+      # is built by the same cmake, never by the runner image's.
+      - name: Create the dev venv
+        if: steps.pip-lookup.outputs.cache-hit != 'true' || (matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true')
+        timeout-minutes: 20
+        env:
+          REQS: ${{ matrix.reqs }}
+          LOCK: ${{ matrix.lock }}
+          VENV_BIN: ${{ matrix.venv_bin }}
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m venv backend/venv
+          py="backend/venv/$VENV_BIN/python"
+          "$py" scripts/ci/check_backend_lock.py constraints "backend/requirements/lock/$LOCK" > backend/venv/lock-constraints.txt
+          "$py" -m pip install -r "backend/requirements/entrypoints/dev/$REQS" -c backend/venv/lock-constraints.txt
+
+      # The prod lock through the builds' own script (the smoke gate, the
+      # release), kept off this job's PATH and environment.
+      - name: Fill the pip cache with the prod lock
+        if: steps.pip-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        env:
+          LOCK: ${{ matrix.lock }}
+        run: env -u GITHUB_PATH -u GITHUB_ENV bash scripts/ci/install_backend_requirements.sh "backend/requirements/entrypoints/prod/$LOCK"
+
+      # Before the e5 conversion, whose own venv (torch included) would
+      # otherwise end up in the pip entry.
+      - name: Save the pip cache
+        if: steps.pip-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+
+      # ── npm
+      # The packages only (no install script runs): the cache holds the
+      # tarballs `npm ci` fetches, checked against package-lock.json's
+      # integrity when a reader installs them.
+      - name: Fill the npm cache
+        if: steps.npm-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Save the npm cache
+        if: steps.npm-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.npm }}
+
+      # ── the e5 GGUF (Linux, Windows) and the contract's llama-server (Linux)
       - name: Fetch the llama.cpp submodule
         if: (matrix.e5 && steps.e5-lookup.outputs.cache-hit != 'true') || (matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true')
         timeout-minutes: 10
@@ -246,10 +256,14 @@ jobs:
           path: backend/artifacts/kb-embedder
           key: ${{ steps.cache-keys.outputs.e5_gguf }}
 
+      # The script prefers backend/venv's cmake and falls back to PATH: the
+      # check makes the fallback impossible here.
       - name: Compile the contract's llama-server
         if: matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true'
         timeout-minutes: 30
-        run: bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
+        run: |
+          test -x backend/venv/bin/cmake
+          bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
 
       # `--version` exits from the argument parser, before any model: the
       # binary loads and its libraries resolve.

@@ -279,6 +279,20 @@ def test_the_warmer_fills_what_the_readers_install():
     assert "bash scripts/dev/backend/build-llamacpp-cpu-linux.sh" in runs
 
 
+def test_the_server_is_compiled_with_the_dev_venvs_cmake():
+    # As backend-ci and N1 compile it on a miss: the dev entrypoint's cmake
+    # (meta/dev.txt), never whichever one the runner image carries.
+    steps = _load(WARMER)["jobs"]["warm"]["steps"]
+    names = [s.get("name") for s in steps]
+    venv = _step({"steps": steps}, "Create the dev venv")
+    assert "steps.pip-lookup.outputs.cache-hit != 'true'" in venv["if"]
+    assert "matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true'" in venv["if"]
+    assert names.index("Look up the contract's llama-server") < names.index("Create the dev venv")
+    compile_ = _step({"steps": steps}, "Compile the contract's llama-server")
+    assert names.index("Create the dev venv") < names.index("Compile the contract's llama-server")
+    assert "test -x backend/venv/bin/cmake" in compile_["run"]
+
+
 def test_the_pip_cache_is_saved_before_anything_else_fills_it():
     # The e5 conversion installs torch into its own venv: saved after it,
     # the pip entry would carry it.
