@@ -365,16 +365,23 @@ def _api_from_env() -> Transport:
 # ----------------------------------------------------------------------- CLI
 
 
+def _annotate(message: str) -> None:
+    """A workflow command, on stderr: the ``keys`` and ``plan`` steps send
+    stdout to ``$GITHUB_OUTPUT``, where it would be swallowed (the runner
+    reads workflow commands from either stream)."""
+    print(message, file=sys.stderr)
+
+
 def _keys_command(runner_os: str, arch: str, planned_json: Optional[str]) -> int:
     keys = keys_for(runner_os, arch, _git)
     if planned_json is not None:
         planned = json.loads(planned_json).get(f"{runner_os}-{arch}")
         if planned is None:
-            print(f"::error title=Cache keys::the plan has no target {runner_os}-{arch}")
+            _annotate(f"::error title=Cache keys::the plan has no target {runner_os}-{arch}")
             return FAILED
         differ = sorted(name for name, key in planned.items() if keys.get(name) != key)
         if differ:
-            print(
+            _annotate(
                 f"::error title=Cache keys::the keys of this runner ({runner_os}-{arch}) "
                 f"differ from the plan's for {', '.join(differ)}: the leg would write "
                 f"entries the plan never finds"
@@ -390,7 +397,7 @@ def _plan_command(repo: str) -> int:
     try:
         entries = list_entries(_api_from_env(), repo, ref=MAIN)
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
-        print(f"::error title=Cache plan::main's cache entries could not be listed: {exc}")
+        _annotate(f"::error title=Cache plan::main's cache entries could not be listed: {exc}")
         return FAILED
     legs = plan_legs(planned, entries)
     on_main = {entry["key"] for entry in entries}
@@ -477,7 +484,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _plan_command(args.repo)
         return _purge_command(args.repo, args.keys)
     except CacheKeyError as exc:
-        print(f"::error title=Cache keys::{exc}")
+        _annotate(f"::error title=Cache keys::{exc}")
         return FAILED
 
 

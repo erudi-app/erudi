@@ -224,7 +224,18 @@ def test_a_warmer_leg_fails_when_its_keys_are_not_the_planned_ones(cache, monkey
     # A runner whose arch moved would write entries the plan never finds.
     wrong = ["keys", "--os", "macOS", "--arch", "X64", "--planned", json.dumps(planned)]
     assert cache.main(wrong) == 1
-    assert "::error" in capsys.readouterr().out
+    # stdout is the step's $GITHUB_OUTPUT: the annotation goes to stderr.
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "::error" in captured.err
+
+
+def test_a_key_that_cannot_be_named_is_annotated_on_stderr(cache, monkeypatch, capsys):
+    monkeypatch.setattr(cache, "_git", lambda args: (128, ""))
+    assert cache.main(["keys", "--os", "Linux", "--arch", "X64"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "::error title=Cache keys::" in captured.err
 
 
 # ---------------------------------------------------------------------- plan
@@ -382,7 +393,10 @@ def test_the_plan_fails_when_main_cannot_be_listed(cache, monkeypatch, capsys):
     monkeypatch.setattr(cache, "_transport", lambda token: broken)
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     assert cache.main(["plan", "--repo", "erudi-app/erudi"]) == 1
-    assert "::error" in capsys.readouterr().out
+    # The plan's stdout ends up in $GITHUB_OUTPUT: its annotation goes to stderr.
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "::error" in captured.err
 
 
 # --------------------------------------------------------------------- purge

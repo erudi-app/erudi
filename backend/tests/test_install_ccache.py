@@ -166,9 +166,28 @@ def test_the_command_prints_a_forward_slash_path_for_the_step_output(
 
 
 def test_a_failed_install_fails_the_command_with_an_annotation(tool, monkeypatch, tmp_path, capsys):
+    # The step redirects stdout into $GITHUB_OUTPUT: an annotation there
+    # would be swallowed (and is no `key=value` line). It goes to stderr.
     monkeypatch.setenv("RUNNER_OS", "macOS")
     assert tool.main(["--dest", str(tmp_path / "ccache")]) == 1
-    assert "::error" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "::error" in captured.err
+
+
+def test_a_retried_download_keeps_the_step_output_clean(tool, monkeypatch, tmp_path, capsys):
+    # A warning in $GITHUB_OUTPUT is a line the runner rejects: the step
+    # would fail although the retry succeeded.
+    data = _archive(tool, "Linux")
+    _pinned(tool, monkeypatch, "Linux", data)
+    monkeypatch.setattr(tool, "RETRY_SECONDS", 0)
+    monkeypatch.setattr(tool, "_fetch", Fetch(data, failures=1))
+    monkeypatch.setattr(tool, "_run", _started([]))
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    assert tool.main(["--dest", str(tmp_path / "ccache")]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [f"path={(tmp_path / 'ccache' / 'ccache').as_posix()}"]
+    assert "::warning::" in captured.err
 
 
 def test_the_installer_never_touches_the_path():

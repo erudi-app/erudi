@@ -9,7 +9,9 @@ ccache's own release archive for the runner's OS (``RUNNER_OS``), checks its
 sha256 against the pin below before anything is extracted, installs the one
 executable into ``<folder>``, checks that it starts (``--version``) and prints
 ``path=<executable>`` (forward slashes, which CMake and Windows both take) for
-``$GITHUB_OUTPUT``. A digest that differs, a download that fails three times,
+``$GITHUB_OUTPUT``: that line alone goes to stdout, every annotation to
+stderr (the runner reads workflow commands from both, and a line of
+``$GITHUB_OUTPUT`` that is no ``key=value`` fails the step). A digest that differs, a download that fails three times,
 an OS without a pin or an executable that does not start exits 1: an
 unverified compiler wrapper never runs in a release.
 
@@ -91,7 +93,9 @@ def _download(url: str, fetch: Fetch) -> bytes:
         try:
             return fetch(url)
         except OSError as exc:  # urllib's URLError and HTTPError are OSErrors
-            print(f"::warning::downloading {url} failed (attempt {attempt}): {exc}")
+            print(
+                f"::warning::downloading {url} failed (attempt {attempt}): {exc}", file=sys.stderr
+            )
             if attempt < ATTEMPTS:
                 time.sleep(RETRY_SECONDS * attempt)
     raise InstallError(f"the download of {url} failed {ATTEMPTS} times")
@@ -141,7 +145,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         path = install(runner_os, args.dest.absolute(), _fetch, _run)
     except InstallError as exc:
-        print(f"::error title=ccache::{exc}")
+        print(f"::error title=ccache::{exc}", file=sys.stderr)
         return 1
     print(f"path={path.as_posix()}")
     return 0
