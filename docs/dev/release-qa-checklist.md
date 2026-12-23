@@ -59,7 +59,7 @@ nothing through).
 The `n1` run also runs the macOS end-to-end suite (`e2e-mac`,
 `docs/dev/quality-gates.md`, "The macOS end-to-end job"): every spec group of
 the tag on a test build of its commit (the signed installer has no seam), on
-the MLX engine with the inference mocked, about 35 to 75 minutes after the
+the MLX engine with the inference mocked, up to about 95 minutes after the
 `Release` run, beside the `n1` legs. Its block (`e2e-mac`) and its asset
 `e2e-mac-status.json` follow the `n1` block. Read it as a stage's: `PASS`, or
 `GATE_RED` with the groups that did not pass and what happened to each (the

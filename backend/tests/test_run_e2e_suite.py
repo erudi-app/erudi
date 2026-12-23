@@ -8,6 +8,7 @@ to its advisory shape and to a timeout that covers its worst case.
 
 import importlib.util
 import json
+import math
 import pathlib
 import re
 import sys
@@ -204,15 +205,25 @@ sys.exit(1 if failing else 0)
 """
 
 
-def _run(tmp_path, monkeypatch, groups, fail_group=None, slow_group=None, fail_at=None, extra=()):
-    monkeypatch.setenv("FAKE_MODE", "close")
+def _run(
+    tmp_path,
+    monkeypatch,
+    groups,
+    fail_group=None,
+    slow_group=None,
+    fail_at=None,
+    extra=(),
+    platform="linux",
+):
+    # The fake app closes on a page close (Windows, Linux) or SIGTERM (macOS).
+    monkeypatch.setenv("FAKE_MODE", "sigterm" if platform == "darwin" else "close")
     if fail_group:
         monkeypatch.setenv("FAIL_GROUP", fail_group)
     if fail_at:
         monkeypatch.setenv("FAIL_AT", fail_at)
     if slow_group:
         monkeypatch.setenv("SLOW_GROUP", slow_group)
-    monkeypatch.setattr(suite.launch, "PLATFORM", "linux")
+    monkeypatch.setattr(suite.launch, "PLATFORM", platform)
     app = tmp_path / "fake_app.py"
     app.write_text(_FAKE_APP)
     command = tmp_path / "suite.py"
@@ -566,6 +577,46 @@ def test_the_e2e_step_timeout_is_the_sum_of_the_group_budgets_and_their_overhead
     minutes = _step("e2e")["timeout-minutes"]
     assert minutes == suite.step_timeout_minutes(groups)
     assert minutes == -(-(suite.STEP_SETUP_SECONDS + expected) // 60)
+
+
+def test_the_budgets_hold_as_measured_on_windows_and_linux():
+    # The budgets were measured on the hosted Windows and Linux runners: no
+    # factor there, so the full-app smoke's step keeps its timeout.
+    groups = suite.load_groups(GROUPS_FILE)
+    for os_name in ("Linux", "Windows"):
+        assert suite.budget_factor(os_name) == 1
+        assert suite.step_timeout_minutes(groups, os_name) == suite.step_timeout_minutes(groups)
+        for group in groups.values():
+            assert suite.group_budget_seconds(group, os_name) == group["budget_seconds"]
+
+
+def test_macos_scales_every_budget_by_its_factor_and_the_step_with_them():
+    # The hosted macOS runner (3 vCPU, the frozen MLX child) is slower than
+    # the runners the budgets were measured on: an estimate, to recalibrate
+    # from the first tag's job summary (frontend/e2e/README.md, "Budgets").
+    factor = suite.budget_factor("macOS")
+    assert factor == 1.5
+    groups = suite.load_groups(GROUPS_FILE)
+    scaled = {
+        name: {**group, "budget_seconds": suite.group_budget_seconds(group, "macOS")}
+        for name, group in groups.items()
+    }
+    for name, group in groups.items():
+        assert scaled[name]["budget_seconds"] == math.ceil(group["budget_seconds"] * factor)
+    assert suite.run_seconds(groups, "macOS") == suite.run_seconds(scaled)
+    assert suite.step_timeout_minutes(groups, "macOS") == suite.step_timeout_minutes(scaled)
+    assert suite.step_timeout_minutes(groups, "macOS") > suite.step_timeout_minutes(groups)
+    for name, group in groups.items():
+        assert suite.group_worst_seconds(group, "macOS") == suite.group_worst_seconds(scaled[name])
+
+
+def test_a_run_on_macos_gives_each_launch_its_scaled_budget(tmp_path, monkeypatch):
+    groups = {"fresh-install": _group("boot.spec.js", budget=120)}
+    code, _, runs, summary = _run(tmp_path, monkeypatch, groups, platform="darwin")
+    assert code == 0, summary
+    budget = suite.group_budget_seconds(groups["fresh-install"], "macOS")
+    assert budget == 180
+    assert runs[0]["global_timeout_ms"] == str(suite.global_timeout_ms(budget))
 
 
 def test_a_group_of_two_launches_counts_both_in_its_worst_case():

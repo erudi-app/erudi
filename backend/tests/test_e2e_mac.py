@@ -311,8 +311,11 @@ def test_the_timeouts_come_from_the_groups_budgets():
     data, _ = _workflow()
     job = data["jobs"]["e2e-mac"]
     minutes = _step(job["steps"], "End-to-end suite")["timeout-minutes"]
-    assert minutes == suite.step_timeout_minutes(suite.load_groups(GROUPS_FILE))
+    assert minutes == suite.step_timeout_minutes(suite.load_groups(GROUPS_FILE), "macOS")
     assert job["timeout-minutes"] >= BUILD_ESTIMATE_MINUTES + minutes + END_MARGIN_MINUTES
+    # A suite drifting toward an hour on macOS is a budget or a factor to
+    # revisit from the job summaries, never a bigger timeout.
+    assert minutes < 60
 
 
 def test_one_run_per_tag_at_a_time():

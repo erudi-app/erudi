@@ -105,7 +105,7 @@ jobs:
     # build slower than its estimate never lets this timeout cut a group
     # before the status is written. Revisit the estimate from the first tag
     # runs.
-    timeout-minutes: 85
+    timeout-minutes: 95
     permissions:
       contents: read
     # One run per tag at a time (a release run and a replay of the same tag).
@@ -209,13 +209,13 @@ jobs:
 
       # Every group of the tag's groups.json, one app each on a fresh data
       # root, on the MLX engine (run_e2e_suite.py, launch_packaged_app.py
-      # --e2e). Its timeout is computed from the groups' budgets
-      # (run_e2e_suite.py step_timeout_minutes, held by test_e2e_mac.py);
-      # the runner never starts a group that could outlast it, counted from
-      # the step's start, exported first.
+      # --e2e). Its timeout is computed from the groups' budgets times the
+      # macOS factor (run_e2e_suite.py step_timeout_minutes(groups, "macOS"),
+      # held by test_e2e_mac.py); the runner never starts a group that could
+      # outlast it, counted from the step's start, exported first.
       - name: End-to-end suite
         id: e2e
-        timeout-minutes: 45
+        timeout-minutes: 55
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |

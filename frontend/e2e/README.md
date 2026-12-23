@@ -343,6 +343,16 @@ covers the group's longest test: Playwright's global timeout (the budget less
 150 s, the first half minute whose global timeout reaches 120 s.
 `test_run_e2e_suite.py` holds every budget to that shape.
 
+On macOS every budget is multiplied by a factor (`BUDGET_FACTORS` in
+`run_e2e_suite.py`, 1.5; 1 on Windows and Linux, where the budgets are
+measured): the hosted macOS runner (3 vCPU, the frozen MLX child) is slower.
+The factor is an estimate, to recalibrate from the `Suite: passed in N s`
+lines of the first tag's macOS job summary; a development Mac (Apple M-series)
+ran every group within its plain budget (`errors` 97 s, `conversations` 38 s,
+`assistants` 28 s). Every bound below uses the budgets as scaled for the OS
+the run is on, the step's timeout included (`step_timeout_minutes(groups,
+"macOS")` for the macOS job).
+
 - **Per group**: `run_e2e_suite.py` gives each launch of the group the budget as
   `--command-timeout`, and Playwright's `globalTimeout` (in
   `ERUDI_E2E_GLOBAL_TIMEOUT_MS`) ends 30 s before it, so Playwright reports
@@ -510,7 +520,7 @@ On macOS the suite runs at a release tag, once, in the `Release quality <tag>`
 run that follows `release.yml` (`.github/workflows/e2e-mac.yml`;
 `docs/dev/quality-gates.md`, "The macOS end-to-end job"): a test app built from
 the tag's commit (the signed installer has no seam), every group on the MLX
-engine, with the same budgets and step timeout. That run gates
+engine, its budgets and its step's timeout scaled by the macOS factor ([Budgets](#budgets)). That run gates
 (`run_e2e_suite.py run --gate`: its summaries do not say advisory, and
 `annotate --gate --artifact e2e-mac-failure` prints errors): its status
 (`e2e-mac-status.json`) and its "Quality" block go on the draft. A tag whose
