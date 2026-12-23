@@ -21,6 +21,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -64,9 +65,10 @@ def fake_git(args):
 class FakeApi:
     """The caches endpoints of the REST API, over a list of entries."""
 
-    def __init__(self, entries, fail_delete=()):
+    def __init__(self, entries, fail_delete=(), gone=()):
         self.entries = [dict(entry) for entry in entries]
         self.fail_delete = set(fail_delete)
+        self.gone = set(gone)
         self.calls: list[tuple[str, str]] = []
 
     def __call__(self, method, url):
@@ -75,6 +77,8 @@ class FakeApi:
             cache_id = int(url.rsplit("/", 1)[1])
             if cache_id in self.fail_delete:
                 raise cache_module_error(cache_id)
+            if cache_id in self.gone:
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
             self.entries = [e for e in self.entries if e["id"] != cache_id]
             return None
         assert method == "GET" and "/actions/caches?" in url
@@ -327,6 +331,33 @@ def test_queue_and_tag_refs_and_legacy_keys_are_purged(cache):
     assert "no workflow" in reasons[3] and "no workflow" in reasons[4]
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        # Keys another workflow may write on main one day (the CUDA compile
+        # cache of the release), sharing a family's first word.
+        "pip-Windows-X64-py3.12-cuda-" + "a" * 40,
+        "npm-Linux-X64-" + "a" * 39,
+        "e5-gguf-Linux-" + "a" * 40,
+        "llama-server-contract-Linux-cuda-" + "a" * 40,
+        "llama-server-contract-Linux-" + "a" * 40,
+        "pip-Linux-X64-py3.12-" + "A" * 40,
+        "pip-Linux-X64-py3x12-" + "a" * 40,
+    ],
+)
+def test_a_main_key_not_shaped_like_a_managed_one_is_left_alone(cache, key):
+    assert cache.stale_entries(_current(cache), [_entry(1, key)]) == []
+
+
+def test_a_managed_key_may_name_a_sha256_object(cache):
+    # A repository in git's sha256 object format: 64-hex ids.
+    current = _current(cache)
+    key = "npm-Windows-X64-" + "b" * 64
+    assert [e["id"] for e, _ in cache.stale_entries(current, [_entry(1, key)])] == []
+    llama = "llama-server-contract-Linux-" + "c" * 64 + "-" + "d" * 64
+    assert [e["id"] for e, _ in cache.stale_entries(current, [_entry(2, llama)])] == [2]
+
+
 def test_unknown_keys_and_pull_request_entries_are_left_alone(cache):
     # A pull request's entries go when it closes (actions-cache-cleanup.yml);
     # a key this script does not manage is someone else's.
@@ -369,6 +400,23 @@ def test_a_purge_whose_delete_fails_reports_it_and_fails(cache, monkeypatch, cap
     # The other deletions still happen.
     assert [e["id"] for e in api.entries] == [1]
     assert "::error" in capsys.readouterr().out
+
+
+def test_an_entry_already_gone_is_neither_a_failure_nor_freed(cache, monkeypatch, tmp_path, capsys):
+    current = _current(cache)
+    api = FakeApi(
+        [_entry(1, "node-cache-a", size=5_000_000), _entry(2, "node-cache-b", size=2_000_000)],
+        gone={1},
+    )
+    monkeypatch.setattr(cache, "_transport", lambda token: api)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    args = ["purge", "--repo", "erudi-app/erudi", "--keys", json.dumps(current)]
+    assert cache.main(args) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "Deleted 1 cache entries (2.0 MB)" in text and "1 already gone" in text
+    capsys.readouterr()
 
 
 def test_a_purge_without_keys_refuses(cache, monkeypatch, capsys):

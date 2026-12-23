@@ -28,14 +28,22 @@ warmed, never skipped). The macOS leg is in it only when its pip or npm key
 moved (a requirement or ``package-lock.json`` change) or its entry is gone.
 
 ``purge`` lists every entry of the repository (``actions: write``) and
-deletes: on ``main``, an entry of a managed family that is not a current key
-(a pip or npm one only once the current key of its runner exists, since it is
-the readers' fallback until then); every entry of a merge-queue or tag ref
-(those runs restore and never write, so anything there is a leftover); and the
-keys no workflow reads any more (``actions/setup-python``'s and
-``actions/setup-node``'s own). A pull request's entries go when it closes
-(``actions-cache-cleanup.yml``); a key this script does not manage is left
-alone.
+deletes three kinds:
+
+- on ``main``, a key shaped exactly like one this script names (``MANAGED``:
+  its family, runner, Python tag and git ids, nothing else) that is not a
+  current key; a pip or npm one only once the current key of its runner
+  exists, since it is the readers' fallback until then;
+- EVERY entry of a merge-queue or tag ref, whatever its key: those runs
+  restore and never write, so anything there is a leftover;
+- the keys of ``actions/setup-python``'s and ``actions/setup-node``'s own
+  ``cache:`` input (``LEGACY``), on any ref: no workflow reads them any more.
+
+Anything else is left alone: a key on ``main`` not shaped like a managed one
+(another workflow's, such as a CUDA compile cache), and a pull request's
+entries, which go when it closes (``actions-cache-cleanup.yml``). An entry
+already gone when it is deleted (HTTP 404) is neither a failure nor counted
+as freed.
 
 Reads ``GITHUB_TOKEN`` and ``GITHUB_STEP_SUMMARY``. Standard library only.
 """
@@ -46,6 +54,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -97,8 +106,17 @@ TARGETS: List[dict] = [
     },
 ]
 
-# The key families this script names. pip and npm are restored by prefix too.
-FAMILIES = ("pip-", "npm-", "e5-gguf-", "llama-server-contract-")
+# The exact shape of every key this script names: the purge touches nothing
+# else on main. A git id is 40 hex digits (sha1) or 64 (sha256 object format);
+# the e5 key's hash is a sha256.
+_RUNNER = r"[A-Za-z]+-[A-Z0-9]+"
+_GIT_ID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
+MANAGED = re.compile(
+    rf"^(?:pip-{_RUNNER}-py3\.[0-9]+-{_GIT_ID}"
+    rf"|npm-{_RUNNER}-{_GIT_ID}"
+    r"|e5-gguf-[A-Za-z]+-[0-9a-f]{64}"
+    rf"|llama-server-contract-[A-Za-z]+-{_GIT_ID}-{_GIT_ID})$"
+)
 PREFIXED = ("pip", "npm")
 # The keys of `cache: pip|npm` on actions/setup-python and actions/setup-node,
 # which no workflow uses any more.
@@ -240,7 +258,7 @@ def stale_entries(
             stale.append((entry, "tag ref (a tag restores, never writes)"))
         elif key.startswith(LEGACY):
             stale.append((entry, "a key no workflow reads any more"))
-        elif ref == MAIN and key.startswith(FAMILIES) and key not in current:
+        elif ref == MAIN and MANAGED.match(key) and key not in current:
             prefix = next((p for p in prefixes if key.startswith(p)), None)
             if prefix is None:
                 stale.append((entry, "no current key of its runner"))
@@ -356,6 +374,7 @@ def _purge_command(repo: str, planned_json: str) -> int:
         return FAILED
     stale = stale_entries(planned, entries)
     failed = 0
+    gone = 0
     freed = 0
     lines = ["| key | ref | size (MB) | why |", "| --- | --- | --- | --- |"]
     for entry, reason in stale:
@@ -363,10 +382,12 @@ def _purge_command(repo: str, planned_json: str) -> int:
         try:
             api("DELETE", url)
         except urllib.error.HTTPError as exc:
-            if exc.code != 404:  # 404: already gone (evicted, or another purge)
-                failed += 1
-                print(f"::error title=Cache purge::{entry['key']} on {entry['ref']}: {exc}")
+            if exc.code == 404:  # already gone (evicted, or a pull request's cleanup)
+                gone += 1
                 continue
+            failed += 1
+            print(f"::error title=Cache purge::{entry['key']} on {entry['ref']}: {exc}")
+            continue
         except (urllib.error.URLError, OSError, RuntimeError) as exc:
             failed += 1
             print(f"::error title=Cache purge::{entry['key']} on {entry['ref']}: {exc}")
@@ -374,9 +395,15 @@ def _purge_command(repo: str, planned_json: str) -> int:
         size = int(entry.get("size_in_bytes") or 0)
         freed += size
         lines.append(f"| `{entry['key']}` | {entry['ref']} | {size / 1e6:.1f} | {reason} |")
-    deleted = len(stale) - failed
-    _summary([f"Deleted {deleted} cache entries ({freed / 1e6:.1f} MB).", ""] + lines)
-    print(f"deleted {deleted} of {len(stale)} stale cache entries ({freed / 1e6:.1f} MB)")
+    deleted = len(stale) - failed - gone
+    _summary(
+        [f"Deleted {deleted} cache entries ({freed / 1e6:.1f} MB), {gone} already gone.", ""]
+        + lines
+    )
+    print(
+        f"deleted {deleted} of {len(stale)} stale cache entries ({freed / 1e6:.1f} MB), "
+        f"{gone} already gone"
+    )
     return FAILED if failed else DONE
 
 
