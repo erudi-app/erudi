@@ -544,6 +544,16 @@ def test_every_leg_gives_the_action_what_it_reads():
             assert leg.get("llama_build", "") in ("", "cpu", "cuda"), (name, leg)
 
 
+def test_no_action_reads_a_secret_of_its_own():
+    # A composite action has no `secrets` context: an action that named one
+    # would read nothing, and a leg would build unsigned without a word. The
+    # secrets are the caller's to hand in.
+    actions = sorted((REPO_ROOT / ".github" / "actions").glob("*/action.yml"))
+    assert REPO_ROOT / RELEASE_BUILD / "action.yml" in actions
+    for path in actions:
+        assert "secrets." not in path.read_text(encoding="utf-8"), path.parent.name
+
+
 def test_the_signing_secrets_reach_the_mac_steps_alone():
     # A composite action reads no `secrets`: the leg hands them in, and only the
     # steps of the mac leg read them.
