@@ -413,6 +413,17 @@ def test_a_snapshot_of_a_pid_that_is_no_longer_the_backend_records_nothing(monke
 
 
 @pytest.mark.unit
+def test_a_snapshot_after_the_backend_exited_keeps_its_children_by_start_time(monkeypatch):
+    """Windows: the backend is gone, its children still name its pid."""
+    monkeypatch.setattr(
+        launcher, "list_processes", lambda: [p for p in _stale_machine() if p.pid != 600]
+    )
+    watch = launcher.Watch(600, started=_at("10:00:00"))
+    watch.take()
+    assert sorted(p.pid for p in watch.procs) == [601, 602]
+
+
+@pytest.mark.unit
 def test_an_identified_tree_kill_spares_an_older_process_and_says_so(monkeypatch, capsys):
     killed = []
     monkeypatch.setattr(launcher, "_kill_pid", killed.append)

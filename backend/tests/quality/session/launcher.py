@@ -454,12 +454,14 @@ class Watch:
         except ProcessListingError as exc:
             self.failures.append(f"a snapshot failed: {exc}")
             return
-        if self.started and not any(
-            proc.pid == self.pid and proc.started == self.started for proc in procs
-        ):
-            return  # the backend has exited: its pid may name another process now
+        root = next((proc for proc in procs if proc.pid == self.pid), None)
+        if self.started and root is None:
+            # Gone: on Windows its children still name its pid as their parent.
+            root = Proc(self.pid, 0, self.started, "")
+        if root is None or (self.started and root.started != self.started):
+            return  # unlisted, or its pid names another process now
         refused: list[Proc] = []
-        for proc in descendants(self.pid, procs, refused):
+        for proc in _tree(root, procs, refused)[1:]:
             self._seen[(proc.pid, proc.started)] = proc
         new = [proc for proc in refused if (proc.pid, proc.started) not in self._refused]
         self._refused.update((proc.pid, proc.started) for proc in new)
