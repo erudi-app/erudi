@@ -515,6 +515,34 @@ def test_no_run_script_interpolates_the_event():
                 assert not _forbidden(expression), (name, job_id, step.get("name"))
 
 
+# ------------------------------------------------- the release quality stages
+
+
+def test_the_release_quality_workflows_are_held_too():
+    # They call quality.yml with `frozen_from`; every rule above reads them
+    # (no save, no event interpolated into a script, no pull_request_target).
+    workflows = _workflows()
+    for name in ("release-quality.yml", "release-quality-rehearsal.yml"):
+        assert name in workflows
+        assert "pull_request_target" not in _triggers(workflows[name])
+        for job in workflows[name]["jobs"].values():
+            for step in job.get("steps", []):
+                assert not _uses(step).startswith("actions/cache"), (name, step.get("name"))
+
+
+def test_a_frozen_leg_reads_no_cache():
+    # The frozen bench runs what the release froze, from no cache entry.
+    steps = _load("quality.yml")["jobs"]["n1"]["steps"]
+    cache_steps = [
+        s
+        for s in steps
+        if s.get("id") == "cache-keys" or _uses(s).startswith("actions/cache/restore@")
+    ]
+    assert len(cache_steps) == 4
+    for step in cache_steps:
+        assert "inputs.frozen_from == ''" in step["if"], step["name"]
+
+
 # ---------------------------------------------- no re-test of main's tree
 
 

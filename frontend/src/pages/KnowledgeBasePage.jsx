@@ -479,7 +479,11 @@ export default function KnowledgeBasePage() {
 
               <div className="flex flex-col items-center gap-3 flex-shrink-0">
                 {isValidated ? (
-                  <div className="w-full text-center">
+                  <div
+                    data-testid="kb-result"
+                    data-state={failedFiles.length > 0 || notIndexed ? "partial" : "success"}
+                    className="w-full text-center"
+                  >
                     {failedFiles.length > 0 || notIndexed ? (
                       <>
                         {failedFiles.length > 0 ? (
@@ -520,6 +524,7 @@ export default function KnowledgeBasePage() {
                   </div>
                 ) : (
                   <button
+                    data-testid="kb-create"
                     className="py-2 md:py-3 px-6 md:px-8 rounded-full bg-emerald-500 text-white font-semibold shadow-lg hover:bg-emerald-400 transition disabled:opacity-50 text-sm sm:text-base"
                     onClick={() => {
                       submitTrainForm();

@@ -539,6 +539,13 @@ def test_a_file_names_exactly_one_content_pin(file, fault):
         ({"profiles": ["fast"]}, "profiles"),
         ({"family": ""}, "family"),
         ({"via": "search"}, "via"),
+        ({"leg_profiles": ["default"]}, "leg_profiles"),
+        ({"leg_profiles": {"windows-cpu": ["default"]}}, "not one of its legs"),
+        (
+            {"profiles": ["default", "ctx4096"], "leg_profiles": {"ubuntu-cpu": ["ctx4096"]}},
+            "leg_profiles",
+        ),
+        ({"leg_profiles": {"ubuntu-cpu": ["default", "ctx4096"]}}, "leg_profiles"),
     ],
 )
 def test_the_matrix_keys_are_validated(changes, fault):
@@ -546,3 +553,16 @@ def test_the_matrix_keys_are_validated(changes, fault):
 
     with pytest.raises(ModelSpecError, match=fault):
         spec(**changes)
+
+
+@pytest.mark.unit
+def test_a_leg_may_start_fewer_of_a_models_profiles():
+    profiles = ["default", "ctx4096"]
+    model = spec(
+        legs=["ubuntu-cpu", "cudabundle-linux"],
+        profiles=profiles,
+        leg_profiles={"cudabundle-linux": ["default"]},
+    )
+    assert model.profiles_on("cudabundle-linux") == ("default",)
+    assert model.profiles_on("ubuntu-cpu") == ("default", "ctx4096")
+    assert model.profiles_on(None) == ("default", "ctx4096")

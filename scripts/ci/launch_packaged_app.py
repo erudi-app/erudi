@@ -47,8 +47,13 @@ updater off (`ERUDI_DISABLE_AUTOUPDATE=1`, honoured by a packaged smoke build
 only). When the Hugging Face mock does not come up, the app is not launched. These
 values replace the caller's, and the log names each variable it replaced
 (never the replaced value). `--e2e` refuses a data root that is not empty: the
-specs assume a first launch. The seams arm only in a smoke build (BUILD.md,
-"Smoke builds and release builds").
+specs assume a first launch. `--e2e --relaunch` is the opposite: the data root
+must hold an earlier launch (its data, its logs, the mock's control
+directory), which the app starts on again, as after a quit. A relaunch reads
+only what its own launch writes: the DevTools port file and the Hugging Face
+mock's port file are removed before the start, and the app log's ready and
+stop lines count from where the log ended when the app started. The seams arm
+only in a smoke build (BUILD.md, "Smoke builds and release builds").
 
 The job summary is written as the run goes: the launch facts before the
 command, the command's own lines while it runs (it gets the summary file in
@@ -64,7 +69,7 @@ passes $GITHUB_STEP_SUMMARY) and a JSON result to --result-file.
 
 Usage:
     python scripts/ci/launch_packaged_app.py <app-executable> --data-root <dir>
-        [--xvfb] [--e2e] [--summary-file F] [--result-file F] [--summary-title T]
+        [--xvfb] [--e2e [--relaunch]] [--summary-file F] [--result-file F] [--summary-title T]
         [--command-cwd DIR] [--command-timeout S] [-- <command> ...]
 
 Exit codes: 0 = launched, answered, closed cleanly (and the command, when
@@ -200,31 +205,65 @@ def wait_for(read, timeout, interval=0.3, alive=None):
         time.sleep(interval)
 
 
+def devtools_port_file(data_root) -> pathlib.Path:
+    return pathlib.Path(data_root) / "electron" / "DevToolsActivePort"
+
+
 def read_devtools_port(data_root) -> int | None:
     """The port Chromium bound for --remote-debugging-port=0 (first line of
     DevToolsActivePort in the user data folder, `<root>/electron`)."""
     try:
-        text = (pathlib.Path(data_root) / "electron" / "DevToolsActivePort").read_text()
+        text = devtools_port_file(data_root).read_text()
         return int(text.splitlines()[0])
     except (OSError, ValueError, IndexError):
         return None
+
+
+def launch_output_path(data_root, relaunch: bool = False) -> pathlib.Path:
+    """The app's own output: `launch-output.log`, then `launch-output-N.log`
+    for each relaunch on the same data root, so no launch overwrites
+    another's."""
+    root = pathlib.Path(data_root)
+    if not relaunch:
+        return root / "launch-output.log"
+    number = 2
+    while (root / f"launch-output-{number}.log").exists():
+        number += 1
+    return root / f"launch-output-{number}.log"
 
 
 def app_log_path(data_root) -> pathlib.Path:
     return pathlib.Path(data_root) / "logs" / "erudi-backend.log"
 
 
-def read_app_log(data_root) -> str:
+def app_log_size(data_root) -> int:
+    """Where the app log ends now: what a launch started now writes comes after."""
     try:
-        return app_log_path(data_root).read_text(encoding="utf-8", errors="replace")
+        return app_log_path(data_root).stat().st_size
+    except OSError:
+        return 0
+
+
+def read_app_log(data_root, start: int = 0) -> str:
+    """The app log from byte `start` (an earlier launch's lines come before it).
+    A log now shorter than `start` was rotated (main.js) since: all of it is
+    newer than `start`, and it is read whole."""
+    try:
+        with open(app_log_path(data_root), "rb") as handle:
+            if start > os.fstat(handle.fileno()).st_size:
+                start = 0
+            handle.seek(start)
+            return handle.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
 
 
-def read_backend_port(data_root) -> int | None:
-    """The port named by the last `Backend reported ready on port N` app log line."""
+def read_backend_port(data_root, start: int = 0) -> int | None:
+    """The port named by the last `Backend reported ready on port N` app log
+    line written from byte `start`: the backend the app runs now, also after a
+    restart during the suite (the inference engine switch)."""
     port = None
-    for line in read_app_log(data_root).splitlines():
+    for line in read_app_log(data_root, start).splitlines():
         if READY_MARKER in line:
             tail = line.split(READY_MARKER, 1)[1]
             digits = "".join(ch for ch in tail.split(";")[0] if ch.isdigit())
@@ -672,7 +711,10 @@ def _check_launch(proc, started, data_root, args, result) -> None:
             result["errors"].append(f"/json/version: {cdp.detail}")
             log(f"/json/version FAILED: {cdp.detail}")
 
-    backend_port = wait_for(lambda: read_backend_port(data_root), args.health_timeout, alive=alive)
+    start = result.get("app_log_start", 0)
+    backend_port = wait_for(
+        lambda: read_backend_port(data_root, start), args.health_timeout, alive=alive
+    )
     if backend_port is None:
         result["errors"].append(f"app log never said '{READY_MARKER}N'")
         log(f"app log never said '{READY_MARKER}N'")
@@ -701,12 +743,16 @@ def _check_shutdown(proc, data_root, args, result) -> None:
     result["errors"].extend(stop.errors)
     log(f"app closed through {stop.stage} in {stop.elapsed:.1f}s (graceful={stop.graceful})")
 
-    result["backend_stop_logged"] = STOP_MARKER in read_app_log(data_root)
+    start = result.get("app_log_start", 0)
+    result["backend_stop_logged"] = STOP_MARKER in read_app_log(data_root, start)
     log(f"'{STOP_MARKER}' in the app log: {result['backend_stop_logged']}")
 
     backend_gone = True
-    if result["health_port"]:
-        url = f"http://127.0.0.1:{result['health_port']}{HEALTH_PATH}"
+    # The backend the app named last: a restart during the suite may have
+    # moved it to another port than the one the launch checked.
+    last_port = read_backend_port(data_root, start) or result.get("health_port")
+    if last_port:
+        url = f"http://127.0.0.1:{last_port}{HEALTH_PATH}"
         deadline = (
             time.monotonic() + BACKEND_GONE_WAIT_SECONDS
         )  # the backend's own moment to release the port
@@ -761,7 +807,9 @@ def start_hf_mock(data_root, repo_root=REPO_ROOT, python=sys.executable) -> tupl
     RuntimeError when it is not listening within HF_MOCK_START_SECONDS."""
     control = control_dir(data_root)
     port_file = control / "hf-mock.port"
-    with open(control / "hf-mock.log", "wb") as output:
+    # A relaunch finds the earlier mock's port file: this mock writes its own.
+    port_file.unlink(missing_ok=True)
+    with open(control / "hf-mock.log", "ab") as output:
         proc = subprocess.Popen(
             [
                 python,
@@ -877,6 +925,10 @@ def run(args) -> dict:
             sys.platform, sys.platform
         ),
         "launched": False,
+        "relaunch": bool(args.relaunch),
+        # Where the app log ended when the app started: the launch's own
+        # lines (ready, stop) come after it.
+        "app_log_start": 0,
         "cdp_port": None,
         "cdp_seconds": None,
         "health_seconds": None,
@@ -894,7 +946,12 @@ def run(args) -> dict:
         "errors": [],
     }
     data_root = pathlib.Path(args.data_root).resolve()
-    if args.e2e and data_root.is_dir() and any(data_root.iterdir()):
+    if args.relaunch and not (data_root.is_dir() and any(data_root.iterdir())):
+        message = f"data root {data_root} holds no earlier launch: --relaunch needs one"
+        result["errors"].append(message)
+        log(message)
+        return result
+    if args.e2e and not args.relaunch and data_root.is_dir() and any(data_root.iterdir()):
         # The specs assume a first launch: an earlier run's data would change
         # what they see (the welcome dialog, the installed models, the log).
         message = f"data root {data_root} is not empty: --e2e needs a fresh one (a first launch)"
@@ -922,7 +979,7 @@ def run(args) -> dict:
 def _launch(args, data_root, result) -> dict:
     """The app's launch, the command and the close, once the data root (and,
     with --e2e, the Hugging Face mock) is ready."""
-    output_log = data_root / "launch-output.log"
+    output_log = launch_output_path(data_root, args.relaunch)
 
     env = dict(os.environ)
     env["ERUDI_DATA_ROOT"] = str(data_root)
@@ -948,10 +1005,21 @@ def _launch(args, data_root, result) -> dict:
             return result
 
     command = [args.exe, *args.arg, "--remote-debugging-port=0"]
-    log(f"launching: {' '.join(command)}")
-    log(f"ERUDI_DATA_ROOT={data_root}")
     proc = None
     try:
+        # Only this launch's files and lines count: Chromium writes its port
+        # file anew, and an earlier launch's lines stay before `app_log_start`.
+        # A port file the OS will not remove fails the launch, with a result.
+        try:
+            devtools_port_file(data_root).unlink(missing_ok=True)
+        except OSError as error:
+            message = f"{devtools_port_file(data_root)} could not be removed: {error}"
+            result["errors"].append(message)
+            log(message)
+            return result
+        result["app_log_start"] = app_log_size(data_root)
+        log(f"launching: {' '.join(command)}")
+        log(f"ERUDI_DATA_ROOT={data_root}")
         with open(output_log, "wb") as sink:
             try:
                 started = time.monotonic()
@@ -1023,6 +1091,11 @@ def main(argv=None) -> int:
         action="store_true",
         help="start the app in the end-to-end environment (seams armed, offline, no updater)",
     )
+    parser.add_argument(
+        "--relaunch",
+        action="store_true",
+        help="with --e2e: start the app again on a data root an earlier launch used",
+    )
     parser.add_argument("--summary-file", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     parser.add_argument("--summary-title", default="Packaged app launch")
     parser.add_argument("--result-file")
@@ -1040,6 +1113,8 @@ def main(argv=None) -> int:
         at = argv.index("--")
         argv, command = argv[:at], argv[at + 1 :]
     args = parser.parse_args(argv)
+    if args.relaunch and not args.e2e:
+        parser.error("--relaunch is a second end-to-end launch: it needs --e2e")
     args.command = command
 
     result = run(args)

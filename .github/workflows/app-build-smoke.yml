@@ -307,7 +307,7 @@ jobs:
         id: e2e
         if: runner.os != 'macOS'
         continue-on-error: true
-        timeout-minutes: 32
+        timeout-minutes: 45
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |
@@ -334,7 +334,7 @@ jobs:
         with:
           name: e2e-failure-${{ runner.os }}
           path: |
-            ${{ runner.temp }}/erudi-e2e-root/*/launch-output.log
+            ${{ runner.temp }}/erudi-e2e-root/*/launch-output*.log
             ${{ runner.temp }}/erudi-e2e-root/*/logs/
             ${{ runner.temp }}/erudi-e2e-root/*/mock-control/
             ${{ runner.temp }}/erudi-e2e-root/*/electron/**/*.log

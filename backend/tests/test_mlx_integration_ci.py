@@ -309,6 +309,10 @@ def test_dispatch_takes_a_purpose_and_a_frozen_source():
     assert inputs["purpose"]["default"] == "run"
     assert inputs["frozen_from"]["type"] == "string"
     assert inputs["frozen_from"]["default"] == ""
+    # Read with frozen_from only: which release stage the dispatch replays.
+    assert inputs["stage"]["type"] == "choice"
+    assert inputs["stage"]["options"] == ["n1", "cudabundle"]
+    assert inputs["stage"]["default"] == "n1"
 
 
 def test_every_job_declares_its_own_read_only_permissions():
@@ -344,25 +348,36 @@ def _dispatch_check(tmp_path, **env):
     sys.platform == "win32" or shutil.which("bash") is None, reason="runs the step under bash"
 )
 def test_the_dispatch_inputs_fail_closed(tmp_path):
-    assert _dispatch_check(tmp_path, PURPOSE="run", FROZEN_FROM="").returncode == 0
-    assert _dispatch_check(tmp_path, PURPOSE="calibrate", FROZEN_FROM="").returncode == 0
-    # Nothing consumes frozen_from yet: a run that asks for it must not pass
-    # as if it had tested the frozen backend.
-    frozen = _dispatch_check(tmp_path, PURPOSE="run", FROZEN_FROM="release:v1.4.2")
-    assert frozen.returncode != 0
-    assert "frozen_from" in frozen.stdout
-    assert _dispatch_check(tmp_path, PURPOSE="nightly", FROZEN_FROM="").returncode != 0
+    for purpose in ("run", "calibrate"):
+        # A dispatch always carries a stage (its default): read with a frozen
+        # source only.
+        assert (
+            _dispatch_check(tmp_path, PURPOSE=purpose, STAGE="n1", FROZEN_FROM="").returncode == 0
+        )
+    # A frozen dispatch replays a stage on a published release's backend.
+    for stage in ("n1", "cudabundle"):
+        frozen = _dispatch_check(tmp_path, PURPOSE="run", STAGE=stage, FROZEN_FROM="release:v1.4.2")
+        assert frozen.returncode == 0, frozen.stdout
+    bad = _dispatch_check(tmp_path, PURPOSE="run", STAGE="n1", FROZEN_FROM="v1.4.2")
+    assert bad.returncode != 0 and "frozen_from must be" in bad.stdout
+    # The whole value is matched, never one of its lines.
+    for value in ("release:v1.4.2\nrelease:v1.4.3", "release:v1.4.2\n", "x\nrelease:v1.4.2"):
+        bad = _dispatch_check(tmp_path, PURPOSE="run", STAGE="n1", FROZEN_FROM=value)
+        assert bad.returncode != 0 and "frozen_from must be" in bad.stdout, repr(value)
+    assert _dispatch_check(tmp_path, PURPOSE="nightly", STAGE="n1", FROZEN_FROM="").returncode != 0
 
 
 @pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("bash") is None, reason="runs the step under bash"
 )
-def test_a_release_stage_is_checked_then_refused(tmp_path):
-    # A release stage asks for the draft's frozen backend, which no job tests
-    # yet: even well-formed, it must fail rather than pass on the sources.
-    good = _dispatch_check(tmp_path, STAGE="n1", FROZEN_FROM="release:v1.5.0", PURPOSE="")
-    assert good.returncode != 0
-    assert "frozen backend" in good.stdout
+def test_a_release_stage_is_checked_then_runs(tmp_path):
+    # A release stage (a call: no purpose) on the draft's frozen backend.
+    for stage in ("n1", "cudabundle"):
+        good = _dispatch_check(tmp_path, STAGE=stage, FROZEN_FROM="release:v1.5.0", PURPOSE="")
+        assert good.returncode == 0, good.stdout
+    # A stage without its frozen source never runs on the sources instead.
+    sourceless = _dispatch_check(tmp_path, STAGE="n1", FROZEN_FROM="", PURPOSE="")
+    assert sourceless.returncode != 0 and "frozen_from" in sourceless.stdout
     bad_stage = _dispatch_check(tmp_path, STAGE="nightly", FROZEN_FROM="release:v1.5.0")
     assert bad_stage.returncode != 0 and "stage must be" in bad_stage.stdout
     for frozen in ("v1.5.0", "release:main", "release:v1.5.0; rm -rf /", ""):
@@ -389,9 +404,14 @@ def test_a_frozen_source_without_a_stage_off_a_dispatch_is_refused(tmp_path):
     assert result.returncode != 0
 
 
-def test_the_decision_has_no_release_stage_branch_yet():
+def test_a_frozen_run_never_runs_the_source_suite():
+    # The tag push runs mlx-integration on its own; a release stage or a
+    # frozen dispatch tests the frozen backend alone.
     (step,) = [s for s in _steps("paths") if s.get("name") == "Decide which jobs run"]
-    assert "CALLED" not in step.get("env", {}) and "workflow_call" not in step["run"]
+    assert step["env"]["FROZEN_FROM"] == "${{ inputs.frozen_from }}"
+    assert 'if [ -n "$FROZEN_FROM" ]; then' in step["run"]
+    frozen_branch = step["run"].split('if [ -n "$FROZEN_FROM" ]; then', 1)[1].split("elif", 1)[0]
+    assert 'echo "mlx=false"' in frozen_branch
 
 
 def test_mlx_integration_runs_the_marked_suite_and_guards_its_report():

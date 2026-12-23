@@ -71,6 +71,28 @@ describe("DragDropArea picker buttons", () => {
   });
 });
 
+describe("DragDropArea for the end-to-end suite", () => {
+  it("names the file input and each selected file with its path", async () => {
+    const onFilesAdded = vi.fn();
+    render(<DragDropArea onFilesAdded={onFilesAdded} />);
+    const input = screen.getByTestId("kb-file-input");
+    fireEvent.change(input, { target: { files: [makeFile("notes.txt")] } });
+    await waitFor(() => expect(onFilesAdded).toHaveBeenCalled());
+    const files = screen.getAllByTestId("kb-file");
+    expect(files.map((f) => f.dataset.path)).toEqual(["/abs/notes.txt"]);
+    expect(screen.queryByTestId("kb-file-notice")).toBeNull();
+  });
+
+  it("names the notice of a file it could not take", async () => {
+    window.electron.getFilePath = vi.fn(() => "");
+    render(<DragDropArea onFilesAdded={vi.fn()} />);
+    fireEvent.change(screen.getByTestId("kb-file-input"), {
+      target: { files: [makeFile("notes.txt")] },
+    });
+    expect(await screen.findByTestId("kb-file-notice")).toBeTruthy();
+  });
+});
+
 describe("DragDropArea file removal", () => {
   it("removes a file and reports the reduced list to the parent", async () => {
     const onFilesAdded = vi.fn();

@@ -5,6 +5,7 @@
  * control directory comes from the same environment the app was started with
  * (`--e2e`).
  */
+import fs from "node:fs";
 import path from "node:path";
 
 const REQUIRED = ["ERUDI_E2E_CDP_PORT", "ERUDI_E2E_BACKEND_PORT", "ERUDI_E2E_DATA_ROOT"];
@@ -18,10 +19,34 @@ function port(env, name) {
 }
 
 /**
+ * Which launch of the group's app this is (`ERUDI_E2E_LAUNCH` of
+ * `ERUDI_E2E_LAUNCHES`, set by run_e2e_suite.py): a group of two launches
+ * runs its specs, quits the app, then runs them again on a second launch on
+ * the same data root. One of one without them.
+ */
+function launchNumbers(env) {
+  const launches = env.ERUDI_E2E_LAUNCHES === undefined ? 1 : Number(env.ERUDI_E2E_LAUNCHES);
+  const launch = env.ERUDI_E2E_LAUNCH === undefined ? 1 : Number(env.ERUDI_E2E_LAUNCH);
+  if (
+    !Number.isInteger(launches) ||
+    !Number.isInteger(launch) ||
+    launch < 1 ||
+    launches < 1 ||
+    launch > launches
+  ) {
+    throw new Error(
+      `ERUDI_E2E_LAUNCH=${JSON.stringify(env.ERUDI_E2E_LAUNCH)} of ` +
+        `ERUDI_E2E_LAUNCHES=${JSON.stringify(env.ERUDI_E2E_LAUNCHES)} is not a launch of the group`
+    );
+  }
+  return { launch, launches };
+}
+
+/**
  * @param {object} env - `process.env`.
  * @returns {{cdpUrl: string, backendUrl: string, dataRoot: string, backendLog: string,
  *   appLog: string, controlDir: string | null, allowedErrorsFile: string,
- *   summaryFile: string | null}}
+ *   summaryFile: string | null, launch: number, launches: number}}
  */
 export function readE2eEnvironment(env) {
   const missing = REQUIRED.filter((name) => !env[name]);
@@ -46,5 +71,29 @@ export function readE2eEnvironment(env) {
     allowedErrorsFile: path.join(dataRoot, "e2e-allowed-backend-errors.ndjson"),
     // The job summary the launcher writes to; null on a local run.
     summaryFile: env.ERUDI_E2E_SUMMARY_FILE || null,
+    ...launchNumbers(env),
   };
+}
+
+const READY_LINE = /Backend reported ready on port (\d+)/g;
+
+/**
+ * The backend the app runs now: the port of the last `Backend reported ready
+ * on port N` line of the app log, which follows a restart during the run (the
+ * inference engine switch respawns the backend, maybe on another port), and
+ * the launcher's port (`backendUrl`) while the log names none. A relaunch's
+ * lines come after the first launch's, so the last line is this launch's.
+ * @param {{appLog: string, backendUrl: string}} e2e
+ * @returns {string}
+ */
+export function currentBackendUrl(e2e) {
+  let text = "";
+  try {
+    text = fs.readFileSync(e2e.appLog, "utf8");
+  } catch {
+    // No app log yet: the launcher's port is the only one known.
+    return e2e.backendUrl;
+  }
+  const ports = [...text.matchAll(READY_LINE)].map((m) => m[1]);
+  return ports.length ? `http://127.0.0.1:${ports.at(-1)}` : e2e.backendUrl;
 }

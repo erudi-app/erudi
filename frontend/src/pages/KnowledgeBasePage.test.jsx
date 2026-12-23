@@ -364,12 +364,15 @@ describe("KnowledgeBasePage assistant creation", () => {
     act(() => opts.onComplete());
 
     expect(screen.getByText("Data attached to your Assistant successfully!")).toBeTruthy();
+    expect(screen.getByTestId("kb-result").dataset.state).toBe("success");
     expect(screen.queryByText("Create Assistant")).toBeNull();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(screen.getByText("Create Assistant")).toBeTruthy();
+    expect(screen.getByTestId("kb-create").textContent).toBe("Create Assistant");
+    expect(screen.queryByTestId("kb-result")).toBeNull();
     expect(screen.getByTestId("lib-name").textContent).toBe("");
     expect(screen.getByPlaceholderText("Write a description").value).toBe("");
   });
@@ -387,6 +390,7 @@ describe("KnowledgeBasePage assistant creation", () => {
     act(() => opts.onComplete({ failedFiles: ["maintenance.docx", "notes.rtf"] }));
 
     expect(screen.queryByText("Data attached to your Assistant successfully!")).toBeNull();
+    expect(screen.getByTestId("kb-result").dataset.state).toBe("partial");
     expect(
       screen.getByText(
         /The assistant was created, but 2 files could not be indexed: maintenance\.docx and notes\.rtf\. The reason is on the Diagnostics page\./
