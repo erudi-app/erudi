@@ -224,12 +224,16 @@ toolkit, lock, ccache, compile command; the tests hold them equal: a hit needs
 the same compiler and command line); the warmer never compiles CUDA. The CUDA
 legs of `.github/actions/release-build`, and nothing else, restore it (by
 prefix too) and compile through it (`CMAKE_{C,CXX,CUDA}_COMPILER_LAUNCHER`,
-`CCACHE_COMPILERCHECK=content`, `CCACHE_MAXSIZE=2G`), then write its hits and
-misses to the job summary. A stale or partial entry costs misses, never a wrong
-object (ccache checks each object's source, headers, command line and
-compiler), and what a CUDA leg ships is still held by its three
-inference-binary checks. Unread for 7 days, an entry is evicted by GitHub: a
-dispatch rewrites it before a tag. Its size and its gain are measured on the
+`CCACHE_COMPILERCHECK=content`, `CCACHE_MAXSIZE=1G`, so two entries per OS and
+the warmer's stay under 10 GB), then write its hits and misses, the runner image
+and the compilers to the job summary, even after a failed compile. ccache reuses
+an object only when its hash of the source and headers, the command line and the
+compiler driver's content matches; that is ccache's guarantee, and what a CUDA leg
+ships is still held by its three inference-binary checks. An entry is immutable
+and its key does not name the runner image: an image update (a new MSVC) between
+the write and a tag misses everything, and a maintainer deletes the entry and
+dispatches the writer again. Unread for 7 days, an entry is evicted by GitHub: the
+release checklist checks it before a tag (`docs/dev/release-qa-checklist.md`). Its size and its gain are measured on the
 throwaway tag before anything is claimed (`BUILD.md`, "The CUDA compile cache").
 `backend/tests/test_ci_cache_budget.py` holds all of it, and
 `backend/tests/test_actions_cache.py` the script. To watch on the first runs: the

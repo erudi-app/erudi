@@ -667,7 +667,7 @@ through the environment, `CMAKE_C_COMPILER_LAUNCHER`, `CMAKE_CXX_COMPILER_LAUNCH
 and `CMAKE_CUDA_COMPILER_LAUNCHER` (CMake reads them on the first configure), with
 `CCACHE_DIR=$RUNNER_TEMP/ccache-cuda`, `CCACHE_COMPILERCHECK=content` (the default,
 the compiler's mtime, differs on every fresh runner and would miss everything) and
-`CCACHE_MAXSIZE=2G`. The build scripts are unchanged and build without a cache when
+`CCACHE_MAXSIZE=1G` (see the budget below). The build scripts are unchanged and build without a cache when
 those variables are unset. A hit needs the same compiler and the same command line,
 so the writer runs the release leg's own steps: the same runner image
 (`windows-2022`, `ubuntu-22.04`), toolkit, lock (whose `cmake` the Windows script
@@ -677,38 +677,59 @@ uses), ccache and compile command, at the same checkout path;
 sets it when it finds ccache itself): a file that uses `__DATE__` or `__TIME__`
 never hits, so no cached object carries another compile's time.
 
-**Integrity.** ccache checks each object against its source, the headers it reads,
-the command line and the compiler's content, so a stale or partial entry costs
-misses, never a wrong object. Only `main`'s writer can create an entry a tag
-restores (a tag's own entries are purged), and what a CUDA leg ships is still held
-by its three inference-binary checks ([CI release pipeline](#ci-release-pipeline)).
-The binary is never compared "bit for bit" with an uncached build: the installer
-is signed and the checks are the claim.
+**Integrity.** ccache reuses an object only when its hash matches: the source and
+the headers it reads (or their preprocessed output), the command line, and the
+content of the compiler driver it runs (`cl.exe`, `gcc`, `nvcc`; not the tools the
+driver calls in turn, which is why the CUDA toolkit version is in the key). That
+is ccache's guarantee, not a proof. Only `main`'s writer can create an entry a tag
+restores (a tag's own entries are purged), and the integrity gate of a CUDA leg
+stays its three inference-binary checks ([CI release pipeline](#ci-release-pipeline)),
+which prove a binary loads, not that its kernels compute: that is the QA pass on
+real hardware. The binary is never compared "bit for bit" with an uncached build:
+the installer is signed and the checks are the claim.
 
 **Budget.** The Actions cache holds 10 GB per repository. The estimate per OS is a
 few hundred MB to about 1 GB: the objects are those of the static `ggml-cuda`
 library (five PTX and three native targets) and the server, which ccache stores
 compressed (llama.cpp's own Windows CUDA archive, a few more targets, is about
-400 MB zipped); `CCACHE_MAXSIZE` bounds each entry at 2 GB. With the warmer's
-entries (pip, npm, the e5 GGUF and the contract's server, about 3 to 4 GB) `main`
-stays at about 4 to 6 GB, 8 at worst; for the hours between a llama.cpp bump and
-the next push to `main`, the superseded entries are still there (the readers'
-fallback until the new ones are saved). The N1 weights are not cached, which
-leaves the room. To verify: the writer's job summary shows ccache's
+400 MB zipped); `CCACHE_MAXSIZE` bounds each entry at 1 GB. The warmer's entries
+(pip, npm, the e5 GGUF and the contract's server) take about 3 to 4 GB, so `main`
+holds at most 4 + 2 × 1 = 6 GB in the steady state. For the hours between a
+llama.cpp bump and the next push to `main`, the superseded entries are still there
+(the readers' fallback until the new ones are saved): 4 + 4 × 1 = 8 GB at worst,
+under the 10 GB at which GitHub evicts the least recently used entry, which would
+be a CUDA compile cache entry (read on a tag alone). The N1 weights are not
+cached, which leaves the room. If the objects outgrow 1 GB, ccache evicts its
+oldest ones during the writer's compile and a release hits only part of them: the
+bound is raised only together with this arithmetic. To verify: the writer's job summary shows ccache's
 `Cache size` against the bound and its save step logs the archive's size, and
 `gh cache list --key ccache-cuda- --ref refs/heads/main` lists each entry's size
 and last use.
 
 **Before a tag.** GitHub evicts an entry nobody restored for 7 days, and the
-release legs restore this one on a tag alone. Check `main` holds the current
-entries (`gh cache list --key ccache-cuda-`, against the `ccache_cuda` keys of
-`python scripts/ci/actions_cache.py keys --os Windows --arch X64`, then `--os
-Linux`); if one is gone, dispatch `cuda-compile-cache.yml` on `main` and tag once
-it has saved. A missing entry is never a failure: the leg compiles everything, as
-it did without the cache.
+release legs restore this one on a tag alone: the release checklist checks the
+entries before tagging (`docs/dev/release-qa-checklist.md`, "Before tagging"). A
+missing entry is never a failure: the leg compiles everything, as it did without
+the cache.
+
+**A stale entry.** The key does not name the runner image, and ccache checks the
+compiler by content: an image update between the writer's run and a tag (a new
+MSVC on `windows-2022`, a new GCC on `ubuntu-22.04`) misses every object under an
+unchanged key. Both job summaries show the runner image (`ImageOS`,
+`ImageVersion`) and the C++ and CUDA compilers CMake configured, path and version
+(`scripts/ci/ccache_report.sh`): compare the writer's with the release leg's. An
+entry cannot be overwritten (a save under an existing key is refused), so a
+maintainer deletes it with their own `gh` (a token that may write the
+repository's Actions; the workflows' token never deletes it), then dispatches the
+writer on `main`:
+
+```
+gh cache delete <ccache-cuda key>
+gh workflow run cuda-compile-cache.yml --ref main
+```
 
 **What is measured, not claimed.** Each CUDA leg writes ccache's statistics (hits,
-misses, uncacheable calls) to its job summary. The gain (the target is the Windows
+misses, uncacheable calls) to its job summary, a failed compile's too. The gain (the target is the Windows
 CUDA leg from about 134 minutes to about 50 to 70) is measured on the throwaway
 tag, against the last tag's durations, before it is announced; so is the entry's
 size, and whether `nvcc` on Windows hits as it does on Linux.

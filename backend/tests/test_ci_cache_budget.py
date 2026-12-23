@@ -377,14 +377,16 @@ LAUNCHER = "${{ steps.ccache.outputs.path }}"
 # What the CUDA compiles run with, in the writer and in the release alike:
 # ccache as CMake's launcher of every language the build compiles (nvcc
 # included), the compiler checked by content (its mtime differs on every
-# fresh runner, so `mtime` would miss everything) and a bounded entry.
+# fresh runner, so `mtime` would miss everything) and a bounded entry: 1 GB
+# per OS, so even two entries per OS (a superseded one and its successor)
+# and the warmer's 3 to 4 GB stay under the repository's 10 GB.
 CCACHE_ENV = {
     "CMAKE_C_COMPILER_LAUNCHER": LAUNCHER,
     "CMAKE_CXX_COMPILER_LAUNCHER": LAUNCHER,
     "CMAKE_CUDA_COMPILER_LAUNCHER": LAUNCHER,
     "CCACHE_DIR": CCACHE_DIR,
     "CCACHE_COMPILERCHECK": "content",
-    "CCACHE_MAXSIZE": "2G",
+    "CCACHE_MAXSIZE": "1G",
 }
 CUDA_COMPILES = {
     "Build the CUDA llama-server (Windows CUDA leg)": (
@@ -545,12 +547,75 @@ def test_the_cuda_writer_saves_its_entry_with_the_statistics_zeroed():
     assert names.index(CCACHE_REPORT) < names.index(zero["name"]) < names.index(save["name"])
 
 
-def test_the_compile_cache_is_reported_to_the_job_summary():
-    for steps in (_writer_job()["steps"], _release_steps()):
+def test_the_compile_cache_is_reported_to_the_job_summary_even_after_a_failure():
+    # A failed compile still reports what it hit and missed.
+    conditions = {
+        CUDA_WRITER: f"always() && {MISS}",
+        RELEASE_BUILD: "always() && inputs.llama_build == 'cuda'",
+    }
+    for where, steps in ((CUDA_WRITER, _writer_job()["steps"]), (RELEASE_BUILD, _release_steps())):
         report = _step({"steps": steps}, CCACHE_REPORT)
-        assert report["env"] == {"CCACHE": LAUNCHER, "CCACHE_DIR": CCACHE_DIR}
-        assert '"$CCACHE" --show-stats' in report["run"]
-        assert '"$GITHUB_STEP_SUMMARY"' in report["run"]
+        assert report["env"] == {"CCACHE": LAUNCHER, "CCACHE_DIR": CCACHE_DIR}, where
+        assert report["run"].strip() == "bash scripts/ci/ccache_report.sh", where
+        assert report["if"] == conditions[where], where
+
+
+REPORT = WORKFLOWS.parents[1] / "scripts" / "ci" / "ccache_report.sh"
+needs_bash = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None, reason="runs the report under bash"
+)
+
+
+def _report(tmp_path, ccache: str | None, configured: bool = True) -> str:
+    build = tmp_path / "backend/forks/llama-cpp/build-cuda/CMakeFiles/3.31.6"
+    if configured:
+        build.mkdir(parents=True)
+        (build / "CMakeCXXCompiler.cmake").write_text(
+            'set(CMAKE_CXX_COMPILER "C:/VS/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe")\n'
+            'set(CMAKE_CXX_COMPILER_ARG1 "")\n'
+            'set(CMAKE_CXX_COMPILER_VERSION "19.44.35211.0")\n'
+        )
+        (build / "CMakeCUDACompiler.cmake").write_text(
+            'set(CMAKE_CUDA_COMPILER "C:/CUDA/v12.8/bin/nvcc.exe")\n'
+            'set(CMAKE_CUDA_HOST_COMPILER "")\n'
+            'set(CMAKE_CUDA_COMPILER_VERSION "12.8.93")\n'
+        )
+    summary = tmp_path / "summary.md"
+    env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "ImageOS": "win22",
+        "ImageVersion": "20261214.1",
+        "CCACHE_DIR": str(tmp_path / "ccache-cuda"),
+    }
+    if ccache is not None:
+        fake = tmp_path / "fake-ccache"
+        fake.write_text(f'#!/bin/sh\necho {ccache} "$@"\n')
+        fake.chmod(0o755)
+        env["CCACHE"] = str(fake)
+    done = subprocess.run(
+        ["bash", str(REPORT)], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    return summary.read_text(encoding="utf-8")
+
+
+@needs_bash
+def test_the_report_names_the_image_and_the_compilers_beside_the_statistics(tmp_path):
+    # An image update (a new MSVC) between the write and the tag misses
+    # everything under an unchanged key: the two summaries show it.
+    text = _report(tmp_path, "Hits: 812")
+    assert "win22 20261214.1" in text
+    assert "MSVC/14.44.35207/bin/Hostx64/x64/cl.exe" in text and "19.44.35211.0" in text
+    assert "nvcc.exe" in text and "12.8.93" in text
+    assert "Hits: 812 --show-stats --verbose" in text
+
+
+@needs_bash
+def test_the_report_of_a_leg_that_never_got_to_compile_still_writes(tmp_path):
+    text = _report(tmp_path, None, configured=False)
+    assert "win22 20261214.1" in text
+    assert "not configured" in text and "ccache is not installed" in text
 
 
 def test_the_release_restores_the_cuda_compile_cache_on_the_cuda_legs_alone():
@@ -854,3 +919,20 @@ def test_docs_installs_its_tooling_without_a_cache():
     build = _load("docs.yml")["jobs"]["build"]
     (python,) = [s for s in build["steps"] if _uses(s).startswith("actions/setup-python@")]
     assert "cache" not in python["with"]
+
+
+def test_the_release_checklist_checks_the_cuda_compile_cache_before_tagging():
+    # The release legs read the entry on a tag alone, and GitHub evicts one
+    # unread for 7 days: tagging is where it is checked.
+    text = (WORKFLOWS.parents[1] / "docs/dev/release-qa-checklist.md").read_text(encoding="utf-8")
+    before, _, _ = text.partition("## Read the draft's Quality blocks first")
+    assert "## Before tagging" in before
+    section = before.split("## Before tagging", 1)[1]
+    for needle in (
+        "python scripts/ci/actions_cache.py keys --os Windows --arch X64",
+        "python scripts/ci/actions_cache.py keys --os Linux --arch X64",
+        "gh cache list --key ccache-cuda- --ref refs/heads/main",
+        "gh workflow run cuda-compile-cache.yml --ref main",
+        "gh cache delete",
+    ):
+        assert needle in section, needle

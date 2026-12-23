@@ -22,7 +22,7 @@ only: a stale GGUF or server is never restored), and on Linux and Windows
 ``ccache_cuda`` with its prefix: the CUDA compile cache of the release's CUDA
 legs, ``ccache-cuda-<OS>-<llama.cpp commit>-<sha256 of the CUDA toolkit
 version, the OS's CUDA build script and the ccache installer>`` (a stale one
-is a fine fallback: ccache checks every object against its inputs). ``--planned`` (the plan's
+is a fallback: ccache reuses an object only when its inputs hash the same). ``--planned`` (the plan's
 ``keys`` output) fails a warmer leg whose keys are not the ones the plan
 looked for: it would write entries the plan never finds.
 
