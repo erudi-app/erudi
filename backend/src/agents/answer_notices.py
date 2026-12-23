@@ -19,6 +19,13 @@ answer_notices.json`` holds both sides to it), finds it in the stored content
 and shows ``chat:notices.<kind>`` in its language in its place. A message can
 hold several notices, one event each.
 
+A message slipped into an answer at a tool boundary (#798,
+``src.domains.conversations.mid_turn``) cannot open the answer it slipped
+into: its notices are its own. The same ``{kind, params}`` ride its
+``user_injected`` item and are stored in its user row's trace as
+``{"t": "notice", "kind", "params"}``, and the interface shows them under its
+bubble; its row's content stores no English line.
+
 Params:
 
 * ``images_ignored``: none;

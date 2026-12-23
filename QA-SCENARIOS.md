@@ -396,6 +396,18 @@ An answer belongs to the app, not to the page that shows it: it keeps running wh
 - [ ] When an answer **fails** while messages are queued in this conversation, then the queue stops: the queued messages come back into this conversation's composer, in order, and nothing is sent by itself; the other conversations' queued messages go on. When the failure is the model itself being unable to run (the graphics card cannot run it), every conversation's queued messages come back into their own composers.
 - [ ] When I take back the message whose answer is being written while others are queued, then that exchange is removed and the composer receives my taken-back message followed by the queued ones, in order.
 
+**Messages that slip into the answer**
+- [ ] When an answer uses a tool (a calculation, a document or web search) and I send a message while it runs, then my message slips into the answer at its next tool step: it leaves the queue and shows as my own message between my question and the answer, and the answer takes it into account; nothing marks it as special.
+- [ ] When I send several messages while that answer runs, then each one shows as its own message, in the order I sent them, and the answer takes all of them into account; on Gemma and Mistral models the answer goes on without an error.
+- [ ] When the answer uses no tool, then my messages wait in the queue and run as their own turns once it ends.
+- [ ] When I paste a huge message (larger than the model's whole context) while a tool answer runs, then it does not slip in; once the answer ends it runs as its own turn and gets the same "too long" refusal as a normal send; nothing else is said.
+- [ ] When I stop the answer right after a message slipped in, then that message stays exactly once in the conversation, the messages still waiting come back into the composer in order, and no notice appears anywhere.
+- [ ] When a message that slipped in makes the conversation too long for the context window, then the app summarizes during the answer and goes on, as for a message sent normally; no notice.
+- [ ] When I take back the message whose answer is being written after a message slipped into it, then the composer receives my message followed by the one that slipped in, and both leave the conversation and the model's memory.
+- [ ] When the answer has finished, then I can edit or regenerate from a message that slipped in like from any other message, and **Delete** on the last exchange puts the slipped message back in the composer; the model still remembers the searches made before it (ask it to quote them).
+- [ ] When a message that slipped in carried an image on a model without vision, or a document that cannot be read, then the notice shows under that message, and still after a reload.
+- [ ] *(CUDA)* One pass of a slipped message on a real agentic model: the answer takes it into account and `backend.log` says `Queued message(s) slipped into the answer`.
+
 **Queue across conversations**
 - [ ] When an answer is being written in conversation A and I send a message in conversation B, then B's message is accepted at once and shown in B as queued, and the discreet notice says, with a sentence different from the same-conversation one, that it is waiting for an answer in another conversation; it starts by itself as soon as A's answer ends.
 - [ ] When an Arena comparison is running and I send a message in a conversation, then the message waits, and the notice uses a third sentence saying that it is waiting for the Arena; it starts when the comparison ends.

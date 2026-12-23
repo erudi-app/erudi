@@ -99,8 +99,9 @@ describe("ChatPage ephemeral toggle", () => {
 
     expect(created()).toEqual({ llm_id: 7, ephemeral: true });
     expect(isEphemeral(124)).toBe(true);
-    // Its first message, queued behind another answer, is never mirrored.
-    expect(sendMock).toHaveBeenCalledWith("124", expect.objectContaining({ ephemeral: true }));
+    // Its first message goes like any other: queued behind another answer,
+    // it is mirrored, and may slip into the answer being written.
+    expect(sendMock).toHaveBeenCalledWith("124", expect.not.objectContaining({ ephemeral: true }));
     expect(navigateMock.mock.calls[0][0]).toBe("/erudi/conversations/124");
   });
 });

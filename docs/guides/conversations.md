@@ -443,6 +443,7 @@ never on the event loop.
 | `tool_call` | `name`, `args` | The agent called a tool (`search_knowledge_base`, `web_search`, `calculator`) |
 | `tool_result` | `name`, `text` | What that tool returned |
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary`, `kept_from` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text, `kept_from` (automatic compactions only) = the `client_turn_id` of the first user message the compaction **kept** — the [summarized-zone boundary](#edit-a-message): that message and everything after it stay editable, regenerable and retractable. Omitted when no kept user message has an id; a marker stored by 1.4.x, and a `/compact` separator, carry none and freeze everything above the marker row. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
+| `user_injected` | `items`: `[{queue_id, user_message_id, content, notices}]` | Messages sent while this answer is written slipped into it at a tool boundary (see [Messages that slip into the answer](#messages-that-slip-into-the-answer)): each one is a user row already committed (`user_message_id`, `content` its stored content, markers included), with the `{kind, params}` of what the model did not get from it (`notices`, stored in its row's trace too). One event per boundary that took some. Not the model speaking. Never persisted: the rows are the record |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
 | `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
@@ -938,8 +939,10 @@ curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {
   then a 404 (`QUEUE_ITEM_NOT_FOUND`), never a row written back. An edit that leaves the message
   with nothing to send is a 422.
 - `DELETE /conversations/queue/{queue_id}` is idempotent: `{"deleted": false}` when the message was
-  no longer queued. The renderer deletes a message the user takes back into the composer, and one
-  whose turn was abandoned before its question was written. Its answer decides whether a message
+  no longer queued: sent, put back by the settle, or slipped into the answer being written. The
+  renderer deletes a message the user takes back into the composer, and one whose turn was
+  abandoned before its question was written. A DELETE and the backend taking the message into an
+  answer serialize on the queue row's lock, so the answer always says which one won. Its answer decides whether a message
   taken out of the queue comes back into the composer (see
   [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)).
 - `GET /conversations/{id}/queue` lists the conversation's queued messages in queue order (404 for
@@ -1125,14 +1128,16 @@ once shows as queued and is mirrored (below).
   in the thread. A take-back gives the message back through the page, and a Stop before the
   backend named it still sends it (saved as interrupted).
 
-**Kept across a restart.** Each queued message of a conversation that is not ephemeral is written
+**Kept across a restart.** Each queued message is written
 to the backend's queue (`POST /erudi/conversations/{id}/queue` with a `queue_id` the renderer
 generates, see [Queued messages](#queued-messages)) before it can be sent, and its `/query` then
 carries that `queue_id`, so the backend deletes the row in the transaction that writes the
 question. The writes of one conversation go one after the other, so the rows keep the order the
 messages were sent in; a write waits for the settle below and for a backend restart to end. A
-message that starts at once is never written there, nor is any message of an ephemeral
-conversation. A write that fails keeps the message queued for this session, with one WARNING: it is
+message that starts at once is never written there. An ephemeral conversation's messages are
+written too: the backend takes a message into the answer being written from that queue (see
+[Messages that slip into the answer](#messages-that-slip-into-the-answer)), and the rows go with
+the conversation when the user leaves it, or are dropped by the settle. A write that fails keeps the message queued for this session, with one WARNING: it is
 then lost if the window closes before it is sent.
 
 The row is deleted (`DELETE /erudi/conversations/queue/{queue_id}`) when the message leaves the
@@ -1144,8 +1149,7 @@ backend restarts, is asked again when the backend is ready and before the next m
 
 **The backend decides what comes back.** A message taken out of the queue for the composer (a click
 on it, Arrow Up, Stop, a failed answer) comes back only when the backend answers its DELETE with
-`{"deleted": true}`, or when it was never written to the backend's queue (an ephemeral
-conversation, a write that failed). `{"deleted": false}` means the backend no longer held it: it was
+`{"deleted": true}`, or when it was never written to the backend's queue (a write that failed). `{"deleted": false}` means the backend no longer held it: it was
 already in the conversation (sent, or slipped into the answer being written, see
 [Messages that slip into the answer](#messages-that-slip-into-the-answer)). It does not come back,
 no notice is shown, and the page reads the conversation again, where the message is an ordinary
@@ -1207,9 +1211,61 @@ again, the notice says it was not sent again, and the queue goes on.
 
 ### Messages that slip into the answer
 
-A message that slips into the answer being written (at a tool boundary of that conversation's
-answer) is an ordinary message of the conversation: no label, no style of its own, and edit,
-regenerate and take-back treat it like any other. The renderer reads it from the turn's stream as
+A message sent while an answer is written does not always wait for the end of the answer. Before
+each model call of the answer that follows a tool's result (a **tool boundary**: the answer called
+the calculator, searched the knowledge base or the web, and the model is about to read the
+result), the backend takes the messages sent meanwhile out of the queue and into the answer
+(`backend/src/domains/conversations/mid_turn.py`, called from the compaction middleware's
+`abefore_model` in `backend/src/agents/runner.py`). The model reads each one as a user message of
+its own right after the tool's result, and answers with them in mind. A turn with no tool step
+has no boundary: its queued messages wait for its end and run as their own turns, as above.
+
+- **Which messages.** Only those sent while this answer is written, in the order they were sent:
+  the transaction that commits the turn's question (a send, an edit, a regenerate) notes the
+  messages already queued then — sent before the turn, behind another conversation's answer or
+  while its question still read its documents — and those stay turns of their own, served in
+  order. The backend takes the head of the queue up to the first of them: a message never
+  overtakes one sent before it. A message larger than the whole context window on its own
+  (with the request's system prompt, tools and the answer's floor) is not taken either, nor
+  anything after it: it waits for its own turn, which refuses it with the
+  [message too long](#when-the-prompt-no-longer-fits-the-context-window) turn a send of it gets.
+- **What it becomes.** Each message leaves the queue and becomes a user row of the
+  conversation, in one transaction: exactly what a send of it writes — its content (the text and
+  one `[image_path:…]` / `[file_path:…]` marker per attachment), its record in
+  `messages.attachments`, its `queue_id` as its `client_turn_id`. What the model does not get from
+  it (an image a model without vision does not see, a document that could not be read or was
+  shortened) is said by the [answer notices](#attached-documents) vocabulary, stored in **its
+  row's** trace as `{"t": "notice", "kind", "params"}` — a notice cannot open an answer it
+  slipped into. Nothing else marks it: it is an ordinary message of the conversation. Then the
+  thread gains one `HumanMessage` per message, its id the `queue_id`, holding what a send of it
+  holds (its documents' text, its images as the copies the model reads), and the stream says it
+  (`user_injected`, below).
+- **The context window.** The answer goes on with them as if they had been sent: when they make
+  the request overflow the window, the compaction runs on this very call, with no notice, exactly
+  as for a message sent normally; a summary that fails takes the same paths (a pause, or the
+  red `summary_failed` turn when the request no longer fits).
+- **Inside the turn.** A slipped message is not where the turn starts: its own bounds stay the
+  question's (its tool results are sent whole, the compaction never summarizes past the question,
+  a pause anchors on the question). Every bound of the turn finds the question through
+  `last_human_index`, which skips the messages that slipped into the turn being run
+  (`backend/src/agents/mid_turn.py`); once the turn has ended, they are ordinary user messages.
+- **The database.** The take runs on a connection of its own (see
+  [Persistence](../architecture.md#persistence)): each queue row is locked in turn, compared with
+  what was read and deleted, in queue order; the first one edited or removed since stops the take
+  there, and it and every one after it stay queued. A connection or a queue row's lock still
+  busy after 2 s takes nothing, in silence (one `INFO` line): the next boundary tries again, and
+  at worst the message is its own turn after the answer.
+- **Stop and shutdown.** A take that has started runs to its end whatever stops the turn, and the
+  turn's closure writes every message whose row it committed into the thread, once: the thread
+  gains them with the checkpoint of the call that took them, and a closure (a Stop, a failure, a
+  refusal) writes the ones that checkpoint did not hold. No boundary takes anything once the
+  backend is stopping. Only a process killed between the take's commit and that checkpoint
+  leaves a slipped row the thread never received: the model does not see it on the next turns,
+  and editing or regenerating from it works as for any message the thread never received.
+
+A message that slips into the answer being written is an ordinary message of the conversation: no
+label, no style of its own, and edit, regenerate and take-back treat it like any other. The
+renderer reads it from the turn's stream as
 
 ```json
 {"t": "user_injected", "items": [{"queue_id": "0b6f…", "user_message_id": 43, "content": "And in Spain?",
@@ -1928,7 +1984,13 @@ aborts the turn's stream, and its title request when one runs, first, then sends
 endpoint never stops a turn itself. The id is the same UUID as on the query (any other form is a
 422; either case names the same turn). Only the conversation's **last** question can be taken
 back: a turn followed by another question, in either store, is a 409 (`STATE_CONFLICT`,
-`detail.reason: "not_last_turn"`) and nothing is written. A turn above the summarized-zone
+`detail.reason: "not_last_turn"`) and nothing is written. A later question is a user message after
+an answer of the turn: the messages that [slipped into its answer](#messages-that-slip-into-the-answer)
+lie between its question and its answer, in both stores, and go with it, so taking back the live
+turn gives back its question and every message that slipped into it. Any user message with no
+answer between it and the turn goes with it the same way: through the API alone, that is also the
+messages a settle put back after a turn whose answer was never written (the process was killed);
+the window only ever takes back the live turn or the last user message. A turn above the summarized-zone
 boundary — the rule the [edit](#edit-a-message) defines, shared by the three gestures — is a 409
 (`detail.reason: "summarized_zone"`) and nothing is written: a summary holds its question, and
 removing the rows would make the screen forget what the model still remembers. Taking back
@@ -2624,14 +2686,20 @@ and web results lose their instruction lines (see
 [Search results in later turns](#search-results-in-later-turns)).
 
 A thread can hold several user messages in a row: the queued messages the settle put back (see
-[Queued messages](#queued-messages)), then the next question. Some chat templates reject that
-(Gemma's and Mistral's raise "Conversation roles must alternate"). The model's own template is
-probed (`backend/src/engines/alternation_capability.py`, through the engine's
-capability seam, the way the system-role probe reads it: local files only, never a download):
-strict when a single user message renders, two in a row raise, and two separated by an empty
-assistant message render. For a strict model only, `_AlternationSeparatorMiddleware`
-(`backend/src/agents/middleware.py`, added last) puts an empty assistant message between two
-consecutive user messages in the **request**; the thread stores none, so the compaction, the
+[Queued messages](#queued-messages)), then the next question; two messages that
+[slipped into an answer](#messages-that-slip-into-the-answer). It can also hold a user message
+right after a tool's result: a message that slipped in, or a new turn on a thread a take-back left
+on a tool step. Some chat templates reject either (Gemma's and Mistral's raise "Conversation roles
+must alternate"). The model's own template is probed rule by rule
+(`backend/src/engines/alternation_capability.py`, through the engine's capability seam, the way
+the system-role probe reads it: local files only, never a download): `user_user` when a single
+user message renders, two in a row raise, and two separated by an empty assistant message render;
+`tool_user` when a user message, a tool call and its result render, the same followed by a user
+message raises, and the same with an empty assistant message before that user message renders
+(the tool call's id has nine alphanumeric characters, which Mistral v0.3 requires). For each rule
+a model needs, `_AlternationSeparatorMiddleware` (`backend/src/agents/middleware.py`, added last)
+puts an empty assistant message in the **request**: between two consecutive user messages, and
+between a tool result and the user message after it; the thread stores none, so the compaction, the
 summary and the export see no invented turn, and a conversation switched to a strict model with
 `/model` renders too. Any other outcome of the probe (a template that cannot render at all, one the
 separator does not fix, a model it cannot read) inserts nothing: every other model receives its

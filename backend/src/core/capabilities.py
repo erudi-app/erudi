@@ -23,7 +23,13 @@ How to add a capability, an event type or a route: ``docs/dev/contracts.md``.
 BASE = "base"
 
 APP_CAPABILITIES: frozenset[str] = frozenset(
-    {"edit_message", "regenerate_any_answer", "take_back_last", "tool_result_memory"}
+    {
+        "edit_message",
+        "mid_turn_insert",
+        "regenerate_any_answer",
+        "take_back_last",
+        "tool_result_memory",
+    }
 )
 
 EVENT_CAPABILITIES: dict[str, str] = {
@@ -38,6 +44,8 @@ EVENT_CAPABILITIES: dict[str, str] = {
     "tool_call": BASE,
     "tool_result": BASE,
     "turn": BASE,
+    # The messages that slipped into the answer at a tool boundary (#798).
+    "user_injected": "mid_turn_insert",
     # The stored trace only.
     "curated_error": BASE,
     "error_detail": BASE,

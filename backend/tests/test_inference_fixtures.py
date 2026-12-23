@@ -121,14 +121,18 @@ class TestGgufFixtures:
             assert CPU_Engine.model_supports_vision(directory) is vision, variant
 
     def test_the_mistral_template_is_strict(self, ggufs):
-        from src.engines.alternation_capability import tokenizer_requires_alternation
+        from src.engines.alternation_capability import (
+            TOOL_USER,
+            USER_USER,
+            tokenizer_alternation_rules,
+        )
         from src.engines.gguf_chat_template import load_gguf_chat_template
 
         strict = load_gguf_chat_template(_model(ggufs["mistral"]))
-        assert tokenizer_requires_alternation(strict) is True
+        assert tokenizer_alternation_rules(strict) == {USER_USER, TOOL_USER}
         assert (
-            tokenizer_requires_alternation(load_gguf_chat_template(_model(ggufs["template"])))
-            is False
+            tokenizer_alternation_rules(load_gguf_chat_template(_model(ggufs["template"])))
+            == frozenset()
         )
 
         def render(call_id):

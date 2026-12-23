@@ -1738,8 +1738,6 @@ export default function ConversationPage() {
       // The newest persisted row the page knows of: only rows the turn
       // itself creates may cover its bubbles (#303).
       baselineRowId: Math.max(0, ...messages.map((m) => (typeof m.id === "number" ? m.id : 0))),
-      // Deleted on leave: its queued messages are never kept for a restart.
-      ephemeral,
     });
   };
 
