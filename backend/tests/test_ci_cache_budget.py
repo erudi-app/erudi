@@ -98,11 +98,29 @@ def test_only_the_warmer_saves_a_cache():
             assert uses.startswith("actions/cache/restore@"), (name, job_id, step.get("name"))
 
 
-def test_no_setup_action_saves_a_cache_of_its_own():
+# Actions that save to the Actions cache on their own, and the input that
+# decides it: (input, the value that keeps them out, the default when unset).
+CACHE_WRITING_INPUTS = {
+    "actions/setup-python": ("cache", None),
+    "actions/setup-node": ("cache", None),
+    # Its post step saves the downloaded toolkit unless told not to.
+    "Jimver/cuda-toolkit": ("use-github-cache", False),
+}
+
+
+def test_no_action_saves_a_cache_of_its_own():
     for name, job_id, job in _jobs():
         for step in job["steps"]:
-            if _uses(step).startswith(("actions/setup-python@", "actions/setup-node@")):
-                assert "cache" not in step.get("with", {}), (name, job_id, step.get("name"))
+            action = _uses(step).split("@")[0]
+            if action not in CACHE_WRITING_INPUTS:
+                continue
+            option, off = CACHE_WRITING_INPUTS[action]
+            value = step.get("with", {}).get(option)
+            where = (name, job_id, step.get("name"))
+            if off is None:
+                assert option not in step.get("with", {}), where
+            else:
+                assert value is off, where
 
 
 def test_the_warmer_runs_on_pushes_to_main_only():
