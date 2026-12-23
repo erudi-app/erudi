@@ -14,8 +14,9 @@ covers the SQLAlchemy re-bind end to end and STUBS the checkpointer + KB tenants
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
@@ -23,6 +24,7 @@ import psycopg
 import pytest
 
 from src.launcher import db_watchdog
+from tests._postmaster import cluster_postmaster
 
 
 @pytest.fixture(autouse=True)
@@ -210,9 +212,9 @@ class TestHealthField:
 # ---- integration: the incident reproduction --------------------------------
 
 
-def _kill_cluster(pid: int) -> None:
-    """Kill the postmaster and its whole process tree (the #162 reproduction)."""
-    proc = psutil.Process(pid)
+def _kill_cluster(proc: psutil.Process) -> None:
+    """Kill the postmaster and its whole process tree (the #162 reproduction).
+    psutil's `children` skips a process older than its parent (a reused pid)."""
     victims = proc.children(recursive=True) + [proc]
     for p in victims:
         try:
@@ -223,17 +225,74 @@ def _kill_cluster(pid: int) -> None:
 
 
 def _force_stop_cluster(data_dir) -> None:
-    """Teardown: kill any postmaster for this throwaway pgdata, whatever
-    refcount state the test left behind. The pgserver cache is left as-is; its
-    atexit cleanup tolerates a dead process (a single benign atexit KeyError may
-    surface at interpreter exit -- the documented cost of the #215 eviction the
-    resurrection performs, not a test failure)."""
-    pid_file = Path(data_dir) / "postmaster.pid"
-    if pid_file.exists():
+    """Teardown: kill the postmaster of this throwaway pgdata, whatever
+    refcount state the test left behind, and only it: the process its
+    `postmaster.pid` names must be a postgres started when the file says
+    (`cluster_postmaster`), never whoever holds that pid now. The pgserver
+    cache is left as-is; its atexit cleanup tolerates a dead process (a single
+    benign atexit KeyError may surface at interpreter exit -- the documented
+    cost of the #215 eviction the resurrection performs, not a test failure)."""
+    postmaster = cluster_postmaster(data_dir)
+    if postmaster is None:
+        return
+    try:
+        _kill_cluster(postmaster)
+    except psutil.Error:
+        pass  # gone between the check and the kill: what the teardown wanted
+
+
+class TestForceStopCluster:
+    """The teardown kills only this cluster's postmaster: a pid file outlives a
+    killed postmaster, and the pid it names may belong to anything since (on
+    Windows a pid is soon reused, and the kill is TerminateProcess)."""
+
+    @pytest.mark.integration
+    def test_a_pid_file_naming_another_program_kills_nothing(self, tmp_path, capsys):
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         try:
-            _kill_cluster(int(pid_file.read_text().splitlines()[0]))
-        except Exception:
-            pass
+            started = int(psutil.Process(sleeper.pid).create_time())
+            (tmp_path / "postmaster.pid").write_text(f"{sleeper.pid}\n{tmp_path}\n{started}\n")
+            _force_stop_cluster(tmp_path)
+            time.sleep(0.5)
+            assert sleeper.poll() is None, "a process that is not a postgres was killed"
+            assert f"pid {sleeper.pid}" in capsys.readouterr().err
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+
+
+class TestClusterPostmaster:
+    """Fakes for psutil: which process a pid file is allowed to name."""
+
+    RECORDED = 1_800_000_000
+
+    def _named(self, monkeypatch, tmp_path, name, created):
+        process = SimpleNamespace(name=lambda: name, create_time=lambda: created)
+        monkeypatch.setattr(psutil, "Process", lambda pid: process)
+        (tmp_path / "postmaster.pid").write_text(f"4242\n{tmp_path}\n{self.RECORDED}\n5432\n")
+        return process
+
+    @pytest.mark.unit
+    def test_the_postmaster_that_wrote_the_file_is_named(self, monkeypatch, tmp_path):
+        process = self._named(monkeypatch, tmp_path, "postgres.exe", self.RECORDED - 0.3)
+        assert cluster_postmaster(tmp_path) is process
+
+    @pytest.mark.unit
+    def test_a_postgres_started_after_the_file_holds_a_reused_pid(self, monkeypatch, tmp_path):
+        self._named(monkeypatch, tmp_path, "postgres", self.RECORDED + 300)
+        assert cluster_postmaster(tmp_path) is None
+
+    @pytest.mark.unit
+    def test_another_program_is_never_the_postmaster(self, monkeypatch, tmp_path):
+        self._named(monkeypatch, tmp_path, "Runner.Worker.exe", self.RECORDED)
+        assert cluster_postmaster(tmp_path) is None
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("content", [None, "", "4242\n", "4242\n/x\nsoon\n"])
+    def test_no_file_or_a_half_written_one_names_nothing(self, tmp_path, content):
+        if content is not None:
+            (tmp_path / "postmaster.pid").write_text(content)
+        assert cluster_postmaster(tmp_path) is None
 
 
 class TestWatchdogResurrection:
@@ -262,7 +321,9 @@ class TestWatchdogResurrection:
             db_watchdog._app = None  # no app.state to update
 
             # --- reproduce the incident: kill the whole cluster ---
-            _kill_cluster(handle.server.get_pid())
+            postmaster = cluster_postmaster(data_dir)
+            assert postmaster is not None, "the cluster this test started has no postmaster"
+            _kill_cluster(postmaster)
 
             # The zombie window: the cluster is down but /health is still "ok"
             # until something touches the DB. Confirm the DB is unreachable.

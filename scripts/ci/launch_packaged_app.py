@@ -13,12 +13,21 @@ spawns that backend) and checks, in order:
      `Backend reported ready on port N` (`<root>/logs/erudi-backend.log`), and
      `/erudi/health/` answers there with `status` and `db` both `ok`;
   3. the app closes the way the OS closes it (page close on Windows and Linux,
-     SIGTERM, a non-forced `taskkill` on Windows), so main's `before-quit` stops
-     the backend and its PostgreSQL: the app log says `Stopping backend process
-     before quit`, the health route no longer answers and no `postmaster.pid` is
-     left under the data root. Every stage waits longer than Electron itself waits
-     for the backend (shutdown_budget.json), so an escalation never cuts the
-     backend's own shutdown short.
+     SIGTERM, a non-forced `taskkill` of the app's pid alone on Windows: its
+     main process owns the windows and ends its own children), so main's
+     `before-quit` stops the backend and its PostgreSQL: the app log says
+     `Stopping backend process before quit`, the health route no longer
+     answers and no `postmaster.pid` is left under the data root. Every stage
+     waits longer than Electron itself waits for the backend
+     (shutdown_budget.json), so an escalation never cuts the backend's own
+     shutdown short. An app that ignores every stage is killed with its tree:
+     its process group on POSIX; on Windows its descendants as one process
+     listing shows them, each started no earlier than its parent, leaves
+     first, each through a handle whose creation time must be the listed
+     start, then the app through the handle this script holds (never
+     `taskkill /T`: Windows keeps a dead parent's pid in its children's
+     records, so an older process can name the app's pid; and never a pid by
+     its number: a pid one kill frees may name a new process by the next).
 
 Given a command after `--` (the end-to-end suite, frontend/e2e), the script runs
 it between steps 2 and 3, while the app is up, and hands it the app through the
@@ -63,6 +72,7 @@ given, exited 0); 1 = any of those failed.
 """
 
 import argparse
+import base64
 import dataclasses
 import json
 import os
@@ -244,14 +254,201 @@ def process_group_kwargs() -> dict:
     return {"start_new_session": True}
 
 
+# Win32_Process through CIM, as JSON, start times in milliseconds since the
+# epoch: sent with -EncodedCommand, so nothing of it is quoted on the way.
+_WINDOWS_LISTING_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$all = @(Get-CimInstance Win32_Process | ForEach-Object {
+  $started = $null
+  if ($_.CreationDate) { $started = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }
+  [pscustomobject]@{
+    pid = [int64]$_.ProcessId
+    ppid = [int64]$_.ParentProcessId
+    started = $started
+    cmd = [string]$_.CommandLine
+  }
+})
+ConvertTo-Json -Compress -InputObject $all
+"""
+WINDOWS_LISTING_SECONDS = 30
+
+
+@dataclasses.dataclass(frozen=True)
+class WinProc:
+    pid: int
+    ppid: int
+    started: float | None  # seconds since the epoch; None when unreadable
+    command: str
+
+
+def parse_windows_processes(text: str) -> list:
+    """The listing script's JSON (an array, or one object); ValueError when
+    it is not one."""
+    data = json.loads(text)
+    entries = [data] if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError("the Windows process listing is not a list")
+    procs = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        pid, ppid, started = entry.get("pid"), entry.get("ppid"), entry.get("started")
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (pid, ppid)):
+            continue
+        readable = isinstance(started, (int, float)) and not isinstance(started, bool)
+        procs.append(
+            WinProc(pid, ppid, started / 1000 if readable else None, entry.get("cmd") or "")
+        )
+    if not procs:
+        raise ValueError("the Windows process listing parsed to no process")
+    return procs
+
+
+def windows_processes() -> list:
+    encoded = base64.b64encode(_WINDOWS_LISTING_SCRIPT.encode("utf-16-le")).decode("ascii")
+    argv = ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    done = subprocess.run(argv, capture_output=True, timeout=WINDOWS_LISTING_SECONDS, check=False)
+    if done.returncode != 0:
+        stderr = done.stderr.decode("utf-8", "replace").strip()[:300]
+        raise OSError(f"powershell exited with code {done.returncode}: {stderr}")
+    procs = parse_windows_processes(done.stdout.decode("utf-8", "replace"))
+    if not any(p.pid == os.getpid() for p in procs):
+        # A script that broke must not pass for a machine without the app.
+        raise ValueError("the Windows process listing misses this very process")
+    return procs
+
+
+def windows_descendants(root: WinProc, procs: list) -> tuple:
+    """The root's descendants, each started no earlier than its parent, and
+    the processes refused: Windows never updates a process's parent pid when
+    that parent dies, so an older 'child' (or one whose start time cannot be
+    read) names a parent pid reused since, and is not the app's."""
+    children = {}
+    for proc in procs:
+        children.setdefault(proc.ppid, []).append(proc)
+    found, refused, queue = [], [], [root]
+    while queue:
+        parent = queue.pop()
+        for child in children.get(parent.pid, []):
+            if child in found or child in refused or child.pid == root.pid:
+                continue
+            if child.started is None or parent.started is None or child.started < parent.started:
+                refused.append(child)
+                continue
+            found.append(child)
+            queue.append(child)
+    return found, refused
+
+
+# How far a handle's creation time may sit from the listed start (the
+# listing truncates it to the millisecond).
+SAME_START_SECONDS = 0.01
+
+
+def filetime_epoch(high: int, low: int) -> float:
+    """A Windows FILETIME (100 ns ticks since 1601-01-01 UTC) in seconds
+    since the epoch."""
+    return ((high << 32) | low) / 10**7 - 11644473600
+
+
+def terminate_identified(pid: int, started) -> str:
+    """Terminate the process through a handle, only when that handle's
+    creation time is the listed start: a pid freed since the listing (the
+    app's processes die together, in one job object) may name any process by
+    the time of the kill, and a handle pins the process it names. `killed`,
+    `gone` (no such process, or exited), `other` (the pid names another
+    process now) or `denied`."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = _kernel32()
+    access = 0x0001 | 0x1000 | 0x00100000  # TERMINATE, QUERY_LIMITED, SYNCHRONIZE
+    error_invalid_parameter, error_access_denied, still_active = 87, 5, 259
+    handle = kernel32.OpenProcess(access, False, pid)
+    if not handle:
+        gone = ctypes.get_last_error() == error_invalid_parameter
+        return "gone" if gone else "denied"
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return "denied"
+        code = wintypes.DWORD()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != still_active:
+            return "gone"  # exited; its object outlives it
+        created = filetime_epoch(times[0].dwHighDateTime, times[0].dwLowDateTime)
+        if started is None or abs(created - started) > SAME_START_SECONDS:
+            return "other"
+        if kernel32.TerminateProcess(handle, 1):
+            return "killed"
+        # A process that exits while it is being terminated answers access
+        # denied: it is gone, not refused (WAIT_OBJECT_0: it has exited).
+        denied = ctypes.get_last_error() == error_access_denied
+        return "gone" if denied and kernel32.WaitForSingleObject(handle, 0) == 0 else "denied"
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _kernel32():
+    """kernel32 with the signatures `terminate_identified` calls (a HANDLE
+    is pointer-wide: never let ctypes default it to a C int)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    filetime = ctypes.POINTER(wintypes.FILETIME)
+    signatures = {
+        "OpenProcess": (wintypes.HANDLE, (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)),
+        "GetProcessTimes": (
+            wintypes.BOOL,
+            (wintypes.HANDLE, filetime, filetime, filetime, filetime),
+        ),
+        "GetExitCodeProcess": (wintypes.BOOL, (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))),
+        "TerminateProcess": (wintypes.BOOL, (wintypes.HANDLE, wintypes.UINT)),
+        "WaitForSingleObject": (wintypes.DWORD, (wintypes.HANDLE, wintypes.DWORD)),
+        "CloseHandle": (wintypes.BOOL, (wintypes.HANDLE,)),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        function = getattr(kernel32, name)
+        function.restype, function.argtypes = restype, argtypes
+    return kernel32
+
+
+def _describe(proc) -> str:
+    return f"pid={proc.pid} ppid={proc.ppid} started={proc.started} command={proc.command[:300]}"
+
+
+def _kill_tree_windows(proc) -> None:
+    """Never `taskkill /T`, which follows recorded parent pids alone, and
+    never a pid by its number: the app's descendants as one listing shows
+    them, each started no earlier than its parent, leaves first, each
+    through a handle checked against its listed start (a process already
+    gone is skipped); then the app, through the handle this script holds.
+    Without a listing, the app alone."""
+    try:
+        procs = windows_processes()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        log(f"no process listing before the hard kill ({error}): killing the app alone")
+        procs = []
+    root = next((p for p in procs if p.pid == proc.pid), None)
+    try:
+        if root is not None:
+            found, refused = windows_descendants(root, procs)
+            for child in reversed(found):
+                outcome = terminate_identified(child.pid, child.started)
+                if outcome == "other":
+                    log(f"refused a kill, its pid names another process now: {_describe(child)}")
+                elif outcome == "denied":
+                    log(f"refused a kill, the system denied it: {_describe(child)}")
+            for child in refused:
+                log(f"refused a tree kill, started before its recorded parent: {_describe(child)}")
+    finally:
+        proc.kill()  # the app last, through the handle this script holds
+
+
 def kill_tree(proc) -> None:
     if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+        _kill_tree_windows(proc)
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -285,9 +482,11 @@ def close_pages(cdp_port: int) -> None:
 
 def _taskkill(proc) -> None:
     # No /F: a close request, not a termination (a hard kill would skip the
-    # backend's lifespan).
+    # backend's lifespan). No /T: the app alone, whose main process owns the
+    # windows and ends its own children; a tree by recorded parent pids could
+    # reach a process that only names a pid reused since.
     subprocess.run(
-        ["taskkill", "/PID", str(proc.pid), "/T"],
+        ["taskkill", "/PID", str(proc.pid)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,

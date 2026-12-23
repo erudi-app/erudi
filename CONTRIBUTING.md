@@ -219,7 +219,7 @@ Each domain has `endpoints.py` (FastAPI routes), `repository.py` (DB queries) an
 cd backend
 source venv/bin/activate
 pytest tests/                                            # full suite (local Mac)
-pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"    # exactly what backend-ci runs
+pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"    # the tests backend-ci runs (in three steps)
 pytest tests/ -m "mlx_only"                              # only MLX integration (Mac; CI: quality.yml)
 pytest tests/ -m "e2e"                                   # only full-stack e2e tests
 ```

@@ -27,7 +27,7 @@ from tests.quality.session.cli import (
     main,
 )
 from tests.quality.session.launcher import (
-    _kill_pid,
+    _kill,
     list_processes,
     stop_budget,
     stop_grace_seconds,
@@ -98,7 +98,7 @@ def folder(tmp_path, monkeypatch):
         leak = f"leaked-child-{zlib.crc32(str(root).encode())}"
         for proc in list_processes():
             if str(root) in proc.command or leak in proc.command:
-                _kill_pid(proc.pid)
+                _kill(proc)
 
 
 # The leg's matrix the status reads: one model, every leg, the default profile.

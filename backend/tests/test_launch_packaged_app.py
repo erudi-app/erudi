@@ -223,6 +223,139 @@ def test_stop_app_kills_a_child_that_ignores_every_stage():
     assert proc.poll() is not None
 
 
+# Windows keeps a process's ParentProcessId when its parent dies, so an older
+# process can name a pid the app was given since: the hard kill follows start
+# times, never `taskkill /T`, and never a pid by its number (the app's
+# processes share a kill-on-close job object: a pid one kill frees may name a
+# new process by the next). Fakes: the listing, the kill through a handle and
+# the OS name; the Windows-only tests below run the real ones.
+_ME = {"pid": os.getpid(), "ppid": 1, "started": 1, "cmd": "python launch_packaged_app.py"}
+_WINDOWS_LISTING = json.dumps(
+    [
+        _ME,
+        {"pid": 600, "ppid": 1, "started": 1_000_000, "cmd": "Erudi.exe"},
+        {"pid": 601, "ppid": 600, "started": 1_005_000, "cmd": "Erudi.exe --type=gpu"},
+        {"pid": 602, "ppid": 601, "started": 1_006_000, "cmd": "backend.exe"},
+        {"pid": 650, "ppid": 600, "started": 500_000, "cmd": "Runner.Worker.exe"},
+        {"pid": 651, "ppid": 650, "started": 500_100, "cmd": "conhost.exe"},
+        {"pid": 652, "ppid": 600, "started": None, "cmd": None},
+    ]
+)
+
+
+class _HeldApp:
+    pid = 600
+
+    def __init__(self, killed):
+        self.killed = killed
+
+    def kill(self):
+        self.killed.append("app, through its handle")
+
+
+def _windows(monkeypatch, listing, outcome="killed"):
+    """The Windows branch of kill_tree: the listing faked, every command
+    recorded (none may be a kill), each kill through a handle recorded."""
+    commands, killed = [], []
+
+    def run(argv, **kwargs):
+        commands.append(argv)
+        assert argv[0] == "powershell", f"a kill by pid number: {argv}"
+        if listing is None:
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"denied")
+        return subprocess.CompletedProcess(argv, 0, stdout=listing.encode(), stderr=b"")
+
+    def terminate(pid, started):
+        killed.append(pid)
+        return outcome
+
+    monkeypatch.setattr(launch.subprocess, "run", run)
+    monkeypatch.setattr(launch, "terminate_identified", terminate, raising=False)
+    monkeypatch.setattr(launch.os, "name", "nt")
+    return commands, killed
+
+
+def test_the_windows_hard_kill_spares_a_process_older_than_its_recorded_parent(monkeypatch, capsys):
+    commands, killed = _windows(monkeypatch, _WINDOWS_LISTING)
+    launch.kill_tree(_HeldApp(killed))
+    # Leaves first, the app last through the handle this script holds.
+    assert killed == [602, 601, "app, through its handle"]
+    out = capsys.readouterr().out
+    assert "pid=650 ppid=600" in out and "Runner.Worker.exe" in out
+    assert "pid=652 ppid=600" in out
+
+
+def test_the_windows_hard_kill_reports_a_pid_that_names_another_process(monkeypatch, capsys):
+    _, killed = _windows(monkeypatch, _WINDOWS_LISTING, outcome="other")
+    launch.kill_tree(_HeldApp(killed))
+    assert "another process now: pid=602" in capsys.readouterr().out
+
+
+def test_the_windows_hard_kill_reaches_the_app_even_when_a_descendant_s_kill_fails(monkeypatch):
+    _, killed = _windows(monkeypatch, _WINDOWS_LISTING)
+
+    def failing(pid, started):
+        raise OSError("kernel32 unavailable")
+
+    monkeypatch.setattr(launch, "terminate_identified", failing)
+    with pytest.raises(OSError):
+        launch.kill_tree(_HeldApp(killed))
+    assert killed == ["app, through its handle"]
+
+
+def test_the_windows_hard_kill_without_a_listing_kills_the_app_alone(monkeypatch, capsys):
+    _, killed = _windows(monkeypatch, None)
+    launch.kill_tree(_HeldApp(killed))
+    assert killed == ["app, through its handle"]
+    assert "no process listing" in capsys.readouterr().out
+
+
+def test_a_windows_listing_that_misses_this_process_is_no_listing(monkeypatch, capsys):
+    """A script that broke (wrong field, wrong encoding) must not pass for an
+    empty machine: the app is then killed alone, and the log says why."""
+    others = json.dumps([e for e in json.loads(_WINDOWS_LISTING) if e["pid"] != os.getpid()])
+    _, killed = _windows(monkeypatch, others)
+    launch.kill_tree(_HeldApp(killed))
+    assert killed == ["app, through its handle"]
+    assert "misses this very process" in capsys.readouterr().out
+
+
+def test_the_windows_listing_is_parsed():
+    procs = launch.parse_windows_processes(_WINDOWS_LISTING)
+    assert procs[1] == launch.WinProc(600, 1, 1000.0, "Erudi.exe")
+    assert procs[-1] == launch.WinProc(652, 600, None, "")
+    (one,) = launch.parse_windows_processes('{"pid": 7, "ppid": 1, "started": 5, "cmd": "x"}')
+    assert one.pid == 7
+    with pytest.raises(ValueError):
+        launch.parse_windows_processes("not json")
+
+
+def test_a_windows_creation_time_reads_as_milliseconds_since_the_epoch():
+    ticks = (1_800_000_000 + 11644473600) * 10**7 + 2_500_000  # +0.25 s
+    assert launch.filetime_epoch(ticks >> 32, ticks & 0xFFFFFFFF) == 1_800_000_000.25
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the real PowerShell listing and process handles")
+def test_the_real_windows_listing_and_handle_kill():
+    import psutil
+
+    procs = launch.windows_processes()
+    (me,) = [p for p in procs if p.pid == os.getpid()]
+    assert me.started == pytest.approx(psutil.Process().create_time(), abs=0.01)
+    child = _spawn(_DEAF)
+    try:
+        procs = launch.windows_processes()
+        (root,) = [p for p in procs if p.pid == child.pid]
+        found, _ = launch.windows_descendants(root, procs)
+        leaf = (found or [root])[-1]  # a venv's python.exe starts the base interpreter
+        assert launch.terminate_identified(leaf.pid, leaf.started + 5) == "other"
+        assert psutil.pid_exists(leaf.pid), "a handle whose creation time differs was terminated"
+        assert launch.terminate_identified(leaf.pid, leaf.started) == "killed"
+    finally:
+        launch.kill_tree(child)
+        child.wait(timeout=30)
+
+
 def test_stop_app_survives_a_stage_that_raises():
     proc = _spawn(_STDIN_QUIT)
 
@@ -255,7 +388,10 @@ def test_windows_taskkill_stage_asks_politely(monkeypatch):
     monkeypatch.setattr(launch.subprocess, "run", lambda cmd, **kw: seen.append(cmd))
     proc = type("P", (), {"pid": 4242})()
     dict(launch.shutdown_stages("win32", 1))["taskkill"](proc)
-    assert seen == [["taskkill", "/PID", "4242", "/T"]]  # no /F
+    # No /F: a close request. No /T: the app alone (Electron's main process
+    # owns its windows and ends its own children); a tree by recorded parent
+    # pids could reach a process that only names a reused pid.
+    assert seen == [["taskkill", "/PID", "4242"]]
 
 
 def test_close_pages_over_plain_http_closes_every_page_target():
