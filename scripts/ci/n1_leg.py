@@ -65,8 +65,7 @@ REPO_ROOT = HERE.parents[1]
 STATUS_MODULE = REPO_ROOT / "backend" / "tests" / "quality" / "session" / "status.py"
 
 # One entry per N1 leg (the legs of backend/tests/quality/engine/checks.py,
-# LEG_ENGINES). `pip_os` is the part of actions/setup-python's cache key that
-# names the runner, so a leg restores backend-ci's pip entry of its OS.
+# LEG_ENGINES).
 LEGS: dict[str, dict] = {
     "ubuntu-cpu": {
         "leg": "ubuntu-cpu",
@@ -74,7 +73,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "bin",
         "reqs": "linux-cpu.txt",
         "lock": "linux-cpu-prod.txt",
-        "pip_os": "Linux-x64",
         "cpu": True,
     },
     # The runner release.yml builds the Windows CPU llama-server on.
@@ -84,7 +82,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "Scripts",
         "reqs": "win-cpu.txt",
         "lock": "win-cpu-prod.txt",
-        "pip_os": "Windows-x64",
         "cpu": True,
     },
     "macos-mlx": {
@@ -93,7 +90,6 @@ LEGS: dict[str, dict] = {
         "venv_bin": "bin",
         "reqs": "mac-silicon.txt",
         "lock": "mac-silicon-prod.txt",
-        "pip_os": "macOS-arm64",
         "cpu": False,
     },
 }

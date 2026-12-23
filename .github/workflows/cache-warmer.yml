@@ -1,0 +1,298 @@
+name: Cache warmer
+
+# The only workflow that writes the Actions cache. Every other run (pull
+# requests, the merge queue, tags, dispatches) restores main's entries and
+# never saves one: an entry another run trusts comes from main's code alone,
+# and the cache budget (10 GB per repository) holds one entry per runner and
+# cache instead of one per ref.
+#
+# On every push to main (a merged pull request), and nothing else: the Linux
+# and Windows legs of backend-ci and frontend-ci no longer run there, since the
+# merge queue already tested that very tree. What those re-tests did for the
+# cache is done here:
+#
+# - `plan` names every key (scripts/ci/actions_cache.py: git object ids, the
+#   same on every runner), lists main's entries and names the legs with a key
+#   missing. An evicted entry is missing too: it is warmed, never skipped.
+# - `warm` runs one leg per runner the plan names. Each cache is looked up
+#   first and built and saved only on a miss: pip (the dev entrypoint within
+#   the prod lock, as backend-ci and N1 install it, and the prod lock, as the
+#   smoke gate and the release install it), npm, the e5 GGUF (Linux, Windows)
+#   and the real contract's llama-server (Linux, saved with its sha256). The
+#   macOS leg runs only when its pip or npm key moved (a requirement or
+#   package-lock.json change) or its entry is gone, so a merge costs no macOS
+#   minute otherwise.
+# - `purge`, after the legs (even when none ran): main's superseded entries
+#   (a pip or npm one once its successor exists: until then it is the
+#   readers' fallback), every merge-queue and tag entry (those runs restore,
+#   so anything there is a leftover) and the keys no workflow reads any more.
+#   A pull request's entries go when it closes (actions-cache-cleanup.yml).
+on:
+  push:
+    branches: [main]
+
+# Each job grants itself what it needs.
+permissions: {}
+
+# One run at a time. A newer push replaces a pending run (its plan sees
+# everything the older one would have warmed); a running one is never
+# cancelled halfway through a save.
+concurrency:
+  group: cache-warmer
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # list main's cache entries
+    outputs:
+      keys: ${{ steps.plan.outputs.keys }}
+      legs: ${{ steps.plan.outputs.legs }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The step has no pipe, so the script's exit status is the step's: a
+      # listing that fails fails the run, it never passes as "all present".
+      - name: List main's entries and plan the legs
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/ci/actions_cache.py plan --repo "$REPO" > "$RUNNER_TEMP/plan.out"
+          cat "$RUNNER_TEMP/plan.out"
+          cat "$RUNNER_TEMP/plan.out" >> "$GITHUB_OUTPUT"
+
+  warm:
+    name: warm (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.legs != '[]'
+    runs-on: ${{ matrix.os }}
+    # A full leg (every cache missing on Linux): pip about 5 minutes, the e5
+    # conversion about 5, the llama-server compile about 6 to 10.
+    timeout-minutes: 60
+    # A save goes through the runner's own cache token, not this one.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.legs) }}
+    env:
+      PYTHONUNBUFFERED: 1
+    defaults:
+      run:
+        shell: bash # git-bash on Windows
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # The readers' own command, checked against the plan: a runner whose
+      # keys differ would write entries the plan never finds.
+      - name: Cache keys
+        id: cache-keys
+        env:
+          PLANNED: ${{ needs.plan.outputs.keys }}
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" --planned "$PLANNED" >> "$GITHUB_OUTPUT"
+
+      # ── pip
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Look up the pip cache
+        id: pip-lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+          lookup-only: true
+
+      # What the readers install: the dev entrypoint within the versions of
+      # the prod lock (backend-ci, N1, the quality jobs), then the prod lock
+      # through the builds' own script (the smoke gate, the release), kept off
+      # this job's PATH and environment.
+      - name: Fill the pip cache
+        if: steps.pip-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        env:
+          REQS: ${{ matrix.reqs }}
+          LOCK: ${{ matrix.lock }}
+          VENV_BIN: ${{ matrix.venv_bin }}
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m venv backend/venv
+          py="backend/venv/$VENV_BIN/python"
+          "$py" scripts/ci/check_backend_lock.py constraints "backend/requirements/lock/$LOCK" > backend/venv/lock-constraints.txt
+          "$py" -m pip install -r "backend/requirements/entrypoints/dev/$REQS" -c backend/venv/lock-constraints.txt
+          env -u GITHUB_PATH -u GITHUB_ENV bash scripts/ci/install_backend_requirements.sh "backend/requirements/entrypoints/prod/$LOCK"
+
+      # Before the e5 conversion, whose own venv (torch included) would
+      # otherwise end up in the pip entry.
+      - name: Save the pip cache
+        if: steps.pip-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+
+      # ── npm
+      - name: Find the npm cache folder
+        id: npm-cache
+        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+
+      - name: Look up the npm cache
+        id: npm-lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.npm }}
+          lookup-only: true
+
+      # The packages only (no install script runs): the cache holds the
+      # tarballs `npm ci` fetches, checked against package-lock.json's
+      # integrity when a reader installs them.
+      - name: Fill the npm cache
+        if: steps.npm-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Save the npm cache
+        if: steps.npm-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.npm }}
+
+      # ── the e5 GGUF (Linux, Windows) and the contract's llama-server (Linux)
+      - name: Look up the KB embedding GGUF
+        id: e5-lookup
+        if: matrix.e5
+        uses: actions/cache/restore@v6
+        with:
+          path: backend/artifacts/kb-embedder
+          key: ${{ steps.cache-keys.outputs.e5_gguf }}
+          lookup-only: true
+
+      - name: Look up the contract's llama-server
+        id: llama-lookup
+        if: matrix.llama
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            backend/artifacts/llama-cpp/cpu/bin/llama-server
+            backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256
+          key: ${{ steps.cache-keys.outputs.llama_server }}
+          lookup-only: true
+
+      - name: Fetch the llama.cpp submodule
+        if: (matrix.e5 && steps.e5-lookup.outputs.cache-hit != 'true') || (matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true')
+        timeout-minutes: 10
+        run: |
+          for attempt in 1 2 3; do
+            if git submodule update --init --depth 1 backend/forks/llama-cpp; then
+              exit 0
+            fi
+            echo "::warning::fetching the llama.cpp submodule failed (attempt $attempt)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          echo "::error title=llama.cpp submodule::the llama.cpp submodule could not be fetched in 3 attempts"
+          exit 1
+
+      # As the smoke gate and the release: the conversion runs in its own
+      # venv from the OS's build lock, hash-checked, never on PATH; the script
+      # checks the result against its pinned sha256.
+      - name: Produce the KB embedding GGUF
+        if: matrix.e5 && steps.e5-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 30
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            lock=win-e5-gguf.txt; venv_py=e5-gguf-venv/Scripts/python
+          else
+            lock=linux-e5-gguf.txt; venv_py=e5-gguf-venv/bin/python
+          fi
+          python -m venv e5-gguf-venv
+          "$venv_py" -m pip install --quiet --disable-pip-version-check -r "backend/requirements/lock/$lock" --require-hashes --no-deps
+          "$venv_py" scripts/ci/check_backend_lock.py installed "backend/requirements/lock/$lock"
+          "$venv_py" scripts/dev/backend/build_e5_gguf.py
+
+      - name: Save the KB embedding GGUF
+        if: matrix.e5 && steps.e5-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        uses: actions/cache/save@v6
+        with:
+          path: backend/artifacts/kb-embedder
+          key: ${{ steps.cache-keys.outputs.e5_gguf }}
+
+      - name: Compile the contract's llama-server
+        if: matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 30
+        run: bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
+
+      # `--version` exits from the argument parser, before any model: the
+      # binary loads and its libraries resolve.
+      - name: Check the compiled llama-server starts
+        if: matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        run: backend/artifacts/llama-cpp/cpu/bin/llama-server --version
+
+      # Every reader verifies a restored server against it
+      # (`llama_contract_infra.py digest verify`): a mismatch fails its job.
+      - name: Record the compiled llama-server's digest
+        if: matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        run: python scripts/ci/llama_contract_infra.py digest write backend/artifacts/llama-cpp/cpu/bin/llama-server
+
+      - name: Save the contract's llama-server
+        if: matrix.llama && steps.llama-lookup.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            backend/artifacts/llama-cpp/cpu/bin/llama-server
+            backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256
+          key: ${{ steps.cache-keys.outputs.llama_server }}
+
+  purge:
+    name: purge
+    needs: [plan, warm]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # delete cache entries
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Delete the stale entries
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEYS: ${{ needs.plan.outputs.keys }}
+        run: python3 scripts/ci/actions_cache.py purge --repo "$REPO" --keys "$KEYS"

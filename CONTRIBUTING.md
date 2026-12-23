@@ -420,6 +420,14 @@ at the release tag.
 Every gate runs twice: once on your pull request, then again in the merge queue on
 your branch merged with `main` (the macOS legs only on the pull request). A green pull request can still fail in the queue if
 `main` moved underneath it — that is the point of the second pass, not a flake.
+Once merged, the commit is not tested again on Linux or Windows (the queue tested
+that very tree); `main` runs backend-ci's macOS leg and the cache warmer.
+
+Your runs restore the Actions cache (pip, npm, the e5 GGUF, the contract's
+`llama-server`) and never write it: `cache-warmer.yml` writes `main`'s entries
+after each merge. A pull request that changes `backend/requirements/` or
+`frontend/package-lock.json` restores `main`'s previous entry and downloads the
+rest; one that bumps the llama.cpp submodule compiles the contract's server.
 
 If your change touches the MLX surface (the MLX engine and its direct
 collaborators, listed in `scripts/ci/mlx_surface.py`), **`quality.yml`** adds a

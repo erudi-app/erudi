@@ -1,8 +1,22 @@
-"""The Actions cache cleanup of a closed pull request.
+"""The Actions cache budget: one writer on `main`, readers everywhere else.
 
-`actions-cache-cleanup.yml` deletes a closed pull request's entries: the
-only `pull_request_target` workflow, with no checkout and nothing from the
-pull request but its number, passed through `env:` and checked.
+- `cache-warmer.yml` runs on every push to `main` and is the only workflow
+  that writes a cache entry: pip and npm per runner (the macOS leg only when
+  its keys moved or its entry is gone), the e5 GGUF (Linux, Windows) and the
+  contract's `llama-server` (Linux, with its sha256). In the same run it
+  purges `main`'s superseded entries and every merge-queue and tag entry.
+- Every other workflow, the merge queue, pull requests and tags included,
+  restores (`actions/cache/restore`) and never saves; no `cache:` input on
+  `actions/setup-python` or `actions/setup-node` (those save on their own).
+- Every key comes from `scripts/ci/actions_cache.py keys`, so writer and
+  readers name the same entry; each cache has one path everywhere (the path
+  is part of an entry's version: another path never restores it).
+- `actions-cache-cleanup.yml` deletes a closed pull request's entries: the
+  only `pull_request_target` workflow, with no checkout and nothing from the
+  pull request but its number, passed through `env:` and checked.
+- On a push to `main`, frontend-ci does not run and backend-ci runs its
+  advisory macOS leg only: the Linux and Windows re-tests of a tree the merge
+  queue already tested are gone (`test_ci_merge_queue_legs.py`).
 """
 
 import re
@@ -67,6 +81,213 @@ def _step(job: dict, name: str) -> dict:
     return step
 
 
+# ------------------------------------------------------ one writer, on main
+
+
+def test_only_the_warmer_saves_a_cache():
+    for name, job_id, job, step in _cache_steps():
+        uses = _uses(step)
+        if name == WARMER:
+            assert uses.startswith(("actions/cache/restore@", "actions/cache/save@")), step
+        else:
+            assert uses.startswith("actions/cache/restore@"), (name, job_id, step.get("name"))
+
+
+def test_no_setup_action_saves_a_cache_of_its_own():
+    for name, job_id, job in _jobs():
+        for step in job["steps"]:
+            if _uses(step).startswith(("actions/setup-python@", "actions/setup-node@")):
+                assert "cache" not in step.get("with", {}), (name, job_id, step.get("name"))
+
+
+def test_the_warmer_runs_on_pushes_to_main_only():
+    workflow = _load(WARMER)
+    assert _triggers(workflow) == {"push": {"branches": ["main"]}}
+    assert workflow["permissions"] == {}
+    # A newer push replaces a pending run; a running one is never cancelled
+    # halfway through a save.
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+
+
+def test_the_warmers_restores_are_lookups():
+    for step in _load(WARMER)["jobs"]["warm"]["steps"]:
+        if _uses(step).startswith("actions/cache/restore@"):
+            assert step["with"]["lookup-only"] is True, step["name"]
+            assert "restore-keys" not in step["with"], step["name"]
+
+
+def test_the_warmer_saves_each_cache_only_on_a_lookup_miss():
+    steps = _load(WARMER)["jobs"]["warm"]["steps"]
+    lookups = {
+        _key_name(s["with"]["key"]): s["id"]
+        for s in steps
+        if _uses(s).startswith("actions/cache/restore@")
+    }
+    saves = {
+        _key_name(s["with"]["key"]): s for s in steps if _uses(s).startswith("actions/cache/save@")
+    }
+    assert set(saves) == set(CACHES) == set(lookups)
+    for cache, save in saves.items():
+        assert f"steps.{lookups[cache]}.outputs.cache-hit != 'true'" in save["if"], cache
+
+
+def test_every_restored_cache_has_its_writer():
+    restored = {
+        _key_name(step["with"]["key"])
+        for name, _, _, step in _cache_steps()
+        if name != WARMER and _uses(step).startswith("actions/cache/restore@")
+    }
+    assert restored == set(CACHES)
+
+
+# ------------------------------------------------- one key, one path, per cache
+
+
+def test_every_cache_step_takes_its_key_from_the_key_script():
+    for name, job_id, job, step in _cache_steps():
+        cache = _key_name(step["with"]["key"])
+        assert cache in CACHES, (name, job_id, cache)
+        restore_keys = step["with"].get("restore-keys")
+        if restore_keys is not None:
+            assert cache in PREFIXED, (name, job_id, step["name"])
+            assert _key_name(restore_keys) == f"{cache}_prefix"
+        ids = [s.get("id") for s in job["steps"]]
+        assert "cache-keys" in ids, (name, job_id)
+        keys = job["steps"][ids.index("cache-keys")]
+        assert keys["run"].startswith(KEYS_RUN), (name, job_id)
+        assert keys["run"].rstrip().endswith('>> "$GITHUB_OUTPUT"'), (name, job_id)
+        assert ids.index("cache-keys") < job["steps"].index(step), (name, job_id)
+
+
+def test_each_cache_has_one_path_everywhere():
+    paths: dict[str, set] = {}
+    for name, job_id, job, step in _cache_steps():
+        cache = _key_name(step["with"]["key"])
+        paths.setdefault(cache, set()).add(step["with"]["path"].strip())
+    assert paths == {
+        "pip": {"${{ steps.pip-cache.outputs.dir }}"},
+        "npm": {"${{ steps.npm-cache.outputs.dir }}"},
+        "e5_gguf": {"backend/artifacts/kb-embedder"},
+        "llama_server": {
+            "backend/artifacts/llama-cpp/cpu/bin/llama-server\n"
+            "backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256"
+        },
+    }
+
+
+def test_the_cache_folders_are_found_the_same_way_everywhere():
+    for name, job_id, job, step in _cache_steps():
+        cache = _key_name(step["with"]["key"])
+        if cache not in PREFIXED:
+            continue
+        ids = [s.get("id") for s in job["steps"]]
+        folder = job["steps"][ids.index(f"{cache}-cache")]["run"]
+        expected = {
+            "pip": 'echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"',
+            "npm": 'echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"',
+        }[cache]
+        assert folder.strip() == expected, (name, job_id)
+
+
+def test_a_restored_llama_server_is_checked_against_its_digest():
+    for name, job_id, job, step in _cache_steps():
+        if _key_name(step["with"]["key"]) != "llama_server" or name == WARMER:
+            continue
+        hit = f"steps.{step['id']}.outputs.cache-hit == 'true'"
+        (verify,) = [s for s in job["steps"] if "digest verify" in s.get("run", "")]
+        assert hit in verify["if"], (name, job_id)
+
+
+# --------------------------------------------------------------- the warmer
+
+
+def test_the_warmer_jobs_ask_for_what_they_use_only():
+    jobs = _load(WARMER)["jobs"]
+    assert set(jobs) == {"plan", "warm", "purge"}
+    # Listing main's entries needs `actions: read`, deleting them `write`; a
+    # save goes through the runner's own cache token, not this one.
+    assert jobs["plan"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["warm"]["permissions"] == {"contents": "read"}
+    assert jobs["purge"]["permissions"] == {"contents": "read", "actions": "write"}
+    for job in jobs.values():
+        assert isinstance(job["timeout-minutes"], int)
+        for step in job["steps"]:
+            if _uses(step).startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False
+
+
+def test_the_plan_decides_the_legs_the_macos_one_included():
+    jobs = _load(WARMER)["jobs"]
+    plan = jobs["plan"]
+    (run,) = [s for s in plan["steps"] if "actions_cache.py plan" in s.get("run", "")]
+    assert run["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert "|" not in run["run"].replace("||", "")  # the script's status is the step's
+    assert set(plan["outputs"]) == {"keys", "legs"}
+    warm = jobs["warm"]
+    assert warm["needs"] == "plan"
+    assert warm["if"] == "needs.plan.outputs.legs != '[]'"
+    # No static leg: macOS runs only when the plan names it (its pip or npm
+    # key moved, or its entry is gone).
+    assert warm["strategy"]["matrix"] == {"include": "${{ fromJSON(needs.plan.outputs.legs) }}"}
+    assert warm["runs-on"] == "${{ matrix.os }}"
+    assert warm["strategy"]["fail-fast"] is False
+
+
+def test_a_warmer_leg_checks_its_keys_against_the_plan():
+    keys = _step(_load(WARMER)["jobs"]["warm"], "Cache keys")
+    assert keys["id"] == "cache-keys"
+    assert '--planned "$PLANNED"' in keys["run"]
+    assert keys["env"]["PLANNED"] == "${{ needs.plan.outputs.keys }}"
+
+
+def test_the_warmer_fills_what_the_readers_install():
+    steps = _load(WARMER)["jobs"]["warm"]["steps"]
+    runs = "\n".join(s.get("run", "") for s in steps)
+    # backend-ci and N1: the dev entrypoint within the prod lock.
+    assert "check_backend_lock.py constraints" in runs
+    assert "backend/requirements/entrypoints/dev/$REQS" in runs
+    # The smoke gate and the release: the prod lock through their own script,
+    # kept off the job's PATH and environment.
+    assert (
+        "env -u GITHUB_PATH -u GITHUB_ENV bash scripts/ci/install_backend_requirements.sh" in runs
+    )
+    assert "npm ci --ignore-scripts" in runs
+    assert "scripts/dev/backend/build_e5_gguf.py" in runs
+    assert "bash scripts/dev/backend/build-llamacpp-cpu-linux.sh" in runs
+
+
+def test_the_pip_cache_is_saved_before_anything_else_fills_it():
+    # The e5 conversion installs torch into its own venv: saved after it,
+    # the pip entry would carry it.
+    steps = _load(WARMER)["jobs"]["warm"]["steps"]
+    names = [s.get("name") for s in steps]
+    assert names.index("Save the pip cache") < names.index("Produce the KB embedding GGUF")
+
+
+def test_the_warmer_records_the_servers_digest_before_saving_it():
+    steps = _load(WARMER)["jobs"]["warm"]["steps"]
+    names = [s.get("name") for s in steps]
+    digest = _step({"steps": steps}, "Record the compiled llama-server's digest")
+    assert "llama_contract_infra.py digest write" in digest["run"]
+    assert names.index("Record the compiled llama-server's digest") < names.index(
+        "Save the contract's llama-server"
+    )
+    for name in ("Compile the contract's llama-server", "Save the contract's llama-server"):
+        assert "matrix.llama" in _step({"steps": steps}, name)["if"]
+    for name in ("Produce the KB embedding GGUF", "Save the KB embedding GGUF"):
+        assert "matrix.e5" in _step({"steps": steps}, name)["if"]
+
+
+def test_the_purge_runs_after_the_legs_even_when_none_ran():
+    purge = _load(WARMER)["jobs"]["purge"]
+    assert purge["needs"] == ["plan", "warm"]
+    assert "!cancelled()" in purge["if"]
+    assert "needs.plan.result == 'success'" in purge["if"]
+    (run,) = [s for s in purge["steps"] if "actions_cache.py purge" in s.get("run", "")]
+    assert run["env"]["KEYS"] == "${{ needs.plan.outputs.keys }}"
+    assert '--keys "$KEYS"' in run["run"]
+
+
 # ------------------------------------------------------------ the cleanup
 
 
@@ -104,3 +325,17 @@ def test_no_run_script_interpolates_the_event():
             for expression in re.findall(r"\$\{\{[^}]*\}\}", step.get("run", "")):
                 assert "github.event" not in expression, (name, job_id, step.get("name"))
                 assert "inputs." not in expression, (name, job_id, step.get("name"))
+
+
+# ---------------------------------------------- no re-test of main's tree
+
+
+def test_frontend_ci_does_not_run_on_pushes():
+    assert set(_triggers(_load("frontend-ci.yml"))) == {"pull_request", "merge_group"}
+
+
+def test_docs_installs_its_tooling_without_a_cache():
+    # docs/requirements.txt is small and no warmer leg installs it.
+    build = _load("docs.yml")["jobs"]["build"]
+    (python,) = [s for s in build["steps"] if _uses(s).startswith("actions/setup-python@")]
+    assert "cache" not in python["with"]

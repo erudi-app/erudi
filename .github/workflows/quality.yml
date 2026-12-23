@@ -188,25 +188,27 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        id: python
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+
+      # Restore only: this job never writes a cache entry. cache-warmer.yml
+      # writes main's, with the keys scripts/ci/actions_cache.py names for
+      # this runner.
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
         id: pip-cache
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
-      # Restore only: this job never writes a cache entry. The key and the
-      # folder are the ones actions/setup-python gives backend-ci's macos-15
-      # leg (same runner, same Python, same requirement files), so the job
-      # reads that entry.
-      - name: Restore backend-ci's pip cache
+      - name: Restore the pip cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}
-          key: setup-python-macOS-arm64-python-${{ steps.python.outputs.python-version }}-pip-${{ hashFiles('backend/requirements/**') }}
-          restore-keys: setup-python-macOS-arm64-python-${{ steps.python.outputs.python-version }}-pip
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
 
       - name: Install pip, wheel, setuptools
         run: python -m pip install --upgrade pip wheel setuptools
@@ -310,22 +312,26 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        id: python
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+
+      # Restore only, main's entry (cache-warmer.yml): this job writes no
+      # cache.
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
         id: pip-cache
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
-      # Restore only, backend-ci's ubuntu entry: this job writes no cache.
-      - name: Restore backend-ci's pip cache
+      - name: Restore the pip cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}
-          key: setup-python-Linux-x64-python-${{ steps.python.outputs.python-version }}-pip-${{ hashFiles('backend/requirements/**') }}
-          restore-keys: setup-python-Linux-x64-python-${{ steps.python.outputs.python-version }}-pip
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
 
       # As backend-ci: the dev entrypoint within the versions of the Linux
       # prod lock, so the contract runs on the huggingface_hub a release ships.
@@ -459,28 +465,32 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        id: python
         timeout-minutes: 5
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+
+      # Restore only: no job of this workflow writes a cache entry.
+      # cache-warmer.yml writes main's, with the keys
+      # scripts/ci/actions_cache.py names for this runner (the same on the
+      # Windows leg's windows-2022 as on the warmer's windows-latest).
+      - name: Cache keys
+        id: cache-keys
+        timeout-minutes: 2
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
         id: pip-cache
         timeout-minutes: 2
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
-      # Restore only: no job of this workflow writes a cache entry. The
-      # prefix restores the newest entry backend-ci wrote for this OS; the key
-      # is not expected to match exactly (actions/setup-python's own key names
-      # the OS version on Linux).
-      - name: Restore backend-ci's pip cache
+      - name: Restore the pip cache
         timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}
-          key: setup-python-${{ matrix.pip_os }}-python-${{ steps.python.outputs.python-version }}-pip-${{ hashFiles('backend/requirements/**') }}
-          restore-keys: setup-python-${{ matrix.pip_os }}-
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
 
       # The session folder: never at the top of a disk (the orphan sweep
       # looks for its data root in command lines).
@@ -519,16 +529,11 @@ jobs:
           $py -m pip install -r "backend/requirements/entrypoints/dev/$N1_REQS" -c backend/venv/lock-constraints.txt
 
       # ── The CPU legs: the llama-server CPU_Engine and the embedder run, and
-      #    the e5 GGUF the installers ship. On Linux the server is backend-ci's
-      #    real-server contract build: restored read-only with the same key,
-      #    verified against its digest; a miss compiles it. Windows has no
-      #    cached build and compiles it (the release's own script).
-      - name: Cache key of the contract's llama-server
-        id: llama-key
-        if: matrix.cpu && runner.os == 'Linux'
-        timeout-minutes: 1
-        run: echo "commit=$(git ls-tree HEAD backend/forks/llama-cpp | awk '{print $3}')" >> "$GITHUB_OUTPUT"
-
+      #    the e5 GGUF the installers ship. On Linux the server is the real
+      #    contract's build (cache-warmer.yml compiles it on main): restored
+      #    read-only with its key, verified against its digest; a miss
+      #    compiles it. Windows has no cached build and compiles it (the
+      #    release's own script).
       - name: Restore the contract's llama-server (cache)
         id: llama-cache
         if: matrix.cpu && runner.os == 'Linux'
@@ -538,17 +543,15 @@ jobs:
           path: |
             backend/artifacts/llama-cpp/cpu/bin/llama-server
             backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256
-          key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
+          key: ${{ steps.cache-keys.outputs.llama_server }}
 
       - name: Verify the restored llama-server against its digest
         if: steps.llama-cache.outputs.cache-hit == 'true'
         timeout-minutes: 2
         run: python scripts/ci/llama_contract_infra.py digest verify backend/artifacts/llama-cpp/cpu/bin/llama-server
 
-      # The smoke gate's key. That cache is written on pull request and
-      # merge-queue refs only, which neither a dispatch nor another pull
-      # request can read: it misses until a writer on main exists, and the
-      # leg then converts the GGUF itself (bounded below).
+      # Main's entry, written by cache-warmer.yml: a miss converts the GGUF
+      # here (bounded below).
       - name: Restore the KB embedding GGUF (cache)
         id: e5-cache
         if: matrix.cpu
@@ -556,7 +559,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: backend/artifacts/kb-embedder
-          key: e5-gguf-${{ runner.os }}-${{ hashFiles('scripts/dev/backend/build_e5_gguf.py', 'scripts/dev/backend/e5-conversion.patch') }}
+          key: ${{ steps.cache-keys.outputs.e5_gguf }}
 
       - name: Fetch the llama.cpp submodule
         id: submodule

@@ -1,12 +1,11 @@
 name: Frontend CI
 
-# See the comment in backend-ci.yml: `push` restricted to main kills the
-# duplicate run on every PR commit, `merge_group` keeps the merge queue able to
-# see this check, and the `paths` filter is gone because a required check that
-# a path filter skips never reports and blocks the pull request forever.
+# No `push` trigger: the merge queue already ran this check on the very tree
+# that lands on main, and the npm cache the pull requests restore is written
+# by cache-warmer.yml on main. `merge_group` keeps the merge queue able to see
+# this check, and there is no `paths` filter because a required check that a
+# path filter skips never reports and blocks the pull request forever.
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
 
@@ -17,6 +16,8 @@ concurrency:
 jobs:
   frontend-ci:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -25,8 +26,29 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+
+      # Runs the key script below (standard library only).
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # Restore only: cache-warmer.yml writes main's entry, with the key
+      # scripts/ci/actions_cache.py names for this runner.
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Find the npm cache folder
+        id: npm-cache
+        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the npm cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.npm }}
+          restore-keys: ${{ steps.cache-keys.outputs.npm_prefix }}
 
       - name: Install dependencies
         working-directory: frontend

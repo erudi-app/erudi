@@ -16,9 +16,14 @@ name: Backend CI
 # `backend-ci-macos` job below); it runs on pull requests, on pushes to main
 # and on release tags.
 #
-# A release tag (`v*`) runs it too: that is the run that always exercises the
-# real llama-server contract (see the steps at the end of the job). A tag run
-# never writes the server's cache, and its concurrency group is its own ref.
+# A push to main runs the macOS leg alone: the merge queue already ran the
+# Linux and Windows legs on the very tree that lands, and the caches the pull
+# requests restore are written by cache-warmer.yml, the only workflow that
+# writes one. Every run here restores and never saves.
+#
+# A release tag (`v*`) runs every leg: that is the run that always exercises
+# the real llama-server contract (see the steps at the end of the job). Its
+# concurrency group is its own ref.
 on:
   push:
     branches: [main]
@@ -42,9 +47,12 @@ jobs:
   # keeps the name `backend-ci (<os>)`.
   #
   # Linux and Windows are this job, and their legs are required checks of
-  # `main`: a platform-specific failure blocks the merge like any other.
+  # `main`: a platform-specific failure blocks the merge like any other. On a
+  # push to main it does not run (the queue tested that tree); on a release
+  # tag it does.
   backend-ci:
     name: backend-ci (${{ matrix.os }})
+    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: ${{ matrix.os }}
     # The legs usually take 7 (ubuntu) to 13 (windows, macos) minutes, and the
     # ubuntu leg adds about 6 when it compiles the contract's llama-server; a
@@ -90,10 +98,24 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-          # setup-python already scopes its pip cache key by runner OS and
-          # architecture, so the three legs cannot collide on one key.
-          cache: 'pip'
-          cache-dependency-path: backend/requirements/**
+
+      # Restore only: cache-warmer.yml writes main's entries, with the keys
+      # scripts/ci/actions_cache.py names for this runner. A pull request
+      # whose requirements moved falls back to main's previous entry.
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pip cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
 
       - name: Install pip, wheel, setuptools
         run: python -m pip install --upgrade pip wheel setuptools
@@ -232,16 +254,16 @@ jobs:
       #    for infrastructure.
       #
       #    The compiled server is cached by the submodule's commit and the
-      #    build script, with its sha256 beside it: restored on every run,
-      #    verified after a restore, written by pushes to main only (a tag run
-      #    restores it and never writes it). A miss compiles it (about 6
-      #    minutes on a hosted runner), never a skip.
+      #    build script, with its sha256 beside it: restored on every run and
+      #    verified after a restore. cache-warmer.yml writes it on main; no run
+      #    of this workflow does. A miss compiles it (about 6 minutes on a
+      #    hosted runner), never a skip.
       - name: Decide whether the real-server contract runs
         id: llama-inputs
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         timeout-minutes: 5
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
           tag=""
@@ -268,12 +290,6 @@ jobs:
           echo "::error title=llama.cpp submodule::the llama.cpp submodule could not be fetched in 3 attempts"
           exit 1
 
-      - name: Cache key of the contract's llama-server
-        id: llama-key
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' }}
-        timeout-minutes: 2
-        run: echo "commit=$(git ls-tree HEAD backend/forks/llama-cpp | awk '{print $3}')" >> "$GITHUB_OUTPUT"
-
       - name: Restore the contract's llama-server (cache)
         id: llama-cache
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' }}
@@ -283,7 +299,7 @@ jobs:
           path: |
             backend/artifacts/llama-cpp/cpu/bin/llama-server
             backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256
-          key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
+          key: ${{ steps.cache-keys.outputs.llama_server }}
 
       - name: Verify the restored llama-server against its digest
         if: ${{ !cancelled() && steps.llama-inputs.outputs.run != 'false' && steps.llama-cache.outputs.cache-hit == 'true' }}
@@ -291,28 +307,9 @@ jobs:
         run: python scripts/ci/llama_contract_infra.py digest verify backend/artifacts/llama-cpp/cpu/bin/llama-server
 
       - name: Compile the contract's llama-server (cache miss)
-        id: llama-compile
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' && steps.llama-cache.outputs.cache-hit != 'true' }}
         timeout-minutes: 30
         run: bash scripts/dev/backend/build-llamacpp-cpu-linux.sh
-
-      - name: Record the compiled llama-server's digest
-        id: llama-digest
-        if: ${{ !cancelled() && steps.llama-inputs.outputs.run != 'false' && steps.llama-compile.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        timeout-minutes: 2
-        run: python scripts/ci/llama_contract_infra.py digest write backend/artifacts/llama-cpp/cpu/bin/llama-server
-
-      # Written by pushes to main only (restored everywhere): a pull request
-      # or a tag never writes a cache entry another run would trust.
-      - name: Save the contract's llama-server (cache)
-        if: ${{ !cancelled() && steps.llama-inputs.outputs.run != 'false' && steps.llama-digest.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        timeout-minutes: 10
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            backend/artifacts/llama-cpp/cpu/bin/llama-server
-            backend/artifacts/llama-cpp/cpu/bin/llama-server.sha256
-          key: llama-server-contract-${{ runner.os }}-${{ steps.llama-key.outputs.commit }}-${{ hashFiles('scripts/dev/backend/build-llamacpp-cpu-linux.sh') }}
 
       - name: Real llama-server contract
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.llama-inputs.outputs.run != 'false' && steps.llama-source.outcome == 'success' }}
@@ -324,9 +321,9 @@ jobs:
           venv/bin/python -m pytest tests/contract/test_real_llama_contract.py -q -rs -m "not mlx_only and not quality"
 
   # macOS runs the same steps on every pull request (advisory: not a required
-  # check), on pushes to main and on release tags, and never in the merge
-  # queue: GitHub's hosted macOS runners are scarce, and a queue waiting for
-  # one holds every pull request behind it. Before queuing a pull request, the
+  # check), on pushes to main (the only leg that does) and on release tags,
+  # and never in the merge queue: GitHub's hosted macOS runners are scarce,
+  # and a queue waiting for one holds every pull request behind it. Before queuing a pull request, the
   # maintainer runs the full backend suite on a Mac and notes the run, with its
   # commit, on the pull request; nothing in CI enforces it. GitHub
   # cannot drop one `include` entry by event, and a job-level `if` cannot read

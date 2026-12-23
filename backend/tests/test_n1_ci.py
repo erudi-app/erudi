@@ -731,7 +731,7 @@ def test_the_legs_only_restore_caches():
             assert "cache" not in step.get("with", {}), step.get("name")
 
 
-def test_the_cpu_legs_restore_backend_cis_llama_server_and_verify_it():
+def test_the_cpu_legs_restore_the_contracts_llama_server_and_verify_it():
     backend_ci = yaml.safe_load((WORKFLOWS / "backend-ci.yml").read_text(encoding="utf-8"))
     # The non-macOS job: its matrix holds the Linux and Windows legs.
     ci_job = backend_ci["jobs"]["backend-ci"]
@@ -748,7 +748,7 @@ def test_the_cpu_legs_restore_backend_cis_llama_server_and_verify_it():
     assert "steps.llama-cache.outputs.cache-hit != 'true'" in compile_["if"]
 
 
-def test_the_cpu_legs_restore_the_e5_gguf_the_smoke_gate_caches():
+def test_the_cpu_legs_restore_the_e5_gguf_the_smoke_gate_restores():
     smoke = yaml.safe_load((WORKFLOWS / "app-build-smoke.yml").read_text(encoding="utf-8"))
     # The non-macOS job: its matrix holds the Linux and Windows legs.
     smoke_job = smoke["jobs"]["app-smoke"]
@@ -759,13 +759,13 @@ def test_the_cpu_legs_restore_the_e5_gguf_the_smoke_gate_caches():
     assert "matrix.cpu" in restore["if"]
 
 
-def test_the_pip_cache_is_backend_cis_newest_entry_of_the_os():
-    # actions/setup-python's key also names the OS version on Linux, so no
-    # exact match is assumed: the prefix restores the newest entry of the OS.
-    restore = _step(_job("n1"), "Restore backend-ci's pip cache")
+def test_the_pip_cache_is_mains_entry_of_the_runner():
+    # Written by cache-warmer.yml; the prefix falls back to main's previous
+    # entry when the requirements moved (test_ci_cache_budget.py).
+    restore = _step(_job("n1"), "Restore the pip cache")
     assert restore["uses"].startswith("actions/cache/restore@")
-    assert restore["with"]["restore-keys"] == "setup-python-${{ matrix.pip_os }}-"
-    assert restore["with"]["key"].startswith("setup-python-${{ matrix.pip_os }}-")
+    assert restore["with"]["key"] == "${{ steps.cache-keys.outputs.pip }}"
+    assert restore["with"]["restore-keys"] == "${{ steps.cache-keys.outputs.pip_prefix }}"
 
 
 def test_the_calibration_job_folds_the_runs_against_mains_ledger():
