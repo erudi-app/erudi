@@ -23,7 +23,8 @@ build leg is a job named `build (<variant>)`.
 
 **gate** runs first in `release-quality.yml`, after a release run: it checks
 the tag, names the stage that follows the release workflow that ran
-(`--workflow`, the run's path; any other is a usage error) and checks that at
+(`--workflow`, the run's path, any `@<ref>` after it dropped; any other is a
+usage error) and checks that at
 least one build leg of the release run (`--release-run`, jobs named
 `build ...`) succeeded, so a draft exists to test. It prints `tag=<tag>`,
 `stage=<stage>` and `legs=<the stage's legs, JSON>` for `$GITHUB_OUTPUT`.
@@ -571,11 +572,14 @@ def cmd_annotate(args) -> int:
 def cmd_gate(args) -> int:
     if not _check_tag(args.tag):
         return USAGE
-    if args.workflow not in RELEASES:
+    # The Actions API may name the run's workflow with the ref it ran at
+    # (`<path>@<ref>`): the path alone names the workflow.
+    workflow = args.workflow.split("@", 1)[0]
+    if workflow not in RELEASES:
         _say(f"{args.workflow!r} is not a release workflow ({', '.join(RELEASES)})")
         return USAGE
     try:
-        return gate(_api(args.repo), args.release_run, args.tag, args.workflow)
+        return gate(_api(args.repo), args.release_run, args.tag, workflow)
     except release_api.ApiError as exc:
         print(f"::error title=Release quality::the release run's jobs: {exc.detail}")
         return RED

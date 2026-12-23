@@ -1537,6 +1537,15 @@ def test_the_cuda_release_run_is_followed_by_the_cudabundle_stage(monkeypatch, c
     assert json.loads(outputs["legs"]) == list(n1_leg.STAGES["cudabundle"])
 
 
+@pytest.mark.parametrize("suffix", ["@refs/tags/v1.5.0", "@main"])
+def test_the_gate_reads_the_workflow_path_without_its_ref(monkeypatch, capsys, suffix):
+    # The Actions API may name a run's workflow with the ref it ran at.
+    jobs = [{"name": "build (win-cuda)", "conclusion": "success"}]
+    api = FakeActionsApi(jobs=jobs)
+    code, out = _gate(monkeypatch, capsys, api, workflow=CUDA_PATH + suffix)
+    assert code == 0 and _outputs(out)["stage"] == "cudabundle"
+
+
 def test_the_gate_stops_when_no_build_leg_succeeded(monkeypatch, capsys):
     jobs = [{"name": "build (mac-arm)", "conclusion": "failure"}]
     code, out = _gate(monkeypatch, capsys, FakeActionsApi(jobs=jobs))
