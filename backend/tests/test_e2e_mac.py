@@ -281,6 +281,24 @@ def test_the_mac_job_builds_the_tags_commit_and_judges_it_with_this_refs_tooling
     assert hand_on["if"] == "always()" and hand_on["with"]["name"] == "e2e-mac-status"
 
 
+def test_the_status_reads_the_build_outcome_of_its_last_step():
+    # The build's last step before the suite is the app signature's check:
+    # its outcome is success only when every build step before it succeeded
+    # (skipped when one failed), so the status says the build did not
+    # complete whichever step failed.
+    data, _ = _workflow()
+    steps = data["jobs"]["e2e-mac"]["steps"]
+    names = [s.get("name") for s in steps]
+    suite_at = names.index("End-to-end suite")
+    last_build = steps[suite_at - 1]
+    assert last_build["id"] == "signature"
+    for step in steps[names.index("Install backend dependencies") : suite_at]:
+        assert "if" not in step and "continue-on-error" not in step, step["name"]
+    env = _step(steps, "Write the status")["env"]
+    assert env["BUILD_OUTCOME"] == "${{ steps.signature.outcome }}"
+    assert env["SUITE_OUTCOME"] == "${{ steps.e2e.outcome }}"
+
+
 def test_the_suite_step_runs_every_group_on_the_test_app_and_gates():
     data, _ = _workflow()
     steps = data["jobs"]["e2e-mac"]["steps"]

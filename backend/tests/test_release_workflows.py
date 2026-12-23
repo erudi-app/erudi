@@ -389,7 +389,7 @@ def test_the_rehearsal_plays_the_mac_end_to_end_job_as_the_release_run_does():
 def test_the_release_run_tests_the_mac_app_once_per_tag_and_annotates_its_status():
     data, _ = _workflow("release-quality.yml")
     call, annotate = data["jobs"]["e2e-mac"], data["jobs"]["annotate-e2e-mac"]
-    # Once per tag: in the run that follows release.yml, beside the n1 legs
+    # In each run that follows release.yml, beside the n1 legs
     # (it builds its own test app, so it never waits for the draft's fetch).
     assert call["needs"] == "gate"
     stage_n1 = "needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1'"

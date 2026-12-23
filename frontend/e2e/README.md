@@ -516,8 +516,8 @@ lack of time, did not come up, timed out, failed, closed badly), and the
 `e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
 journal, the results and the Playwright traces for 7 days.
 
-On macOS the suite runs at a release tag, once, in the `Release quality <tag>`
-run that follows `release.yml` (`.github/workflows/e2e-mac.yml`;
+On macOS the suite runs at a release tag, in each `Release quality <tag>`
+run that follows `release.yml` (again when a Release run is re-run) (`.github/workflows/e2e-mac.yml`;
 `docs/dev/quality-gates.md`, "The macOS end-to-end job"): a test app built from
 the tag's commit (the signed installer has no seam), every group on the MLX
 engine, its budgets and its step's timeout scaled by the macOS factor ([Budgets](#budgets)). That run gates

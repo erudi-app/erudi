@@ -219,9 +219,9 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 scripts/ci/release_quality.py annotate --repo "$GITHUB_REPOSITORY" --tag "$TAG" --stage "$STAGE" --statuses statuses --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --ledger-source ledger/ledger-source.json --run-url "$RUN_URL"
 
-  # The macOS end-to-end suite of the tag, once per tag: in the run that
-  # follows release.yml, beside the n1 legs (a test build of the tag's
-  # commit; it never reads the draft).
+  # The macOS end-to-end suite of the tag: in each run that follows
+  # release.yml (so again when a Release run is re-run), beside the n1 legs
+  # (a test build of the tag's commit; it never reads the draft).
   e2e-mac:
     name: e2e-mac
     needs: gate

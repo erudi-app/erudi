@@ -29,7 +29,9 @@ name: E2E mac
 # secret is read, the test app is never uploaded (only the status and, on a
 # failure, the logs, under names of their own: `e2e-mac-*`), and nothing here
 # can reach the release. The definition that runs is the caller's ref
-# (`main` for a release run); the build and the suite are the tag's.
+# (`main` for a release run); the build and the suite are the tag's code,
+# run in the same job as the tooling that judges them (no isolation between
+# the two, no escalation either: see "Checkout the release tooling").
 #
 #   gh workflow run e2e-mac.yml -f tag=v1.5.0
 run-name: E2E mac ${{ inputs.tag }}
@@ -127,8 +129,12 @@ jobs:
           ref: ${{ needs.check.outputs.commit }}
           persist-credentials: false
 
-      # The release tooling of this definition's ref: it judges the run and
-      # writes its status, whatever the tag's copy holds.
+      # The release tooling of this definition's ref writes the status, not
+      # the tag's copy. It is no isolation: the tag's code runs in this job
+      # before it and could change the workspace, this folder included. It
+      # escalates nothing (a read-only token, no secret), and the annotation
+      # that writes to the draft runs in another job, from main's checkout,
+      # and holds the status to its binding.
       - name: Checkout the release tooling
         uses: actions/checkout@v7
         with:
