@@ -125,6 +125,19 @@ def test_every_body_the_backend_sends_is_recorded():
         assert route in contract["endpoints"][server], (server, route)
 
 
+def test_the_summary_is_recorded_with_the_conversation_s_sampling():
+    """The summary client takes the conversation's sampling profile, as
+    ``AgentRunner._compaction_setup`` builds it: every sampling field of the
+    chat turn is in the summary bodies (only the tools are not)."""
+    contract = stored()
+    for server in ("llama-chat", "mlx-chat"):
+        turn = set(contract["requests"][server]["chat-turn"]["body"]) - {"tools"}
+        for name in ("summary", "summary-images"):
+            body = contract["requests"][server][name]["body"]
+            assert turn <= set(body), (server, name, sorted(turn - set(body)))
+            assert body["reasoning_effort"] == "none", (server, name)
+
+
 def test_the_readiness_ping_is_recorded_as_sent():
     ping = stored()["requests"]["llama-chat"]["ping"]
     assert ping["route"] == "POST /v1/chat/completions"

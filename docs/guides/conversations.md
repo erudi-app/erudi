@@ -418,13 +418,13 @@ under a Qwen) and measured again by its next request. `backend.log` records each
 `DEBUG` (`Image cost measured: family=... formula=... measured=...`).
 
 What is not sent costs nothing: an image the model does not receive counts as its `[image]`
-marker — every image of a model that is not positively vision-capable, and, on a vision model,
-every image older than the last message that carries some (only that message's images are sent
-again) — and the compaction summary is written from the text of the messages, so its input counts
-no image. Every consumer of a request's size reads these costs: the compaction trigger, keep and
-summary bound, the refusal of a message too long on its own, the output budget, the
-[context panel](#context-usage) and the amber memory warning, the wording of an overflow, and the
-first-token watchdog — which also gives the vision encoder its time before the prefill starts.
+marker — every image of a model that is not positively vision-capable, and every image but the
+last on a model that reads one image per request (see
+[How long an image stays](#how-long-an-image-stays)). Every consumer of a request's size reads
+these costs: the compaction trigger, keep and summary bound, the refusal of a message too long on
+its own, the output budget, the [context panel](#context-usage) and the amber memory warning, the
+wording of an overflow, and the first-token watchdog — which also gives the vision encoder its time
+before the prefill starts.
 The encoder reads patches, not tokens (a Qwen token is 2 × 2 patches, a Gemma 3 image 4,096
 patches pooled into 256 tokens, a Gemma 4 token 3 × 3): 0.01 s per patch (half the speed a CPU
 measured on a Qwen image, like the prefill rate), never less per image than the flat 1,024
@@ -432,6 +432,46 @@ tokens of prefill the watchdog granted every image before costs were known, and 
 window's ceiling too, so a turn that re-encodes its images is never ended at its first token.
 Messages sent before costs were stored have their images' headers read in a worker thread,
 never on the event loop.
+
+#### How long an image stays
+
+An image stays in the conversation until a summary absorbs it. A vision model is sent every image
+of the thread at every later request, each on the message it came with, so a question two turns
+later about the first photo is answered from the photo itself; an image leaves the requests only
+with its message, when a [compaction](#how-conversation-state-is-kept) summarizes the part of the
+conversation that holds it. The window is protected by the counting above: images weigh their real
+cost, so the conversation compacts when they fill it.
+
+Some families read one image per request: their server raises on a second one. These are the
+model types mlx-vlm lists in its `SINGLE_IMAGE_ONLY_MODELS` (Llama 3.2 Vision, LLaVA 1.6,
+PaliGemma, among others), read from the installed mlx-vlm against the model's `config.json`
+(`MLX_Engine.model_reads_one_image`), never from a list of Erudi's own, and decided once per model
+folder until its `config.json` changes; a configuration it cannot read, or an mlx-vlm it cannot
+import, is one `WARNING` (`single-image detection unavailable for ...`) for that model, which is
+then sent every image. llama.cpp reads every image. Such a model is sent the last image of the conversation only
+(`_LastImageOnlyMiddleware`, `backend/src/agents/middleware.py`): every other image, the second
+image of a message included, goes as its `[image]` marker in its place, and counts as that marker.
+The thread keeps every image, so a conversation moved to a model that reads them all sends them all
+again.
+
+The summary that absorbs a part of the conversation reads its images when the loaded model is
+positively vision-capable: the summary request is then one user message whose text is the
+transcript, where the line of each message names each of its images by its number (`[image 1]`,
+`[image 2]`, ...) in its place, followed by the images in that order (`summary_request`,
+`backend/src/agents/runner.py`), and the summary prompt asks for one sentence per image, attached to
+the user message whose line carries its number. The numbers tie each image to its message on every
+engine: mlx-vlm reads the text of the parts and puts every image of a message in one block, so an
+image's place among the parts would not. A model that reads one image per request
+reads the last image of that part only. Any other model — a text-only one, a conversation moved
+from a vision model to a text-only one (the thread still holds the images) — reads every image as
+the `[image]` mention of its message and is not asked about images: no image part ever reaches a
+server that cannot read it, so the compaction cannot fail on one. When the part is over the
+summary's budget, its oldest images become their `[image]` mention first, one at a time, until it
+fits (their real costs counted); only once every image is a mention is the text cut by fair share
+(see [How conversation state is kept](#how-conversation-state-is-kept)), and the cut keeps each mention. A request that
+still carries an image pays the prompt's image instruction out of the summary's budget. The prompt
+keeps each `[image]` mention as it is: past the budget, an image has no sentence of its own, and
+the answers that described it are what the summary keeps of it.
 
 ### Event types
 
@@ -2509,7 +2549,9 @@ the prompt names it
    trigger a compaction directly (a kept answer's report counts messages that are gone). Each
    image counts what it costs the loaded model, and an image the request does not carry counts
    as its `[image]` marker (see [What an image costs](#what-an-image-costs)), so a photo makes the
-   conversation compact when it fills the window, not ten photos later.
+   conversation compact when it fills the window, not ten photos later. The summary reads the
+   images of the part it absorbs on the same terms (see
+   [How long an image stays](#how-long-an-image-stays)).
 
    **The summary itself is bounded**: the summary client is capped at
    `summary_cap(W) = clamp(W / 8, 128, 1024)` tokens, with no automatic output budget and no
@@ -2530,7 +2572,10 @@ the prompt names it
    64-token cap does not fit — too many messages for the budget — are the oldest dropped, with one
    warning saying how many. Past
    knowledge-base and web results reach the summarizer as their light copies, exactly as the model
-   last saw them, and the summary prompt asks it to keep their key facts with their sources. The
+   last saw them, and the summary prompt asks it to keep their key facts with their sources. Images
+   go first: a history over the budget turns its oldest images into their `[image]` mention before
+   any text is cut, and the cut keeps the mentions (see
+   [How long an image stays](#how-long-an-image-stays)). The
    **previous summary is always part of what the summarizer reads**, prepended on top
    of that budget, so the facts it carries survive every compaction.
 
@@ -2680,10 +2725,11 @@ the prompt names it
    then carries the smaller window), and the turn that re-reads the conversation shows the same
    reload state. The `pressure` notice is shown once the smaller window applies.
 
-Two more middlewares run alongside it, on the replayed state before the model is called: images
-older than the most recent image-bearing turn become `[image]` markers, and past knowledge-base
-and web results lose their instruction lines (see
-[Search results in later turns](#search-results-in-later-turns)).
+Another middleware runs alongside it, on the replayed state before the model is called: past
+knowledge-base and web results lose their instruction lines (see
+[Search results in later turns](#search-results-in-later-turns)). Images stay as they were sent
+(see [How long an image stays](#how-long-an-image-stays)), except on a model that reads one image
+per request.
 
 A thread can hold several user messages in a row: the queued messages the settle put back (see
 [Queued messages](#queued-messages)), then the next question; two messages that

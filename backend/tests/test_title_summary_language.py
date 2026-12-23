@@ -258,6 +258,20 @@ class TestSummaryPromptLanguage:
         assert "same language as the user's messages" in prompt
         assert "in English" not in prompt
 
+    def test_a_message_with_images_counts_by_its_text(self):
+        """A French conversation whose user messages carry images: their
+        text parts decide the language, the images and the mentions do not."""
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        messages = [
+            HumanMessage(content=[{"type": "text", "text": FRENCH}, image]),
+            AIMessage(content=ENGLISH * 3),
+            HumanMessage(
+                content=[{"type": "text", "text": FRENCH}, {"type": "text", "text": "[image]"}]
+            ),
+        ]
+        prompt = runner_module.build_summary_prompt(messages, images=True)
+        assert "Write the whole summary in French" in prompt
+
     def test_the_previous_summary_and_the_model_do_not_decide_the_language(self):
         previous = HumanMessage(
             content=runner_module.SUMMARY_MESSAGE_PREFIX + "The user is called Anna."

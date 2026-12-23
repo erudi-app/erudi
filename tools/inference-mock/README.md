@@ -16,7 +16,7 @@ through its seams, which a release build does not carry
 |---|---|
 | `mock_server.py` | the mock: llama, mlx and mlx-embeddings modes, `--list-devices` |
 | `make_fixture_gguf.py` | four GGUF model folders (`template`, `no-template`, `mistral`, `vision`) |
-| `make_fixture_mlx.py` | an MLX model snapshot |
+| `make_fixture_mlx.py` | an MLX model snapshot (`text`, `one-image`) |
 | `CONTRACT` | the hash of the engine wire contract the mock implements |
 | `hf_mock_server.py` | the Hugging Face mock: the Hub surface the app downloads from, served from these fixtures ([below](#the-hugging-face-mock)) |
 
@@ -166,7 +166,7 @@ the text the user sees: the mock reads them, nothing strips them.
 | `[MOCK:tool-hold=<token>]` | holds the tool hop on `<token>`, then calls `calculator` (or the `tool=` tool) |
 | `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>`, and every later text hop whose carrier is the same message |
 | `[MOCK:echo-history]` | the answer is the request itself, serialized (below) |
-| `[MOCK:echo-summary]` | a compaction whose pool holds this directive (written by the user, not echoed in an earlier summary) answers with the pool itself; no effect on a chat request |
+| `[MOCK:echo-summary]` | a compaction whose pool holds this directive (written by the user, not echoed in an earlier summary) answers with the pool itself (its transcript names each image `[image N]` on its message's line), then each image part written `<image_url>` on its own line, in the order sent; no effect on a chat request |
 
 An unknown name, a missing or malformed value, a repeated name, a tool the
 request does not offer, or the same token for `tool-hold` and `answer-hold`
@@ -205,7 +205,7 @@ Three requests are recognised by their shape and never read for directives:
 |---|---|---|
 | readiness ping, MLX barrier | `max_tokens: 1` and the one message `{"role": "user", "content": "ping"}`, exactly what `_probe_ready` and `_send_barrier` send | `ok` |
 | title | one user message holding a title template's first line | `Mock Title` |
-| compaction | one user message holding the summary template's first sentence | the pool with `[echo-summary]`, else a summary listing each line of the pool |
+| compaction | one user message holding the summary template's first sentence (a string, or the text and image parts of a summary that reads images) | the pool with `[echo-summary]`, else a summary listing each line of the pool |
 
 A chat turn whose output budget happens to be one token is still a turn.
 `backend/tests/test_inference_mock.py` builds the ping, the barrier, the title
@@ -312,20 +312,37 @@ tools: calculator
 ```
 
 Content is JSON-quoted, so a newline stays on its line. A multimodal message
-shows its text parts quoted and its other parts as `<type>`, joined by ` + `.
+shows its text parts quoted and its other parts as `<type>` (an image part
+`<image_url>`), joined by ` + `.
 
 ### `usage`
 
 Deterministic: the prompt counts `ceil(chars / 4) + 4` per message (its text)
-plus `ceil(chars / 4)` of the JSON tool schemas. The completion counts the
-chunks streamed (answer and reasoning), or `ceil(chars / 4)` of a tool call's
-name and arguments.
+plus `ceil(chars / 4)` of the JSON tool schemas, plus each image at the served
+model's formula: in llama mode with a Qwen-VL projector (`--mmproj` whose
+`clip.projector_type` is `qwen2vl_merger`, `qwen2.5vl_merger` or
+`qwen3vl_merger`), llama.cpp's Qwen count on the size the image's PNG or JPEG
+header gives (`ImageModel.tokens`: the image resized to a multiple of the patch
+size times the merge size, 8 to 4096 cells, held to the backend's
+`image_tokens.rule_from_mmproj` by `test_inference_mock.py`); any other model,
+or an image of another format, counts 0. The completion counts the chunks
+streamed (answer and reasoning), or `ceil(chars / 4)` of a tool call's name
+and arguments.
+
+### Images on a model that reads one image
+
+In mlx mode, a snapshot whose `config.json` `model_type` is one mlx-vlm serves
+one image per request (`SINGLE_IMAGE_MODEL_TYPES`, held to the installed
+mlx-vlm's `SINGLE_IMAGE_ONLY_MODELS` by `test_inference_mock.py` where mlx-vlm
+is installed) answers a request carrying more than one image part with
+mlx-vlm's own 400: `Model <type> does not support multi-image chat. Please
+only use 1 image.`
 
 ## Fixtures
 
 ```bash
 python tools/inference-mock/make_fixture_gguf.py <out-dir> [variant ...]
-python tools/inference-mock/make_fixture_mlx.py <out-dir>
+python tools/inference-mock/make_fixture_mlx.py <out-dir> [text|one-image]
 ```
 
 Both write the same bytes on every run and every OS. Each model is under 1 MB
@@ -338,13 +355,14 @@ and its weights are zeros. The GGUF tensors are float16 (`general.file_type`
 | GGUF `template` | `erudi-fixture-template-f16.gguf`, Qwen2.5 (ChatML) template | tools and wire tools on, not strict, no vision |
 | GGUF `no-template` | no `tokenizer.chat_template` | tools off |
 | GGUF `mistral` | the Mistral v0.3 template | tools on; strict alternation (the runner inserts an empty assistant message between two user messages); tool-call ids of 9 characters |
-| GGUF `vision` | the `template` model and `mmproj-erudi-fixture-vision-f16.gguf` (a `clip` GGUF) | tools on, vision on |
-| MLX | `config.json`, `tokenizer.json`, `tokenizer_config.json`, `model.safetensors`, `README.md` | trained window 4096, tools on, mlx-vlm parser `json_tools`, no vision |
+| GGUF `vision` | the `template` model and `mmproj-erudi-fixture-vision-f16.gguf` (a `clip` GGUF: projector type `qwen2vl_merger`, patch size 14) | tools on, vision on; an image costs llama.cpp's Qwen2-VL count (one token per 28 x 28 cell, 8 to 4096), the family `gguf:qwen2vl_merger:grid:28:8:4096` |
+| MLX `text` | `config.json`, `tokenizer.json`, `tokenizer_config.json`, `model.safetensors`, `README.md` | trained window 4096, tools on, mlx-vlm parser `json_tools`, no vision |
+| MLX `one-image` | the same snapshot, its `config.json` a LLaVA 1.6 (`model_type: llava_next`, a `vision_config`) | as `text`, vision on; mlx-vlm serves it one image per request, so Erudi sends it the last image only and the mock refuses a second |
 
 Each GGUF is a `qwen2` header: 2 blocks, a 4096-token trained window, 64-wide
 embeddings and 4 heads (2 KV heads). The CPU engine sizes its window from that
-header and `/props` reports 4096. The projector's `clip.*` metadata belongs to
-the image support.
+header and `/props` reports 4096. The projector's `clip.*` metadata picks the
+image formula: `clip.projector_type` and `clip.vision.patch_size`.
 
 ## The Hugging Face mock
 
@@ -388,6 +406,7 @@ do.
 | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF` | the `template` model | the first `--rate-limited-requests` GETs of its weights on `/resolve` answer 429 (`Retry-After: 1`, `RateLimit: "resolvers";r=0;t=1`), then they are served |
 | `erudi-e2e/Erudi-Fixture-Slow-GGUF` | the `template` model padded with zeros to 12 MiB | the first range of a transfer of its weights that does not start at byte 0 holds on the token `hf-slow` |
 | `erudi-e2e/Erudi-Fixture-MLX` | the MLX snapshot | |
+| `erudi-e2e/Erudi-Fixture-OneImage-MLX` | the `one-image` MLX snapshot | |
 | `intfloat/multilingual-e5-small` | a fake e5 snapshot: the seven files `embedding_model.REQUIRED_FILES` lists, small and recognisably fake | |
 
 The slow model is three of fsspec's 4 MiB reads: the download reads its first
@@ -504,5 +523,7 @@ What it does not mimic:
   child's output, so under the mock a CUDA spawn finds no offload line (it
   falls back to the process's device memory reading) and no Flash Attention
   line;
-* several tool calls in one hop, image parts beyond their position in
-  `echo-history`, and `/slots`, `/tokenize` or any route Erudi does not call.
+* several tool calls in one hop; image parts beyond their position in
+  `echo-history` and `echo-summary`; an image's cost on any projector but a
+  Qwen-VL one, and on an MLX model; and `/slots`, `/tokenize` or any route
+  Erudi does not call.

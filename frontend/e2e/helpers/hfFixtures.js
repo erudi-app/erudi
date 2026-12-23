@@ -57,6 +57,12 @@ export const HF_FIXTURES = {
     weights: ["model.safetensors"],
     capabilities: TOOLS_NO_VISION,
   },
+  /** The MLX snapshot declared a LLaVA 1.6: vision on, one image per request (MLX engine only). */
+  mlxOneImage: {
+    link: "erudi-e2e/Erudi-Fixture-OneImage-MLX",
+    weights: ["model.safetensors"],
+    capabilities: { ...TOOLS_NO_VISION, supports_vision: true },
+  },
 };
 
 /**

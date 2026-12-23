@@ -151,7 +151,7 @@ argv reaches the sentinel in the same change:
 | `spawn` | the argv and the environment changes of each child, per variant; the MLX children also list the `--erudi-*` flags the seam appends | the spawn code with the process start replaced by a recorder: `BaseLlamaCppEngine._full_spawn_argv` and `_build_spawn_env` of the CPU and CUDA engines, `CUDA_Engine._correct_fit_margin` (`--list-devices`), `llama_embedder.spawn`, `MLX_Engine._spawn_child`, `mlx_embedder.spawn`, `src.seams.mlx.erudi_flags` |
 | `endpoints` | each route the backend calls on each server | every HTTP call (`requests` and `httpx` verbs, `.request(...)`, a `Session` or `Client` they built) in every module of `backend/src/engines`, `ingestion` and `agents`, plus `POST /v1/chat/completions` of the chat client |
 | `kwargs` | the sampling names each engine family renames (`repetition_penalty` to `repeat_penalty` on llama.cpp), nests (`enable_thinking` into `chat_template_kwargs`) or adds (`seed` on MLX) | `_translate_payload_kwargs` of `CPU_Engine` and `MLX_Engine` |
-| `requests` | every body the backend sends, by server, as it sends it: the chat turn (every sampling field, a reasoning effort, a tool) and the title of each engine family, the readiness ping, the MLX barrier, prefix-cache reset and settings PATCH, the embedding probe and batch | the real code (`build_chat_model`'s client, `_probe_ready`, `MLX_Engine._send_barrier`, `_reset_prefix_cache`, `_apply_max_kv_size`, `embedder_child._probe_ready` and `embed_texts`) run against a local socket that records each request |
+| `requests` | every body the backend sends, by server, as it sends it: the chat turn (every sampling field, a reasoning effort, a tool), the title and the compaction's summary of each engine family (`summary`, a text transcript; `summary-images`, the content parts of a summary that reads an image: the transcript naming it `[image 1]` on its message's line, then the image), the readiness ping, the MLX barrier, prefix-cache reset and settings PATCH, the embedding probe and batch | the real code (`build_chat_model`'s client, `runner.summary_request` sent by the summary's client, `_probe_ready`, `MLX_Engine._send_barrier`, `_reset_prefix_cache`, `_apply_max_kv_size`, `embedder_child._probe_ready` and `embed_texts`) run against a local socket that records each request |
 | `reads` | the fields the backend reads in the answers: the stream chunks, `/props` (with `chat_template_caps.supports_reasoning_effort`, read by the reasoning lever), `/v1/settings`, `/v1/embeddings`, the context-overflow error | an AST walk of the functions listed in `FIELD_READERS` |
 
 Machine and random values are placeholders (`<model>`, `<alias>`, `<port>`,
@@ -225,7 +225,8 @@ cover it.
   other route needs the key; `/props` carries every field read, and
   `CPU_Engine._read_props` takes its window and template from it; every field
   the mock streams, the real server streams; every body the contract records
-  for llama-server (chat turn, title, ping, embedding probe and batch) is
+  for llama-server (chat turn, title, summary, ping, embedding probe and
+  batch; not the summary that reads an image, which needs a projector) is
   answered, the embeddings with every field read; a prompt over the window is
   the overflow `parse_context_overflow` reads, with every field of
   `chat-error-body`.

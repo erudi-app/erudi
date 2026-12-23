@@ -1108,6 +1108,16 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         return None
 
     @classmethod
+    def model_reads_one_image(cls, local_path: Union[str, Path]) -> bool:
+        """Whether the server reads at most ONE image per request for the
+        model at ``local_path`` (a family mlx-vlm lists in its
+        ``SINGLE_IMAGE_ONLY_MODELS``: it raises on a second image). Such a
+        model is sent the last image of its conversation only. No model
+        load. The base default -- llama.cpp reads every image -- is False.
+        """
+        return False
+
+    @classmethod
     def image_token_rule(cls, local_path: Union[str, Path]):
         """How the model at ``local_path`` counts an image
         (``src.engines.image_tokens.ImageTokenRule``), read from its own

@@ -70,6 +70,10 @@ UNKNOWN_PATCHES_PER_TOKEN = UNKNOWN_FAMILY_PATCHES // UNKNOWN_FAMILY_TOKENS
 
 # The user message's stored costs.
 IMAGE_COSTS_KWARG = "erudi_image_costs"
+# On the copy of a message a request sends with some of its images left out
+# (``middleware.images_as_sent``): the index, in the original message, of
+# each image the copy keeps, so a correction is written on the right one.
+IMAGE_PART_INDEXES_KWARG = "erudi_image_part_indexes"
 # What ``count_tokens_approximately`` charges an image (its
 # ``tokens_per_image`` default), inside every chars/4 estimate.
 ESTIMATOR_IMAGE_TOKENS = 85
@@ -301,20 +305,35 @@ def attribute_image_share(
     return out
 
 
+def _original_indexes(message: Any) -> Optional[list]:
+    """The original index of each image a sent copy kept
+    (``IMAGE_PART_INDEXES_KWARG``), or ``None`` for a message sent whole."""
+    kwargs = getattr(message, "additional_kwargs", None) or {}
+    indexes = kwargs.get(IMAGE_PART_INDEXES_KWARG)
+    parts = image_parts(getattr(message, "content", None))
+    if not isinstance(indexes, list) or len(indexes) != len(parts):
+        return None
+    if not all(isinstance(i, int) and not isinstance(i, bool) and i >= 0 for i in indexes):
+        return None
+    return indexes
+
+
 def request_image_stamp(messages: Iterable[Any], pricer: ImagePricer) -> dict:
     """The image keys of a request's stamp, over the messages AS SENT (an
-    image a middleware replaced by its marker is not there): empty without
-    images."""
+    image a middleware replaced by its marker is not there; a new image is
+    named by its index in the original message): empty without images."""
     count = 0
     known = 0
     new: List[list] = []
     for message in messages:
+        original = _original_indexes(message)
         for index, cost in enumerate(pricer.costs(message)):
             count += 1
             if cost.measured:
                 known += cost.n
             else:
-                new.append([getattr(message, "id", None), index, cost.formula])
+                position = original[index] if original is not None else index
+                new.append([getattr(message, "id", None), position, cost.formula])
     if not count:
         return {}
     stamp = {

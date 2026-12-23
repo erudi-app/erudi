@@ -419,7 +419,9 @@ def test_the_summary_prompt_keeps_the_facts_and_sources_of_search_results_when_t
 
 
 # What the summary template may cost in the compaction counter's tokens,
-# filled with its longest language line and no transcript: the memory term of
+# filled with its longest language line, no transcript and no image line (a
+# request that carries images pays that line out of its pool's budget,
+# ``test_image_memory.py``): the memory term of
 # the summarizer's trim budget (``W - 2 cap - SUMMARY_TRIM_MEMORY_MARGIN_TOKENS``)
 # keeps the margin for it, and at least 32 tokens of that margin stay free for
 # the chat template's own wrapping of the prompt.
@@ -436,7 +438,9 @@ def test_the_summary_template_fits_the_margin_the_trim_budget_keeps_for_it():
     ]
     longest = max(
         counter_text_tokens(
-            SUMMARY_PROMPT.replace("{language_line}", line).replace("{messages}", "")
+            SUMMARY_PROMPT.replace("{language_line}", line)
+            .replace("{image_line}", "")
+            .replace("{messages}", "")
         )
         for line in lines
     )

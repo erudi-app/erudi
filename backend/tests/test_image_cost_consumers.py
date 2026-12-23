@@ -5,9 +5,10 @@ gauge (and the amber-warning projection it shares), the refusal of a message
 too long on its own, and the first-token budget. Each reads the cost stored in
 the user message (``additional_kwargs["erudi_image_costs"]``), recomputed by
 the loaded model's formula when it was stored for another family, and counts
-what the middlewares really send: an image the stale-image strip turns into
-an ``[image]`` marker counts as that marker, and so does every image of a
-text-only model. The text ratio is learnt on requests without a new image,
+what the middlewares really send: every image of a vision model counts at its
+cost until a summary absorbs it, an image a model that reads one image per
+request is not sent (all but the last) counts as its ``[image]`` marker, and
+so does every image of a text-only model. The text ratio is learnt on requests without a new image,
 and the server's usage corrects the formula of each new image.
 """
 
@@ -135,62 +136,77 @@ def _two_image_history():
     return [first, AIMessage("a cat", id="a1"), second, AIMessage("a dog", id="a2")]
 
 
-def test_while_the_stale_image_strip_lives_an_older_image_counts_as_its_marker():
-    """No transient over-count: the strip sends only the last image-bearing
-    message's images, so only those count at their cost."""
+def _markers_only(history):
+    return [
+        HumanMessage("first photo [image]", id="h1"),
+        history[1],
+        HumanMessage("second photo [image]", id="h2"),
+        history[3],
+    ]
+
+
+def test_every_image_a_vision_model_keeps_counts_at_its_cost():
+    """Both photos stay in the request until a summary absorbs them: both
+    count at their cost."""
     history = _two_image_history()
     projection = project_next_request(history, 32_768, compaction_threshold=80)
-    markers_only = project_next_request(
-        [
-            HumanMessage("first photo [image]", id="h1"),
-            history[1],
-            HumanMessage("second photo [image]", id="h2"),
-            history[3],
+    markers = project_next_request(_markers_only(history), 32_768, compaction_threshold=80)
+    assert projection.message_tokens > markers.message_tokens + 2 * PHOTO_TOKENS - 20
+    assert projection.message_tokens < markers.message_tokens + 2 * PHOTO_TOKENS + 20
+
+
+def test_a_model_that_reads_one_image_counts_only_the_last():
+    """No over-count: such a model is sent the last image only, so the
+    older one costs its marker."""
+    history = _two_image_history()
+    projection = project_next_request(history, 32_768, compaction_threshold=80, single_image=True)
+    markers = project_next_request(_markers_only(history), 32_768, compaction_threshold=80)
+    assert projection.message_tokens > markers.message_tokens + PHOTO_TOKENS - 10
+    assert projection.message_tokens < markers.message_tokens + PHOTO_TOKENS + 10
+
+
+def test_the_second_image_of_a_message_counts_as_its_marker_on_such_a_model():
+    """A message with two images on a one-image model: its first image is
+    sent as its marker, the last at its stored cost (its own entry, not the
+    first image's)."""
+    two = HumanMessage(
+        content=[
+            {"type": "text", "text": "two photos"},
+            {"type": "image_url", "image_url": {"url": _URL}},
+            {"type": "image_url", "image_url": {"url": _URL}},
         ],
-        32_768,
-        compaction_threshold=80,
+        id="h1",
+        additional_kwargs={IMAGE_COSTS_KWARG: [_entry(n=1000), _entry(n=3000)]},
     )
-    # The last photo is sent: its cost on top of its marker-less text.
-    assert projection.message_tokens > markers_only.message_tokens + PHOTO_TOKENS - 10
-    # The first photo is not: it never costs its image.
-    assert projection.message_tokens < markers_only.message_tokens + 2 * PHOTO_TOKENS - 100
+    one = HumanMessage("two photos [image]", id="h1")
+    assert real_token_count([two], image_plan={"h1": (1,)}) == real_token_count([one]) + 3000
+    projection = project_next_request([two], 32_768, compaction_threshold=80, single_image=True)
+    markers = project_next_request([one], 32_768, compaction_threshold=80)
+    assert 2990 < projection.message_tokens - markers.message_tokens <= 3000 + 5
 
 
 def test_a_text_only_model_counts_every_image_as_its_marker():
     history = _two_image_history()
     projection = project_next_request(history, 32_768, compaction_threshold=80, vision=False)
-    markers_only = project_next_request(
-        [
-            HumanMessage("first photo [image]", id="h1"),
-            history[1],
-            HumanMessage("second photo [image]", id="h2"),
-            history[3],
-        ],
-        32_768,
-        compaction_threshold=80,
-    )
+    markers_only = project_next_request(_markers_only(history), 32_768, compaction_threshold=80)
     assert projection.message_tokens == markers_only.message_tokens
 
 
-def test_the_compaction_trigger_and_the_refusals_count_what_the_strip_sends(monkeypatch):
+def test_the_compaction_trigger_and_the_refusals_count_what_is_sent(monkeypatch):
     """The compaction middleware freezes its view of the state once per
-    call: the last photo at its cost, the older one as its marker; on a
+    call: on a vision model both photos at their cost; on a model that reads
+    one image, the last at its cost and the older one as its marker; on a
     text-only model, both as their markers."""
     from tests.test_compaction_keep import _ScriptedSummaryModel, _WindowEngine, _middleware
 
     monkeypatch.setattr(config, "LLM_Engine", _WindowEngine)
     history = _two_image_history() + [HumanMessage("and now?", id="h3")]
-    markers = [
-        HumanMessage("first photo [image]", id="h1"),
-        history[1],
-        HumanMessage("second photo [image]", id="h2"),
-        history[3],
-        history[4],
-    ]
+    markers = [*_markers_only(history), history[4]]
 
-    def counts(vision):
+    def counts(vision, single_image=False):
         summarization = _middleware(_ScriptedSummaryModel(messages=iter([])), window=32_768)
         summarization.vision = vision
+        summarization.single_image = single_image
         summarization._freeze(history)
         return summarization._real_count(history), summarization._budget_count(history)
 
@@ -198,9 +214,11 @@ def test_the_compaction_trigger_and_the_refusals_count_what_the_strip_sends(monk
     plain._freeze(markers)
     marker_count, marker_budget = plain._real_count(markers), plain._budget_count(markers)
 
-    vision_count, vision_budget = counts(True)
-    assert marker_count + PHOTO_TOKENS - 10 < vision_count < marker_count + PHOTO_TOKENS + 10
-    assert marker_budget + PHOTO_TOKENS - 10 < vision_budget < marker_budget + PHOTO_TOKENS + 10
+    for single_image, photos in ((False, 2), (True, 1)):
+        count, budget = counts(True, single_image)
+        cost = photos * PHOTO_TOKENS
+        assert marker_count + cost - 20 < count < marker_count + cost + 20, single_image
+        assert marker_budget + cost - 20 < budget < marker_budget + cost + 20, single_image
     assert counts(False) == (marker_count, marker_budget)
 
 

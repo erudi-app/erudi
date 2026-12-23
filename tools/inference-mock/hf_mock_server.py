@@ -93,6 +93,8 @@ SLOW_REPO = f"{ORG}/Erudi-Fixture-Slow-GGUF"
 #: The template model whose weights answer 429 first.
 RATE_LIMITED_REPO = f"{ORG}/Erudi-Fixture-RateLimited-GGUF"
 MLX_REPO = f"{ORG}/Erudi-Fixture-MLX"
+#: The MLX snapshot declared a LLaVA 1.6: vision on, one image per request.
+MLX_ONE_IMAGE_REPO = f"{ORG}/Erudi-Fixture-OneImage-MLX"
 #: The snapshot the macOS embedding gate downloads
 #: (``backend/src/ingestion/embedding_model.py``: ``EMBEDDING_MODEL_ID``).
 E5_REPO = "intfloat/multilingual-e5-small"
@@ -314,27 +316,29 @@ def _gguf_repo(
     )
 
 
-def _mlx_repo(mlx, root: Path) -> Repo:
-    folder = mlx.build(root / "repos" / MLX_REPO.replace("/", "--"))
+def _mlx_repo(mlx, root: Path, repo_id: str, variant: str, downloads: int) -> Repo:
+    folder = mlx.build(root / "repos" / repo_id.replace("/", "--"), variant)
     _write(folder, ".gitattributes", GITATTRIBUTES.encode("utf-8"))
     files = {p.name: _repo_file(p.name, p) for p in sorted(folder.iterdir()) if p.is_file()}
+    vision = variant == "one-image"
+    pipeline = "image-text-to-text" if vision else "text-generation"
     tags = [
         "mlx",
         "safetensors",
-        "qwen2",
-        "text-generation",
+        mlx.ONE_IMAGE_MODEL_TYPE if vision else "qwen2",
+        pipeline,
         "conversational",
         "license:apache-2.0",
     ]
     parameters = mlx.HIDDEN_SIZE * len(mlx.VOCABULARY)
     return Repo(
-        id=MLX_REPO,
+        id=repo_id,
         files=files,
         tags=tags,
-        pipeline_tag="text-generation",
+        pipeline_tag=pipeline,
         library_name="mlx",
-        downloads=900,
-        likes=9,
+        downloads=downloads,
+        likes=downloads // 100,
         card_data={"library_name": "mlx", "license": "apache-2.0", "tags": ["mlx"]},
         safetensors={"parameters": {"F16": parameters}, "total": parameters},
     )
@@ -427,7 +431,8 @@ def build_repos(fixtures_dir) -> Dict[str, Repo]:
         ),
         _gguf_repo(gguf, root, NO_TEMPLATE_REPO, "no-template", downloads=1500),
         _gguf_repo(gguf, root, MISTRAL_REPO, "mistral", downloads=1200),
-        _mlx_repo(mlx, root),
+        _mlx_repo(mlx, root, MLX_REPO, "text", downloads=900),
+        _mlx_repo(mlx, root, MLX_ONE_IMAGE_REPO, "one-image", downloads=800),
         _e5_repo(root),
     ]
     return {repo.id: repo for repo in repos}

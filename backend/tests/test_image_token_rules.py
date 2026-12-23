@@ -3,13 +3,16 @@
 ``src.engines.image_tokens``: the formula per family -- dynamic-resolution
 grids (Qwen-VL), rows with break tokens (Pixtral, Mistral Small), fixed counts
 (Gemma 3), llama.cpp's own bounds per projector type -- read from an MLX
-snapshot's processor configuration or a GGUF projector's header. Fixture
-configs only, never a download.
+snapshot's processor configuration or a GGUF projector's header; and whether
+the server reads one image per request. Fixture configs only, never a
+download.
 """
 
 from __future__ import annotations
 
 import json
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -309,3 +312,128 @@ def test_a_llama_cpp_model_without_a_projector_is_the_unknown_rule(tmp_path):
 
     (tmp_path / "model-q4_k_m.gguf").write_bytes(b"GGUF")
     assert CPU_Engine.image_token_rule(tmp_path).kind == UNKNOWN
+
+
+# ===================== the families that read one image (mlx-vlm) =====================
+
+
+def _snapshot(tmp_path, model_type: str):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "config.json").write_text(
+        json.dumps({"model_type": model_type, "vision_config": {"hidden_size": 8}}),
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def test_a_family_reads_one_image_when_mlx_vlm_says_so(tmp_path, monkeypatch):
+    """The list is mlx-vlm's own, read from the installed package, never a
+    copy: a type it lists reads one image, any other reads them all."""
+    from src.engines.mlx_engine import MLX_Engine
+
+    fake = types.ModuleType("mlx_vlm.prompt_utils")
+    fake.SINGLE_IMAGE_ONLY_MODELS = {"erudi_one_image"}
+    monkeypatch.setitem(sys.modules, "mlx_vlm.prompt_utils", fake)
+
+    assert MLX_Engine.model_reads_one_image(_snapshot(tmp_path / "a", "erudi_one_image"))
+    assert not MLX_Engine.model_reads_one_image(_snapshot(tmp_path / "b", "qwen3_vl"))
+
+
+def test_an_unreadable_snapshot_reads_every_image(tmp_path):
+    from src.engines.mlx_engine import MLX_Engine
+
+    assert MLX_Engine.model_reads_one_image(tmp_path / "missing") is False
+
+
+def test_the_engines_that_do_not_say_read_every_image():
+    from src.engines.base_engine import BaseEngine
+
+    assert BaseEngine.model_reads_one_image("/any/model") is False
+
+
+def test_llama_3_2_vision_reads_one_image_on_the_installed_mlx_vlm(tmp_path):
+    pytest.importorskip("mlx_vlm.prompt_utils")
+    from src.engines.mlx_engine import MLX_Engine
+
+    assert MLX_Engine.model_reads_one_image(_snapshot(tmp_path, "mllama"))
+
+
+def _counted(monkeypatch, types=frozenset({"erudi_one_image"}), failure=None):
+    """Count the configuration reads and the mlx-vlm imports of the one-image
+    verdict (``failure``: what the import raises)."""
+    from src.engines import mlx_engine
+
+    mlx_engine._one_image_verdict.cache_clear()
+    reads, imports = [], []
+    read = mlx_engine._read_snapshot_config
+
+    def counted_read(model_dir):
+        reads.append(model_dir)
+        return read(model_dir)
+
+    def counted_import():
+        imports.append(1)
+        if failure is not None:
+            raise failure
+        return types
+
+    monkeypatch.setattr(mlx_engine, "_read_snapshot_config", counted_read)
+    monkeypatch.setattr(mlx_engine, "_single_image_model_types", counted_import)
+    return reads, imports
+
+
+def test_the_one_image_verdict_is_read_once_per_artefact(tmp_path, monkeypatch):
+    """Two turns, a context read and a manual compaction ask again: the
+    configuration is read once and mlx-vlm imported once, until the file
+    changes."""
+    import os
+    from types import SimpleNamespace
+
+    from src.agents.runner import _turn_images
+    from src.engines.mlx_engine import MLX_Engine
+
+    reads, imports = _counted(monkeypatch)
+    snapshot = _snapshot(tmp_path / "s", "erudi_one_image")
+    llm = SimpleNamespace(link=str(snapshot))
+    for _ in range(2):
+        assert _turn_images(MLX_Engine, llm, True).single_image is True
+    assert MLX_Engine.model_reads_one_image(snapshot) is True
+    assert (len(reads), len(imports)) == (1, 1)
+
+    config = snapshot / "config.json"
+    stat = config.stat()
+    os.utime(config, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    assert MLX_Engine.model_reads_one_image(snapshot) is True
+    assert (len(reads), len(imports)) == (2, 2)
+
+
+def test_an_import_that_fails_is_one_warning_per_artefact_then_every_image(
+    tmp_path, monkeypatch, caplog
+):
+    import logging
+
+    from src.engines.mlx_engine import MLX_Engine
+
+    _reads, imports = _counted(monkeypatch, failure=ImportError("no mlx_vlm"))
+    snapshot = _snapshot(tmp_path / "s", "erudi_one_image")
+    with caplog.at_level(logging.WARNING, logger="erudi"):
+        for _ in range(3):
+            assert MLX_Engine.model_reads_one_image(snapshot) is False
+    warnings = [r for r in caplog.records if "single-image detection" in r.getMessage()]
+    assert len(warnings) == 1 and len(imports) == 1
+
+
+def test_an_unreadable_configuration_is_one_warning_per_artefact(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from src.engines.mlx_engine import MLX_Engine
+
+    _counted(monkeypatch)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "config.json").write_text("{not json", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="erudi"):
+        for _ in range(2):
+            assert MLX_Engine.model_reads_one_image(broken) is False
+    warnings = [r for r in caplog.records if "single-image detection" in r.getMessage()]
+    assert len(warnings) == 1
