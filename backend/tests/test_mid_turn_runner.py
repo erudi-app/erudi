@@ -1,0 +1,557 @@
+"""Messages slipped into the answer at its tool boundaries: the runner (#798).
+
+The compaction middleware's ``abefore_model`` runs before every model call of
+a turn. When the state ends with a tool result, it reads the messages sent
+while this answer is written (``MidTurnSource.read``) and takes the ones that
+fit (``take``): each becomes a ``HumanMessage`` of its own, id = its
+``queue_id``, the next model call reads them after the tool results, and
+``user_injected`` names them on the turn's stream. The hook then goes on
+with the completed state: a window that overflows because of them is
+absorbed by this very hop's compaction, with no notice, and a message larger
+than the whole window on its own is not taken (it stays queued, and its own
+turn gets the standard refusal). Whatever the hook ends with, and whatever
+ends the turn afterwards, each slipped message is in the thread exactly
+once.
+
+The source is a scripted stand-in here: the queue's own transaction is the
+conversation service's (``tests/test_mid_turn_drain.py``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import Field
+
+from src.agents import runner as runner_module
+from src.agents.mid_turn import SlippedCandidate, SlippedMessage
+from src.agents.reasoning_effort import NO_REASONING_PLAN
+from src.agents.runner import COMPACTION_PAUSE_KEY, ERROR_MESSAGE, AgentRunner
+from src.agents.tools import calculator
+from src.core import config
+from src.engines.working_window import trigger_tokens
+from tests._helpers import ToolableFakeChatModel
+from tests.test_compaction_keep import (
+    _PARAMS,
+    SUMMARY,
+    _alternating,
+    _Llm,
+    _ScriptedSummaryModel,
+    _seed,
+    _state,
+    _text,
+    _WindowEngine,
+)
+
+pytestmark = pytest.mark.unit
+
+CALL_ID = "abcdefghi"
+CALL = {"name": "calculator", "args": {"expression": "6*7"}, "id": CALL_ID}
+G1 = "11111111-1111-4111-8111-111111111111"
+G2 = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.fixture(autouse=True)
+def _engine(monkeypatch):
+    _WindowEngine.window = None
+    _WindowEngine.claims = []
+    _WindowEngine.rewrites = []
+    monkeypatch.setattr(config, "LLM_Engine", _WindowEngine)
+    yield
+    _WindowEngine._last_used = None
+
+
+class _Recording(ToolableFakeChatModel):
+    """The turn's model: answers from ``messages``, records every request."""
+
+    requests: list = Field(default_factory=list)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.requests.append(list(messages))
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+class _Source:
+    """A scripted ``MidTurnSource``: each ``read`` returns the next batch of
+    ``(queue_id, content)``; ``take`` takes the first ``takes`` of what it
+    is handed (all by default)."""
+
+    def __init__(self, *batches, takes=None):
+        self.batches = list(batches)
+        self.reads = 0
+        self.taken: list = []
+        self.takes = takes
+
+    async def read(self):
+        self.reads += 1
+        batch = self.batches.pop(0) if self.batches else []
+        return [SlippedCandidate(queue_id, content) for queue_id, content in batch]
+
+    async def take(self, candidates):
+        kept = candidates if self.takes is None else candidates[: self.takes]
+        self.taken.append([c.queue_id for c in kept])
+        return [
+            SlippedMessage(c.queue_id, 100 + i, f"row: {c.content}", []) for i, c in enumerate(kept)
+        ]
+
+
+def _models(monkeypatch, replies, summary=None):
+    main = _Recording(messages=iter(replies))
+    summary = summary or _ScriptedSummaryModel(messages=iter([]))
+
+    def build(llm, **kw):
+        return summary if kw.get("effort_plan") is NO_REASONING_PLAN else main
+
+    monkeypatch.setattr(runner_module, "build_chat_model", build)
+    return main, summary
+
+
+def _tool_then(answer="Done."):
+    return [AIMessage("", tool_calls=[CALL]), AIMessage(answer)]
+
+
+async def _turn(cp, thread_id, source, question="q", tools=(calculator,)):
+    return [
+        e
+        async for e in AgentRunner(checkpointer=cp).astream_text(
+            llm=_Llm(),
+            user_message=question,
+            system_prompt="s",
+            params=_PARAMS,
+            thread_id=thread_id,
+            summarize=True,
+            compaction_threshold=80,
+            tools=list(tools),
+            turn_id="turn-q",
+            mid_turn=source,
+        )
+    ]
+
+
+def _shape(messages) -> list:
+    return [(m.type, getattr(m, "id", None)) for m in messages if m.type != "system"]
+
+
+def _ids(thread) -> list:
+    return [m.id for m in thread]
+
+
+# =====================================================================
+# The drain at a tool boundary
+# =====================================================================
+
+
+async def test_a_message_sent_meanwhile_slips_in_after_the_tool_result(monkeypatch):
+    main, _ = _models(monkeypatch, _tool_then())
+    source = _Source([(G1, "and also 2+2?")])
+    cp = InMemorySaver()
+
+    events = await _turn(cp, "t1", source)
+
+    # The first call (no tool result yet) reads nothing; the second reads it.
+    assert source.reads == 1
+    second = main.requests[1]
+    assert [m.type for m in second if m.type != "system"] == ["human", "ai", "tool", "human"]
+    assert (second[-1].id, second[-1].content) == (G1, "and also 2+2?")
+    (injected,) = [e for e in events if e["t"] == "user_injected"]
+    assert injected == {
+        "t": "user_injected",
+        "items": [
+            {
+                "queue_id": G1,
+                "user_message_id": 100,
+                "content": "row: and also 2+2?",
+                "notices": [],
+            }
+        ],
+    }
+    # Announced after the tool result, before the answer.
+    types = [e["t"] for e in events]
+    assert types.index("tool_result") < types.index("user_injected") < types.index("answer")
+    thread = await _state(cp, "t1")
+    assert [m.type for m in thread] == ["human", "ai", "tool", "human", "ai"]
+    assert thread[3].id == G1 and thread[-1].content == "Done."
+
+
+async def test_two_messages_are_two_user_messages_in_the_order_sent(monkeypatch):
+    main, _ = _models(monkeypatch, _tool_then())
+    source = _Source([(G1, "first"), (G2, "second")])
+    cp = InMemorySaver()
+
+    events = await _turn(cp, "t2", source)
+
+    second = main.requests[1]
+    assert [(m.type, m.content) for m in second[-2:]] == [("human", "first"), ("human", "second")]
+    (injected,) = [e for e in events if e["t"] == "user_injected"]
+    assert [i["queue_id"] for i in injected["items"]] == [G1, G2]
+    thread = await _state(cp, "t2")
+    assert _ids(thread)[3:5] == [G1, G2]
+
+
+async def test_a_turn_without_a_tool_boundary_reads_nothing(monkeypatch):
+    _models(monkeypatch, [AIMessage("Answer.")])
+    source = _Source([(G1, "never")])
+
+    events = await _turn(InMemorySaver(), "t3", source)
+
+    assert source.reads == 0
+    assert not any(e["t"] == "user_injected" for e in events)
+
+
+async def test_only_the_messages_taken_slip_in(monkeypatch):
+    """A message edited or taken out meanwhile stops the take there: what
+    the source did not take never reaches the model."""
+    main, _ = _models(monkeypatch, _tool_then())
+    source = _Source([(G1, "first"), (G2, "second")], takes=1)
+    cp = InMemorySaver()
+
+    await _turn(cp, "t4", source)
+
+    assert [m.content for m in main.requests[1] if m.type == "human"] == ["q", "first"]
+    assert G2 not in _ids(await _state(cp, "t4"))
+
+
+async def test_the_turns_own_tool_result_stays_whole_after_a_slip(monkeypatch):
+    """The slipped message is not a turn boundary: the question's tool
+    result is still the current turn's on the hop after it."""
+    from src.agents.middleware import past_tool_result_ids
+
+    seen: list = []
+
+    class _Watching(_Recording):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            seen.append(past_tool_result_ids(messages))
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    main = _Watching(messages=iter(_tool_then()))
+    monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: main)
+
+    await _turn(InMemorySaver(), "t5", _Source([(G1, "slipped")]))
+
+    assert seen == [frozenset(), frozenset()]
+
+
+# =====================================================================
+# The window: absorbed by the hop's compaction, one refusal only
+# =====================================================================
+
+
+async def test_a_message_larger_than_the_whole_window_is_not_taken(monkeypatch):
+    _WindowEngine.window = 4000
+    main, _ = _models(monkeypatch, _tool_then())
+    source = _Source([(G1, _text(5000)), (G2, "short")])
+
+    events = await _turn(InMemorySaver(), "w1", source)
+
+    # Never taken, and the message after it waits behind it.
+    assert source.taken == []
+    assert [m.type for m in main.requests[1] if m.type != "system"] == ["human", "ai", "tool"]
+    assert not any(e["t"] == "user_injected" for e in events)
+    assert not any(e.get("curated_error") for e in events)
+
+
+@pytest.mark.parametrize("tokens, taken", [(3800, False), (2500, True)])
+async def test_the_message_left_queued_is_the_one_its_own_turn_refuses(monkeypatch, tokens, taken):
+    """One rule decides both: a message too large to slip in is refused
+    with ``message_too_long`` when it runs as its own turn, and one that
+    slips in would not be."""
+    _WindowEngine.window = 4000
+    text = _text(tokens)
+    _models(monkeypatch, _tool_then() + [AIMessage("Fits.")])
+    source = _Source([(G1, text)])
+    cp = InMemorySaver()
+
+    await _turn(cp, "w0", source)
+    own = await _turn(cp, "w0-own", None, question=text)
+
+    assert bool(source.taken) is taken
+    refused = [e["curated_error"]["kind"] for e in own if e.get("curated_error")]
+    assert refused == ([] if taken else ["message_too_long"])
+
+
+async def test_an_overflow_from_a_slipped_message_is_compacted_on_the_same_hop(monkeypatch):
+    window = 4000
+    _WindowEngine.window = window
+    history = _alternating(12, 200)
+    assert sum(len(m.content) // 4 for m in history) < trigger_tokens(window, 80)
+    main, summary = _models(
+        monkeypatch,
+        _tool_then(),
+        _ScriptedSummaryModel(messages=iter([]), script=[SUMMARY]),
+    )
+    cp = InMemorySaver()
+    await _seed(cp, "w2", history)
+
+    events = await _turn(cp, "w2", _Source([(G1, _text(1500, "g"))]))
+
+    # The first call ran on the history as it was; the second compacted.
+    assert len(summary.prompts) == 1
+    thread = await _state(cp, "w2")
+    ids = _ids(thread)
+    assert ids.count(G1) == 1
+    assert ids[-5:-1] == ["turn-q", thread[-4].id, thread[-3].id, G1]
+    assert [m.type for m in thread[-5:]] == ["human", "ai", "tool", "human", "ai"]
+    assert main.requests[1][-1].id == G1
+    # The compaction's own events, and nothing else said about it.
+    assert [e["phase"] for e in events if e["t"] == "compaction"] == ["start", "done"]
+    assert not any(e.get("curated_error") or e.get("notice") for e in events)
+    assert thread[-1].content == "Done."
+
+
+# =====================================================================
+# Every exit of the hook writes each slipped message once
+# =====================================================================
+
+
+async def test_a_failed_summary_pauses_and_keeps_the_slipped_message(monkeypatch):
+    _WindowEngine.window = 4000
+    history = _alternating(12, 200)
+    _models(
+        monkeypatch,
+        _tool_then(),
+        _ScriptedSummaryModel(messages=iter([]), script=["x", "x"]),
+    )
+    cp = InMemorySaver()
+    await _seed(cp, "x1", history)
+
+    await _turn(cp, "x1", _Source([(G1, _text(700, "g"))]))
+
+    thread = await _state(cp, "x1")
+    assert _ids(thread).count(G1) == 1
+    assert thread[-1].content == "Done."
+    tup = cp.get_tuple({"configurable": {"thread_id": "x1"}})
+    # The pause anchors on the turn's question, never on the slipped message.
+    assert tup.checkpoint["channel_values"].get(COMPACTION_PAUSE_KEY) == "turn-q"
+
+
+async def test_a_refusal_after_the_slip_still_writes_the_slipped_message_once(monkeypatch):
+    _WindowEngine.window = 4000
+    history = _alternating(12, 200)
+    _models(
+        monkeypatch,
+        _tool_then(),
+        _ScriptedSummaryModel(messages=iter([]), script=["x", "x"]),
+    )
+    cp = InMemorySaver()
+    await _seed(cp, "x2", history)
+
+    # The history plus this message does not fit the window, and no summary
+    # makes room: the standard red turn.
+    events = await _turn(cp, "x2", _Source([(G1, _text(1900, "g"))]))
+
+    (curated,) = [e["curated_error"] for e in events if e.get("curated_error")]
+    assert curated["kind"] == "summary_failed"
+    thread = await _state(cp, "x2")
+    assert _ids(thread).count(G1) == 1
+    assert thread[-2].id == G1 and thread[-1].content == ERROR_MESSAGE
+
+
+async def test_a_transient_summary_failure_still_writes_the_slipped_message_once(monkeypatch):
+    _WindowEngine.window = 4000
+    history = _alternating(12, 200)
+    _models(
+        monkeypatch,
+        _tool_then(),
+        _ScriptedSummaryModel(messages=iter([]), script=[httpx.ConnectError("down")]),
+    )
+    cp = InMemorySaver()
+    await _seed(cp, "x3", history)
+
+    events = await _turn(cp, "x3", _Source([(G1, _text(1500, "g"))]))
+
+    assert any(e["t"] == "answer" and e["text"] == ERROR_MESSAGE for e in events)
+    thread = await _state(cp, "x3")
+    assert _ids(thread).count(G1) == 1
+    assert thread[-2].id == G1 and thread[-1].content == ERROR_MESSAGE
+
+
+async def test_a_stop_after_the_slip_closes_the_turn_with_the_message_once(monkeypatch):
+    """The answer after the slip is cut short: the closure writes what the
+    committed thread lacks, and a second closure writes nothing more."""
+    called = asyncio.Event()
+
+    class _Hanging(_Recording):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            if any(getattr(m, "id", None) == G1 for m in messages):
+                called.set()
+                await asyncio.sleep(30)
+            async for chunk in super()._astream(messages, stop, run_manager, **kwargs):
+                yield chunk
+
+    main = _Hanging(messages=iter(_tool_then()))
+    monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: main)
+    cp = InMemorySaver()
+    task = asyncio.create_task(_turn(cp, "s1", _Source([(G1, "slipped")])))
+    await asyncio.wait_for(called.wait(), 10)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    thread = await _state(cp, "s1")
+    assert [m.type for m in thread] == ["human", "ai", "tool", "human", "ai"]
+    assert _ids(thread).count(G1) == 1
+
+
+async def test_a_cancellation_during_the_take_keeps_what_it_committed(monkeypatch):
+    """The take runs to its end whatever cancellation arrives: rows it
+    committed are in the registry, and the closure writes them."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class _SlowTake(_Source):
+        async def take(self, candidates):
+            entered.set()
+            await release.wait()
+            return await super().take(candidates)
+
+    _models(monkeypatch, _tool_then())
+    cp = InMemorySaver()
+    task = asyncio.create_task(_turn(cp, "s2", _SlowTake([(G1, "slipped")])))
+    await asyncio.wait_for(entered.wait(), 10)
+
+    task.cancel()
+    await asyncio.sleep(0.05)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    thread = await _state(cp, "s2")
+    assert _ids(thread).count(G1) == 1
+    assert [m.type for m in thread] == ["human", "ai", "tool", "human", "ai"]
+
+
+async def test_no_source_is_no_drain(monkeypatch):
+    main, _ = _models(monkeypatch, _tool_then())
+
+    events = await _turn(InMemorySaver(), "n1", None)
+
+    assert [m.type for m in main.requests[1] if m.type != "system"] == ["human", "ai", "tool"]
+    assert not any(e["t"] == "user_injected" for e in events)
+
+
+def test_the_slipped_message_carries_the_image_costs_a_question_does():
+    """An image a slipped message carries is costed like the question's."""
+    from src.agents.image_costs import IMAGE_COSTS_KWARG
+
+    content = [
+        {"type": "text", "text": "look"},
+        {"type": "image_url", "image_url": {"url": _PIXEL}},
+    ]
+    human = runner_module._slipped_human(SlippedCandidate(G1, content), _RULE)
+
+    assert human.id == G1 and human.content == content
+    assert human.additional_kwargs[IMAGE_COSTS_KWARG][0]["measured"] is False
+
+
+# A 1x1 PNG.
+_PIXEL = (
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
+    "z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _rule():
+    from src.engines.image_tokens import UNKNOWN_RULE
+
+    return UNKNOWN_RULE
+
+
+_RULE = _rule()
+
+
+def test_a_human_message_without_images_has_no_costs():
+    human = runner_module._slipped_human(SlippedCandidate(G1, "text"), _RULE)
+    assert human == HumanMessage("text", id=G1)
+
+
+async def test_a_paused_compaction_that_fits_keeps_the_slipped_message(monkeypatch):
+    from langchain.agents import create_agent
+
+    from src.agents.middleware import CompactionState
+
+    _WindowEngine.window = 4000
+    _, summary = _models(monkeypatch, _tool_then())
+    cp = InMemorySaver()
+    history = _alternating(12, 200)
+    seeder = create_agent(
+        ToolableFakeChatModel(messages=iter([])),
+        tools=[],
+        checkpointer=cp,
+        state_schema=CompactionState,
+    )
+    await seeder.aupdate_state(
+        {"configurable": {"thread_id": "p1"}},
+        {"messages": history, COMPACTION_PAUSE_KEY: history[-2].id},
+        as_node="model",
+    )
+
+    await _turn(cp, "p1", _Source([(G1, _text(700, "g"))]))
+
+    assert summary.prompts == []
+    thread = await _state(cp, "p1")
+    assert _ids(thread).count(G1) == 1 and thread[-1].content == "Done."
+    tup = cp.get_tuple({"configurable": {"thread_id": "p1"}})
+    assert tup.checkpoint["channel_values"].get(COMPACTION_PAUSE_KEY) == history[-2].id
+
+
+async def test_nothing_to_summarize_still_keeps_the_slipped_message(monkeypatch):
+    """Over the trigger, but nothing lies before the question: no summary,
+    and the slipped message is written."""
+    _WindowEngine.window = 4000
+    _, summary = _models(monkeypatch, _tool_then())
+    cp = InMemorySaver()
+
+    await _turn(cp, "c1", _Source([(G1, _text(3000, "g"))]))
+
+    assert summary.prompts == []
+    thread = await _state(cp, "c1")
+    assert [m.type for m in thread] == ["human", "ai", "tool", "human", "ai"]
+    assert _ids(thread).count(G1) == 1
+
+
+async def test_a_failing_channel_says_the_slipped_messages_were_not_announced(caplog):
+    """Its own record, once per turn, apart from the compaction's: the
+    messages are in the conversation all the same."""
+    import logging
+    from types import SimpleNamespace
+
+    from langchain_core.messages import ToolMessage
+
+    from tests.test_compaction_keep import _middleware
+
+    def broken(_event):
+        raise RuntimeError("channel closed")
+
+    middleware = _middleware(_ScriptedSummaryModel(messages=iter([])))
+    middleware.mid_turn = _Source([(G1, "first")], [(G2, "second")])
+    state = {
+        "messages": [
+            HumanMessage("q", id="turn-q"),
+            AIMessage("", id="call", tool_calls=[CALL]),
+            ToolMessage("42", tool_call_id=CALL_ID, id="result"),
+        ]
+    }
+    runtime = SimpleNamespace(stream_writer=broken)
+
+    with caplog.at_level(logging.WARNING):
+        first = await middleware.abefore_model(state, runtime)
+        second = await middleware.abefore_model(state, runtime)
+
+    assert [m.id for m in first["messages"]] == [G1]
+    assert [m.id for m in second["messages"]] == [G2]
+    records = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert [r.getMessage() for r in records] == [
+        "Announcing the messages that slipped into the answer failed; "
+        "they are in the conversation, and its next read shows them"
+    ]
+    # The compaction's own failure is still said, once, on its own.
+    middleware._last_compaction = {"summarized": 1, "summary": "s"}
+    middleware._announce_done()
+    middleware._announce_done()
+    compaction = [r for r in caplog.records if "compaction" in r.getMessage()]
+    assert len(compaction) == 1 and compaction[0].levelno == logging.WARNING

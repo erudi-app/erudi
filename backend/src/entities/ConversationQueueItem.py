@@ -6,7 +6,8 @@ change here, so a reload, a closed window or a quit finds them again
 (``POST /conversations/queue/settle`` puts them in their conversations as
 plain sent messages). A queued message leaves this table in the same
 transaction that writes it as a sent message: the hand-off of
-``POST /conversations/{id}/query`` (its ``queue_id``) or the settle.
+``POST /conversations/{id}/query`` (its ``queue_id``), the slip into the
+answer being written at a tool boundary (#798) or the settle.
 
 Relationships:
     - conversation: many-to-one with Conversation, server-side CASCADE (no

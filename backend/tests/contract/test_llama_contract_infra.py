@@ -8,9 +8,10 @@ read means the inputs may have changed, so it runs
 (``scripts/ci/llama_contract_infra.py inputs-changed``). When it runs, a
 failure is a failure.
 
-- The compiled server is restored from the Actions cache everywhere, written
-  on pushes to ``main`` only, with its sha256 beside it; a restored binary
-  that does not match its digest fails the job (``digest``).
+- The compiled server is restored from the Actions cache on every run of
+  backend-ci and never written there: ``cache-warmer.yml`` compiles it on
+  ``main`` and saves it with its sha256 beside it; a restored binary that does
+  not match its digest fails the job (``digest``).
 """
 
 from __future__ import annotations
@@ -70,6 +71,7 @@ INPUTS = [
     "tools/inference-mock/mock_server.py",
     "scripts/dev/wire_contract.py",
     ".github/workflows/backend-ci.yml",
+    ".github/workflows/cache-warmer.yml",
 ]
 
 
@@ -244,7 +246,8 @@ def test_the_decision_step_reads_the_base_and_the_ref_type(job):
     base = decide["env"]["BASE_SHA"]
     assert "github.event.pull_request.base.sha" in base
     assert "github.event.merge_group.base_sha" in base
-    assert "github.event.before" in base
+    # A push to main runs no Linux leg (the queue tested that tree).
+    assert "github.event.before" not in base
     assert "github.ref_type" in str(decide["env"])
 
 
@@ -258,7 +261,7 @@ def test_every_contract_step_is_gated_on_the_decision(job):
     """A decision that wrote no output runs the contract: only an explicit
     ``false`` skips it."""
     steps = _contract_steps(job)
-    assert len(steps) >= 6
+    assert len(steps) >= 5
     for step in steps:
         assert GATE in step["if"], step["name"]
         assert "llama-inputs.outputs.run == 'true'" not in step["if"], step["name"]
@@ -281,17 +284,28 @@ def test_backend_ci_runs_on_release_tags(workflow):
     assert triggers["push"]["branches"] == ["main"]
 
 
-def test_the_server_cache_is_written_on_main_pushes_only(job):
+def test_backend_ci_restores_the_server_cache_and_never_writes_it(job):
     uses = [step for step in job["steps"] if "llama-server" in str(step.get("with", {}))]
-    assert {step["uses"].split("@")[0] for step in uses} == {
-        "actions/cache/restore",
-        "actions/cache/save",
-    }
-    (save,) = [step for step in uses if step["uses"].startswith("actions/cache/save")]
-    assert "github.event_name == 'push'" in save["if"]
-    assert "github.ref == 'refs/heads/main'" in save["if"]
-    for step in uses:
-        assert "llama-server.sha256" in step["with"]["path"]
+    assert {step["uses"].split("@")[0] for step in uses} == {"actions/cache/restore"}
+    (restore,) = uses
+    assert "llama-server.sha256" in restore["with"]["path"]
+    assert "digest write" not in "\n".join(step.get("run", "") for step in job["steps"])
+
+
+def test_the_warmer_saves_the_server_with_its_digest():
+    warmer = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "cache-warmer.yml").read_text(encoding="utf-8")
+    )
+    steps = warmer["jobs"]["warm"]["steps"]
+    (save,) = [
+        step
+        for step in steps
+        if step.get("uses", "").startswith("actions/cache/save")
+        and "llama-server" in step["with"]["path"]
+    ]
+    assert "llama-server.sha256" in save["with"]["path"]
+    runs = "\n".join(step.get("run", "") for step in steps)
+    assert "llama_contract_infra.py digest write" in runs
 
 
 def test_a_restored_server_is_verified_against_its_digest(job):

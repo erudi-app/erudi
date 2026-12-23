@@ -63,7 +63,10 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   being written and mirrors it in `conversation_queue`; a query carrying a `queue_id` deletes its
   row in the transaction that writes the question, and the settle the renderer asks for at every
   boot and reload puts the rest back as plain sent messages, running nothing (see
-  [Queued messages](guides/conversations.md#queued-messages))
+  [Queued messages](guides/conversations.md#queued-messages)); at each tool step of an
+  answer, the messages sent while it is written slip into it, each one a user row and a
+  message of its own in the thread (`mid_turn.py`, see
+  [Messages that slip into the answer](guides/conversations.md#messages-that-slip-into-the-answer))
 - **Conversation state**: held by the LangGraph checkpointer, not rebuilt from the
   message table; older turns are compacted by a summarization middleware when the
   conversation reaches its compaction threshold (a share of the working context
@@ -304,7 +307,8 @@ Other modules in the layer:
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
 | `reasoning_effort.py` | The five reasoning-effort levels and how each is delivered on a given model (`src/engines/reasoning_lever.py` reads that model's lever) |
-| `middleware.py` | Summarization and related agent middleware, among them the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, in the request only, for a model whose template requires alternation: `src/engines/alternation_capability.py` probes it) |
+| `middleware.py` | Summarization and related agent middleware, among them the system-role fold and the strict-alternation separators (an empty assistant message between two user messages in a row, and between a tool result and the user message after it, in the request only, for a model whose template requires it: `src/engines/alternation_capability.py` probes each rule) |
+| `mid_turn.py` | The messages that slip into an answer at its tool steps: the source the conversation service implements (`src/domains/conversations/mid_turn.py`), the turn's registry of what slipped in, and the turn scope that keeps the turn's bounds on its question (`last_human_index`) |
 | `model_factory.py` | Builds the chat client pointed at the engine's child server |
 | `chat_model.py` | `Erudi_Chat_OpenAI`: the `ChatOpenAI` subclass carrying the streaming budgets and the servers' dedicated reasoning field |
 | `isolated_stream.py` | Iterates an async stream (the agent's LangGraph stream) from a child task, so a client disconnect reaches it as one cancellation and it is closed before the guard is released |
@@ -562,7 +566,7 @@ difference. Every start `backend.log` records begins with
 
 | Setting | Value | Why |
 |---|---|---|
-| `max_connections` | computed | The sum of every connection the backend can hold at once — the business SQLAlchemy pool and its overflow, the Knowledge Base `PGEngine` pool and its overflow, the checkpointer, the migration engine, `pg_dump`, the direct `psycopg.connect` calls — plus a margin of 5 for a `psql`, a watchdog restart and Knowledge Base searches running at once (each opens one direct connection): 25. Both pools are created from the same constants, so a pool and the limit cannot drift apart. |
+| `max_connections` | computed | The sum of every connection the backend can hold at once — the business SQLAlchemy pool and its overflow, the Knowledge Base `PGEngine` pool and its overflow, the checkpointer, the drain engine, the migration engine, `pg_dump`, the direct `psycopg.connect` calls — plus a margin of 5 for a `psql`, a watchdog restart and Knowledge Base searches running at once (each opens one direct connection): 26. The pools are created from the same constants, so a pool and the limit cannot drift apart. The drain engine (`core.drain_engine`, bound and rebound with the business engine) takes the messages that slip into an answer out of the queue at its tool boundaries: one connection, no overflow, a 2 s wait for it and `SET LOCAL lock_timeout = '2s'` for a queue row, so a busy one skips the boundary instead of holding the turn, and the turn never waits behind the requests the business pool serves. |
 | `shared_buffers` | `32MB` | See the measurements below: same search latency as 128 MB on a 15,000-chunk Knowledge Base, 16 MB is slower there. |
 | `wal_level` | `minimal` | Nothing reads this cluster's WAL: no replica, no point-in-time recovery; the only backup is `pg_dump`, a logical dump. Index builds and tables loaded in the transaction that created them skip the WAL. |
 | `max_wal_senders` | `0` | Required by `wal_level = minimal`, and no WAL sender slot is reserved. |
@@ -829,7 +833,7 @@ Linux it never acts (see [the CUDA brake](dev/architecture/engines.md#the-memory
 ### Streaming
 
 Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event per
-line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `memory_reload`, `memory_warning`, `error`,
+line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
 or `done`. `turn` opens the turn once its question is persisted (its row id and the
 request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
 (see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer` and `error` events.

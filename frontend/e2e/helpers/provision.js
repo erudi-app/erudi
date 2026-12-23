@@ -113,3 +113,63 @@ export async function provisionModel(
   }
   return row;
 }
+
+export class KnowledgeBaseFailedError extends Error {
+  constructor(llmId, status) {
+    super(
+      `knowledge base of assistant ${llmId} ended ${status.status}` +
+        (status.error_code ? ` (code ${status.error_code})` : "") +
+        (status.error_message ? `: ${status.error_message}` : "")
+    );
+    this.name = "KnowledgeBaseFailedError";
+    this.status = status;
+  }
+}
+
+/**
+ * A Knowledge Base assistant on `baseModel` (an installed row), built through
+ * the app's real path (`POST /knowledge_base/create`, the Create Assistant
+ * page's request) from the documents `paths` (absolute, on this machine),
+ * once its job is `completed` (`GET /knowledge_base/{id}/status`); answers the
+ * assistant's row. A plain conversation carries no tool (backend
+ * `kb_mode.plan_turn`, #129): a turn has tool steps only on an assistant whose
+ * model carries tools (`supports_tools` and `supports_tools_wire`, inherited
+ * from its base), which then gets the calculator and the knowledge-base
+ * search. Throws when the job fails, and when the assistant would carry none.
+ * @param {ReturnType<import("./backendApi").createBackendApi>} api
+ * @param {{id: number}} baseModel
+ * @param {{name: string, paths: string[], timeoutMs?: number, intervalMs?: number}} options
+ */
+export async function provisionKnowledgeBaseAssistant(
+  api,
+  baseModel,
+  { name, paths, timeoutMs = 120000, intervalMs = 250 }
+) {
+  const created = await api.post("/knowledge_base/create", {
+    selectedModel: baseModel.id,
+    modelName: name,
+    description: "",
+    paths,
+  });
+  const llmId = created.model_id;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const status = await api.get(`/knowledge_base/${llmId}/status`);
+    if (status.status === "completed") break;
+    if (status.status === "failed") throw new KnowledgeBaseFailedError(llmId, status);
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `knowledge base of assistant ${llmId}: still ${status.status} after ${timeoutMs} ms`
+      );
+    }
+    await sleep(intervalMs);
+  }
+  const row = await api.get(`/llms/${llmId}`);
+  const missing = ["supports_tools", "supports_tools_wire"].filter((c) => row[c] !== true);
+  if (missing.length) {
+    throw new Error(
+      `assistant ${llmId} carries no tools: ` + missing.map((c) => `${c}=${row[c]}`).join(", ")
+    );
+  }
+  return row;
+}

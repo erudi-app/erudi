@@ -452,9 +452,9 @@ def test_the_job_never_writes_a_cache_entry():
     for step in steps:
         assert "cache" not in step.get("with", {}), step.get("name")
     (restore,) = [s for s in steps if s.get("uses", "").startswith("actions/cache/restore@")]
-    # backend-ci's macos-15 entry, as actions/setup-python keys it.
-    assert restore["with"]["key"].startswith("setup-python-macOS-arm64-python-")
-    assert restore["with"]["key"].endswith("-pip-${{ hashFiles('backend/requirements/**') }}")
+    # main's pip entry of this runner, written by cache-warmer.yml under the
+    # key scripts/ci/actions_cache.py names (test_ci_cache_budget.py).
+    assert restore["with"]["key"] == "${{ steps.cache-keys.outputs.pip }}"
 
 
 def test_the_tool_call_step_keeps_its_evidence():

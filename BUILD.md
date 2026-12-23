@@ -87,9 +87,11 @@ pinned in the script and verified on every run; after a deliberate change
 (new revision, new patch), re-pin with `--print-sha` and re-measure parity
 (`scripts/dev/backend/capture_e5_golden.py`,
 `backend/tests/test_llama_embedder_real.py`). In CI (the release builds,
-`app-build-smoke.yml`) the produce step builds that venv, installs the lock
-hash-checked, and the produced file is cached on the script+patch hash, so
-the conversion is paid once per change and OS. Both Windows/Linux specs
+`app-build-smoke.yml`) the produce step builds that venv and installs the lock
+hash-checked on a cache miss; the file is cached per OS under a key named from
+the script and the patch (`scripts/ci/actions_cache.py`), written on `main` by
+`cache-warmer.yml` alone and restored everywhere else, so the conversion is
+paid once per change and OS. Both Windows/Linux specs
 refuse to build without the file (same `ERUDI_ALLOW_MISSING_INFERENCE_BINARY`
 opt-out as a missing `llama-server`); a dev run without it degrades to the
 missing-embedding-model state on every Knowledge Base path.

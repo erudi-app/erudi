@@ -113,6 +113,7 @@ from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Iterable, Optional
 
 from src.agents.image_costs import ImagePricer, image_parts, request_image_stamp
+from src.agents.mid_turn import bounds_a_turn
 from src.agents.output_budget import (
     compute_output_budget,
     estimate_prompt,
@@ -734,7 +735,8 @@ def erudi_chat_openai_class():
             whether it carried images and what it knew of them
             (``image_costs.request_image_stamp``: the estimator's charge for
             them, the costs already measured, the new ones), and whether it
-            is a FIRST hop (it ends with a user message). ``None`` when the
+            is a FIRST hop (it ends with a user message that bounds a turn:
+            a message slipped into the turn does not, ``bounds_a_turn``). ``None`` when the
             messages cannot be estimated: the call then simply carries no
             measurement."""
             try:
@@ -748,7 +750,7 @@ def erudi_chat_openai_class():
             stamp = {
                 REQUEST_EST_KEY: estimate,
                 REQUEST_HAS_IMAGES_KEY: messages_have_images(messages),
-                REQUEST_FIRST_HOP_KEY: getattr(last, "type", None) == "human",
+                REQUEST_FIRST_HOP_KEY: bounds_a_turn(last),
             }
             try:
                 stamp.update(request_image_stamp(messages, self._images()))
@@ -756,7 +758,7 @@ def erudi_chat_openai_class():
                 # A measurement aid: without its image keys this hop measures
                 # no ratio and corrects no image (``hop_ratio``).
                 logger.debug("Request image stamp unavailable", exc_info=True)
-            if self.kb_additions and getattr(last, "type", None) == "human":
+            if self.kb_additions and bounds_a_turn(last):
                 block = self.kb_additions.split("\n\n\n\n", 1)[0]
                 if block and block in message_text(last):
                     stamp.update(kb_stamp(self.kb_additions, self.digit_tokens))

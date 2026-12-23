@@ -1,5 +1,5 @@
 {
-  "_comment": "Answer notices (#764): the English line of each notice, as the backend stores it (src/agents/answer_notices.py notice_text) and as the interface rebuilds it from its en locale (frontend/src/utils/answerNotices.js) to find it in the stored content. Both sides are tested against these lines: one wording.",
+  "_comment": "Answer notices (#764): the English line of each notice, as the backend stores it (src/agents/answer_notices.py notice_text) and as the interface rebuilds it from its en locale (frontend/src/utils/answerNotices.js) to find it in the stored content. Both sides are tested against these lines: one wording. A message slipped into an answer (#798) carries the same kinds and params in its own row's trace and on its user_injected item, never as a line of the answer.",
   "cases": [
     {
       "kind": "images_ignored",

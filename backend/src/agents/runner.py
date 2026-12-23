@@ -85,6 +85,15 @@ from src.agents.chat_model import (
 from src.agents.image_costs import IMAGE_COSTS_KWARG, ImagePricer, cost_entries
 from src.engines.image_tokens import UNKNOWN_RULE, ImageTokenRule
 from src.agents.isolated_stream import isolated_stream
+from src.agents.mid_turn import (
+    USER_INJECTED_EVENT,
+    MidTurnSource,
+    SlippedCandidate,
+    TurnSlipped,
+    bounds_a_turn,
+    enter_turn,
+    user_injected_event,
+)
 from src.agents.model_factory import build_chat_model
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
 from src.agents.overflow import ContextOverflow, parse_context_overflow
@@ -219,7 +228,7 @@ def build_summary_prompt(messages: list, template: str = SUMMARY_PROMPT) -> str:
     users = [
         m.content
         for m in messages
-        if getattr(m, "type", None) == "human"
+        if bounds_a_turn(m)
         and isinstance(m.content, str)
         and not _is_previous_summary(m)
         and not m.content.startswith(SUMMARY_MESSAGE_PREFIX)
@@ -1305,7 +1314,7 @@ def first_kept_turn_id(preserved: list) -> Optional[str]:
     (``compaction_cutoff``, rules 2-3). Recorded from what was REALLY kept,
     never assumed."""
     for message in preserved:
-        if getattr(message, "type", None) == "human" and not _is_previous_summary(message):
+        if bounds_a_turn(message) and not _is_previous_summary(message):
             return getattr(message, "id", None)
     return None
 
@@ -1319,7 +1328,7 @@ def summarized_message_count(messages: list) -> int:
     count = 0
     for message in messages:
         kind = getattr(message, "type", None)
-        if kind == "human" and not _is_previous_summary(message):
+        if bounds_a_turn(message) and not _is_previous_summary(message):
             count += 1
         elif kind == "ai" and not getattr(message, "tool_calls", None):
             count += 1
@@ -1355,6 +1364,15 @@ def _compaction_reason_of(
     ):
         return COMPACTION_REASON_MEMORY
     return COMPACTION_REASON_LENGTH
+
+
+def _custom_event(payload: Any) -> Optional[dict]:
+    """The event a payload of the turn's custom stream carries: a compaction
+    announcement (``_compaction_event``) or the messages that slipped in
+    (``user_injected``); ``None`` for anything else."""
+    if isinstance(payload, dict) and payload.get("t") == USER_INJECTED_EVENT:
+        return dict(payload)
+    return _compaction_event(payload)
 
 
 def _compaction_event(payload: Any) -> Optional[dict]:
@@ -1546,12 +1564,45 @@ def _compaction_paused(messages: list, paused_at: Optional[str]) -> bool:
     for index, message in enumerate(messages):
         if getattr(message, "id", None) == paused_at:
             later = sum(
-                1
-                for m in messages[index + 1 :]
-                if getattr(m, "type", None) == "human" and not _is_previous_summary(m)
+                1 for m in messages[index + 1 :] if bounds_a_turn(m) and not _is_previous_summary(m)
             )
             return later <= COMPACTION_PAUSE_MESSAGES
     return False
+
+
+# The records of an announcement the turn's stream could not take (ASCII).
+_COMPACTION_ANNOUNCE_FAILED = (
+    "Announcing a compaction to the conversation failed; the turn goes on without it"
+)
+_SLIPPED_ANNOUNCE_FAILED = (
+    "Announcing the messages that slipped into the answer failed; "
+    "they are in the conversation, and its next read shows them"
+)
+
+
+def _slipped_human(candidate: SlippedCandidate, rule: Optional[ImageTokenRule]) -> Any:
+    """The ``HumanMessage`` a message slipped into a turn becomes: its own
+    message, named by its ``queue_id``, carrying the costs its images store
+    as a question's do (``cost_entries``). Blocking (each image's header is
+    read): threadpool."""
+    from langchain_core.messages import HumanMessage
+
+    entries = cost_entries(candidate.content, rule) if rule is not None else []
+    if entries:
+        return HumanMessage(
+            candidate.content,
+            id=candidate.queue_id,
+            additional_kwargs={IMAGE_COSTS_KWARG: entries},
+        )
+    return HumanMessage(candidate.content, id=candidate.queue_id)
+
+
+def _with_slipped(update: Optional[dict], slipped: list) -> Optional[dict]:
+    """``update`` (a hook's return that writes no message) with the messages
+    that slipped in at this call appended to the thread."""
+    if not slipped:
+        return update or None
+    return {**(update or {}), "messages": list(slipped)}
 
 
 @lru_cache(maxsize=1)
@@ -1621,7 +1672,15 @@ def _summarization_middleware_class():
           caller picks the cutoff and writes the rewrite itself
           (``asummarize_head``), and a summary that cannot be written raises
           ``CompactionFailedException`` -- the user asked for a summary,
-          nothing changes without one.
+          nothing changes without one;
+        * at a tool boundary (the state ends with a tool result), the
+          messages sent while this answer is written slip in first
+          (``mid_turn``, ``_slip_in``, #798): each one its own user message,
+          and the hook goes on with them as if they had been sent -- a
+          window they overflow is compacted on this very call, with no
+          notice. Every exit writes each of them once: the returned update
+          carries them, and a raised exit leaves them to the turn's closure
+          (``slipped``, the turn's registry).
         """
 
         # The compaction pause rides the thread state (``CompactionState``).
@@ -1633,8 +1692,9 @@ def _summarization_middleware_class():
         _runtime: Any = None
         # What the compaction in flight produced, for its ``done`` event.
         _last_compaction: Optional[dict] = None
-        # One WARNING per turn when the channel fails.
-        _announce_warned: bool = False
+        # The announcements whose failing channel was already said this turn
+        # (one WARNING each per turn, by its record).
+        _announce_warned: frozenset = frozenset()
 
         def __init__(
             self,
@@ -1647,11 +1707,17 @@ def _summarization_middleware_class():
             manual: bool = False,
             pricer: Optional[ImagePricer] = None,
             vision: bool = True,
+            mid_turn: Optional[MidTurnSource] = None,
+            slipped: Optional[TurnSlipped] = None,
             **kwargs: Any,
         ):
             # The frozen per-call context, initialised before ``super()``
             # binds the counter; ``_freeze`` replaces it at every call.
             self.overhead = overhead
+            # Where the messages sent while the answer is written come from,
+            # and the turn's registry of the ones that slipped in.
+            self.mid_turn = mid_turn
+            self.slipped = slipped
             self.pricer = pricer
             self.vision = vision
             self._weights: dict = {}
@@ -1791,6 +1857,10 @@ def _summarization_middleware_class():
             self._runtime = runtime
             self._last_compaction = None
             messages = state["messages"]
+            # The messages sent while this answer is written, taken in at a
+            # tool boundary: the rest of the hook runs on the completed state.
+            slipped = await self._slip_in(messages)
+            messages = [*messages, *slipped]
             self._freeze(messages)
             self._refuse_a_message_too_long(messages)
             paused_at = state.get(COMPACTION_PAUSE_KEY)
@@ -1799,22 +1869,22 @@ def _summarization_middleware_class():
             update = {COMPACTION_PAUSE_KEY: None} if paused_at is not None and not paused else {}
             total = self._real_count(messages)
             if paused and self._refusal(messages) is None:
-                return None
+                return _with_slipped(None, slipped)
             # Paused but past the window: one compaction is tried anyway.
             if not paused and not self._should_summarize(messages, total):
-                return update or None
+                return _with_slipped(update, slipped)
             cutoff = self._determine_cutoff_index(messages)
             if cutoff <= 0:
                 if paused:
                     self._refuse_unless_it_fits(messages)
-                return update or None
+                return _with_slipped(update, slipped)
             messages_to_summarize, preserved = self._partition_messages(messages, cutoff)
             summary = await self._acreate_summary(messages_to_summarize)
             if summary is None:
                 if paused:
                     # The pause keeps its anchor: the extra attempt does not extend it.
                     self._refuse_unless_it_fits(messages)
-                    return None
+                    return _with_slipped(None, slipped)
                 pause = {COMPACTION_PAUSE_KEY: _pause_anchor(messages)}
                 logger.info(
                     f"Automatic compaction paused for the next {COMPACTION_PAUSE_MESSAGES} "
@@ -1822,10 +1892,12 @@ def _summarization_middleware_class():
                     f"({len(messages_to_summarize)} message(s) not summarized)"
                 )
                 self._refuse_unless_it_fits(messages, state_update=pause)
-                return pause
+                return _with_slipped(pause, slipped)
             self._record_kept_from(preserved)
             await reset_prefix_after_rewrite(self.engine)
             self._announce_done()
+            # The cutoff never passes the turn's question, so the messages
+            # that slipped in after it are among ``preserved``: written once.
             result = {
                 "messages": [
                     RemoveMessage(id=REMOVE_ALL_MESSAGES),
@@ -1838,21 +1910,86 @@ def _summarization_middleware_class():
                 result[COMPACTION_PAUSE_KEY] = None
             return result
 
+        async def _slip_in(self, messages) -> list:
+            """The messages sent while this answer is written, as the
+            ``HumanMessage``s that slip in at this call, in the order sent;
+            ``[]`` unless the state ends with a tool result and a source
+            gives some.
+
+            The source reads the head of the queue (``MidTurnSource.read``);
+            the leading ones that fit the window on their own are taken
+            (``take``): one larger than the whole window (``_alone_figures``)
+            stays queued, with every one after it, and its own turn gets the
+            standard refusal. The take and the registry run to their end
+            whatever cancellation arrives (``wait_shielded``): a row that is
+            committed is a message the turn's closure writes. The taken ones
+            are announced (``user_injected``)."""
+            if (
+                self.mid_turn is None
+                or not messages
+                or getattr(messages[-1], "type", None) != "tool"
+            ):
+                return []
+            candidates = await self.mid_turn.read()
+            if not candidates:
+                return []
+            rule = getattr(self.pricer, "rule", None)
+            humans = [await run_in_threadpool(_slipped_human, c, rule) for c in candidates]
+            self._freeze([*messages, *humans])
+            fitting = []
+            for candidate, human in zip(candidates, humans):
+                figures = self._alone_figures(human)
+                if figures is not None:
+                    logger.info(
+                        f"A queued message does not fit the context window on its own "
+                        f"(prompt_tokens={figures[0]}, context_tokens={figures[1]}): it "
+                        f"stays queued for its own turn, with the {len(candidates) - len(fitting) - 1} "
+                        f"after it"
+                    )
+                    break
+                fitting.append((candidate, human))
+            if not fitting:
+                return []
+            task = asyncio.ensure_future(self._take(fitting))
+            if await wait_shielded(task):
+                raise asyncio.CancelledError()
+            taken, slipped = task.result()
+            if taken:
+                self._announce(lambda: user_injected_event(taken), _SLIPPED_ANNOUNCE_FAILED)
+            return slipped
+
+        async def _take(self, fitting) -> tuple[list, list]:
+            """Take ``fitting`` (candidates and their messages) out of the
+            queue; the turn's registry holds what was taken before this
+            returns. ``(taken, their HumanMessages)``."""
+            taken = await self.mid_turn.take([candidate for candidate, _human in fitting])
+            by_id = {human.id: human for _candidate, human in fitting}
+            slipped = [by_id[m.queue_id] for m in taken if m.queue_id in by_id]
+            if self.slipped is not None:
+                self.slipped.add(slipped)
+            return taken, slipped
+
+        def _alone_figures(self, message) -> Optional[tuple[int, int]]:
+            """``_refusal_figures`` of ``message`` alone with the request's
+            overhead and the answer's floor, budget-counted; ``None`` when it
+            fits, and when the overhead alone does not (the message is not
+            what is too long then: the engine's own overflow says so)."""
+            if _refusal_figures(self._budget_count([]), self.allocated_window) is not None:
+                return None
+            return _refusal_figures(self._budget_count([message]), self.allocated_window)
+
         def _refuse_a_message_too_long(self, messages) -> None:
             """Raise ``TurnRefused`` when the new message (the last user
-            message) does not fit the allocated window on its own, with the
-            request's overhead and the answer's floor (``_refusal_figures``,
-            counted as the output budget counts, ``_budget_count``):
-            no compaction can make room for it, so none runs. The memory kind
-            when that window is the child's memory bound. When the overhead
-            alone does not fit, the message is not what is too long: the
-            engine's own overflow says so."""
+            message that bounds a turn) does not fit the allocated window on
+            its own, with the request's overhead and the answer's floor
+            (``_alone_figures``, counted as the output budget counts,
+            ``_budget_count``): no compaction can make room for it, so none
+            runs. The memory kind when that window is the child's memory
+            bound."""
             last = last_human_index(messages)
             if last is None or _is_previous_summary(messages[last]):
                 return
-            if _refusal_figures(self._budget_count([]), self.allocated_window) is not None:
-                return
-            figures = _refusal_figures(self._budget_count([messages[last]]), self.allocated_window)
+            figures = self._alone_figures(messages[last])
             if figures is None:
                 return
             needed, limit = figures
@@ -1912,23 +2049,20 @@ def _summarization_middleware_class():
             if kept_from is not None and self._last_compaction is not None:
                 self._last_compaction[COMPACTION_KEPT_FROM] = kept_from
 
-        def _announce(self, build) -> None:
+        def _announce(self, build, failure: str = _COMPACTION_ANNOUNCE_FAILED) -> None:
             """Write the event ``build()`` returns on the turn's stream. The
             announcement never costs the turn: no runtime is no channel, and
-            a failing channel is one WARNING per turn."""
+            a failing channel is one WARNING per turn and per announcement,
+            ``failure`` its record (a compaction's by default)."""
             writer = getattr(self._runtime, "stream_writer", None)
             if writer is None:
                 return
             try:
                 writer(build())
             except Exception:
-                if not self._announce_warned:
-                    self._announce_warned = True
-                    logger.warning(
-                        "Announcing a compaction to the conversation failed; "
-                        "the turn goes on without it",
-                        exc_info=True,
-                    )
+                if failure not in self._announce_warned:
+                    self._announce_warned = self._announce_warned | {failure}
+                    logger.warning(failure, exc_info=True)
 
         def _announce_done(self) -> None:
             facts = self._last_compaction
@@ -2148,6 +2282,21 @@ def not_last_turn_conflict() -> StateConflictException:
         status_code=409,
         detail={"reason": NOT_LAST_TURN},
     )
+
+
+def _later_question(removed: list) -> bool:
+    """Whether the thread's messages ``removed`` (a question and every
+    message after it) hold a later question: a user message after an answer
+    (an assistant message without tool calls). The user messages before it
+    slipped into the turn's answer at its tool boundaries (#798)."""
+    answered = False
+    for message in removed[1:]:
+        kind = getattr(message, "type", None)
+        if kind == "ai" and not getattr(message, "tool_calls", None):
+            answered = True
+        elif kind == "human" and answered:
+            return True
+    return False
 
 
 def _interrupted_answer(text: str) -> Any:
@@ -2592,6 +2741,17 @@ class CompactionStore(Protocol):
         """Save the compaction's ``done`` event below the last answer."""
 
 
+def _turn_closure(committed: list, answer_text: str, slipped: Optional[TurnSlipped]) -> list:
+    """What closes a turn the COMMITTED state leaves open: the messages that
+    slipped into it and ``committed`` lacks -- their rows are committed, so
+    the thread must hold them, each once (``TurnSlipped.missing_from``) --
+    then ``_closing_messages`` of the thread they complete; ``[]`` when
+    nothing is missing and the turn is closed. Idempotent: written again, it
+    finds nothing missing."""
+    missing = slipped.missing_from(committed) if slipped is not None else []
+    return missing + _closing_messages(committed + missing, answer_text)
+
+
 def _closed_thread(messages: list) -> list:
     """``messages`` closed the way ``_repair_alternation`` closes a failed
     turn, when the committed thread ends open (a repair that did not land)."""
@@ -2646,6 +2806,7 @@ class AgentRunner:
         compaction_threshold: Optional[int] = None,
         announce_idle_reload: bool = False,
         turn_id: Optional[str] = None,
+        mid_turn: Optional[MidTurnSource] = None,
     ) -> AsyncIterator[dict]:
         """The turn's event stream (:meth:`_astream_events`), closed with its
         consumer.
@@ -2677,6 +2838,12 @@ class AgentRunner:
         the turn finds its question by that id. The question enters the
         thread only when the agent starts, so a turn stopped before (waiting
         for the generation lock, loading the model) has none there.
+
+        ``mid_turn``: where the messages sent while this turn answers come
+        from (a conversation's queue, ``src.agents.mid_turn``): each one
+        slips in at the next tool boundary, announced as ``user_injected``.
+        Needs ``summarize=True`` (the compaction middleware takes them in);
+        None: nothing slips in.
         """
         # ``aclosing``: closing THIS generator closes the capture loop (and,
         # through it, LangGraph) right away, inside the generation guard.
@@ -2697,6 +2864,7 @@ class AgentRunner:
                 compaction_threshold=compaction_threshold,
                 announce_idle_reload=announce_idle_reload,
                 turn_id=turn_id,
+                mid_turn=mid_turn,
             )
         ) as events:
             async for event in events:
@@ -2720,6 +2888,7 @@ class AgentRunner:
         compaction_threshold: Optional[int] = None,
         announce_idle_reload: bool = False,
         turn_id: Optional[str] = None,
+        mid_turn: Optional[MidTurnSource] = None,
     ) -> AsyncIterator[dict]:
         """The single capture loop: structured events for the whole turn (#90).
 
@@ -2730,7 +2899,9 @@ class AgentRunner:
         ``{"t":"tool_call","name":...,"args":{...}}`` per call, and
         ``{"t":"tool_result","name":...,"text":...}`` per ToolMessage, and the
         compaction middleware's ``{"t":"compaction","phase":"start"|"done",...}``
-        (#614), read from LangGraph's custom stream beside the messages.
+        (#614) and ``{"t":"user_injected","items":[...]}`` (the messages that
+        slipped in at a tool boundary, #798), read from LangGraph's custom
+        stream beside the messages.
 
         Error paths (#252 construction failure, streaming failure, #573 stream
         budget expiry) yield a curated ERROR sentinel as an ``answer`` event --
@@ -2757,13 +2928,16 @@ class AgentRunner:
             _KbContextMiddleware,
             _StripImagesForTextModel,
         )
-        from src.engines.alternation_capability import model_requires_alternation
+        from src.engines.alternation_capability import model_alternation_rules
         from src.engines.system_role_capability import model_supports_system_role
 
         engine = config.LLM_Engine
         stateful = thread_id is not None and self.checkpointer is not None
         # The question's id in the thread (``astream_text``, ``turn_id``).
         question_id = turn_id or str(uuid.uuid4())
+        # The messages that slip into this turn at its tool boundaries
+        # (``mid_turn``): its bounds skip them, and its closures write them.
+        slipped = TurnSlipped()
         # recursion_limit bounds a runaway agent (#277); it rides at the top level
         # of the run config, alongside (not inside) ``configurable``.
         run_config: dict = {"recursion_limit": AGENT_RECURSION_LIMIT}
@@ -2914,6 +3088,8 @@ class AgentRunner:
                         overhead=overhead,
                         compaction_threshold=compaction_threshold,
                         images=images,
+                        mid_turn=mid_turn if stateful else None,
+                        slipped=slipped,
                     )
                     budget = compaction.budget
                     allocated_window = compaction.allocated_window
@@ -2957,13 +3133,18 @@ class AgentRunner:
                     # turn. Innermost (added last), so it folds the FINAL messages
                     # after the KB merge has shaped the last user message.
                     middleware = [*middleware, _FoldSystemIntoUserMiddleware()]
-                if await run_in_threadpool(model_requires_alternation, getattr(llm, "link", None)):
-                    # The template rejects two user messages in a row (Gemma,
+                alternation = await run_in_threadpool(
+                    model_alternation_rules, getattr(llm, "link", None)
+                )
+                if alternation:
+                    # The template rejects two user messages in a row, or a
+                    # user message right after a tool result (Gemma,
                     # Mistral), which a conversation holds after a settle of
-                    # its queue: an empty answer between them, in the request
-                    # only. Innermost, on the final messages. A model without
-                    # that rule gets no middleware: its request is unchanged.
-                    middleware = [*middleware, _AlternationSeparatorMiddleware()]
+                    # its queue or a message slipped in at a tool boundary:
+                    # an empty answer there, in the request only. Innermost,
+                    # on the final messages. A model without those rules
+                    # gets no middleware: its request is unchanged.
+                    middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
                 agent = create_agent(
                     model,
                     tools=effective_tools,
@@ -3103,6 +3284,7 @@ class AgentRunner:
                     f"Agent stream started: llm={getattr(llm, 'id', '?')}, "
                     f"thread_id={thread_id}"
                 )
+
                 # LangGraph is iterated in a child task (``isolated_stream``)
                 # under ``aclosing``: whether this generator is closed by its
                 # consumer or cancelled by a client disconnect (anyio
@@ -3110,22 +3292,25 @@ class AgentRunner:
                 # receives ONE cancellation, its exit cancels and awaits the
                 # in-flight node, and all of it completes before the guard is
                 # released -- never later from a finalizer or a stray task.
-                async with contextlib.aclosing(
-                    isolated_stream(
-                        lambda: agent.astream(
-                            {"messages": [question]},
-                            config=run_config,
-                            context=context,
-                            # ``custom`` carries the compaction middleware's
-                            # announcements (``_compaction_event``).
-                            stream_mode=["messages", "custom"],
-                        )
+                def _agent_source():
+                    # Called in the child task that iterates the agent: the
+                    # registry of what slips in is this turn's for every
+                    # node of it, and for nothing outside it.
+                    enter_turn(slipped)
+                    return agent.astream(
+                        {"messages": [question]},
+                        config=run_config,
+                        context=context,
+                        # ``custom`` carries the compaction middleware's
+                        # announcements (``_custom_event``).
+                        stream_mode=["messages", "custom"],
                     )
-                ) as agent_stream:
+
+                async with contextlib.aclosing(isolated_stream(_agent_source)) as agent_stream:
                     try:
                         async for mode, payload in agent_stream:
                             if mode != "messages":
-                                announced = _compaction_event(payload)
+                                announced = _custom_event(payload)
                                 if announced is not None:
                                     yield announced
                                 continue
@@ -3370,7 +3555,7 @@ class AgentRunner:
                             f"context_tokens={refusal.params.get('context_tokens')}"
                         )
                         if stateful:
-                            await self._repair_alternation(agent, run_config)
+                            await self._repair_alternation(agent, run_config, slipped)
                             if refusal.state_update:
                                 await self._write_compaction_state(
                                     agent, run_config, refusal.state_update
@@ -3414,7 +3599,7 @@ class AgentRunner:
                             else:
                                 yield _record(curated_answer("loop_limit"))
                         if stateful:
-                            await self._repair_alternation(agent, run_config)
+                            await self._repair_alternation(agent, run_config, slipped)
                     except GenerationTimeoutException as exc:
                         # #573: the stream stayed silent past its budget. Nothing
                         # crashed -- the watchdog ended the turn on a budget WE chose --
@@ -3428,7 +3613,7 @@ class AgentRunner:
                             f"est_prompt_tokens={exc.estimated_prompt_tokens}"
                         )
                         if stateful:
-                            await self._repair_alternation(agent, run_config)
+                            await self._repair_alternation(agent, run_config, slipped)
                         # Same parity as the generic failure below: text buffered before
                         # the timeout is delivered ahead of the curated turn.
                         for text in hop_text_buffer:
@@ -3450,7 +3635,7 @@ class AgentRunner:
                                 f"alone_share={_share_field(overflow.alone_share)}"
                             )
                             if stateful:
-                                await self._repair_alternation(agent, run_config)
+                                await self._repair_alternation(agent, run_config, slipped)
                             for text in hop_text_buffer:
                                 yield _record({"t": "answer", "text": text})
                             hop_text_buffer.clear()
@@ -3476,7 +3661,7 @@ class AgentRunner:
                                 f"thread_id={thread_id}, ceiling_s={ceiling:.0f}"
                             )
                             if stateful:
-                                await self._repair_alternation(agent, run_config)
+                                await self._repair_alternation(agent, run_config, slipped)
                             for text in hop_text_buffer:
                                 yield _record({"t": "answer", "text": text})
                             hop_text_buffer.clear()
@@ -3513,7 +3698,7 @@ class AgentRunner:
                                 death = await _await_child_death(engine, exc)
                             child_death = death.cause if death is not None else None
                             if stateful:
-                                await self._repair_alternation(agent, run_config)
+                                await self._repair_alternation(agent, run_config, slipped)
                             # Parity with the pre-#297 live stream: text buffered before the
                             # failure would already have been yielded, so flush it ahead of
                             # the sentinel instead of dropping it.
@@ -3561,7 +3746,7 @@ class AgentRunner:
                     # a row. A cancellation absorbed while that write ran is
                     # not lost: re-raised, unless one is already in flight.
                     absorbed = await self._close_interrupted_turn(
-                        agent, run_config, "".join(streamed_answer)
+                        agent, run_config, "".join(streamed_answer), slipped
                     )
                     if absorbed and not isinstance(exit_in_flight, asyncio.CancelledError):
                         raise asyncio.CancelledError()
@@ -3989,7 +4174,9 @@ class AgentRunner:
     async def aremove_turn(self, thread_id: str, turn_id: str) -> int:
         """Remove a turn from the thread: its question -- the ``HumanMessage``
         whose id is ``turn_id`` (``astream_text``) -- and every message after
-        it; returns how many messages were removed.
+        it; returns how many messages were removed. The messages that
+        slipped into the turn's answer at its tool boundaries (#798) come
+        before its answer and go with it.
 
         Found by identity on the COMMITTED checkpoint (read as
         ``_committed_messages`` reads it), never by position: a question that never entered the thread (its turn
@@ -4001,7 +4188,8 @@ class AgentRunner:
         (``_repair_alternation``), on a graph of the compaction state schema
         built for the write (its model is never called), bounded by
         ``RETRACT_WRITE_TIMEOUT_S`` (past it: ``DatabaseException``). A
-        question followed by another one is refused before anything is
+        question followed by another one -- a user message after an answer
+        of the turn (``_later_question``) -- is refused before anything is
         written (``not_last_turn_conflict``). A summary never holds the
         question: the cutoff never passes the current question and never
         lands on it (``compaction_cutoff``, rules 2 and 3), so the thread
@@ -4086,9 +4274,7 @@ class AgentRunner:
         if start is None:
             return 0
         removed = messages[start:]
-        if refuse_later_questions and any(
-            getattr(message, "type", None) == "human" for message in removed[1:]
-        ):
+        if refuse_later_questions and _later_question(removed):
             raise not_last_turn_conflict()
         update: dict = {"messages": [RemoveMessage(id=message.id) for message in removed]}
         if values.get(COMPACTION_PAUSE_KEY) in {message.id for message in removed}:
@@ -4431,6 +4617,8 @@ class AgentRunner:
         compaction_threshold: int,
         images: "_TurnImages",
         manual: bool = False,
+        mid_turn: Optional[MidTurnSource] = None,
+        slipped: Optional[TurnSlipped] = None,
     ) -> _CompactionSetup:
         """What a compacting turn -- or ``/compact`` (``manual``) -- runs its
         compaction with, built once the child is up (the turn's chat model
@@ -4451,7 +4639,9 @@ class AgentRunner:
         would hand it the whole window) and no preflight retry (a smaller
         cap would silently truncate the summary; a rejection takes the
         summarizer's size path instead): the keep arithmetic reserves exactly
-        that much for it. No known window: today's budget.
+        that much for it. No known window: today's budget. ``mid_turn`` and
+        ``slipped`` are a conversation turn's messages sent while it answers
+        (``_build_middleware``).
         """
         engine = config.LLM_Engine
         budget = await run_in_threadpool(MemoryBudget.from_engine, engine)
@@ -4477,6 +4667,8 @@ class AgentRunner:
             manual=manual,
             pricer=images.pricer,
             vision=images.vision,
+            mid_turn=mid_turn,
+            slipped=slipped,
         )
         return _CompactionSetup(
             budget=budget,
@@ -4496,6 +4688,8 @@ class AgentRunner:
         manual: bool = False,
         pricer: Optional[ImagePricer] = None,
         vision: bool = True,
+        mid_turn: Optional[MidTurnSource] = None,
+        slipped: Optional[TurnSlipped] = None,
     ):
         """Auto-summarization using the SAME local model, on token pressure.
 
@@ -4526,7 +4720,10 @@ class AgentRunner:
         stale-image strip, every image when ``vision`` is False -- counts as
         its marker. ``manual`` builds the ``/compact`` variant
         (``acompact``): the caller picks the cutoff, and a summary that
-        cannot be written fails instead of degrading.
+        cannot be written fails instead of degrading. ``mid_turn`` is where
+        the messages sent while a conversation turn answers come from, taken
+        in at its tool boundaries, and ``slipped`` the turn's registry of
+        the ones that slipped in (``src.agents.mid_turn``).
         """
         from src.agents.middleware import (
             _StripStaleImagesMiddleware,
@@ -4558,6 +4755,8 @@ class AgentRunner:
                 manual=manual,
                 pricer=pricer,
                 vision=vision,
+                mid_turn=mid_turn,
+                slipped=slipped,
             ),
         ]
 
@@ -4725,7 +4924,9 @@ class AgentRunner:
             logger.exception("Memory warning evaluation failed; skipping the warning")
             return None
 
-    async def _close_interrupted_turn(self, agent, run_config, streamed_text: str) -> bool:
+    async def _close_interrupted_turn(
+        self, agent, run_config, streamed_text: str, slipped: Optional[TurnSlipped] = None
+    ) -> bool:
         """Close an interrupted stateful turn in the thread state, shielded;
         returns whether a native cancellation arrived meanwhile.
 
@@ -4738,15 +4939,17 @@ class AgentRunner:
         ``_write_interrupted_turn`` and never replaces that exit.
         """
         task = asyncio.get_running_loop().create_task(
-            self._write_interrupted_turn(agent, run_config, streamed_text)
+            self._write_interrupted_turn(agent, run_config, streamed_text, slipped)
         )
         return await wait_shielded(task)
 
-    async def _write_interrupted_turn(self, agent, run_config, streamed_text: str) -> None:
+    async def _write_interrupted_turn(
+        self, agent, run_config, streamed_text: str, slipped: Optional[TurnSlipped] = None
+    ) -> None:
         """``_append_closure``, bounded by ``INTERRUPTED_WRITE_TIMEOUT_S``."""
         try:
             await asyncio.wait_for(
-                self._append_closure(agent, run_config, streamed_text),
+                self._append_closure(agent, run_config, streamed_text, slipped),
                 timeout=INTERRUPTED_WRITE_TIMEOUT_S,
             )
         except asyncio.TimeoutError:
@@ -4778,11 +4981,14 @@ class AgentRunner:
         values = (checkpoint.checkpoint or {}).get("channel_values") or {}
         return list(values.get("messages") or [])
 
-    async def _append_closure(self, agent, run_config, answer_text: str) -> None:
+    async def _append_closure(
+        self, agent, run_config, answer_text: str, slipped: Optional[TurnSlipped] = None
+    ) -> None:
         """Append what closes the turn the committed state leaves open
-        (``_closing_messages``), as the ``model`` node -- one update, so the
-        tool results and the answer land together."""
-        closing = _closing_messages(await self._committed_messages(run_config), answer_text)
+        (``_turn_closure``), as the ``model`` node -- one update, so the
+        messages that slipped in, the tool results and the answer land
+        together."""
+        closing = _turn_closure(await self._committed_messages(run_config), answer_text, slipped)
         if closing:
             await agent.aupdate_state(run_config, {"messages": closing}, as_node="model")
 
@@ -4845,19 +5051,26 @@ class AgentRunner:
                 exc_info=True,
             )
 
-    async def _repair_alternation(self, agent, run_config) -> None:
+    async def _repair_alternation(
+        self, agent, run_config, slipped: Optional[TurnSlipped] = None
+    ) -> None:
         """Preserve role alternation in the checkpointer after a failed turn.
 
         Decided on the COMMITTED checkpoint (``_committed_messages``): when the
         failed super-step left the turn open -- its question last, or tool
         calls without their results -- the next turn would send two
         consecutive user messages (or unanswered calls) and the local chat
-        template would 400 ("roles must alternate"). The closing tool results
-        and an error ``AIMessage`` are appended (``_closing_messages``) so the
-        thread stays well-formed. A turn already closed is left alone.
+        template would 400 ("roles must alternate"). The messages that
+        slipped into the turn and the committed thread lacks (a hook that
+        raised after taking them), the closing tool results and an error
+        ``AIMessage`` are appended (``_turn_closure``) so the thread stays
+        well-formed and holds every slipped message once. A turn already
+        closed is left alone.
         """
         try:
-            closing = _closing_messages(await self._committed_messages(run_config), ERROR_MESSAGE)
+            closing = _turn_closure(
+                await self._committed_messages(run_config), ERROR_MESSAGE, slipped
+            )
             if closing:
                 # as_node="model" is required: updating a non-empty thread is
                 # otherwise "ambiguous". "model" is the create_agent node name.

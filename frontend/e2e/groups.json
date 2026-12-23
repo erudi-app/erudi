@@ -17,8 +17,8 @@
       "budget_seconds": 150
     },
     "conversations": {
-      "description": "Conversations with a model installed through the download path: an answer streamed, stopped, reloaded and titled, its reasoning folded; messages queued behind an answer, removed, and handed back by a Stop.",
-      "specs": ["chat.spec.js", "queue.spec.js"],
+      "description": "Conversations with a model installed through the download path: an answer streamed, stopped, reloaded and titled, its reasoning folded; messages queued behind an answer, removed, and handed back by a Stop; messages slipped into an answer at its tool step, on a strict template too.",
+      "specs": ["chat.spec.js", "queue.spec.js", "slipped.spec.js"],
       "budget_seconds": 120
     },
     "errors": {

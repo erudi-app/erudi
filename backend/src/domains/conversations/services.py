@@ -56,7 +56,9 @@ from src.agents.runner import (
     not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
+from src.agents.mid_turn import USER_INJECTED_EVENT
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
+from src.domains.conversations.mid_turn import ConversationMidTurn
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
     ConversationRepository,
@@ -168,11 +170,14 @@ class _QueueItemGone(Exception):
 _PENDING_TRUNCATION_WARNED: set = set()
 
 
-def _read_stored_images(paths) -> tuple[list[str], list[AttachmentIssue]]:
-    """The data URLs of a regenerated question's images, read back from
-    disk (``read_image_data_url``), and one issue per image that could not
-    be: a bare ``[image]`` marker (no file was kept), or a file gone,
-    changed or no longer an image. Blocking: threadpool."""
+def _read_stored_images(
+    paths, what: str = "Regenerated question"
+) -> tuple[list[str], list[AttachmentIssue]]:
+    """The data URLs of a regenerated question's images (or of ``what``: a
+    message slipped into an answer, ``src.domains.conversations.mid_turn``),
+    read back from disk (``read_image_data_url``), and one issue per image
+    that could not be: a bare ``[image]`` marker (no file was kept), or a
+    file gone, changed or no longer an image. Blocking: threadpool."""
     images: list[str] = []
     issues: list[AttachmentIssue] = []
     for path in paths:
@@ -181,9 +186,23 @@ def _read_stored_images(paths) -> tuple[list[str], list[AttachmentIssue]]:
             images.append(data_url)
             continue
         name = Path(path).name if path else ""
-        logger.info(f"Regenerated question: an image was not read again ({reason})")
+        logger.info(f"{what}: an image was not read again ({reason})")
         issues.append(AttachmentIssue(name=name, path=path, reason=reason))
     return images, issues
+
+
+def _later_question(tail: list) -> bool:
+    """Whether the rows ``tail`` (a user row and every row after it) hold a
+    later question: a user row after an answer row. The user rows before the
+    first answer are the messages that slipped into the turn's answer at its
+    tool boundaries (#798): its answer is written after them."""
+    answered = False
+    for row in tail[1:]:
+        if row.sender != "user":
+            answered = True
+        elif answered:
+            return True
+    return False
 
 
 def _ndjson(event: dict) -> str:
@@ -665,7 +684,16 @@ class ConversationService:
         Only the conversation's last question can be taken back: a turn
         followed by another question, in either store, is a 409
         (``reason: not_last_turn``) and nothing is written, so the two
-        stores never lose different exchanges. A turn above the
+        stores never lose different exchanges. The messages that slipped
+        into the turn's answer at its tool boundaries (#798) are not later
+        questions: they lie between the question and its answer, in both
+        stores, and go with the turn -- a live take-back gives back the
+        question and every message that slipped in. A later question is a
+        user message after an answer of the tail (``_later_question``), so
+        any user rows with no answer between them and the turn go with it --
+        also, through the API alone, the messages a settle put back after a
+        turn whose answer was never written (a killed process): the window
+        only ever takes back the live turn or the last user row. A turn above the
         summarized-zone boundary -- its question absorbed by a summary, or a
         marker that cannot say (``truncation.in_summarized_zone``) -- is a
         409 (``reason: summarized_zone``) and nothing is written: the thread
@@ -773,7 +801,9 @@ class ConversationService:
     def _lock_turn_tail(self, conversation_id: int, client_turn_id: str) -> tuple[list, bool]:
         """The turn's rows (``get_turn_tail``, its user row locked) and
         whether removing them leaves the conversation empty; a turn followed
-        by another question is ``not_last_turn_conflict``, one above the
+        by another question (a user row after an answer of the tail: the
+        rows that slipped into its answer come before it) is
+        ``not_last_turn_conflict``, one above the
         summarized-zone boundary a 409 ``summarized_zone``
         (``in_summarized_zone``, the rule the edit and the regenerate share,
         on the row's position in the table: the summary holds the question,
@@ -781,7 +811,7 @@ class ConversationService:
         remembers; nothing is written) -- the lock released either way."""
         try:
             tail = self.message_repo.get_turn_tail(conversation_id, client_turn_id)
-            if any(row.sender == "user" for row in tail[1:]):
+            if _later_question(tail):
                 raise not_last_turn_conflict()
             if tail and in_summarized_zone(
                 self.message_repo.get_messages_by_conversation(conversation_id), tail[0].id
@@ -1264,7 +1294,9 @@ class ConversationService:
         in their place as the turn ``client_turn_id``, in one transaction:
         the conversation never shows a moment without a message there. The
         compaction markers the removed answers carry move to the answer
-        before. Commits, then hands the new row's id to ``adopt_question``.
+        before. Commits, then hands the new row's id to ``adopt_question``,
+        with the ids of the messages still queued at the commit (none of
+        them slips into this turn's answer, as for a send).
         Returns the pasted images the removed rows referenced (the caller
         removes the ones nothing references any more)."""
         try:
@@ -1281,11 +1313,12 @@ class ConversationService:
             message.starred = starred
             question_id = message.id
             self.conversation_repo.update_last_message_time(conversation_id)
+            queued = self.queue_repo.ids_for(conversation_id)
             self.db.commit()
         except Exception:
             self.db.rollback()
             raise
-        adopt_question(question_id)
+        adopt_question(question_id, queued)
         return images
 
     # ============ Edit a message (truncation of both stores) ============
@@ -1777,7 +1810,9 @@ class ConversationService:
         (streamed reasoning), ``tool_call`` / ``tool_result`` (agent activity),
         ``compaction`` (#614: ``phase: "start"`` while earlier messages are being
         summarized, ``phase: "done"`` with ``summarized``, ``reason`` and ``summary``
-        once they were), ``memory_reload``
+        once they were), ``user_injected`` (the messages sent meanwhile that
+        slipped into the answer at a tool boundary, #798: rows of their own,
+        committed before the event; wire only), ``memory_reload``
         (the model reloads; ``reason`` says why: ``memory`` the memory brake
         unloaded or restarted it, ``idle`` the idle delay unloaded it,
         ``manual`` the user did) / ``memory_warning`` (this
@@ -1973,16 +2008,20 @@ class ConversationService:
         # whatever cancellation is in flight (``_write_shielded``), and record
         # their row id there, as soon as the row is committed: a client that
         # leaves while they run never leaves a question without its answer.
+        # The messages already queued when the question is committed: sent
+        # before this turn, they never slip into its answer.
+        queued_before: frozenset = frozenset()
+
         def _persist_question(content: str, record: dict) -> None:
-            nonlocal user_message_id
-            user_message_id = self._persist_user_message(
+            nonlocal user_message_id, queued_before
+            user_message_id, queued_before = self._persist_user_message(
                 conversation_id, content, payload.client_turn_id, payload.queue_id, record
             )
 
-        def _adopt_question(question_id: int) -> None:
-            # A regenerate's question, written again by its section.
-            nonlocal user_message_id
-            user_message_id = question_id
+        def _adopt_question(question_id: int, queued: frozenset) -> None:
+            # A regenerate's or an edit's question, written again by its section.
+            nonlocal user_message_id, queued_before
+            user_message_id, queued_before = question_id, queued
 
         def _persist_answer(content: str, persist_trace: Optional[list]) -> None:
             nonlocal assistant_message_id
@@ -2294,6 +2333,11 @@ class ConversationService:
                     # The question's id in the thread: the client's name for
                     # the turn (a generated one when it sent none).
                     turn_id=payload.client_turn_id,
+                    # The messages sent while it answers slip in at its tool
+                    # boundaries (#798).
+                    mid_turn=ConversationMidTurn.for_turn(
+                        conversation_id, queued_before, stop, supports_vision
+                    ),
                 )
             ) as events:
                 while True:
@@ -2337,6 +2381,11 @@ class ConversationService:
                         # unloaded the model, and this turn reloads it -- a
                         # fact about this machine at this moment, not part of
                         # the conversation. ``reason`` passes through as is.
+                        yield _ndjson(event)
+                    elif event["t"] == USER_INJECTED_EVENT:
+                        # Wire only: the messages that slipped into this
+                        # answer are rows of their own, committed before the
+                        # event, with their notices in their trace.
                         yield _ndjson(event)
                     elif event["t"] == COMPACTION_EVENT and event.get("phase") == "start":
                         # Wire only (#614): the pending answer says the
@@ -2604,10 +2653,12 @@ class ConversationService:
         client_turn_id: Optional[str] = None,
         queue_id: Optional[str] = None,
         record: Optional[dict] = None,
-    ) -> int:
+    ) -> tuple[int, frozenset]:
         """Write the turn's question, with ``record`` -- what it carried
         (``question_record``) -- in ``messages.attachments``; returns its row
-        id.
+        id and the ids of the messages still queued in the conversation when
+        it is committed (sent before this turn: none of them slips into its
+        answer, ``src.domains.conversations.mid_turn``).
 
         With ``queue_id``, the queued message it sends is deleted in the
         same transaction (one commit): the message is never both queued and
@@ -2627,11 +2678,12 @@ class ConversationService:
                 attachments=record,
             )
             self.conversation_repo.update_last_message_time(conversation_id)
+            queued = self.queue_repo.ids_for(conversation_id)
             self.db.commit()
         except Exception:
             self.db.rollback()
             raise
-        return message.id
+        return message.id, queued
 
     def _persist_assistant_message(
         self,

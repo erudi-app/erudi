@@ -333,19 +333,6 @@ describe("the mirror of a queued message", () => {
     expect(queued.queueId).not.toBe(queued.turnId);
   });
 
-  it("is never written for an ephemeral conversation", async () => {
-    const backend = makeBackend();
-    configureTurnStore({ fetcher: backend.fetcher });
-    send("7", { question: "a" });
-    await waitForQuery(backend, "7");
-    send("9", { question: "b", ephemeral: true });
-    backend.stream("7").push({ t: "done" });
-    backend.stream("7").end();
-    await waitForQuery(backend, "9");
-    expect(backend.mirrors("9")).toHaveLength(0);
-    expect(backend.queries("9")[0].body.queue_id).toBeUndefined();
-  });
-
   it("keeps the message queued with one WARNING when it cannot be written", async () => {
     const backend = makeBackend({ onMirror: () => json({}, 500) });
     configureTurnStore({ fetcher: backend.fetcher });

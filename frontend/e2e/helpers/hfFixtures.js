@@ -26,6 +26,12 @@ export const HF_FIXTURES = {
     weights: ["erudi-fixture-template-f16.gguf"],
     capabilities: TOOLS_NO_VISION,
   },
+  /** The strict Mistral v0.3 template: tools on, an empty answer between two user turns. */
+  mistral: {
+    link: "erudi-e2e/Erudi-Fixture-Mistral-GGUF",
+    weights: ["erudi-fixture-mistral-f16.gguf"],
+    capabilities: TOOLS_NO_VISION,
+  },
   /** The template model with its projector: vision on. */
   vision: {
     link: "erudi-e2e/Erudi-Fixture-Vision-GGUF",

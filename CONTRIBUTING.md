@@ -141,11 +141,52 @@ reviewers look for it. The page describes the software as it stands today.
 
 ### Tests, mocks and contracts move with the code, in the same change
 
-A change adapts, in the same pull request, the tests, mocks and interface
-contracts that describe the behaviour it touches. CI holds the API surface, the
-stream event types, the database schema, the capability plan and the wire
-format of the inference children against committed snapshots and registries: [docs/dev/contracts.md](docs/dev/contracts.md)
-lists each one, what turns it red, and the command that updates it.
+Every functional or technical change adapts, in the same pull request:
+
+- **the automated end-to-end tests** (`frontend/e2e/`): a flow you add or
+  change is a flow the packaged-app suite must exercise;
+- **the mocks** (`tools/inference-mock/` and the embedding double
+  `backend/tests/fixtures/fake_llama_embedding_server.py`): the inference
+  children are mocked in the end-to-end suite, so any change to how Erudi
+  talks to `llama-server` or `mlx_vlm.server` (argv, endpoints, SSE shape,
+  `/props`, `/v1/settings`, `/v1/cache/reset`, reasoning or tool-call fields)
+  updates the matching mock in the same pull request; the same holds for the
+  Hugging Face mock (`tools/inference-mock/hf_mock_server.py`) when Erudi
+  calls the Hub differently;
+- **the interface contracts between layers**:
+  - API: routes and request schemas (`backend/tests/quality/api_surface.json`);
+  - DB: every schema change ships its Alembic migration, and
+    `test_migrations.py` and `test_entities_schema.py` hold the migrated schema
+    and the ORM entities together; the checkpointer and `rag.kb_chunks` tables
+    are held by a schema snapshot (`backend/tests/fixtures/db_schema.json`);
+  - subprocesses: the engine wire format
+    (`backend/tests/fixtures/wire_contract.json`), the NDJSON stream events
+    (`EVENT_CAPABILITIES` in `backend/src/core/capabilities.py`), the
+    launcher's lifecycle events (`backend/run.py`), and the cross-process
+    tables `shutdown_budget.json` and `runtime_paths_layout.json`
+    (`backend/tests/fixtures/`);
+  - build contracts: a dependency change regenerates the locks
+    (`scripts/dev/lock_backend_requirements.py`) in the same commit, and a
+    change that affects what the frozen bundle contains updates the PyInstaller
+    specs and their tests (`test_spec_files.py`).
+
+CI enforces the mechanical part. `test_wire_contract.py` fails when the engine
+wire format changes without the mock, and the mock rejects an unknown spawn
+flag. `test_wire_field_reads.py` extracts the SSE and response fields the
+parsers read from the code and compares them to the contract. A minimal
+real-server contract runs against a real `llama-server` when one of its inputs
+changes (the submodule pin, the wire contract, the mock) and on every release
+tag, so the mock cannot drift silently; the full real-server suites
+(`backend/tests/contract/test_real_llama_server_contract.py`,
+`backend/tests/contract/test_real_mlx_server_contract.py`) run the mock suite's test ids
+against each real server on demand, and `backend/tests/contract/test_hf_mock_contract.py`
+holds the Hugging Face mock to the real Hub (`quality.yml`, job
+`hf-mock-contract`). `test_api_surface.py` fails on an
+unclassified route or request property, and `test_event_registry.py` fails on
+an unregistered stream event. What CI cannot judge, whether the end-to-end
+scenarios still describe the feature, is on the author and the reviewer: the
+pull-request template asks for it explicitly. [docs/dev/contracts.md](docs/dev/contracts.md)
+lists each contract, what turns it red, and the command that updates it.
 
 ---
 
@@ -420,6 +461,14 @@ at the release tag.
 Every gate runs twice: once on your pull request, then again in the merge queue on
 your branch merged with `main` (the macOS legs only on the pull request). A green pull request can still fail in the queue if
 `main` moved underneath it — that is the point of the second pass, not a flake.
+Once merged, the commit is not tested again on Linux or Windows (the queue tested
+that very tree); `main` runs backend-ci's macOS leg and the cache warmer.
+
+Your runs restore the Actions cache (pip, npm, the e5 GGUF, the contract's
+`llama-server`) and never write it: `cache-warmer.yml` writes `main`'s entries
+after each merge. A pull request that changes `backend/requirements/` or
+`frontend/package-lock.json` restores `main`'s previous entry and downloads the
+rest; one that bumps the llama.cpp submodule compiles the contract's server.
 
 If your change touches the MLX surface (the MLX engine and its direct
 collaborators, listed in `scripts/ci/mlx_surface.py`), **`quality.yml`** adds a

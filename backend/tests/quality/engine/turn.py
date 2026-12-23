@@ -27,6 +27,8 @@ STREAM_EVENTS = frozenset(
         "tool_result",
         "answer",
         "compaction",
+        # Messages slipped into the answer at a tool boundary (#798).
+        "user_injected",
         "memory_warning",
         "memory_reload",
         "error",

@@ -84,12 +84,16 @@ jobs:
         with:
           cuda: "12.8.1"
           method: network
+          # Never into the Actions cache: only cache-warmer.yml writes it.
+          use-github-cache: false
       - name: Install CUDA Toolkit (Linux — toolkit only, no driver)
         if: matrix.cuda && runner.os == 'Linux'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "12.8.1"
           method: network
+          # Never into the Actions cache: only cache-warmer.yml writes it.
+          use-github-cache: false
           sub-packages: '["nvcc", "cudart-dev", "cccl", "nvtx", "nvrtc-dev"]'
           non-cuda-sub-packages: '["libcublas-dev"]'
 
