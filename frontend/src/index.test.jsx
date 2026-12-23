@@ -7,14 +7,36 @@ import { waitFor } from "@testing-library/react";
 // out the static HTML loader. These tests pin the two entry conditions:
 // document already parsed, document still loading (DOMContentLoaded deferred).
 
-// `appError` makes the mocked App throw while it renders.
+// `appError` makes the mocked App throw while it renders; with `innerBoundary`
+// the throw happens under a boundary of the App's own.
 let appError = null;
-vi.mock("./App.jsx", () => ({
-  default: () => {
-    if (appError) throw appError;
-    return React.createElement("div", { "data-testid": "app-root" }, "APP");
-  },
-}));
+let innerBoundary = false;
+vi.mock("./App.jsx", () => {
+  const Thrower = () => {
+    throw appError;
+  };
+  class Inner extends React.Component {
+    constructor(props) {
+      super(props);
+      this.state = { failed: false };
+    }
+    static getDerivedStateFromError() {
+      return { failed: true };
+    }
+    render() {
+      return this.state.failed
+        ? React.createElement("p", { "data-testid": "inner-fallback" }, "inner")
+        : React.createElement(Thrower);
+    }
+  }
+  return {
+    default: () => {
+      if (appError && innerBoundary) return React.createElement(Inner);
+      if (appError) throw appError;
+      return React.createElement("div", { "data-testid": "app-root" }, "APP");
+    },
+  };
+});
 
 const importBootstrap = async () => {
   vi.resetModules();
@@ -31,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   appError = null;
+  innerBoundary = false;
   vi.restoreAllMocks();
   setReadyState("complete");
   document.body.innerHTML = "";
@@ -71,5 +94,21 @@ describe("renderer bootstrap (index.jsx)", () => {
     await waitFor(() => expect(document.getElementById("root").childElementCount).toBe(1));
     const reportsOfTheError = consoleError.mock.calls.filter((args) => args.includes(appError));
     expect(reportsOfTheError).toEqual([]);
+  });
+
+  it("still reports an error another boundary caught", async () => {
+    // Only AppErrorBoundary records what it catches; another boundary's error
+    // is printed as React prints it in production, and main.js records it.
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    appError = new Error("caught below");
+    innerBoundary = true;
+    setReadyState("complete");
+    await importBootstrap();
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="inner-fallback"]')).toBeTruthy()
+    );
+    const reports = consoleError.mock.calls.filter((args) => args.includes(appError));
+    expect(reports).toHaveLength(1);
   });
 });

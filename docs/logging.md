@@ -347,26 +347,36 @@ in place. A window that stays empty usually says why only there: a bundle
 that fails to parse, a module that throws while it is evaluated (before the
 capture is installed), a script the Content Security Policy refuses. The main
 process writes each console message at level error as
-`[renderer:console] ERROR <message> (<file>:<line>)`, the file named without
-its folders, which carry the user's name in a packaged app; and a preload
-script that fails as `[main] ERROR The window's preload script failed: …`
-with its stack (`frontend/src/utils/rendererConsole.js`). Each distinct
-console error is written once, and after 100 of them one `WARN` line says
-the rest are not. A failure is still recorded once:
+`[renderer:console] ERROR <message> (<file>:<line>)`, and a preload script
+that fails as `[main] ERROR The window's preload script failed: <file>` with
+its stack (`frontend/src/utils/rendererConsole.js`). Every file URL and
+absolute path in either record, in the message as in its source, is reduced
+to its file name: a packaged app's folders carry the user's name, and these
+records are meant to be pasted into a public issue. Each distinct console
+error is written once, and after 100 of them one `WARN` line says the rest
+are not. A failure is still recorded once:
 
 - the renderer logger's own lines (`[<namespace>] …`) are left to the bridge,
-  which already writes them;
+  which already writes them; once the preload has failed the bridge is
+  missing, so they are written here instead, an uncaught error the capture
+  recorded included, until a bridge message comes from the window after all
+  (a preload that failed after it exposed the bridge);
 - the capture marks the uncaught error or rejection it records as handled,
   so Chromium prints no `Uncaught …` line of its own for it;
-- the root is created without React's console report of an error its
-  boundary caught, which the boundary records;
-- the policy's refusal of a remote image (`Loading the image '…' violates …`)
-  is by design and is not written.
+- the root is created without React's console report of an error
+  `AppErrorBoundary` caught, which the boundary records; another boundary's
+  error is printed as React prints it in production, and written here;
+- Electron's own messages (a source under `node:electron/` or
+  `electron/js2c/`) are left out: the one an app meets, "Unable to load
+  preload script" and its error, is the preload record above;
+- the policy's refusal of a remote image (`Loading the image '…`) is by
+  design and is not written.
 
 A failed request (a 4xx answer, a refused connection) prints nothing the main
-process receives. A window that mounts nothing without any error says nothing
-here: the launch check of the packaged app in CI reads the window itself and
-fails when its `#root` stays empty (`scripts/ci/launch_packaged_app.py`,
+process receives, and neither does a missing bundle. A window that mounts
+nothing without any error says nothing here: the launch check of the packaged
+app in CI reads the window itself and fails when its `#root` stays empty or
+holds the app's error page (`scripts/ci/launch_packaged_app.py`,
 [frontend/e2e/README.md](https://github.com/erudi-app/erudi/blob/main/frontend/e2e/README.md)).
 
 ## Logging rules

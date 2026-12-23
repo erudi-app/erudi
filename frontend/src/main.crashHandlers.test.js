@@ -34,10 +34,27 @@ describe("main-process crash handlers", () => {
   it("writes the window's console errors and a failed preload to the app log", () => {
     // A window that stays empty usually says why only there; which console
     // errors are written is utils/rendererConsole.js's call.
-    expect(source).toMatch(
-      /webContents\.on\("console-message", createRendererConsoleForwarder\(log\)\)/
+    expect(source).toMatch(/const forwardConsole = createRendererConsoleForwarder\(log\);/);
+    expect(source).toMatch(/webContents\.on\("console-message", forwardConsole\)/);
+    expect(source).toMatch(/webContents\.on\("preload-error",[\s\S]{0,600}logError\(/);
+  });
+
+  it("records a failed preload once, without its folders, and keeps the logger's lines then", () => {
+    const handler = source.slice(
+      source.indexOf('webContents.on("preload-error"'),
+      source.indexOf('webContents.on("dom-ready"')
     );
-    expect(source).toMatch(/webContents\.on\("preload-error",[\s\S]{0,200}logError\(/);
+    expect(handler).toMatch(/forwardConsole\.preloadFailed\(\)/);
+    expect(handler).toMatch(/withoutFolders\(String\(preloadPath\)\)/);
+    expect(handler).toMatch(/withoutFolders\(errorText\(error\)\)/);
+    expect(handler.match(/logError\(/g)).toHaveLength(1);
+  });
+
+  it("hands the logger's lines back to the bridge once the window's bridge is heard from", () => {
+    const bridge = source.slice(source.indexOf('ipcMain.on("renderer-log"'));
+    expect(bridge.slice(0, 400)).toMatch(
+      /event\?\.sender === windowConsole\.webContents\)[\s\S]{0,80}bridgeReached\(\)/
+    );
   });
 
   it("introduces no dialog and no exit of its own", () => {

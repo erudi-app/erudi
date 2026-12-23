@@ -39,8 +39,8 @@ const {
   appLogVersionLines,
   switchAppLogForVersion,
 } = require("./utils/appLogVersion");
-const { describeProcessGone, formatMainRecord, stripAnsi } = require("./utils/mainLog");
-const { createRendererConsoleForwarder } = require("./utils/rendererConsole");
+const { describeProcessGone, errorText, formatMainRecord, stripAnsi } = require("./utils/mainLog");
+const { createRendererConsoleForwarder, withoutFolders } = require("./utils/rendererConsole");
 const { createBackendStartTracker, requestStop } = require("./utils/backendStartTracker");
 const { configureUpdater, createUpdaterWiring } = require("./utils/updaterWiring");
 const {
@@ -188,6 +188,8 @@ let backendProcess = null;
 // event arrives, and a global flag reset at spawn would call that a crash.
 let mainWindow = null;
 let isCreatingWindow = false;
+// The main window's console forwarder, told when its log bridge is heard from.
+let windowConsole = null;
 // Set once a quit-time graceful shutdown is in flight so before-quit runs its
 // (async) teardown exactly once — the app.quit() it re-issues must fall through.
 let shuttingDown = false;
@@ -848,13 +850,23 @@ const createWindow = async () => {
     });
 
     // A window that stays empty usually says why only in its console (a
-    // bundle that fails to load or parse, a module that throws before the
-    // renderer's own capture is installed) or in a preload that failed.
-    // utils/rendererConsole.js says which console errors are recorded here
-    // and which their own writer already records.
-    mainWindow.webContents.on("console-message", createRendererConsoleForwarder(log));
+    // bundle that fails to parse, a module that throws before the renderer's
+    // own capture is installed) or in a preload that failed. A bundle that
+    // is missing prints nothing there. utils/rendererConsole.js says which
+    // console errors are recorded here and which their own writer already
+    // records.
+    const forwardConsole = createRendererConsoleForwarder(log);
+    windowConsole = { webContents: mainWindow.webContents, forward: forwardConsole };
+    mainWindow.webContents.on("console-message", forwardConsole);
     mainWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
-      logError(`The window's preload script failed: ${path.basename(String(preloadPath))}`, error);
+      // Without the preload the log bridge is missing: the logger's console
+      // lines are then the only trace of what it records.
+      forwardConsole.preloadFailed();
+      // Its paths are reduced to file names: they name the user's home.
+      logError(
+        `The window's preload script failed: ${withoutFolders(String(preloadPath))}`,
+        withoutFolders(errorText(error))
+      );
     });
 
     mainWindow.webContents.on("dom-ready", () => {
@@ -1019,8 +1031,12 @@ ipcMain.handle("logs:reveal", (_event, filePath) => {
 // payload is dropped, never thrown on.
 const RENDERER_LOG_MAX_CHARS = 4000;
 const asLogString = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
-ipcMain.on("renderer-log", (_event, entry) => {
+ipcMain.on("renderer-log", (event, entry) => {
   try {
+    // The bridge works: the logger's console lines are its again.
+    if (windowConsole && event?.sender === windowConsole.webContents) {
+      windowConsole.forward.bridgeReached();
+    }
     if (!entry || typeof entry !== "object") return;
     const ns = asLogString(entry.ns, 120) || "unknown";
     const level = (asLogString(entry.level, 10) || "info").toUpperCase();

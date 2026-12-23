@@ -10,7 +10,7 @@ import App from "./App.jsx";
 import { installGlobalErrorCapture } from "./utils/errorCapture";
 // Wraps the whole tree, boot screens included: a render that throws leaves the
 // window blank otherwise, and React does not route it to window.onerror.
-import AppErrorBoundary from "./components/AppErrorBoundary";
+import AppErrorBoundary, { caughtByAppErrorBoundary } from "./components/AppErrorBoundary";
 // Self-hosted Montserrat (latin), bundled so the app's typography works offline.
 import "@fontsource/montserrat/latin-400.css";
 import "@fontsource/montserrat/latin-500.css";
@@ -29,7 +29,14 @@ function renderApp() {
   // AppErrorBoundary records the error it catches (recordSessionError), so
   // React's own console report of it is left out: main.js writes the window's
   // console errors to the app log, and the failure would be recorded twice.
-  const root = createRoot(container, { onCaughtError: () => {} });
+  // Another boundary's error is printed as React's production default does.
+  const root = createRoot(container, {
+    onCaughtError: (error, info) => {
+      if (caughtByAppErrorBoundary(info)) return;
+      // eslint-disable-next-line no-console -- React's own report, which main.js records
+      console.error(error);
+    },
+  });
   root.render(
     <AppErrorBoundary>
       <App />
