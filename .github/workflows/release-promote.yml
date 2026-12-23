@@ -8,18 +8,41 @@ name: Promote release
 # auto-update feed.
 # It replaces the raw `gh release edit <tag> --draft=false` with a gated one-click step;
 # the human QA gate stays (you choose when to dispatch), the atomicity is enforced here.
-# It refuses until both quality stages of the tag (release-quality.yml) have written on
-# the draft after their release run last ended (each leg's status among its assets,
-# each stage's block in its notes), and while one still runs: checked first, then the
-# builds, the stages and the running stages again in one step right before it
-# publishes. It does not read what the statuses say: read the draft's "Quality" blocks
-# first.
+# It refuses unless every quality status on the draft lets the release go
+# (scripts/ci/release_quality.py statuses; docs/dev/quality-gates.md, "What the
+# promotion requires"): each leg of both quality stages (release-quality.yml) and
+# the macOS end-to-end job, when the tag's own tree runs its suite on macOS,
+# written on the draft after their release run last ended and PASS (INFRA only
+# with `waive_infra`, an upstream drift only with `waive_drift`), and every
+# capability of the tag's release active (or `waive_capability`); and while a
+# quality stage still runs: checked first, then the builds, the statuses and the
+# running stages again in one step right before it publishes. `dry_run` runs
+# every check, prints the verdict and publishes nothing.
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag to promote (e.g. v1.2.3)"
         required: true
+      dry_run:
+        description: "Run every check and print the verdict; publish nothing"
+        type: boolean
+        default: false
+      waive_infra:
+        description: "INFRA legs to promote over: <leg>=<issue>, separated by ';' (e.g. windows-cpu=#123)"
+        type: string
+        required: false
+        default: ""
+      waive_drift:
+        description: "Upstream drifts (D1b) to promote over: <model>=<reason>, separated by ';'"
+        type: string
+        required: false
+        default: ""
+      waive_capability:
+        description: "Capabilities of the release left planned: <capability>=<reason>, separated by ';'"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write # un-draft (publish) the GitHub Release
@@ -50,6 +73,8 @@ jobs:
   promote:
     name: Require all legs green, then publish
     needs: quality-stages
+    # A dry run reads every check, the busy one of the first job refusing included.
+    if: ${{ !cancelled() && (needs.quality-stages.result == 'success' || inputs.dry_run) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -70,18 +95,51 @@ jobs:
       # build leg of the tag green (the latest run of release.yml and of
       # release-cuda.yml, each holding its own `build (<variant>)` legs: a leg
       # missing, red or still running refuses; re-run it from its release run
-      # first), both stages written on the draft after those runs last ended
-      # (each leg's status among its assets, each stage's block in its notes; a
-      # leg re-run since makes them stale), and no quality stage of the tag
-      # running. Their verdicts are the maintainer's to read.
+      # first), every quality status on the draft letting the release go (each
+      # leg of both stages and the macOS end-to-end job written after its
+      # release run last ended, PASS or waived, the e2e-mac one bound to the
+      # commit the tag names now, the capabilities of the tag's release
+      # active), and no quality stage of the tag running. The tag's tree is
+      # read here, not from the draft: whether its suite runs on macOS, the
+      # capabilities its release declares.
       - name: Check the builds and the stages, right before publishing
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          WAIVE_INFRA: ${{ inputs.waive_infra }}
+          WAIVE_DRIFT: ${{ inputs.waive_drift }}
+          WAIVE_CAPABILITY: ${{ inputs.waive_capability }}
         run: |
           set -euo pipefail
-          python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
-          python3 scripts/ci/release_quality.py statuses --repo "$GITHUB_REPOSITORY" --tag "$TAG"
-          python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+          git fetch --no-tags --depth 1 origin "refs/tags/$TAG"
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          tree="$RUNNER_TEMP/tag-tree"
+          mkdir -p "$tree"
+          # A file the tag's tree lacks stays absent: an older tag's suite does
+          # not run on macOS, and it declares no capability.
+          for path in frontend/e2e/groups.json backend/tests/quality/coverage.json; do
+            if git cat-file -e "$commit:$path" 2>/dev/null; then
+              git show "$commit:$path" > "$tree/$(basename "$path")"
+            fi
+          done
+          refused=0
+          check() {
+            if ! "$@"; then
+              refused=1
+              # A dry run goes on, so its verdict names every refusal.
+              if [ "$DRY_RUN" != true ]; then exit 1; fi
+            fi
+          }
+          check python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+          check python3 scripts/ci/release_quality.py statuses --repo "$GITHUB_REPOSITORY" --tag "$TAG" --commit "$commit" --manifest "$tree/groups.json" --coverage "$tree/coverage.json" --waive-infra "$WAIVE_INFRA" --waive-drift "$WAIVE_DRIFT" --waive-capability "$WAIVE_CAPABILITY"
+          check python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"
+          if [ "$DRY_RUN" = true ]; then
+            if [ "$refused" = 0 ]; then verdict="would promote"; else verdict="would refuse"; fi
+            echo "Dry run: $TAG $verdict. Nothing was published." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$refused"
+          fi
 
       - name: Promote — un-draft the release
+        if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -717,16 +717,24 @@ latest run of each release workflow for the tag holds its own build legs, every
 one concluded green (`release_quality.py builds`: the three of `release.yml`,
 the two of `release-cuda.yml`; a leg missing, red, still running or in the other
 workflow refuses), which prevents a partial release with a missing
-`latest-*.yml` or `cuda*.yml` feed. It refuses until both quality stages have
-written on the draft after their release run last ended (`release_quality.py
-statuses`: every leg's `n1-status-<leg>.json` among its assets, uploaded after
-the run's `updated_at`, and each stage's block in its notes), so the draft
-cannot be promoted while the CUDA legs build, before `cudabundle` has annotated
-it, nor on the statuses of installers a re-run build leg has since replaced
-(its stage may not have started yet). It also refuses while a
-`Release quality <tag>` run is in progress, checked first, and the three checks
-run again in one step right before the release is published. It does not read
-what the statuses say: the maintainer reads the blocks.
+`latest-*.yml` or `cuda*.yml` feed. It refuses unless every quality status on
+the draft lets the release go (`release_quality.py statuses`): every leg's
+`n1-status-<leg>.json` of both stages among its assets, uploaded after the
+run's `updated_at`, each stage's block in its notes, and each status `PASS`;
+the macOS end-to-end job's status, binding and block when the tag's own tree
+runs its suite on macOS, bound to the commit the tag names now and `PASS`; and
+every capability of the tag's release `active` in its `coverage.json`. So the
+draft cannot be promoted while the CUDA legs build, before `cudabundle` has
+annotated it, on the statuses of installers a re-run build leg has since
+replaced (its stage may not have started yet), nor over a red status. `INFRA`,
+an upstream drift and a capability left `planned` pass only with a waiver
+naming them (`waive_infra`, `waive_drift`, `waive_capability`, inputs of the
+dispatch), and a waiver that matches nothing refuses
+(`docs/dev/quality-gates.md`, "What the promotion requires"). It also refuses
+while a `Release quality <tag>` run is in progress, checked first, and the
+three checks run again in one step right before the release is published.
+`dry_run` runs every check, writes the verdict to the job summary and
+publishes nothing.
 
 Between the two, once the draft's "Quality" blocks are read, run the manual QA
 pass on the real signed artifact: `docs/dev/release-qa-checklist.md`.

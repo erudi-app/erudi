@@ -360,15 +360,23 @@ status was substituted (missing, unreadable, stale). A red leg is a red run and
 a red block, which the maintainer reads before the QA pass (from the first
 green block, `n1`) and the promotion; `release-promote.yml` refuses unless
 every build leg of both release runs of the tag is green
-(`release_quality.py builds`), until both stages have written on the draft
-after their release run last ended (`release_quality.py statuses`: every leg's
-status among its assets, uploaded after the run's `updated_at`, so a build leg
-re-run since makes them stale; each stage's block in its notes) and while a
-`Release quality <tag>` run is in progress (checked first; the three checks run
-again in one step right before publishing), joins
+(`release_quality.py builds`), unless every quality status on the draft lets
+the release go (`release_quality.py statuses`: every leg's status of both
+stages among its assets, uploaded after the run's `updated_at`, so a build leg
+re-run since makes them stale, each stage's block in its notes, and each status
+downloaded and `PASS`; the `e2e-mac` status, binding and block when the tag's
+own `groups.json` runs the suite on macOS, bound to the commit the tag names
+now and `PASS`; every capability of the tag's release `active` in its
+`coverage.json`; `INFRA`, an upstream drift and a `planned` capability only
+with the dispatch's `waive_infra` (`<leg>=<issue>`), `waive_drift`
+(`<model>=<reason>`) or `waive_capability` (`<capability>=<reason>`), a waiver
+that matches nothing refused; quality-gates.md, "What the promotion requires")
+and while a `Release quality <tag>` run is in progress (checked first; the
+three checks run again in one step right before publishing; `dry_run` runs
+them all and publishes nothing), and joins
 no concurrency group (the annotations' group, `release-quality-annotate-<tag>`,
 holds the annotate jobs alone, at most one of each run at a time, so none is
-evicted), and does not read what the statuses say. No job takes a `quality-`
+evicted). No job takes a `quality-`
 concurrency group (quality.yml's own). The `n1` run also runs **the macOS
 end-to-end suite** (`e2e-mac`, `.github/workflows/e2e-mac.yml`; quality-gates.md,
 "The macOS end-to-end job"), the only macOS run of the suite: it rebuilds the
@@ -384,7 +392,8 @@ unforced, uses Chromium's mock keychain and names the engine in
 and its block on the draft (`release_quality.py annotate --stage e2e-mac
 --commit`). A tag whose `groups.json` does not name macOS among its
 `platforms` (v1.4.2, every tag before the job) is skipped by name, never
-counted as passed. The promotion does not read that status yet;
+counted as passed. The promotion requires that status `PASS` on a tag whose
+suite runs on macOS;
 `workflow_dispatch` on `e2e-mac.yml` replays the suite on any tag, read-only.
 `release-quality-rehearsal.yml` (`workflow_dispatch`, `tag`) makes the same
 calls on a published release with read-only tokens only (the two stages and
@@ -396,7 +405,7 @@ through the shared action, the draft's fetch, the annotation's writes nor the
 `backend/tests/test_release_workflows.py` holds the build legs (each in
 exactly one release workflow, the two jobs alike but for their legs, every
 check on every leg), the trigger and the gate, the release workflows calling no
-quality workflow, the promotion's count of the legs, the permissions (each caller grants
+quality workflow, the promotion's count of the legs and its reading of the statuses and waivers, the permissions (each caller grants
 what its callee declares) and the inputs of every call, the stages, the draft
 checks, the promotion's wait, the rehearsal's read-only tokens and the
 triggers (no `schedule`, no `pull_request_target`).

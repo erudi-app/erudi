@@ -1,7 +1,8 @@
 """The release's quality stages: the gate after a release run, each stage's
 "Quality" block and the draft's annotation, and the promotion's checks (the
-build legs of both release runs green, both stages written on the draft, no
-stage running).
+build legs of both release runs green, every quality status on the draft
+current and passing, every capability of the release active, no stage
+running).
 
     python scripts/ci/release_quality.py gate --repo <owner/name> --release-run <id> --tag vX.Y.Z \\
         --workflow .github/workflows/release.yml|.github/workflows/release-cuda.yml
@@ -13,7 +14,9 @@ stage running).
         [--commit <sha>] [--ledger-source <file>] [--run-url <url>]
     python scripts/ci/release_quality.py busy --repo <owner/name> --tag vX.Y.Z
     python scripts/ci/release_quality.py builds --repo <owner/name> --tag vX.Y.Z
-    python scripts/ci/release_quality.py statuses --repo <owner/name> --tag vX.Y.Z
+    python scripts/ci/release_quality.py statuses --repo <owner/name> --tag vX.Y.Z --commit <sha> \\
+        --manifest <groups.json> --coverage <coverage.json> [--waive-infra <leg>=<issue>;...] \\
+        [--waive-drift <model>=<reason>;...] [--waive-capability <capability>=<reason>;...]
 
 **The release runs.** A tag push runs two release workflows (`RELEASES`), each
 publishing its installers to the one draft and each followed by its own
@@ -54,8 +57,8 @@ the job built its test app from (`--commit`, required: the tag's commit when
 the annotation runs, so a tag moved since makes the status stale) and this
 run at this attempt or an earlier one. Beside the status, the annotation
 uploads `e2e-mac-binding.json`: the tag, that commit, this run and attempt,
-so a reader of the draft tells a current status from a leftover one. The
-promotion does not read them yet.
+so a reader of the draft tells a current status from a leftover one: the
+promotion reads both (`statuses`).
 
 The block sits between two markers of its own stage
 (`<!-- erudi-quality:<stage>:start -->` ... `:end -->`), so the two stages of a
@@ -90,14 +93,39 @@ the tag holds every one of its build legs, each concluded `success`, and no
 other; 1 otherwise (a run missing, a leg missing, red, still running, or in
 the other workflow), or when the runs cannot be read. The promotion runs it.
 
-**statuses** exits 0 when the release of the tag (exactly one) carries, for
-both stages, every leg's `n1-status-<leg>.json` among its assets, each
-uploaded after the latest run of the stage's release workflow last ended (its
-`updated_at`), and the stage's block in its notes; 1 otherwise (the
-`cudabundle` stage not yet written while the CUDA legs build, an annotation
-that failed before it wrote, a status older than a build leg re-run since,
-whose stage may not have started yet), or when the release cannot be read. It reads what is there, never what a
-status says: the maintainer reads the blocks. The promotion runs it.
+**statuses** exits 0 when every quality status on the release of the tag
+(exactly one) lets it go; 1 otherwise, every refusal named at once (a dry run
+of the promotion shows the whole verdict), or when the release cannot be read:
+
+- each leg of both stages: its `n1-status-<leg>.json` among the release's
+  assets, uploaded after the latest run of the stage's release workflow last
+  ended (its `updated_at`: a build leg re-run since makes it stale, and the
+  stage that follows the re-run may not have started yet), the stage's block
+  in its notes, and the status, downloaded and read through `read_status`
+  (missing or unreadable: GATE_RED), PASS;
+- the macOS end-to-end job, when the tag's own tree says its suite runs on
+  macOS (`--manifest`, the tag's `frontend/e2e/groups.json`, absent when it has
+  none; `e2e_mac.py`'s `readiness`, never what the draft holds): its status,
+  its binding and its block all there, the status uploaded after the latest
+  `release.yml` run of the tag ended, the binding naming the tag and the
+  commit the tag names now (`--commit`), and the status PASS;
+- every capability of the tag's release in its tree's `coverage.json`
+  (`--coverage`, absent when it has none; `release` the tag's core version,
+  `v1.5.0-rc.1` cutting `1.5.0`) `active`.
+
+PASS_RESTRICTED (a status over part of the leg's matrix) is never a pass.
+INFRA passes only with a `--waive-infra` naming the leg and the issue that
+tracks it (`#<n>` or this repository's issue URL); an upstream drift (an
+`alerts` entry with `check: "D1b"`) only with a `--waive-drift` naming that
+model and a reason, which covers what the drift made red (its D1b reason, its
+model's matrix pairs no run covered, its model's armed gates that did not run)
+and nothing else; a `planned` capability only with a `--waive-capability`
+naming it and a reason. Each waiver is `<name>=<value>`, entries separated by
+`;`. A malformed waiver, a name that is no leg, no model of the N1 matrix
+(`backend/tests/quality/models.json`) or no capability, a name given twice, a
+`waive_infra` on a leg that is GATE_RED (a missing or stale status included),
+and a waiver that matches nothing are refusals: a stale waiver never passes
+silently. The promotion runs it.
 
 Standard library only.
 """
@@ -110,6 +138,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -145,6 +174,7 @@ status_module = _load("n1_status", STATUS_MODULE)
 n1_leg = _load("n1_leg", HERE / "n1_leg.py")
 release_api = _load("release_api", HERE / "release_api.py")
 fetch_tool = _load("fetch_draft_backend", HERE / "fetch_draft_backend.py")
+e2e_mac = _load("e2e_mac", HERE / "e2e_mac.py")
 
 # The N1 stages (their legs: n1_leg.STAGES), then the macOS end-to-end job,
 # judged as a stage of one leg bound to the tag's commit.
@@ -556,6 +586,9 @@ def builds(api, tag: str) -> int:
     return DONE
 
 
+# ------------------------------------------------------------ promotion
+
+
 def _time(value) -> datetime | None:
     """An API timestamp (`2026-12-23T10:00:00Z`), or None when there is none to read."""
     try:
@@ -564,21 +597,327 @@ def _time(value) -> datetime | None:
         return None
 
 
-def statuses(api, tag: str) -> int:
+MODELS_FILE = REPO_ROOT / "backend" / "tests" / "quality" / "models.json"
+CORE_VERSION_RE = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)")
+# Every leg whose status the promotion reads, the macOS end-to-end job's included.
+PROMOTED_LEGS = (*(leg for stage in n1_leg.STAGES.values() for leg in stage), E2E_STAGE)
+DRIFT_CHECK = "D1b"  # an upstream drift, under a status's `alerts` (status.py)
+ACTIVE = "active"  # a capability's state in coverage.json once delivered
+
+
+class Waivers:
+    """What the maintainer waived at the promotion (release-promote.yml's
+    inputs), each entry `<name>=<value>`, entries separated by `;`:
+    `infra` a leg to the issue that tracks its infrastructure failure,
+    `drift` a model to the reason its upstream drift may ship, `capability` a
+    capability to the reason the release may go without it. `used` collects
+    what a check consumed: a waiver nothing consumed is refused."""
+
+    def __init__(self, repo: str, infra: str, drift: str, capability: str, problems: list):
+        issue = re.compile(
+            rf"#[1-9][0-9]*|https://github\.com/{re.escape(repo)}/issues/[1-9][0-9]*",
+            re.IGNORECASE,
+        )
+        self.infra = {}
+        for leg, ref in _entries("waive_infra", "<leg>=<issue>", infra, problems).items():
+            if leg not in PROMOTED_LEGS:
+                problems.append(f"waive_infra: {leg} is no leg ({', '.join(PROMOTED_LEGS)})")
+            elif not issue.fullmatch(ref):
+                problems.append(
+                    f"waive_infra: {leg}={ref}: {ref} is not an issue of {repo}"
+                    f" (#<n> or https://github.com/{repo}/issues/<n>)"
+                )
+            else:
+                self.infra[leg] = ref
+        models = _matrix_models(problems)
+        self.drift = {}
+        for model, reason in _entries("waive_drift", "<model>=<reason>", drift, problems).items():
+            if models is not None and model not in models:
+                problems.append(
+                    f"waive_drift: {model} is no model of the N1 matrix"
+                    " (backend/tests/quality/models.json)"
+                )
+            else:
+                self.drift[model] = reason
+        self.capability = _entries(
+            "waive_capability", "<capability>=<reason>", capability, problems
+        )
+        self.used: set[tuple[str, str]] = set()
+
+
+def _entries(kind: str, shape: str, text: str | None, problems: list) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    for raw in re.split(r"[;\n]", text or ""):
+        entry = raw.strip()
+        if not entry:
+            continue
+        name, sep, value = entry.partition("=")
+        name, value = name.strip(), value.strip()
+        if not sep or not name or not value:
+            problems.append(f"{kind}: {entry!r} is not {shape}")
+        elif name in entries:
+            problems.append(f"{kind}: {name} is named twice")
+        else:
+            entries[name] = value
+    return entries
+
+
+def _matrix_models(problems: list) -> set[str] | None:
+    data = _raw(MODELS_FILE)
+    try:
+        return {str(model["key"]) for model in data["models"]}
+    except (TypeError, KeyError):
+        problems.append(f"{MODELS_FILE.name} cannot be read: no drift waiver can be checked")
+        return None
+
+
+def _listed(status: dict, key: str) -> list:
+    """A list field of a status; anything else reads as a list of itself, so a
+    malformed field is still named, never iterated character by character."""
+    value = status.get(key)
+    return value if isinstance(value, list) else [] if value in (None, "") else [value]
+
+
+def _drifted(status: dict) -> list[str]:
+    """The models an upstream drift (D1b) kept out of the leg's session."""
+    return sorted(
+        {
+            str(alert.get("model"))
+            for alert in _listed(status, "alerts")
+            if isinstance(alert, dict) and alert.get("check") == DRIFT_CHECK
+        }
+    )
+
+
+def _red_beyond(status: dict, drifted: list[str]) -> list[str]:
+    """What makes the status red besides the drift of `drifted`: a drifted
+    model was kept out, so its D1b reason, its matrix pairs that no run
+    covered and its armed gates that did not run are the drift's (status.py
+    writes them so); anything else is red on its own."""
+    caused = {f"D1b upstream drift: refresh the pin for {model}" for model in drifted}
+    uncovered = tuple(f"no run of the model {model} under the profile " for model in drifted)
+    red = [
+        str(reason)
+        for reason in _listed(status, "reasons")
+        if str(reason) not in caused and not str(reason).startswith(uncovered)
+    ]
+    for gate in _listed(status, "gates_red"):
+        if not isinstance(gate, dict):
+            red.append(str(gate))
+        elif gate.get("model") not in drifted or gate.get("why") != "did not run":
+            red.append(
+                f"armed gate {gate.get('model')} {gate.get('scenario')}:{gate.get('step')}"
+                f":{gate.get('check')} ({gate.get('why')})"
+            )
+    return red
+
+
+def judge_for_promotion(leg: str, status: dict, waivers: Waivers, problems: list, lines: list):
+    """Whether the leg's status (read through `read_status`) lets the release
+    go: PASS; GATE_RED for an upstream drift alone, each drifted model waived
+    (`waive_drift`); INFRA with the leg's `waive_infra`. PASS_RESTRICTED never
+    does (a status over part of the matrix: no reader takes it for a pass)."""
+    value = status.get("status")
+    ref = waivers.infra.get(leg)
+    if ref is not None:
+        waivers.used.add(("infra", leg))
+    matrix = status.get("matrix")
+    restricted = isinstance(matrix, dict) and matrix.get("restricted") is True
+    drifted = _drifted(status)
+    unwaived = [model for model in drifted if model not in waivers.drift]
+    waivers.used.update(("drift", model) for model in drifted if model in waivers.drift)
+    for model in unwaived:
+        problems.append(
+            f"{leg}: upstream drift ({DRIFT_CHECK}) on {model}: promoting over it needs"
+            f" waive_drift naming {model} and a reason"
+        )
+    if value == status_module.PASS_RESTRICTED or restricted:
+        problems.append(
+            f"{leg}: {value} over a restricted matrix (part of the leg's models): never a pass"
+        )
+        value = status_module.GATE_RED
+    elif value == status_module.GATE_RED:
+        red = _red_beyond(status, drifted)
+        if red or not drifted:
+            problems.append(f"{leg}: GATE_RED: {red[0] if red else 'no reason given'}")
+        elif not unwaived:
+            # Red for the waived drift alone: the rest of the status decides.
+            value = status_module.INFRA if status.get("infra") else status_module.PASS
+    waived = "".join(
+        f"; drift on {m} waived: {waivers.drift[m]}" for m in drifted if m not in unwaived
+    )
+    if value == status_module.GATE_RED:
+        if ref is not None:
+            problems.append(
+                f"waive_infra names {leg}, whose status is GATE_RED: only an INFRA status is waived"
+            )
+    elif value == status_module.INFRA:
+        infra = [c for c in _listed(status, "infra") if isinstance(c, dict)]
+        detail = _first_reason({"infra": infra}) or "infrastructure"
+        if ref is None:
+            problems.append(
+                f"{leg}: INFRA ({detail}): promoting over it needs waive_infra naming {leg}"
+                f" and the issue that tracks it ({leg}=#<n>)"
+            )
+        else:
+            lines.append(f"{leg}: INFRA ({detail}), waived ({ref}){waived}")
+    elif value == status_module.PASS:
+        if ref is not None:
+            problems.append(
+                f"waive_infra names {leg}, whose status is PASS: a waiver that matches nothing"
+            )
+        else:
+            lines.append(f"{leg}: PASS{waived}")
+
+
+def _unjudged(leg: str, waivers: Waivers, problems: list) -> None:
+    """A leg whose status is missing or stale: GATE_RED, never waived."""
+    if leg in waivers.infra:
+        waivers.used.add(("infra", leg))
+        problems.append(
+            f"waive_infra names {leg}, whose status is missing or stale: GATE_RED,"
+            " only an INFRA status is waived"
+        )
+
+
+def _download_json(api, asset: dict, folder: Path) -> Path:
+    path = folder / str(asset.get("name"))
+    api.download_asset(asset["id"], path)
+    return path
+
+
+def _written_after(asset: dict, run: dict, workflow: str) -> str | None:
+    """Why an asset does not postdate the run (a stale one), or None."""
+    written, ended = _time(asset.get("created_at")), _time(run.get("updated_at"))
+    if written is None or written <= ended:
+        return (
+            f"{asset.get('name')} is older than the {workflow} run {run.get('id')}"
+            f" (written {asset.get('created_at')}, run ended {run.get('updated_at')})"
+        )
+    return None
+
+
+def _e2e_binding_problem(path: Path, tag: str, commit: str) -> str | None:
+    record = _raw(path)
+    name = binding_name(E2E_STAGE, E2E_STAGE)
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        return f"{name} cannot be read"
+    if record.get("leg") != E2E_STAGE:
+        return f"{name} names the leg {record.get('leg')}, not {E2E_STAGE}"
+    if record.get("tag") != tag:
+        return f"{name}: judged the release {record.get('tag')}, not {tag}"
+    if record.get("commit") != commit:
+        return (
+            f"{name}: built from {str(record.get('commit'))[:12]}," f" the tag is at {commit[:12]}"
+        )
+    return None
+
+
+def _capabilities(path: Path, tag: str, waivers: Waivers, problems: list, lines: list) -> None:
+    """Every capability the tag's release declares (coverage.json of its tree,
+    `release` its core version) must be `active`, unless waived."""
+    version = CORE_VERSION_RE.match(tag).group(1)
+    if not path.is_file():
+        declared = {}
+        lines.append(f"{tag} declares no capability (no coverage.json in its tree).")
+    else:
+        data = _raw(path)
+        declared = data.get("capabilities") if isinstance(data, dict) else None
+        if not isinstance(declared, dict) or not all(
+            isinstance(entry, dict) for entry in declared.values()
+        ):
+            problems.append(f"the coverage.json of {tag} cannot be read: its capabilities unknown")
+            return
+    for name, reason in waivers.capability.items():
+        entry = declared.get(name)
+        if entry is None:
+            problems.append(
+                f"waive_capability: {name} is no capability of the coverage.json of {tag}"
+            )
+        elif entry.get("release") != version or entry.get("status") == ACTIVE:
+            problems.append(
+                f"waive_capability names {name} ({entry.get('status')}, release"
+                f" {entry.get('release')}), which is not a {version} capability left to"
+                " activate: a waiver that matches nothing"
+            )
+    for name, entry in sorted(declared.items()):
+        if entry.get("release") != version or entry.get("status") == ACTIVE:
+            continue
+        if name in waivers.capability:
+            lines.append(
+                f"capability {name}: {entry.get('status')}, waived: {waivers.capability[name]}"
+            )
+        else:
+            problems.append(
+                f"capability {name} of {version} is {entry.get('status')}, not {ACTIVE}:"
+                f" promoting without it needs waive_capability naming {name} and a reason"
+            )
+    active = [
+        n for n, e in declared.items() if e.get("release") == version and e.get("status") == ACTIVE
+    ]
+    lines.append(f"{len(active)} capabilities of {version} are {ACTIVE}.")
+
+
+def statuses(
+    api,
+    tag: str,
+    *,
+    repo: str,
+    commit: str,
+    manifest: Path,
+    coverage: Path,
+    waive_infra: str = "",
+    waive_drift: str = "",
+    waive_capability: str = "",
+) -> int:
+    problems: list[str] = []
+    lines: list[str] = []
+    waivers = Waivers(repo, waive_infra, waive_drift, waive_capability, problems)
     try:
         release = api.find(tag)
     except LookupError as exc:
-        print(f"::error title=Promotion::{exc}")
+        problems.append(str(exc))
+        release = None
+    if release is not None:
+        with tempfile.TemporaryDirectory() as folder:
+            _read_the_draft(
+                api, tag, commit, Path(manifest), release, Path(folder), waivers, problems, lines
+            )
+    _capabilities(Path(coverage), tag, waivers, problems, lines)
+    for kind, table in (("infra", waivers.infra), ("drift", waivers.drift)):
+        for name in table:
+            if (kind, name) not in waivers.used:
+                what = "needs" if kind == "infra" else f"reports drifted ({DRIFT_CHECK})"
+                problems.append(
+                    f"waive_{kind} names {name}, which no status of {tag} {what}:"
+                    " a waiver that matches nothing"
+                )
+    for line in lines:
+        print(line)
+    for problem in problems:
+        print(f"::error title=Promotion::{problem}")
+    _summary(
+        f"### Promotion checks of {_cell(tag)}\n\n"
+        + "\n".join(f"- {_cell(line)}" for line in lines)
+        + "".join(f"\n- **refused**: {_cell(problem)}" for problem in problems)
+    )
+    if problems:
+        print(
+            f"::error title=Promotion::refusing to promote {tag}: every quality status on the"
+            " draft must be current and PASS (INFRA and an upstream drift only with their"
+            " waiver), and every capability of its release active (or waived)."
+        )
         return RED
+    print(f"Every quality status of {tag} on the draft lets it go.")
+    return DONE
+
+
+def _read_the_draft(api, tag, commit, manifest, release, folder, waivers, problems, lines):
     assets = {a.get("name"): a for a in release.get("assets") or []}
     body = release.get("body") or ""
-    problems = []
+    runs = {}
     for path, build in RELEASES.items():
         stage, workflow = build["stage"], Path(path).name
-        names = [f"n1-status-{leg}.json" for leg in STAGES[stage]]
-        missing = [name for name in names if name not in assets]
-        if missing:
-            problems.append(f"stage {stage}: no {', '.join(missing)} on the release")
         start, end = MARKERS[stage]
         if start not in body or end not in body:
             problems.append(f"stage {stage}: no block in the release notes")
@@ -586,33 +925,67 @@ def statuses(api, tag: str) -> int:
         # the stage ran. A build leg re-run since replaced them, and the stage
         # that follows the re-run may not have started yet: a status written
         # before the run last ended is stale.
-        run = api.tag_run(workflow, tag)
-        ended = _time((run or {}).get("updated_at"))
-        if ended is None:
+        run = runs[workflow] = api.tag_run(workflow, tag)
+        if _time((run or {}).get("updated_at")) is None:
             problems.append(f"stage {stage}: no {workflow} run of {tag} to date its statuses by")
-            continue
-        for name in names:
-            if name in missing:
-                continue
-            written = _time(assets[name].get("created_at"))
-            if written is None or written <= ended:
-                problems.append(
-                    f"stage {stage}: {name} is older than the {workflow} run {run.get('id')}"
-                    f" (written {assets[name].get('created_at')}, run ended {run.get('updated_at')})"
+            run = None
+        for leg in STAGES[stage]:
+            name = status_name(stage, leg)
+            if name not in assets:
+                problems.append(f"stage {stage}: no {name} on the release")
+            elif run is not None and (stale := _written_after(assets[name], run, workflow)):
+                problems.append(f"stage {stage}: {stale}")
+            elif run is not None:
+                status = status_module.read_status(
+                    _download_json(api, assets[name], folder), leg=leg
                 )
-    for problem in problems:
-        print(f"::error title=Promotion::{problem}")
-    if problems:
-        print(
-            f"::error title=Promotion::refusing to promote {tag}: both quality stages must"
-            " have annotated the draft (release-quality.yml) after their release run last"
-            " ended. Wait for the stage, or re-run its annotation, then dispatch again."
-        )
-        return RED
-    print(
-        f"Both quality stages of {tag} are on the release, after their builds: read their blocks."
+                judge_for_promotion(leg, status, waivers, problems, lines)
+                continue
+            _unjudged(leg, waivers, problems)
+    _read_e2e(api, tag, commit, manifest, assets, body, runs, folder, waivers, problems, lines)
+
+
+def _read_e2e(api, tag, commit, manifest, assets, body, runs, folder, waivers, problems, lines):
+    """The macOS end-to-end job's status, when the tag's own tree says its
+    suite runs on macOS (`e2e_mac.py ready`), never what the draft holds."""
+    try:
+        needed, line = e2e_mac.readiness(manifest, tag)
+    except ValueError as exc:
+        problems.append(f"{E2E_STAGE}: {exc}")
+        _unjudged(E2E_STAGE, waivers, problems)
+        return
+    lines.append(line)
+    if not needed:
+        return
+    workflow = Path(next(p for p, b in RELEASES.items() if b["stage"] == "n1")).name
+    status_file, binding_file = (
+        status_name(E2E_STAGE, E2E_STAGE),
+        binding_name(E2E_STAGE, E2E_STAGE),
     )
-    return DONE
+    found = True
+    for name in (status_file, binding_file):
+        if name not in assets:
+            problems.append(
+                f"{E2E_STAGE}: no {name} on the release (the tag's suite runs on macOS)"
+            )
+            found = False
+    start, end = MARKERS[E2E_STAGE]
+    if start not in body or end not in body:
+        problems.append(f"{E2E_STAGE}: no block in the release notes")
+    run = runs.get(workflow)
+    if found and run is not None:
+        stale = _written_after(assets[status_file], run, workflow)
+        bound = _e2e_binding_problem(_download_json(api, assets[binding_file], folder), tag, commit)
+        for problem in (stale, bound):
+            if problem:
+                problems.append(f"{E2E_STAGE}: {problem}")
+        if not stale and not bound:
+            status = status_module.read_status(
+                _download_json(api, assets[status_file], folder), leg=E2E_STAGE
+            )
+            judge_for_promotion(E2E_STAGE, status, waivers, problems, lines)
+            return
+    _unjudged(E2E_STAGE, waivers, problems)
 
 
 # ------------------------------------------------------------- commands
@@ -732,8 +1105,21 @@ def cmd_builds(args) -> int:
 def cmd_statuses(args) -> int:
     if not _check_tag(args.tag):
         return USAGE
+    if not COMMIT_RE.fullmatch(args.commit or ""):
+        _say("--commit must be the commit the tag names (a full sha)")
+        return USAGE
     try:
-        return statuses(_api(args.repo), args.tag)
+        return statuses(
+            _api(args.repo),
+            args.tag,
+            repo=args.repo,
+            commit=args.commit,
+            manifest=Path(args.manifest),
+            coverage=Path(args.coverage),
+            waive_infra=args.waive_infra,
+            waive_drift=args.waive_drift,
+            waive_capability=args.waive_capability,
+        )
     except release_api.ApiError as exc:
         # Fail closed, as the other checks of the promotion.
         print(f"::error title=Promotion::the release cannot be read: {exc.detail}")
@@ -776,9 +1162,23 @@ def _parser() -> argparse.ArgumentParser:
     builds_.add_argument("--tag", required=True)
     builds_.set_defaults(handler=cmd_builds)
 
-    statuses_ = commands.add_parser("statuses", help="whether both stages are on the draft")
+    statuses_ = commands.add_parser(
+        "statuses", help="whether every quality status on the draft lets the release go"
+    )
     statuses_.add_argument("--repo", required=True)
     statuses_.add_argument("--tag", required=True)
+    statuses_.add_argument("--commit", required=True, help="the commit the tag names now")
+    statuses_.add_argument(
+        "--manifest", required=True, help="the tag's frontend/e2e/groups.json (may be absent)"
+    )
+    statuses_.add_argument(
+        "--coverage",
+        required=True,
+        help="the tag's backend/tests/quality/coverage.json (may be absent)",
+    )
+    statuses_.add_argument("--waive-infra", default="", help="<leg>=<issue>; ...")
+    statuses_.add_argument("--waive-drift", default="", help="<model>=<reason>; ...")
+    statuses_.add_argument("--waive-capability", default="", help="<capability>=<reason>; ...")
     statuses_.set_defaults(handler=cmd_statuses)
     return parser
 
