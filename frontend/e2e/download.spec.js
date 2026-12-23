@@ -4,15 +4,17 @@
  * gets them. The Explore search finds the fixture repositories; a download
  * started from a search card shows its progress while the mock holds the
  * transfer mid-file, can be cancelled there without leaving a row or a byte
- * behind, or runs to an installed model whose capabilities are the fixture's;
- * a transfer the Hub rate-limits recovers; the provisioning helper installs
- * the reference model; the knowledge base's embedding model is available.
+ * behind, or runs to an installed model whose capabilities are the fixture's
+ * and whose search card then reads Installed, its download disabled; a
+ * transfer the Hub rate-limits recovers; the provisioning helper installs the
+ * reference model; the knowledge base's embedding model is available.
  * Every Hub request went to the mock. The steps build on one another.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { BackendLog, hubUrls } from "./helpers/backendLog";
 import { HF_FIXTURES, SLOW_HOLD_TOKEN, hfRequests } from "./helpers/hfFixtures";
+import { localeText, windowLanguage } from "./helpers/locales";
 import { readJournal, releaseHold, waitForHold } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
 import { provisionModel, waitForFinalModel } from "./helpers/provision";
@@ -147,6 +149,15 @@ test("a download from the search installs the model with the fixture's capabilit
   // The Models page lists it among the installed models.
   await expect(appPage.getByTestId("installed-models-list")).toBeVisible();
   await expect(appPage.getByTestId("installed-models-list")).toContainText(row.name);
+  // Its search card no longer offers a second download: it reads Installed,
+  // disabled, once the installed list the page reloads names its repository.
+  const download = appPage
+    .getByTestId("hf-search-results")
+    .locator(`[data-link="${slow.link}"]`)
+    .getByTestId("catalog-model-download");
+  const installed = localeText(await windowLanguage(appPage), "models:explore.installed");
+  await expect(download).toHaveText(installed, { timeout: 15_000 });
+  await expect(download).toBeDisabled();
 });
 
 test("a transfer the Hub rate-limits waits and completes", async ({ api, controlDir }) => {
