@@ -14,9 +14,9 @@ ledger a leg applies, and the leg's verdict.
 
 ``legs`` prints two lines for ``$GITHUB_OUTPUT``: ``n1_legs=<JSON>``, the
 matrix of the legs the run plays (each entry: the leg, its runner, its venv
-folder, its requirements, the OS part of backend-ci's pip cache key, whether
-it runs the CPU engine), and ``calibration=<calibrate|>``, the kind of
-calibration run this is (empty when it is none). A pull request plays the CPU
+folder, its requirements, whether it runs the CPU engine), and
+``calibration=<calibrate|>``, the kind of calibration run this is (empty when
+it is none). A pull request plays the CPU
 legs when it touches the engine surface (`n1_surface.py`), and the macOS leg
 when it touches the MLX surface (`mlx_surface.py`) as well; a dispatch plays
 every leg; a tag push none (the tag's N1 is the release stage, on the frozen
