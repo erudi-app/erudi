@@ -54,7 +54,7 @@ on:
         options: [n1, cudabundle]
         default: n1
   # The release stages: a release run's (release-quality.yml, which follows
-  # release.yml through `workflow_run`, so the event here is `workflow_run`,
+  # release.yml and release-cuda.yml through `workflow_run`, so the event here is `workflow_run`,
   # and fetches the draft's installers: a draft is visible only to a token
   # that may write) and the rehearsal's (which reads a published release
   # itself, in the `fetch` job below).

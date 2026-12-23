@@ -86,7 +86,7 @@ there — the submodule itself is never modified. The result's sha256 is
 pinned in the script and verified on every run; after a deliberate change
 (new revision, new patch), re-pin with `--print-sha` and re-measure parity
 (`scripts/dev/backend/capture_e5_golden.py`,
-`backend/tests/test_llama_embedder_real.py`). In CI (`release.yml`,
+`backend/tests/test_llama_embedder_real.py`). In CI (the release builds,
 `app-build-smoke.yml`) the produce step builds that venv, installs the lock
 hash-checked, and the produced file is cached on the script+patch hash, so
 the conversion is paid once per change and OS. Both Windows/Linux specs
@@ -117,7 +117,7 @@ Every spec freezes one of two builds, and compiles which one into the backend.
 
 | | Release build | Smoke (test) build |
 |---|---|---|
-| Built by | `release.yml` (variable pinned to `0`), and the local build scripts | `app-build-smoke.yml` |
+| Built by | the release workflows, `release.yml` and `release-cuda.yml` (variable pinned to `0` in `.github/actions/release-build`), and the local build scripts | `app-build-smoke.yml` |
 | `ERUDI_SMOKE_BUILD` at build time | unset, empty or `0` | `1` |
 | `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
 | `src.seams` | excluded from the analysis | hidden-imported, with what its modules and the inference mock import |
@@ -163,7 +163,8 @@ checks a frozen backend from the outside: its PYZ table of contents (read with
 of `src.seams` (for a smoke build, every module of `src/seams/`); the compiled module must be exactly what `pyi_build_flags` writes for the
 expected value (its code object is compared, never run); and `backend --build-flags` must
 print the lines above and no launcher event. The smoke gate runs it with `true` on its
-three legs, `release.yml` with `false` on its five, and the local build scripts
+three legs, the release builds with `false` on their five (`release.yml`'s three,
+`release-cuda.yml`'s two), and the local build scripts
 (`scripts/build/build-mac-silicon.sh`, `scripts/build/build-win-cuda.ps1`) with `false`
 before they package anything.
 
@@ -185,7 +186,7 @@ switch a release's updates off.
 ## Local builds
 
 **The version.** `frontend/package.json` keeps the last version committed to it;
-only `release.yml` stamps the tag (`npm version <tag> --no-git-tag-version
+only the release builds stamp the tag (`npm version <tag> --no-git-tag-version
 --allow-same-version`) before electron-builder runs. Every local build therefore
 carries the committed version everywhere the app shows one (the installer name,
 Settings, the Diagnostics page), whatever the platform. To build a candidate
@@ -509,20 +510,27 @@ resolved by the backend itself in `src/launcher/runtime_paths.py`.
 
 ## CI release pipeline
 
-`.github/workflows/release.yml` runs on any `v*` tag with a five-leg matrix:
+A `v*` tag runs two release workflows, five legs in all, which publish to the
+same draft: `.github/workflows/release.yml` (job `build`) and
+`.github/workflows/release-cuda.yml` (job `build-cuda`). The CUDA legs are the
+slowest compile (about 134 minutes on Windows, 72 on Linux); in a run of their
+own, they hold back neither the other installers nor the quality stage that
+tests them (below).
 
-| Leg | Runner | Requirements | Spec | llama-server |
-|---|---|---|---|---|
-| `mac-arm` | `macos-15` | `mac-silicon-prod.txt` | `backend-mac-silicon.spec` | — (MLX) |
-| `win-cpu` | `windows-2022` | `win-cpu-prod.txt` | `backend-cpu.spec` | cpu |
-| `win-cuda` | `windows-2022` | `win-cuda-prod.txt` | `backend.spec` | cuda + cpu |
-| `linux-cpu` | `ubuntu-22.04` | `linux-cpu-prod.txt` | `backend-cpu.spec` | cpu |
-| `linux-cuda` | `ubuntu-22.04` | `linux-cuda-prod.txt` | `backend.spec` | cuda + cpu |
+| Workflow | Leg | Runner | Requirements | Spec | llama-server |
+|---|---|---|---|---|---|
+| `release.yml` | `mac-arm` | `macos-15` | `mac-silicon-prod.txt` | `backend-mac-silicon.spec` | — (MLX) |
+| `release.yml` | `win-cpu` | `windows-2022` | `win-cpu-prod.txt` | `backend-cpu.spec` | cpu |
+| `release.yml` | `linux-cpu` | `ubuntu-22.04` | `linux-cpu-prod.txt` | `backend-cpu.spec` | cpu |
+| `release-cuda.yml` | `win-cuda` | `windows-2022` | `win-cuda-prod.txt` | `backend.spec` | cuda + cpu |
+| `release-cuda.yml` | `linux-cuda` | `ubuntu-22.04` | `linux-cuda-prod.txt` | `backend.spec` | cuda + cpu |
 
-Each leg checks out with submodules and runs the composite action
-`.github/actions/release-build`, the one definition of a leg's steps (the leg
-hands in its matrix values and, on the mac leg alone, the signing secrets): it
-sets up Python 3.12 and Node 22, installs
+Each leg is a job named `build (<variant>)`: it checks out with submodules and
+runs the composite action `.github/actions/release-build`, the one definition of
+a leg's steps (the leg hands in its matrix values and, on the mac leg alone, the
+signing secrets; the two workflows differ by their legs, their name and their
+concurrency group alone, which `backend/tests/test_release_workflows.py` holds).
+The action sets up Python 3.12 and Node 22, installs
 the backend requirements locked (below), compiles
 `llama-server` from the submodule (Windows/Linux only; the CUDA legs compile the
 CPU build too, in the same job), runs
@@ -622,20 +630,25 @@ on the `mac-arm` leg only.
 
 ### The quality stages
 
-When a release run completes, `.github/workflows/release-quality.yml` runs two
-quality stages on the draft it published (`workflow_run` on `release.yml`; details:
-`docs/dev/quality-gates.md`, "The release stages"). `release.yml` calls nothing
-of it: a defect on the quality side never stops the build legs or the draft.
-GitHub runs `main`'s definition of `release-quality.yml` at that moment, so the
-stages a tag gets are `main`'s then. Its run is named `Release quality <tag>`.
+When a release run completes, `.github/workflows/release-quality.yml` runs the
+quality stage that follows it on the draft it published (`workflow_run` on
+`release.yml` and `release-cuda.yml`; details: `docs/dev/quality-gates.md`,
+"The release stages"): `n1` once `release.yml`'s run completes, `cudabundle`
+once `release-cuda.yml`'s does, so the first stage never waits for the CUDA
+compile. Neither release workflow calls anything of it: a defect on the
+quality side never stops the build legs or the draft. GitHub runs `main`'s
+definition of `release-quality.yml` at that moment, so the stages a tag gets
+are `main`'s then. Both runs are named `Release quality <tag>`.
 
-| Stage | Installers | Legs |
-|---|---|---|
-| `n1` | `Erudi-<version>.AppImage`, `Erudi-Setup-<version>.exe`, `Erudi-<version>-arm64-mac.zip` | `ubuntu-cpu`, `windows-cpu`, `macos-mlx` |
-| `cudabundle` | `Erudi-<version>-cuda.AppImage`, `Erudi-Setup-<version>-cuda.exe` | `cudabundle-linux`, `cudabundle-win` |
+| Stage | After | Installers | Legs |
+|---|---|---|---|
+| `n1` | `release.yml` | `Erudi-<version>.AppImage`, `Erudi-Setup-<version>.exe`, `Erudi-<version>-arm64-mac.zip` | `ubuntu-cpu`, `windows-cpu`, `macos-mlx` |
+| `cudabundle` | `release-cuda.yml` | `Erudi-<version>-cuda.AppImage`, `Erudi-Setup-<version>-cuda.exe` | `cudabundle-linux`, `cudabundle-win` |
 
 A `gate` job lets only a release run of a `v*` tag push of this repository
-through, when at least one build leg succeeded. Each leg's installer is fetched
+through, when at least one build leg succeeded, and names the stage from the
+release workflow that ran (`release_quality.py gate --workflow`, the run's
+path). Each installer of the stage is fetched
 from the draft (`scripts/ci/fetch_draft_backend.py fetch --source draft`,
 checked against the size and sha256 digest the API gives), unpacked on the
 leg's own OS (`extract`: the AppImage's `--appimage-extract`, 7-Zip for the
@@ -650,28 +663,33 @@ among its assets, and the stage's "Quality" block in its notes
 write and nothing more written once it is found published. A status must match
 what it judged (the tag, the installer the draft still holds, the run): a
 missing or stale one is `GATE_RED`, and fails the annotation. A red stage is a
-red run and a red block. Re-running a failed leg of the `Release quality <tag>`
-run re-runs its stage's annotation.
+red run and a red block. Re-running a failed leg of a `Release quality <tag>`
+run re-runs its stage's annotation; re-running a failed build leg re-runs, once
+its release run completes again, the stage that follows that run alone.
 
 Before a release, `release-quality-rehearsal.yml` (`workflow_dispatch`, input
 `tag`) plays the same two stages on a release already published, with read-only
 tokens: nothing is written to that release, the statuses stay in the run's
 artifacts and each stage's block goes to its job summary. It cannot exercise
-the draft's fetch, the annotation's writes nor the `workflow_run` trigger: the
-throwaway tag `v1.4.99-rehearsal.1` runs them, and is required before the 1.5.0
-tag.
+the two release workflows' legs through the shared action (signing, build-flag
+checks, canary), the draft's fetch, the annotation's writes nor the
+`workflow_run` trigger on each release run: the throwaway tag
+`v1.4.99-rehearsal.1` runs them, and is required before the 1.5.0 tag.
 
 ### Draft, QA, promote
 
 A tag publishes a **draft** GitHub Release (`releaseType: draft` in
 `electron-builder.yml`). electron-updater's feed 404s while a release is
 drafted, so no installed client is touched. The quality stages above annotate
-it once the build legs are done.
+it, each once its own release run is done.
 
 Promotion is a separate manual step: `.github/workflows/release-promote.yml`
-(`workflow_dispatch`, takes the tag as input). It refuses to publish unless all
-five platform legs of the tag's `release.yml` run concluded green, which
-prevents a partial release with a missing `latest-*.yml` feed. It also refuses
+(`workflow_dispatch`, takes the tag as input). It refuses to publish unless the
+latest run of each release workflow for the tag holds its own build legs, every
+one concluded green (`release_quality.py builds`: the three of `release.yml`,
+the two of `release-cuda.yml`; a leg missing, red, still running or in the other
+workflow refuses), which prevents a partial release with a missing
+`latest-*.yml` or `cuda*.yml` feed. It also refuses
 while a `Release quality <tag>` run is in progress, checked first and again as
 its last step before publishing. It does not read the stages' statuses.
 

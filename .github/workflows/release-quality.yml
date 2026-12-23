@@ -1,34 +1,41 @@
 name: Release quality
 
-# The quality stages of a release, after its release run (docs/dev/quality-gates.md,
-# "The release stages"):
+# The quality stages of a release, each after its own release run
+# (docs/dev/quality-gates.md, "The release stages"):
 #
-#   stage n1          the frozen backend of each installer (Linux AppImage,
-#                     Windows CPU setup, macOS zip) plays N1 on its own OS;
-#   stage cudabundle  the frozen backend of the two CUDA installers plays the
-#                     release subset of N1 on a runner without a GPU (it
-#                     selects the CPU engine and the CPU llama-server the
-#                     CUDA installers ship).
+#   stage n1          after release.yml (the macOS, Windows CPU and Linux CPU
+#                     installers): the frozen backend of each installer
+#                     (Linux AppImage, Windows CPU setup, macOS zip) plays N1
+#                     on its own OS;
+#   stage cudabundle  after release-cuda.yml (the two CUDA installers, the
+#                     slowest build): their frozen backend plays the release
+#                     subset of N1 on a runner without a GPU (it selects the
+#                     CPU engine and the CPU llama-server the CUDA installers
+#                     ship).
 #
-# It follows release.yml (`workflow_run`, once a release run has completed)
-# rather than being called by it: a defect here (an invalid workflow, an input,
-# a permission) can never stop the build legs or the draft. GitHub runs the
-# definition on `main` at that moment: the stages a tag gets, and the quality
-# engine, scenarios and model matrix they play, are main's then, whatever the
-# tag's commit holds.
+# A tag push runs both release workflows; each run of this one follows one of
+# them, so `n1` starts once release.yml's legs are done and never waits for
+# the CUDA compile. It follows them (`workflow_run`, once a release run has
+# completed) rather than being called by them: a defect here (an invalid
+# workflow, an input, a permission) can never stop the build legs or the
+# draft. GitHub runs the definition on `main` at that moment: the stages a tag
+# gets, and the quality engine, scenarios and model matrix they play, are
+# main's then, whatever the tag's commit holds.
 #
 # `gate` lets only a release run of a `v*` tag of this repository through, and
-# only when at least one of its build legs succeeded (a draft exists).
-# `fetch-draft` takes each leg's installer from the draft (a draft is visible
-# only to a token that may write the contents) and hands it on as the artifact
-# `n1-frozen-<leg>`; `quality-n1` and `quality-cudabundle` call quality.yml on
-# it (`frozen_from`, `stage`); `annotate-<stage>` writes the stage's verdict on
-# the draft: each leg's `n1-status-<leg>.json` among its assets and the stage's
-# "Quality" block in its notes (scripts/ci/release_quality.py), the draft read
-# again before every write. A missing or stale status is GATE_RED and fails the
-# annotation. A red stage is a red run and a red block, read before the QA pass
-# and the promotion; release-promote.yml waits while a run of this workflow for
-# the tag is in progress (its run name, below, carries the tag).
+# only when at least one of its build legs succeeded (a draft exists); it names
+# the stage that follows that release workflow and the stage's legs.
+# `fetch-draft` takes each of those legs' installer from the draft (a draft is
+# visible only to a token that may write the contents) and hands it on as the
+# artifact `n1-frozen-<leg>`; `quality-<stage>` calls quality.yml on it
+# (`frozen_from`, `stage`), the other stage's call skipped; `annotate-<stage>`
+# writes the stage's verdict on the draft: each leg's `n1-status-<leg>.json`
+# among its assets and the stage's "Quality" block in its notes
+# (scripts/ci/release_quality.py), the draft read again before every write.
+# A missing or stale status is GATE_RED and fails the annotation. A red stage
+# is a red run and a red block, read before the QA pass and the promotion;
+# release-promote.yml waits while a run of this workflow for the tag is in
+# progress (its run name, below, carries the tag: both stages' runs share it).
 #
 # release-quality-rehearsal.yml makes the same quality.yml calls on a published
 # release, and never writes to it.
@@ -40,15 +47,16 @@ run-name: Release quality ${{ github.event.workflow_run.head_branch }}
 
 on:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, Release CUDA]
     types: [completed]
 
 # Each job grants itself what it needs.
 permissions: {}
 
 jobs:
-  # The release run's event, repository and tag come from the event payload
-  # GitHub writes; `head_branch` is the tag a tag push ran on. A cancelled
+  # The release run's event, repository, tag and workflow come from the event
+  # payload GitHub writes; `head_branch` is the tag a tag push ran on, `path`
+  # the release workflow that ran, which decides the stage. A cancelled
   # release run is left alone.
   gate:
     name: gate
@@ -65,6 +73,8 @@ jobs:
       actions: read
     outputs:
       tag: ${{ steps.gate.outputs.tag }}
+      stage: ${{ steps.gate.outputs.stage }}
+      legs: ${{ steps.gate.outputs.legs }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -72,17 +82,20 @@ jobs:
           persist-credentials: false
 
       # The tag must be a whole release tag (release_quality.py, `fullmatch`),
-      # and one build leg at least must have published its installer.
+      # the workflow one of the release workflows (release_quality.py
+      # RELEASES), and one build leg at least must have published its
+      # installer.
       - name: Check the release run
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.workflow_run.head_branch }}
           RELEASE_RUN: ${{ github.event.workflow_run.id }}
-        run: python3 scripts/ci/release_quality.py gate --repo "$GITHUB_REPOSITORY" --release-run "$RELEASE_RUN" --tag "$TAG" >> "$GITHUB_OUTPUT"
+          WORKFLOW: ${{ github.event.workflow_run.path }}
+        run: python3 scripts/ci/release_quality.py gate --repo "$GITHUB_REPOSITORY" --release-run "$RELEASE_RUN" --tag "$TAG" --workflow "$WORKFLOW" >> "$GITHUB_OUTPUT"
 
-  # Each leg's installer, from the draft. The manifest goes on even when the
-  # fetch failed (a build leg that did not publish its installer, bytes unlike
+  # Each installer of the stage, from the draft. The manifest goes on even when
+  # the fetch failed (a build leg that did not publish its installer, bytes unlike
   # their digest, the network): the leg reads why from it.
   fetch-draft:
     name: fetch (${{ matrix.leg }})
@@ -96,8 +109,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every leg of both stages (scripts/ci/n1_leg.py STAGES).
-        leg: [ubuntu-cpu, windows-cpu, macos-mlx, cudabundle-win, cudabundle-linux]
+        # The legs of the gated stage (scripts/ci/n1_leg.py STAGES).
+        leg: ${{ fromJSON(needs.gate.outputs.legs) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -122,13 +135,14 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  # The stages' legs on the frozen backend. A leg whose installer could not be
+  # The stage's legs on the frozen backend; the other stage's call is skipped
+  # (it follows the other release run). A leg whose installer could not be
   # fetched starts no session and writes a GATE_RED status (INFRA when the
   # network stopped the fetch).
   quality-n1:
     name: n1
     needs: [gate, fetch-draft]
-    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1' }}
     permissions:
       contents: read
       actions: read
@@ -140,7 +154,7 @@ jobs:
   quality-cudabundle:
     name: cudabundle
     needs: [gate, fetch-draft]
-    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'cudabundle' }}
     permissions:
       contents: read
       actions: read
@@ -149,15 +163,17 @@ jobs:
       frozen_from: release:${{ needs.gate.outputs.tag }}
       stage: cudabundle
 
-  # Each stage's verdict on the draft, as soon as its own legs are done. The
-  # two annotations of a tag share one concurrency group, and only they do
-  # (GitHub keeps one pending job per group: a third member could evict one),
-  # so they write one at a time; the script reads the release right before
-  # each write and writes nothing more once it finds it published.
+  # The stage's verdict on the draft, as soon as its legs are done; the other
+  # stage's annotation is skipped (its block is the other run's). The two
+  # annotations of a tag, one in each run, share one concurrency group, and
+  # only they do (GitHub keeps one pending job per group: a third member could
+  # evict one), so they write one at a time; the script reads the release
+  # right before each write and writes nothing more once it finds it
+  # published.
   annotate-n1:
     name: annotate (n1)
     needs: [gate, quality-n1]
-    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'n1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -198,7 +214,7 @@ jobs:
   annotate-cudabundle:
     name: annotate (cudabundle)
     needs: [gate, quality-cudabundle]
-    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.stage == 'cudabundle' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -2,8 +2,10 @@ name: Promote release
 
 # Atomic platform-parity promote (#115). A maintainer runs this AFTER the manual QA
 # (docs/dev/release-qa-checklist.md) to flip the DRAFT release to published — but ONLY
-# if ALL 5 platform legs of release.yml went green for the tag. This refuses a partial
-# promote, so prod never gets version skew or a missing latest-*.yml auto-update feed.
+# if ALL 5 build legs of the tag went green: the 3 of its release.yml run and the 2 of
+# its release-cuda.yml run (scripts/ci/release_quality.py builds). This refuses a
+# partial promote, so prod never gets version skew or a missing latest-*.yml
+# auto-update feed.
 # It replaces the raw `gh release edit <tag> --draft=false` with a gated one-click step;
 # the human QA gate stays (you choose when to dispatch), the atomicity is enforced here.
 # It refuses while a quality stage of the tag (release-quality.yml) still runs, checked
@@ -56,30 +58,17 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ inputs.tag }}
     steps:
-      - name: Require all 5 release legs green
-        run: |
-          set -euo pipefail
-          RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=release.yml \
-            --branch "$TAG" --limit 1 --json databaseId -q '.[0].databaseId')
-          [ -n "$RUN_ID" ] || { echo "::error::No release.yml run found for tag $TAG"; exit 1; }
-          # Every gh call names the repository: the job has no checkout, so gh has no
-          # git remote to infer it from and fails before counting anything.
-          # Count the build-matrix legs (job names start with "build ") and how many
-          # concluded success. All 5 must be green — re-run any failed leg first.
-          TOTAL=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs \
-            -q '[.jobs[]|select(.name|startswith("build "))]|length')
-          GREEN=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs \
-            -q '[.jobs[]|select(.name|startswith("build "))|select(.conclusion=="success")]|length')
-          echo "Release $TAG (run $RUN_ID): $GREEN/$TOTAL platform legs green."
-          if [ "$TOTAL" -ne 5 ] || [ "$GREEN" -ne 5 ]; then
-            echo "::error::Refusing to promote $TAG — need all 5 platform legs green (got $GREEN/$TOTAL). Re-run the failed leg(s), then dispatch again."
-            exit 1
-          fi
-
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # The latest run of release.yml and of release-cuda.yml for the tag, each
+      # holding its own build legs (`build (<variant>)`), every one green: a
+      # leg missing, red or still running refuses. Re-run any failed leg from
+      # its release run first.
+      - name: Require every build leg green
+        run: python3 scripts/ci/release_quality.py builds --repo "$GITHUB_REPOSITORY" --tag "$TAG"
 
       - name: Refuse while a quality stage runs
         run: python3 scripts/ci/release_quality.py busy --repo "$GITHUB_REPOSITORY" --tag "$TAG"

@@ -3,9 +3,10 @@ name: llama.cpp build
 # Compile the inference binary -- and start it -- when, and only when, a pull
 # request touches the code that produces it.
 #
-# Why this exists: nothing else in CI compiles llama.cpp. `release.yml` is
-# triggered by a tag, and `app-build-smoke` deliberately skips the inference
-# binary because it only proves the backend boots. So the CUDA compile flags --
+# Why this exists: nothing else in CI compiles llama.cpp. The release builds
+# (`release.yml`, `release-cuda.yml`) are triggered by a tag, and
+# `app-build-smoke` deliberately skips the inference binary because it only
+# proves the backend boots. So the CUDA compile flags --
 # the architecture list, the toolkit version, the ggml options -- could be
 # changed and merged with no verification at all, and the mistake would only
 # surface when someone pushed a release tag. That happened: a `GGML_CUDA_F16`
@@ -196,7 +197,7 @@ jobs:
           # Windows has no way to resolve imports here, and the binary cannot be
           # started, so this leg checks what it can: the build script copies the
           # CUDA runtime next to the server so a user needs only a driver and
-          # never the toolkit, and release.yml treats those DLLs as a blocker.
+          # never the toolkit, and the release build treats those DLLs as a blocker.
           # Catch their absence at the compile instead of at the tag.
           bindir=$(dirname "$BINARY")
           for dll in cudart64_12.dll cublas64_12.dll cublasLt64_12.dll; do

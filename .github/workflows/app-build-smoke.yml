@@ -131,11 +131,11 @@ jobs:
           ERUDI_ALLOW_MISSING_INFERENCE_BINARY: "1"
           # A smoke (test) build: the specs compile SMOKE_BUILD=True into the
           # PYZ, keep the seam packages in the analysis and hidden-import the
-          # seam modules (backend/pyi_build_flags.py). release.yml pins it to 0.
+          # seam modules (backend/pyi_build_flags.py). The release builds pin it to 0.
           ERUDI_SMOKE_BUILD: "1"
         run: pyinstaller backend/${{ matrix.spec }} --distpath backend/dist
 
-      # The same check release.yml runs with --expect-smoke false, so the
+      # The same check the release builds run with --expect-smoke false, so the
       # script and the `backend --build-flags` mode run on every leg of every
       # ready pull request, not only at a tag. A smoke build must carry the
       # seams: every module of src/seams/ in its PYZ and
@@ -163,7 +163,7 @@ jobs:
       # The erudiSmokeBuild key electron-builder writes into the packaged
       # package.json (extraMetadata) marks the app as a smoke build
       # (frontend/src/utils/smokeBuild.js), the only build in which Electron
-      # honours ERUDI_DISABLE_AUTOUPDATE; release.yml never sets it.
+      # honours ERUDI_DISABLE_AUTOUPDATE; the release builds never set it.
       - name: Build packaged app (unsigned, no publish)
         working-directory: frontend
         env:

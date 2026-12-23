@@ -15,7 +15,7 @@ Usage:
 
 With --log-file, once the backend has reached `ready` and ended, the log file
 must exist, contain none of the --forbid-in-log texts and every one of the
---require-in-log texts. release.yml's canary boot uses it to prove the release
+--require-in-log texts. The release builds' canary boot uses it to prove the release
 backend ignores every seam variable: its backend.log (under ERUDI_DATA_ROOT)
 must not say "inference mock active" nor "inference mock refused", and must say
 "seam variable set but seam inactive" (src/core/build_flags.py), so a backend

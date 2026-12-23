@@ -1,7 +1,9 @@
 """The release's quality stages: the gate after a release run, each stage's
-"Quality" block and the draft's annotation, and the promotion's wait.
+"Quality" block and the draft's annotation, and the promotion's checks (the
+build legs of both release runs green, no stage running).
 
-    python scripts/ci/release_quality.py gate --repo <owner/name> --release-run <id> --tag vX.Y.Z
+    python scripts/ci/release_quality.py gate --repo <owner/name> --release-run <id> --tag vX.Y.Z \\
+        --workflow .github/workflows/release.yml|.github/workflows/release-cuda.yml
     python scripts/ci/release_quality.py render --stage n1|cudabundle --statuses <dir> \\
         --tag vX.Y.Z --run-id <id> --run-attempt <n> [--ledger-source <file>] [--run-url <url>] \\
         [--out <dir>]
@@ -9,12 +11,22 @@
         --stage n1|cudabundle --statuses <dir> --run-id <id> --run-attempt <n> \\
         [--ledger-source <file>] [--run-url <url>]
     python scripts/ci/release_quality.py busy --repo <owner/name> --tag vX.Y.Z
+    python scripts/ci/release_quality.py builds --repo <owner/name> --tag vX.Y.Z
+
+**The release runs.** A tag push runs two release workflows (`RELEASES`), each
+publishing its installers to the one draft and each followed by its own
+quality stage: `release.yml` (the macOS, Windows CPU and Linux CPU legs) by
+`n1`, `release-cuda.yml` (the two CUDA legs, the slowest) by `cudabundle`. A
+build leg is a job named `build (<variant>)`.
 
 **gate** runs first in `release-quality.yml`, after a release run: it checks
-the tag and that at least one build leg of the release run (`--release-run`,
-jobs named `build ...`) succeeded, so a draft exists to test. It prints
-`tag=<tag>` for `$GITHUB_OUTPUT`. Exit 0, 1 when no build leg succeeded (or the
-jobs cannot be read), 2 on a usage error.
+the tag, names the stage that follows the release workflow that ran
+(`--workflow`, the run's path; any other is a usage error) and checks that at
+least one build leg of the release run (`--release-run`, jobs named
+`build ...`) succeeded, so a draft exists to test. It prints `tag=<tag>`,
+`stage=<stage>` and `legs=<the stage's legs, JSON>` for `$GITHUB_OUTPUT`.
+Exit 0, 1 when no build leg succeeded (or the jobs cannot be read), 2 on a
+usage error.
 
 **Judging a stage.** A stage's legs are `scripts/ci/n1_leg.py`'s `STAGES`.
 Each leg's status (`n1-status-<leg>.json` in `--statuses`) is read the way
@@ -55,8 +67,13 @@ status was substituted (after writing the annotation, which says so), when it
 is refused or fails, 2 on a usage error or the network.
 
 **busy** exits 1 while a run of `release-quality.yml` for the tag has not
-completed (its run name is `Release quality <tag>`), or when the runs cannot
-be read; 0 otherwise. The promotion runs it.
+completed (its run name is `Release quality <tag>`, both stages' runs alike),
+or when the runs cannot be read; 0 otherwise. The promotion runs it.
+
+**builds** exits 0 when the latest tag-push run of each release workflow for
+the tag holds every one of its build legs, each concluded `success`, and no
+other; 1 otherwise (a run missing, a leg missing, red, still running, or in
+the other workflow), or when the runs cannot be read. The promotion runs it.
 
 Standard library only.
 """
@@ -76,6 +93,18 @@ REPO_ROOT = HERE.parents[1]
 STATUS_MODULE = REPO_ROOT / "backend" / "tests" / "quality" / "session" / "status.py"
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?")
 STAGE_WORKFLOW = "release-quality.yml"
+# The release workflows of a tag, by the path a `workflow_run` names: the
+# stage that follows each, and its build legs (`build (<variant>)` jobs).
+RELEASES = {
+    ".github/workflows/release.yml": {
+        "stage": "n1",
+        "builds": ("mac-arm", "win-cpu", "linux-cpu"),
+    },
+    ".github/workflows/release-cuda.yml": {
+        "stage": "cudabundle",
+        "builds": ("win-cuda", "linux-cuda"),
+    },
+}
 RUN_TITLE = "Release quality "  # release-quality.yml's run-name, then the tag
 DONE, RED, USAGE = 0, 1, 2
 
@@ -356,7 +385,8 @@ def annotate(
 # ---------------------------------------------------------------- gate
 
 
-def gate(api, run_id: int, tag: str) -> int:
+def gate(api, run_id: int, tag: str, workflow: str) -> int:
+    stage = RELEASES[workflow]["stage"]
     jobs = api.run_jobs(run_id)
     builds = [j for j in jobs if str(j.get("name", "")).startswith("build ")]
     green = [j for j in builds if j.get("conclusion") == "success"]
@@ -373,6 +403,8 @@ def gate(api, run_id: int, tag: str) -> int:
                 " its installer is missing from the draft, and its legs are red"
             )
     print(f"tag={tag}")
+    print(f"stage={stage}")
+    print("legs=" + json.dumps(list(STAGES[stage]), separators=(",", ":")))
     return DONE
 
 
@@ -387,6 +419,48 @@ def busy(api, tag: str) -> int:
         )
         return RED
     print(f"No quality stage of {tag} is running.")
+    return DONE
+
+
+def _leg_name(variant: str) -> str:
+    return f"build ({variant})"
+
+
+def builds(api, tag: str) -> int:
+    total = sum(len(release["builds"]) for release in RELEASES.values())
+    green, problems = 0, []
+    for path, release in RELEASES.items():
+        workflow = Path(path).name
+        expected = [_leg_name(variant) for variant in release["builds"]]
+        run = api.tag_run(workflow, tag)
+        if not run:
+            problems.append(f"no {workflow} run for {tag}: {', '.join(expected)} missing")
+            continue
+        jobs = {
+            str(job.get("name")): job
+            for job in api.run_jobs(run["id"])
+            if str(job.get("name", "")).startswith("build ")
+        }
+        for name in expected:
+            job = jobs.pop(name, None)
+            if job is None:
+                problems.append(f"{name}: not in the {workflow} run {run['id']}")
+            elif job.get("conclusion") != "success":
+                conclusion = job.get("conclusion") or job.get("status") or "not concluded"
+                problems.append(f"{name} ({workflow} run {run['id']}): {conclusion}")
+            else:
+                green += 1
+        for name in sorted(jobs):
+            problems.append(f"{name}: not a leg of {workflow} (run {run['id']})")
+    print(f"Release {tag}: {green}/{total} build legs green.")
+    for problem in problems:
+        print(f"::error title=Promotion::{problem}")
+    if problems:
+        print(
+            f"::error title=Promotion::refusing to promote {tag}: every build leg of both"
+            " release runs must be green. Re-run the failed leg(s), then dispatch again."
+        )
+        return RED
     return DONE
 
 
@@ -459,8 +533,11 @@ def cmd_annotate(args) -> int:
 def cmd_gate(args) -> int:
     if not _check_tag(args.tag):
         return USAGE
+    if args.workflow not in RELEASES:
+        _say(f"{args.workflow!r} is not a release workflow ({', '.join(RELEASES)})")
+        return USAGE
     try:
-        return gate(_api(args.repo), args.release_run, args.tag)
+        return gate(_api(args.repo), args.release_run, args.tag, args.workflow)
     except release_api.ApiError as exc:
         print(f"::error title=Release quality::the release run's jobs: {exc.detail}")
         return RED
@@ -474,6 +551,17 @@ def cmd_busy(args) -> int:
     except release_api.ApiError as exc:
         # Fail closed: a promotion that cannot tell waits.
         print(f"::error title=Promotion::the quality stages' runs cannot be read: {exc.detail}")
+        return RED
+
+
+def cmd_builds(args) -> int:
+    if not _check_tag(args.tag):
+        return USAGE
+    try:
+        return builds(_api(args.repo), args.tag)
+    except release_api.ApiError as exc:
+        # Fail closed: a promotion that cannot read the builds does not publish.
+        print(f"::error title=Promotion::the release runs cannot be read: {exc.detail}")
         return RED
 
 
@@ -499,12 +587,18 @@ def _parser() -> argparse.ArgumentParser:
     gate_.add_argument("--repo", required=True)
     gate_.add_argument("--release-run", required=True, type=int)
     gate_.add_argument("--tag", required=True)
+    gate_.add_argument("--workflow", required=True, help="the release run's workflow path")
     gate_.set_defaults(handler=cmd_gate)
 
     busy_ = commands.add_parser("busy", help="whether a quality stage of the tag still runs")
     busy_.add_argument("--repo", required=True)
     busy_.add_argument("--tag", required=True)
     busy_.set_defaults(handler=cmd_busy)
+
+    builds_ = commands.add_parser("builds", help="whether every build leg of the tag is green")
+    builds_.add_argument("--repo", required=True)
+    builds_.add_argument("--tag", required=True)
+    builds_.set_defaults(handler=cmd_builds)
     return parser
 
 

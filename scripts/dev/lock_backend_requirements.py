@@ -86,8 +86,8 @@ REGENERATE_COMMANDS = (
 REGENERATE_COMMAND = f"{REGENERATE_COMMANDS[0]} (Windows: py -3.12 scripts\\dev\\...)"
 DIGEST_PREFIX = "# sha256: "
 
-# glibc of the oldest runner that installs a Linux lock: release.yml builds on
-# ubuntu-22.04 (glibc 2.35); app-build-smoke.yml on ubuntu-latest, newer. A wheel
+# glibc of the oldest runner that installs a Linux lock: the release builds
+# (release.yml, release-cuda.yml) run on ubuntu-22.04 (glibc 2.35); app-build-smoke.yml on ubuntu-latest, newer. A wheel
 # tagged above it would not install there.
 LINUX_GLIBC_MINOR = 35
 # The legacy manylinux names, at the glibc they stand for.

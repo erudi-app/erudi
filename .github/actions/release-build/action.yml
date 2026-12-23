@@ -4,9 +4,10 @@ description: >-
   frozen and checked, the app packaged, signed (macOS) and published to the
   tag's draft.
 
-# The one definition of a release build leg. release.yml runs it on each of its
-# legs, after `actions/checkout` with the submodules (a local action is read
-# from the checkout), so no leg can drift from another.
+# The one definition of a release build leg. release.yml (macOS, Windows CPU,
+# Linux CPU) and release-cuda.yml (Windows CUDA, Linux CUDA) run it on each of
+# their legs, after `actions/checkout` with the submodules (a local action is
+# read from the checkout), so no leg can drift from another.
 #
 # A composite action reads no `secrets` and no `matrix`: the leg hands in its
 # matrix values and, on the mac leg alone, the signing and notarization

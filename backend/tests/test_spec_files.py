@@ -240,7 +240,7 @@ def test_release_workflow_rejects_cublas_outside_cuda_bin():
 
 # The release's build legs: each workflow's job checks out and runs the one
 # composite action that holds every step of a leg (.github/actions/release-build).
-_RELEASE_WORKFLOWS = ("release.yml",)
+_RELEASE_WORKFLOWS = ("release.yml", "release-cuda.yml")
 _RELEASE_BUILD = ".github/actions/release-build/action.yml"
 
 

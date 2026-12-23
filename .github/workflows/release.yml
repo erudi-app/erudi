@@ -1,31 +1,42 @@
 name: Release
 
-# Auto-release on a vX.Y.Z tag: each matrix leg builds its PyInstaller backend
-# (native runner — PyInstaller can't cross-compile), compiles the inference binary
-# it needs (Windows/Linux: llama-server from the llama.cpp submodule, both the CPU
-# and the CUDA flavour on the cuda legs; macOS: none, MLX is pip), then
-# electron-builder packages, signs (macOS), and publishes to the SAME GitHub
-# Release (draft). Windows and Linux each ship TWO auto-update channels on the one
-# release: `latest` (the CPU build, universal — runs on every machine) and `cuda`
-# (the GPU build). Each installed app follows the channel baked into its
-# app-update.yml at build time, so a user picks cpu-vs-cuda once at download and
-# then auto-updates within that channel. On every Windows and Linux leg, the cuda
-# legs included, CI starts the bundled CPU inference binary, but it can run no
-# inference (no GPU runner, and the CUDA binaries need an NVIDIA driver to load at
-# all), so a tag publishes a DRAFT that is QA'd on real hardware before promotion
-# (release.yml only builds + publishes the draft — see docs/dev/release-qa-checklist.md).
-# Every step of a leg lives in one composite action, .github/actions/release-build.
+# Auto-release on a vX.Y.Z tag. A tag push runs two workflows that publish to
+# the SAME GitHub Release (draft): this one builds the macOS, Windows CPU and
+# Linux CPU installers (job `build`), release-cuda.yml the two CUDA installers
+# (job `build-cuda`, the slowest compile: about 134 min on Windows, 72 on
+# Linux), so this run, and the quality stage that follows it, never wait for
+# them. Every step of a leg lives in one composite action,
+# .github/actions/release-build, which both jobs run: each leg builds its
+# PyInstaller backend (native runner — PyInstaller can't cross-compile),
+# compiles the inference binary it needs (Windows/Linux: llama-server from the
+# llama.cpp submodule, both the CPU and the CUDA flavour on the cuda legs;
+# macOS: none, MLX is pip), checks the frozen backend, then electron-builder
+# packages, signs (macOS), and publishes to the draft. Windows and Linux each
+# ship TWO auto-update channels on the one release: `latest` (the CPU build,
+# universal — runs on every machine, built here) and `cuda` (the GPU build,
+# release-cuda.yml). Each installed app follows the channel baked into its
+# app-update.yml at build time, so a user picks cpu-vs-cuda once at download
+# and then auto-updates within that channel. On every Windows and Linux leg,
+# the cuda legs included, CI starts the bundled CPU inference binary, but it
+# can run no inference (no GPU runner, and the CUDA binaries need an NVIDIA
+# driver to load at all), so a tag publishes a DRAFT that is QA'd on real
+# hardware before promotion (the release workflows only build + publish the
+# draft — see docs/dev/release-qa-checklist.md).
 #
-# When this run completes, release-quality.yml (`workflow_run`, main's definition)
-# tests the frozen backend inside the draft's installers and annotates the draft
-# (docs/dev/quality-gates.md, "The release stages"). This workflow calls nothing
-# of it: a defect on the quality side can never stop the build legs or the draft.
+# When this run completes, release-quality.yml (`workflow_run`, main's
+# definition) plays its stage `n1` on the frozen backend inside this run's
+# installers and annotates the draft; it plays `cudabundle` once the
+# release-cuda.yml run completes (docs/dev/quality-gates.md, "The release
+# stages"). Neither release workflow calls anything of it: a defect on the
+# quality side can never stop the build legs or the draft.
 on:
   push:
     tags:
       - "v*"
 
-# One release at a time per tag; never cancel a half-published matrix.
+# One release run at a time per tag; never cancel a half-published matrix.
+# release-cuda.yml has a group of its own: a concurrency group spans the
+# repository, and sharing one would hold the CUDA legs behind these.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -35,6 +46,9 @@ permissions:
 
 jobs:
   build:
+    # `build (<variant>)`: the name release_quality.py's gate and the
+    # promotion read.
+    name: build (${{ matrix.variant }})
     strategy:
       fail-fast: false
       matrix:
@@ -52,15 +66,6 @@ jobs:
             release_script: release:win
             llama_build: cpu
             eb_extra_args: ""
-          - os: windows-2022 # x64 CUDA — the `cuda` auto-update channel
-            variant: win-cuda
-            reqs: win-cuda-prod.txt
-            spec: backend.spec
-            release_script: release:win
-            llama_build: cuda
-            # Distinct channel (-> cuda.yml) + distinct artifact name so the two
-            # Windows installers never clobber each other's update feed.
-            eb_extra_args: "-c.publish.channel=cuda -c.nsis.artifactName='${productName}-Setup-${version}-cuda.${ext}'"
           - os: ubuntu-22.04 # x64 CPU — the `latest` (universal) Linux channel
             variant: linux-cpu
             reqs: linux-cpu-prod.txt
@@ -68,13 +73,6 @@ jobs:
             release_script: release:linux
             llama_build: cpu
             eb_extra_args: ""
-          - os: ubuntu-22.04 # x64 CUDA — the `cuda` Linux channel (cuda-linux.yml)
-            variant: linux-cuda
-            reqs: linux-cuda-prod.txt
-            spec: backend.spec
-            release_script: release:linux
-            llama_build: cuda
-            eb_extra_args: "-c.publish.channel=cuda -c.linux.artifactName='${productName}-${version}-cuda.${ext}'"
     runs-on: ${{ matrix.os }}
     steps:
       # A local action is read from the checkout. The submodules: llama.cpp's
