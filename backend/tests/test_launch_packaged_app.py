@@ -487,10 +487,12 @@ def test_run_reports_a_launch_that_cannot_start(tmp_path):
 # close = GET /json/close/<id>, sigterm = SIGTERM, deaf = nothing but a kill.
 # Its page answers `Runtime.evaluate` over a DevTools WebSocket with the window
 # FAKE_WINDOW names: rendered (the default), blank, late (rendered from
-# FAKE_RENDER_DELAY seconds after the start), throws (the evaluation raises).
+# FAKE_RENDER_DELAY seconds after its first read), crashed (the app's error page),
+# throws (the evaluation raises), garbage (a message that is not an object).
+# Each window it serves is appended to `<root>/window-reads.txt`. Its target
+# list puts a DevTools window first, as an open DevTools would.
 _FAKE_APP = """
 import base64, hashlib, http.server, json, os, pathlib, signal, socketserver, sys, threading, time
-T0 = time.monotonic()
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 root = pathlib.Path(os.environ["ERUDI_DATA_ROOT"])
 mode = os.environ["FAKE_MODE"]
@@ -507,12 +509,17 @@ def reply(handler, payload):
     handler.send_header("Content-Length", str(len(body)))
     handler.end_headers()
     handler.wfile.write(body)
+first_read = []
 def window():
     kind = os.environ.get("FAKE_WINDOW", "rendered")
-    late = time.monotonic() - T0 >= float(os.environ.get("FAKE_RENDER_DELAY", "2"))
-    rendered = kind == "rendered" or (kind == "late" and late)
-    return {"url": "file:///app/index.html", "readyState": "complete", "root": True,
-            "children": 1 if rendered else 0}
+    first_read.append(time.monotonic())
+    late = time.monotonic() - first_read[0] >= float(os.environ.get("FAKE_RENDER_DELAY", "2"))
+    rendered = kind in ("rendered", "crashed") or (kind == "late" and late)
+    state = {"url": "file:///app/index.html", "readyState": "complete", "root": True,
+             "children": 1 if rendered else 0, "crashed": kind == "crashed"}
+    with open(root / "window-reads.txt", "a") as handle:
+        handle.write(f"{state['children']}\\n")
+    return state
 def frame(payload, opcode=0x1, fin=True):
     body = payload.encode()
     first = (0x80 if fin else 0) | opcode
@@ -539,6 +546,8 @@ def evaluate(handler):
     else:
         result = {"result": {"type": "object", "value": window()}}
     answer = json.dumps({"id": request["id"], "result": result})
+    if os.environ.get("FAKE_WINDOW") == "garbage":
+        answer = json.dumps([1, 2])
     # An event first, as DevTools may send one, then the answer in two
     # fragments around a ping.
     handler.wfile.write(frame(json.dumps({"method": "Runtime.executionContextCreated"})))
@@ -551,8 +560,13 @@ class Cdp(http.server.BaseHTTPRequestHandler):
         if self.path == "/json/version":
             reply(self, {"Browser": "Chrome/1", "User-Agent": "Mozilla/5.0 Electron/30.0"})
         elif self.path == "/json/list":
-            ws = f"ws://127.0.0.1:{self.server.server_address[1]}/devtools/page/P1"
-            reply(self, [{"id": "P1", "type": "page", "webSocketDebuggerUrl": ws}])
+            base = f"ws://127.0.0.1:{self.server.server_address[1]}/devtools/page"
+            reply(self, [
+                {"id": "D1", "type": "page", "url": "devtools://devtools/bundled/x.html",
+                 "webSocketDebuggerUrl": f"{base}/D1"},
+                {"id": "P1", "type": "page", "url": "file:///app/index.html",
+                 "webSocketDebuggerUrl": f"{base}/P1"},
+            ])
         elif self.path == "/devtools/page/P1":
             evaluate(self)
         elif self.path == "/json/close/P1":
@@ -640,6 +654,7 @@ def test_the_window_is_read_over_the_page_s_devtools_websocket(tmp_path):
         "readyState": "complete",
         "root": True,
         "children": 1,
+        "crashed": False,
     }
 
 
@@ -652,6 +667,9 @@ def test_the_render_wait_returns_once_the_window_holds_an_element(tmp_path, monk
     finally:
         _reap(proc)
     assert result.ok, result.detail
+    # It read the window empty first, then waited for it.
+    reads = (root / "window-reads.txt").read_text().split()
+    assert reads[0] == "0" and reads[-1] == "1"
 
 
 def test_a_window_that_stays_empty_is_reported_with_what_it_shows(tmp_path, monkeypatch):
@@ -675,7 +693,67 @@ def test_an_evaluation_that_throws_is_no_render(tmp_path, monkeypatch):
     finally:
         _reap(proc)
     assert not result.ok
-    assert result.detail == "no page answered (CdpError: Runtime.evaluate threw: Uncaught)"
+    assert result.detail == "the page answered with an exception (Uncaught)"
+
+
+def test_a_message_that_is_not_an_object_is_a_failed_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WINDOW", "garbage")
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        result = launch.wait_for_render(_published_port(root), 1)
+    finally:
+        _reap(proc)
+    assert not result.ok
+    assert result.detail == "no page answered (CdpError: not a DevTools message: [1, 2])"
+
+
+def test_the_app_s_error_page_is_no_render_and_ends_the_wait(tmp_path, monkeypatch):
+    # AppErrorBoundary's page fills #root as the app does: a first render that
+    # crashed must not read as a window that rendered.
+    monkeypatch.setenv("FAKE_WINDOW", "crashed")
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        started = time.monotonic()
+        result = launch.wait_for_render(_published_port(root), 60)
+    finally:
+        _reap(proc)
+    assert not result.ok and result.crashed
+    assert time.monotonic() - started < 30
+    assert result.detail == "#root holds 1 element(s), document complete, at file:///app/index.html"
+
+
+def test_the_expression_looks_for_the_boundary_s_test_id():
+    boundary = (_ROOT / "frontend/src/components/AppErrorBoundary.jsx").read_text(encoding="utf-8")
+    assert 'APP_ERROR_BOUNDARY_TEST_ID = "app-error-boundary"' in boundary
+    assert launch.ERROR_PAGE_SELECTOR == '[data-testid="app-error-boundary"]'
+    assert launch.ERROR_PAGE_SELECTOR in launch.WINDOW_STATE_EXPRESSION
+
+
+def test_the_render_wait_keeps_to_its_bound_when_devtools_does_not_answer():
+    # A DevTools endpoint that accepts and never answers: each read gets what
+    # is left of the bound, not a request timeout of its own.
+    import socket
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        started = time.monotonic()
+        result = launch.wait_for_render(listener.getsockname()[1], 1.0)
+        elapsed = time.monotonic() - started
+    assert not result.ok
+    assert elapsed < 2.0, elapsed
+
+
+def test_the_app_s_page_is_its_file_page_never_a_devtools_window():
+    devtools = {"type": "page", "url": "devtools://x", "webSocketDebuggerUrl": "ws://h:1/d"}
+    dev = {"type": "page", "url": "http://localhost:3000/", "webSocketDebuggerUrl": "ws://h:1/a"}
+    packaged = {"type": "page", "url": "file:///x/index.html", "webSocketDebuggerUrl": "ws://h:1/p"}
+    worker = {"type": "service_worker", "url": "file:///w.js", "webSocketDebuggerUrl": "ws://h:1/w"}
+    assert launch.app_page([devtools, dev, packaged]) is packaged
+    assert launch.app_page([devtools, dev]) is dev
+    assert launch.app_page([devtools, worker]) is None
+    assert launch.app_page([{"type": "page", "url": "file:///x"}]) is None  # no WebSocket
+    assert launch.app_page({"not": "a list"}) is None
 
 
 def test_the_render_wait_gives_up_at_once_when_the_app_has_exited():
@@ -853,6 +931,23 @@ def test_a_window_that_never_renders_fails_the_launch_and_skips_the_command(tmp_
     assert error in text
     # The app is still closed the normal way.
     assert result["shutdown_clean"]
+
+
+def test_a_window_on_the_error_page_fails_the_launch_and_skips_the_command(tmp_path, monkeypatch):
+    command, seen = _command(tmp_path)
+    code, result, summary = _run_main(
+        tmp_path, monkeypatch, "close", command=command, FAKE_WINDOW="crashed"
+    )
+    assert code == 1
+    assert result["render_seconds"] is None
+    assert not seen.exists()
+    [error] = [e for e in result["errors"] if "error page" in e]
+    assert error == (
+        "the window shows the app's error page: its first render crashed "
+        "(#root holds 1 element(s), document complete, at file:///app/index.html); "
+        "the error is in the app log"
+    )
+    assert error in summary.read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a hard kill on Windows")

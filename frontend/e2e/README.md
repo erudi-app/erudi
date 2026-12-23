@@ -15,13 +15,18 @@ per group of specs, each on a fresh data root, through
 `scripts/ci/launch_packaged_app.py`, which waits for the DevTools endpoint,
 for the window to render and for the backend's health, runs the group's specs
 while the app is up, then quits the app and checks its shutdown. The window
-renders when its `#root` holds an element, read in the page over its DevTools
-WebSocket (`Runtime.evaluate`): the loading screen renders without a backend,
-so a window still empty within the DevTools bound of the launch is an app that
-did not come up. The launch fails, its specs do not run, and the error says
+renders when its `#root` holds an element that is not the app's error page,
+read in the app's page (its `file://` page, never a DevTools window) over its
+DevTools WebSocket (`Runtime.evaluate`): the loading screen renders without a
+backend, so a window still empty when the DevTools bound of the launch runs
+out is an app that did not come up, and a window on the error page
+(`data-testid="app-error-boundary"`, `AppErrorBoundary`) is one whose first
+render crashed. The launch fails, its specs do not run, and the error says
 what the window showed (its URL, its document's state, whether `#root`
-exists); the app log printed after it carries the window's console errors
-(`[renderer:console] ERROR`, `frontend/src/utils/rendererConsole.js`). `npm start` and a headless browser are no
+exists, or the exception the page answered with); the app log printed after
+it carries the window's console errors (`[renderer:console] ERROR`,
+`frontend/src/utils/rendererConsole.js`) and the boundary's record of a
+crash. `npm start` and a headless browser are no
 substitute: the specs test what ships.
 
 ## Layout
