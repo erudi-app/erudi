@@ -13,10 +13,19 @@
  * back; taking the live turn back gives back the question and what slipped
  * into it.
  *
+ * A tool step needs a turn that carries tools: a plain conversation carries
+ * none (backend `kb_mode.plan_turn`, #129), so the turns that hold a tool
+ * step run on Knowledge Base assistants of the installed models
+ * (`provisionKnowledgeBaseAssistant`: the calculator and the knowledge-base
+ * search; the mock's `tool-hold` calls the calculator). The turn with no tool
+ * step runs on the plain model.
+ *
  * By the mock's convention (tools/inference-mock/README.md, "The reading
  * rule") a message that slips in carries no directive: the turn's question
  * stays the message the mock reads. Every other message carries one.
  */
+import fs from "node:fs";
+import path from "node:path";
 import {
   carrierText,
   queuedIds,
@@ -28,7 +37,7 @@ import {
 import { HF_FIXTURES } from "./helpers/hfFixtures";
 import { readJournal, releaseHold, waitForHold } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
-import { provisionModel } from "./helpers/provision";
+import { provisionKnowledgeBaseAssistant, provisionModel } from "./helpers/provision";
 import { expect, test } from "./fixtures";
 
 test.describe.configure({ mode: "serial" });
@@ -36,7 +45,10 @@ test.describe.configure({ mode: "serial" });
 const tokens = (n) => Array.from({ length: n }, (_, i) => `tok${i + 1}`).join(" ");
 
 let model = null;
-let strict = null;
+// Knowledge Base assistants of the reference and the strict model: their
+// turns carry tools.
+let tools = null;
+let strictTools = null;
 
 const rows = async (api, id) => (await api.get(`/conversations/${id}`)).messages;
 const queuedBubbles = (page) => page.getByTestId("queued-message");
@@ -77,13 +89,26 @@ function echoedTurn(answer) {
     .map((line) => line.replace(/^#\d+ /, ""));
 }
 
-test("two models installed through the download path, one with a strict template", async ({
+test("two models installed through the download path, one with a strict template, each with an assistant that carries tools", async ({
   api,
+  e2e,
 }) => {
   model = await provisionModel(api);
-  strict = await provisionModel(api, { fixture: HF_FIXTURES.mistral });
-  expect(model.supports_tools).toBe(true);
-  expect(strict.supports_tools).toBe(true);
+  const strict = await provisionModel(api, { fixture: HF_FIXTURES.mistral });
+  const folder = path.join(e2e.dataRoot, "e2e-slipped");
+  fs.mkdirSync(folder, { recursive: true });
+  const notes = path.join(folder, "notes.txt");
+  fs.writeFileSync(notes, "The meeting is on Tuesday at ten, in the blue room.\n");
+  tools = await provisionKnowledgeBaseAssistant(api, model, {
+    name: "Slipped Notes",
+    paths: [notes],
+  });
+  strictTools = await provisionKnowledgeBaseAssistant(api, strict, {
+    name: "Slipped Notes Strict",
+    paths: [notes],
+  });
+  expect(tools.is_attached_to_kb).toBeTruthy();
+  expect(strictTools.is_attached_to_kb).toBeTruthy();
 });
 
 test("a message sent during a tool step slips in after the tool's result (CH-M1)", async ({
@@ -93,7 +118,7 @@ test("a message sent during a tool step slips in after the tool's result (CH-M1)
 }) => {
   const question = "Compute it [MOCK:tool-hold=slip-one][MOCK:echo-history]";
   const slipped = "And say hello";
-  const id = await startConversation(appPage, model.id, question);
+  const id = await startConversation(appPage, tools.id, question);
   await waitForHold(controlDir, "slip-one");
   const [queueId] = await sendWhileHeld(appPage, api, id, [slipped]);
 
@@ -129,7 +154,7 @@ test("two messages are two messages for the model, on a strict template too (CH-
   const question = "Compute twice [MOCK:tool-hold=slip-two][MOCK:echo-history]";
   const first = "First slipped";
   const second = "Second slipped";
-  const id = await startConversation(appPage, strict.id, question);
+  const id = await startConversation(appPage, strictTools.id, question);
   await waitForHold(controlDir, "slip-two");
   await sendWhileHeld(appPage, api, id, [first, second]);
 
@@ -165,7 +190,7 @@ test("Stop after a slip keeps it once and gives the waiting messages back, with 
     "Hold both [MOCK:tool-hold=stop-tool][MOCK:answer-hold=stop-answer][MOCK:tokens=3]";
   const slipped = "I slip in";
   const waiting = ["I wait one", "I wait two"];
-  const id = await startConversation(appPage, model.id, question);
+  const id = await startConversation(appPage, tools.id, question);
   await waitForHold(controlDir, "stop-tool");
   const [slippedId] = await sendWhileHeld(appPage, api, id, [slipped]);
   releaseHold(controlDir, "stop-tool");
@@ -208,7 +233,7 @@ test("a message larger than the whole window never slips in and gets the standar
   const question = "Compute this [MOCK:tool-hold=too-big][MOCK:tokens=2]";
   // Far past the fixture's 4096-token window on its own.
   const huge = `${"lorem ipsum dolor sit amet ".repeat(1200)}[MOCK:tokens=1]`;
-  const id = await startConversation(appPage, model.id, question);
+  const id = await startConversation(appPage, tools.id, question);
   await waitForHold(controlDir, "too-big");
   await sendWhileHeld(appPage, api, id, [huge]);
 
@@ -254,7 +279,7 @@ test("taking the live turn back gives back its question and what slipped into it
   const question =
     "Take me back [MOCK:tool-hold=back-tool][MOCK:answer-hold=back-answer][MOCK:tokens=2]";
   const slipped = "I slipped in before the take-back";
-  const id = await startConversation(appPage, model.id, question);
+  const id = await startConversation(appPage, tools.id, question);
   await waitForHold(controlDir, "back-tool");
   const [slippedId] = await sendWhileHeld(appPage, api, id, [slipped]);
   releaseHold(controlDir, "back-tool");

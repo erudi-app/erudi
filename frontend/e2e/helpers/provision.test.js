@@ -4,6 +4,8 @@ import { createBackendApi } from "./backendApi";
 import { HF_FIXTURES, hfRequests } from "./hfFixtures";
 import {
   DownloadFailedError,
+  KnowledgeBaseFailedError,
+  provisionKnowledgeBaseAssistant,
   provisionModel,
   waitForDownload,
   waitForFinalModel,
@@ -138,6 +140,98 @@ describe("waitForFinalModel", () => {
     const api = createBackendApi(await serve(backend.handler));
     const row = await waitForFinalModel(api, 42, { intervalMs: 5 });
     expect(row.supports_tools_wire).toBe(true);
+  });
+});
+
+/**
+ * A backend whose knowledge-base job goes pending -> indexing -> `terminal`,
+ * for the assistant row `row` it creates from the base model 42.
+ */
+function fakeKnowledgeBase({ terminal = "completed", row = {} } = {}) {
+  const state = { statusPolls: 0, posted: null };
+  const handler = async (req, res) => {
+    if (req.method === "POST" && req.url === "/erudi/knowledge_base/create") {
+      state.posted = await readBody(req);
+      return json(res, 200, { msg: "created", model_id: 43 });
+    }
+    if (req.url === "/erudi/knowledge_base/43/status") {
+      state.statusPolls += 1;
+      const status = state.statusPolls < 3 ? "indexing" : terminal;
+      return json(res, 200, {
+        status,
+        error_message: terminal === "failed" ? "no text" : null,
+        error_code: terminal === "failed" ? "nothing_indexed" : null,
+      });
+    }
+    if (req.url === "/erudi/llms/43") {
+      return json(res, 200, {
+        id: 43,
+        local: 1,
+        is_attached_to_kb: true,
+        supports_tools: true,
+        supports_tools_wire: true,
+        ...row,
+      });
+    }
+    return json(res, 404, { detail: "no" });
+  };
+  return { state, handler };
+}
+
+describe("provisionKnowledgeBaseAssistant", () => {
+  it("creates the assistant from the base model and answers its row once indexed", async () => {
+    const backend = fakeKnowledgeBase();
+    const api = createBackendApi(await serve(backend.handler));
+    const row = await provisionKnowledgeBaseAssistant(
+      api,
+      { id: 42 },
+      { name: "Notes", paths: ["/data/notes.txt"], intervalMs: 5 }
+    );
+    expect(backend.state.posted).toEqual({
+      selectedModel: 42,
+      modelName: "Notes",
+      description: "",
+      paths: ["/data/notes.txt"],
+    });
+    expect(backend.state.statusPolls).toBe(3);
+    expect(row).toMatchObject({ id: 43, is_attached_to_kb: true });
+  });
+
+  it("fails at once on a failed job, with its code", async () => {
+    const backend = fakeKnowledgeBase({ terminal: "failed" });
+    const api = createBackendApi(await serve(backend.handler));
+    const error = await provisionKnowledgeBaseAssistant(
+      api,
+      { id: 42 },
+      { name: "Notes", paths: ["/x"], intervalMs: 5 }
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(KnowledgeBaseFailedError);
+    expect(error.message).toContain("nothing_indexed");
+  });
+
+  it("fails when the assistant would not carry tools: its turns would have no tool step", async () => {
+    const backend = fakeKnowledgeBase({ row: { supports_tools_wire: null } });
+    const api = createBackendApi(await serve(backend.handler));
+    await expect(
+      provisionKnowledgeBaseAssistant(api, { id: 42 }, { name: "N", paths: ["/x"], intervalMs: 5 })
+    ).rejects.toThrow(/supports_tools_wire/);
+  });
+
+  it("gives up after its timeout, naming the assistant", async () => {
+    const api = createBackendApi(
+      await serve(async (req, res) =>
+        req.method === "POST"
+          ? json(res, 200, { model_id: 44 })
+          : json(res, 200, { status: "indexing" })
+      )
+    );
+    await expect(
+      provisionKnowledgeBaseAssistant(
+        api,
+        { id: 42 },
+        { name: "N", paths: ["/x"], timeoutMs: 50, intervalMs: 5 }
+      )
+    ).rejects.toThrow(/assistant 44/);
   });
 });
 

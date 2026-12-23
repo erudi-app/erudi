@@ -19,31 +19,31 @@ substitute: the specs test what ships.
 
 ## Layout
 
-| Path                      | What it is                                                                       |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root            |
-| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`       |
-| `fixtures.js`             | the `test` and `expect` every spec imports (below)                               |
-| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed           |
-| `boot.spec.js`            | the app boots on a fresh data root and shows the Models page from what it ships  |
-| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install  |
-| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded           |
-| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop |
-| `slipped.spec.js`         | messages slipped into an answer at its tool step, on a strict template too       |
-| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out |
-| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction  |
-| `helpers/environment.js`  | the app under test, from the launcher's environment                              |
-| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                |
-| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection, the app window                        |
-| `helpers/backendApi.js`   | a small client for the backend the app spawned                                   |
-| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                  |
-| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                           |
-| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities  |
-| `helpers/provision.js`    | a model installed through the real download path, for specs that need one        |
-| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns      |
-| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                     |
-| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                 |
-| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright |
+| Path                      | What it is                                                                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root                                                                    |
+| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`                                                               |
+| `fixtures.js`             | the `test` and `expect` every spec imports (below)                                                                                       |
+| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed                                                                   |
+| `boot.spec.js`            | the app boots on a fresh data root and shows the Models page from what it ships                                                          |
+| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install                                                          |
+| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded                                                                   |
+| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop                                                         |
+| `slipped.spec.js`         | messages slipped into an answer at its tool step (on Knowledge Base assistants), on a strict template too                                |
+| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out                                                         |
+| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction                                                          |
+| `helpers/environment.js`  | the app under test, from the launcher's environment                                                                                      |
+| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                                                                        |
+| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection, the app window                                                                                |
+| `helpers/backendApi.js`   | a small client for the backend the app spawned                                                                                           |
+| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                                                                          |
+| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                                                                                   |
+| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities                                                          |
+| `helpers/provision.js`    | a model installed through the real download path, and a Knowledge Base assistant of it (a turn with tool steps), for specs that need one |
+| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns                                                              |
+| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                                                                             |
+| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                                                                         |
+| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright                                                         |
 
 ## Groups
 
@@ -309,13 +309,32 @@ the job completes, none left `null`), checks those capabilities against the
 fixture's and answers the row: its `id` to chat with, its `link`
 (`<data root>/data/models/<id>`). The default `timeoutMs` is 120 s.
 
-| Fixture (`HF_FIXTURES`) | Repository                                                         | Capabilities                                                                             |
-| ----------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `reference`             | `erudi-e2e/Erudi-Fixture-Template-GGUF`: the `template` GGUF       | tools, wire tools, no vision                                                             |
-| `vision`                | `erudi-e2e/Erudi-Fixture-Vision-GGUF`: the model and its projector | tools, wire tools, vision                                                                |
-| `slow`                  | `erudi-e2e/Erudi-Fixture-Slow-GGUF`: the model padded to 12 MiB    | as `reference`; its transfer holds on `SLOW_HOLD_TOKEN` (`hf-slow`) past its first range |
-| `rateLimited`           | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF`                         | as `reference`; its weights answer 429 once, then are served                             |
-| `mlx`                   | `erudi-e2e/Erudi-Fixture-MLX`                                      | for an app on the MLX engine; the CPU engine's search does not list it                   |
+| Fixture (`HF_FIXTURES`) | Repository                                                               | Capabilities                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `reference`             | `erudi-e2e/Erudi-Fixture-Template-GGUF`: the `template` GGUF             | tools, wire tools, no vision                                                                             |
+| `vision`                | `erudi-e2e/Erudi-Fixture-Vision-GGUF`: the model and its projector       | tools, wire tools, vision                                                                                |
+| `mistral`               | `erudi-e2e/Erudi-Fixture-Mistral-GGUF`: the strict Mistral v0.3 template | tools, wire tools, no vision; an empty answer before a user message after another or after a tool result |
+| `slow`                  | `erudi-e2e/Erudi-Fixture-Slow-GGUF`: the model padded to 12 MiB          | as `reference`; its transfer holds on `SLOW_HOLD_TOKEN` (`hf-slow`) past its first range                 |
+| `rateLimited`           | `erudi-e2e/Erudi-Fixture-RateLimited-GGUF`                               | as `reference`; its weights answer 429 once, then are served                                             |
+| `mlx`                   | `erudi-e2e/Erudi-Fixture-MLX`                                            | for an app on the MLX engine; the CPU engine's search does not list it                                   |
+
+A plain conversation carries no tool (the backend's `kb_mode.plan_turn`), so a
+turn the mock answers with a tool step (`tool=`, `tool-hold`) runs on a
+Knowledge Base assistant of an installed model, built the way the Create
+Assistant page builds it:
+
+```js
+const assistant = await provisionKnowledgeBaseAssistant(api, model, {
+  name: "Notes",
+  paths: [notesFile], // absolute paths, for example under e2e.dataRoot
+});
+```
+
+It posts `POST /knowledge_base/create`, waits for the job to be `completed`
+(a failed one throws `KnowledgeBaseFailedError`, with its code) and answers the
+assistant's row, after checking it carries tools (`supports_tools` and
+`supports_tools_wire`, inherited from the base): its turns get the calculator
+and the knowledge-base search.
 
 The slow model is the one for a download in progress: `waitForHold(controlDir,
 SLOW_HOLD_TOKEN)` answers once the first blocks are counted, and
