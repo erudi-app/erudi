@@ -453,7 +453,14 @@ launches the packaged app itself on each leg (`scripts/ci/launch_packaged_app.py
 `--remote-debugging-port=0`, a throwaway `ERUDI_DATA_ROOT`, Xvfb on Linux), waits for
 `/json/version`, for the window to render (an element in its `#root`) and for the
 backend's health route, quits the app the way the OS does (page close, SIGTERM) and reports the durations in the job summary; its logs are uploaded for 7 days
-when it fails. On Windows it also installs a pinned
+when it fails. The Playwright end-to-end suite (`frontend/e2e`) then runs on the
+Windows and Linux legs: on Windows a failed group fails the leg and blocks the
+merge, on Linux it is advisory. A failed group says what happened in an
+annotation and in the job summary, and the `e2e-failure-<OS>` artifact keeps its
+logs and Playwright traces for 7 days (`frontend/e2e/README.md`, "In CI"). When
+the merge queue drops a pull request on such a failure, read it first; a failure
+that does not reproduce is re-run from the pull request's failed job, then the
+pull request is queued again. On Windows it also installs a pinned
 published release (v1.1.2) and updates it with the installer it just built. You cannot
 reproduce it in one command, but it is the gate most likely to catch a packaging
 or dependency change, so expect it to run for a while after you mark a pull

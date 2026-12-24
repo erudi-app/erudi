@@ -520,11 +520,17 @@ up a keychain prompt (deny one already on screen).
 
 `app-build-smoke.yml` runs the suite on its Windows and Linux legs, on every
 pull request ready for review and in the merge queue, right after the bare
-launch step and before "Update over v1.1.2". No macOS step runs it there. The
-step is advisory (`continue-on-error`): its outcome never blocks a merge, and no
-check of its own is added. Its timeout is computed from the groups' budgets
+launch step and before "Update over v1.1.2". No macOS step runs it there. On
+Windows it gates (`run_e2e_suite.py run --gate`): a failed group fails the
+Windows leg, a required check, so it blocks the merge. On Linux, whose leg is
+advisory, the step is advisory too (`continue-on-error`). No check of its own is
+added. The suite runs no retry (`retries: 0`): when the merge queue drops a pull
+request on a group that fails, read the failure first; one that does not
+reproduce is re-run from the pull request's failed job, then the pull request is
+queued again. Its timeout is computed from the groups' budgets
 ([Budgets](#budgets)). When it fails, the job summary shows each group and
-test, one warning annotation per failed group says what happened (not run for
+test, one annotation per failed group (an error on Windows, a warning on
+Linux) says what happened (not run for
 lack of time, did not come up, timed out, failed, closed badly), and the
 `e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
 journal, the results and the Playwright traces for 7 days.

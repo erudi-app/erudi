@@ -3,7 +3,8 @@
 The groups manifest (frontend/e2e/groups.json) is held to the spec files on
 disk; the runner is driven against the fake app of test_launch_packaged_app.py
 with a stand-in for `playwright test`; the workflow step that calls it is held
-to its advisory shape and to a timeout that covers its worst case.
+to its shape (gating on Windows, advisory on Linux) and to a timeout that
+covers its worst case.
 """
 
 import importlib.util
@@ -548,11 +549,10 @@ def test_the_workflow_reads_the_repository_only():
     assert _workflow()["permissions"] == {"contents": "read"}
 
 
-def test_the_e2e_step_is_advisory_on_windows_and_linux_and_before_the_update():
+def test_the_e2e_step_runs_on_windows_and_linux_before_the_update():
     steps = _steps()
     names = [s.get("name") for s in steps]
     step = _step("e2e")
-    assert step["continue-on-error"] is True
     assert step["if"] == "runner.os != 'macOS'"
     run = step["run"]
     assert "scripts/ci/run_e2e_suite.py run" in run
@@ -749,13 +749,19 @@ def test_e2e_failure_uploads_its_logs_journal_and_traces_for_seven_days():
     assert "frontend/e2e/test-results/" in path
 
 
-def test_e2e_failure_is_annotated_without_failing_the_job():
+def test_the_suite_gates_the_windows_leg_and_advises_on_linux():
+    # A blank packaged window passed six merges unseen while the suite was
+    # advisory everywhere: on Windows, the required leg, it now fails the job.
+    e2e = _step("e2e")
+    assert e2e["continue-on-error"] == "${{ runner.os == 'Linux' }}"
+    assert "advisory" not in e2e["name"]
+    assert 'GATE="--gate"' in e2e["run"] and "$GATE" in e2e["run"]
     (note,) = [s for s in _steps() if "run_e2e_suite.py annotate" in str(s.get("run", ""))]
-    # `outcome`, not `conclusion`: continue-on-error turns the failed step's
-    # conclusion into success, its outcome stays failure.
+    # `outcome`, not `conclusion`: continue-on-error turns the failed Linux
+    # step's conclusion into success, its outcome stays failure.
     assert _after_e2e_failure(note)
     assert note["continue-on-error"] is True
-    assert _step("e2e")["continue-on-error"] is True
+    assert "$GATE" in note["run"]
 
 
 def test_the_smoke_gate_packages_the_app_with_the_smoke_marker():
