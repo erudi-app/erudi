@@ -45,10 +45,11 @@ ACTIVE_STATUSES = ("requested", "queued", "pending", "waiting", "in_progress")
 
 
 class ApiError(Exception):
-    def __init__(self, detail: str, infra: bool):
+    def __init__(self, detail: str, infra: bool, status: int | None = None):
         super().__init__(detail)
         self.detail = detail
         self.infra = infra
+        self.status = status  # the HTTP status, None for a transport failure
 
 
 class ReleaseApi:
@@ -94,7 +95,9 @@ class ReleaseApi:
                 return sink(response) if sink else response.read()
         except urllib.error.HTTPError as exc:
             infra = exc.code == 429 or exc.code >= 500
-            raise ApiError(f"{what}: HTTP {exc.code} {exc.reason}", infra=infra) from exc
+            raise ApiError(
+                f"{what}: HTTP {exc.code} {exc.reason}", infra=infra, status=exc.code
+            ) from exc
         except (
             urllib.error.URLError,
             ConnectionError,
@@ -197,12 +200,30 @@ class ReleaseApi:
                 break
         return jobs
 
+    def run(self, run_id: int) -> dict:
+        """A workflow run: its status, attempt, event, head commit and pull requests."""
+        return self._json("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}")
+
+    def pull_head_sha(self, number: int) -> str | None:
+        """The commit a pull request's head is at now."""
+        pull = self._json("GET", f"/repos/{self.repo}/pulls/{int(number)}")
+        return ((pull or {}).get("head") or {}).get("sha")
+
     def job_annotations(self, job_id: int) -> list[dict]:
         """The check-run annotations of a job (a job's id is its check run's)."""
-        batch = self._json(
-            "GET", f"/repos/{self.repo}/check-runs/{int(job_id)}/annotations?per_page={PER_PAGE}"
-        )
-        return batch if isinstance(batch, list) else []
+        found: list[dict] = []
+        for page in range(1, MAX_PAGES + 1):
+            batch = self._json(
+                "GET",
+                f"/repos/{self.repo}/check-runs/{int(job_id)}/annotations"
+                f"?per_page={PER_PAGE}&page={page}",
+            )
+            if not isinstance(batch, list):
+                break
+            found.extend(batch)
+            if len(batch) < PER_PAGE:
+                break
+        return found
 
     def rerun_failed_jobs(self, run_id: int) -> None:
         """Re-run the failed and cancelled jobs of a run, and the jobs that need them."""
