@@ -767,7 +767,10 @@ compaction resolves its model (which spawns the child and waits for it to answer
 tens of seconds) through `run_load_detached` (`base_engine.py`): a request stopped meanwhile
 (the Stop button, a closed window) leaves at once, so the interrupted answer is written and the
 lock released, and the load finishes in the background, registered as
-`BaseEngine._pending_load`. Whoever acquires the lock next settles it before doing anything
+`BaseEngine._pending_load`. The load reads no database row: it is handed the model's id and
+weights folder (`ModelRef`), read from the row before it starts, because a load left running
+ends after its request's session closed, and the commit of the interrupted answer expired its
+rows. Whoever acquires the lock next settles it before doing anything
 (`settle_pending_load`): a holder of the same model (same id or same weights folder) waits for
 it, cancellably, and then finds the child up, so a message sent right after a Stop pays only
 the rest of the load; a holder of another model stops it; the Unload button and a model delete

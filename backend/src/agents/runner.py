@@ -3234,11 +3234,14 @@ class AgentRunner:
                 # Resolving the chat model loads the child when it is not up.
                 # A Stop during the load leaves at once (the interrupted
                 # answer is written now) and the load finishes in the
-                # background for the next turn (#818).
+                # background for the next turn (#818). It is handed the
+                # model's plain id and folder, never the row: by the time a
+                # load left running ends, the stopped request's session is
+                # closed and its rows expired.
                 model = await run_load_detached(
                     functools.partial(
                         build_chat_model,
-                        llm,
+                        turn_model,
                         temperature=params.temperature,
                         top_p=params.top_p,
                         max_tokens=params.max_tokens,
@@ -3995,7 +3998,7 @@ class AgentRunner:
                 model = await run_load_detached(
                     functools.partial(
                         build_chat_model,
-                        llm,
+                        title_model,
                         temperature=temperature,
                         top_p=top_p,
                         max_tokens=max_tokens,
@@ -4181,7 +4184,7 @@ class AgentRunner:
                     model = await run_load_detached(
                         functools.partial(
                             build_chat_model,
-                            llm,
+                            compact_model,
                             temperature=params.temperature,
                             top_p=params.top_p,
                             max_tokens=params.max_tokens,
@@ -4859,7 +4862,7 @@ class AgentRunner:
         summary_max_tokens = summary_cap(working_window) if known else params.max_tokens
         summary_model = await run_in_threadpool(
             build_chat_model,
-            llm,
+            ModelRef.of(llm),
             temperature=params.temperature,
             top_p=params.top_p,
             max_tokens=summary_max_tokens,

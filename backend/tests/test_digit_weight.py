@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import HumanMessage
 
+from src.engines.base_engine import ModelRef
 from src.agents.output_budget import compute_output_budget
 from src.agents.token_accounting import (
     DIGIT_TOKENS,
@@ -150,7 +151,7 @@ def test_the_factory_hands_the_digit_weight_to_the_client(monkeypatch, tmp_path)
         name = "x"
 
     monkeypatch.setattr(config, "LLM_Engine", _Engine)
-    client = build_chat_model(_Llm(), temperature=0.1, top_p=0.9, max_tokens=8)
+    client = build_chat_model(ModelRef.of(_Llm()), temperature=0.1, top_p=0.9, max_tokens=8)
     assert client.digit_tokens == 1.0
 
 

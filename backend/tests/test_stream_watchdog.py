@@ -24,6 +24,7 @@ import inspect
 
 import pytest
 
+from src.engines.base_engine import ModelRef
 from src.agents import chat_model as chat_model_module
 from src.agents.chat_model import (
     FIRST_CHUNK_CEILING_S,
@@ -372,7 +373,7 @@ class _WindowedEngine(_IdentityEngine):
 def test_build_chat_model_returns_the_watchdog_subclass_with_langchains_knob_off(monkeypatch):
     monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
 
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
 
     assert isinstance(chat, erudi_chat_openai_class())
     # langchain's uniform per-chunk timeout must be OFF: ours replaces it.
@@ -384,7 +385,7 @@ def test_build_chat_model_carries_the_engines_allocated_window(monkeypatch):
     # window it reads is the loaded child's -- fresh across model swaps.
     monkeypatch.setattr(config, "LLM_Engine", _WindowedEngine)
 
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
 
     assert chat.effective_context_tokens == 40_960
 
@@ -392,7 +393,7 @@ def test_build_chat_model_carries_the_engines_allocated_window(monkeypatch):
 def test_build_chat_model_without_a_window_probe_keeps_the_window_unknown(monkeypatch):
     monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
 
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
 
     assert chat.effective_context_tokens is None
 

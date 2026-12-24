@@ -15,6 +15,7 @@ import time
 import pytest
 from langchain_core.messages import HumanMessage
 
+from src.engines.base_engine import ModelRef
 from src.agents.chat_model import erudi_chat_openai_class
 from src.agents.model_factory import build_chat_model
 from src.core import config
@@ -215,7 +216,7 @@ def test_the_factory_binds_the_hook_to_the_handle_captured_at_build_time(monkeyp
     monkeypatch.setattr(_HandleEngine, "_model", built_for)
     monkeypatch.setattr(config, "LLM_Engine", _HandleEngine)
 
-    client = build_chat_model(_Llm(), temperature=0.5, top_p=0.9, max_tokens=64)
+    client = build_chat_model(ModelRef.of(_Llm()), temperature=0.5, top_p=0.9, max_tokens=64)
 
     # The engine swapped children since the build: the late finalizer must
     # still flag the child the stream ran against, never the new one.

@@ -1027,7 +1027,9 @@ callback and never reaches the next holder.
 A model load is the opposite case: it is never awaited shielded. The runner resolves its
 model through `run_load_detached` (`base_engine.py`), so a turn, a title or a manual
 compaction stopped while the child loads leaves at once and the load finishes in the
-background as `BaseEngine._pending_load`; the next lock acquirer settles it right after the
+background as `BaseEngine._pending_load` (`build_chat_model` takes the model's id and weights
+folder as a `ModelRef`, never its database row, which the stopped request's session no longer
+holds when the load ends); the next lock acquirer settles it right after the
 reset drain (`settle_pending_load`): it waits for a load of its own model (by id or weights
 folder), stops a load of another one, and an unload or a delete of the loading model stops it.
 The stop is a `threading.Event` the load's worker thread reads through a context variable

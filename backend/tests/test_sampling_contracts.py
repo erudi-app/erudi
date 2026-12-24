@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import status
 
+from src.engines.base_engine import ModelRef
 from src.agents import runner as agent_runner
 from src.core import config
 from src.database import generation_hints as gh
@@ -526,7 +527,7 @@ class TestReasoningEffortReachesTheRequestBody:
 
         monkeypatch.setattr(config, "LLM_Engine", _WireEngine)
         return build_chat_model(
-            SimpleNamespace(id=1, name="M", link="/models/m", param_size=7.0),
+            ModelRef(1, "/models/m"),
             temperature=0.3,
             top_p=0.8,
             max_tokens=12,

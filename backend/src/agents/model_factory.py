@@ -33,6 +33,8 @@ from src.database.generation_hints import (
 if TYPE_CHECKING:
     from langchain_openai import ChatOpenAI
 
+    from src.engines.base_engine import ModelRef
+
 # Sampling controls the bare OpenAI wire schema lacks but local models need to
 # avoid degenerate repetition loops. These mirror the pre-LangChain engine
 # defaults: the hand-rolled path passed repetition_penalty=1.2 +
@@ -46,7 +48,7 @@ DEFAULT_REPETITION_CONTEXT_SIZE = FALLBACK_REPETITION_CONTEXT_SIZE
 
 
 def build_chat_model(
-    llm,
+    model: ModelRef,
     *,
     temperature: float,
     top_p: float,
@@ -62,11 +64,17 @@ def build_chat_model(
     record_usage: bool = False,
     call_log_label: Optional[str] = None,
 ) -> ChatOpenAI:
-    """Resolve the engine child for ``llm`` and wrap it as a ``ChatOpenAI``.
+    """Resolve the engine child for ``model`` and wrap it as a ``ChatOpenAI``.
 
     SYNC and potentially slow: ``get_model_and_tokenizer`` spawns/probes the
     child server under the engine lock, so call this via ``run_in_threadpool``
     from async code (the agent runner does).
+
+    ``model`` is the model's id and weights folder (``ModelRef``), plain
+    values read from its row by the caller, never the row itself: a load
+    whose request was stopped (``run_load_detached``) goes on after that
+    request's database session closed and its rows expired, so a row read
+    here would raise ``DetachedInstanceError`` once the child is up.
 
     The ``model`` field MUST go through the engine's ``_payload_model_value`` —
     mlx_vlm.server resolves it via ``get_cached_model(request.model)`` so MLX
@@ -112,7 +120,7 @@ def build_chat_model(
     chat_openai_class = erudi_chat_openai_class()
 
     engine = config.LLM_Engine
-    handle, _tokenizer = engine.get_model_and_tokenizer(llm.id, llm.link)
+    handle, _tokenizer = engine.get_model_and_tokenizer(model.llm_id, model.link)
     model_field = engine._payload_model_value(handle)
 
     # The ALLOCATED window of the child just resolved (llama-server: read from
@@ -142,7 +150,7 @@ def build_chat_model(
     # processor configuration, or its llama.cpp projector): the output budget,
     # the first-chunk budget and the request stamp count each image at it.
     rule_of = getattr(engine, "image_token_rule", None)
-    image_pricer = ImagePricer(rule_of(llm.link) if callable(rule_of) and llm.link else None)
+    image_pricer = ImagePricer(rule_of(model.link) if callable(rule_of) and model.link else None)
 
     # Extra sampling params absent from the OpenAI wire schema. mlx_vlm.server reads
     # the HF names natively; llama.cpp engines translate them to their wire names

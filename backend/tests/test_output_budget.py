@@ -15,6 +15,7 @@ section is that pin.
 import pytest
 from langchain_core.messages import HumanMessage
 
+from src.engines.base_engine import ModelRef
 from src.agents.chat_model import estimate_prompt_tokens as byte_bound_estimate
 from src.agents.output_budget import (
     MARGIN_FLOOR_TOKENS,
@@ -531,7 +532,7 @@ def test_the_factory_stamps_both_the_allocated_and_working_windows(monkeypatch):
         staticmethod(lambda engine: SimpleNamespace(tokens_at_ceiling=lambda: 8000)),
     )
 
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
 
     assert chat.effective_context_tokens == 40_960
     assert chat.working_context_tokens == 8000
@@ -819,7 +820,7 @@ def test_the_factory_streams_usage_and_carries_the_kb_text_and_the_retry_flag(mo
 
     monkeypatch.setattr(config, "LLM_Engine", _Engine)
 
-    default = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    default = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
     assert default.auto_output_budget is True
     assert default.stream_usage is True
     assert default._should_stream_usage() is True
@@ -827,7 +828,7 @@ def test_the_factory_streams_usage_and_carries_the_kb_text_and_the_retry_flag(mo
     assert default.preflight_retry is True
 
     summary = build_chat_model(
-        _Llm(),
+        ModelRef.of(_Llm()),
         temperature=0.3,
         top_p=0.8,
         max_tokens=55,

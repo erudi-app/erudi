@@ -20,6 +20,7 @@ import threading
 
 import pytest
 
+from src.engines.base_engine import ModelRef
 from src.engines import memory_observations, process_footprint
 from src.engines.memory_budget import MemoryBudget
 from src.engines.mlx_engine import MLX_Engine
@@ -459,9 +460,9 @@ def test_only_the_conversation_client_announces_its_calls_and_pushes_usage(monke
 
     monkeypatch.setattr(config, "LLM_Engine", _Engine)
     conversation = build_chat_model(
-        _Llm(), temperature=0.1, top_p=0.9, max_tokens=8, record_usage=True
+        ModelRef.of(_Llm()), temperature=0.1, top_p=0.9, max_tokens=8, record_usage=True
     )
-    title = build_chat_model(_Llm(), temperature=0.1, top_p=0.9, max_tokens=8)
+    title = build_chat_model(ModelRef.of(_Llm()), temperature=0.1, top_p=0.9, max_tokens=8)
 
     assert title.call_start_hook is None
     conversation.call_start_hook(42)
