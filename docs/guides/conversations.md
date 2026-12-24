@@ -2946,11 +2946,15 @@ active engine's wire (`supports_tools` and `supports_tools_wire is True`) — th
 Knowledge Base turns. A systematic-KB turn stays zero-tool whatever the toggle says.
 
 When the tool is gated in, it is exposed whether or not the machine is online: an offline turn gets
-the tool's explicit failure text instead of a silently missing tool. A search that found nothing is
-no failure: the model reads `No results found for this query.` and `backend.log` has the tool's
-`returned 0 result(s)` INFO line (ddgs ends such a search on a `DDGSException` that holds no
-engine's error, which the tool reads as an empty result). A failed search (offline, a timeout, a
-rate limit, an engine's error) is one WARNING, with the traceback only for an unexpected cause.
+the tool's explicit failure text instead of a silently missing tool. A search that returned
+nothing is no failure: ddgs ends it on a `DDGSException` that holds no engine's error, which the
+tool reads as an empty result, with one INFO line (`ddgs returned nothing for this query (no result,
+or the engines may have refused it)`) and its `returned 0 result(s)` line. ddgs cannot tell a search
+nothing matched from one every engine refused or let time out (an engine that answers non-200
+records no error, and one that times out is dropped), so the model reads `The search engines
+returned nothing for this query (they may have refused it).`, never that nothing exists. A search
+ddgs ends on an error (offline, its own timeout or rate-limit exception, an engine's recorded error)
+is one WARNING, with the traceback only for an unexpected cause.
 
 On a Knowledge Base assistant's agentic turn, a `web_search` call made before the turn searched the
 documents searches the Knowledge Base first with the same query, and the call's result carries both

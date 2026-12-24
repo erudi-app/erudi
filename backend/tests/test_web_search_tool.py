@@ -194,17 +194,21 @@ class TestWebSearchTool:
         assert "Python 3.13 released" in out
         assert "https://www.python.org" in out
 
-    async def test_empty_results_returns_no_results_text(self, monkeypatch):
+    async def test_empty_results_never_claim_that_nothing_exists(self, monkeypatch):
         monkeypatch.setattr("src.agents.tools._run_ddgs_text", lambda q, n: [])
         out = await web_search.coroutine(query="xyzzy", runtime=_runtime(_ctx()))
-        assert out == "No results found for this query."
+        assert (
+            out == "The search engines returned nothing for this query (they may have refused it)."
+        )
 
     async def test_a_search_that_found_nothing_is_an_empty_result_not_a_failure(
         self, monkeypatch, caplog
     ):
         """ddgs raises a bare ``DDGSException("No results found.")`` when no
-        engine found anything and none failed: the tool reads it as an empty
-        result, one INFO line, no WARNING and no traceback."""
+        engine returned a result and none recorded an error -- which includes
+        engines that refused (a non-200 answer is no recorded error) or timed
+        out: an empty result, said at INFO as possibly refused, no WARNING,
+        no traceback, and never read as proof that nothing exists."""
 
         class _NothingFound:
             def __init__(self, timeout):
@@ -217,9 +221,13 @@ class TestWebSearchTool:
         with caplog.at_level(logging.INFO, logger="erudi"):
             out = await web_search.coroutine(query="xyzzy", runtime=_runtime(_ctx()))
 
-        assert out == "No results found for this query."
+        assert (
+            out == "The search engines returned nothing for this query (they may have refused it)."
+        )
         assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
-        assert any("returned 0 result(s)" in r.getMessage() for r in caplog.records)
+        (said,) = [r for r in caplog.records if "ddgs returned nothing" in r.getMessage()]
+        assert said.levelno == logging.INFO and said.exc_info is None
+        assert "engines may have refused" in said.getMessage()
 
     async def test_an_engine_error_ddgs_ends_on_is_still_a_failure(self, monkeypatch):
         class _EngineFailed:

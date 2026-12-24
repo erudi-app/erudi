@@ -147,7 +147,12 @@ WEB_SEARCH_OVERALL_TIMEOUT_S = 20
 # Locked error contract (#310): every failure text starts with this exact
 # prefix; the tail names the cause. The tool NEVER raises.
 WEB_SEARCH_ERROR_PREFIX = "Error during Web Search: "
-_WEB_NO_RESULTS_TEXT = "No results found for this query."
+# What the model reads of a search that returned nothing. ddgs cannot tell
+# "nothing matched" from "every engine refused" (a non-200 answer or a
+# timeout leaves no error behind), so the text never says nothing exists.
+_WEB_NO_RESULTS_TEXT = (
+    "The search engines returned nothing for this query (they may have refused it)."
+)
 # The rate-limited failure's cause, then its advice to the user (which a
 # later turn's copy drops, ``past_result_text``).
 WEB_RATE_LIMITED_FACT = "search engines are rate-limiting requests"
@@ -262,11 +267,15 @@ def _run_ddgs_text(query: str, max_results: int) -> list:
     search, never at boot. ``backend="auto"`` lets ddgs fail over across
     engines when one blocks/throttles.
 
-    A search that found nothing is an empty list: ddgs raises a bare
-    ``DDGSException`` (``"No results found."``) when no engine returned a
-    result and none failed. One that holds an engine's error (in its
-    arguments or its chain), and its ``TimeoutException`` and
-    ``RatelimitException``, are failures and propagate.
+    A search that returned nothing is an empty list, said at INFO: ddgs
+    raises a bare ``DDGSException`` (``"No results found."``) when no engine
+    returned a result and none recorded an error. That covers a search
+    nothing matched, and also one every engine refused or let time out
+    (ddgs 9.15: an engine that answers non-200 returns None without an error,
+    and a timed-out one is dropped), which ddgs cannot tell apart. One that
+    holds an engine's error (in its arguments or its chain), and its
+    ``TimeoutException`` and ``RatelimitException``, are failures and
+    propagate.
     """
     from ddgs import DDGS
     from ddgs.exceptions import DDGSException
@@ -282,6 +291,10 @@ def _run_ddgs_text(query: str, max_results: int) -> list:
             or any(isinstance(arg, BaseException) for arg in exc.args)
         )
         if type(exc) is DDGSException and not engine_error:
+            logger.info(
+                "web_search: ddgs returned nothing for this query "
+                "(no result, or the engines may have refused it)"
+            )
             return []
         raise
 
