@@ -266,12 +266,8 @@ def note_stopped_questions(messages, stopped_ids: Optional[frozenset] = None) ->
     ids = stopped_question_ids(messages) if stopped_ids is None else stopped_ids
     if not ids:
         return messages
-    return [
-        _with_stopped_note(m)
-        if getattr(m, "type", None) == "human" and getattr(m, "id", None) in ids
-        else m
-        for m in messages
-    ]
+    # The ids are user messages' only (``stopped_question_ids``).
+    return [_with_stopped_note(m) if getattr(m, "id", None) in ids else m for m in messages]
 
 
 class _StoppedQuestionNoteMiddleware(AgentMiddleware):
