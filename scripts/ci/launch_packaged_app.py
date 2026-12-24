@@ -556,7 +556,11 @@ def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
         except PageException as error:
             state, exception = None, str(error)
         except (CdpError, OSError, ValueError) as error:
-            state, exception = None, None
+            # A read that fails keeps what the previous one saw: the last read
+            # before the deadline gets what is left of it and can run out of
+            # time on a loaded runner, and the failure must still say what the
+            # window showed. Without an earlier read, this read's error is it.
+            exception = None
             detail = f"{type(error).__name__}: {error}"
         time.sleep(max(0.0, min(RENDER_POLL_SECONDS, deadline - time.monotonic())))
 

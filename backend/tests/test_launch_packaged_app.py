@@ -676,9 +676,44 @@ def test_a_window_that_stays_empty_is_reported_with_what_it_shows(tmp_path, monk
     monkeypatch.setenv("FAKE_WINDOW", "blank")
     proc, root = _fake_app(tmp_path, "close")
     try:
-        result = launch.wait_for_render(_published_port(root), 1)
+        # Long enough for a loaded Windows runner to answer a first read.
+        result = launch.wait_for_render(_published_port(root), 3)
     finally:
         _reap(proc)
+    assert not result.ok
+    assert result.detail == (
+        "#root holds 0 element(s), document complete, at file:///app/index.html"
+    )
+
+
+def test_a_read_that_runs_out_of_time_keeps_what_the_window_showed(monkeypatch):
+    # The last read before the deadline gets what is left of the bound and can
+    # run out of time on a loaded runner: the failure still says what the
+    # earlier read saw, not "no page answered".
+    reads = iter(
+        [
+            {
+                "root": True,
+                "children": 0,
+                "readyState": "complete",
+                "url": "file:///app/index.html",
+            },
+            launch.CdpError("the DevTools request ran out of time"),
+        ]
+    )
+
+    def window_state(port, timeout):
+        read = next(reads, None)
+        if read is None:
+            time.sleep(timeout)
+            raise launch.CdpError("the DevTools request ran out of time")
+        if isinstance(read, Exception):
+            raise read
+        return read
+
+    monkeypatch.setattr(launch, "window_state", window_state)
+    monkeypatch.setattr(launch, "RENDER_POLL_SECONDS", 0.05)
+    result = launch.wait_for_render(1, 0.5)
     assert not result.ok
     assert result.detail == (
         "#root holds 0 element(s), document complete, at file:///app/index.html"
