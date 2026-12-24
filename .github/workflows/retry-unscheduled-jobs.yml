@@ -1,0 +1,81 @@
+# Re-run the jobs GitHub never gave a runner.
+#
+# GitHub's hosted macOS arm64 runners are short of capacity: a job that gets
+# no runner is cancelled after about 15 to 20 minutes, with the annotation
+# "The job was not acquired by Runner of type hosted even after multiple
+# attempts", no runner name and no step. A maintainer used to re-run those
+# jobs by hand; this workflow does it after each workflow that has macOS jobs
+# (`n1 (macos-mlx)` of Release quality, `e2e-mac`, the macOS legs of Backend CI,
+# App Build Smoke and Quality).
+#
+# It re-runs a run when at least one of its jobs is such a job (cancelled, no
+# runner, that annotation) and its attempt is below MAX_ATTEMPTS
+# (scripts/ci/retry_unscheduled.py). The run's other non-green jobs go with it
+# only when each is a known dependent (a job named `annotate...`, which fails
+# when a job it needs never ran); any other failure of the run, a job
+# cancelled by a concurrency group or by a person, makes the answer no, the
+# summary naming it. Before the request the run is read again: it must be
+# completed at the attempt of the event, and a pull request's run must still be
+# at its pull request's head. A refused request (403, 409) is a summary line.
+# Queue entries (merge_group) and runs of a fork are never retried. Each
+# decision is one line in the job summary. A re-run requested with
+# `GITHUB_TOKEN` may not raise the `workflow_run` of other workflows, so this
+# one may fire once per chain: the run is re-run at most until its fourth
+# attempt.
+#
+# "Release" is not in the list: a re-run by hand chains "Release quality" after
+# it and a re-run by this workflow may not, which could leave the draft with no
+# quality stage. The release's mac leg stays a maintainer's re-run.
+#
+# Security model: `workflow_run` runs main's definition of this workflow and
+# the checkout below is the default branch, never the run's head. This code
+# never runs the run's code; GitHub re-runs the run with the run's own original
+# permissions and definition, and this job's token only has `actions: write`
+# (to ask for the re-run), `checks: read` (the annotations) and `contents:
+# read` (this script). Only runs of this repository, from a branch of this
+# repository, are looked at.
+name: Retry unscheduled jobs
+
+on:
+  workflow_run:
+    workflows:
+      - Backend CI
+      - App Build Smoke
+      - Quality
+      - Release quality
+      - Release quality rehearsal
+      - E2E mac
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: retry
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.repository.id == github.repository_id &&
+      github.event.workflow_run.head_repository.id == github.event.workflow_run.repository.id &&
+      github.event.workflow_run.event != 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Re-run the jobs that never got a runner
+        run: python scripts/ci/retry_unscheduled.py --repo "$REPO" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT"

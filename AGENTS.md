@@ -182,6 +182,8 @@ blocks the pull request forever. A push to `main` re-runs none of them but
 backend-ci's macOS leg: what the duplicate Linux and Windows re-tests did for the
 cache is the cache warmer's job.
 
+GitHub's hosted macOS runners are short of capacity, and a job that gets none is cancelled after about 15 to 20 minutes ("The job was not acquired by Runner"): `retry-unscheduled-jobs.yml` (`scripts/ci/retry_unscheduled.py`) re-runs the failed and cancelled jobs of such a run, after Backend CI, App Build Smoke, Quality, Release quality, Release quality rehearsal and E2E mac, when at least one job was left without a runner (cancelled, no runner, that annotation) and the run's attempt is below 4. The run's other non-green jobs go with it, named in the job summary, only when each is a known dependent (a job named `annotate...`, which fails when a job it needs never ran); any other failure, a cancel by a concurrency group or by a person, or a run changed since (re-run by someone, a pull request moved past its commit) is left alone, and so are merge-queue entries and forks. A re-run requested with `GITHUB_TOKEN` may not raise the `workflow_run` of other workflows, so the retry fires at most until the fourth attempt, and `Release` is not retried: a re-run by hand chains Release quality after it, a re-run by this workflow may not, so the release's mac leg stays a maintainer's re-run. The workflow runs none of the run's code.
+
 **The Actions cache** (10 GB per repository) has one writer per cache, on `main`:
 **`cache-warmer.yml`**, on every push to `main`, for every cache but the CUDA
 compile cache, which **`cuda-compile-cache.yml`** writes (below); every other run (pull requests, the merge queue, tags,
