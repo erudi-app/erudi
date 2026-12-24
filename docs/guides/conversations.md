@@ -2790,9 +2790,11 @@ of the message just sent, or a summary answers it in place of summarizing. The n
 request (`_StoppedQuestionNoteMiddleware`), to what the compaction counts, to the summarizer's
 transcript (the questions are found on the whole history, since a pool can end on a question
 whose line stays in the kept part) and to the projection of the next request; the thread keeps
-the question as it was asked, the summary's language ignores the note, and a regenerate or a
-take-back, which removes the line, removes the note with it. A question answered with streamed
-words gets no note.
+the question as it was asked, the summary's language and the check that a summary is no copy of a
+message it read both ignore the note, and a regenerate or a take-back, which removes the line,
+removes the note with it. A question answered with streamed words gets no note. A turn the app's
+quit interrupted before any word is ended like a Stop (`interrupt_active_turns`), so its question
+carries the note too.
 
 Every question enters the thread with a known id: the `client_turn_id` of its request, or a
 generated UUID. `add_messages` keeps a provided id, the checkpointer stores it, and a compaction

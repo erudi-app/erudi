@@ -1295,12 +1295,17 @@ def content_tokens(text: str) -> int:
 
 
 def _message_body(message: Any) -> str:
-    """A message's text, a previous summary's without LangChain's prefix."""
+    """A message's text, a previous summary's without LangChain's prefix,
+    a stopped question's without its note (``STOPPED_QUESTION_NOTE``, which
+    the summarizer's pool carries): a summary that copies the question as
+    the user typed it is still a copy."""
     text = getattr(message, "text", None)
     if not isinstance(text, str):
         text = str(getattr(message, "content", "") or "")
     if _is_previous_summary(message) and text.startswith(SUMMARY_MESSAGE_PREFIX):
         text = text[len(SUMMARY_MESSAGE_PREFIX) :]
+    if text.endswith(STOPPED_QUESTION_NOTE):
+        text = text[: -len(STOPPED_QUESTION_NOTE)].rstrip()
     return text
 
 
