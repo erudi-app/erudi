@@ -99,7 +99,12 @@ import { withoutPastedImageFiles } from "../utils/pastedImagePaths";
 import { withCuratedTurn } from "../utils/curatedTurns";
 import { answerNoticeText, withNotices } from "../utils/answerNotices";
 import { splitInterruptedAnswer } from "../utils/interruptedAnswer";
-import { apiErrorCodeMessage, failureForLog, requestErrorText } from "../utils/apiErrors";
+import {
+  apiErrorCodeMessage,
+  failureForLog,
+  requestErrorText,
+  responseError,
+} from "../utils/apiErrors";
 import {
   answerNoticesOf,
   automaticCompactions,
@@ -1082,14 +1087,18 @@ export default function ConversationPage() {
         // from the running context window. llm_id can be null after the
         // model was deleted (conversations survive, no auto-fallback, #225);
         // the orphan check below decides whether to block the composer.
-        if (convDetailRes.status === 404) {
-          log.info(`Conversation ${id} no longer exists (HTTP 404)`);
-          if (cancelled) return;
-          setLoadFailed(false);
-          setConversationGone(true);
-          return;
-        }
         if (!convDetailRes.ok) {
+          // Gone only when the backend says this conversation is not found:
+          // any other 404 (a route an older backend does not serve) is a
+          // failure, with its Retry.
+          const answer = await responseError(convDetailRes);
+          if (convDetailRes.status === 404 && answer.code === "CONVERSATION_NOT_FOUND") {
+            log.info(`Conversation ${id} no longer exists (HTTP 404)`);
+            if (cancelled) return;
+            setLoadFailed(false);
+            setConversationGone(true);
+            return;
+          }
           throw new Error(`Conversation ${id} could not be read (HTTP ${convDetailRes.status})`);
         }
         const conversation = await convDetailRes.json();
