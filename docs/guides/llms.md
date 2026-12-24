@@ -68,6 +68,11 @@ the creation of the base repository on Hugging Face, which can precede the publi
 - A by-link download sends the hit's `published_at` in `HFDownloadRequest`, and the placeholder row
   stores it as a `Created:` line, so the installed card keeps the date.
 
+A by-link download also sends the hit's `param_size`, which the row stores. Its metadata has no
+`Parameters:` line, so the installed card writes the count from `param_size` the way the search card
+does (`frontend/src/utils/paramCount.js`: `3.8B`, `270M`). Each detail of an installed card shows
+only when it is known: such a row has no last-update line, since a search hit carries none.
+
 A row whose metadata has no `Created:` line, such as a snapshot entry built before the date was
 resolved, shows no date; the next snapshot regeneration fills it in.
 

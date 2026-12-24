@@ -126,3 +126,15 @@ describe("the search card of an installed model's repository (#348)", () => {
     expect(download.disabled).toBe(true);
   });
 });
+
+describe("the installed card of a model downloaded from the search", () => {
+  it("shows the parameter count its search card showed", async () => {
+    // A by-link row's metadata has no "Parameters:" line: the count is its
+    // measured param_size, written as the search card writes it.
+    localRows = [{ ...byLinkRow, param_size: 3.754 }];
+    render(<LandingPage />);
+
+    expect(await screen.findByText("Parameters: 3.8B")).toBeTruthy();
+    expect(screen.queryByText("Parameters: Unknown")).toBeNull();
+  });
+});

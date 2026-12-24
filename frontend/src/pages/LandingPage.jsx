@@ -29,6 +29,7 @@ import { searchCatalog } from "../utils/catalogSearch";
 import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
 import useDebouncedValue from "../shared/hooks/useDebouncedValue";
 import { isTestedModel } from "../utils/testedModels";
+import { paramCountLabel } from "../utils/paramCount";
 import { isKbAssistant, hasMissingWeights, findBaseModelName } from "../utils/modelWeights";
 import { fetchDeleteDependents, parseConflictDependents } from "../utils/deleteGuard";
 import { formatNumber } from "../i18n/format";
@@ -119,7 +120,7 @@ export default function LandingPage() {
       name: model.name,
       size: metadata.size || unknown,
       // Fields the details modal reads, derived from the parsed metadata.
-      parameters: metadata.parameters || (model.param_size ? `${model.param_size}B` : unknown),
+      parameters: metadata.parameters || paramCountLabel(model.param_size) || unknown,
       downloads: metadata.downloads || unknown,
       likes: metadata.likes || unknown,
       author: metadata.author || unknown,
@@ -158,7 +159,9 @@ export default function LandingPage() {
       id: model.id,
       name: model.name,
       size: metadata.size || unknown,
-      parameters: metadata.parameters || unknown,
+      // A row downloaded from the search has no "Parameters:" line: its
+      // measured count, as its search card wrote it.
+      parameters: metadata.parameters || paramCountLabel(model.param_size) || unknown,
       // Measured size in billions; the very-small-model note (#381) reads it
       // before falling back to the metadata string above.
       param_size: model.param_size,

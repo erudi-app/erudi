@@ -53,6 +53,10 @@ function ModelCard({
 }) {
   const { t } = useTranslation();
   const publishedText = publishedLabel(model?.publishedAt);
+  // A detail the page could not read: absent, the search panel's "Unknown"
+  // sentinel, or the page's word for it in the interface language.
+  const isKnown = (value) =>
+    Boolean(value) && value !== "Unknown" && value !== t("common:status.unknown");
   const { open } = useDownloadModal();
   const [rebindOpen, setRebindOpen] = useState(false);
   const rebindTriggerRef = useRef(null);
@@ -217,12 +221,13 @@ function ModelCard({
             </>
           )}
 
-          {/* Local model specific info */}
-          {type === "local" && model.lastUpdate && model.lastUpdate !== "Unknown" && (
-            <>
-              <p>{t("models:card.parameters", { parameters: model.parameters })}</p>
-              <p>{t("models:card.lastUpdate", { date: model.lastUpdate })}</p>
-            </>
+          {/* Local model specific info: each detail when it is known (a model
+              downloaded from the search knows its count, not its last update). */}
+          {type === "local" && isKnown(model.parameters) && (
+            <p>{t("models:card.parameters", { parameters: model.parameters })}</p>
+          )}
+          {type === "local" && isKnown(model.lastUpdate) && (
+            <p>{t("models:card.lastUpdate", { date: model.lastUpdate })}</p>
           )}
 
           {/* Very small models (#381): warn on the card that tools, KB search
