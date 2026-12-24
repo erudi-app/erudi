@@ -509,18 +509,23 @@ class RenderResult:
     crashed: bool = False
 
 
-def describe_window(state: dict | None, detail: str, exception: str | None = None) -> str:
-    """The last thing seen of a window that did not render, for the error."""
+def describe_window(
+    state: dict | None, detail: str, exception: str | None = None, last_error: str | None = None
+) -> str:
+    """The last thing seen of a window that did not render, for the error;
+    `last_error` is the error of a later read that failed, said after it."""
     if exception is not None:
-        return f"the page answered with an exception ({exception})"
-    if state is None:
+        seen = f"the page answered with an exception ({exception})"
+    elif state is None:
         return f"no page answered ({detail})"
-    root = (
-        f"#root holds {state.get('children', 0)} element(s)"
-        if state.get("root")
-        else "no #root element"
-    )
-    return f"{root}, document {state.get('readyState', '?')}, at {state.get('url', '?')}"
+    else:
+        root = (
+            f"#root holds {state.get('children', 0)} element(s)"
+            if state.get("root")
+            else "no #root element"
+        )
+        seen = f"{root}, document {state.get('readyState', '?')}, at {state.get('url', '?')}"
+    return f"{seen} (last read: {last_error})" if last_error else seen
 
 
 def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
@@ -532,6 +537,7 @@ def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
     deadline = start + timeout
     state = None
     exception = None
+    last_error = None
     detail = "no time left to read the window"
     while True:
         if alive is not None and not alive():
@@ -539,10 +545,13 @@ def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
         left = deadline - time.monotonic()
         if left <= 0:
             return RenderResult(
-                False, time.monotonic() - start, describe_window(state, detail, exception)
+                False,
+                time.monotonic() - start,
+                describe_window(state, detail, exception, last_error),
             )
         try:
             state, exception = window_state(cdp_port, min(CDP_REQUEST_SECONDS, left)), None
+            last_error = None
             if state.get("crashed"):
                 return RenderResult(
                     False,
@@ -554,14 +563,16 @@ def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
                 return RenderResult(True, time.monotonic() - start)
             detail = "empty"
         except PageException as error:
-            state, exception = None, str(error)
+            state, exception, last_error = None, str(error), None
         except (CdpError, OSError, ValueError) as error:
-            # A read that fails keeps what the previous one saw: the last read
-            # before the deadline gets what is left of it and can run out of
-            # time on a loaded runner, and the failure must still say what the
-            # window showed. Without an earlier read, this read's error is it.
-            exception = None
+            # A read that fails keeps what the previous one saw, its window
+            # state or its exception: the last read before the deadline gets
+            # what is left of it and can run out of time on a loaded runner,
+            # and the failure must still say what the window showed. Its own
+            # error follows (`last_error`), so a page that stopped answering
+            # does not read as a live one; without an earlier read, it is all.
             detail = f"{type(error).__name__}: {error}"
+            last_error = detail if (state is not None or exception is not None) else None
         time.sleep(max(0.0, min(RENDER_POLL_SECONDS, deadline - time.monotonic())))
 
 

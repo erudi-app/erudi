@@ -681,7 +681,8 @@ def test_a_window_that_stays_empty_is_reported_with_what_it_shows(tmp_path, monk
     finally:
         _reap(proc)
     assert not result.ok
-    assert result.detail == (
+    # A last read that ran out of time adds its error after what was seen.
+    assert result.detail.startswith(
         "#root holds 0 element(s), document complete, at file:///app/index.html"
     )
 
@@ -717,6 +718,25 @@ def test_a_read_that_runs_out_of_time_keeps_what_the_window_showed(monkeypatch):
     assert not result.ok
     assert result.detail == (
         "#root holds 0 element(s), document complete, at file:///app/index.html"
+        " (last read: CdpError: the DevTools request ran out of time)"
+    )
+
+
+def test_a_read_that_runs_out_of_time_keeps_the_exception_the_page_answered(monkeypatch):
+    def window_state(port, timeout):
+        if not hasattr(window_state, "done"):
+            window_state.done = True
+            raise launch.PageException("Uncaught")
+        time.sleep(timeout)
+        raise launch.CdpError("the DevTools request ran out of time")
+
+    monkeypatch.setattr(launch, "window_state", window_state)
+    monkeypatch.setattr(launch, "RENDER_POLL_SECONDS", 0.05)
+    result = launch.wait_for_render(1, 0.5)
+    assert not result.ok
+    assert result.detail == (
+        "the page answered with an exception (Uncaught)"
+        " (last read: CdpError: the DevTools request ran out of time)"
     )
 
 
@@ -724,11 +744,11 @@ def test_an_evaluation_that_throws_is_no_render(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_WINDOW", "throws")
     proc, root = _fake_app(tmp_path, "close")
     try:
-        result = launch.wait_for_render(_published_port(root), 1)
+        result = launch.wait_for_render(_published_port(root), 3)
     finally:
         _reap(proc)
     assert not result.ok
-    assert result.detail == "the page answered with an exception (Uncaught)"
+    assert result.detail.startswith("the page answered with an exception (Uncaught)")
 
 
 def test_a_message_that_is_not_an_object_is_a_failed_read(tmp_path, monkeypatch):
