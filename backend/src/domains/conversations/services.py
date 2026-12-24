@@ -341,22 +341,39 @@ def _cap_trace(events: list) -> Optional[list]:
     return [*pinned, marker, *capped]
 
 
-# The word "title" in the languages a title prompt asks for (the interface's
-# English, French, Spanish and Chinese, and the other languages of
-# ``TITLE_LANGUAGE_LINES``): a small model writes "Titre : Les Volcans" for
-# the title it was asked for.
-_TITLE_LABEL_WORDS = ("title", "titre", "título", "titulo", "标题", "標題", "titel", "titolo")
-# A leading label: at most two words before the word ("Suggested title:",
-# "Art Title:"), at most one after it ("Titre proposé :"), then a colon
-# (ASCII or full-width). Without the colon the word is part of the title.
+# A leading label a small model writes before the title it was asked for
+# ("Titre : Les Volcans", "Suggested title: ...", "标题：..."). The word "title"
+# in the languages a title prompt asks for (the interface's English, French,
+# Spanish and Chinese, and the other languages of ``TITLE_LANGUAGE_LINES``),
+# as a whole word at the start of the title, with at most one of the few
+# words that make a label of it ("Suggested title", "Titre proposé",
+# "Título sugerido", "建议标题"), then a colon (ASCII or full-width). Anything
+# else keeps the word as part of the title ("Title IX: ...", "Job Title:
+# ...", "Subtitle: ..."). Chinese writes no space between the words.
+_TITLE_LABEL_WORDS = ("title", "titre", "título", "titulo", "titel", "titolo")
+_TITLE_LABEL_LEADS = ("suggested", "proposed", "conversation", "chat")
+_TITLE_LABEL_TAILS = (
+    "proposé",
+    "suggéré",
+    "de la conversation",
+    "propuesto",
+    "sugerido",
+    "de la conversación",
+)
+_TITLE_LABEL_CJK = ("标题", "標題")
+_TITLE_LABEL_CJK_LEADS = ("建议", "推荐", "对话", "建議", "推薦", "對話")
 _TITLE_LABEL_RE = re.compile(
-    r"^(?:[^\s:：]+\s+){0,2}[^\s:：]*?(?:"
-    + "|".join(_TITLE_LABEL_WORDS)
-    + r")(?:\s+[^\s:：]+)?\s*[:：]\s*",
+    r"^(?:"
+    rf"(?:(?:{'|'.join(_TITLE_LABEL_LEADS)})\s+)?"
+    rf"(?:{'|'.join(_TITLE_LABEL_WORDS)})"
+    rf"(?:\s+(?:{'|'.join(_TITLE_LABEL_TAILS)}))?"
+    rf"|(?:{'|'.join(_TITLE_LABEL_CJK_LEADS)})?(?:{'|'.join(_TITLE_LABEL_CJK)})"
+    r")\s*[:：]\s*",
     re.IGNORECASE,
 )
-# What wraps a title: quotes, heading and list markers, bold markers.
-_TITLE_WRAPPING = " \"'#*-•."
+# What wraps a title: quotes (ASCII, French and CJK), heading and list
+# markers, bold markers.
+_TITLE_WRAPPING = " \"'#*-•.«»《》「」"
 
 
 def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str:

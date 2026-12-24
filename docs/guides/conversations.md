@@ -1686,9 +1686,12 @@ curl -X POST http://127.0.0.1:27182/erudi/conversations/42/generate_title \
 
 Streams `text/plain` (not NDJSON) — the title, sent once generation ends. The result is sanitized before use:
 code fences, backticks, wrapping quotes and list markers are stripped, only the first line is kept,
-a leading label is dropped (the word "title" in a language a title prompt asks for, followed by a
-colon: "Titre : Les Volcans" gives "Les Volcans", "标题：" and "Title:" alike), consecutive
-duplicate words are collapsed, and the length is capped. The title follows the language
+a leading label is dropped (the word "title" in a language a title prompt asks for, as a whole word
+at the start, with at most one of the few words that make a label of it, then a colon: "Titre : Les
+Volcans" gives "Les Volcans", and so do "Suggested title:", "Titre proposé :", "Título sugerido:"
+and "建议标题："; "Title IX: ...", "Job Title: ..." and "Subtitle: ..." keep the word), French
+and CJK quotes are stripped like ASCII ones, consecutive duplicate words are collapsed, and the
+length is capped. The title follows the language
 of the first message: the prompt names the detected language outright ("Write the title in
 French.") and closes the prompt, right before the question, with the same instruction written in that
 language ("Écris le titre en français."; French, Spanish, Chinese, German, Italian, Portuguese and

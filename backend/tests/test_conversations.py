@@ -2131,15 +2131,33 @@ class TestTitleSanitization:
             ("Titre proposé : Les Volcans", "Les Volcans"),
             ("Título: Receta De Pizza", "Receta De Pizza"),
             ("标题：宇宙起源", "宇宙起源"),
-            ("Art Title: Contemplative Cubism Abstract", "Contemplative Cubism Abstract"),
+            ("建议标题：宇宙起源", "宇宙起源"),
+            ("Suggested title: Pizza Recipe", "Pizza Recipe"),
+            ("Título sugerido: Receta De Pizza", "Receta De Pizza"),
             ("Titre :", ""),
-            # No colon: a title that happens to start with the word stays.
-            ("Titre du Dossier 58213", "Titre du Dossier 58213"),
-            ("Paris: City of Light", "Paris: City of Light"),
+            ("« Les Volcans »", "Les Volcans"),
+            ("《宇宙起源》", "宇宙起源"),
+            ("「宇宙起源」", "宇宙起源"),
         ],
     )
     def test_sanitize_title_drops_a_leading_label(self, raw, expected):
         assert _sanitize_title(raw) == expected
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            # The word is part of the title: no colon right after the label,
+            # a lead word that is not a label's, or the label inside a word.
+            "Titre du Dossier 58213",
+            "Paris: City of Light",
+            "Title IX: Sports Equity",
+            "The Title Fight: Ali vs Frazier",
+            "Job Title: Resume Tips",
+            "Subtitle: Learning French",
+        ],
+    )
+    def test_sanitize_title_keeps_a_title_that_holds_the_word(self, raw):
+        assert _sanitize_title(raw) == raw
 
     def test_sanitize_title_caps_word_count(self):
         assert (
