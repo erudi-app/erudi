@@ -19,7 +19,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from typing_extensions import NotRequired
 
-from src.agents.token_accounting import last_human_index
+from src.agents.token_accounting import SUMMARY_SOURCE_MARKER, last_human_index
 from src.agents.tools import SEARCH_TOOLS, past_result_text
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
@@ -219,6 +219,83 @@ def image_plan(messages, *, vision: bool, single_image: bool = False) -> dict:
         for i, kept in reduced_positions(messages, vision=vision, single_image=single_image).items()
         if getattr(messages[i], "id", None) is not None
     }
+
+
+def stopped_question_ids(messages) -> frozenset:
+    """Ids of the user messages whose turn the interrupted-answer line closes
+    (``runner.INTERRUPTED_ANSWER_MESSAGE``: a turn stopped before any word of
+    its answer): the question, and the messages that slipped into its turn.
+    Read on a whole history: a compaction's pool can end on a question whose
+    answer line stays in the kept part. A previous summary is no question."""
+    from src.agents.runner import INTERRUPTED_ANSWER_MESSAGE
+
+    stopped: set = set()
+    waiting: list = []
+    for message in messages:
+        kind = getattr(message, "type", None)
+        if kind == "human":
+            kwargs = getattr(message, "additional_kwargs", None) or {}
+            if kwargs.get("lc_source") != SUMMARY_SOURCE_MARKER:
+                waiting.append(getattr(message, "id", None))
+        elif kind == "ai" and not getattr(message, "tool_calls", None):
+            if message.content == INTERRUPTED_ANSWER_MESSAGE:
+                stopped.update(i for i in waiting if i is not None)
+            waiting = []
+    return frozenset(stopped)
+
+
+def _with_stopped_note(message):
+    from src.agents.runner import STOPPED_QUESTION_NOTE
+
+    content = message.content
+    if isinstance(content, list):
+        noted = [*content, {"type": "text", "text": STOPPED_QUESTION_NOTE}]
+    else:
+        noted = f"{content}\n\n{STOPPED_QUESTION_NOTE}"
+    return message.model_copy(update={"content": noted})
+
+
+def note_stopped_questions(messages, stopped_ids: Optional[frozenset] = None) -> list:
+    """``messages`` with ``runner.STOPPED_QUESTION_NOTE`` after each question
+    of ``stopped_ids`` (by default ``stopped_question_ids(messages)``). The
+    projection of what the model reads of a stopped question: the chat
+    request (``_StoppedQuestionNoteMiddleware``), the compaction counter and
+    the summarizer's pool, and the projection of the next request. The
+    thread keeps the question as it was asked. ``messages`` itself when no
+    question is noted."""
+    ids = stopped_question_ids(messages) if stopped_ids is None else stopped_ids
+    if not ids:
+        return messages
+    return [
+        _with_stopped_note(m)
+        if getattr(m, "type", None) == "human" and getattr(m, "id", None) in ids
+        else m
+        for m in messages
+    ]
+
+
+class _StoppedQuestionNoteMiddleware(AgentMiddleware):
+    """Send each question the user stopped before any answer with
+    ``runner.STOPPED_QUESTION_NOTE`` after it (``note_stopped_questions``).
+
+    Its turn is closed in the thread by the interrupted-answer line alone,
+    which a small model reads as an answer cut short: it then answers the
+    stopped question in place of the message just sent. Said on the user's
+    side, the stop is read as the user's. In the request only: the
+    checkpointer keeps the question as it was asked, and a regenerate or a
+    take-back of that turn, which removes the line, removes the note.
+    """
+
+    def _note(self, request):
+        messages = list(request.messages)
+        noted = note_stopped_questions(messages)
+        return request if noted is messages else request.override(messages=noted)
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._note(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._note(request))
 
 
 class _LastImageOnlyMiddleware(AgentMiddleware):

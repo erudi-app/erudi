@@ -2775,6 +2775,18 @@ counted from its text like any new message). The write is bounded (10 s); past t
 in `backend.log` and the turn is released. The next question therefore never follows another
 question, and strict templates keep working.
 
+What the model reads of a question that line closes (and of the messages that slipped into its
+turn) carries a note after it, `[The user stopped this message before any answer.]`
+(`STOPPED_QUESTION_NOTE`, `note_stopped_questions` in `src/agents/middleware.py`): on its own, the
+line reads to a small model as an answer cut short, and it answers the stopped question in place
+of the message just sent, or a summary answers it in place of summarizing. The note is added to the
+request (`_StoppedQuestionNoteMiddleware`), to what the compaction counts, to the summarizer's
+transcript (the questions are found on the whole history, since a pool can end on a question
+whose line stays in the kept part) and to the projection of the next request; the thread keeps
+the question as it was asked, the summary's language ignores the note, and a regenerate or a
+take-back, which removes the line, removes the note with it. A question answered with streamed
+words gets no note.
+
 Every question enters the thread with a known id: the `client_turn_id` of its request, or a
 generated UUID. `add_messages` keeps a provided id, the checkpointer stores it, and a compaction
 re-adds the kept tail as is, so the question keeps it for its whole life in the thread. An id
