@@ -41,8 +41,18 @@ export const REFUSED_DOWNLOAD_CODES = [
   "unsafe_file_name",
 ];
 
+/**
+ * The refusals that are a hostile-input signal (HOSTILE_DOWNLOAD_CODES in
+ * the same backend module): recorded at warn, which Diagnostics shows and
+ * the bug counter does not count.
+ */
+export const HOSTILE_DOWNLOAD_CODES = ["unsafe_file_name"];
+
 /** Whether a failed job's `error_code` is one of the refusals above. */
 export const isRefusedDownload = (code) => REFUSED_DOWNLOAD_CODES.includes(code);
+
+/** The level a refusal's record is written at: "warn" or "info". */
+export const refusalLevel = (code) => (HOSTILE_DOWNLOAD_CODES.includes(code) ? "warn" : "info");
 
 /**
  * The widget's sentence for a failed job's `error_code`, in the interface

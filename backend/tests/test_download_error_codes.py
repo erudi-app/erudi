@@ -28,6 +28,7 @@ from src.domains.llms.schemas import DownloadJobResponse
 from src.domains.llms.download_errors import (
     DOWNLOAD_ERROR_CODES,
     ENVIRONMENTAL_DOWNLOAD_CODES,
+    HOSTILE_DOWNLOAD_CODES,
     REFUSED_DOWNLOAD_CODES,
     download_error_code,
 )
@@ -56,10 +57,11 @@ def test_the_interface_knows_every_code_and_which_ones_are_environmental():
     assert _js_string_array(bug_counter, "ENVIRONMENTAL_DOWNLOAD_CODES") == list(
         ENVIRONMENTAL_DOWNLOAD_CODES
     )
-    # The refusals the interface records at info, as the backend does.
-    assert _js_string_array(
-        FRONTEND / "utils" / "downloadErrors.js", "REFUSED_DOWNLOAD_CODES"
-    ) == list(REFUSED_DOWNLOAD_CODES)
+    # The refusals the interface records at info, the hostile ones at warn,
+    # as the backend does.
+    errors = FRONTEND / "utils" / "downloadErrors.js"
+    assert _js_string_array(errors, "REFUSED_DOWNLOAD_CODES") == list(REFUSED_DOWNLOAD_CODES)
+    assert _js_string_array(errors, "HOSTILE_DOWNLOAD_CODES") == list(HOSTILE_DOWNLOAD_CODES)
 
 
 def _response(status: int) -> httpx.Response:
@@ -220,6 +222,27 @@ class TestAFailedDownloadPersistsItsCode:
             record.getMessage()
         )
         assert record.exc_info is None
+
+    def test_a_hostile_file_name_is_one_warning_without_a_traceback(
+        self, real_download, monkeypatch, caplog
+    ):
+        """A listing whose file name would land outside the model folder is
+        refused like the others, but said at WARNING: a hostile-input signal
+        Diagnostics shows, which the bug counter does not count."""
+        _hub(monkeypatch, _api(["config.json", "../outside.safetensors"]), _Fs())
+
+        with caplog.at_level("INFO", logger="erudi"):
+            real_download.run()
+
+        job = real_download.job()
+        assert job.error_code == "unsafe_file_name"
+        (record,) = [
+            r for r in caplog.records if f"Download job {real_download.job_id}" in r.getMessage()
+        ]
+        assert record.levelname == "WARNING"
+        assert "refused (code=unsafe_file_name)" in record.getMessage()
+        assert record.exc_info is None
+        assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
     def test_an_artifact_that_fails_the_integrity_gate_is_integrity_failed(
         self, real_download, monkeypatch, caplog

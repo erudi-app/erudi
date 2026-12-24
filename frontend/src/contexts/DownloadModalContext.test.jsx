@@ -210,11 +210,11 @@ describe("DownloadModalContext failure and cancel routing", () => {
     expect(val("downloading")).toBe("false");
   });
 
-  it("records a job refused for what was asked for at info, and a failure at error", async () => {
+  it("records a job refused for what was asked for at info (a hostile file name at warn), and a failure at error", async () => {
     const sent = [];
     window.logAPI = { send: (entry) => sent.push(entry) };
     try {
-      for (const code of ["not_runnable", "integrity_failed"]) {
+      for (const code of ["not_runnable", "unsafe_file_name", "integrity_failed"]) {
         statusResponder = () => ({
           ok: true,
           json: async () => ({
@@ -237,6 +237,7 @@ describe("DownloadModalContext failure and cancel routing", () => {
       records.map((e) => [e.level, e.msg.match(/(failed|refused) \(code=(\w+)/).slice(1)])
     ).toEqual([
       ["info", ["refused", "not_runnable"]],
+      ["warn", ["refused", "unsafe_file_name"]],
       ["error", ["failed", "integrity_failed"]],
     ]);
   });

@@ -125,6 +125,7 @@ from src.domains.llms.schemas import (
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
 from src.domains.llms.download_errors import (
+    HOSTILE_DOWNLOAD_CODES,
     REFUSED_DOWNLOAD_CODES,
     recorded_download_error_code,
     with_download_code,
@@ -491,8 +492,10 @@ def _run_download(
             )
         elif code in REFUSED_DOWNLOAD_CODES:
             # Refused before any byte, for what the user asked to download:
-            # the expected answer to that request, not a defect.
-            logger.info(
+            # the expected answer to that request, not a defect (a hostile
+            # file name is said louder, still no defect of Erudi's).
+            log = logger.warning if code in HOSTILE_DOWNLOAD_CODES else logger.info
+            log(
                 f"Download job {job_id} refused (code={code}) for LLM {model_id} "
                 f"({model_link}): {e}{unmarked}"
             )

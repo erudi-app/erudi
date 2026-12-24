@@ -14,7 +14,7 @@ import {
   deriveDownloadPhase,
   downloadStalledMessage,
 } from "../utils/downloadStatus";
-import { downloadFailureMessage, isRefusedDownload } from "../utils/downloadErrors";
+import { downloadFailureMessage, isRefusedDownload, refusalLevel } from "../utils/downloadErrors";
 import { isNetworkFailure, requestErrorText, responseError } from "../utils/apiErrors";
 const log = createLogger("DownloadModalContext");
 
@@ -230,7 +230,7 @@ export function DownloadModalProvider({ children }) {
             // A refusal of what the user asked to download is info.
             const code = data.error_code || null;
             if (isRefusedDownload(code)) {
-              log.info(`Download job ${id} refused (code=${code})`, {
+              log[refusalLevel(code)](`Download job ${id} refused (code=${code})`, {
                 error: data.error_message || null,
               });
             } else {

@@ -270,7 +270,9 @@ renderer's records of it: the codes that are the environment's doing (`offline`,
 `unsafe_file_name`, `REFUSED_DOWNLOAD_CODES`, mirrored in `frontend/src/utils/downloadErrors.js`)
 fails its job the same way, and every record of it is INFO without a traceback (`Download job N
 refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused` and
-`Download refused for <model>`), like a 4xx the client asked for.
+`Download refused for <model>`), like a 4xx the client asked for. `unsafe_file_name`
+(`HOSTILE_DOWNLOAD_CODES`) is the exception: a hostile-input signal, its records are WARNING,
+which Diagnostics shows and the bug counter does not count.
 
 | `error_code` | When |
 |--------------|------|

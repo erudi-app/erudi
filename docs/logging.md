@@ -153,7 +153,12 @@ message shapes the app itself produces for each case (documented inline,
 patch by patch). A failed model download names its code in every record of
 it (`Download job N failed (code=offline) ...`); its environment codes
 (`ENVIRONMENTAL_DOWNLOAD_CODES`, the same list as the backend's
-`download_errors.py`) are excluded whatever the interface language — never a request to Erudi's OWN backend or one of its
+`download_errors.py`) are excluded whatever the interface language. A download
+refused before any byte for what the user asked for (`REFUSED_DOWNLOAD_CODES`)
+is no failure record at all: `Download job N refused (code=not_runnable) ...`
+at INFO, and at WARNING for a repository naming a file outside the model
+folder (`HOSTILE_DOWNLOAD_CODES`, `unsafe_file_name`), a hostile-input signal
+Diagnostics shows and the bug counter does not count — never a request to Erudi's OWN backend or one of its
 inference children, which stays counted no matter how "connection"-shaped its
 message reads.
 
