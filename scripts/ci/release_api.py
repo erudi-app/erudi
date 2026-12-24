@@ -182,6 +182,32 @@ class ReleaseApi:
                 break
         return jobs
 
+    def attempt_jobs(self, run_id: int, attempt: int) -> list[dict]:
+        """The jobs of one attempt of a workflow run."""
+        jobs: list[dict] = []
+        for page in range(1, MAX_PAGES + 1):
+            batch = self._json(
+                "GET",
+                f"/repos/{self.repo}/actions/runs/{int(run_id)}/attempts/{int(attempt)}/jobs"
+                f"?per_page={PER_PAGE}&page={page}",
+            )
+            found = (batch or {}).get("jobs") or []
+            jobs.extend(found)
+            if len(found) < PER_PAGE:
+                break
+        return jobs
+
+    def job_annotations(self, job_id: int) -> list[dict]:
+        """The check-run annotations of a job (a job's id is its check run's)."""
+        batch = self._json(
+            "GET", f"/repos/{self.repo}/check-runs/{int(job_id)}/annotations?per_page={PER_PAGE}"
+        )
+        return batch if isinstance(batch, list) else []
+
+    def rerun_failed_jobs(self, run_id: int) -> None:
+        """Re-run the failed and cancelled jobs of a run, and the jobs that need them."""
+        self._json("POST", f"/repos/{self.repo}/actions/runs/{int(run_id)}/rerun-failed-jobs")
+
     def tag_run(self, workflow: str, tag: str) -> dict | None:
         """The latest tag-push run of a workflow file on `tag`, or None."""
         query = urllib.parse.urlencode({"branch": tag, "event": "push", "per_page": 1})

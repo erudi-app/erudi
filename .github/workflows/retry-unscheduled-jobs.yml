@@ -1,0 +1,66 @@
+# Re-run the jobs GitHub never gave a runner.
+#
+# GitHub's hosted macOS arm64 runners are short of capacity: a job that gets
+# no runner is cancelled after about 15 to 20 minutes, with the annotation
+# "The job was not acquired by Runner of type hosted even after multiple
+# attempts", no runner name and no step. At a release tag a maintainer used to
+# re-run those jobs by hand (`build (mac-arm)` of Release, `n1 (macos-mlx)` of
+# Release quality, `e2e-mac`). This workflow does it after each workflow that
+# has macOS jobs.
+#
+# It re-runs a run only when every job that did not succeed is such a job
+# (cancelled, no runner, that annotation): never a real failure (a re-run would
+# repeat it and hide it), never a job cancelled by a concurrency group or by a
+# person, never a mix. A run is re-run while its attempt is below
+# MAX_ATTEMPTS (scripts/ci/retry_unscheduled.py), so a shortage that lasts
+# stops. Each decision is one line in the job summary.
+#
+# Security model: `workflow_run` runs main's definition of this workflow and
+# the checkout below is the default branch, never the run's head. This code
+# never runs the run's code; GitHub re-runs the run with the run's own original
+# permissions and definition, and this job's token only has `actions: write`
+# (to ask for the re-run), `checks: read` (the annotations) and `contents:
+# read` (this script). Only runs of this repository are looked at.
+name: Retry unscheduled jobs
+
+on:
+  workflow_run:
+    workflows:
+      - Backend CI
+      - App Build Smoke
+      - Quality
+      - Release
+      - Release quality
+      - E2E mac
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: retry
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.repository.id == github.repository_id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Re-run the jobs that never got a runner
+        run: python scripts/ci/retry_unscheduled.py --repo "$REPO" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT"

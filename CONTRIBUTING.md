@@ -417,7 +417,9 @@ too, as an advisory check, but never in the merge queue: GitHub's hosted macOS
 runners are scarce. Before queuing a pull request, the maintainer runs the full
 backend suite on a Mac and notes the run, with its commit, in a comment on the pull
 request. Nothing in CI enforces that run; every merged commit then gets its macOS
-run on `main`. The commands:
+run on `main`. A macOS job that GitHub never gave a runner (cancelled with "The job
+was not acquired by Runner") is re-run on its own, up to four attempts
+(`retry-unscheduled-jobs.yml`); any other failure is yours to read. The commands:
 
 ```bash
 ruff check backend scripts tools

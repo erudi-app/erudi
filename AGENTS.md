@@ -182,6 +182,8 @@ blocks the pull request forever. A push to `main` re-runs none of them but
 backend-ci's macOS leg: what the duplicate Linux and Windows re-tests did for the
 cache is the cache warmer's job.
 
+GitHub's hosted macOS runners are short of capacity, and a job that gets none is cancelled after about 15 to 20 minutes ("The job was not acquired by Runner"): `retry-unscheduled-jobs.yml` (`scripts/ci/retry_unscheduled.py`) re-runs such a run, after Backend CI, App Build Smoke, Quality, Release, Release quality and E2E mac, only when every job that did not succeed is one of them (cancelled, no runner, that annotation) and its attempt is below 4, never a real failure, and runs none of the run's code.
+
 **The Actions cache** (10 GB per repository) has one writer per cache, on `main`:
 **`cache-warmer.yml`**, on every push to `main`, for every cache but the CUDA
 compile cache, which **`cuda-compile-cache.yml`** writes (below); every other run (pull requests, the merge queue, tags,
