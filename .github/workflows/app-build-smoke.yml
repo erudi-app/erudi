@@ -5,8 +5,9 @@ name: App Build Smoke
 # the BUNDLED backend (Contents/Resources/backend) and assert it reaches "ready".
 # This validates that what we ship BUILDS and BOOTS (backend freeze + electron
 # packaging + backend bundling) on the real shippable artifact, without a real
-# model: on Windows and Linux an advisory step drives the packaged app through
-# the Playwright end-to-end suite with the inference children mocked, and real
+# model: on Windows and Linux a step drives the packaged app through the
+# Playwright end-to-end suite with the inference children mocked (it gates the
+# Windows leg and is advisory on Linux), and real
 # inference stays in the manual draft QA. The backend is frozen as a
 # smoke (test) build (ERUDI_SMOKE_BUILD=1): it differs from a release only by the
 # compiled SMOKE_BUILD flag, which opens the seam lock, and by keeping src.seams,
@@ -304,7 +305,8 @@ jobs:
       # and reported, and the runner never starts a group that could outlast
       # the step, counted from the step's start (ERUDI_E2E_STEP_STARTED,
       # exported first). Before "Update over v1.1.2" for the same reason as the
-      # launch step.
+      # launch step; a failed suite on Windows skips that check, which needs
+      # nothing of the app left running.
       - name: End-to-end suite
         id: e2e
         if: runner.os != 'macOS'

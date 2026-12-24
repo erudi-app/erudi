@@ -891,8 +891,8 @@ def render_launch_summary(
     result: dict, title: str = "Packaged app launch", gate: bool = False
 ) -> str:
     """The first part of the job summary, written before the command runs.
-    An advisory run (the full-app smoke) says so; a gating one (`--gate`, the
-    macOS job of a release) does not."""
+    An advisory run (the full-app smoke's Linux leg) says so; a gating one
+    (`--gate`: the smoke's Windows leg, the macOS job of a release) does not."""
     lines = [
         f"### {title} ({result.get('os', '?')}{'' if gate else ', advisory'})",
         "",
@@ -1431,7 +1431,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--gate",
         action="store_true",
-        help="the run gates (the macOS job of a release): the summary does not say advisory",
+        help="the run gates (the smoke's Windows leg, the macOS job of a release): the summary does not say advisory",
     )
     parser.add_argument("--result-file")
     parser.add_argument("--command-cwd", help="working directory of the command after --")

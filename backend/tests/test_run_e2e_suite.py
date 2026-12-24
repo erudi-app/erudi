@@ -3,7 +3,8 @@
 The groups manifest (frontend/e2e/groups.json) is held to the spec files on
 disk; the runner is driven against the fake app of test_launch_packaged_app.py
 with a stand-in for `playwright test`; the workflow step that calls it is held
-to its advisory shape and to a timeout that covers its worst case.
+to its shape (gating on Windows, advisory on Linux) and to a timeout that
+covers its worst case.
 """
 
 import importlib.util

@@ -39,12 +39,13 @@ every wait of its close) no longer fits in what is left: that group is
 reported as not run, so the step's timeout never cuts a launcher and leaves
 an app running.
 
-`annotate` reads that file and prints one GitHub `::warning` per failed group,
+`annotate` reads that file and prints one GitHub `::warning` per failed group
+(`::error` with `--gate`),
 saying what happened (did not run, timed out, failed, closed badly), or that
 the step ended before it wrote its result.
 
-`--gate` marks a run that gates rather than advises (the macOS job of a
-release, e2e-mac.yml): its launch summaries do not say advisory, and
+`--gate` marks a run that gates rather than advises (the Windows leg of the
+full-app smoke, and the macOS job of a release, e2e-mac.yml): its launch summaries do not say advisory, and
 `annotate --gate` prints `::error` lines naming the failure artifact the job
 uploads (`--artifact`; `e2e-failure-<OS>`, the full-app smoke's, by default).
 
