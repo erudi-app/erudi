@@ -11,19 +11,22 @@ maintainer's hand (`build (mac-arm)` of release.yml, `n1 (macos-mlx)` of
 release-quality.yml, `e2e-mac`); `.github/workflows/retry-unscheduled-jobs.yml`
 calls this script after each workflow with macOS jobs.
 
-**The decision** (`decide`) is yes only when all of these hold:
+**The decision** (`decide`) is yes when both hold:
 
 - the run's attempt is below `MAX_ATTEMPTS`, so a runner shortage that lasts
   stops being retried;
-- at least one job did not succeed;
-- every job that is neither `success` nor `skipped` is `cancelled`, has an
-  empty `runner_name` and carries an annotation that says it "was not acquired
-  by Runner".
+- at least one job is `cancelled` with an empty `runner_name` and an
+  annotation that says it "was not acquired by Runner".
 
-Anything else is no: a real failure (re-running the run would repeat it and
-hide it), a job cancelled by a concurrency group or by a person (no such
-annotation), a cancelled job that did get a runner, a mix of both. The
-annotations of a job that did succeed or was skipped are never read.
+The run's other jobs that did not succeed are re-run with it, and the reason
+names them: a job that needs an unscheduled one fails without it (the
+annotation of a release quality stage whose macOS leg never ran writes a
+`GATE_RED` and fails), and only the re-run can tell such a consequence from a
+failure of its own, which fails again. The first attempt keeps its record. Without an
+unscheduled job the answer is no: a real failure, a job cancelled by a
+concurrency group or by a person (no such annotation), a cancelled job that
+did get a runner. The annotations of a job that succeeded, was skipped or
+ended otherwise than cancelled are never read.
 
 **The action** is `POST /actions/runs/{id}/rerun-failed-jobs`: the failed and
 cancelled jobs of the run, and what depends on them, with the run's own
@@ -76,17 +79,22 @@ def decide(
     bad = [job for job in jobs if job.get("conclusion") not in GREEN]
     if not bad:
         return False, "no job failed"
-    for job in bad:
-        name = job.get("name")
-        if job.get("conclusion") != "cancelled":
-            return False, f"{name!r} ended {job.get('conclusion')!r}, not cancelled"
-        if job.get("runner_name"):
-            return False, f"{name!r} was cancelled on runner {job['runner_name']!r}"
-        messages = annotations.get(job.get("id"), ())
-        if not any(UNSCHEDULED_MARKER in message for message in messages):
-            return False, f"{name!r} was cancelled without the 'not acquired' annotation"
-    names = ", ".join(repr(job.get("name")) for job in bad)
-    return True, f"{len(bad)} job(s) never got a runner: {names}"
+    unscheduled = [
+        job
+        for job in bad
+        if job.get("conclusion") == "cancelled"
+        and not job.get("runner_name")
+        and any(UNSCHEDULED_MARKER in m for m in annotations.get(job.get("id"), ()))
+    ]
+    if not unscheduled:
+        return False, "no job of the run was left without a runner"
+    names = ", ".join(repr(job.get("name")) for job in unscheduled)
+    reason = f"{len(unscheduled)} job(s) never got a runner: {names}"
+    others = [job for job in bad if job not in unscheduled]
+    if others:
+        listed = ", ".join(f"{job.get('name')!r} ({job.get('conclusion')})" for job in others)
+        reason += f"; re-run with them: {listed}"
+    return True, reason
 
 
 def summarize(line: str) -> None:

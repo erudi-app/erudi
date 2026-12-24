@@ -419,7 +419,8 @@ backend suite on a Mac and notes the run, with its commit, in a comment on the p
 request. Nothing in CI enforces that run; every merged commit then gets its macOS
 run on `main`. A macOS job that GitHub never gave a runner (cancelled with "The job
 was not acquired by Runner") is re-run on its own, up to four attempts
-(`retry-unscheduled-jobs.yml`); any other failure is yours to read. The commands:
+(`retry-unscheduled-jobs.yml`), with the other failures of that run; a run
+whose jobs all got a runner is never re-run, and its failures are yours to read. The commands:
 
 ```bash
 ruff check backend scripts tools

@@ -59,12 +59,15 @@ CASES = {
         3,
         True,
     ),
-    "a real failure among them": (
+    # A job that needs an unscheduled one fails without it (a release quality
+    # stage's annotation): it is re-run with it, and the reason names it.
+    "an unscheduled job and a failure of the run": (
         [unscheduled(1), job(2, "failure")],
         {1: NOT_ACQUIRED},
         1,
-        False,
+        True,
     ),
+    "a real failure alone": ([job(2, "failure")], {}, 1, False),
     "a failure that carries the annotation and no runner": (
         [job(1, "failure", "")],
         {1: NOT_ACQUIRED},
@@ -88,8 +91,9 @@ CASES = {
         [unscheduled(1), unscheduled(2)],
         {1: NOT_ACQUIRED, 2: []},
         1,
-        False,
+        True,
     ),
+    "cancelled by concurrency alone": ([unscheduled(2)], {2: []}, 1, False),
     "attempt at the cap": ([unscheduled(1)], {1: NOT_ACQUIRED}, retry.MAX_ATTEMPTS, False),
     "last attempt under the cap": (
         [unscheduled(1)],
@@ -109,6 +113,12 @@ def test_decide(name):
     decision, reason = retry.decide(jobs, annotations, attempt)
     assert decision is expected, reason
     assert reason
+
+
+def test_the_reason_names_what_is_re_run_beside_the_unscheduled_jobs():
+    jobs = [unscheduled(1), job(2, "failure")]
+    _, reason = retry.decide(jobs, {1: NOT_ACQUIRED}, 1)
+    assert "re-run with them" in reason and "(failure)" in reason
 
 
 def _workflow() -> dict:
