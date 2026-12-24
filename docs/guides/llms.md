@@ -260,7 +260,12 @@ record names the code (`Download job N failed (code=offline) for LLM ...`), and 
 renderer's records of it: the codes that are the environment's doing (`offline`, `disk_full`,
 `gated`, `not_found`, `rate_limited`, `hub_unavailable`, `interrupted`,
 `ENVIRONMENTAL_DOWNLOAD_CODES`) never count on the bug badge (see
-[Logging](../logging.md)).
+[Logging](../logging.md)). A download refused before any byte for what the user asked for
+(`not_runnable`, `no_engine_artifact`, `raw_gguf_chunks`, `incomplete_split`,
+`unsafe_file_name`, `REFUSED_DOWNLOAD_CODES`, mirrored in `frontend/src/utils/downloadErrors.js`)
+fails its job the same way, and every record of it is INFO without a traceback (`Download job N
+refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused` and
+`Download refused for <model>`), like a 4xx the client asked for.
 
 | `error_code` | When |
 |--------------|------|

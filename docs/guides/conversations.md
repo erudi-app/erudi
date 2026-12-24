@@ -1513,7 +1513,10 @@ button keeps the keyboard focus when the pick ends it. The list is drawn beside 
 inside it; it closes when the conversation changes, and a picker locked while open hands the focus
 to the settings icon. The composer also stays blocked until the conversation's
 values are loaded, so no turn goes out without them; when the conversation cannot be read, an error
-line with a Retry button shows above the composer and runs the load again. Model, Context and
+line with a Retry button shows above the composer and runs the load again. When it no longer
+exists (its detail answers 404: an ephemeral conversation deleted when it was left, reached again
+through Back), the page says "This conversation no longer exists." with no Retry, and the renderer
+records it at info, since the user's own action caused it. Model, Context and
 Compact are unavailable while this conversation's turn is live — from the send to the end of the
 stream, in the header and in the composer alike (typed in full they run nothing and a notice says
 to wait for the answer; the drop-up leaves them out) — and enabled again the moment it ends; a

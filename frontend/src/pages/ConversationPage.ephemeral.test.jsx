@@ -190,6 +190,23 @@ describe("ConversationPage, ephemeral conversation", () => {
     expect(logMock.error).not.toHaveBeenCalled();
   });
 
+  it("says a conversation gone since it was left no longer exists, with no error record", async () => {
+    // Back to an ephemeral conversation deleted when it was left: its detail
+    // answers 404, which the user's own leave caused.
+    tracedFetchMock.mockImplementation(async (url, options = {}) =>
+      String(url).endsWith("/conversations/7")
+        ? { ok: false, status: 404, json: async () => ({ code: "CONVERSATION_NOT_FOUND" }) }
+        : routeFetch({ ephemeral: true })(url, options)
+    );
+    render(<ConversationPage />);
+
+    expect(await screen.findByText("This conversation no longer exists.")).toBeTruthy();
+    expect(screen.queryByText("This conversation could not be loaded.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(logMock.error).not.toHaveBeenCalled();
+    expect(logMock.info).toHaveBeenCalledWith("Conversation 7 no longer exists (HTTP 404)");
+  });
+
   it("lets a delete abort the streaming answer of a regular conversation, silently", async () => {
     tracedFetchMock.mockImplementation(routeFetch({ ephemeral: false }));
     await renderAndSettle();

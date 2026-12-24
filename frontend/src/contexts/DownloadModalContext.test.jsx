@@ -210,6 +210,37 @@ describe("DownloadModalContext failure and cancel routing", () => {
     expect(val("downloading")).toBe("false");
   });
 
+  it("records a job refused for what was asked for at info, and a failure at error", async () => {
+    const sent = [];
+    window.logAPI = { send: (entry) => sent.push(entry) };
+    try {
+      for (const code of ["not_runnable", "integrity_failed"]) {
+        statusResponder = () => ({
+          ok: true,
+          json: async () => ({
+            status: "failed",
+            error_message: "m",
+            error_code: code,
+            progress: 0,
+          }),
+        });
+        renderProvider();
+        await startAndPollOnce();
+        cleanup();
+      }
+    } finally {
+      delete window.logAPI;
+    }
+
+    const records = sent.filter((e) => /^Download job \S+ (failed|refused)/.test(e.msg));
+    expect(
+      records.map((e) => [e.level, e.msg.match(/(failed|refused) \(code=(\w+)/).slice(1)])
+    ).toEqual([
+      ["info", ["refused", "not_runnable"]],
+      ["error", ["failed", "integrity_failed"]],
+    ]);
+  });
+
   it("routes a cancelled job to onError with the CANCELLED sentinel, not a failure (#133)", async () => {
     statusResponder = () => ({ ok: true, json: async () => ({ status: DOWNLOAD_CANCELLED }) });
     renderProvider();

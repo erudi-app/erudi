@@ -525,6 +525,11 @@ export default function ConversationPage() {
   // The conversation could not be read: an error with a Retry, which runs
   // the load again (`loadAttempt`); the composer stays locked meanwhile.
   const [loadFailed, setLoadFailed] = useState(false);
+  // The conversation no longer exists (its detail answered 404: an ephemeral
+  // one deleted when it was left, a delete from another window): said, with
+  // no Retry, and no error record, since it is what the user's own action
+  // did. The composer stays locked.
+  const [conversationGone, setConversationGone] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   // A backend restarted under this page (the inference-engine switch) was
   // gone for a while: what the page read meanwhile failed, and the answer it
@@ -592,6 +597,7 @@ export default function ConversationPage() {
     setSeenConversationId(id);
     setOpenCommand(null);
     setLoadFailed(false);
+    setConversationGone(false);
     setCommandNotice(null);
     setContextPanels([]);
     setEphemeral(false);
@@ -1076,6 +1082,13 @@ export default function ConversationPage() {
         // from the running context window. llm_id can be null after the
         // model was deleted (conversations survive, no auto-fallback, #225);
         // the orphan check below decides whether to block the composer.
+        if (convDetailRes.status === 404) {
+          log.info(`Conversation ${id} no longer exists (HTTP 404)`);
+          if (cancelled) return;
+          setLoadFailed(false);
+          setConversationGone(true);
+          return;
+        }
         if (!convDetailRes.ok) {
           throw new Error(`Conversation ${id} could not be read (HTTP ${convDetailRes.status})`);
         }
@@ -2302,6 +2315,14 @@ export default function ConversationPage() {
                     onFreed={cardFreed}
                   />
                 )}
+              </div>
+            )}
+            {conversationGone && (
+              <div
+                role="status"
+                className="mb-3 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-gray-300 text-xs"
+              >
+                {t("chat:conversation.gone")}
               </div>
             )}
             {loadFailed && (

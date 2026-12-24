@@ -19,6 +19,7 @@ import { isTestedModel } from "../utils/testedModels";
 import { isVerySmallModel, SMALL_MODEL_PARAM_THRESHOLD_B } from "../utils/modelCapabilities";
 import { displayModelSize } from "../utils/modelSize";
 import { publishedLabel } from "../utils/publishedDate";
+import { isRefusedDownload } from "../utils/downloadErrors";
 import { createLogger } from "../utils/logger";
 
 const log = createLogger("ModelCard");
@@ -99,6 +100,13 @@ function ModelCard({
         // carries the backend's English message, not the translated one.
         onError: (failure) => {
           if (typeof failure !== "object" || failure === null) return;
+          // A refusal of what the user asked to download is info.
+          if (isRefusedDownload(failure.code)) {
+            log.info(`Download refused for ${model.name} (code=${failure.code})`, {
+              error: failure.error_message ?? null,
+            });
+            return;
+          }
           log.error(`Download failed for ${model.name} (code=${failure.code ?? "none"})`, {
             error: failure.error_message ?? null,
           });

@@ -14,7 +14,7 @@ import {
   deriveDownloadPhase,
   downloadStalledMessage,
 } from "../utils/downloadStatus";
-import { downloadFailureMessage } from "../utils/downloadErrors";
+import { downloadFailureMessage, isRefusedDownload } from "../utils/downloadErrors";
 import { isNetworkFailure, requestErrorText, responseError } from "../utils/apiErrors";
 const log = createLogger("DownloadModalContext");
 
@@ -227,10 +227,17 @@ export function DownloadModalProvider({ children }) {
             // The English message stays in the log; the user reads the
             // sentence of its code, in the interface language (#780).
             // The code is in the record's text: the bug counter reads it.
+            // A refusal of what the user asked to download is info.
             const code = data.error_code || null;
-            log.error(`Download job ${id} failed (code=${code ?? "none"})`, {
-              error: data.error_message || null,
-            });
+            if (isRefusedDownload(code)) {
+              log.info(`Download job ${id} refused (code=${code})`, {
+                error: data.error_message || null,
+              });
+            } else {
+              log.error(`Download job ${id} failed (code=${code ?? "none"})`, {
+                error: data.error_message || null,
+              });
+            }
             const errorMsg = downloadFailureMessage(code);
             setErrorMessage(errorMsg);
             revealPanel();

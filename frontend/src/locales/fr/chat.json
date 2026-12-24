@@ -274,7 +274,8 @@
   },
   "conversation": {
     "untitled": "Nouvelle conversation",
-    "loadFailed": "Cette conversation n'a pas pu être chargée."
+    "loadFailed": "Cette conversation n'a pas pu être chargée.",
+    "gone": "Cette conversation n'existe plus."
   },
   "compaction": {
     "length_one": "{{count}} message précédent a été résumé pour que la conversation tienne dans le contexte du modèle",

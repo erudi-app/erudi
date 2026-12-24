@@ -71,6 +71,20 @@ ENVIRONMENTAL_DOWNLOAD_CODES = (
     "interrupted",
 )
 
+# The refusals Erudi raises before a byte is fetched, because of what the
+# user asked to download (a quant this engine cannot run, a repository that
+# ships nothing it runs or ships it in a shape it cannot load, a file name
+# that would land outside the model folder): the job fails with its code,
+# and its record is INFO, without a traceback, like a 4xx the client asked
+# for (docs/logging.md, "Logging rules").
+REFUSED_DOWNLOAD_CODES = (
+    "not_runnable",
+    "no_engine_artifact",
+    "raw_gguf_chunks",
+    "incomplete_split",
+    "unsafe_file_name",
+)
+
 # ENOSPC everywhere; EDQUOT where the platform defines it (122 on Linux, 69 on
 # macOS). Windows' ERROR_DISK_FULL reaches Python as ENOSPC.
 _DISK_FULL_ERRNOS = frozenset(

@@ -28,6 +28,23 @@ export const DOWNLOAD_ERROR_KEYS = {
 };
 
 /**
+ * The codes of a download refused before any byte, for what the user asked
+ * to download (REFUSED_DOWNLOAD_CODES in
+ * backend/src/domains/llms/download_errors.py): the expected answer to that
+ * request, so its records are info, never a bug.
+ */
+export const REFUSED_DOWNLOAD_CODES = [
+  "not_runnable",
+  "no_engine_artifact",
+  "raw_gguf_chunks",
+  "incomplete_split",
+  "unsafe_file_name",
+];
+
+/** Whether a failed job's `error_code` is one of the refusals above. */
+export const isRefusedDownload = (code) => REFUSED_DOWNLOAD_CODES.includes(code);
+
+/**
  * The widget's sentence for a failed job's `error_code`, in the interface
  * language. A code this interface does not know (a newer backend) and a job
  * without one (failed before codes were stored) get the generic sentence,

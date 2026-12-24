@@ -11,6 +11,7 @@ The Hub is faked; the download task, the job row and Postgres are real.
 from __future__ import annotations
 
 import errno
+import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from src.domains.llms.schemas import DownloadJobResponse
 from src.domains.llms.download_errors import (
     DOWNLOAD_ERROR_CODES,
     ENVIRONMENTAL_DOWNLOAD_CODES,
+    REFUSED_DOWNLOAD_CODES,
     download_error_code,
 )
 from tests.test_download_cancel import _RealDownload
@@ -44,8 +46,9 @@ def _js_string_array(path: Path, name: str) -> list[str]:
 
 @pytest.mark.unit
 def test_the_interface_knows_every_code_and_which_ones_are_environmental():
-    """downloadErrors.js has a sentence for every code, and bugCounter.js does
-    not count the same environment codes as the backend declares."""
+    """downloadErrors.js has a sentence for every code and the backend's
+    refusals, and bugCounter.js does not count the same environment codes as
+    the backend declares."""
     keys = (FRONTEND / "utils" / "downloadErrors.js").read_text(encoding="utf-8")
     for code in DOWNLOAD_ERROR_CODES:
         assert re.search(rf"^\s+{code}: ", keys, re.M), code
@@ -53,6 +56,10 @@ def test_the_interface_knows_every_code_and_which_ones_are_environmental():
     assert _js_string_array(bug_counter, "ENVIRONMENTAL_DOWNLOAD_CODES") == list(
         ENVIRONMENTAL_DOWNLOAD_CODES
     )
+    # The refusals the interface records at info, as the backend does.
+    assert _js_string_array(
+        FRONTEND / "utils" / "downloadErrors.js", "REFUSED_DOWNLOAD_CODES"
+    ) == list(REFUSED_DOWNLOAD_CODES)
 
 
 def _response(status: int) -> httpx.Response:
@@ -187,6 +194,32 @@ class TestAFailedDownloadPersistsItsCode:
 
         (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
         assert f"Download job {real_download.job_id} failed (code=offline)" in record.getMessage()
+
+    def test_a_download_refused_before_any_byte_is_one_info_record(
+        self, real_download, monkeypatch, caplog
+    ):
+        """A quant known not to run on this engine is refused, as the user
+        asked to download it: the job fails with its code, and the record is
+        INFO without a traceback, never an ERROR that badges the bug icon."""
+        monkeypatch.setattr(config.LLM_Engine, "is_runnable", lambda link: False)
+        monkeypatch.setattr(config.LLM_Engine, "__name__", "MLX_Engine", raising=False)
+        _hub(monkeypatch, _api(FILES), _Fs())
+
+        with caplog.at_level("INFO", logger="erudi"):
+            real_download.run()
+
+        job = real_download.job()
+        assert job.status == "failed"
+        assert job.error_code == "not_runnable"
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+        (record,) = [
+            r for r in caplog.records if f"Download job {real_download.job_id}" in r.getMessage()
+        ]
+        assert record.levelname == "INFO"
+        assert f"Download job {real_download.job_id} refused (code=not_runnable)" in (
+            record.getMessage()
+        )
+        assert record.exc_info is None
 
     def test_an_artifact_that_fails_the_integrity_gate_is_integrity_failed(
         self, real_download, monkeypatch, caplog
