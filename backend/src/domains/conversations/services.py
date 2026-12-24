@@ -341,14 +341,33 @@ def _cap_trace(events: list) -> Optional[list]:
     return [*pinned, marker, *capped]
 
 
+# The word "title" in the languages a title prompt asks for (the interface's
+# English, French, Spanish and Chinese, and the other languages of
+# ``TITLE_LANGUAGE_LINES``): a small model writes "Titre : Les Volcans" for
+# the title it was asked for.
+_TITLE_LABEL_WORDS = ("title", "titre", "título", "titulo", "标题", "標題", "titel", "titolo")
+# A leading label: at most two words before the word ("Suggested title:",
+# "Art Title:"), at most one after it ("Titre proposé :"), then a colon
+# (ASCII or full-width). Without the colon the word is part of the title.
+_TITLE_LABEL_RE = re.compile(
+    r"^(?:[^\s:：]+\s+){0,2}[^\s:：]*?(?:"
+    + "|".join(_TITLE_LABEL_WORDS)
+    + r")(?:\s+[^\s:：]+)?\s*[:：]\s*",
+    re.IGNORECASE,
+)
+# What wraps a title: quotes, heading and list markers, bold markers.
+_TITLE_WRAPPING = " \"'#*-•."
+
+
 def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str:
     """Clean a model-generated conversation title.
 
     Tiny local models occasionally emit markdown noise on instruction-style first
     messages (e.g. a repeated ```json fence). Strip code fences / backticks /
-    wrapping quotes / list markers, keep the first line, collapse consecutive
-    duplicate words, and cap length. Returns "" when nothing usable remains so the
-    caller can fall back to the default name.
+    wrapping quotes / list markers and a leading label ("Titre :", "Title:"),
+    keep the first line, collapse consecutive duplicate words, and cap length.
+    Returns "" when nothing usable remains so the caller can fall back to the
+    default name.
     """
     if not raw:
         return ""
@@ -357,8 +376,10 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     # Titles are single-line; keep the first non-empty line.
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     text = lines[0] if lines else ""
-    # Drop wrapping quotes and leading list/heading punctuation.
-    text = text.strip(" \"'#*-•.").strip()
+    # Drop wrapping quotes and leading list/heading punctuation, then a
+    # leading label and what wrapped it ("**Titre :** Les Volcans").
+    text = text.strip(_TITLE_WRAPPING).strip()
+    text = _TITLE_LABEL_RE.sub("", text, count=1).strip(_TITLE_WRAPPING).strip()
     # Collapse consecutive duplicate words ("json json json" -> "json").
     out: list[str] = []
     for word in text.split():

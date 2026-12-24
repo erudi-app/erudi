@@ -2122,6 +2122,25 @@ class TestTitleSanitization:
     def test_sanitize_title(self, raw, expected):
         assert _sanitize_title(raw) == expected
 
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("Titre : Volcan 300 Mots", "Volcan 300 Mots"),
+            ("Title: Pizza Recipe", "Pizza Recipe"),
+            ("**Titre :** Les Volcans", "Les Volcans"),
+            ("Titre proposé : Les Volcans", "Les Volcans"),
+            ("Título: Receta De Pizza", "Receta De Pizza"),
+            ("标题：宇宙起源", "宇宙起源"),
+            ("Art Title: Contemplative Cubism Abstract", "Contemplative Cubism Abstract"),
+            ("Titre :", ""),
+            # No colon: a title that happens to start with the word stays.
+            ("Titre du Dossier 58213", "Titre du Dossier 58213"),
+            ("Paris: City of Light", "Paris: City of Light"),
+        ],
+    )
+    def test_sanitize_title_drops_a_leading_label(self, raw, expected):
+        assert _sanitize_title(raw) == expected
+
     def test_sanitize_title_caps_word_count(self):
         assert (
             _sanitize_title("one two three four five six seven eight")
