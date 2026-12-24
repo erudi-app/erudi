@@ -5,8 +5,9 @@ name: App Build Smoke
 # the BUNDLED backend (Contents/Resources/backend) and assert it reaches "ready".
 # This validates that what we ship BUILDS and BOOTS (backend freeze + electron
 # packaging + backend bundling) on the real shippable artifact, without a real
-# model: on Windows and Linux an advisory step drives the packaged app through
-# the Playwright end-to-end suite with the inference children mocked, and real
+# model: on Windows and Linux a step drives the packaged app through the
+# Playwright end-to-end suite with the inference children mocked (it gates the
+# Windows leg and is advisory on Linux), and real
 # inference stays in the manual draft QA. The backend is frozen as a
 # smoke (test) build (ERUDI_SMOKE_BUILD=1): it differs from a release only by the
 # compiled SMOKE_BUILD flag, which opens the seam lock, and by keeping src.seams,
@@ -286,10 +287,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      # Advisory while it is broken in (continue-on-error): the Playwright
-      # end-to-end suite (frontend/e2e) against the packaged app, on Windows and
-      # Linux only: no macOS step runs it, on a pull request or in the merge
-      # queue. run_e2e_suite.py starts one app per group of frontend/e2e/groups.json,
+      # The Playwright end-to-end suite (frontend/e2e) against the packaged
+      # app, on Windows and Linux only: no macOS step runs it, on a pull request
+      # or in the merge queue. It gates the Windows leg, a required check: a
+      # failed group fails the job (`--gate`). On Linux, whose leg is advisory,
+      # it stays advisory (continue-on-error). run_e2e_suite.py starts one app per group of frontend/e2e/groups.json,
       # each on a fresh data root under E2E_ROOT and in the end-to-end
       # environment (launch_packaged_app.py --e2e: the inference-mock seams
       # armed with the checkout's doubles, every Hugging Face request on the
@@ -303,16 +305,18 @@ jobs:
       # and reported, and the runner never starts a group that could outlast
       # the step, counted from the step's start (ERUDI_E2E_STEP_STARTED,
       # exported first). Before "Update over v1.1.2" for the same reason as the
-      # launch step.
-      - name: End-to-end suite (advisory)
+      # launch step; a failed suite on Windows skips that check, which needs
+      # nothing of the app left running.
+      - name: End-to-end suite
         id: e2e
         if: runner.os != 'macOS'
-        continue-on-error: true
+        continue-on-error: ${{ runner.os == 'Linux' }}
         timeout-minutes: 45
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
         run: |
           export ERUDI_E2E_STEP_STARTED=$(date +%s)
+          GATE=""
           if [ "${{ runner.os }}" = "Linux" ]; then
             APP=squashfs-root/AppRun
             command -v Xvfb >/dev/null || {
@@ -323,10 +327,11 @@ jobs:
           else
             APP=$(find frontend/dist/win-unpacked -maxdepth 1 -name "Erudi.exe" | head -1)
             XVFB=""
+            GATE="--gate"
           fi
           echo "Packaged app: '$APP'"
           test -x "$APP"
-          python scripts/ci/run_e2e_suite.py run "$APP" $XVFB --root "$E2E_ROOT"
+          python scripts/ci/run_e2e_suite.py run "$APP" $XVFB $GATE --root "$E2E_ROOT"
 
       - name: Upload the end-to-end failure artifacts
         if: always() && steps.e2e.outcome == 'failure'
@@ -344,14 +349,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      # One warning per failed group, saying what happened (did not run, timed
-      # out, failed, closed badly), or that the step ended before its result.
-      - name: Report an end-to-end failure (advisory)
+      # One annotation per failed group, saying what happened (did not run,
+      # timed out, failed, closed badly), or that the step ended before its
+      # result: an error on Windows, where the suite gates, a warning on Linux.
+      - name: Report an end-to-end failure
         if: always() && steps.e2e.outcome == 'failure'
         continue-on-error: true
         env:
           E2E_ROOT: ${{ runner.temp }}/erudi-e2e-root
-        run: python scripts/ci/run_e2e_suite.py annotate --root "$E2E_ROOT" --os "${{ runner.os }}"
+        run: |
+          GATE=""
+          if [ "${{ runner.os }}" = "Windows" ]; then GATE="--gate"; fi
+          python scripts/ci/run_e2e_suite.py annotate --root "$E2E_ROOT" --os "${{ runner.os }}" $GATE
 
       # Windows only: install v1.1.2, then run the installer built above over
       # it, by hand (/S) and the way electron-updater does (--updated /S), and
