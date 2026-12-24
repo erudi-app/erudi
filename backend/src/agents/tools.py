@@ -261,10 +261,29 @@ def _run_ddgs_text(query: str, max_results: int) -> list:
     Deferred import (#160 discipline): ddgs only loads on the first web
     search, never at boot. ``backend="auto"`` lets ddgs fail over across
     engines when one blocks/throttles.
+
+    A search that found nothing is an empty list: ddgs raises a bare
+    ``DDGSException`` (``"No results found."``) when no engine returned a
+    result and none failed. One that holds an engine's error (in its
+    arguments or its chain), and its ``TimeoutException`` and
+    ``RatelimitException``, are failures and propagate.
     """
     from ddgs import DDGS
+    from ddgs.exceptions import DDGSException
 
-    return DDGS(timeout=WEB_SEARCH_TIMEOUT_S).text(query, max_results=max_results, backend="auto")
+    try:
+        return DDGS(timeout=WEB_SEARCH_TIMEOUT_S).text(
+            query, max_results=max_results, backend="auto"
+        )
+    except DDGSException as exc:
+        engine_error = (
+            exc.__cause__ is not None
+            or exc.__context__ is not None
+            or any(isinstance(arg, BaseException) for arg in exc.args)
+        )
+        if type(exc) is DDGSException and not engine_error:
+            return []
+        raise
 
 
 def _chain_has_network_error(exc: BaseException) -> bool:

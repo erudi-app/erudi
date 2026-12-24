@@ -8,6 +8,7 @@ exactly ``Error during Web Search: `` with a cause-specific tail mapped
 from the ddgs exception taxonomy. Empty results are NOT an error.
 """
 
+import logging
 import socket
 from types import SimpleNamespace
 
@@ -197,6 +198,41 @@ class TestWebSearchTool:
         monkeypatch.setattr("src.agents.tools._run_ddgs_text", lambda q, n: [])
         out = await web_search.coroutine(query="xyzzy", runtime=_runtime(_ctx()))
         assert out == "No results found for this query."
+
+    async def test_a_search_that_found_nothing_is_an_empty_result_not_a_failure(
+        self, monkeypatch, caplog
+    ):
+        """ddgs raises a bare ``DDGSException("No results found.")`` when no
+        engine found anything and none failed: the tool reads it as an empty
+        result, one INFO line, no WARNING and no traceback."""
+
+        class _NothingFound:
+            def __init__(self, timeout):
+                pass
+
+            def text(self, query, max_results, backend):
+                raise DDGSException("No results found.")
+
+        monkeypatch.setattr("ddgs.DDGS", _NothingFound)
+        with caplog.at_level(logging.INFO, logger="erudi"):
+            out = await web_search.coroutine(query="xyzzy", runtime=_runtime(_ctx()))
+
+        assert out == "No results found for this query."
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+        assert any("returned 0 result(s)" in r.getMessage() for r in caplog.records)
+
+    async def test_an_engine_error_ddgs_ends_on_is_still_a_failure(self, monkeypatch):
+        class _EngineFailed:
+            def __init__(self, timeout):
+                pass
+
+            def text(self, query, max_results, backend):
+                raise DDGSException(ConnectionError("offline"))
+
+        monkeypatch.setattr("ddgs.DDGS", _EngineFailed)
+        out = await web_search.coroutine(query="q", runtime=_runtime(_ctx()))
+
+        assert out == f"{WEB_SEARCH_ERROR_PREFIX}no internet connection"
 
     @pytest.mark.parametrize(
         "exc,tail",
