@@ -12,6 +12,7 @@ import {
 } from "../utils/modelCapabilities";
 import { isTestedModel } from "../utils/testedModels";
 import { publishedLabel } from "../utils/publishedDate";
+import { paramCountLabel } from "../utils/paramCount";
 
 /**
  * Explore-panel model card. Frosted-glass surface (the look the catalog has always
@@ -27,12 +28,7 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
   const tested = isTestedModel(model);
   const cat = CATEGORY_META[model.category];
   // Compact parameter count ("7B", "270M"): a technical label, not copy.
-  const params =
-    typeof model.param_size === "number"
-      ? model.param_size >= 1
-        ? `${Number(model.param_size.toFixed(model.param_size < 10 ? 1 : 0))}B`
-        : `${Math.round(model.param_size * 1000)}M`
-      : null;
+  const params = paramCountLabel(model.param_size);
 
   // Compact download/like counts ("123k", "2M"), the Hugging Face convention.
   const formatCount = (val) => {

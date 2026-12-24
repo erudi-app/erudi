@@ -146,6 +146,20 @@ describe("ModelCard local card", () => {
     expect(onInfo).toHaveBeenCalledWith(model);
   });
 
+  it("shows each known detail on its own, and no line for an unknown one", () => {
+    // A model downloaded from the search: its count is known, its last
+    // update is not (the search hit carries none).
+    render(
+      <ModelCard
+        model={{ id: 2, name: "Searched", size: "3 GB", parameters: "3.8B", lastUpdate: "Unknown" }}
+        type="local"
+      />
+    );
+
+    expect(screen.getByText("Parameters: 3.8B")).toBeTruthy();
+    expect(screen.queryByText(/^Last update:/)).toBeNull();
+  });
+
   it("describes a healthy assistant as using its base model's weights", () => {
     render(
       <ModelCard

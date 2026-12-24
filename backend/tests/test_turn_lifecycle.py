@@ -780,7 +780,9 @@ class TestOrder:
 class _BlockingLoad:
     """``build_chat_model`` whose first call loads until released; every
     later call finds the model loaded. Counts the loads and how many calls
-    ever ran at once."""
+    ever ran at once. Like the real factory, it reads the model's weights
+    folder once the child is up (the image costs), which a load left
+    running by a stopped request does after that request has ended."""
 
     def __init__(self):
         self.started = threading.Event()
@@ -801,6 +803,7 @@ class _BlockingLoad:
                 self.started.set()
                 assert self.release.wait(10), "the load was never released"
                 self.loaded = True
+            _ = llm.link
             return ToolableFakeChatModel(messages=iter([AIMessage(content="Hello.")]))
         finally:
             with self._count:
@@ -812,9 +815,11 @@ def blocking_load(monkeypatch):
     load = _BlockingLoad()
     monkeypatch.setattr(agent_runner, "build_chat_model", load)
     BaseEngine._pending_load = None
+    BaseEngine._failed_load = None
     yield load
     load.release.set()
     BaseEngine._pending_load = None
+    BaseEngine._failed_load = None
 
 
 async def _load_started(load: _BlockingLoad) -> None:
@@ -874,6 +879,38 @@ class TestStopDuringTheModelLoad:
         assert blocking_load.max_active == 1
         assert events[-1]["t"] == "done"
         assert _rows(service, conversation.id) == [
+            ("user", "q1"),
+            ("llm", INTERRUPTED_ANSWER_MESSAGE),
+            ("user", "q2"),
+            ("llm", "Hello."),
+        ]
+
+    async def test_the_next_turn_answers_after_the_stopped_request_let_go_of_its_rows(
+        self, test_db_session, mock_llm, engine, blocking_load
+    ):
+        """The load a stopped turn leaves running ends after that request:
+        the stopped answer's commit expired the rows its session held, and
+        the session's close detached them. The load must not read one of
+        them, or it fails and the next message shows that failure."""
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation_id = service.create_conversation(llm_id=mock_llm.id).id
+
+        stopped, holder = _consume(service, conversation_id, ConversationQuery(question="q1"), [])
+        await _load_started(blocking_load)
+        holder["scope"].cancel()
+        await asyncio.wait_for(stopped, 2)
+        # The stopped request's session closes before its load ends.
+        test_db_session.expunge_all()
+        blocking_load.release.set()
+        await _load_settled()
+        events: list = []
+        sent, _ = _consume(service, conversation_id, ConversationQuery(question="q2"), events)
+        await asyncio.wait_for(sent, 5)
+
+        assert BaseEngine._failed_load is None
+        assert not any(e["t"] == "error" for e in events)
+        assert blocking_load.loads == 1
+        assert _rows(service, conversation_id) == [
             ("user", "q1"),
             ("llm", INTERRUPTED_ANSWER_MESSAGE),
             ("user", "q2"),

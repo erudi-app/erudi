@@ -76,6 +76,35 @@ describe("ModelCard download failure record (#780)", () => {
     expect(isCountableError(asDiagnosticsEntry(record))).toBe(true);
   });
 
+  it("records a refusal of what was asked for at info, never as a bug", () => {
+    startDownload();
+    opened.options.onError({
+      message: "Ce modèle ne fonctionne pas sur cette machine.",
+      code: "not_runnable",
+      error_message: "org/model not supported on this platform",
+    });
+
+    const [record] = sent.filter((e) => e.ns === "ModelCard");
+    expect(record.level).toBe("info");
+    expect(record.msg).toContain("(code=not_runnable)");
+    expect(record.data).toContain("not supported on this platform");
+    expect(isCountableError(asDiagnosticsEntry(record))).toBe(false);
+  });
+
+  it("records a hostile file name at warn, never as a bug", () => {
+    startDownload();
+    opened.options.onError({
+      message: "Le dépôt nomme un fichier hors du dossier du modèle.",
+      code: "unsafe_file_name",
+      error_message: "Refusing to write ../outside.safetensors outside the model folder",
+    });
+
+    const [record] = sent.filter((e) => e.ns === "ModelCard");
+    expect(record.level).toBe("warn");
+    expect(record.msg).toContain("(code=unsafe_file_name)");
+    expect(isCountableError(asDiagnosticsEntry(record))).toBe(false);
+  });
+
   it("writes nothing for a cancel, which is no failure", () => {
     startDownload();
     opened.options.onError(DOWNLOAD_CANCELLED);

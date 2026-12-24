@@ -101,6 +101,19 @@ const routeFetch =
     return { ok: true, json: async () => [] };
   };
 
+/** The conversation's detail answers `status` with the JSON `body`. */
+const detailAnswers = (status, body) =>
+  tracedFetchMock.mockImplementation(async (url, options = {}) =>
+    String(url).endsWith("/conversations/7")
+      ? {
+          ok: false,
+          status,
+          json: async () => body,
+          text: async () => JSON.stringify(body),
+        }
+      : routeFetch({ ephemeral: true })(url, options)
+  );
+
 const calls = (needle) =>
   tracedFetchMock.mock.calls.filter(([u]) => String(u).includes(needle)).length;
 
@@ -188,6 +201,33 @@ describe("ConversationPage, ephemeral conversation", () => {
     expect(bubbleStates.join(" ")).not.toContain("ERROR");
     expect(screen.queryAllByTestId("answer")).toHaveLength(0);
     expect(logMock.error).not.toHaveBeenCalled();
+  });
+
+  it("says a conversation gone since it was left no longer exists, with no error record", async () => {
+    // Back to an ephemeral conversation deleted when it was left: its detail
+    // answers 404, which the user's own leave caused.
+    detailAnswers(404, {
+      error: { type: "CONVERSATION_NOT_FOUND", message: "Conversation with ID 7 not found" },
+    });
+    render(<ConversationPage />);
+
+    expect(await screen.findByText("This conversation no longer exists.")).toBeTruthy();
+    expect(screen.queryByText("This conversation could not be loaded.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(logMock.error).not.toHaveBeenCalled();
+    expect(logMock.info).toHaveBeenCalledWith("Conversation 7 no longer exists (HTTP 404)");
+  });
+
+  it("keeps the error with a Retry for a 404 that is not the conversation's", async () => {
+    // A route the backend does not serve (a window newer than its backend)
+    // answers 404 too, without the conversation's code.
+    detailAnswers(404, { detail: "Not Found" });
+    render(<ConversationPage />);
+
+    expect(await screen.findByText("This conversation could not be loaded.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText("This conversation no longer exists.")).toBeNull();
+    expect(logMock.error).toHaveBeenCalled();
   });
 
   it("lets a delete abort the streaming answer of a regular conversation, silently", async () => {

@@ -224,6 +224,42 @@ async def test_a_manual_compaction_summarizes_everything_before_the_previous_ans
     assert marker.events == [event]
 
 
+async def test_a_compaction_after_stops_before_any_token_summarizes_them_as_stopped(
+    monkeypatch,
+):
+    """The last questions were stopped before their first token: the
+    summarizer reads each as stopped, so it summarizes the conversation
+    instead of answering the last of them, in the conversation's language."""
+    summary = _ScriptedSummaryModel(messages=iter([]), script=["Ada habite à Lyon."])
+    _Builds(monkeypatch, summary)
+    cp = InMemorySaver()
+    stopped = runner_module.INTERRUPTED_ANSWER_MESSAGE
+    await _seed(
+        cp,
+        "m-stopped",
+        [
+            HumanMessage("Je m'appelle Ada et j'habite à Lyon depuis dix ans.", id="h1"),
+            AIMessage("Enchantée, Ada. Lyon est une belle ville.", id="a1"),
+            HumanMessage("Écris un texte de trois cents mots sur les montagnes.", id="h2"),
+            AIMessage(stopped, id="a2"),
+            HumanMessage("Écris un texte de trois cents mots sur les océans.", id="h3"),
+            AIMessage(stopped, id="a3"),
+        ],
+    )
+
+    await _compact(AgentRunner(checkpointer=cp), "m-stopped")
+
+    (prompt,) = summary.prompts
+    # The pool ends on the stopped question (its answer line is kept): it is
+    # read as stopped, not as the question the summarizer is left to answer.
+    note = runner_module.STOPPED_QUESTION_NOTE
+    assert prompt.endswith(
+        f"Human: Écris un texte de trois cents mots sur les montagnes.\n\n{note}"
+    )
+    assert "Human: Je m'appelle Ada et j'habite à Lyon depuis dix ans.\nAI:" in prompt
+    assert "Write the whole summary in French" in prompt
+
+
 async def test_the_prefix_cache_is_claimed_then_reset_once_like_a_compacting_turn(monkeypatch):
     _Builds(monkeypatch, _ScriptedSummaryModel(messages=iter([])))
     cp = InMemorySaver()

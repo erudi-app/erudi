@@ -7,7 +7,9 @@
  * `waitForMirror`). Released, the queued messages run one by one in the order
  * they were sent; a queued message clicked leaves the queue for the composer;
  * Stop with messages queued hands them back to the composer, in order, and
- * sends nothing. Each test starts its own conversation.
+ * sends nothing; after a Stop before any word, the next message goes to the
+ * model with the stopped question marked as stopped. Each test starts its own
+ * conversation.
  */
 import {
   carrierText,
@@ -217,4 +219,58 @@ test("Stop with messages queued hands them back to the composer, in order, and s
   expect(carriers).not.toContain(second);
   expect(carriers).not.toContain(third);
   await appPage.getByTestId("composer-input").fill("");
+});
+
+// What closes a turn stopped before any word (`INTERRUPTED_ANSWER_MESSAGE`)
+// and what the model reads after its question (`STOPPED_QUESTION_NOTE`), in
+// backend/src/agents/runner.py.
+const INTERRUPTED_ANSWER = "[The answer was interrupted.]";
+const STOPPED_QUESTION_NOTE = "[The user stopped this message before any answer.]";
+
+test("after a Stop before any word, the next message reaches the model with the stopped question marked as stopped", async ({
+  appPage,
+  api,
+  controlDir,
+}) => {
+  const stopped = "Explain how glaciers form [MOCK:answer-hold=stop-before-word]";
+  const next = "Reply only: END [MOCK:tokens=1]";
+  const id = await holdFirstAnswer(appPage, controlDir, "stop-before-word", stopped);
+
+  await appPage.getByTestId("composer-stop").click();
+  await expect(appPage.getByTestId("composer-send")).toBeVisible();
+  await pollUntil(
+    () =>
+      readJournal(controlDir).find(
+        (r) => r.event === "hold" && r.token === "stop-before-word" && r.state === "closed"
+      ) || null,
+    { timeoutMs: 15_000, what: "the hold on stop-before-word closed by the client" }
+  );
+  await pollUntil(async () => ((await rows(api, id)).length === 2 ? true : null), {
+    timeoutMs: 15_000,
+    what: "the stopped exchange stored",
+  });
+
+  await sendFromComposer(appPage, next);
+  const request = await pollUntil(
+    () => turnRequests(readJournal(controlDir)).find((r) => carrierText(r.body) === next) || null,
+    { timeoutMs: 20_000, what: "the request of the next message" }
+  );
+  const conversation = request.body.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .map((m) => [m.role, m.content]);
+  expect(conversation).toEqual([
+    ["user", `${stopped}\n\n${STOPPED_QUESTION_NOTE}`],
+    ["assistant", INTERRUPTED_ANSWER],
+    ["user", next],
+  ]);
+  // The note is in the request only: the stored question is as it was typed.
+  const stored = await pollUntil(
+    async () => {
+      const all = await rows(api, id);
+      return all.length === 4 ? all : null;
+    },
+    { timeoutMs: 20_000, what: "the next exchange stored" }
+  );
+  expect(stored[0].content).toBe(stopped);
+  expect(stored[3].content).toBe(tokens(1));
 });

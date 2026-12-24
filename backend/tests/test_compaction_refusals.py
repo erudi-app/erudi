@@ -410,6 +410,24 @@ def test_a_copy_of_the_last_message_is_rejected():
     assert summary_rejection("Bonjour ! Comment puis-je vous aider aujourd'hui.", pool) == "copy"
 
 
+def test_a_copy_of_a_stopped_question_is_rejected_whatever_its_note():
+    """The pool reads a stopped question with its note (D2): a summary that
+    is that question, as the user typed it, is still a copy."""
+    from src.agents.middleware import note_stopped_questions
+
+    question = "Écris un texte de trois cents mots sur les montagnes et leur formation."
+    pool = note_stopped_questions(
+        [
+            *_pool(6),
+            HumanMessage(question, id="stopped"),
+            AIMessage(runner_module.INTERRUPTED_ANSWER_MESSAGE, id="line"),
+        ]
+    )
+    assert pool[-2].content.endswith(runner_module.STOPPED_QUESTION_NOTE)
+
+    assert summary_rejection(question, pool) == "copy"
+
+
 def test_a_full_recap_equal_to_the_last_answer_is_not_a_copy():
     """The user asked for a recap of everything; the model's last answer is
     that recap, and the summary repeats it: long for what it read, so kept."""

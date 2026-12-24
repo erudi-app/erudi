@@ -16,6 +16,7 @@ from tests._helpers import ToolableFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from src.engines.base_engine import ModelRef
 from src.agents import runner as runner_module
 from src.agents.chat_model import PHASE_FIRST_CHUNK, PHASE_INTER_CHUNK
 from src.agents.model_factory import build_chat_model
@@ -247,7 +248,7 @@ def test_build_chat_model_uses_engine_handle(monkeypatch):
             return "default_model"  # MLX-style sentinel
 
     monkeypatch.setattr(config, "LLM_Engine", _Engine)
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
     assert chat.model_name == "default_model"
     assert chat.openai_api_base == "http://127.0.0.1:8080/v1"
     assert chat.temperature == 0.3
@@ -274,7 +275,7 @@ def test_build_chat_model_disable_thinking_sets_enable_thinking_false(monkeypatc
     # template level; the flag rides extra_body next to the repetition controls.
     monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
     chat = build_chat_model(
-        _Llm(), temperature=0.3, top_p=0.8, max_tokens=12, disable_thinking=True
+        ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=12, disable_thinking=True
     )
     assert chat.extra_body == {
         "repetition_penalty": 1.1,
@@ -305,7 +306,7 @@ def test_build_chat_model_authenticates_with_the_handles_key(monkeypatch):
             return handle["alias"]
 
     monkeypatch.setattr(config, "LLM_Engine", _KeyedEngine)
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
     assert chat.openai_api_key.get_secret_value() == "per-spawn-secret"
 
 
@@ -313,7 +314,7 @@ def test_build_chat_model_keeps_the_placeholder_key_without_one(monkeypatch):
     # A handle without a key keeps the literal, because an empty api_key makes
     # the OpenAI client fall back to reading OPENAI_API_KEY from the environment.
     monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
-    chat = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    chat = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
     assert chat.openai_api_key.get_secret_value() == "not-needed"
 
 
@@ -338,7 +339,7 @@ def test_build_chat_model_never_logs_the_api_key(monkeypatch, caplog):
 
     monkeypatch.setattr(config, "LLM_Engine", _KeyedEngine)
     with caplog.at_level(logging.DEBUG):
-        build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+        build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
     for record in caplog.records:
         assert "per-spawn-secret" not in record.getMessage()
 
@@ -1832,9 +1833,9 @@ class _HintedLlm(_Llm):
 
 def test_build_chat_model_zero_diff_for_a_row_without_hints(monkeypatch):
     monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
-    today = build_chat_model(_Llm(), temperature=0.3, top_p=0.8, max_tokens=55)
+    today = build_chat_model(ModelRef.of(_Llm()), temperature=0.3, top_p=0.8, max_tokens=55)
     resolved = build_chat_model(
-        _Llm(),
+        ModelRef.of(_Llm()),
         temperature=0.3,
         top_p=0.8,
         max_tokens=55,
@@ -1857,7 +1858,11 @@ def test_build_chat_model_sends_optional_keys_only_when_the_profile_defines_them
     monkeypatch.setattr(config, "LLM_Engine", _IdentityEngine)
     llm = _HintedLlm(temperature=0.6, top_p=0.95, top_k=20, min_p=0.0)
     chat = build_chat_model(
-        llm, temperature=0.6, top_p=0.95, max_tokens=55, sampling=resolve_sampling_defaults(llm)
+        ModelRef.of(llm),
+        temperature=0.6,
+        top_p=0.95,
+        max_tokens=55,
+        sampling=resolve_sampling_defaults(llm),
     )
     assert chat.extra_body == {
         "repetition_penalty": 1.1,
@@ -1869,7 +1874,11 @@ def test_build_chat_model_sends_optional_keys_only_when_the_profile_defines_them
     # presence_penalty / repetition_penalty from the profile; no top_k -> absent.
     llm = _HintedLlm(temperature=0.7, presence_penalty=1.5, repetition_penalty=1.05)
     chat = build_chat_model(
-        llm, temperature=0.7, top_p=0.95, max_tokens=55, sampling=resolve_sampling_defaults(llm)
+        ModelRef.of(llm),
+        temperature=0.7,
+        top_p=0.95,
+        max_tokens=55,
+        sampling=resolve_sampling_defaults(llm),
     )
     assert chat.extra_body == {
         "repetition_penalty": 1.05,
@@ -1888,7 +1897,11 @@ def test_build_chat_model_logs_the_resolved_extra_body(monkeypatch, caplog):
     llm = _HintedLlm(temperature=0.6, top_p=0.95, top_k=20, min_p=0.0)
     with caplog.at_level(logging.INFO, logger="erudi"):
         build_chat_model(
-            llm, temperature=0.6, top_p=0.95, max_tokens=55, sampling=resolve_sampling_defaults(llm)
+            ModelRef.of(llm),
+            temperature=0.6,
+            top_p=0.95,
+            max_tokens=55,
+            sampling=resolve_sampling_defaults(llm),
         )
     (line,) = [r.message for r in caplog.records if r.message.startswith("ChatOpenAI built:")]
     assert "temperature=0.6" in line and "max_tokens=55" in line
@@ -1919,7 +1932,11 @@ def test_build_chat_model_llama_cpp_leaves_optional_names_untouched(monkeypatch,
     llm = _HintedLlm(temperature=0.6, top_k=20, min_p=0.0, presence_penalty=1.5)
     with caplog.at_level(logging.INFO, logger="erudi"):
         chat = build_chat_model(
-            llm, temperature=0.6, top_p=0.95, max_tokens=55, sampling=resolve_sampling_defaults(llm)
+            ModelRef.of(llm),
+            temperature=0.6,
+            top_p=0.95,
+            max_tokens=55,
+            sampling=resolve_sampling_defaults(llm),
         )
     assert chat.extra_body == {
         "repeat_penalty": 1.1,
@@ -1983,7 +2000,10 @@ class _MlxLikeEngine(_IdentityEngine):
 
 def test_build_chat_model_mlx_extra_body_carries_a_fresh_seed(monkeypatch):
     monkeypatch.setattr(config, "LLM_Engine", _MlxLikeEngine)
-    chats = [build_chat_model(_Llm(), temperature=0.6, top_p=0.95, max_tokens=55) for _ in range(8)]
+    chats = [
+        build_chat_model(ModelRef.of(_Llm()), temperature=0.6, top_p=0.95, max_tokens=55)
+        for _ in range(8)
+    ]
     assert all(isinstance(chat.extra_body["seed"], int) for chat in chats)
     assert len({chat.extra_body["seed"] for chat in chats}) > 1
     # The repetition controls still ride next to it, untouched.

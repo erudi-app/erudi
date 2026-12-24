@@ -2530,14 +2530,14 @@ def _build_real_mlx_chat_model(llm_id, model_path, *, max_tokens):
     """Spawn the real mlx_lm.server for `model_path` and wrap it as the live
     ChatOpenAI model (`build_chat_model`). Caller must `config.LLM_Engine.cleanup()`.
     """
-    from types import SimpleNamespace
     from src.core import config
-    from src.engines.base_engine import BaseEngine
+    from src.engines.base_engine import BaseEngine, ModelRef
     from src.agents.model_factory import build_chat_model
 
     config.LLM_Engine = BaseEngine.get_engine()
-    llm = SimpleNamespace(id=llm_id, link=str(model_path))
-    return build_chat_model(llm, temperature=0.0, top_p=1.0, max_tokens=max_tokens)
+    return build_chat_model(
+        ModelRef(llm_id, str(model_path)), temperature=0.0, top_p=1.0, max_tokens=max_tokens
+    )
 
 
 # =====================================================================

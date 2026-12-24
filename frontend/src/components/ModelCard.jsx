@@ -19,6 +19,7 @@ import { isTestedModel } from "../utils/testedModels";
 import { isVerySmallModel, SMALL_MODEL_PARAM_THRESHOLD_B } from "../utils/modelCapabilities";
 import { displayModelSize } from "../utils/modelSize";
 import { publishedLabel } from "../utils/publishedDate";
+import { isRefusedDownload, refusalLevel } from "../utils/downloadErrors";
 import { createLogger } from "../utils/logger";
 
 const log = createLogger("ModelCard");
@@ -52,6 +53,10 @@ function ModelCard({
 }) {
   const { t } = useTranslation();
   const publishedText = publishedLabel(model?.publishedAt);
+  // A detail the page could not read: absent, the search panel's "Unknown"
+  // sentinel, or the page's word for it in the interface language.
+  const isKnown = (value) =>
+    Boolean(value) && value !== "Unknown" && value !== t("common:status.unknown");
   const { open } = useDownloadModal();
   const [rebindOpen, setRebindOpen] = useState(false);
   const rebindTriggerRef = useRef(null);
@@ -99,6 +104,16 @@ function ModelCard({
         // carries the backend's English message, not the translated one.
         onError: (failure) => {
           if (typeof failure !== "object" || failure === null) return;
+          // A refusal of what the user asked to download is info.
+          if (isRefusedDownload(failure.code)) {
+            log[refusalLevel(failure.code)](
+              `Download refused for ${model.name} (code=${failure.code})`,
+              {
+                error: failure.error_message ?? null,
+              }
+            );
+            return;
+          }
           log.error(`Download failed for ${model.name} (code=${failure.code ?? "none"})`, {
             error: failure.error_message ?? null,
           });
@@ -209,12 +224,13 @@ function ModelCard({
             </>
           )}
 
-          {/* Local model specific info */}
-          {type === "local" && model.lastUpdate && model.lastUpdate !== "Unknown" && (
-            <>
-              <p>{t("models:card.parameters", { parameters: model.parameters })}</p>
-              <p>{t("models:card.lastUpdate", { date: model.lastUpdate })}</p>
-            </>
+          {/* Local model specific info: each detail when it is known (a model
+              downloaded from the search knows its count, not its last update). */}
+          {type === "local" && isKnown(model.parameters) && (
+            <p>{t("models:card.parameters", { parameters: model.parameters })}</p>
+          )}
+          {type === "local" && isKnown(model.lastUpdate) && (
+            <p>{t("models:card.lastUpdate", { date: model.lastUpdate })}</p>
           )}
 
           {/* Very small models (#381): warn on the card that tools, KB search

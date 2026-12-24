@@ -341,14 +341,50 @@ def _cap_trace(events: list) -> Optional[list]:
     return [*pinned, marker, *capped]
 
 
+# A leading label a small model writes before the title it was asked for
+# ("Titre : Les Volcans", "Suggested title: ...", "标题：..."). The word "title"
+# in the languages a title prompt asks for (the interface's English, French,
+# Spanish and Chinese, and the other languages of ``TITLE_LANGUAGE_LINES``),
+# as a whole word at the start of the title, with at most one of the few
+# words that make a label of it ("Suggested title", "Titre proposé",
+# "Título sugerido", "建议标题"), then a colon (ASCII or full-width). Anything
+# else keeps the word as part of the title ("Title IX: ...", "Job Title:
+# ...", "Subtitle: ..."). Chinese writes no space between the words.
+_TITLE_LABEL_WORDS = ("title", "titre", "título", "titulo", "titel", "titolo")
+_TITLE_LABEL_LEADS = ("suggested", "proposed", "conversation", "chat")
+_TITLE_LABEL_TAILS = (
+    "proposé",
+    "suggéré",
+    "de la conversation",
+    "propuesto",
+    "sugerido",
+    "de la conversación",
+)
+_TITLE_LABEL_CJK = ("标题", "標題")
+_TITLE_LABEL_CJK_LEADS = ("建议", "推荐", "对话", "建議", "推薦", "對話")
+_TITLE_LABEL_RE = re.compile(
+    r"^(?:"
+    rf"(?:(?:{'|'.join(_TITLE_LABEL_LEADS)})\s+)?"
+    rf"(?:{'|'.join(_TITLE_LABEL_WORDS)})"
+    rf"(?:\s+(?:{'|'.join(_TITLE_LABEL_TAILS)}))?"
+    rf"|(?:{'|'.join(_TITLE_LABEL_CJK_LEADS)})?(?:{'|'.join(_TITLE_LABEL_CJK)})"
+    r")\s*[:：]\s*",
+    re.IGNORECASE,
+)
+# What wraps a title: quotes (ASCII, French and CJK), heading and list
+# markers, bold markers.
+_TITLE_WRAPPING = " \"'#*-•.«»《》「」"
+
+
 def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str:
     """Clean a model-generated conversation title.
 
     Tiny local models occasionally emit markdown noise on instruction-style first
     messages (e.g. a repeated ```json fence). Strip code fences / backticks /
-    wrapping quotes / list markers, keep the first line, collapse consecutive
-    duplicate words, and cap length. Returns "" when nothing usable remains so the
-    caller can fall back to the default name.
+    wrapping quotes / list markers and a leading label ("Titre :", "Title:"),
+    keep the first line, collapse consecutive duplicate words, and cap length.
+    Returns "" when nothing usable remains so the caller can fall back to the
+    default name.
     """
     if not raw:
         return ""
@@ -357,8 +393,10 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     # Titles are single-line; keep the first non-empty line.
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     text = lines[0] if lines else ""
-    # Drop wrapping quotes and leading list/heading punctuation.
-    text = text.strip(" \"'#*-•.").strip()
+    # Drop wrapping quotes and leading list/heading punctuation, then a
+    # leading label and what wrapped it ("**Titre :** Les Volcans").
+    text = text.strip(_TITLE_WRAPPING).strip()
+    text = _TITLE_LABEL_RE.sub("", text, count=1).strip(_TITLE_WRAPPING).strip()
     # Collapse consecutive duplicate words ("json json json" -> "json").
     out: list[str] = []
     for word in text.split():

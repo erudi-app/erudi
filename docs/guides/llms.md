@@ -68,6 +68,11 @@ the creation of the base repository on Hugging Face, which can precede the publi
 - A by-link download sends the hit's `published_at` in `HFDownloadRequest`, and the placeholder row
   stores it as a `Created:` line, so the installed card keeps the date.
 
+A by-link download also sends the hit's `param_size`, which the row stores. Its metadata has no
+`Parameters:` line, so the installed card writes the count from `param_size` the way the search card
+does (`frontend/src/utils/paramCount.js`: `3.8B`, `270M`). Each detail of an installed card shows
+only when it is known: such a row has no last-update line, since a search hit carries none.
+
 A row whose metadata has no `Created:` line, such as a snapshot entry built before the date was
 resolved, shows no date; the next snapshot regeneration fills it in.
 
@@ -260,7 +265,14 @@ record names the code (`Download job N failed (code=offline) for LLM ...`), and 
 renderer's records of it: the codes that are the environment's doing (`offline`, `disk_full`,
 `gated`, `not_found`, `rate_limited`, `hub_unavailable`, `interrupted`,
 `ENVIRONMENTAL_DOWNLOAD_CODES`) never count on the bug badge (see
-[Logging](../logging.md)).
+[Logging](../logging.md)). A download refused before any byte for what the user asked for
+(`not_runnable`, `no_engine_artifact`, `raw_gguf_chunks`, `incomplete_split`,
+`unsafe_file_name`, `REFUSED_DOWNLOAD_CODES`, mirrored in `frontend/src/utils/downloadErrors.js`)
+fails its job the same way, and every record of it is INFO without a traceback (`Download job N
+refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused` and
+`Download refused for <model>`), like a 4xx the client asked for. `unsafe_file_name`
+(`HOSTILE_DOWNLOAD_CODES`) is the exception: a hostile-input signal, its records are WARNING,
+which Diagnostics shows and the bug counter does not count.
 
 | `error_code` | When |
 |--------------|------|

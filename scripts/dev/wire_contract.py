@@ -771,6 +771,7 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
     profile with every optional key, a reasoning effort, the calculator
     tool) or a title (``disable_thinking``, no tool)."""
     from src.agents import model_factory
+    from src.engines.base_engine import ModelRef
 
     class _Engine:
         _translate_payload_kwargs = engine_cls._translate_payload_kwargs
@@ -786,7 +787,7 @@ def chat_client(engine_cls, handle: Dict[str, Any], *, title: bool):
         mock.patch.object(model_factory, "budget_digit_tokens", return_value=1.0),
     ):
         client = model_factory.build_chat_model(
-            SimpleNamespace(id=1, link="<link>"),
+            ModelRef(1, "<link>"),
             temperature=0.7,
             top_p=0.9,
             max_tokens=12 if title else 16,
@@ -805,6 +806,7 @@ def summary_client(engine_cls, handle: Dict[str, Any]):
     budget and no preflight retry."""
     from src.agents import model_factory
     from src.agents.reasoning_effort import NO_REASONING_PLAN
+    from src.engines.base_engine import ModelRef
 
     class _Engine:
         _translate_payload_kwargs = engine_cls._translate_payload_kwargs
@@ -820,7 +822,7 @@ def summary_client(engine_cls, handle: Dict[str, Any]):
         mock.patch.object(model_factory, "budget_digit_tokens", return_value=1.0),
     ):
         return model_factory.build_chat_model(
-            SimpleNamespace(id=1, link="<link>"),
+            ModelRef(1, "<link>"),
             temperature=0.7,
             top_p=0.9,
             max_tokens=16,

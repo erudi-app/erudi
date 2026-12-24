@@ -265,11 +265,12 @@ def build_summary_prompt(
 
 def _user_text(content: Any) -> str:
     """The words of a user message: its string, or the text parts of a list
-    of parts, each ``[image]`` mention left out."""
+    of parts, each ``[image]`` mention and the stopped-question note
+    (``STOPPED_QUESTION_NOTE``, English whatever the user writes) left out."""
     from src.agents.middleware import IMAGE_MARKER
 
     if isinstance(content, str):
-        return content
+        return content.removesuffix(f"\n\n{STOPPED_QUESTION_NOTE}")
     if not isinstance(content, list):
         return ""
     return " ".join(
@@ -279,7 +280,7 @@ def _user_text(content: Any) -> str:
         and p.get("type") == "text"
         and isinstance(p.get("text"), str)
         and p["text"]
-        and p["text"] != IMAGE_MARKER
+        and p["text"] not in (IMAGE_MARKER, STOPPED_QUESTION_NOTE)
     )
 
 
@@ -1189,12 +1190,13 @@ def project_next_request(
 
     from src.agents.middleware import (
         image_plan,
+        note_stopped_questions,
         past_tool_result_ids,
         strip_images,
         strip_stale_tool_results,
     )
 
-    projected = strip_stale_tool_results(messages, all_past=True) + [
+    projected = note_stopped_questions(strip_stale_tool_results(messages, all_past=True)) + [
         HumanMessage(content="", id="erudi-next-request")
     ]
     plan = image_plan(projected, vision=vision, single_image=single_image)
@@ -1293,12 +1295,17 @@ def content_tokens(text: str) -> int:
 
 
 def _message_body(message: Any) -> str:
-    """A message's text, a previous summary's without LangChain's prefix."""
+    """A message's text, a previous summary's without LangChain's prefix,
+    a stopped question's without its note (``STOPPED_QUESTION_NOTE``, which
+    the summarizer's pool carries): a summary that copies the question as
+    the user typed it is still a copy."""
     text = getattr(message, "text", None)
     if not isinstance(text, str):
         text = str(getattr(message, "content", "") or "")
     if _is_previous_summary(message) and text.startswith(SUMMARY_MESSAGE_PREFIX):
         text = text[len(SUMMARY_MESSAGE_PREFIX) :]
+    if text.endswith(STOPPED_QUESTION_NOTE):
+        text = text[: -len(STOPPED_QUESTION_NOTE)].rstrip()
     return text
 
 
@@ -1915,6 +1922,9 @@ def _summarization_middleware_class():
             self._budget_weights: dict = {}
             self._budget_overhead = 0
             self._past_ids: frozenset = frozenset()
+            # The questions stopped before any answer, read on the whole
+            # history (``_freeze``): the summarizer's pool notes them too.
+            self._stopped_ids: frozenset = frozenset()
             self._image_plan: dict = {}
             self._overhead = 0
             super().__init__(token_counter=self._real_count, **kwargs)
@@ -1956,16 +1966,21 @@ def _summarization_middleware_class():
             weight included (the refusals, ``_budget_count``)."""
             from src.agents.middleware import (
                 image_plan,
+                note_stopped_questions,
                 past_tool_result_ids,
+                stopped_question_ids,
                 strip_images,
                 strip_stale_tool_results,
             )
 
             self._ensure_message_ids(messages)
             self._past_ids = past_tool_result_ids(messages)
+            self._stopped_ids = stopped_question_ids(messages)
             images = {"vision": self.vision, "single_image": self.single_image}
             self._image_plan = image_plan(messages, **images)
-            sent = strip_images(strip_stale_tool_results(messages), **images)
+            sent = note_stopped_questions(
+                strip_images(strip_stale_tool_results(messages), **images), self._stopped_ids
+            )
             self._weights, ratio = frozen_weights(sent, self._past_ids)
             self._overhead = overhead_tokens(
                 self.overhead,
@@ -2283,7 +2298,7 @@ def _summarization_middleware_class():
             DEBUG and the causes ride the raised
             ``CompactionFailedException``).
             """
-            from src.agents.middleware import strip_stale_tool_results
+            from src.agents.middleware import note_stopped_questions, strip_stale_tool_results
 
             if not messages_to_summarize:
                 return "No previous conversation history."
@@ -2294,9 +2309,14 @@ def _summarization_middleware_class():
             # The pool holds only past turns: their KB/web results are read as
             # the light copies the model last saw (excerpts, snippets and
             # sources, no instruction lines), so what the summarizer reads is
-            # what its bound counts.
-            pool = strip_stale_tool_results(
-                [m for m in messages_to_summarize if m is not previous], all_past=True
+            # what its bound counts. A question stopped before any answer is
+            # read as stopped, its answer line kept or not: the summarizer
+            # would otherwise answer the last one in place of a summary.
+            pool = note_stopped_questions(
+                strip_stale_tool_results(
+                    [m for m in messages_to_summarize if m is not previous], all_past=True
+                ),
+                self._stopped_ids,
             )
             # The images it may read: those the loaded model sees, never one
             # an image-blind server would refuse (the summary call runs
@@ -2436,6 +2456,13 @@ ERROR_MESSAGE = (
 # answer text was streamed, that text closes the turn instead (it is what the
 # conversation service persists). ASCII, addressed to the model.
 INTERRUPTED_ANSWER_MESSAGE = "[The answer was interrupted.]"
+# What the model reads after a question whose turn that line closes, in its
+# requests and in the transcript a summary reads (``note_stopped_questions``,
+# ``src.agents.middleware``), never in the thread: without it a small model
+# reads the question as still open and answers it in place of the next
+# message, or writes its answer in place of a summary. ASCII, addressed to
+# the model.
+STOPPED_QUESTION_NOTE = "[The user stopped this message before any answer.]"
 # The result written for a tool call the interruption left unanswered: a
 # call without its result is as invalid to a chat template as two user
 # messages in a row. ASCII, addressed to the model.
@@ -3129,6 +3156,7 @@ class AgentRunner:
             _KbBeforeWebMiddleware,
             _KbContextMiddleware,
             _LastImageOnlyMiddleware,
+            _StoppedQuestionNoteMiddleware,
             _StripImagesForTextModel,
         )
         from src.engines.alternation_capability import model_alternation_rules
@@ -3234,11 +3262,14 @@ class AgentRunner:
                 # Resolving the chat model loads the child when it is not up.
                 # A Stop during the load leaves at once (the interrupted
                 # answer is written now) and the load finishes in the
-                # background for the next turn (#818).
+                # background for the next turn (#818). It is handed the
+                # model's plain id and folder, never the row: by the time a
+                # load left running ends, the stopped request's session is
+                # closed and its rows expired.
                 model = await run_load_detached(
                     functools.partial(
                         build_chat_model,
-                        llm,
+                        turn_model,
                         temperature=params.temperature,
                         top_p=params.top_p,
                         max_tokens=params.max_tokens,
@@ -3301,6 +3332,8 @@ class AgentRunner:
                 else:
                     budget, allocated_window, working_window = None, None, None
                     middleware = []
+                # A question stopped before any answer is sent as stopped.
+                middleware = [*middleware, _StoppedQuestionNoteMiddleware()]
                 if kb_context_block:
                     # After summarization: the merge must see the final
                     # message list that actually reaches the model.
@@ -3995,7 +4028,7 @@ class AgentRunner:
                 model = await run_load_detached(
                     functools.partial(
                         build_chat_model,
-                        llm,
+                        title_model,
                         temperature=temperature,
                         top_p=top_p,
                         max_tokens=max_tokens,
@@ -4181,7 +4214,7 @@ class AgentRunner:
                     model = await run_load_detached(
                         functools.partial(
                             build_chat_model,
-                            llm,
+                            compact_model,
                             temperature=params.temperature,
                             top_p=params.top_p,
                             max_tokens=params.max_tokens,
@@ -4859,7 +4892,7 @@ class AgentRunner:
         summary_max_tokens = summary_cap(working_window) if known else params.max_tokens
         summary_model = await run_in_threadpool(
             build_chat_model,
-            llm,
+            ModelRef.of(llm),
             temperature=params.temperature,
             top_p=params.top_p,
             max_tokens=summary_max_tokens,

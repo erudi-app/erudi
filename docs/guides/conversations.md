@@ -1513,7 +1513,11 @@ button keeps the keyboard focus when the pick ends it. The list is drawn beside 
 inside it; it closes when the conversation changes, and a picker locked while open hands the focus
 to the settings icon. The composer also stays blocked until the conversation's
 values are loaded, so no turn goes out without them; when the conversation cannot be read, an error
-line with a Retry button shows above the composer and runs the load again. Model, Context and
+line with a Retry button shows above the composer and runs the load again. When it no longer
+exists (its detail answers 404 with the code `CONVERSATION_NOT_FOUND`: an ephemeral conversation
+deleted when it was left, reached again through Back), the page says "This conversation no longer
+exists." with no Retry, and the renderer records it at info, since the user's own action caused it.
+Any other 404 (a route an older backend does not serve) keeps the error line and its Retry. Model, Context and
 Compact are unavailable while this conversation's turn is live — from the send to the end of the
 stream, in the header and in the composer alike (typed in full they run nothing and a notice says
 to wait for the answer; the drop-up leaves them out) — and enabled again the moment it ends; a
@@ -1683,7 +1687,12 @@ curl -X POST http://127.0.0.1:27182/erudi/conversations/42/generate_title \
 
 Streams `text/plain` (not NDJSON) — the title, sent once generation ends. The result is sanitized before use:
 code fences, backticks, wrapping quotes and list markers are stripped, only the first line is kept,
-consecutive duplicate words are collapsed, and the length is capped. The title follows the language
+a leading label is dropped (the word "title" in a language a title prompt asks for, as a whole word
+at the start, with at most one of the few words that make a label of it, then a colon: "Titre : Les
+Volcans" gives "Les Volcans", and so do "Suggested title:", "Titre proposé :", "Título sugerido:"
+and "建议标题："; "Title IX: ...", "Job Title: ..." and "Subtitle: ..." keep the word), French
+and CJK quotes are stripped like ASCII ones, consecutive duplicate words are collapsed, and the
+length is capped. The title follows the language
 of the first message: the prompt names the detected language outright ("Write the title in
 French.") and closes the prompt, right before the question, with the same instruction written in that
 language ("Écris le titre en français."; French, Spanish, Chinese, German, Italian, Portuguese and
@@ -2773,6 +2782,20 @@ counted from its text like any new message). The write is bounded (10 s); past t
 in `backend.log` and the turn is released. The next question therefore never follows another
 question, and strict templates keep working.
 
+What the model reads of a question that line closes (and of the messages that slipped into its
+turn) carries a note after it, `[The user stopped this message before any answer.]`
+(`STOPPED_QUESTION_NOTE`, `note_stopped_questions` in `src/agents/middleware.py`): on its own, the
+line reads to a small model as an answer cut short, and it answers the stopped question in place
+of the message just sent, or a summary answers it in place of summarizing. The note is added to the
+request (`_StoppedQuestionNoteMiddleware`), to what the compaction counts, to the summarizer's
+transcript (the questions are found on the whole history, since a pool can end on a question
+whose line stays in the kept part) and to the projection of the next request; the thread keeps
+the question as it was asked, the summary's language and the check that a summary is no copy of a
+message it read both ignore the note, and a regenerate or a take-back, which removes the line,
+removes the note with it. A question answered with streamed words gets no note. A turn the app's
+quit interrupted before any word is ended like a Stop (`interrupt_active_turns`), so its question
+carries the note too.
+
 Every question enters the thread with a known id: the `client_turn_id` of its request, or a
 generated UUID. `add_messages` keeps a provided id, the checkpointer stores it, and a compaction
 re-adds the kept tail as is, so the question keeps it for its whole life in the thread. An id
@@ -2929,7 +2952,15 @@ active engine's wire (`supports_tools` and `supports_tools_wire is True`) — th
 Knowledge Base turns. A systematic-KB turn stays zero-tool whatever the toggle says.
 
 When the tool is gated in, it is exposed whether or not the machine is online: an offline turn gets
-the tool's explicit failure text instead of a silently missing tool.
+the tool's explicit failure text instead of a silently missing tool. A search that returned
+nothing is no failure: ddgs ends it on a `DDGSException` that holds no engine's error, which the
+tool reads as an empty result, with one INFO line (`ddgs returned nothing for this query (no result,
+or the engines may have refused it)`) and its `returned 0 result(s)` line. ddgs cannot tell a search
+nothing matched from one every engine refused or let time out (an engine that answers non-200
+records no error, and one that times out is dropped), so the model reads `The search engines
+returned nothing for this query (they may have refused it).`, never that nothing exists. A search
+ddgs ends on an error (offline, its own timeout or rate-limit exception, an engine's recorded error)
+is one WARNING, with the traceback only for an unexpected cause.
 
 On a Knowledge Base assistant's agentic turn, a `web_search` call made before the turn searched the
 documents searches the Knowledge Base first with the same query, and the call's result carries both

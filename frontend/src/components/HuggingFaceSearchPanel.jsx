@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
 import ExploreModelCard from "./ExploreModelCard";
 import { rankByFit } from "../utils/hardwareFit";
+import { paramCountLabel } from "../utils/paramCount";
 import apiClient from "../services/api/client";
 import { createLogger } from "../utils/logger";
 
@@ -105,7 +106,7 @@ export default function HuggingFaceSearchPanel({
         runnable: true,
         // Details-modal fields, from the search hit. "Unknown" is the sentinel
         // the details modal compares against to hide an absent field.
-        parameters: m.param_size ? `${m.param_size}B` : "Unknown",
+        parameters: paramCountLabel(m.param_size) || "Unknown",
         downloads: m.downloads ? String(m.downloads) : "Unknown",
         likes: m.likes ? String(m.likes) : "Unknown",
         pipeline: m.pipeline_tag || "Unknown",

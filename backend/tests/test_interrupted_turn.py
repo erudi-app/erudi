@@ -24,6 +24,7 @@ import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import Field
 
 from src.agents import runner as runner_module
 from src.agents.runner import AgentRunner
@@ -114,6 +115,66 @@ async def test_a_disconnect_before_any_token_closes_the_turn_with_the_curated_li
     assert [m.type for m in messages] == ["human", "ai"]
     assert messages[-1].content == runner_module.INTERRUPTED_ANSWER_MESSAGE
     assert runner_module.INTERRUPTED_ANSWER_MESSAGE.isascii()
+
+
+class _RecordingModel(ToolableFakeChatModel):
+    """Answers from its script and records the messages of every call."""
+
+    received: list = Field(default_factory=list)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.received.append(list(messages))
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+async def _stop_before_any_token(runner, question, *, thread_id="1"):
+    """A turn on ``question`` stopped while the model reads it, before its
+    first token (the Stop of a reasoning model before its answer starts)."""
+    holder: dict = {}
+
+    async def _consume():
+        with anyio.CancelScope() as scope:
+            holder["scope"] = scope
+            async for _ in _stream(runner, thread_id=thread_id, summarize=False, question=question):
+                pass
+
+    _RecEngine.events.clear()
+    task = asyncio.create_task(_consume())
+    for _ in range(250):
+        if ("model-called", None) in _RecEngine.events:
+            break
+        await asyncio.sleep(0.02)
+    holder["scope"].cancel()
+    await asyncio.wait_for(task, timeout=5)
+
+
+async def test_the_message_after_a_stop_before_any_token_is_read_as_the_question(monkeypatch):
+    """The model reads the stopped question as stopped, so the next message is
+    the one it answers: without it a small model reads the question as still
+    open and answers it instead of the new message."""
+    checkpointer = InMemorySaver()
+    _patch_model(monkeypatch, _SilentModel(messages=iter([])))
+    await _stop_before_any_token(AgentRunner(checkpointer=checkpointer), "Explain glaciers.")
+    model = _RecordingModel(messages=iter([AIMessage(content="END")]))
+    _patch_model(monkeypatch, model)
+
+    _ = [
+        e
+        async for e in _stream(
+            AgentRunner(checkpointer=checkpointer), summarize=False, question="Reply only: END"
+        )
+    ]
+
+    (request,) = model.received
+    assert [(m.type, m.content) for m in request if m.type != "system"] == [
+        ("human", f"Explain glaciers.\n\n{runner_module.STOPPED_QUESTION_NOTE}"),
+        ("ai", runner_module.INTERRUPTED_ANSWER_MESSAGE),
+        ("human", "Reply only: END"),
+    ]
+    # The thread keeps the question as it was asked: the note is in the request.
+    messages = await _state(checkpointer)
+    assert messages[0].content == "Explain glaciers."
+    assert runner_module.STOPPED_QUESTION_NOTE.isascii()
 
 
 async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
@@ -487,3 +548,101 @@ async def test_the_closure_against_the_postgres_checkpointer(monkeypatch, pg_tes
 
     assert [m.type for m in messages] == ["human", "ai"]
     assert messages[-1].content == "Postgres partial "
+
+
+# ===================== what the model reads of a stopped question =====================
+
+
+def _stopped_thread():
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    stopped = runner_module.INTERRUPTED_ANSWER_MESSAGE
+    return [
+        HumanMessage("q1", id="h1"),
+        AIMessage("a1", id="a1"),
+        HumanMessage("q2", id="h2"),
+        AIMessage("", id="c2", tool_calls=[{"name": "calculator", "args": {}, "id": "t2"}]),
+        ToolMessage("42", tool_call_id="t2", id="r2"),
+        HumanMessage("slipped in", id="s2"),
+        AIMessage(stopped, id="a2"),
+        HumanMessage("q3", id="h3"),
+    ]
+
+
+def test_only_the_questions_a_stopped_turn_closes_are_noted():
+    from src.agents.middleware import note_stopped_questions, stopped_question_ids
+
+    messages = _stopped_thread()
+    note = runner_module.STOPPED_QUESTION_NOTE
+
+    assert stopped_question_ids(messages) == {"h2", "s2"}
+    noted = note_stopped_questions(messages)
+    assert [m.content for m in noted if m.type == "human"] == [
+        "q1",
+        f"q2\n\n{note}",
+        f"slipped in\n\n{note}",
+        "q3",
+    ]
+    assert [m.id for m in noted] == [m.id for m in messages]
+
+
+def test_an_answer_with_words_or_a_removed_line_notes_nothing():
+    from src.agents.middleware import note_stopped_questions
+
+    answered = [m if m.id != "a2" else AIMessage("cut sho", id="a2") for m in _stopped_thread()]
+    regenerated = [m for m in _stopped_thread() if m.id != "a2"]
+
+    assert note_stopped_questions(answered) is answered
+    assert note_stopped_questions(regenerated) is regenerated
+
+
+def test_a_previous_summary_before_a_kept_line_is_not_noted():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.middleware import stopped_question_ids
+    from src.agents.token_accounting import SUMMARY_SOURCE_MARKER
+
+    summary = HumanMessage(
+        "Here is a summary", id="sum", additional_kwargs={"lc_source": SUMMARY_SOURCE_MARKER}
+    )
+    stopped = AIMessage(runner_module.INTERRUPTED_ANSWER_MESSAGE, id="a2")
+
+    assert stopped_question_ids([summary, stopped]) == frozenset()
+
+
+def test_a_question_with_images_gets_the_note_as_a_text_part():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.middleware import note_stopped_questions
+
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    question = HumanMessage([{"type": "text", "text": "what is it?"}, image], id="h1")
+    stopped = AIMessage(runner_module.INTERRUPTED_ANSWER_MESSAGE, id="a1")
+
+    (noted, _) = note_stopped_questions([question, stopped])
+
+    assert noted.content == [
+        {"type": "text", "text": "what is it?"},
+        image,
+        {"type": "text", "text": runner_module.STOPPED_QUESTION_NOTE},
+    ]
+
+
+def test_the_note_never_decides_the_summary_language():
+    """English whatever the user writes: a French question of a few words
+    with it reads as English."""
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.middleware import note_stopped_questions
+
+    stopped = runner_module.INTERRUPTED_ANSWER_MESSAGE
+    pool = note_stopped_questions(
+        [
+            HumanMessage("Quelle est la capitale du Japon ?", id="h1"),
+            AIMessage(stopped, id="a1"),
+            HumanMessage("Parle-moi des glaciers du monde entier.", id="h2"),
+            AIMessage(stopped, id="a2"),
+        ]
+    )
+
+    assert "Write the whole summary in French" in runner_module.build_summary_prompt(pool)
