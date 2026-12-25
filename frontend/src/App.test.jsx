@@ -34,10 +34,12 @@ import App from "./App.jsx";
 import { getApiBaseUrl } from "./config/api.js";
 import { apiClient } from "./services/api/client";
 import { isQueueHeldForBackendRestart } from "./shared/turns/turnStore";
+import { isBackendStopping, resetBackendStopping } from "./utils/backendStopping";
 
 let emit;
 beforeEach(() => {
   emit = null;
+  resetBackendStopping();
   settleMock.mockReset();
   settleMock.mockResolvedValue(undefined);
   window.backendAPI = {
@@ -167,6 +169,18 @@ describe("App queue settle", () => {
     });
     expect(isQueueHeldForBackendRestart()).toBe(true);
     expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+  });
+
+  it("records that stop, so the requests it fails are no errors", async () => {
+    render(<App />);
+    await act(async () => {
+      emit({ event: "ready", port: 8766 });
+    });
+    expect(isBackendStopping()).toBe(false);
+    await act(async () => {
+      emit({ event: "backend_stopping" });
+    });
+    expect(isBackendStopping()).toBe(true);
   });
 
   it("does not hold the app back again when the backend comes back", async () => {

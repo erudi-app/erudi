@@ -594,6 +594,15 @@ Embedded PostgreSQL stopped
   question was saved. When the new backend has no answer row for it, the turn
   shows the lost connection after all and the renderer writes the
   `Streaming error during response generation` `error` it would have written.
+- On a quit or a Clear All Data, main tells the window before it stops the
+  backend (`backend_stopping`). A request of the window that gets no answer
+  from then on (refused, cut or timed out: the page reading a conversation
+  again after its answer ended, a poll) is written at `info`, both its
+  `api.failure` record and the record of the caller that logs the error it
+  caught, and the API client does not retry it
+  (`frontend/src/utils/backendStopping.js`). Diagnostics shows none of them. A
+  status the backend answered keeps its level, and so does every failure while
+  the app runs, a backend restart included.
 - A server loop too stuck to begin the lifespan shutdown is given up 8 s after
   the request: `The server loop did not start its shutdown 8s after it was
   requested (it is stuck); exiting without it ...`, an `ERROR` (the database

@@ -21,6 +21,7 @@ import { apiClient } from "./services/api/client";
 import { setBackendPort } from "./config/api";
 import { syncLanguageWithBackend } from "./i18n/sync";
 import { syncUpdatePreferencesWithMain } from "./utils/autoUpdate";
+import { markBackendStopping } from "./utils/backendStopping";
 import { syncSystemNotificationsWithMain } from "./utils/systemNotifications";
 import { loadUpdateNotice, markVersionSeen } from "./utils/updateNotice";
 import {
@@ -89,7 +90,9 @@ export default function App() {
         if (evt?.event === "phase") setPhase(evt.phase);
         if (evt?.event === "backend_stopping") {
           // Main stops the backend for good (a quit, Clear All Data, #817):
-          // nothing more is sent, and the answer it ends is no failure.
+          // nothing more is sent, the answer it ends is no failure, and a
+          // request it leaves unanswered is no error.
+          markBackendStopping();
           holdForBackendRestart();
           return;
         }

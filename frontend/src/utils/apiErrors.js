@@ -9,6 +9,7 @@
 // HTTP status.
 
 import i18n from "../i18n";
+import { backendStopMark } from "./backendStopping";
 
 /**
  * The codes a screen can show, and their sentence. Only the codes that reach a
@@ -120,6 +121,7 @@ export function failureForLog(err) {
     status: err?.status ?? null,
     code: typeof err?.code === "string" ? err.code : null,
     detail: err?.detail ?? null,
+    ...backendStopMark(err),
   };
 }
 
