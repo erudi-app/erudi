@@ -88,7 +88,38 @@ async def test_a_disconnect_mid_answer_closes_the_turn_with_the_streamed_text(mo
 
     messages = await _state(checkpointer)
     assert [m.type for m in messages] == ["human", "ai"]
-    assert messages[-1].content == "The partial answer "
+    assert messages[-1].content == f"The partial answer\n\n{runner_module.CUT_ANSWER_NOTE}"
+    assert runner_module.CUT_ANSWER_NOTE.isascii()
+
+
+async def test_the_message_after_a_stop_mid_answer_reads_that_answer_as_cut(monkeypatch):
+    """The model reads the stopped answer as cut where it stops: without the
+    note it reads a complete answer that ends mid-sentence, and a summary or
+    a later answer completes it as if it had been written."""
+    checkpointer = InMemorySaver()
+    _patch_model(monkeypatch, _SlowModel(messages=iter([]), first="Rivers begin in the "))
+    got_first = asyncio.Event()
+    task, holder = await _cancel_after(AgentRunner(checkpointer=checkpointer), got_first)
+    await asyncio.wait_for(got_first.wait(), timeout=5)
+    holder["scope"].cancel()
+    await asyncio.wait_for(task, timeout=5)
+    model = _RecordingModel(messages=iter([AIMessage(content="END")]))
+    _patch_model(monkeypatch, model)
+
+    _ = [
+        e
+        async for e in _stream(
+            AgentRunner(checkpointer=checkpointer), summarize=False, question="Reply only: END"
+        )
+    ]
+
+    (request,) = model.received
+    assert [(m.type, m.content) for m in request if m.type != "system"][1:] == [
+        ("ai", f"Rivers begin in the\n\n{runner_module.CUT_ANSWER_NOTE}"),
+        ("human", "Reply only: END"),
+    ]
+    # Its question was answered with words: it carries no stopped-question note.
+    assert runner_module.STOPPED_QUESTION_NOTE not in request[-3].text
 
 
 async def test_a_disconnect_before_any_token_closes_the_turn_with_the_curated_line(monkeypatch):
@@ -197,7 +228,8 @@ async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
 
 async def test_the_next_turn_alternates(monkeypatch):
     """The GeneratorExit path (the service's stream closed with ``aclose``)
-    closes the turn with the streamed text; the next turn follows it."""
+    closes the turn with the streamed text, read as cut; the next turn
+    follows it."""
     checkpointer = InMemorySaver()
     _patch_model(monkeypatch, _SlowModel(messages=iter([]), first="cut "))
     gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
@@ -212,7 +244,7 @@ async def test_the_next_turn_alternates(monkeypatch):
 
     messages = await _state(checkpointer)
     assert [m.type for m in messages] == ["human", "ai", "human", "ai"]
-    assert messages[1].content == "cut "
+    assert messages[1].content == f"cut\n\n{runner_module.CUT_ANSWER_NOTE}"
     assert _alternates(messages)
 
 
@@ -393,7 +425,7 @@ async def test_a_tool_round_with_every_call_answered_gets_the_answer():
 
     messages = await _committed(checkpointer)
     assert [m.type for m in messages] == ["human", "ai", "tool", "ai"]
-    assert messages[-1].content == "partial"
+    assert messages[-1].content == f"partial\n\n{runner_module.CUT_ANSWER_NOTE}"
 
 
 async def test_a_committed_answer_is_left_alone():
@@ -547,7 +579,7 @@ async def test_the_closure_against_the_postgres_checkpointer(monkeypatch, pg_tes
         messages = await _committed(saver, config)
 
     assert [m.type for m in messages] == ["human", "ai"]
-    assert messages[-1].content == "Postgres partial "
+    assert messages[-1].content == f"Postgres partial\n\n{runner_module.CUT_ANSWER_NOTE}"
 
 
 # ===================== what the model reads of a stopped question =====================
@@ -590,9 +622,12 @@ def test_an_answer_with_words_or_a_removed_line_notes_nothing():
     from src.agents.middleware import note_stopped_questions
 
     answered = [m if m.id != "a2" else AIMessage("cut sho", id="a2") for m in _stopped_thread()]
+    cut = runner_module._interrupted_answer(runner_module._cut_answer("cut sho"))
+    stopped_mid_answer = [m if m.id != "a2" else cut for m in _stopped_thread()]
     regenerated = [m for m in _stopped_thread() if m.id != "a2"]
 
     assert note_stopped_questions(answered) is answered
+    assert note_stopped_questions(stopped_mid_answer) is stopped_mid_answer
     assert note_stopped_questions(regenerated) is regenerated
 
 

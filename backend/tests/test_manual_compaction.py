@@ -260,6 +260,49 @@ async def test_a_compaction_after_stops_before_any_token_summarizes_them_as_stop
     assert "Write the whole summary in French" in prompt
 
 
+async def test_a_compaction_after_a_stop_mid_answer_reads_that_answer_as_cut(monkeypatch):
+    """The answer was stopped after its first words (the runner's closure of
+    the stopped turn): the summarizer reads it as cut where it stops, never
+    as a complete answer it may finish."""
+    from langchain.agents import create_agent
+
+    summary = _ScriptedSummaryModel(messages=iter([]), script=["Ada a demandé un texte."])
+    _Builds(monkeypatch, summary)
+    cp = InMemorySaver()
+    config = {"configurable": {"thread_id": "m-cut"}}
+    partial = "Les rivières naissent dans les montagnes, où la neige "
+    await _seed(
+        cp,
+        "m-cut",
+        [
+            HumanMessage("Je m'appelle Ada.", id="h1"),
+            AIMessage("Enchantée, Ada.", id="a1"),
+            HumanMessage("Écris un texte de deux cents mots sur les rivières.", id="h2"),
+        ],
+    )
+    probe = create_agent(ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=cp)
+    runner = AgentRunner(checkpointer=cp)
+    await runner._write_interrupted_turn(probe, config, partial)
+    await _seed(
+        cp,
+        "m-cut",
+        [
+            HumanMessage("Merci.", id="h3"),
+            AIMessage("Avec plaisir.", id="a3"),
+            HumanMessage("Et les lacs ?", id="h4"),
+            AIMessage("Les lacs sont alimentés par les rivières.", id="a4"),
+        ],
+    )
+
+    await _compact(runner, "m-cut")
+
+    (prompt,) = summary.prompts
+    note = runner_module.CUT_ANSWER_NOTE
+    assert f"AI: {partial.rstrip()}\n\n{note}\nHuman: Merci." in prompt
+    # The cut answer is among what was summarized, not in the kept part.
+    assert [m.id for m in (await _state(cp, "m-cut"))[1:]] == ["a3", "h4", "a4"]
+
+
 async def test_the_prefix_cache_is_claimed_then_reset_once_like_a_compacting_turn(monkeypatch):
     _Builds(monkeypatch, _ScriptedSummaryModel(messages=iter([])))
     cp = InMemorySaver()

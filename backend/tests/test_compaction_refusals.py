@@ -428,6 +428,21 @@ def test_a_copy_of_a_stopped_question_is_rejected_whatever_its_note():
     assert summary_rejection(question, pool) == "copy"
 
 
+def test_a_copy_of_an_answer_stopped_mid_way_is_rejected_whatever_its_note():
+    """The pool reads an answer stopped after its first words with the note
+    that says where it was cut: a summary that is those words is still a
+    copy."""
+    answer = "Les rivières naissent dans les montagnes, où la neige fond au printemps."
+    pool = [
+        *_pool(6),
+        HumanMessage("Écris un texte sur les rivières.", id="q"),
+        runner_module._interrupted_answer(runner_module._cut_answer(answer)),
+    ]
+    assert pool[-1].content.endswith(runner_module.CUT_ANSWER_NOTE)
+
+    assert summary_rejection(answer, pool) == "copy"
+
+
 def test_a_full_recap_equal_to_the_last_answer_is_not_a_copy():
     """The user asked for a recap of everything; the model's last answer is
     that recap, and the summary repeats it: long for what it read, so kept."""

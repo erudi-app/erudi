@@ -1297,15 +1297,18 @@ def content_tokens(text: str) -> int:
 def _message_body(message: Any) -> str:
     """A message's text, a previous summary's without LangChain's prefix,
     a stopped question's without its note (``STOPPED_QUESTION_NOTE``, which
-    the summarizer's pool carries): a summary that copies the question as
-    the user typed it is still a copy."""
+    the summarizer's pool carries) and an answer stopped mid-way without
+    ``CUT_ANSWER_NOTE`` (which its thread message carries): a summary that
+    copies the question as the user typed it, or the words the answer had
+    reached, is still a copy."""
     text = getattr(message, "text", None)
     if not isinstance(text, str):
         text = str(getattr(message, "content", "") or "")
     if _is_previous_summary(message) and text.startswith(SUMMARY_MESSAGE_PREFIX):
         text = text[len(SUMMARY_MESSAGE_PREFIX) :]
-    if text.endswith(STOPPED_QUESTION_NOTE):
-        text = text[: -len(STOPPED_QUESTION_NOTE)].rstrip()
+    for note in (STOPPED_QUESTION_NOTE, CUT_ANSWER_NOTE):
+        if text.endswith(note):
+            text = text[: -len(note)].rstrip()
     return text
 
 
@@ -2454,8 +2457,16 @@ ERROR_MESSAGE = (
 # before it wrote an answer, and the history must still alternate -- strict
 # chat templates (Gemma, Mistral) reject two user messages in a row. When
 # answer text was streamed, that text closes the turn instead (it is what the
-# conversation service persists). ASCII, addressed to the model.
+# conversation service persists), followed by ``CUT_ANSWER_NOTE``
+# (``_cut_answer``). ASCII, addressed to the model.
 INTERRUPTED_ANSWER_MESSAGE = "[The answer was interrupted.]"
+# What follows the streamed text of an interrupted answer in the thread, and
+# so in every request and summary transcript that reads it, never in the
+# conversation's rows (the screen shows what was streamed): without it the
+# text reads as a complete answer that stops mid-sentence, and a small model
+# finishes it -- a summary then holds a whole answer, with its sources, that
+# was never written. ASCII, addressed to the model.
+CUT_ANSWER_NOTE = "[The answer was interrupted here, unfinished.]"
 # What the model reads after a question whose turn that line closes, in its
 # requests and in the transcript a summary reads (``note_stopped_questions``,
 # ``src.agents.middleware``), never in the thread: without it a small model
@@ -2520,6 +2531,14 @@ def _later_question(removed: list) -> bool:
         elif kind == "human" and answered:
             return True
     return False
+
+
+def _cut_answer(streamed: str) -> str:
+    """The text that closes an interrupted turn: the answer text streamed,
+    then ``CUT_ANSWER_NOTE``; empty when nothing was streamed (the turn is
+    then closed by ``INTERRUPTED_ANSWER_MESSAGE``, ``_interrupted_answer``)."""
+    text = streamed.rstrip()
+    return f"{text}\n\n{CUT_ANSWER_NOTE}" if text else ""
 
 
 def _interrupted_answer(text: str) -> Any:
@@ -5230,9 +5249,11 @@ class AgentRunner:
     ) -> None:
         """Append what closes the turn the committed state leaves open
         (``_turn_closure``), as the ``model`` node -- one update, so the
-        messages that slipped in, the tool results and the answer land
-        together."""
-        closing = _turn_closure(await self._committed_messages(run_config), answer_text, slipped)
+        messages that slipped in, the tool results and the answer (the text
+        streamed, read as cut: ``_cut_answer``) land together."""
+        closing = _turn_closure(
+            await self._committed_messages(run_config), _cut_answer(answer_text), slipped
+        )
         if closing:
             await agent.aupdate_state(run_config, {"messages": closing}, as_node="model")
 

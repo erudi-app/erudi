@@ -2772,9 +2772,16 @@ A turn the client **interrupts** — Stop, a closed tab, the app's own client ti
 same way. The disconnect cancels the model before its answer is committed to the checkpointer, so
 the runner closes the turn itself, before it releases the model: a `[The tool call was
 interrupted.]` result for every tool call left unanswered, then one assistant message — the
-answer text already streamed to the client (the same text the conversation stores and shows), or,
-when nothing was streamed yet, the line `[The answer was interrupted.]` (the conversation stores
-the same line as the answer, see [Persistence of a turn](#persistence-of-a-turn)). The decision reads the
+answer text already streamed to the client followed by the line `[The answer was interrupted here,
+unfinished.]` (`CUT_ANSWER_NOTE`), or, when nothing was streamed yet, the line `[The answer was
+interrupted.]` (the conversation stores the same line as the answer, see
+[Persistence of a turn](#persistence-of-a-turn)). The conversation stores and shows the streamed
+text alone: the line after it is what the model reads, in the next requests, in what a compaction
+counts and in the summarizer's transcript (automatic or `/compact`). Without it the text reads as a
+complete answer that stops mid-sentence, and a small model finishes it: a summary then holds a whole
+answer, sources included, that was never written. The check that a summary is no copy of a message
+it read ignores the line, and a regenerate or a take-back of that turn removes it with the answer.
+The decision reads the
 **committed** checkpoint: an answer the model produced while the client was no longer reading is
 only a pending write there, and the next question would discard it. Nothing is written when the
 committed state already ends with an answer. The closing message carries no token usage (it is
