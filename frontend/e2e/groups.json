@@ -12,8 +12,8 @@
       "budget_seconds": 120
     },
     "relaunch": {
-      "description": "Two launches on one data root: a model, a conversation and the settings changed on the first; after the quit, the second finds them all, answers one more turn and restarts its engine from Settings.",
-      "specs": ["persistence.spec.js", "settings.spec.js"],
+      "description": "Two launches on one data root: a model, a conversation and the settings changed on the first; after the quit, the second finds them all, answers one more turn and restarts its engine from Settings. The first quits with an answer being written, which leaves no error.",
+      "specs": ["persistence.spec.js", "settings.spec.js", "shutdown.spec.js"],
       "launches": 2,
       "budget_seconds": 150
     },
