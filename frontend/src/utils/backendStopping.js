@@ -8,8 +8,9 @@
  * that carries the mark at `info`, so every page that logs the error it caught
  * follows without knowing about quitting.
  *
- * Never reset in the app: the announcement is only made by paths that end in a
- * quit. A backend restart is not announced.
+ * The announcement is made by paths that end in a quit, and a backend restart
+ * is not announced. A ready backend clears it (App.jsx), so a stop that did not
+ * end in a quit could not hide later failures.
  */
 const MARK = "duringBackendStop";
 
@@ -23,7 +24,6 @@ export function isBackendStopping() {
   return stopping;
 }
 
-/** For tests: the app itself never comes back from a stop. */
 export function resetBackendStopping() {
   stopping = false;
 }

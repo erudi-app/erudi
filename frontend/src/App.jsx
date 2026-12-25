@@ -21,7 +21,7 @@ import { apiClient } from "./services/api/client";
 import { setBackendPort } from "./config/api";
 import { syncLanguageWithBackend } from "./i18n/sync";
 import { syncUpdatePreferencesWithMain } from "./utils/autoUpdate";
-import { markBackendStopping } from "./utils/backendStopping";
+import { markBackendStopping, resetBackendStopping } from "./utils/backendStopping";
 import { syncSystemNotificationsWithMain } from "./utils/systemNotifications";
 import { loadUpdateNotice, markVersionSeen } from "./utils/updateNotice";
 import {
@@ -102,6 +102,8 @@ export default function App() {
           // the error is over.
           setBackendError(null);
           setIsBackendReady(true);
+          // A backend that serves is not stopping: its failures count again.
+          resetBackendStopping();
           // A restart under this window (the engine switch) held the
           // conversations' queue: it goes on now.
           resumeAfterBackendRestart();

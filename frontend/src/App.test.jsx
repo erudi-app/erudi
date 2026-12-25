@@ -183,6 +183,17 @@ describe("App queue settle", () => {
     expect(isBackendStopping()).toBe(true);
   });
 
+  it("forgets that stop once a backend is ready again", async () => {
+    render(<App />);
+    await act(async () => {
+      emit({ event: "backend_stopping" });
+    });
+    await act(async () => {
+      emit({ event: "backend_ready", port: 8766 });
+    });
+    expect(isBackendStopping()).toBe(false);
+  });
+
   it("does not hold the app back again when the backend comes back", async () => {
     // Only the first settle answers: a second wait would never end.
     settleMock.mockResolvedValueOnce(undefined).mockReturnValue(new Promise(() => {}));

@@ -602,7 +602,12 @@ Embedded PostgreSQL stopped
   caught, and the API client does not retry it
   (`frontend/src/utils/backendStopping.js`). Diagnostics shows none of them. A
   status the backend answered keeps its level, and so does every failure while
-  the app runs, a backend restart included.
+  the app runs, a backend restart included. A streamed body cut by the stop
+  (an Arena panel, a title) is a request with no answer too. A backend that
+  says it is ready ends this.
+- An unhandled rejection or an uncaught error stays an `ERROR` even when what
+  was thrown is such a failure: nothing caught it, which is a defect of its own
+  (`frontend/src/utils/errorCapture.js` records its message and stack).
 - A server loop too stuck to begin the lifespan shutdown is given up 8 s after
   the request: `The server loop did not start its shutdown 8s after it was
   requested (it is stuck); exiting without it ...`, an `ERROR` (the database
