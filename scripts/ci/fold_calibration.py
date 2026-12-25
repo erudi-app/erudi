@@ -16,7 +16,8 @@ each scenario as they were in that run, and one entry per verdict of each
 result: its status, its measured samples and failures, and per paraphrase
 (the question asked) the samples measured and failed. A result of a run
 aborted on a silent backend, or a run started without a result, is left out
-and named under `excluded`. Run by the `n1` job of `quality.yml` on a
+and named under `excluded`. ``--not-run <why>`` (a frozen leg whose
+installer is not on the release) is recorded as ``not_run``. Run by the `n1` job of `quality.yml` on a
 calibration dispatch and on a release stage; the record is uploaded as the
 artifact `n1-calibration-<leg>`, kept 90 days.
 
@@ -38,7 +39,9 @@ never sent to the storage the download redirects to.
 **fold** reads every record under `--records` and, per leg, keeps the last
 `--window` runs (newest first; a run's latest attempt) among the calibration
 and tag runs of `main` or a release tag whose status covers the whole leg
-and that recorded a verdict. A run whose leg recorded no verdict takes no
+and that recorded a verdict. A record that says `not_run` and holds no verdict
+is ignored, with why: its leg had nothing to play, as a job no runner took,
+which leaves no record. Any other run whose leg recorded no verdict takes no
 place, but one within the window's span is a crash (`crashed_runs`), a
 disarm signal for every armed gate of the leg: at a tag, an armed gate that
 does not run is red.
@@ -249,6 +252,8 @@ def build_record(args) -> dict:
         "excluded": [],
         "triplets": [],
     }
+    if args.not_run:
+        record["not_run"] = args.not_run
     results = Path(args.session) / "results"
     for started in sorted(results.glob("*/*/*.started")):
         profile, model, run = started.parent.parent.name, started.parent.name, started.stem
@@ -351,6 +356,10 @@ def _read_records(folders: list[Path]) -> tuple[list[dict], list[dict]]:
                 ignored.append({"file": path.name, "why": f"{name}: leg {record.get('leg')!r}"})
             elif not _ref_ok(record.get("ref")):
                 ignored.append({"file": path.name, "why": f"{name}: ran on {record.get('ref')}"})
+            elif record.get("not_run") and not record.get("triplets"):
+                ignored.append(
+                    {"file": path.name, "why": f"{name}: did not run: {record['not_run']}"}
+                )
             elif record.get("restricted"):
                 ignored.append({"file": path.name, "why": f"{name}: a restricted status"})
             else:
@@ -851,6 +860,7 @@ def _parser() -> argparse.ArgumentParser:
     record.add_argument("--commit", default=os.environ.get("GITHUB_SHA", ""))
     record.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
     record.add_argument("--created", default="")
+    record.add_argument("--not-run", default="", help="why the leg had nothing to play")
     record.set_defaults(handler=cmd_record)
 
     fetch_ = commands.add_parser("fetch", help="the records of earlier runs")

@@ -902,14 +902,16 @@ jobs:
 
       # A calibration run (a `calibrate` dispatch, kind `calibrate`; a release
       # run's stage, kind `tag`) keeps its results for the fold: the record
-      # of every verdict, kept 90 days.
+      # of every verdict, kept 90 days. A frozen leg whose installer is not on
+      # the release says so (NOT_RUN): the fold counts no crash for it.
       - name: Record the calibration run
         if: always() && needs.paths.outputs.calibration != ''
         timeout-minutes: 2
         env:
           KIND: ${{ needs.paths.outputs.calibration }}
+          NOT_RUN: ${{ steps.frozen.outputs.not_run }}
         run: |
-          python scripts/ci/fold_calibration.py record --session "$ERUDI_QUALITY_SESSION" --status "$ERUDI_QUALITY_SESSION/n1-status-$N1_LEG.json" --leg "$N1_LEG" --kind "$KIND" --models backend/tests/quality/models.json --scenarios backend/tests/quality/scenarios --out "$ERUDI_QUALITY_SESSION/n1-calibration-$N1_LEG.json"
+          python scripts/ci/fold_calibration.py record --session "$ERUDI_QUALITY_SESSION" --status "$ERUDI_QUALITY_SESSION/n1-status-$N1_LEG.json" --leg "$N1_LEG" --kind "$KIND" --models backend/tests/quality/models.json --scenarios backend/tests/quality/scenarios --out "$ERUDI_QUALITY_SESSION/n1-calibration-$N1_LEG.json" --not-run "$NOT_RUN"
 
       - name: Upload the status
         if: always()
