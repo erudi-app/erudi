@@ -1389,8 +1389,8 @@ def summary_rejection(summary: str, read: list) -> Optional[str]:
         return "too_short"
     # Read like the messages: a summary that copies a message with its note
     # is still that message, and as short.
-    body = _without_stop_notes(summary.strip())
-    wanted = _normalized(body)
+    summary_words = _without_stop_notes(summary.strip())
+    wanted = _normalized(summary_words)
     previous = next(
         (body for m, body in zip(read, bodies) if _is_previous_summary(m)),
         None,
@@ -1410,7 +1410,7 @@ def summary_rejection(summary: str, read: list) -> Optional[str]:
             and _novel_chars(wanted, previous_normalized) < novel_floor
         ):
             return "stale"
-    if len(read) > 1 and content_tokens(body) < SUMMARY_COPY_MAX_RATIO * read_tokens:
+    if len(read) > 1 and content_tokens(summary_words) < SUMMARY_COPY_MAX_RATIO * read_tokens:
         for message, body in zip(read, bodies):
             kind = getattr(message, "type", None)
             if (
@@ -2490,7 +2490,8 @@ ERROR_MESSAGE = (
 # ``CUT_ANSWER_KWARG`` unless the model had reported the end of its answer.
 # ASCII, addressed to the model.
 INTERRUPTED_ANSWER_MESSAGE = "[The answer was interrupted.]"
-# The mark of an answer the user stopped after its first words, in the
+# The mark of an answer cut off after its first words (a Stop, a closed
+# window, a quit, the client's timeout), in the
 # ``additional_kwargs`` of the message that closes its turn (never sent to a
 # server): the thread holds the words exactly as the conversation stores
 # them, and what the model reads of the stop is projected from the mark, on
@@ -2498,17 +2499,18 @@ INTERRUPTED_ANSWER_MESSAGE = "[The answer was interrupted.]"
 # the assistant's voice, which a model could copy into its own answers.
 CUT_ANSWER_KWARG = "erudi_cut_answer"
 # What the model reads at the start of the message after such an answer, in
-# its requests, the compaction counter and the projection of the next
-# request: without it the words read as a complete answer that stops
-# mid-sentence, and a small model finishes it -- a summary then holds a whole
-# answer, sources included, that was never written. ASCII, addressed to the
-# model.
-CUT_ANSWER_USER_NOTE = "[The user stopped the previous answer before it finished.]"
+# its requests and the projection of the next request (the compaction
+# counter weighs its messages on the noted copies, and counts them as the
+# thread holds them): without it the words read as a complete answer that
+# stops mid-sentence, and a small model finishes it -- a summary then holds
+# a whole answer, sources included, that was never written. It says the
+# answer was cut, never who cut it. ASCII, addressed to the model.
+CUT_ANSWER_USER_NOTE = "[The previous answer was cut off before it finished.]"
 # What follows such an answer's line in the summarizer's transcript
 # (``note_cut_answers_in_transcript``), which is text to summarize: a pool
 # that ends on that answer still reads it as cut. ASCII, addressed to the
 # model.
-CUT_ANSWER_NOTE = "[The user stopped this answer before it finished.]"
+CUT_ANSWER_NOTE = "[This answer was cut off before it finished.]"
 # What the model reads after a question whose turn that line closes, in its
 # requests and in the transcript a summary reads (``note_stopped_questions``,
 # ``src.agents.middleware``), never in the thread: without it a small model

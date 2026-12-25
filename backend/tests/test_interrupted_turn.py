@@ -769,6 +769,36 @@ def test_the_message_after_a_cut_answer_carries_the_note_first():
     assert note_cut_answers(plain) is plain
 
 
+def test_the_cut_notes_never_say_who_cut_the_answer():
+    """A Stop, a closed window, a quit and the client timeout all cut an
+    answer: the notes say it was cut, never that the user stopped it."""
+    for note in (runner_module.CUT_ANSWER_USER_NOTE, runner_module.CUT_ANSWER_NOTE):
+        assert "user" not in note.lower()
+        assert "cut off" in note
+
+
+def test_a_message_already_noted_is_not_noted_twice():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.middleware import note_cut_answers
+
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    cut = runner_module._interrupted_answer("Rivers begin", cut=True)
+    once = note_cut_answers(
+        [
+            cut,
+            HumanMessage([image, {"type": "text", "text": "what is it?"}], id="h2"),
+            AIMessage("a lake", id="a2"),
+            cut.model_copy(update={"id": "a3"}),
+            HumanMessage("and this?", id="h4"),
+        ]
+    )
+
+    twice = note_cut_answers(once)
+
+    assert [m.content for m in twice] == [m.content for m in once]
+
+
 def test_the_next_question_with_images_gets_the_note_in_its_first_text():
     from langchain_core.messages import HumanMessage
 

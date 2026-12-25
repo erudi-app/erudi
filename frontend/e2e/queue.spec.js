@@ -278,7 +278,7 @@ test("after a Stop before any word, the next message reaches the model with the 
 
 // What the model reads at the start of the message after an answer stopped
 // mid-way (`CUT_ANSWER_USER_NOTE` in backend/src/agents/runner.py).
-const CUT_ANSWER_USER_NOTE = "[The user stopped the previous answer before it finished.]";
+const CUT_ANSWER_USER_NOTE = "[The previous answer was cut off before it finished.]";
 
 test("after a Stop mid-answer, the next message reaches the model after that answer as it was shown, with the stop said before its words", async ({
   appPage,
