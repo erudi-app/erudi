@@ -428,19 +428,26 @@ def test_a_copy_of_a_stopped_question_is_rejected_whatever_its_note():
     assert summary_rejection(question, pool) == "copy"
 
 
-def test_a_copy_of_an_answer_stopped_mid_way_is_rejected_whatever_its_note():
-    """The pool reads an answer stopped after its first words with the note
-    that says where it was cut: a summary that is those words is still a
-    copy."""
-    answer = "Les rivières naissent dans les montagnes, où la neige fond au printemps."
-    pool = [
-        *_pool(6),
-        HumanMessage("Écris un texte sur les rivières.", id="q"),
-        runner_module._interrupted_answer(runner_module._cut_answer(answer)),
-    ]
-    assert pool[-1].content.endswith(runner_module.CUT_ANSWER_NOTE)
+@pytest.mark.parametrize("with_note", [False, True], ids=["words", "words-and-note"])
+def test_a_copy_of_an_answer_stopped_mid_way_is_rejected_whatever_its_note(with_note):
+    """The transcript reads an answer stopped after its first words with the
+    note that says so: a summary that is those words, or those words and the
+    note, is still a copy, however short the answer."""
+    from src.agents.middleware import note_cut_answers_in_transcript
 
-    assert summary_rejection(answer, pool) == "copy"
+    answer = "Les rivières naissent dans les montagnes."
+    pool = note_cut_answers_in_transcript(
+        [
+            *_pool(6),
+            HumanMessage("Écris un texte sur les rivières.", id="q"),
+            runner_module._interrupted_answer(answer, cut=True),
+        ]
+    )
+    note = runner_module.CUT_ANSWER_NOTE
+    assert pool[-1].content == f"{answer}\n\n{note}"
+    summary = f"{answer}\n\n{note}" if with_note else answer
+
+    assert summary_rejection(summary, pool) == "copy"
 
 
 def test_a_full_recap_equal_to_the_last_answer_is_not_a_copy():

@@ -9,8 +9,8 @@
  * Stop with messages queued hands them back to the composer, in order, and
  * sends nothing; after a Stop before any word, the next message goes to the
  * model with the stopped question marked as stopped; after a Stop mid-answer,
- * with that answer marked as cut where it stops, while the screen and the
- * stored row keep the words written. Each test starts its own conversation.
+ * with the answer as it was shown and the stop said at the start of the next
+ * message. Each test starts its own conversation.
  */
 import {
   carrierText,
@@ -276,11 +276,11 @@ test("after a Stop before any word, the next message reaches the model with the 
   expect(stored[3].content).toBe(tokens(1));
 });
 
-// What follows the streamed words of an answer stopped mid-way in what the
-// model reads (`CUT_ANSWER_NOTE` in backend/src/agents/runner.py).
-const CUT_ANSWER_NOTE = "[The answer was interrupted here, unfinished.]";
+// What the model reads at the start of the message after an answer stopped
+// mid-way (`CUT_ANSWER_USER_NOTE` in backend/src/agents/runner.py).
+const CUT_ANSWER_USER_NOTE = "[The user stopped the previous answer before it finished.]";
 
-test("after a Stop mid-answer, the next message reaches the model with that answer marked as cut, and the screen keeps the words written", async ({
+test("after a Stop mid-answer, the next message reaches the model after that answer as it was shown, with the stop said before its words", async ({
   appPage,
   api,
   controlDir,
@@ -310,20 +310,23 @@ test("after a Stop mid-answer, the next message reaches the model with that answ
   await expect(answer).toHaveAttribute("data-interrupted", "false");
 
   await sendFromComposer(appPage, next);
+  const noted = `${CUT_ANSWER_USER_NOTE}\n\n${next}`;
   const request = await pollUntil(
-    () => turnRequests(readJournal(controlDir)).find((r) => carrierText(r.body) === next) || null,
+    () => turnRequests(readJournal(controlDir)).find((r) => carrierText(r.body) === noted) || null,
     { timeoutMs: 20_000, what: "the request of the next message" }
   );
   const conversation = request.body.messages
     .filter((m) => m.role === "user" || m.role === "assistant")
     .map((m) => [m.role, m.content]);
-  // The question was answered with words: it carries no stopped-question note.
+  // The answer exactly as it was shown; the stop said on the user's side, in
+  // the next message. The question was answered with words: it carries no
+  // stopped-question note.
   expect(conversation).toEqual([
     ["user", stopped],
-    ["assistant", `${partial}\n\n${CUT_ANSWER_NOTE}`],
-    ["user", next],
+    ["assistant", partial],
+    ["user", noted],
   ]);
-  // The note is in what the model reads only: the stored answer is unchanged.
+  // The note is in the request only: the stored rows are unchanged.
   const after = await pollUntil(
     async () => {
       const all = await rows(api, id);
@@ -332,5 +335,6 @@ test("after a Stop mid-answer, the next message reaches the model with that answ
     { timeoutMs: 20_000, what: "the next exchange stored" }
   );
   expect(after[1].content).toBe(partial);
+  expect(after[2].content).toBe(next);
   expect(after[3].content).toBe(tokens(1));
 });

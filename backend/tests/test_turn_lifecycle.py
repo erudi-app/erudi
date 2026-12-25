@@ -34,7 +34,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
-from src.agents.runner import CUT_ANSWER_NOTE, INTERRUPTED_ANSWER_MESSAGE
+from src.agents.runner import CUT_ANSWER_KWARG, INTERRUPTED_ANSWER_MESSAGE
 from src.core import config
 from src.core.exceptions import ModelLoadCancelledException
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
@@ -415,14 +415,14 @@ class TestStop:
         holder["scope"].cancel()
         await asyncio.wait_for(task, 10)
 
-        # The screen keeps what was streamed; what the model reads of it says
-        # where it was cut.
+        # The thread holds the stored text exactly, marked as cut.
         assert _rows(service, conversation.id) == [
             ("user", "Q"),
             ("llm", "The partial answer"),
         ]
         thread = await _thread(checkpointer, conversation.id)
-        assert thread[-1].content == f"The partial answer\n\n{CUT_ANSWER_NOTE}"
+        assert thread[-1].content == "The partial answer"
+        assert thread[-1].additional_kwargs.get(CUT_ANSWER_KWARG) is True
 
     async def test_a_stop_after_a_notice_keeps_the_notice_then_the_marker(
         self, test_db_session, mock_llm, monkeypatch, engine

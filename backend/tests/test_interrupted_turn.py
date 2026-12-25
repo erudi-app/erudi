@@ -88,8 +88,40 @@ async def test_a_disconnect_mid_answer_closes_the_turn_with_the_streamed_text(mo
 
     messages = await _state(checkpointer)
     assert [m.type for m in messages] == ["human", "ai"]
-    assert messages[-1].content == f"The partial answer\n\n{runner_module.CUT_ANSWER_NOTE}"
-    assert runner_module.CUT_ANSWER_NOTE.isascii()
+    # The text the conversation stores, exactly, marked as cut.
+    assert messages[-1].content == "The partial answer"
+    assert messages[-1].additional_kwargs.get(runner_module.CUT_ANSWER_KWARG) is True
+
+
+class _FinishedThenSilentModel(ToolableFakeChatModel):
+    """Streams a whole answer, its last chunk reporting ``finish_reason``
+    ``stop``, then does not return: the node never commits it."""
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        yield ChatGenerationChunk(message=AIMessageChunk(content="The whole "))
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(content="answer.", response_metadata={"finish_reason": "stop"})
+        )
+        await asyncio.sleep(30)
+
+
+async def test_an_answer_streamed_to_its_end_is_not_marked_as_cut(monkeypatch):
+    """The model reported the end of its answer before the client left: what
+    the screen shows is the whole answer, not an unfinished one."""
+    _patch_model(monkeypatch, _FinishedThenSilentModel(messages=iter([])))
+    checkpointer = InMemorySaver()
+    gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
+    text = ""
+    while "answer." not in text:
+        event = await gen.__anext__()
+        if event.get("t") == "answer":
+            text += event.get("text") or ""
+    await asyncio.wait_for(gen.aclose(), timeout=5)
+
+    messages = await _state(checkpointer)
+    assert [m.type for m in messages] == ["human", "ai"]
+    assert messages[-1].content == "The whole answer."
+    assert runner_module.CUT_ANSWER_KWARG not in messages[-1].additional_kwargs
 
 
 async def test_the_message_after_a_stop_mid_answer_reads_that_answer_as_cut(monkeypatch):
@@ -114,12 +146,19 @@ async def test_the_message_after_a_stop_mid_answer_reads_that_answer_as_cut(monk
     ]
 
     (request,) = model.received
-    assert [(m.type, m.content) for m in request if m.type != "system"][1:] == [
-        ("ai", f"Rivers begin in the\n\n{runner_module.CUT_ANSWER_NOTE}"),
-        ("human", "Reply only: END"),
+    note = runner_module.CUT_ANSWER_USER_NOTE
+    # The answer as it was shown, and the stop said on the user's side, in
+    # the message that follows it; its question was answered with words, so
+    # it carries no stopped-question note.
+    assert [(m.type, m.content) for m in request if m.type != "system"] == [
+        ("human", "hi"),
+        ("ai", "Rivers begin in the"),
+        ("human", f"{note}\n\nReply only: END"),
     ]
-    # Its question was answered with words: it carries no stopped-question note.
-    assert runner_module.STOPPED_QUESTION_NOTE not in request[-3].text
+    assert note.isascii()
+    # The note is in the request only: the thread keeps the message as sent.
+    messages = await _state(checkpointer)
+    assert [m.content for m in messages][:3] == ["hi", "Rivers begin in the", "Reply only: END"]
 
 
 async def test_a_disconnect_before_any_token_closes_the_turn_with_the_curated_line(monkeypatch):
@@ -212,8 +251,8 @@ async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     real = AgentRunner._append_closure
 
-    async def _spy(self, agent, run_config, text, slipped=None):
-        await real(self, agent, run_config, text, slipped)
+    async def _spy(self, agent, run_config, text, slipped=None, *, cut=False):
+        await real(self, agent, run_config, text, slipped, cut=cut)
         _RecEngine.events.append(("interrupted-written", None))
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _spy)
@@ -244,7 +283,7 @@ async def test_the_next_turn_alternates(monkeypatch):
 
     messages = await _state(checkpointer)
     assert [m.type for m in messages] == ["human", "ai", "human", "ai"]
-    assert messages[1].content == f"cut\n\n{runner_module.CUT_ANSWER_NOTE}"
+    assert messages[1].content == "cut"
     assert _alternates(messages)
 
 
@@ -421,11 +460,14 @@ async def test_a_tool_round_with_every_call_answered_gets_the_answer():
         ],
     )
 
-    await AgentRunner(checkpointer=checkpointer)._write_interrupted_turn(agent, _CFG, "partial")
+    await AgentRunner(checkpointer=checkpointer)._write_interrupted_turn(
+        agent, _CFG, "partial ", cut=True
+    )
 
     messages = await _committed(checkpointer)
     assert [m.type for m in messages] == ["human", "ai", "tool", "ai"]
-    assert messages[-1].content == f"partial\n\n{runner_module.CUT_ANSWER_NOTE}"
+    assert messages[-1].content == "partial"
+    assert messages[-1].additional_kwargs == {runner_module.CUT_ANSWER_KWARG: True}
 
 
 async def test_a_committed_answer_is_left_alone():
@@ -502,7 +544,7 @@ async def test_a_native_cancellation_during_the_write_is_re_raised(monkeypatch):
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def _slow_closure(self, agent, run_config, text, slipped=None):
+    async def _slow_closure(self, agent, run_config, text, slipped=None, *, cut=False):
         entered.set()
         await release.wait()
 
@@ -528,7 +570,7 @@ async def test_a_write_that_hangs_is_cut_with_one_warning_and_the_guard_released
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     monkeypatch.setattr(runner_module, "INTERRUPTED_WRITE_TIMEOUT_S", 0.05)
 
-    async def _hung_closure(self, agent, run_config, text, slipped=None):
+    async def _hung_closure(self, agent, run_config, text, slipped=None, *, cut=False):
         await asyncio.sleep(30)
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _hung_closure)
@@ -549,8 +591,8 @@ async def test_the_write_happens_before_the_guard_on_the_anyio_cancel_path(monke
     _patch_model(monkeypatch, _SlowModel(messages=iter([])))
     real = AgentRunner._append_closure
 
-    async def _spy(self, agent, run_config, text, slipped=None):
-        await real(self, agent, run_config, text, slipped)
+    async def _spy(self, agent, run_config, text, slipped=None, *, cut=False):
+        await real(self, agent, run_config, text, slipped, cut=cut)
         _RecEngine.events.append(("interrupted-written", None))
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _spy)
@@ -579,7 +621,9 @@ async def test_the_closure_against_the_postgres_checkpointer(monkeypatch, pg_tes
         messages = await _committed(saver, config)
 
     assert [m.type for m in messages] == ["human", "ai"]
-    assert messages[-1].content == f"Postgres partial\n\n{runner_module.CUT_ANSWER_NOTE}"
+    assert messages[-1].content == "Postgres partial"
+    # The mark survives the app's serializer.
+    assert messages[-1].additional_kwargs.get(runner_module.CUT_ANSWER_KWARG) is True
 
 
 # ===================== what the model reads of a stopped question =====================
@@ -622,7 +666,7 @@ def test_an_answer_with_words_or_a_removed_line_notes_nothing():
     from src.agents.middleware import note_stopped_questions
 
     answered = [m if m.id != "a2" else AIMessage("cut sho", id="a2") for m in _stopped_thread()]
-    cut = runner_module._interrupted_answer(runner_module._cut_answer("cut sho"))
+    cut = runner_module._interrupted_answer("cut sho", cut=True)
     stopped_mid_answer = [m if m.id != "a2" else cut for m in _stopped_thread()]
     regenerated = [m for m in _stopped_thread() if m.id != "a2"]
 
@@ -677,6 +721,95 @@ def test_the_note_never_decides_the_summary_language():
             AIMessage(stopped, id="a1"),
             HumanMessage("Parle-moi des glaciers du monde entier.", id="h2"),
             AIMessage(stopped, id="a2"),
+        ]
+    )
+
+    assert "Write the whole summary in French" in runner_module.build_summary_prompt(pool)
+
+
+# ===================== what the model reads of an answer stopped mid-way =====================
+
+
+def _cut_thread():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.token_accounting import SUMMARY_SOURCE_MARKER
+
+    return [
+        HumanMessage(
+            "Here is a summary", id="sum", additional_kwargs={"lc_source": SUMMARY_SOURCE_MARKER}
+        ),
+        HumanMessage("q1", id="h1"),
+        runner_module._interrupted_answer("Rivers begin", cut=True).model_copy(update={"id": "a1"}),
+        HumanMessage("q2", id="h2"),
+        AIMessage("a2", id="a2"),
+        HumanMessage("q3", id="h3"),
+    ]
+
+
+def test_the_message_after_a_cut_answer_carries_the_note_first():
+    from src.agents.middleware import cut_answer_followers, note_cut_answers
+
+    messages = _cut_thread()
+    note = runner_module.CUT_ANSWER_USER_NOTE
+
+    assert cut_answer_followers(messages) == {"h2"}
+    noted = note_cut_answers(messages)
+    assert [m.content for m in noted] == [
+        "Here is a summary",
+        "q1",
+        "Rivers begin",
+        f"{note}\n\nq2",
+        "a2",
+        "q3",
+    ]
+    assert [m.id for m in noted] == [m.id for m in messages]
+    # Nothing cut: the list itself.
+    plain = [m for m in messages if m.id != "a1"]
+    assert note_cut_answers(plain) is plain
+
+
+def test_the_next_question_with_images_gets_the_note_in_its_first_text():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.middleware import note_cut_answers
+
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    cut = runner_module._interrupted_answer("Rivers begin", cut=True)
+    question = HumanMessage([image, {"type": "text", "text": "what is it?"}], id="h2")
+
+    (_, noted) = note_cut_answers([cut, question])
+
+    assert noted.content == [
+        image,
+        {"type": "text", "text": f"{runner_module.CUT_ANSWER_USER_NOTE}\n\nwhat is it?"},
+    ]
+
+
+def test_the_transcript_reads_the_cut_answer_as_cut_after_its_line():
+    from src.agents.middleware import note_cut_answers_in_transcript
+
+    messages = _cut_thread()
+
+    noted = note_cut_answers_in_transcript(messages)
+
+    assert noted[2].content == f"Rivers begin\n\n{runner_module.CUT_ANSWER_NOTE}"
+    assert [m.content for m in noted if m.id != "a1"] == [
+        m.content for m in messages if m.id != "a1"
+    ]
+    assert runner_module.CUT_ANSWER_NOTE.isascii()
+
+
+def test_the_cut_note_never_decides_the_summary_language():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.middleware import note_cut_answers
+
+    pool = note_cut_answers(
+        [
+            HumanMessage("Parle-moi des glaciers du monde entier.", id="h1"),
+            runner_module._interrupted_answer("Les glaciers", cut=True),
+            HumanMessage("Et les rivières ?", id="h2"),
         ]
     )
 

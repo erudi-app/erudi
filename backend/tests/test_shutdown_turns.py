@@ -35,7 +35,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 import run
 import src.domains.conversations.turns as turns_module
-from src.agents.runner import CUT_ANSWER_NOTE, INTERRUPTED_ANSWER_MESSAGE
+from src.agents.runner import CUT_ANSWER_KWARG, INTERRUPTED_ANSWER_MESSAGE
 from src.core import api, config
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
@@ -253,8 +253,9 @@ class TestATurnTheBackendStops:
         thread = await _thread(checkpointer, conversation.id)
         assert [(m.type, m.content) for m in thread] == [
             ("human", "Q"),
-            ("ai", f"The partial answer\n\n{CUT_ANSWER_NOTE}"),
+            ("ai", "The partial answer"),
         ]
+        assert thread[-1].additional_kwargs.get(CUT_ANSWER_KWARG) is True
         # The stream ends as a finished turn, never as a lost connection.
         assert events[-1]["t"] == "done"
         rows = service.message_repo.get_messages_by_conversation(conversation.id)

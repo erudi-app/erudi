@@ -282,7 +282,7 @@ async def test_a_compaction_after_a_stop_mid_answer_reads_that_answer_as_cut(mon
     )
     probe = create_agent(ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=cp)
     runner = AgentRunner(checkpointer=cp)
-    await runner._write_interrupted_turn(probe, config, partial)
+    await runner._write_interrupted_turn(probe, config, partial, cut=True)
     await _seed(
         cp,
         "m-cut",
@@ -298,7 +298,10 @@ async def test_a_compaction_after_a_stop_mid_answer_reads_that_answer_as_cut(mon
 
     (prompt,) = summary.prompts
     note = runner_module.CUT_ANSWER_NOTE
-    assert f"AI: {partial.rstrip()}\n\n{note}\nHuman: Merci." in prompt
+    # Said right after the cut answer's line: the transcript is text to
+    # summarize, and the message after it is read as it was sent.
+    assert f"AI: {partial.strip()}\n\n{note}\nHuman: Merci." in prompt
+    assert runner_module.CUT_ANSWER_USER_NOTE not in prompt
     # The cut answer is among what was summarized, not in the kept part.
     assert [m.id for m in (await _state(cp, "m-cut"))[1:]] == ["a3", "h4", "a4"]
 
