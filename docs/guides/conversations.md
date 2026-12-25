@@ -2772,9 +2772,17 @@ A turn the client **interrupts** — Stop, a closed tab, the app's own client ti
 same way. The disconnect cancels the model before its answer is committed to the checkpointer, so
 the runner closes the turn itself, before it releases the model: a `[The tool call was
 interrupted.]` result for every tool call left unanswered, then one assistant message — the
-answer text already streamed to the client (the same text the conversation stores and shows), or,
-when nothing was streamed yet, the line `[The answer was interrupted.]` (the conversation stores
-the same line as the answer, see [Persistence of a turn](#persistence-of-a-turn)). The decision reads the
+answer text already streamed to the client, exactly as the conversation stores and shows it
+(stripped like its row), or, when nothing was streamed yet, the line `[The answer was
+interrupted.]` (the conversation stores the same line as the answer, see
+[Persistence of a turn](#persistence-of-a-turn)). An answer cut off after its first words (a Stop,
+a closed window, a quit, the app's client timeout) is marked as cut in that message's
+`additional_kwargs` (`CUT_ANSWER_KWARG`, never sent to a server), unless the model had already
+reported the end of its answer (`finish_reason` `stop` or `length`): the whole answer was then
+shown. A turn that offers the model tools holds each hop's text until the hop ends (narration
+before a tool call is told from the answer that way), and streams the answer only once its hop
+reported its end: such an answer is never marked as cut, and a Stop before it leaves the
+`[The answer was interrupted.]` line. The decision reads the
 **committed** checkpoint: an answer the model produced while the client was no longer reading is
 only a pending write there, and the next question would discard it. Nothing is written when the
 committed state already ends with an answer. The closing message carries no token usage (it is
@@ -2787,14 +2795,34 @@ turn) carries a note after it, `[The user stopped this message before any answer
 (`STOPPED_QUESTION_NOTE`, `note_stopped_questions` in `src/agents/middleware.py`): on its own, the
 line reads to a small model as an answer cut short, and it answers the stopped question in place
 of the message just sent, or a summary answers it in place of summarizing. The note is added to the
-request (`_StoppedQuestionNoteMiddleware`), to what the compaction counts, to the summarizer's
-transcript (the questions are found on the whole history, since a pool can end on a question
-whose line stays in the kept part) and to the projection of the next request; the thread keeps
+request (`_StopNotesMiddleware`), to the summarizer's transcript (the questions are found on the
+whole history, since a pool can end on a question whose line stays in the kept part) and to the
+projection of the next request, which the `/context` gauge counts. The compaction counter weighs
+each message on the noted copies but counts the messages as the thread holds them, so its trigger
+and its cut leave the note out. The thread keeps
 the question as it was asked, the summary's language and the check that a summary is no copy of a
 message it read both ignore the note, and a regenerate or a take-back, which removes the line,
 removes the note with it. A question answered with streamed words gets no note. A turn the app's
 quit interrupted before any word is ended like a Stop (`interrupt_active_turns`), so its question
 carries the note too.
+
+An answer marked as cut is read as cut the same way, from the mark, never in the assistant's
+voice, which a model could copy into its own answers (`note_cut_answers` in
+`src/agents/middleware.py`); the notes say the answer was cut, never who cut it. The message after
+it, the next question, carries `[The previous answer was cut off before it finished.]`
+(`CUT_ANSWER_USER_NOTE`) once before its words, in the request and in the projection of the next
+request, which the `/context` gauge counts; the compaction counter weighs its messages on the noted
+copies and, as for the stopped question, counts them as the thread holds them. The summarizer's
+transcript, which is text to summarize, carries `[This answer was cut off before it finished.]`
+(`CUT_ANSWER_NOTE`,
+`note_cut_answers_in_transcript`) right after the answer's line instead, so a pool that ends on that
+answer still reads it as cut. Without the note the words read as a complete answer that stops
+mid-sentence, and a small model finishes it: a summary then holds a whole answer, sources included,
+that was never written. The thread keeps the answer as the conversation stores it and the next
+question as it was sent; the summary's language and the check that a summary is no copy of a
+message it read ignore the notes (in the summary too: a summary that is the words and the note is
+still a copy), and a regenerate or a take-back of that turn removes the answer, its mark and its
+notes together.
 
 Every question enters the thread with a known id: the `client_turn_id` of its request, or a
 generated UUID. `add_messages` keeps a provided id, the checkpointer stores it, and a compaction

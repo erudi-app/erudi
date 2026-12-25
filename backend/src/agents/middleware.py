@@ -259,7 +259,7 @@ def note_stopped_questions(messages, stopped_ids: Optional[frozenset] = None) ->
     """``messages`` with ``runner.STOPPED_QUESTION_NOTE`` after each question
     of ``stopped_ids`` (by default ``stopped_question_ids(messages)``). The
     projection of what the model reads of a stopped question: the chat
-    request (``_StoppedQuestionNoteMiddleware``), the compaction counter and
+    request (``_StopNotesMiddleware``), the compaction counter and
     the summarizer's pool, and the projection of the next request. The
     thread keeps the question as it was asked. ``messages`` itself when no
     question is noted."""
@@ -270,21 +270,131 @@ def note_stopped_questions(messages, stopped_ids: Optional[frozenset] = None) ->
     return [_with_stopped_note(m) if getattr(m, "id", None) in ids else m for m in messages]
 
 
-class _StoppedQuestionNoteMiddleware(AgentMiddleware):
-    """Send each question the user stopped before any answer with
-    ``runner.STOPPED_QUESTION_NOTE`` after it (``note_stopped_questions``).
+def _is_cut_answer(message) -> bool:
+    """Whether ``message`` is an answer cut off after its first words
+    (``runner.CUT_ANSWER_KWARG``, set by the closure of that turn)."""
+    from src.agents.runner import CUT_ANSWER_KWARG
 
-    Its turn is closed in the thread by the interrupted-answer line alone,
-    which a small model reads as an answer cut short: it then answers the
-    stopped question in place of the message just sent. Said on the user's
-    side, the stop is read as the user's. In the request only: the
-    checkpointer keeps the question as it was asked, and a regenerate or a
-    take-back of that turn, which removes the line, removes the note.
+    kwargs = getattr(message, "additional_kwargs", None) or {}
+    return getattr(message, "type", None) == "ai" and kwargs.get(CUT_ANSWER_KWARG) is True
+
+
+def cut_answer_followers(messages) -> frozenset:
+    """Ids of the user messages that follow an answer cut off after its first
+    words: the question of the next turn (``bounds_a_turn``), never a
+    previous summary. Read on a whole history, like ``stopped_question_ids``."""
+    from src.agents.mid_turn import bounds_a_turn
+
+    followers: set = set()
+    after_cut = False
+    for message in messages:
+        if _is_cut_answer(message):
+            after_cut = True
+        elif after_cut and bounds_a_turn(message):
+            kwargs = getattr(message, "additional_kwargs", None) or {}
+            if kwargs.get("lc_source") != SUMMARY_SOURCE_MARKER:
+                if getattr(message, "id", None) is not None:
+                    followers.add(message.id)
+                after_cut = False
+    return frozenset(followers)
+
+
+def _with_cut_note(message):
+    """``message`` with ``runner.CUT_ANSWER_USER_NOTE`` before its words: in
+    its first text part when it is a list of parts (the parts keep their
+    places, which the image costs index), else as a part of its own after
+    them. ``message`` itself when it already carries the note."""
+    from src.agents.runner import CUT_ANSWER_USER_NOTE
+
+    content = message.content
+    texts = (
+        [content]
+        if isinstance(content, str)
+        else [p.get("text") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        if isinstance(content, list)
+        else []
+    )
+    if any(isinstance(t, str) and t.startswith(CUT_ANSWER_USER_NOTE) for t in texts):
+        return message
+    if isinstance(content, list):
+        first = next(
+            (
+                i
+                for i, p in enumerate(content)
+                if isinstance(p, dict)
+                and p.get("type") == "text"
+                and isinstance(p.get("text"), str)
+            ),
+            None,
+        )
+        if first is None:
+            noted = [*content, {"type": "text", "text": CUT_ANSWER_USER_NOTE}]
+        else:
+            part = content[first]
+            noted = list(content)
+            noted[first] = {**part, "text": f"{CUT_ANSWER_USER_NOTE}\n\n{part['text']}"}
+    else:
+        noted = f"{CUT_ANSWER_USER_NOTE}\n\n{content}"
+    return message.model_copy(update={"content": noted})
+
+
+def note_cut_answers(messages, follower_ids: Optional[frozenset] = None) -> list:
+    """``messages`` with ``runner.CUT_ANSWER_USER_NOTE`` at the start of each
+    user message of ``follower_ids`` (by default
+    ``cut_answer_followers(messages)``). The projection of what the model
+    reads after an answer stopped mid-way, wherever ``note_stopped_questions``
+    projects: the chat request (``_StopNotesMiddleware``), the compaction
+    counter's weights and the projection of the next request. The thread
+    keeps the answer as the conversation stores it and the message as it was
+    sent. A message that already carries the note keeps it once.
+    ``messages`` itself when no message is noted."""
+    ids = cut_answer_followers(messages) if follower_ids is None else follower_ids
+    if not ids:
+        return messages
+    # The ids are user messages' only (``cut_answer_followers``).
+    return [_with_cut_note(m) if getattr(m, "id", None) in ids else m for m in messages]
+
+
+def note_cut_answers_in_transcript(messages) -> list:
+    """``messages`` with ``runner.CUT_ANSWER_NOTE`` after the text of each
+    answer stopped mid-way: the summarizer's transcript, which is text to
+    summarize, not the model's voice, so the note follows the answer's line
+    there, and a pool that ends on that answer reads it as cut. ``messages``
+    itself when none was cut."""
+    from src.agents.runner import CUT_ANSWER_NOTE
+
+    if not any(_is_cut_answer(m) for m in messages):
+        return messages
+    return [
+        m.model_copy(update={"content": f"{m.content}\n\n{CUT_ANSWER_NOTE}"})
+        if _is_cut_answer(m) and isinstance(m.content, str)
+        else m
+        for m in messages
+    ]
+
+
+class _StopNotesMiddleware(AgentMiddleware):
+    """Send what was stopped as stopped: each question stopped before any
+    answer with ``runner.STOPPED_QUESTION_NOTE`` after it
+    (``note_stopped_questions``), and the message after an answer cut off
+    mid-way with ``runner.CUT_ANSWER_USER_NOTE`` before it
+    (``note_cut_answers``).
+
+    A question's turn is closed in the thread by the interrupted-answer line
+    alone, which a small model reads as an answer cut short: it then answers
+    the stopped question in place of the message just sent. An answer stopped
+    mid-way is closed by its words alone, which read as a complete answer that
+    stops mid-sentence: a summary or a later answer then finishes it. Said on
+    the user's side, never in the assistant's voice, which the model could
+    copy into its answers. In the
+    request only: the checkpointer keeps the messages as the conversation
+    stores them, and a regenerate or a take-back of that turn removes the
+    note with it.
     """
 
     def _note(self, request):
         messages = list(request.messages)
-        noted = note_stopped_questions(messages)
+        noted = note_cut_answers(note_stopped_questions(messages))
         return request if noted is messages else request.override(messages=noted)
 
     def wrap_model_call(self, request, handler):

@@ -265,23 +265,37 @@ def build_summary_prompt(
 
 def _user_text(content: Any) -> str:
     """The words of a user message: its string, or the text parts of a list
-    of parts, each ``[image]`` mention and the stopped-question note
-    (``STOPPED_QUESTION_NOTE``, English whatever the user writes) left out."""
+    of parts, each ``[image]`` mention and the notes of a stop
+    (``STOPPED_QUESTION_NOTE``, ``CUT_ANSWER_USER_NOTE``, English whatever the
+    user writes) left out."""
     from src.agents.middleware import IMAGE_MARKER
 
     if isinstance(content, str):
-        return content.removesuffix(f"\n\n{STOPPED_QUESTION_NOTE}")
+        return _without_stop_notes(content)
     if not isinstance(content, list):
         return ""
     return " ".join(
-        p["text"]
+        text
         for p in content
         if isinstance(p, dict)
         and p.get("type") == "text"
         and isinstance(p.get("text"), str)
-        and p["text"]
-        and p["text"] not in (IMAGE_MARKER, STOPPED_QUESTION_NOTE)
+        and p["text"] != IMAGE_MARKER
+        for text in [_without_stop_notes(p["text"])]
+        if text
     )
+
+
+def _without_stop_notes(text: str) -> str:
+    """``text`` without the notes a stop puts around a message's words
+    (``CUT_ANSWER_USER_NOTE`` before them, ``STOPPED_QUESTION_NOTE`` or
+    ``CUT_ANSWER_NOTE`` after them)."""
+    if text.startswith(CUT_ANSWER_USER_NOTE):
+        text = text[len(CUT_ANSWER_USER_NOTE) :].lstrip()
+    for note in (STOPPED_QUESTION_NOTE, CUT_ANSWER_NOTE):
+        if text.endswith(note):
+            text = text[: -len(note)].rstrip()
+    return text
 
 
 def _has_image_part(message: Any) -> bool:
@@ -1190,15 +1204,18 @@ def project_next_request(
 
     from src.agents.middleware import (
         image_plan,
+        note_cut_answers,
         note_stopped_questions,
         past_tool_result_ids,
         strip_images,
         strip_stale_tool_results,
     )
 
-    projected = note_stopped_questions(strip_stale_tool_results(messages, all_past=True)) + [
-        HumanMessage(content="", id="erudi-next-request")
-    ]
+    # The next request's message carries the note of a cut answer it follows.
+    projected = note_cut_answers(
+        note_stopped_questions(strip_stale_tool_results(messages, all_past=True))
+        + [HumanMessage(content="", id="erudi-next-request")]
+    )
     plan = image_plan(projected, vision=vision, single_image=single_image)
     weights, ratio = frozen_weights(
         strip_images(projected, vision=vision, single_image=single_image),
@@ -1296,17 +1313,16 @@ def content_tokens(text: str) -> int:
 
 def _message_body(message: Any) -> str:
     """A message's text, a previous summary's without LangChain's prefix,
-    a stopped question's without its note (``STOPPED_QUESTION_NOTE``, which
-    the summarizer's pool carries): a summary that copies the question as
-    the user typed it is still a copy."""
+    without the notes of a stop the summarizer's pool carries
+    (``_without_stop_notes``): a summary that copies a stopped question as
+    the user typed it, or the words an answer stopped mid-way had reached,
+    is still a copy."""
     text = getattr(message, "text", None)
     if not isinstance(text, str):
         text = str(getattr(message, "content", "") or "")
     if _is_previous_summary(message) and text.startswith(SUMMARY_MESSAGE_PREFIX):
         text = text[len(SUMMARY_MESSAGE_PREFIX) :]
-    if text.endswith(STOPPED_QUESTION_NOTE):
-        text = text[: -len(STOPPED_QUESTION_NOTE)].rstrip()
-    return text
+    return _without_stop_notes(text)
 
 
 def _normalized(text: str) -> str:
@@ -1371,7 +1387,10 @@ def summary_rejection(summary: str, read: list) -> Optional[str]:
     )
     if content_tokens(summary.strip()) < floor:
         return "too_short"
-    wanted = _normalized(summary)
+    # Read like the messages: a summary that copies a message with its note
+    # is still that message, and as short.
+    summary_words = _without_stop_notes(summary.strip())
+    wanted = _normalized(summary_words)
     previous = next(
         (body for m, body in zip(read, bodies) if _is_previous_summary(m)),
         None,
@@ -1391,7 +1410,7 @@ def summary_rejection(summary: str, read: list) -> Optional[str]:
             and _novel_chars(wanted, previous_normalized) < novel_floor
         ):
             return "stale"
-    if len(read) > 1 and content_tokens(summary.strip()) < SUMMARY_COPY_MAX_RATIO * read_tokens:
+    if len(read) > 1 and content_tokens(summary_words) < SUMMARY_COPY_MAX_RATIO * read_tokens:
         for message, body in zip(read, bodies):
             kind = getattr(message, "type", None)
             if (
@@ -1965,7 +1984,9 @@ def _summarization_middleware_class():
             trim) and with the output budget's, the loaded tokenizer's digit
             weight included (the refusals, ``_budget_count``)."""
             from src.agents.middleware import (
+                cut_answer_followers,
                 image_plan,
+                note_cut_answers,
                 note_stopped_questions,
                 past_tool_result_ids,
                 stopped_question_ids,
@@ -1978,8 +1999,11 @@ def _summarization_middleware_class():
             self._stopped_ids = stopped_question_ids(messages)
             images = {"vision": self.vision, "single_image": self.single_image}
             self._image_plan = image_plan(messages, **images)
-            sent = note_stopped_questions(
-                strip_images(strip_stale_tool_results(messages), **images), self._stopped_ids
+            sent = note_cut_answers(
+                note_stopped_questions(
+                    strip_images(strip_stale_tool_results(messages), **images), self._stopped_ids
+                ),
+                cut_answer_followers(messages),
             )
             self._weights, ratio = frozen_weights(sent, self._past_ids)
             self._overhead = overhead_tokens(
@@ -2298,7 +2322,11 @@ def _summarization_middleware_class():
             DEBUG and the causes ride the raised
             ``CompactionFailedException``).
             """
-            from src.agents.middleware import note_stopped_questions, strip_stale_tool_results
+            from src.agents.middleware import (
+                note_cut_answers_in_transcript,
+                note_stopped_questions,
+                strip_stale_tool_results,
+            )
 
             if not messages_to_summarize:
                 return "No previous conversation history."
@@ -2311,12 +2339,16 @@ def _summarization_middleware_class():
             # sources, no instruction lines), so what the summarizer reads is
             # what its bound counts. A question stopped before any answer is
             # read as stopped, its answer line kept or not: the summarizer
-            # would otherwise answer the last one in place of a summary.
-            pool = note_stopped_questions(
-                strip_stale_tool_results(
-                    [m for m in messages_to_summarize if m is not previous], all_past=True
-                ),
-                self._stopped_ids,
+            # would otherwise answer the last one in place of a summary. An
+            # answer stopped mid-way is read as cut after its line: it would
+            # otherwise finish it.
+            pool = note_cut_answers_in_transcript(
+                note_stopped_questions(
+                    strip_stale_tool_results(
+                        [m for m in messages_to_summarize if m is not previous], all_past=True
+                    ),
+                    self._stopped_ids,
+                )
             )
             # The images it may read: those the loaded model sees, never one
             # an image-blind server would refuse (the summary call runs
@@ -2454,8 +2486,31 @@ ERROR_MESSAGE = (
 # before it wrote an answer, and the history must still alternate -- strict
 # chat templates (Gemma, Mistral) reject two user messages in a row. When
 # answer text was streamed, that text closes the turn instead (it is what the
-# conversation service persists). ASCII, addressed to the model.
+# conversation service persists, stripped like its row), marked with
+# ``CUT_ANSWER_KWARG`` unless the model had reported the end of its answer.
+# ASCII, addressed to the model.
 INTERRUPTED_ANSWER_MESSAGE = "[The answer was interrupted.]"
+# The mark of an answer cut off after its first words (a Stop, a closed
+# window, a quit, the client's timeout), in the
+# ``additional_kwargs`` of the message that closes its turn (never sent to a
+# server): the thread holds the words exactly as the conversation stores
+# them, and what the model reads of the stop is projected from the mark, on
+# the user's side (``note_cut_answers``, ``src.agents.middleware``), never in
+# the assistant's voice, which a model could copy into its own answers.
+CUT_ANSWER_KWARG = "erudi_cut_answer"
+# What the model reads at the start of the message after such an answer, in
+# its requests and the projection of the next request (the compaction
+# counter weighs its messages on the noted copies, and counts them as the
+# thread holds them): without it the words read as a complete answer that
+# stops mid-sentence, and a small model finishes it -- a summary then holds
+# a whole answer, sources included, that was never written. It says the
+# answer was cut, never who cut it. ASCII, addressed to the model.
+CUT_ANSWER_USER_NOTE = "[The previous answer was cut off before it finished.]"
+# What follows such an answer's line in the summarizer's transcript
+# (``note_cut_answers_in_transcript``), which is text to summarize: a pool
+# that ends on that answer still reads it as cut. ASCII, addressed to the
+# model.
+CUT_ANSWER_NOTE = "[This answer was cut off before it finished.]"
 # What the model reads after a question whose turn that line closes, in its
 # requests and in the transcript a summary reads (``note_stopped_questions``,
 # ``src.agents.middleware``), never in the thread: without it a small model
@@ -2522,14 +2577,20 @@ def _later_question(removed: list) -> bool:
     return False
 
 
-def _interrupted_answer(text: str) -> Any:
-    """The AIMessage that closes an interrupted turn in the thread state."""
+def _interrupted_answer(text: str, *, cut: bool = False) -> Any:
+    """The AIMessage that closes an interrupted turn in the thread state:
+    ``text`` stripped, as the conversation stores it, marked with
+    ``CUT_ANSWER_KWARG`` when ``cut`` (the model had not reported the end of
+    its answer); ``INTERRUPTED_ANSWER_MESSAGE`` when it is blank."""
     from langchain_core.messages import AIMessage
 
-    return AIMessage(content=text if text.strip() else INTERRUPTED_ANSWER_MESSAGE)
+    text = text.strip()
+    if not text:
+        return AIMessage(content=INTERRUPTED_ANSWER_MESSAGE)
+    return AIMessage(content=text, additional_kwargs={CUT_ANSWER_KWARG: True} if cut else {})
 
 
-def _closing_messages(committed: list, answer_text: str) -> list:
+def _closing_messages(committed: list, answer_text: str, *, cut: bool = False) -> list:
     """What closes a turn the COMMITTED state leaves open, or ``[]``.
 
     * ends with the turn's question: the answer;
@@ -2544,7 +2605,7 @@ def _closing_messages(committed: list, answer_text: str) -> list:
         return []
     last = committed[-1]
     if last.type == "human":
-        return [_interrupted_answer(answer_text)]
+        return [_interrupted_answer(answer_text, cut=cut)]
     if last.type not in ("ai", "tool"):
         return []
     if last.type == "ai" and not getattr(last, "tool_calls", None):
@@ -2573,7 +2634,7 @@ def _closing_messages(committed: list, answer_text: str) -> list:
             for call in committed[caller_index].tool_calls
             if call.get("id") not in answered
         ]
-    return closing + [_interrupted_answer(answer_text)]
+    return closing + [_interrupted_answer(answer_text, cut=cut)]
 
 
 # The curated turns (``src.agents.curated_turns``) the stream failures
@@ -2970,7 +3031,9 @@ class CompactionStore(Protocol):
         """Save the compaction's ``done`` event below the last answer."""
 
 
-def _turn_closure(committed: list, answer_text: str, slipped: Optional[TurnSlipped]) -> list:
+def _turn_closure(
+    committed: list, answer_text: str, slipped: Optional[TurnSlipped], *, cut: bool = False
+) -> list:
     """What closes a turn the COMMITTED state leaves open: the messages that
     slipped into it and ``committed`` lacks -- their rows are committed, so
     the thread must hold them, each once (``TurnSlipped.missing_from``) --
@@ -2978,7 +3041,7 @@ def _turn_closure(committed: list, answer_text: str, slipped: Optional[TurnSlipp
     nothing is missing and the turn is closed. Idempotent: written again, it
     finds nothing missing."""
     missing = slipped.missing_from(committed) if slipped is not None else []
-    return missing + _closing_messages(committed + missing, answer_text)
+    return missing + _closing_messages(committed + missing, answer_text, cut=cut)
 
 
 def _closed_thread(messages: list) -> list:
@@ -3156,7 +3219,7 @@ class AgentRunner:
             _KbBeforeWebMiddleware,
             _KbContextMiddleware,
             _LastImageOnlyMiddleware,
-            _StoppedQuestionNoteMiddleware,
+            _StopNotesMiddleware,
             _StripImagesForTextModel,
         )
         from src.engines.alternation_capability import model_alternation_rules
@@ -3332,8 +3395,9 @@ class AgentRunner:
                 else:
                     budget, allocated_window, working_window = None, None, None
                     middleware = []
-                # A question stopped before any answer is sent as stopped.
-                middleware = [*middleware, _StoppedQuestionNoteMiddleware()]
+                # What the user stopped is sent as stopped: a question
+                # before any answer, an answer mid-way.
+                middleware = [*middleware, _StopNotesMiddleware()]
                 if kb_context_block:
                     # After summarization: the merge must see the final
                     # message list that actually reaches the model.
@@ -3431,8 +3495,11 @@ class AgentRunner:
             memory_token = None
             # The answer text this turn has handed to its consumer -- what the
             # conversation service persists. An interrupted stateful turn is
-            # closed in the thread state with it (``_close_interrupted_turn``).
+            # closed in the thread state with it (``_close_interrupted_turn``),
+            # marked as cut unless a model hop had reported the end of the
+            # answer (``finish_reason``, below).
             streamed_answer: list = []
+            finish_reason: Optional[str] = None
 
             def _record(event: dict) -> dict:
                 if event.get("t") == "answer":
@@ -3496,7 +3563,6 @@ class AgentRunner:
                 chunk_count = 0
                 char_count = 0
                 reasoning_chars = 0
-                finish_reason: Optional[str] = None
                 # Empty-final fallback bookkeeping (#90): some agentic models call a
                 # tool successfully, then emit an EMPTY final ANSWER (observed with
                 # Gemma: calculator("1240 + 1378 + 1456") -> ToolMessage "4074" ->
@@ -3986,7 +4052,11 @@ class AgentRunner:
                     # a row. A cancellation absorbed while that write ran is
                     # not lost: re-raised, unless one is already in flight.
                     absorbed = await self._close_interrupted_turn(
-                        agent, run_config, "".join(streamed_answer), slipped
+                        agent,
+                        run_config,
+                        "".join(streamed_answer),
+                        slipped,
+                        cut=finish_reason not in ("stop", "length"),
                     )
                     if absorbed and not isinstance(exit_in_flight, asyncio.CancelledError):
                         raise asyncio.CancelledError()
@@ -5169,7 +5239,13 @@ class AgentRunner:
             return None
 
     async def _close_interrupted_turn(
-        self, agent, run_config, streamed_text: str, slipped: Optional[TurnSlipped] = None
+        self,
+        agent,
+        run_config,
+        streamed_text: str,
+        slipped: Optional[TurnSlipped] = None,
+        *,
+        cut: bool = False,
     ) -> bool:
         """Close an interrupted stateful turn in the thread state, shielded;
         returns whether a native cancellation arrived meanwhile.
@@ -5183,17 +5259,23 @@ class AgentRunner:
         ``_write_interrupted_turn`` and never replaces that exit.
         """
         task = asyncio.get_running_loop().create_task(
-            self._write_interrupted_turn(agent, run_config, streamed_text, slipped)
+            self._write_interrupted_turn(agent, run_config, streamed_text, slipped, cut=cut)
         )
         return await wait_shielded(task)
 
     async def _write_interrupted_turn(
-        self, agent, run_config, streamed_text: str, slipped: Optional[TurnSlipped] = None
+        self,
+        agent,
+        run_config,
+        streamed_text: str,
+        slipped: Optional[TurnSlipped] = None,
+        *,
+        cut: bool = False,
     ) -> None:
         """``_append_closure``, bounded by ``INTERRUPTED_WRITE_TIMEOUT_S``."""
         try:
             await asyncio.wait_for(
-                self._append_closure(agent, run_config, streamed_text, slipped),
+                self._append_closure(agent, run_config, streamed_text, slipped, cut=cut),
                 timeout=INTERRUPTED_WRITE_TIMEOUT_S,
             )
         except asyncio.TimeoutError:
@@ -5226,13 +5308,21 @@ class AgentRunner:
         return list(values.get("messages") or [])
 
     async def _append_closure(
-        self, agent, run_config, answer_text: str, slipped: Optional[TurnSlipped] = None
+        self,
+        agent,
+        run_config,
+        answer_text: str,
+        slipped: Optional[TurnSlipped] = None,
+        *,
+        cut: bool = False,
     ) -> None:
         """Append what closes the turn the committed state leaves open
         (``_turn_closure``), as the ``model`` node -- one update, so the
-        messages that slipped in, the tool results and the answer land
-        together."""
-        closing = _turn_closure(await self._committed_messages(run_config), answer_text, slipped)
+        messages that slipped in, the tool results and the answer (marked as
+        cut when ``cut``) land together."""
+        closing = _turn_closure(
+            await self._committed_messages(run_config), answer_text, slipped, cut=cut
+        )
         if closing:
             await agent.aupdate_state(run_config, {"messages": closing}, as_node="model")
 

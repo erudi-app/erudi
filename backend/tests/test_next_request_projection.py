@@ -132,3 +132,19 @@ def test_a_past_tool_result_counts_as_its_light_copy():
 def test_an_unknown_window_projects_the_whole_request():
     pure = project_next_request(_states()["long"], None, compaction_threshold=80)
     assert pure.projected_tokens == pure.conversation_tokens
+
+
+def test_the_next_request_after_a_cut_answer_counts_the_note_it_carries():
+    """The /context gauge counts the note the next message carries after an
+    answer stopped mid-way (``CUT_ANSWER_USER_NOTE``)."""
+    from src.agents import runner as runner_module
+
+    question = HumanMessage("Tell me about rivers.", id="h1")
+    words = "Rivers begin in the mountains, where"
+    cut = runner_module._interrupted_answer(words, cut=True).model_copy(update={"id": "a1"})
+    whole = AIMessage(words, id="a1")
+
+    with_note = project_next_request([question, cut], 10_000, compaction_threshold=80)
+    without = project_next_request([question, whole], 10_000, compaction_threshold=80)
+
+    assert with_note.message_tokens > without.message_tokens
