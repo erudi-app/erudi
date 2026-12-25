@@ -36,7 +36,8 @@ export function resetBackendStopping() {
  * @returns {boolean} Whether the stop explains it.
  */
 export function markIfBackendStopping(error) {
-  if (!stopping) return false;
+  // A rejection that is no object cannot carry the mark: it goes on as it is.
+  if (!stopping || !error || typeof error !== "object") return false;
   error[MARK] = true;
   return true;
 }

@@ -112,4 +112,12 @@ describe("readChunk", () => {
     await expect(readChunk(failingWith(aborted))).rejects.toBe(aborted);
     expect(isFromBackendStop(aborted)).toBe(false);
   });
+
+  it.each([undefined, null, "cut"])(
+    "hands on a rejection that is no object: %s",
+    async (reason) => {
+      markBackendStopping();
+      await expect(readChunk(failingWith(reason))).rejects.toBe(reason);
+    }
+  );
 });
