@@ -22,7 +22,7 @@ import i18n from "../../i18n";
 import { composerContentOf, queueRestore } from "../composerDrafts";
 import { readMessageRecord } from "../../utils/messageRecord";
 import { createTurnAccumulator, joinFailure, TURN_ID_REUSED } from "./ndjsonTurn";
-import { readNdjson } from "./readNdjson";
+import { readChunk, readNdjson } from "./readNdjson";
 import { getSlotHolder, requestSlot, resetEngineSlot } from "./engineSlot";
 import { whenQueueSettled } from "./queueSettle";
 
@@ -833,7 +833,7 @@ async function streamTitle(record, question, signal) {
     let fullTitle = "";
     let titleDone = false;
     while (!titleDone) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunk(reader);
       titleDone = done;
       if (done) {
         break;

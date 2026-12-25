@@ -1,5 +1,10 @@
-import { describe, it, expect } from "vitest";
-import { readNdjson } from "./readNdjson";
+import { describe, it, expect, afterEach } from "vitest";
+import { readChunk, readNdjson } from "./readNdjson";
+import {
+  isFromBackendStop,
+  markBackendStopping,
+  resetBackendStopping,
+} from "../../utils/backendStopping";
 
 const enc = new TextEncoder();
 
@@ -83,4 +88,36 @@ describe("readNdjson", () => {
     await readNdjson(body, (l) => void lines.push(l));
     expect(lines).toEqual(["héllo"]);
   });
+});
+
+describe("readChunk", () => {
+  afterEach(() => resetBackendStopping());
+
+  const failingWith = (error) => ({ read: () => Promise.reject(error) });
+
+  it("marks a read that failed while the backend is stopping for good", async () => {
+    markBackendStopping();
+    const error = new TypeError("network error");
+    await expect(readChunk(failingWith(error))).rejects.toBe(error);
+    expect(isFromBackendStop(error)).toBe(true);
+  });
+
+  it("leaves a read that failed while the app runs, or that the caller aborted", async () => {
+    const running = new TypeError("network error");
+    await expect(readChunk(failingWith(running))).rejects.toBe(running);
+    expect(isFromBackendStop(running)).toBe(false);
+
+    markBackendStopping();
+    const aborted = new DOMException("aborted", "AbortError");
+    await expect(readChunk(failingWith(aborted))).rejects.toBe(aborted);
+    expect(isFromBackendStop(aborted)).toBe(false);
+  });
+
+  it.each([undefined, null, "cut"])(
+    "hands on a rejection that is no object: %s",
+    async (reason) => {
+      markBackendStopping();
+      await expect(readChunk(failingWith(reason))).rejects.toBe(reason);
+    }
+  );
 });

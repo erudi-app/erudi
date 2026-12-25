@@ -1,3 +1,17 @@
+import { markIfBackendStopping } from "../../utils/backendStopping";
+
+// One read of a streamed body. A read that fails while the backend is being
+// stopped for good failed because of that stop, like a request with no answer,
+// and is marked so (utils/backendStopping.js). An abort is the caller's own.
+export async function readChunk(reader) {
+  try {
+    return await reader.read();
+  } catch (error) {
+    if (error?.name !== "AbortError") markIfBackendStopping(error);
+    throw error;
+  }
+}
+
 // The NDJSON line splitter shared by the conversation turn store and the
 // Arena (services/arenaService.js): the body is one JSON event per line
 // (application/x-ndjson). A line can span chunks; a chunk can hold several
@@ -12,7 +26,7 @@ export async function readNdjson(body, onLine) {
   let buffer = "";
   let streamDone = false;
   while (!streamDone) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readChunk(reader);
     streamDone = done;
     if (done) {
       break;

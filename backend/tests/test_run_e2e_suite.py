@@ -68,6 +68,34 @@ def test_boot_spec_runs_alone_on_a_fresh_install():
     assert groups["fresh-install"]["specs"] == ["boot.spec.js"]
 
 
+# The spec that leaves the app with an answer being written, for the quit that
+# follows its group's first launch.
+_QUITS_MID_ANSWER = "shutdown.spec.js"
+
+
+def _specs_after(groups: dict, spec: str) -> list:
+    """The specs of `spec`'s group that run after it: Playwright runs the files
+    of a group (one worker) in the order of their paths, not the manifest's."""
+    return [
+        other
+        for group in groups.values()
+        if spec in group["specs"]
+        for other in sorted(group["specs"])
+        if other > spec
+    ]
+
+
+def test_the_spec_that_quits_mid_answer_runs_last_in_its_group():
+    groups = json.loads(GROUPS_FILE.read_text(encoding="utf-8"))["groups"]
+    assert any(_QUITS_MID_ANSWER in g["specs"] for g in groups.values())
+    assert _specs_after(groups, _QUITS_MID_ANSWER) == []
+
+
+def test_a_spec_sorting_after_the_quitting_one_is_reported():
+    groups = {"a": _group("zoom.spec.js", "shutdown.spec.js", "boot.spec.js")}
+    assert _specs_after(groups, "shutdown.spec.js") == ["zoom.spec.js"]
+
+
 def test_a_spec_in_no_group_is_reported(tmp_path):
     e2e = _specs(tmp_path, "boot.spec.js", "arena.spec.js")
     groups = suite.load_groups(_manifest(tmp_path, {"fresh-install": _group("boot.spec.js")}))

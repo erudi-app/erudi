@@ -11,8 +11,12 @@
  * log.log("Message"); // Logs: [ComponentName] Message
  * log.warn("Warning"); // Logs: [ComponentName] Warning
  * log.error("Error"); // Logs: [ComponentName] Error
+ *
+ * warn() and error() write at info level what carries the mark of a request
+ * failed by the backend being stopped for good (./backendStopping.js).
  */
 /* eslint-disable no-console */
+import { isFromBackendStop } from "./backendStopping";
 
 const IS_DEV = process.env.NODE_ENV === "development";
 const FORWARD_DATA_MAX_CHARS = 2000;
@@ -107,6 +111,7 @@ export function createLogger(namespace) {
      * @param {*} data - Optional data to include
      */
     warn(message, data) {
+      if (isFromBackendStop(data)) return info(message, data);
       emitConsole("warn", message, data);
       forwardToMain("warn", namespace, message, data);
     },
@@ -117,6 +122,9 @@ export function createLogger(namespace) {
      * @param {Error|*} error - Error object or data
      */
     error(message, error) {
+      // A request the stopping backend did not answer: the quit the user
+      // asked for, not an error (utils/backendStopping.js).
+      if (isFromBackendStop(error)) return info(message, error);
       emitConsole("error", message, error);
       forwardToMain("error", namespace, message, error);
     },
