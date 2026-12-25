@@ -35,7 +35,7 @@ compile CUDA. The macOS leg is in it only when its pip or npm key
 moved (a requirement or ``package-lock.json`` change) or its entry is gone.
 
 ``purge`` lists every entry of the repository (``actions: write``) and
-deletes three kinds:
+deletes four kinds:
 
 - on ``main``, a key shaped exactly like one this script names (``MANAGED``:
   its family, runner, Python tag and git ids, nothing else) that is not a
@@ -43,14 +43,21 @@ deletes three kinds:
   its runner exists, since it is the readers' fallback until then;
 - EVERY entry of a merge-queue or tag ref, whatever its key: those runs
   restore and never write, so anything there is a leftover;
+- EVERY entry of a closed or merged pull request's ref
+  (``refs/pull/<number>/merge``), whatever its key: the state of each such
+  pull request is read once (``pull-requests: read``). An open one's entries
+  stay, and so do those of one whose state cannot be read, which fails the
+  run after the other deletions;
 - the keys of ``actions/setup-python``'s and ``actions/setup-node``'s own
   ``cache:`` input (``LEGACY``), on any ref: no workflow reads them any more.
 
 Anything else is left alone: a key on ``main`` not shaped like a managed one
-(another workflow's), and a pull request's entries, which go when it closes
-(``actions-cache-cleanup.yml``). An entry
-already gone when it is deleted (HTTP 404) is neither a failure nor counted
-as freed.
+(another workflow's), and an open pull request's entries. An entry already
+gone when it is deleted (HTTP 404) is neither a failure nor counted as freed.
+
+A pull request's author chooses the keys of the entries on its ref (its own
+workflow can save one under any key), so such a key is only ever matched: the
+log and the summary name the entry by its id.
 
 Reads ``GITHUB_TOKEN`` and ``GITHUB_STEP_SUMMARY``. Standard library only.
 """
@@ -67,7 +74,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Collection, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_URL = "https://api.github.com"
@@ -148,6 +155,8 @@ PREFIXED = ("pip", "npm", "ccache_cuda")
 LEGACY = ("setup-python-", "node-cache-")
 QUEUE_REFS = "refs/heads/gh-readonly-queue/"
 TAG_REFS = "refs/tags/"
+# The ref GitHub gives a pull request's runs, and so their cache entries.
+PULL_REF = re.compile(r"refs/pull/([1-9][0-9]{0,9})/merge")
 
 Git = Callable[[Sequence[str]], Tuple[int, str]]
 Transport = Callable[[str, str], Optional[dict]]
@@ -281,9 +290,12 @@ def plan_legs(planned: Dict[str, Dict[str, str]], entries: List[dict]) -> List[d
 
 
 def stale_entries(
-    planned: Dict[str, Dict[str, str]], entries: List[dict]
+    planned: Dict[str, Dict[str, str]],
+    entries: List[dict],
+    closed_refs: Collection[str] = frozenset(),
 ) -> List[Tuple[dict, str]]:
-    """The entries to delete, each with why."""
+    """The entries to delete, each with why. ``closed_refs`` are the refs of
+    the pull requests that are closed or merged."""
     current = {key for keys in planned.values() for key in _exact(keys).values()}
     on_main = {entry["key"] for entry in entries if entry.get("ref") == MAIN}
     # prefix -> whether the current key of that prefix is on main
@@ -298,6 +310,8 @@ def stale_entries(
         key, ref = entry["key"], entry.get("ref", "")
         if ref.startswith(QUEUE_REFS):
             stale.append((entry, "merge queue ref (the queue restores, never writes)"))
+        elif ref in closed_refs:
+            stale.append((entry, "pull request closed"))
         elif ref.startswith(TAG_REFS):
             stale.append((entry, "tag ref (a tag restores, never writes)"))
         elif key.startswith(LEGACY):
@@ -349,6 +363,35 @@ def list_entries(api: Transport, repo: str, ref: Optional[str] = None) -> List[d
         if len(chunk) < PER_PAGE or len(entries) >= int(answer.get("total_count") or 0):
             return entries
         page += 1
+
+
+def closed_pull_refs(api: Transport, repo: str, entries: List[dict]) -> Tuple[List[str], int]:
+    """The refs, among ``entries``'s, of closed or merged pull requests (the
+    API calls both ``closed``), and how many states could not be read."""
+    refs = sorted({entry.get("ref", "") for entry in entries})
+    closed: List[str] = []
+    unread = 0
+    for ref in refs:
+        match = PULL_REF.fullmatch(ref)
+        if not match:
+            continue
+        try:
+            answer = api("GET", f"{API_URL}/repos/{repo}/pulls/{match.group(1)}") or {}
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
+            unread += 1
+            print(f"::error title=Cache purge::the state of {ref} could not be read: {exc}")
+            continue
+        if answer.get("state") == "closed":
+            closed.append(ref)
+    return closed, unread
+
+
+def _label(entry: dict) -> str:
+    """How an entry is named in the log and the summary: its key, except on a
+    pull request's ref, where the key is the author's text."""
+    if PULL_REF.fullmatch(entry.get("ref", "")):
+        return f"entry {int(entry['id'])}"
+    return entry["key"]
 
 
 def _summary(lines: List[str]) -> None:
@@ -428,7 +471,8 @@ def _purge_command(repo: str, planned_json: str) -> int:
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
         print(f"::error title=Cache purge::the cache entries could not be listed: {exc}")
         return FAILED
-    stale = stale_entries(planned, entries)
+    closed, unread = closed_pull_refs(api, repo, entries)
+    stale = stale_entries(planned, entries, closed)
     failed = 0
     gone = 0
     freed = 0
@@ -438,19 +482,19 @@ def _purge_command(repo: str, planned_json: str) -> int:
         try:
             api("DELETE", url)
         except urllib.error.HTTPError as exc:
-            if exc.code == 404:  # already gone (evicted, or a pull request's cleanup)
+            if exc.code == 404:  # already gone (evicted since the listing)
                 gone += 1
                 continue
             failed += 1
-            print(f"::error title=Cache purge::{entry['key']} on {entry['ref']}: {exc}")
+            print(f"::error title=Cache purge::{_label(entry)} on {entry['ref']}: {exc}")
             continue
         except (urllib.error.URLError, OSError, RuntimeError) as exc:
             failed += 1
-            print(f"::error title=Cache purge::{entry['key']} on {entry['ref']}: {exc}")
+            print(f"::error title=Cache purge::{_label(entry)} on {entry['ref']}: {exc}")
             continue
         size = int(entry.get("size_in_bytes") or 0)
         freed += size
-        lines.append(f"| `{entry['key']}` | {entry['ref']} | {size / 1e6:.1f} | {reason} |")
+        lines.append(f"| `{_label(entry)}` | {entry['ref']} | {size / 1e6:.1f} | {reason} |")
     deleted = len(stale) - failed - gone
     _summary(
         [f"Deleted {deleted} cache entries ({freed / 1e6:.1f} MB), {gone} already gone.", ""]
@@ -460,7 +504,7 @@ def _purge_command(repo: str, planned_json: str) -> int:
         f"deleted {deleted} of {len(stale)} stale cache entries ({freed / 1e6:.1f} MB), "
         f"{gone} already gone"
     )
-    return FAILED if failed else DONE
+    return FAILED if failed or unread else DONE
 
 
 def main(argv: Optional[List[str]] = None) -> int:
