@@ -8,8 +8,9 @@
  * they were sent; a queued message clicked leaves the queue for the composer;
  * Stop with messages queued hands them back to the composer, in order, and
  * sends nothing; after a Stop before any word, the next message goes to the
- * model with the stopped question marked as stopped. Each test starts its own
- * conversation.
+ * model with the stopped question marked as stopped; after a Stop mid-answer,
+ * with that answer marked as cut where it stops, while the screen and the
+ * stored row keep the words written. Each test starts its own conversation.
  */
 import {
   carrierText,
@@ -273,4 +274,63 @@ test("after a Stop before any word, the next message reaches the model with the 
   );
   expect(stored[0].content).toBe(stopped);
   expect(stored[3].content).toBe(tokens(1));
+});
+
+// What follows the streamed words of an answer stopped mid-way in what the
+// model reads (`CUT_ANSWER_NOTE` in backend/src/agents/runner.py).
+const CUT_ANSWER_NOTE = "[The answer was interrupted here, unfinished.]";
+
+test("after a Stop mid-answer, the next message reaches the model with that answer marked as cut, and the screen keeps the words written", async ({
+  appPage,
+  api,
+  controlDir,
+}) => {
+  const stopped = "Write two hundred words about rivers [MOCK:tokens=300][MOCK:delay=100ms]";
+  const next = "Reply only: END [MOCK:tokens=1]";
+  const id = await startConversation(appPage, model.id, stopped);
+  const answer = appPage.locator('[data-testid="message"][data-sender="assistant"]').last();
+  await expect(answer.getByTestId("message-bubble")).toContainText("tok3", { timeout: 30_000 });
+
+  await appPage.getByTestId("composer-stop").click();
+  await expect(appPage.getByTestId("composer-send")).toBeVisible();
+  const stored = await pollUntil(
+    async () => {
+      const all = await rows(api, id);
+      return all.length === 2 ? all : null;
+    },
+    { timeoutMs: 15_000, what: "the stopped exchange stored" }
+  );
+  // The stored row and the screen hold the words written, only a prefix of
+  // the answer, and nothing after them.
+  const partial = stored[1].content;
+  expect(partial).toMatch(/^tok1( tok\d+)*$/);
+  expect(partial.split(" ").length).toBeLessThan(300);
+  await expect(answer).toHaveAttribute("data-row-id", String(stored[1].id));
+  await expect(answer.getByTestId("message-bubble")).toHaveText(partial);
+  await expect(answer).toHaveAttribute("data-interrupted", "false");
+
+  await sendFromComposer(appPage, next);
+  const request = await pollUntil(
+    () => turnRequests(readJournal(controlDir)).find((r) => carrierText(r.body) === next) || null,
+    { timeoutMs: 20_000, what: "the request of the next message" }
+  );
+  const conversation = request.body.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .map((m) => [m.role, m.content]);
+  // The question was answered with words: it carries no stopped-question note.
+  expect(conversation).toEqual([
+    ["user", stopped],
+    ["assistant", `${partial}\n\n${CUT_ANSWER_NOTE}`],
+    ["user", next],
+  ]);
+  // The note is in what the model reads only: the stored answer is unchanged.
+  const after = await pollUntil(
+    async () => {
+      const all = await rows(api, id);
+      return all.length === 4 ? all : null;
+    },
+    { timeoutMs: 20_000, what: "the next exchange stored" }
+  );
+  expect(after[1].content).toBe(partial);
+  expect(after[3].content).toBe(tokens(1));
 });
