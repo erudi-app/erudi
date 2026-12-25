@@ -909,8 +909,10 @@ def test_fetch_counts_usable_records_and_reads_past_the_others(tmp_path):
     then a usable run. The limit counts usable records only."""
     import urllib.error
 
-    runs = [_run(905), _run(904), _run(903), _run(902), _run(901)]
+    runs = [_run(906), _run(905), _run(904), _run(903), _run(902), _run(901)]
+    not_run = json.dumps({**json.loads(_record_bytes([])), "not_run": "no installer"}).encode()
     artifacts = {
+        906: {"n1-calibration-" + LEG: not_run},
         905: {"n1-calibration-" + LEG: _record_bytes([])},
         904: {},
         903: {"n1-calibration-" + LEG: _record_bytes([{"check": "R2"}])},
@@ -940,11 +942,13 @@ def test_fetch_counts_usable_records_and_reads_past_the_others(tmp_path):
 
     out = tmp_path / "records"
     counts = fold.fetch("erudi-app/erudi", REPO_ID, [LEG], 2, out, open_url=open_url)
-    assert counts == {LEG: {"usable": 2, "crashed": 1}}
+    # A leg that did not run is counted apart, never as a crash.
+    assert counts == {LEG: {"usable": 2, "crashed": 1, "not_run": 1}}
     assert sorted(p.name for p in out.iterdir()) == [
         f"902-{LEG}.json",
         f"903-{LEG}.json",
         f"905-{LEG}.json",
+        f"906-{LEG}.json",
     ]
     # The window was full at 902: the older run was never downloaded.
     assert not any("/runs/901/" in url for url in calls)
@@ -967,7 +971,7 @@ def test_a_record_that_is_not_one_is_skipped(tmp_path):
 
     out = tmp_path / "records"
     counts = fold.fetch("erudi-app/erudi", REPO_ID, [LEG], 5, out, open_url=open_url)
-    assert counts == {LEG: {"usable": 0, "crashed": 0}}
+    assert counts == {LEG: {"usable": 0, "crashed": 0, "not_run": 0}}
     assert not list(out.iterdir())
 
 

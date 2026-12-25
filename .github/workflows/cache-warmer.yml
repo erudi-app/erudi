@@ -28,8 +28,8 @@ name: Cache warmer
 #   (a pip, npm or CUDA compile one once its successor exists: until then it
 #   is the readers' fallback), every merge-queue and tag entry (those runs restore,
 #   so anything there is a leftover), every entry of a closed or merged pull
-#   request (the merge of one is the push that starts this run; a pull request
-#   closed without merging waits for the next push) and the keys no workflow
+#   request (a merged one's normally go in the run its merge starts, else in the
+#   next one, as a closed one's do) and the keys no workflow
 #   reads any more.
 on:
   push:

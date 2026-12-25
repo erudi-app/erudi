@@ -621,6 +621,51 @@ def test_a_pull_request_that_cannot_be_read_keeps_its_entries_and_fails(
     assert "::error" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_pull_request_that_no_longer_exists_loses_its_entries(
+    cache, monkeypatch, tmp_path, capsys, code
+):
+    # Deleted by GitHub or its support: it cannot run again, and a lookup that
+    # fails for good must not fail every purge until the entries are evicted.
+    gone = urllib.error.HTTPError("u", code, "Gone", None, None)
+    api = FakeApi([_entry(1, "k", ref="refs/pull/8/merge")], pulls={8: gone})
+    status, _ = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 0 and api.entries == []
+    assert "::error" not in capsys.readouterr().out
+
+
+def test_a_pull_request_lookup_refused_keeps_its_entries(cache, monkeypatch, tmp_path, capsys):
+    refused = urllib.error.HTTPError("u", 403, "Forbidden", None, None)
+    api = FakeApi([_entry(1, "k", ref="refs/pull/8/merge")], pulls={8: refused})
+    status, _ = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 1 and [e["id"] for e in api.entries] == [1]
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "refs/heads/gh-readonly-queue/main/pr-12-abc",
+        "refs/tags/v1.5.0",
+        "refs/heads/some-branch",
+    ],
+)
+def test_only_mains_keys_are_printed(cache, monkeypatch, tmp_path, capsys, ref):
+    # A queue or tag run, or a branch, runs code its author chose: its keys
+    # are that author's text.
+    api = FakeApi(
+        [
+            _entry(7, "node-cache-x\n::error::injected", ref=ref),
+            _entry(8, "node-cache-of-main"),
+        ]
+    )
+    status, summary = _purge(cache, monkeypatch, tmp_path, api)
+    captured = capsys.readouterr()
+    assert status == 0 and api.entries == []
+    assert "injected" not in captured.out + captured.err + summary
+    assert "entry 7" in summary and "node-cache-of-main" in summary
+
+
 def test_the_purge_command_deletes_every_stale_entry_and_reports_them(
     cache, monkeypatch, tmp_path, capsys
 ):

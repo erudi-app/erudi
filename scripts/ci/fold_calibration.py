@@ -32,8 +32,8 @@ downloaded and stamped with the run's own metadata (`stamp`: run id,
 attempt, commit, ref, time, kind, leg), whatever the record claims: a pull
 request, a fork or a branch can upload an artifact of that name, never be
 listed. Per leg and source it reads on until `--limit` records hold verdicts;
-one without any (a leg that crashed) is written too, for the fold, and fills
-no place. Needs `actions: read` (`GH_TOKEN` or `GITHUB_TOKEN`); the token is
+one without any (a leg that crashed, or one that did not run and says
+``not_run``) is written too, for the fold, and fills no place. Needs `actions: read` (`GH_TOKEN` or `GITHUB_TOKEN`); the token is
 never sent to the storage the download redirects to.
 
 **fold** reads every record under `--records` and, per leg, keeps the last
@@ -773,12 +773,13 @@ def _runs(repo: str, source: dict, open_url, api: str) -> Iterable[dict]:
 def fetch(repo, repository_id, legs, limit, out, open_url=None, api=API_URL) -> dict:
     """Download, per leg and per source, the newest records until `limit` of
     them are usable (they hold verdicts); a record without any (a leg that
-    crashed) is written too, for the fold to count, but fills no place.
-    Returns, per leg, the usable and the crashed records written."""
+    crashed, or one that did not run and says ``not_run``) is written too, for
+    the fold, but fills no place. Returns, per leg, the usable, the crashed and
+    the not-run records written."""
     open_url = open_url or _opener(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    counts = {leg: {"usable": 0, "crashed": 0} for leg in legs}
+    counts = {leg: {"usable": 0, "crashed": 0, "not_run": 0} for leg in legs}
     for source in SOURCES:
         usable = {leg: 0 for leg in legs}
         try:
@@ -817,6 +818,8 @@ def fetch(repo, repository_id, legs, limit, out, open_url=None, api=API_URL) -> 
                     if record.get("triplets") and not record.get("restricted"):
                         usable[leg] += 1
                         counts[leg]["usable"] += 1
+                    elif record.get("not_run") and not record.get("triplets"):
+                        counts[leg]["not_run"] += 1
                     else:
                         counts[leg]["crashed"] += 1
         except urllib.error.HTTPError as exc:
@@ -836,7 +839,10 @@ def cmd_fetch(args) -> int:
         )
         return 1
     for leg, count in counts.items():
-        print(f"{leg}: {count['usable']} usable records, {count['crashed']} without a verdict")
+        print(
+            f"{leg}: {count['usable']} usable records, {count['crashed']} without a verdict,"
+            f" {count['not_run']} not run"
+        )
     return DONE
 
 

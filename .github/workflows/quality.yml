@@ -708,7 +708,9 @@ jobs:
       # the sentinel runs), and `before_session=failure` when the fetch failed
       # for the network: the verdict's INFRA. An installer missing from the
       # release, unlike its digest or unpackable fails this step: no session
-      # starts and the status is GATE_RED. Beside the status goes what it
+      # starts and the status is GATE_RED. When the release holds no installer
+      # for the leg it also writes `not_run=<why>`, which the calibration
+      # record carries so the fold counts no crash. Beside the status goes what it
       # judges (`n1-binding-<leg>.json`: the tag, the installer's sha256, the
       # run and its attempt), which the annotation holds it to.
       - name: Download the frozen backend's installer

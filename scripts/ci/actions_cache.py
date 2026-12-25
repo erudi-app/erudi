@@ -47,7 +47,8 @@ deletes four kinds:
   (``refs/pull/<number>/merge``), whatever its key: the state of each such
   pull request is read once (``pull-requests: read``). An open one's entries
   stay, and so do those of one whose state cannot be read, which fails the
-  run after the other deletions;
+  run after the other deletions (a pull request that no longer exists, HTTP
+  404 or 410, counts as closed);
 - the keys of ``actions/setup-python``'s and ``actions/setup-node``'s own
   ``cache:`` input (``LEGACY``), on any ref: no workflow reads them any more.
 
@@ -55,9 +56,9 @@ Anything else is left alone: a key on ``main`` not shaped like a managed one
 (another workflow's), and an open pull request's entries. An entry already
 gone when it is deleted (HTTP 404) is neither a failure nor counted as freed.
 
-A pull request's author chooses the keys of the entries on its ref (its own
-workflow can save one under any key), so such a key is only ever matched: the
-log and the summary name the entry by its id.
+The keys of the entries on any ref but ``main`` are chosen by the code that ran
+there (a pull request's own workflow can save one under any key), so such a key
+is only ever matched: the log and the summary name the entry by its id.
 
 Reads ``GITHUB_TOKEN`` and ``GITHUB_STEP_SUMMARY``. Standard library only.
 """
@@ -378,6 +379,10 @@ def closed_pull_refs(api: Transport, repo: str, entries: List[dict]) -> Tuple[Li
         try:
             answer = api("GET", f"{API_URL}/repos/{repo}/pulls/{match.group(1)}") or {}
         except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
+            # A pull request that no longer exists cannot run again.
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (404, 410):
+                closed.append(ref)
+                continue
             unread += 1
             print(f"::error title=Cache purge::the state of {ref} could not be read: {exc}")
             continue
@@ -387,11 +392,11 @@ def closed_pull_refs(api: Transport, repo: str, entries: List[dict]) -> Tuple[Li
 
 
 def _label(entry: dict) -> str:
-    """How an entry is named in the log and the summary: its key, except on a
-    pull request's ref, where the key is the author's text."""
-    if PULL_REF.fullmatch(entry.get("ref", "")):
-        return f"entry {int(entry['id'])}"
-    return entry["key"]
+    """How an entry is named in the log and the summary: its key on ``main``,
+    its id anywhere else, where the key is chosen by the code that ran there."""
+    if entry.get("ref") == MAIN:
+        return entry["key"]
+    return f"entry {int(entry['id'])}"
 
 
 def _summary(lines: List[str]) -> None:

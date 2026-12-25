@@ -208,10 +208,11 @@ their whole shape, `MANAGED`; a pip, npm or CUDA compile one once its successor 
 entry of a merge-queue or tag ref whatever its key, every entry of a closed or merged
 pull request's ref (`refs/pull/<number>/merge`; the job reads each one's state,
 `pull-requests: read`, and keeps the entries of an open one or of one it cannot read,
-which fails it), and `actions/setup-python`'s and `actions/setup-node`'s own keys on
-any ref; any other key is left alone. A pull request's author chooses the keys on
-its ref, so they are only matched, never printed. A merged pull request's entries go
-with the push that merges it; a closed one's at the next push to `main`. No workflow
+which fails it; one that no longer exists, HTTP 404 or 410, counts as closed), and `actions/setup-python`'s and `actions/setup-node`'s own keys on
+any ref; any other key is left alone. The keys of any ref but `main` are chosen by
+the code that ran there, so they are only matched, never printed. A merged pull
+request's entries normally go with the push that merges it, else at the next push to
+`main`, where a closed one's go too. No workflow
 runs on `pull_request_target`, which GitHub restricts on public repositories by
 default.
 No action may save a cache of its own (`cache:` on the setup actions,
