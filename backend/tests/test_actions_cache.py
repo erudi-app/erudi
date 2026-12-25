@@ -12,7 +12,8 @@ on every runner.
 - ``plan`` lists ``main``'s entries and names the warmer legs that have a key
   missing (an evicted entry is missing too: a miss is warmed, never skipped).
 - ``purge`` deletes ``main``'s superseded entries, every entry of a
-  merge-queue or tag ref (those runs never write one) and the keys no
+  merge-queue or tag ref (those runs never write one), every entry of a
+  closed or merged pull request (an open one's are left alone) and the keys no
   workflow reads any more.
 - The CUDA compile cache (``ccache-cuda-<OS>-<submodule commit>-<hash>``) is
   named here too, so the purge replaces a superseded one, but it is written by
@@ -74,8 +75,11 @@ def fake_git(args):
 class FakeApi:
     """The caches endpoints of the REST API, over a list of entries."""
 
-    def __init__(self, entries, fail_delete=(), gone=()):
+    def __init__(self, entries, fail_delete=(), gone=(), pulls=None):
         self.entries = [dict(entry) for entry in entries]
+        # number -> "open" / "closed" (a merged one is "closed"); a number
+        # not listed is open. An exception is raised instead of an answer.
+        self.pulls = dict(pulls or {})
         self.fail_delete = set(fail_delete)
         self.gone = set(gone)
         self.calls: list[tuple[str, str]] = []
@@ -90,7 +94,13 @@ class FakeApi:
                 raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
             self.entries = [e for e in self.entries if e["id"] != cache_id]
             return None
-        assert method == "GET" and "/actions/caches?" in url
+        assert method == "GET"
+        if "/pulls/" in url:
+            answer = self.pulls.get(int(url.rsplit("/", 1)[1]), "open")
+            if isinstance(answer, Exception):
+                raise answer
+            return {"state": answer}
+        assert "/actions/caches?" in url
         query = dict(part.split("=", 1) for part in url.split("?", 1)[1].split("&"))
         ref = query.get("ref")
         selected = [e for e in self.entries if ref is None or e["ref"] == ref]
@@ -496,15 +506,164 @@ def test_a_managed_key_may_name_a_sha256_object(cache):
     assert [e["id"] for e, _ in cache.stale_entries(current, [_entry(2, llama)])] == [2]
 
 
-def test_unknown_keys_and_pull_request_entries_are_left_alone(cache):
-    # A pull request's entries go when it closes (actions-cache-cleanup.yml);
-    # a key this script does not manage is someone else's.
+def test_unknown_keys_and_open_pull_request_entries_are_left_alone(cache):
+    # Without the pull request being closed its entries stay; a key this
+    # script does not manage is someone else's.
     current = _current(cache)
     entries = [
         _entry(1, current["Linux-X64"]["pip"], ref="refs/pull/5/merge"),
         _entry(2, "cuda-objects-Windows-abc"),
     ]
     assert cache.stale_entries(current, entries) == []
+
+
+def _purge(cache, monkeypatch, tmp_path, api):
+    """Run the purge command over ``api``: its status and its summary."""
+    monkeypatch.setattr(cache, "_transport", lambda token: api)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    keys = json.dumps(_current(cache))
+    status = cache.main(["purge", "--repo", "erudi-app/erudi", "--keys", keys])
+    return status, summary.read_text(encoding="utf-8")
+
+
+def _pull_lookups(api):
+    return [url.rsplit("/repos/", 1)[1] for _, url in api.calls if "/pulls/" in url]
+
+
+def test_a_closed_pull_requests_entries_are_purged_and_an_open_ones_kept(
+    cache, monkeypatch, tmp_path, capsys
+):
+    current = _current(cache)
+    pip = current["Linux-X64"]["pip"]
+    api = FakeApi(
+        [
+            _entry(1, pip, ref="refs/pull/5/merge"),
+            _entry(2, "anything-at-all", ref="refs/pull/5/merge"),
+            _entry(3, pip, ref="refs/pull/6/merge"),
+            _entry(4, pip),
+        ],
+        pulls={5: "closed", 6: "open"},
+    )
+    status, summary = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 0
+    assert [e["id"] for e in api.entries] == [3, 4]
+    # One lookup per pull request, however many entries it has.
+    assert sorted(_pull_lookups(api)) == ["erudi-app/erudi/pulls/5", "erudi-app/erudi/pulls/6"]
+    assert "pull request closed" in summary
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "refs/heads/feature",
+        "refs/pull/5/head",
+        "refs/pull/05/merge",
+        "refs/pull/5/merge/x",
+        "refs/pull/x/merge",
+    ],
+)
+def test_only_a_pull_requests_merge_ref_is_looked_up(cache, monkeypatch, tmp_path, capsys, ref):
+    api = FakeApi([_entry(1, "anything", ref=ref)], pulls={5: "closed"})
+    status, _ = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 0
+    assert [e["id"] for e in api.entries] == [1]
+    assert _pull_lookups(api) == []
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("state", ["closed", "open"])
+def test_a_pull_requests_keys_are_never_printed(cache, monkeypatch, tmp_path, capsys, state):
+    # A pull request's own workflow chooses its keys: one must reach neither
+    # the log (as a workflow command) nor the summary. A legacy-shaped one is
+    # deleted whatever the state.
+    hostile = "setup-python-x\n::error::injected | <b>"
+    api = FakeApi([_entry(7, hostile, ref="refs/pull/42/merge")], pulls={42: state})
+    status, summary = _purge(cache, monkeypatch, tmp_path, api)
+    captured = capsys.readouterr()
+    assert status == 0 and api.entries == []
+    assert "injected" not in captured.out + captured.err + summary
+    assert "entry 7" in summary
+
+
+def test_a_pull_requests_key_is_not_printed_when_its_delete_fails(
+    cache, monkeypatch, tmp_path, capsys
+):
+    api = FakeApi(
+        [_entry(7, "x\n::warning::injected", ref="refs/pull/42/merge")],
+        pulls={42: "closed"},
+        fail_delete={7},
+    )
+    status, summary = _purge(cache, monkeypatch, tmp_path, api)
+    captured = capsys.readouterr()
+    assert status == 1
+    assert "::error" in captured.out and "entry 7" in captured.out
+    assert "injected" not in captured.out + captured.err + summary
+
+
+def test_a_pull_request_that_cannot_be_read_keeps_its_entries_and_fails(
+    cache, monkeypatch, tmp_path, capsys
+):
+    api = FakeApi(
+        [
+            _entry(1, "k", ref="refs/pull/8/merge"),
+            _entry(2, "k", ref="refs/pull/9/merge"),
+            _entry(3, "node-cache-a"),
+        ],
+        pulls={8: urllib.error.URLError("HTTP 502"), 9: "closed"},
+    )
+    status, _ = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 1
+    # The other deletions still happen.
+    assert [e["id"] for e in api.entries] == [1]
+    assert "::error" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_pull_request_that_no_longer_exists_loses_its_entries(
+    cache, monkeypatch, tmp_path, capsys, code
+):
+    # Deleted by GitHub or its support: it cannot run again, and a lookup that
+    # fails for good must not fail every purge until the entries are evicted.
+    gone = urllib.error.HTTPError("u", code, "Gone", None, None)
+    api = FakeApi([_entry(1, "k", ref="refs/pull/8/merge")], pulls={8: gone})
+    status, _ = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 0 and api.entries == []
+    assert "::error" not in capsys.readouterr().out
+
+
+def test_a_pull_request_lookup_refused_keeps_its_entries(cache, monkeypatch, tmp_path, capsys):
+    refused = urllib.error.HTTPError("u", 403, "Forbidden", None, None)
+    api = FakeApi([_entry(1, "k", ref="refs/pull/8/merge")], pulls={8: refused})
+    status, _ = _purge(cache, monkeypatch, tmp_path, api)
+    assert status == 1 and [e["id"] for e in api.entries] == [1]
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "refs/heads/gh-readonly-queue/main/pr-12-abc",
+        "refs/tags/v1.5.0",
+        "refs/heads/some-branch",
+    ],
+)
+def test_only_mains_keys_are_printed(cache, monkeypatch, tmp_path, capsys, ref):
+    # A queue or tag run, or a branch, runs code its author chose: its keys
+    # are that author's text.
+    api = FakeApi(
+        [
+            _entry(7, "node-cache-x\n::error::injected", ref=ref),
+            _entry(8, "node-cache-of-main"),
+        ]
+    )
+    status, summary = _purge(cache, monkeypatch, tmp_path, api)
+    captured = capsys.readouterr()
+    assert status == 0 and api.entries == []
+    assert "injected" not in captured.out + captured.err + summary
+    assert "entry 7" in summary and "node-cache-of-main" in summary
 
 
 def test_the_purge_command_deletes_every_stale_entry_and_reports_them(

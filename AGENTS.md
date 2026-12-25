@@ -205,12 +205,16 @@ or its entry is gone. The warmer compiles the server with the dev venv's cmake
 (`meta/dev.txt`), as backend-ci and N1 do on their own misses. Its `purge` job then
 deletes, on `main`, the superseded entries of the keys the script names (matched on
 their whole shape, `MANAGED`; a pip, npm or CUDA compile one once its successor exists), every
-entry of a merge-queue or tag ref whatever its key, and `actions/setup-python`'s and
-`actions/setup-node`'s own keys on any ref; any other key is left alone.
-**`actions-cache-cleanup.yml`** deletes a pull request's entries when it closes
-(`pull_request_target`, the only one in the repository: no checkout, no action, only
-`gh api` calls on the pull request number passed through `env:` and checked; it reads
-the entries' ids alone, never their keys, which the pull request's author chooses).
+entry of a merge-queue or tag ref whatever its key, every entry of a closed or merged
+pull request's ref (`refs/pull/<number>/merge`; the job reads each one's state,
+`pull-requests: read`, and keeps the entries of an open one or of one it cannot read,
+which fails it; one that no longer exists, HTTP 404 or 410, counts as closed), and `actions/setup-python`'s and `actions/setup-node`'s own keys on
+any ref; any other key is left alone. The keys of any ref but `main` are chosen by
+the code that ran there, so they are only matched, never printed. A merged pull
+request's entries normally go with the push that merges it, else at the next push to
+`main`, where a closed one's go too. No workflow
+runs on `pull_request_target`, which GitHub restricts on public repositories by
+default.
 No action may save a cache of its own (`cache:` on the setup actions,
 `use-github-cache` on `Jimver/cuda-toolkit`, set to `false`).
 **The CUDA compile cache** is the ccache folder of a full, cold compile of the

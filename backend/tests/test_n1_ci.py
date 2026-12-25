@@ -817,6 +817,10 @@ def test_a_calibration_run_records_its_results():
     assert "always()" in record["if"]
     assert "scripts/ci/fold_calibration.py record" in record["run"]
     assert _index(job, "Write the leg's status") < _index(job, "Record the calibration run")
+    # A frozen leg whose installer is not on the release is recorded as not
+    # run, so the fold does not count it as a crash.
+    assert record["env"]["NOT_RUN"] == "${{ steps.frozen.outputs.not_run }}"
+    assert '--not-run "$NOT_RUN"' in record["run"]
 
 
 def test_the_legs_only_restore_caches():

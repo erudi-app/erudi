@@ -909,8 +909,10 @@ def test_fetch_counts_usable_records_and_reads_past_the_others(tmp_path):
     then a usable run. The limit counts usable records only."""
     import urllib.error
 
-    runs = [_run(905), _run(904), _run(903), _run(902), _run(901)]
+    runs = [_run(906), _run(905), _run(904), _run(903), _run(902), _run(901)]
+    not_run = json.dumps({**json.loads(_record_bytes([])), "not_run": "no installer"}).encode()
     artifacts = {
+        906: {"n1-calibration-" + LEG: not_run},
         905: {"n1-calibration-" + LEG: _record_bytes([])},
         904: {},
         903: {"n1-calibration-" + LEG: _record_bytes([{"check": "R2"}])},
@@ -940,11 +942,13 @@ def test_fetch_counts_usable_records_and_reads_past_the_others(tmp_path):
 
     out = tmp_path / "records"
     counts = fold.fetch("erudi-app/erudi", REPO_ID, [LEG], 2, out, open_url=open_url)
-    assert counts == {LEG: {"usable": 2, "crashed": 1}}
+    # A leg that did not run is counted apart, never as a crash.
+    assert counts == {LEG: {"usable": 2, "crashed": 1, "not_run": 1}}
     assert sorted(p.name for p in out.iterdir()) == [
         f"902-{LEG}.json",
         f"903-{LEG}.json",
         f"905-{LEG}.json",
+        f"906-{LEG}.json",
     ]
     # The window was full at 902: the older run was never downloaded.
     assert not any("/runs/901/" in url for url in calls)
@@ -967,7 +971,7 @@ def test_a_record_that_is_not_one_is_skipped(tmp_path):
 
     out = tmp_path / "records"
     counts = fold.fetch("erudi-app/erudi", REPO_ID, [LEG], 5, out, open_url=open_url)
-    assert counts == {LEG: {"usable": 0, "crashed": 0}}
+    assert counts == {LEG: {"usable": 0, "crashed": 0, "not_run": 0}}
     assert not list(out.iterdir())
 
 
@@ -982,3 +986,103 @@ def test_the_token_never_follows_a_redirect():
 def test_math_is_finite_for_every_leg_size():
     for n in (1, 3, 15, 45, 400, 10_000):
         assert math.isfinite(fold.upper_failure_rate(0, n))
+
+
+# ---------------- a leg whose installer is not on the release ----------------
+
+fetch_draft = _load("scripts/ci/fetch_draft_backend.py")
+
+TAG = "v1.5.0"
+
+
+class _Release:
+    """A release holding `assets`, as `fetch` asks the API for it."""
+
+    def __init__(self, assets):
+        self.assets = assets
+
+    def find(self, tag):
+        return {"id": 1, "draft": True, "html_url": "u", "assets": self.assets}
+
+
+def _not_run_of_a_frozen_leg(tmp_path, assets, leg="macos-mlx"):
+    """The real fetch then extract of a leg: the `not_run` the extraction
+    hands the record step (empty when it names none)."""
+    fetch_draft.fetch(_Release(assets), TAG, leg, "draft", tmp_path / "asset")
+    output = tmp_path / "github-output"
+    code = fetch_draft.main(
+        [
+            "extract",
+            "--leg",
+            leg,
+            "--tag",
+            TAG,
+            "--asset-dir",
+            str(tmp_path / "asset"),
+            "--out",
+            str(tmp_path / "app"),
+            "--github-output",
+            str(output),
+        ]
+    )
+    assert code == 1  # red either way: the release lacks what the leg tests
+    lines = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    return lines.get("not_run", "")
+
+
+def _record_of_a_leg_that_played_nothing(tmp_path, inputs, not_run, run_id):
+    session, status = _session(tmp_path, {})
+    status.write_text(json.dumps({"schema": 1, "status": "GATE_RED"}), encoding="utf-8")
+    code, record = _record(
+        tmp_path, inputs, session, status, "--not-run", not_run, kind="tag", run_id=run_id
+    )
+    assert code == 0
+    # As fetched: of this leg, inside the window's span.
+    data = json.loads(record.read_text(encoding="utf-8"))
+    return {**data, "created": "2026-12-03T10:00:00Z"}
+
+
+def test_a_leg_whose_installer_is_not_on_the_release_did_not_run(tmp_path, inputs):
+    # Its build job never got a runner (or failed): the draft has no installer,
+    # the leg plays no gate. That is no crash of the leg.
+    not_run = _not_run_of_a_frozen_leg(tmp_path, [])
+    assert not_run
+    records = tmp_path / "records"
+    _runs(tmp_path, inputs, 5, lambda i: [_contract()])
+    record = _record_of_a_leg_that_played_nothing(tmp_path, inputs, not_run, "7000")
+    (records / "7000.json").write_text(json.dumps(record), encoding="utf-8")
+    _, result, summary = _fold(tmp_path, inputs)
+    assert result["legs"][LEG]["crashed_runs"] == []
+    assert [r["run_id"] for r in result["legs"][LEG]["records"]].count("7000") == 0
+    (ignored,) = result["ignored"]
+    assert "7000" in ignored["why"] and "did not run" in ignored["why"]
+    assert "did not run" in summary
+
+
+def test_an_installer_unlike_its_digest_is_still_a_crash(tmp_path, inputs, monkeypatch):
+    # An installer that is there and wrong is the release's defect: only a
+    # missing one means the leg did not run.
+    def download(api, asset, dest, sleep):
+        dest.write_bytes(b"x")
+        return "0" * 64
+
+    monkeypatch.setattr(fetch_draft, "_download", download)
+    name = fetch_draft.asset_name("macos-mlx", TAG)
+    assets = [{"name": name, "size": 1, "digest": "sha256:" + "1" * 64}]
+    assert _not_run_of_a_frozen_leg(tmp_path, assets) == ""
+    records = tmp_path / "records"
+    _runs(tmp_path, inputs, 5, lambda i: [_contract()])
+    record = _record_of_a_leg_that_played_nothing(tmp_path, inputs, "", "7001")
+    (records / "7001.json").write_text(json.dumps(record), encoding="utf-8")
+    _, result, _ = _fold(tmp_path, inputs)
+    assert result["legs"][LEG]["crashed_runs"] == ["7001"]
+
+
+def test_a_record_with_verdicts_counts_whatever_it_says_of_not_running(tmp_path, inputs):
+    records = tmp_path / "records"
+    _runs(tmp_path, inputs, 5, lambda i: [_contract()])
+    for path in records.glob("*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**data, "not_run": "x"}), encoding="utf-8")
+    _, result, _ = _fold(tmp_path, inputs)
+    assert _find(result, "R2")["runs"] == 5
