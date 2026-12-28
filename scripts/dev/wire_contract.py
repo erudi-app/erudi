@@ -1086,6 +1086,9 @@ NOT_WIRE_DECODERS: Dict[str, str] = {
     "backend/src/agents/runner.py::_parse_tool_args": (
         "the arguments the model wrote for a tool call, not a server field"
     ),
+    "backend/src/agents/tool_call_bound.py::_json_object": (
+        "a tool call the model wrote, not a server field"
+    ),
     "backend/src/engines/image_tokens.py::_read_json": "a config file of the model on disk",
     "backend/src/engines/memory_budget.py::_static_facts": "the model's config.json on disk",
     "backend/src/engines/memory_budget.py::_digit_tokens_at": (

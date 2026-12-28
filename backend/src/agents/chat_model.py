@@ -1,7 +1,7 @@
 """The ChatOpenAI seam: what Erudi changes about the stock client, and where.
 
 ``Erudi_Chat_OpenAI`` (built lazily by :func:`erudi_chat_openai_class`) carries
-six behaviours, each on the narrowest hook that expresses it:
+seven behaviours, each on the narrowest hook that expresses it:
 
 1. **The #573 two-phase streaming watchdog**, in ``_astream`` -- the single
    place ``ChatOpenAI`` routes async streaming through, and the only hook that
@@ -44,6 +44,11 @@ six behaviours, each on the narrowest hook that expresses it:
    carried images and whether it was a first hop -- the two sides of the
    measured ratio ``src.agents.token_accounting`` reads back. One chunk only
    (see ``_stamp_usage_chunk``).
+7. **The bound on tool calls**, around every attempt (``_bounded_stream``): a
+   model that keeps writing calls in one completion is cut, its HTTP response
+   closed so the server stops generating, and the complete calls it wrote run
+   (``src.agents.tool_call_bound``). A cut call has no usage chunk and counts as
+   an abandoned stream (5).
 
 The hooks are disjoint -- the conversion runs INSIDE the budgeted stream, so
 extraction never loosens the watchdog -- and all of them rest on upstream
@@ -133,7 +138,8 @@ from src.agents.token_accounting import (
     messages_have_images,
     request_tokens_est,
 )
-from src.core.exceptions import GenerationTimeoutException
+from src.agents.tool_call_bound import ToolCallBound, offered_tool_names
+from src.core.exceptions import GenerationTimeoutException, RunawayToolCallException
 from src.core.logging import logger
 
 # Which silence was too long. Carried by the exception, logged by the handler.
@@ -729,6 +735,33 @@ def erudi_chat_openai_class():
                 model_name=self.model_name,
             )
 
+        async def _bounded_stream(self, bound, messages, estimated, *args, **kwargs):
+            """One attempt, its tool calls bounded by ``bound``. A cut closes
+            the HTTP response BEFORE the calls are handed over, so the server
+            is free while the tools run."""
+            async with contextlib.aclosing(
+                self._budgeted_stream(messages, estimated, *args, **kwargs)
+            ) as stream:
+                async for chunk in stream:
+                    ready = bound.feed(chunk)
+                    if bound.cut:
+                        break
+                    for out in ready:
+                        yield out
+                else:
+                    ready = bound.finish()
+            if bound.dropped or bound.cut:
+                # The app degraded on its own: counts only, never the arguments.
+                logger.warning(
+                    f"Tool calls of one model call bounded: "
+                    f"reason={bound.cut or 'excess calls dropped'}, kept={bound.kept}, "
+                    f"dropped={bound.dropped}, model={self.model_name}"
+                )
+            if bound.cut and not bound.kept:
+                raise RunawayToolCallException(f"No complete tool call: {bound.cut}")
+            for out in ready + (bound.closing() if bound.cut else []):
+                yield out
+
         def _request_stamp(self, messages, tools) -> Optional[dict]:
             """What the usage chunk of this call is stamped with: the estimate
             of THIS request (the one estimator, tool schemas included),
@@ -855,20 +888,22 @@ def erudi_chat_openai_class():
             # hook called.
             ended_normally = False
             usage_seen = False
+            bound = ToolCallBound(offered_tool_names(tools))
             try:
                 yielded = 0
                 started_at = time.monotonic()
                 try:
                     async with contextlib.aclosing(
-                        self._budgeted_stream(messages, estimated, *args, **kwargs)
+                        self._bounded_stream(bound, messages, estimated, *args, **kwargs)
                     ) as stream:
                         async for chunk in stream:
                             yielded += 1
                             if not usage_seen:
                                 usage_seen = self._stamp_usage_chunk(chunk, stamp)
                             yield chunk
-                    ended_normally = True
-                    self._notify_completed(started_at)
+                    ended_normally = bound.cut is None
+                    if ended_normally:
+                        self._notify_completed(started_at)
                     return
                 except Exception as exc:
                     # The budget was sized from an estimate; mlx_vlm.server
@@ -911,14 +946,15 @@ def erudi_chat_openai_class():
                 # happened would recreate the #573 kill on exactly the long
                 # turns this path exists for.
                 async with contextlib.aclosing(
-                    self._budgeted_stream(messages, estimated, *args, **kwargs)
+                    self._bounded_stream(bound, messages, estimated, *args, **kwargs)
                 ) as stream:
                     async for chunk in stream:
                         if not usage_seen:
                             usage_seen = self._stamp_usage_chunk(chunk, stamp)
                         yield chunk
-                ended_normally = True
-                self._notify_completed(started_at)
+                ended_normally = bound.cut is None
+                if ended_normally:
+                    self._notify_completed(started_at)
             except Exception as exc:
                 # Both attempts end here: the first one's overflow that was not
                 # retried, and the retry's own.
@@ -935,7 +971,8 @@ def erudi_chat_openai_class():
                     est = (stamp or {}).get(REQUEST_EST_KEY)
                     budget_est = self._budget_estimate(messages, tools)
                     logger.info(
-                        f"Model call: {self.call_log_label} hop={self._calls} failed"
+                        f"Model call: {self.call_log_label} hop={self._calls} "
+                        + ("cut" if bound.cut and bound.kept else "failed")
                         + (f" est_prompt_tokens={est}" if est is not None else "")
                         + (f" est_budget_tokens={budget_est}" if budget_est is not None else "")
                     )

@@ -1260,6 +1260,21 @@ class TestErudiClient:
             )
         assert done.content.startswith("tok1") and not done.tool_calls
 
+    async def test_a_model_that_cannot_stop_calling_is_cut(self, control, gguf_model):
+        """The call runs once and the server is free at once: the mock serves
+        one request at a time, so the next answer proves the first one ended."""
+        from src.agents.tools import calculator
+
+        with running(_llama_args(gguf_model)) as (_s, url):
+            model = _client(url).bind_tools([calculator])
+            question = HumanMessage("six times seven [MOCK:tool=calculator][MOCK:tool-loop]")
+            step = await asyncio.wait_for(_collect(model, [question]), 20)
+            assert [c["args"] for c in step.tool_calls] == [{"expression": "6*7"}]
+            assert step.response_metadata["finish_reason"] == "tool_calls"
+            answer = await asyncio.wait_for(_collect(model, [HumanMessage("[MOCK:tokens=2]")]), 5)
+        assert answer.content == "tok1 tok2"
+        assert any(r["event"] == "client_closed" for r in _journal(control))
+
     async def test_a_stop_during_a_hold_is_seen_as_eof(self, control, gguf_model):
         """The Stop cancels the turn's task; the client closes its HTTP
         response (``chat_model``'s ``aclosing``), and the mock sees the EOF."""
