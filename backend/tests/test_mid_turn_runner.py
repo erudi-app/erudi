@@ -25,18 +25,19 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 
 from src.agents import runner as runner_module
 from src.agents.mid_turn import (
     PENDING_NOTE_OPENING,
+    PENDING_REMINDER_OPENING,
     SlippedCandidate,
     SlippedMessage,
     TurnSlipped,
     enter_turn,
-    pending_note,
+    pending_notes,
 )
 from src.agents.reasoning_effort import NO_REASONING_PLAN
 from src.agents.runner import COMPACTION_PAUSE_KEY, ERROR_MESSAGE, AgentRunner
@@ -309,6 +310,31 @@ async def test_the_note_stays_in_place_while_the_turn_calls_more_tools(monkeypat
     assert "How long?" in _noted(fourth)[0].content
 
 
+async def test_the_last_result_of_a_later_tool_recalls_every_message(monkeypatch):
+    """The model reads the result of its later search last: without the
+    messages after it, it answers what it searched for alone."""
+    calls = [{**CALL, "id": i} for i in (CALL_ID, "jklmnopqr", "stuvwxyza")]
+    main, _ = _models(
+        monkeypatch, [*(AIMessage("", tool_calls=[c]) for c in calls), AIMessage("Done.")]
+    )
+    cp = InMemorySaver()
+
+    await _turn(cp, "p8", _Source([(G1, "How long?")]), QUESTION)
+
+    def results(request):
+        return [m.content for m in request if m.type == "tool"]
+
+    first, second, third, fourth = map(results, main.requests)
+    assert first == [] and PENDING_REMINDER_OPENING not in str(second)
+    # After the last result only, whole, and last in the request.
+    for sent in (third, fourth):
+        assert [PENDING_REMINDER_OPENING in c for c in sent] == [False] * (len(sent) - 1) + [True]
+        assert sent[-1].startswith(f"{second[0]}\n\n{PENDING_REMINDER_OPENING}")
+        assert sent[-1].index(QUESTION) < sent[-1].index("How long?")
+    assert main.requests[-1][-1].type == "tool"
+    assert PENDING_REMINDER_OPENING not in str(await _state(cp, "p8"))
+
+
 async def test_text_beside_a_later_tool_call_is_not_sent_back_as_an_answer(monkeypatch):
     """The text of a tool-calling hop is shown as thinking: a model that
     reads its own answer to the question there does not give it again."""
@@ -384,7 +410,12 @@ async def test_the_compaction_counts_the_note_with_the_overhead():
 
     middleware = _middleware(_ScriptedSummaryModel(messages=iter([])))
     human = HumanMessage("How long?", id=G1)
-    history = [HumanMessage(QUESTION, id="turn-q"), human]
+    history = [
+        HumanMessage(QUESTION, id="turn-q"),
+        human,
+        AIMessage("", id="call", tool_calls=[CALL]),
+        ToolMessage("42", tool_call_id=CALL_ID, id="result"),
+    ]
     middleware._freeze(history)
     counter, budget = middleware._overhead, middleware._budget_overhead
     registry = TurnSlipped()
@@ -393,7 +424,9 @@ async def test_the_compaction_counts_the_note_with_the_overhead():
     def frozen():
         enter_turn(registry)
         middleware._freeze(history)
-        return len(pending_note(history)[1])
+        notes = pending_notes(history)
+        assert [index for index, _note in notes] == [1, 3]
+        return sum(len(note) for _index, note in notes)
 
     note_chars = contextvars.copy_context().run(frozen)
 
@@ -701,8 +734,6 @@ async def test_a_failing_channel_says_the_slipped_messages_were_not_announced(ca
     """Its own record, once per turn, apart from the compaction's: the
     messages are in the conversation all the same."""
     import logging
-
-    from langchain_core.messages import ToolMessage
 
     from tests.test_compaction_keep import _middleware
 

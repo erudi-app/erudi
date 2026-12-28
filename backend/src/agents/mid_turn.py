@@ -140,7 +140,7 @@ def bounds_a_turn(message: Any) -> bool:
 
 
 # What the model reads after the last message that slipped into the running
-# turn, in that turn's requests only (``pending_note``): without it, it takes
+# turn, in that turn's requests only (``pending_notes``): without it, it takes
 # that message alone as its question and drops the one the turn started with.
 # In the user's voice; ASCII, addressed to the model.
 PENDING_NOTE_OPENING = "[You have not answered my earlier messages yet."
@@ -149,7 +149,17 @@ PENDING_NOTE = (
     "what this message says. Otherwise answer all of these, one after the other, and "
     "search again for what the results above do not cover:\n{messages}]"
 )
-# How much of a message the note quotes: enough to name it, the message
+# What it reads after the result of a search made since then: that result comes
+# after the note, and the model answers what it searched for alone. Last in
+# the request, after the answer-language line. A reminder that only names the
+# messages without an answer makes it answer a question the user cancelled:
+# this one has it read them in order first.
+PENDING_REMINDER_OPENING = "[Before you answer, read my messages in order:"
+PENDING_REMINDER = (
+    PENDING_REMINDER_OPENING + "\n{messages}\nIf a later one cancels or corrects an earlier "
+    "one, say nothing about the earlier one. Answer every other one now.]"
+)
+# How much of a message the notes quote: enough to name it, the message
 # itself is in the request.
 PENDING_QUOTE_CHARS = 300
 # A message without words of its own (an image, a document) in that list.
@@ -177,19 +187,23 @@ def slipped_positions(messages: List[Any]) -> List[int]:
     return [i for i, m in enumerate(messages) if getattr(m, "id", None) in ids]
 
 
-def pending_note(messages: List[Any]) -> Optional[tuple[int, str]]:
-    """``(index, note)``: the note that names to the model every message the
-    running turn still has to answer (its question, then the ones that
-    slipped in), and the index of the message it follows, the last one that
-    slipped in. None when nothing slipped into the running turn, and outside
-    a turn."""
+def pending_notes(messages: List[Any]) -> List[tuple[int, str]]:
+    """The notes that name to the model every message the running turn still
+    has to answer (its question, then the ones that slipped in), each with
+    the index of the message it follows: ``PENDING_NOTE`` after the last one
+    that slipped in, and ``PENDING_REMINDER`` after the tool result the
+    request ends with, when a tool ran since. ``[]`` when nothing slipped
+    into the running turn, and outside a turn."""
     slipped = slipped_positions(messages)
     if not slipped:
-        return None
+        return []
     question = [m for m in messages[: slipped[0]] if bounds_a_turn(m)][-1:]
     pending = [*question, *(messages[i] for i in slipped)]
-    lines = [f"{n}. {_quoted(m) or NO_WORDS}" for n, m in enumerate(pending, 1)]
-    return slipped[-1], PENDING_NOTE.replace("{messages}", "\n".join(lines))
+    named = "\n".join(f"{n}. {_quoted(m) or NO_WORDS}" for n, m in enumerate(pending, 1))
+    notes = [(slipped[-1], PENDING_NOTE.replace("{messages}", named))]
+    if getattr(messages[-1], "type", None) == "tool":
+        notes.append((len(messages) - 1, PENDING_REMINDER.replace("{messages}", named)))
+    return notes
 
 
 def user_injected_event(messages: List[SlippedMessage]) -> dict:

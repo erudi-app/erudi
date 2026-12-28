@@ -92,7 +92,7 @@ from src.agents.mid_turn import (
     TurnSlipped,
     bounds_a_turn,
     enter_turn,
-    pending_note,
+    pending_notes,
     user_injected_event,
 )
 from src.agents.model_factory import build_chat_model
@@ -1983,12 +1983,13 @@ def _summarization_middleware_class():
                 strip_images(strip_stale_tool_results(messages), **images), self._stopped_ids
             )
             self._weights, ratio = frozen_weights(sent, self._past_ids)
-            # The note a request carries once messages slipped into the turn
-            # is no part of the state: counted with the overhead.
-            overhead, pending = self.overhead, pending_note(messages)
-            if pending is not None:
+            # The notes a request carries once messages slipped into the turn
+            # are no part of the state: counted with the overhead.
+            overhead, notes = self.overhead, pending_notes(messages)
+            if notes:
                 base = overhead or RequestOverhead()
-                overhead = replace(base, added_text=f"{base.added_text}\n\n{pending[1]}")
+                added = "\n\n".join([base.added_text, *(note for _index, note in notes)])
+                overhead = replace(base, added_text=added)
             self._overhead = overhead_tokens(
                 overhead,
                 ratio,
