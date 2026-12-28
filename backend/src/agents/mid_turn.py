@@ -150,10 +150,11 @@ PENDING_NOTE = (
     "search again for what the results above do not cover:\n{messages}]"
 )
 # What it reads after the result of a search made since then: that result comes
-# after the note, and the model answers what it searched for alone. Last in
-# the request, after the answer-language line. A reminder that only names the
-# messages without an answer makes it answer a question the user cancelled:
-# this one has it read them in order first.
+# after the note, and the model answers what it searched for alone. At the end
+# of the request, before the result's answer-language line when it has one:
+# that line stays last, the spot small models honour. A reminder that only
+# names the messages without an answer makes it answer a question the user
+# cancelled: this one has it read them in order first.
 PENDING_REMINDER_OPENING = "[Before you answer, read my messages in order:"
 PENDING_REMINDER = (
     PENDING_REMINDER_OPENING + "\n{messages}\nIf a later one cancels or corrects an earlier "
@@ -190,8 +191,9 @@ def pending_notes(messages: List[Any]) -> List[tuple[int, str]]:
     """The notes that name to the model every message the running turn still
     has to answer (its question, then the ones that slipped in), each with
     the index of the message it follows: ``PENDING_NOTE`` after the last one
-    that slipped in, and ``PENDING_REMINDER`` after the tool result the
-    request ends with, when a tool ran since. ``[]`` when nothing slipped
+    that slipped in, and ``PENDING_REMINDER`` in the tool result the request
+    ends with, when a tool ran since (the middleware puts it before that
+    result's answer-language line). ``[]`` when nothing slipped
     into the running turn, and outside a turn."""
     slipped = slipped_positions(messages)
     if not slipped:

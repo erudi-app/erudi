@@ -335,6 +335,44 @@ async def test_the_last_result_of_a_later_tool_recalls_every_message(monkeypatch
     assert PENDING_REMINDER_OPENING not in str(await _state(cp, "p8"))
 
 
+@pytest.mark.parametrize(
+    "line", ["Réponds en français.", "Answer in the same language as the user's question."]
+)
+async def test_the_reminder_leaves_the_answer_language_line_last(line):
+    """A search result ends with the answer-language line, the spot small
+    models honour: the reminder goes before it, never after."""
+    from src.agents.middleware import _PendingMessagesNoteMiddleware
+
+    slipped = HumanMessage("Et la garantie ?", id=G1)
+    result = f"Extraits de vos documents\n\n[Document: a.md]\nE47 : gel.\n\n{line}"
+    history = [
+        HumanMessage(QUESTION, id="turn-q"),
+        AIMessage("", tool_calls=[CALL]),
+        ToolMessage("42", tool_call_id=CALL_ID),
+        slipped,
+        AIMessage("", tool_calls=[{**CALL, "id": "jklmnopqr"}]),
+        ToolMessage(result, tool_call_id="jklmnopqr"),
+    ]
+    registry = TurnSlipped()
+    registry.add([slipped])
+
+    def sent():
+        enter_turn(registry)
+        request = SimpleNamespace(
+            messages=history, override=lambda messages: SimpleNamespace(messages=messages)
+        )
+        return _PendingMessagesNoteMiddleware().wrap_model_call(request, lambda r: r.messages)
+
+    content = contextvars.copy_context().run(sent)[-1].content
+
+    head, _, reminder = content.removesuffix(f"\n\n{line}").rpartition(
+        "\n\n" + PENDING_REMINDER_OPENING
+    )
+    assert head == result.removesuffix(f"\n\n{line}")
+    assert content.endswith(f"\n\n{line}") and content.count(line) == 1
+    assert "Et la garantie ?" in reminder and history[-1].content == result
+
+
 async def test_text_beside_a_later_tool_call_is_not_sent_back_as_an_answer(monkeypatch):
     """The text of a tool-calling hop is shown as thinking: a model that
     reads its own answer to the question there does not give it again."""

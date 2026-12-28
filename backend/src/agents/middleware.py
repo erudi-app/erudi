@@ -19,6 +19,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from typing_extensions import NotRequired
 
+from src.agents.prompts import ANSWER_LANGUAGE_LINES
 from src.agents.token_accounting import SUMMARY_SOURCE_MARKER, last_human_index
 from src.agents.tools import SEARCH_TOOLS, past_result_text
 from src.core.logging import logger
@@ -294,6 +295,20 @@ class _StoppedQuestionNoteMiddleware(AgentMiddleware):
         return await handler(self._note(request))
 
 
+def _with_note(message, note: str):
+    """``message``'s content with ``note`` appended: a text part of its own
+    in a multimodal content, else after a blank line, except in a tool result
+    that ends with its answer-language line, where it goes before that line."""
+    content = message.content
+    if isinstance(content, list):
+        return [*content, {"type": "text", "text": note}]
+    if getattr(message, "type", None) == "tool":
+        head, sep, last = content.rpartition("\n\n")
+        if sep and last in ANSWER_LANGUAGE_LINES:
+            return f"{head}\n\n{note}\n\n{last}"
+    return f"{content}\n\n{note}"
+
+
 class _PendingMessagesNoteMiddleware(AgentMiddleware):
     """Send the last message that slipped into the running turn with the note
     that names every message the turn still has to answer, and the result of
@@ -304,9 +319,14 @@ class _PendingMessagesNoteMiddleware(AgentMiddleware):
     model then answers the last one only. In the request only: the thread
     keeps the messages as they were sent, and no later turn carries the note.
     The note stays after the same message while the turn calls more tools, so
-    the request's prefix does not change until another message slips in; the
-    reminder follows the last result only, where the model reads it last. The
-    compaction counts both with the request's overhead (``_freeze``).
+    that part of the request's prefix does not change until another message
+    slips in. The reminder follows the last result only, where the model
+    reads it last: it moves to the newest result at every hop, so from the
+    previous result on the request's prefix differs from the previous hop's
+    (the prefix cache is reused up to there). In a result that ends with its
+    answer-language line the reminder goes before that line, which stays last
+    (the spot small models honour, ``format_kb_tool_result``). The compaction
+    counts both with the request's overhead (``_freeze``).
 
     What the model writes beside a tool call is shown as its thinking, never
     as the answer (#297). After the note it often is the answer to the first
@@ -323,11 +343,7 @@ class _PendingMessagesNoteMiddleware(AgentMiddleware):
         if not notes:
             return request
         for index, note in notes:
-            content = messages[index].content
-            if isinstance(content, list):
-                noted = [*content, {"type": "text", "text": note}]
-            else:
-                noted = f"{content}\n\n{note}"
+            noted = _with_note(messages[index], note)
             messages[index] = messages[index].model_copy(update={"content": noted})
         for i in range(slipped_positions(messages)[0] + 1, len(messages)):
             if getattr(messages[i], "tool_calls", None) and messages[i].content:
