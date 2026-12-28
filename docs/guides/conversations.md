@@ -511,6 +511,20 @@ For families whose markers the server parser does not know, the runner's `ThinkS
 `<think>...</think>` that slips through still becomes `thinking` events instead of leaking into the
 answer.
 
+### A model that cannot stop calling tools
+
+Tools run when the model's completion ends, and some models never end it: Qwen2.5 14B writes a valid
+`web_search` call, then the same calls again and again. The chat client bounds the tool calls of one
+completion while they stream (`backend/src/agents/tool_call_bound.py`). It stops reading, and closes
+the request so the server stops generating, on a call already made in the completion (same tool, same
+arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters. The
+complete calls received before the cut run, and the turn goes on with their results. With none to run,
+the turn ends on the last tool result, else on the `loop_limit` line. mlx_vlm.server reports its calls
+once the generation is over: the excess ones are dropped and nothing is cut.
+
+An answer that opens with a tool call written as text (`{"name": "web_search", ...}</tool_call>`,
+naming a tool the turn offers) is read as that call. Any other text is the answer, untouched.
+
 ### How much the model may think: reasoning effort
 
 A conversation carries a reasoning effort — one of `none`, `low`, `medium`, `high`, `xhigh` — that
@@ -672,7 +686,7 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `summary_failed` | `prompt_tokens`, `context_tokens` | The summary that would make room failed or was rejected, and the request does not fit; suggests a new conversation or Compact in the conversation's settings |
 | `prefill_timeout` | `minutes` | No first token within the budget |
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
-| `loop_limit` | — | The tool-loop limit, with no tool result to fall back to |
+| `loop_limit` | — | The tool-loop limit, or a tool call whose arguments never end, with no tool result to fall back to |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
 | `empty_answer_stop` | — | The turn closed without an answer (a normal answer, not red) |

@@ -242,7 +242,10 @@ out-of-memory) writes, once, `Model call: thread_id=<id> hop=<n> failed est_prom
 est_budget_tokens=<n>`, where the counts are the app's own estimates of the request, not a measure:
 `est_prompt_tokens` at about 4 characters per token, `est_budget_tokens` as the output budget
 counts it (the script weight of each new text, a digit as the loaded model's tokenizer spends it),
-tool schemas included in both; a call the engine rejects on its preflight and the app retries
+tool schemas included in both. The line says `cut` instead of `failed` when the app ended the call
+because the model kept writing tool calls and the complete ones run; one `WARNING` before it gives
+the reason and the counts (`Tool calls of one model call bounded: reason=... kept=<n> dropped=<n>`).
+A call the engine rejects on its preflight and the app retries
 once is one call and writes the single line of the attempt that answered. The lines carry counts
 only, no content and no path; they are one per call, like the `ChatOpenAI built` line of each turn,
 and the summary and title clients write none. They are what the prompt size per hop is read from

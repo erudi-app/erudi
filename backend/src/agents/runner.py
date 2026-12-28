@@ -125,6 +125,7 @@ from src.core.exceptions import (
     EngineBusyException,
     EngineException,
     GenerationTimeoutException,
+    RunawayToolCallException,
     ModelLoadCancelledException,
     StateConflictException,
     log_level_for_status,
@@ -3816,17 +3817,21 @@ class AgentRunner:
                             yield _record({"t": "answer", "text": text})
                         hop_text_buffer.clear()
                         yield _record(curated_answer(refusal.kind, **refusal.params))
-                    except GraphRecursionError:
+                    except (GraphRecursionError, RunawayToolCallException) as exc:
                         # #277: the agent hit AGENT_RECURSION_LIMIT (a small model looping
                         # on the same tool call). Degrade gracefully instead of surfacing a
                         # generic error after a long hang: flush any buffered answer text,
                         # then, if the model never produced usable text, fall back to the
                         # last tool result (like the #90 empty-final path) or a curated
                         # loop-limit turn.
+                        # A single call whose arguments never end is cut by the chat
+                        # client (``tool_call_bound``) and ends the same way.
                         logger.warning(
-                            "Agent hit recursion limit (%s) -- likely a tool-call loop: "
-                            "llm=%s, thread_id=%s",
-                            AGENT_RECURSION_LIMIT,
+                            "%s: llm=%s, thread_id=%s",
+                            "Agent stopped inside a tool call that never ended"
+                            if isinstance(exc, RunawayToolCallException)
+                            else f"Agent hit recursion limit ({AGENT_RECURSION_LIMIT}) "
+                            f"-- likely a tool-call loop",
                             getattr(llm, "id", "?"),
                             thread_id,
                         )

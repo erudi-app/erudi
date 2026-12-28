@@ -1,0 +1,250 @@
+"""Bound what one completion may do with tool calls, while it streams.
+
+A model can write a valid call and go on with the next one, in the same
+completion, without end: llama-server's tool grammar allows only another call
+(or the end of the turn) after a call, so a model that would have written prose
+there repeats its call instead. Measured on Qwen2.5 14B: two queries
+alternating until the client leaves. The tools run when the completion ends, so
+nothing runs, and the turn's recursion limit never applies: it is one model call.
+
+``ToolCallBound`` sits between the server's stream and LangChain
+(``Erudi_Chat_OpenAI._astream``). It holds each call back until its arguments
+are complete, then releases it whole, and asks for the stream to be cut on:
+
+- a call already made in this completion (same tool, same arguments): the tools
+  only read, so running it twice brings nothing;
+- a call past ``MAX_CALLS_PER_COMPLETION``: what is dropped is not lost, the
+  model reads the results next and can call again;
+- arguments past ``MAX_ARGUMENT_CHARS`` without closing. LangChain repairs
+  partial JSON into a runnable call, which is why a call is held until complete:
+  a half-written one must not run.
+
+A server that reports its calls once the generation is over (all of them in one
+chunk, or with the finish reason: mlx_vlm.server) has nothing left to stop. The
+excess is dropped the same way and the stream is read to its end, usage included.
+
+It also recovers one call written as TEXT. Qwen2.5 sometimes opens its call with
+another token than ``<tool_call>``; the server then sees prose, and the raw JSON
+was the answer. Only an answer that OPENS with such a call, naming a tool this
+request offers and closed by ``</tool_call>``, is read as one; any other text goes
+through untouched.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from typing import Any, Iterable, Optional
+
+MAX_CALLS_PER_COMPLETION = 5
+#: The tools take a query or an expression; about a thousand tokens is far past
+#: both, and half a minute of decoding on a slow machine.
+MAX_ARGUMENT_CHARS = 4000
+
+CUT_DUPLICATE = "duplicate call"
+CUT_TOO_MANY = "too many calls"
+CUT_ARGUMENTS = "arguments never closed"
+CUT_WRITTEN_AS_TEXT = "call written as text"
+
+_CLOSING_TAG = "</tool_call>"
+# What an answer may open with and still be a call written as text: the token
+# Qwen2.5 writes for ``<tool_call>``, then a JSON object.
+_MAYBE_CALL = re.compile(r"\s*\u9046?\s*(?:\{.*)?", re.DOTALL)
+_OPENING = re.compile(r"\s*\u9046?\s*")
+
+
+def offered_tool_names(tools: Optional[Iterable[Any]]) -> frozenset:
+    """The names of a request's OpenAI-shaped ``tools``."""
+    functions = (t.get("function") for t in tools or () if isinstance(t, dict))
+    return frozenset(f["name"] for f in functions if isinstance(f, dict) and f.get("name"))
+
+
+def _json_object(raw: str) -> Optional[dict]:
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _call_in_text(text: str, names: frozenset) -> Optional[tuple]:
+    """``(name, arguments)`` of the call ``text`` opens with, or ``None``."""
+    body = _OPENING.sub("", text.split(_CLOSING_TAG, 1)[0], count=1).strip()
+    call = _json_object(body)
+    if call is None and body.startswith("{{") and body.endswith("}}"):
+        # The doubled braces Qwen2.5's own template shows (#721).
+        call = _json_object(body[1:-1]) or _json_object(body[1:])
+    if call is None or call.get("name") not in names:
+        return None
+    arguments = call.get("arguments")
+    return (call["name"], arguments) if isinstance(arguments, dict) else None
+
+
+class _Call:
+    def __init__(self, index: Any) -> None:
+        self.index = index
+        self.name = ""
+        self.id: Optional[str] = None
+        self.args = ""
+        self.announced = False  # its name went out, its arguments did not
+        self.settled = False  # released whole, or dropped
+
+    def signature(self) -> str:
+        parsed = _json_object(self.args)
+        args = self.args if parsed is None else json.dumps(parsed, sort_keys=True)
+        return " ".join(f"{self.name} {args}".casefold().split())
+
+
+class ToolCallBound:
+    """The state of one completion. ``feed`` every chunk; stop reading once
+    ``cut`` is set, then emit ``closing()``. At a normal end, emit ``finish()``."""
+
+    def __init__(self, tool_names: frozenset = frozenset()) -> None:
+        self.cut: Optional[str] = None
+        self.kept = 0
+        self.dropped = 0
+        self._names = tool_names
+        self._calls: dict = {}
+        self._current: Optional[_Call] = None
+        self._last_key: Any = None
+        self._seen: set = set()
+        self._opening: Optional[list] = [] if tool_names else None
+        self._opening_text = ""
+
+    def feed(self, chunk: Any) -> list:
+        """The chunks to emit for this one, in order."""
+        message = getattr(chunk, "message", None)
+        if message is None:
+            return [chunk]
+        if self._opening is None:
+            return self._feed_calls(chunk)
+        self._opening.append(chunk)
+        self._opening_text += message.text
+        ended = bool((chunk.generation_info or {}).get("finish_reason"))
+        if _CLOSING_TAG in self._opening_text:
+            call = _call_in_text(self._opening_text, self._names)
+            if call is not None:
+                self._opening = None
+                return self._recover(*call)
+        elif (
+            not message.tool_call_chunks
+            and not ended
+            and len(self._opening_text) <= MAX_ARGUMENT_CHARS
+            and _MAYBE_CALL.fullmatch(self._opening_text)
+        ):
+            # Blank so far (a role delta, reasoning): nothing to hold back.
+            return [] if self._opening_text.strip() else self._release_opening()
+        out = self._release_opening()
+        self._opening = None
+        return out
+
+    def finish(self) -> list:
+        """What a stream that ended by itself still owes."""
+        out = self._release_opening() if self._opening else []
+        return out + self._settle(self._current)
+
+    def closing(self) -> list:
+        """The end of a cut completion whose complete calls will run. Without
+        one there is nothing to run, and the caller raises instead."""
+        return [self._chunk(finish_reason="tool_calls")]
+
+    def _release_opening(self) -> list:
+        held, self._opening = self._opening or [], []
+        return [out for chunk in held for out in self._feed_calls(chunk)]
+
+    def _recover(self, name: str, arguments: dict) -> list:
+        self.cut = CUT_WRITTEN_AS_TEXT
+        call = _Call(0)
+        call.name, call.id, call.args = name, uuid.uuid4().hex, json.dumps(arguments)
+        return self._settle(call)
+
+    def _feed_calls(self, chunk: Any) -> list:
+        fragments = chunk.message.tool_call_chunks
+        ended = bool((chunk.generation_info or {}).get("finish_reason"))
+        if not fragments:
+            return (self._settle(self._current) if ended else []) + [chunk]
+        out: list = []
+        message = chunk.message
+        if ended or message.content or message.additional_kwargs or message.usage_metadata:
+            # The rest of the chunk goes out without its calls.
+            bare = {"tool_call_chunks": [], "tool_calls": [], "invalid_tool_calls": []}
+            out.append(chunk.model_copy(update={"message": message.model_copy(update=bare)}))
+        generating = not ended and len(fragments) == 1
+        for fragment in fragments:
+            out += self._feed_fragment(fragment, generating)
+            if self.cut:
+                break
+        if ended:
+            out += self._settle(self._current)
+        return out
+
+    def _feed_fragment(self, fragment: dict, generating: bool) -> list:
+        out: list = []
+        index = fragment.get("index")
+        # A server that numbers no call still gives each its own id.
+        key = index if index is not None else fragment.get("id") or self._last_key
+        self._last_key = key
+        call = self._calls.get(key)
+        if call is None:
+            out += self._settle(self._current)
+            call = self._calls[key] = self._current = _Call(index)
+            if self.kept >= MAX_CALLS_PER_COMPLETION:
+                self._drop(call, CUT_TOO_MANY, generating)
+        call.name = call.name or fragment.get("name") or ""
+        call.id = call.id or fragment.get("id")
+        call.args += fragment.get("args") or ""
+        if (
+            not call.settled
+            and "}" in (fragment.get("args") or "")
+            and (_json_object(call.args) is not None)
+        ):
+            return out + self._settle(call, generating)
+        if generating and len(call.args) > MAX_ARGUMENT_CHARS:
+            self._drop(call, CUT_ARGUMENTS, generating)
+        elif not call.settled and not self._seen and call.name and not call.announced:
+            # The first call is named at once: what the model wrote before it
+            # is then known to be narration, not the answer.
+            out.append(self._chunk(call))
+            call.announced = True
+        return out
+
+    def _settle(self, call: Optional[_Call], generating: bool = False) -> list:
+        """Release ``call`` whole, or drop it if it was already made."""
+        if call is None or call.settled:
+            return []
+        signature = call.signature()
+        if signature in self._seen:
+            self._drop(call, CUT_DUPLICATE, generating)
+            return []
+        self._seen.add(signature)
+        self.kept += 1
+        call.settled = True
+        return [self._chunk(call, args=call.args)]
+
+    def _drop(self, call: _Call, reason: str, generating: bool) -> None:
+        call.settled = True
+        self.dropped += 1
+        if generating:
+            self.cut = reason
+
+    def _chunk(self, call: Optional[_Call] = None, args: str = "", finish_reason: str = "") -> Any:
+        from langchain_core.messages import AIMessageChunk
+        from langchain_core.messages.tool import tool_call_chunk
+        from langchain_core.outputs import ChatGenerationChunk
+
+        fragments = []
+        if call is not None:
+            fragments = [
+                tool_call_chunk(
+                    # LangChain concatenates what it merges: named once.
+                    name=None if call.announced else call.name,
+                    id=None if call.announced else call.id,
+                    args=args,
+                    index=call.index,
+                )
+            ]
+        return ChatGenerationChunk(
+            message=AIMessageChunk(content="", tool_call_chunks=fragments),
+            generation_info={"finish_reason": finish_reason} if finish_reason else None,
+        )

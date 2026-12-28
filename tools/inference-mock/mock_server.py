@@ -44,6 +44,7 @@ import binascii
 import errno
 import hashlib
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -59,7 +60,7 @@ import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 # --------------------------------------------------------------------------
 # Constants shared with the backend (held to it by backend/tests/test_inference_mock.py)
@@ -243,7 +244,7 @@ def select_carrier(messages: List[Dict[str, Any]]) -> Optional[int]:
     return None
 
 
-_FLAG_DIRECTIVES = ("think", "echo-history", "echo-summary")
+_FLAG_DIRECTIVES = ("think", "echo-history", "echo-summary", "tool-loop")
 #: ``[MOCK:error=...]``: ``oom`` (a 500, no real equivalent) and ``overflow``
 #: (llama-server's ``exceed_context_size_error``).
 ERRORS = ("oom", "overflow")
@@ -255,8 +256,8 @@ def parse_directives(text: str) -> Dict[str, Any]:
 
     ``tokens`` -> int, ``delay`` -> seconds (float), ``error`` -> ``"oom"``,
     ``tool`` -> a tool name, ``tool-hold``/``answer-hold`` -> a token, and the
-    flags (``think``, ``echo-history``, ``echo-summary``) -> ``True``. An
-    unknown name, a bad value or a repeated name raises ``DirectiveError``.
+    flags (``think``, ``echo-history``, ``echo-summary``, ``tool-loop``) ->
+    ``True``. An unknown name, a bad value or a repeated name raises ``DirectiveError``.
     """
     found: Dict[str, Any] = {}
     for match in _DIRECTIVE_RE.finditer(text):
@@ -296,6 +297,8 @@ def parse_directives(text: str) -> Dict[str, Any]:
             found[name] = value
     if "tool-hold" in found and found.get("tool-hold") == found.get("answer-hold"):
         raise DirectiveError("tool-hold and answer-hold need distinct tokens")
+    if "tool-loop" in found and not {"tool", "tool-hold"} & set(found):
+        raise DirectiveError("tool-loop needs tool= or tool-hold=")
     return found
 
 
@@ -552,6 +555,7 @@ class Plan:
     tool_arguments: Optional[str] = None
     tool_id: Optional[str] = None
     hold: Optional[str] = None
+    loop: bool = False  # tool_call: the call repeats until the client leaves
     delay_s: float = 0.0
     status: int = 200
     message: str = ""
@@ -627,6 +631,7 @@ def plan_request(body: Dict[str, Any], images: Optional[ImageModel] = None) -> P
             tool_arguments=json.dumps(arguments, sort_keys=True, ensure_ascii=False),
             tool_id=tool_call_id(messages, carrier_text),
             hold=directives.get("tool-hold"),
+            loop=directives.get("tool-loop", False),
             delay_s=delay,
         )
     if directives.get("echo-history"):
@@ -1339,29 +1344,27 @@ class Handler(BaseHTTPRequestHandler):
             return {"reasoning_content": text, "reasoning": text}
         return {"reasoning_content": text}
 
+    def _call_deltas(self, plan: Plan) -> Iterator[Dict[str, Any]]:
+        """The call of ``plan``, two deltas each time it is written: once, or
+        without end (``tool-loop``) under a new index and id, as llama-server
+        streams a model that cannot stop calling."""
+        for index in itertools.count() if plan.loop else range(1):
+            function = {"name": plan.tool_name, "arguments": ""}
+            call_id = f"{plan.tool_id}{index or ''}"
+            head = {"index": index, "id": call_id, "type": "function", "function": function}
+            yield {"tool_calls": [head]}
+            arguments = {"arguments": plan.tool_arguments}
+            yield {"tool_calls": [{"index": index, "function": arguments}]}
+
     def _stream(self, body: Dict[str, Any], plan: Plan, model: str) -> bool:
         """Stream ``plan`` as SSE; False when the client closed its end."""
         try:
             self._event(self._delta(model, {"role": "assistant", "content": None}))
-            pieces: List[Dict[str, Any]] = [self._reasoning_delta(t) for t in plan.reasoning]
+            pieces: Iterable[Dict[str, Any]] = [self._reasoning_delta(t) for t in plan.reasoning]
             if plan.kind == "tool_call":
-                pieces.append(
-                    {
-                        "tool_calls": [
-                            {
-                                "index": 0,
-                                "id": plan.tool_id,
-                                "type": "function",
-                                "function": {"name": plan.tool_name, "arguments": ""},
-                            }
-                        ]
-                    }
-                )
-                pieces.append(
-                    {"tool_calls": [{"index": 0, "function": {"arguments": plan.tool_arguments}}]}
-                )
+                pieces = itertools.chain(pieces, self._call_deltas(plan))
             else:
-                pieces += [{"content": text} for text in plan.content]
+                pieces = itertools.chain(pieces, ({"content": text} for text in plan.content))
             for piece in pieces:
                 if plan.delay_s:
                     time.sleep(plan.delay_s)

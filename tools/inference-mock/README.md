@@ -164,6 +164,7 @@ the text the user sees: the mock reads them, nothing strips them.
 | `[MOCK:error=overflow]` | llama mode: HTTP 400 with llama-server's `exceed_context_size_error` (`{"error": {"code", "message", "type", "n_prompt_tokens", "n_ctx"}}`), `n_ctx` the window of `/props`, `n_prompt_tokens` the request's `usage` prompt or one past the window; mlx mode answers 400 (mlx_vlm reports an overflow as a text detail, which the mock does not reproduce) |
 | `[MOCK:tool=<name>]` | the first hop calls tool `<name>`, which must be among the request's `tools` |
 | `[MOCK:tool-hold=<token>]` | holds the tool hop on `<token>`, then calls `calculator` (or the `tool=` tool) |
+| `[MOCK:tool-loop]` | the tool hop (`tool=` or `tool-hold=`, one of them required) writes its call again and again, each under a new index, until the client leaves: a model that cannot stop calling |
 | `[MOCK:answer-hold=<token>]` | holds the text hop on `<token>`, and every later text hop whose carrier is the same message |
 | `[MOCK:echo-history]` | the answer is the request itself, serialized (below) |
 | `[MOCK:echo-summary]` | a compaction whose pool holds this directive (written by the user, not echoed in an earlier summary) answers with the pool itself (its transcript names each image `[image N]` on its message's line), then each image part written `<image_url>` on its own line, in the order sent; no effect on a chat request |
