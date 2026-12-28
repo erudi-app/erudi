@@ -20,6 +20,8 @@ conversation service's (``tests/test_mid_turn_drain.py``).
 from __future__ import annotations
 
 import asyncio
+import contextvars
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -28,7 +30,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 
 from src.agents import runner as runner_module
-from src.agents.mid_turn import SlippedCandidate, SlippedMessage
+from src.agents.mid_turn import (
+    PENDING_NOTE_OPENING,
+    SlippedCandidate,
+    SlippedMessage,
+    TurnSlipped,
+    enter_turn,
+    pending_note,
+)
 from src.agents.reasoning_effort import NO_REASONING_PLAN
 from src.agents.runner import COMPACTION_PAUSE_KEY, ERROR_MESSAGE, AgentRunner
 from src.agents.tools import calculator
@@ -156,7 +165,7 @@ async def test_a_message_sent_meanwhile_slips_in_after_the_tool_result(monkeypat
     assert source.reads == 1
     second = main.requests[1]
     assert [m.type for m in second if m.type != "system"] == ["human", "ai", "tool", "human"]
-    assert (second[-1].id, second[-1].content) == (G1, "and also 2+2?")
+    assert second[-1].id == G1 and second[-1].content.startswith("and also 2+2?\n\n")
     (injected,) = [e for e in events if e["t"] == "user_injected"]
     assert injected == {
         "t": "user_injected",
@@ -185,7 +194,8 @@ async def test_two_messages_are_two_user_messages_in_the_order_sent(monkeypatch)
     events = await _turn(cp, "t2", source)
 
     second = main.requests[1]
-    assert [(m.type, m.content) for m in second[-2:]] == [("human", "first"), ("human", "second")]
+    assert [m.type for m in second[-2:]] == ["human", "human"]
+    assert second[-2].content == "first" and second[-1].content.startswith("second\n\n")
     (injected,) = [e for e in events if e["t"] == "user_injected"]
     assert [i["queue_id"] for i in injected["items"]] == [G1, G2]
     thread = await _state(cp, "t2")
@@ -211,7 +221,8 @@ async def test_only_the_messages_taken_slip_in(monkeypatch):
 
     await _turn(cp, "t4", source)
 
-    assert [m.content for m in main.requests[1] if m.type == "human"] == ["q", "first"]
+    humans = [m.content for m in main.requests[1] if m.type == "human"]
+    assert humans[0] == "q" and humans[1].startswith("first\n\n") and len(humans) == 2
     assert G2 not in _ids(await _state(cp, "t4"))
 
 
@@ -233,6 +244,178 @@ async def test_the_turns_own_tool_result_stays_whole_after_a_slip(monkeypatch):
     await _turn(InMemorySaver(), "t5", _Source([(G1, "slipped")]))
 
     assert seen == [frozenset(), frozenset()]
+
+
+# =====================================================================
+# The request names every message still to answer (the pending note)
+# =====================================================================
+
+QUESTION = "What does error E47 mean?"
+
+
+def _noted(request) -> list:
+    """The user messages of ``request`` that carry the pending note."""
+    return [m for m in request if m.type == "human" and PENDING_NOTE_OPENING in str(m.content)]
+
+
+async def test_the_request_after_a_slip_names_the_question_still_to_answer(monkeypatch):
+    main, _ = _models(monkeypatch, [*_tool_then(), AIMessage("Next.")])
+    cp = InMemorySaver()
+
+    events = await _turn(cp, "p1", _Source([(G1, "How long is the warranty?")]), QUESTION)
+    await _turn(cp, "p1", None, "And now?")
+
+    first, second, later = main.requests
+    assert _noted(first) == [] and _noted(second) == [second[-1]]
+    assert second[-1].id == G1
+    assert QUESTION in second[-1].content
+    # In that turn's requests only: not the thread, the stream or a later turn.
+    assert _noted(later) == [] and _noted(await _state(cp, "p1")) == []
+    assert PENDING_NOTE_OPENING not in str(events)
+
+
+async def test_every_message_still_to_answer_is_named_once_after_the_last(monkeypatch):
+    main, _ = _models(monkeypatch, _tool_then())
+
+    await _turn(InMemorySaver(), "p2", _Source([(G1, "How long?"), (G2, "How heavy?")]), QUESTION)
+
+    (noted,) = _noted(main.requests[1])
+    assert noted.id == G2
+    note = noted.content.removeprefix("How heavy?")
+    assert note.index(QUESTION) < note.index("How long?")
+
+
+async def test_the_note_stays_in_place_while_the_turn_calls_more_tools(monkeypatch):
+    """The request's prefix is unchanged on the next hop (the prefix cache),
+    and a message that slips in later takes the note over."""
+    again = {**CALL, "id": "jklmnopqr"}
+    third = {**CALL, "id": "stuvwxyza"}
+    main, _ = _models(
+        monkeypatch,
+        [
+            AIMessage("", tool_calls=[CALL]),
+            AIMessage("", tool_calls=[again]),
+            AIMessage("", tool_calls=[third]),
+            AIMessage("Done."),
+        ],
+    )
+
+    await _turn(InMemorySaver(), "p3", _Source([(G1, "How long?")], [], [(G2, "And?")]), QUESTION)
+
+    _, second, third_request, fourth = main.requests
+    assert [m.content for m in third_request[: len(second)]] == [m.content for m in second]
+    assert [m.id for m in _noted(third_request)] == [G1]
+    assert [m.id for m in _noted(fourth)] == [G2]
+    assert "How long?" in _noted(fourth)[0].content
+
+
+async def test_text_beside_a_later_tool_call_is_not_sent_back_as_an_answer(monkeypatch):
+    """The text of a tool-calling hop is shown as thinking: a model that
+    reads its own answer to the question there does not give it again."""
+    cp = InMemorySaver()
+    main, _ = _models(
+        monkeypatch,
+        [
+            AIMessage("Let me look.", tool_calls=[CALL]),
+            AIMessage("E47 is ice. Now the rest.", tool_calls=[{**CALL, "id": "jklmnopqr"}]),
+            AIMessage("Done."),
+        ],
+    )
+
+    await _turn(cp, "p7", _Source([(G1, "How long?")], [(G2, "And?")]), QUESTION)
+
+    _, second, third = main.requests
+    assert [m.content for m in third if m.type == "ai"] == ["Let me look.", ""]
+    assert [m.content for m in second if m.type == "ai"] == ["Let me look."]
+    assert [len(m.tool_calls) for m in third if m.type == "ai"] == [1, 1]
+    # The thread keeps it.
+    assert "E47 is ice. Now the rest." in [m.content for m in await _state(cp, "p7")]
+
+
+async def test_a_message_with_an_image_carries_the_note_as_a_part_of_its_own(monkeypatch):
+    from src.agents.middleware import _PendingMessagesNoteMiddleware
+
+    content = [
+        {"type": "text", "text": "And this?"},
+        {"type": "image_url", "image_url": {"url": _PIXEL}},
+    ]
+    human = HumanMessage(content, id=G1)
+    history = [HumanMessage(QUESTION, id="turn-q"), human]
+    registry = TurnSlipped()
+    registry.add([human])
+
+    def sent():
+        enter_turn(registry)
+        request = SimpleNamespace(
+            messages=history, override=lambda messages: SimpleNamespace(messages=messages)
+        )
+        return _PendingMessagesNoteMiddleware().wrap_model_call(request, lambda r: r.messages)
+
+    parts = contextvars.copy_context().run(sent)[-1].content
+
+    assert parts[:2] == content and len(parts) == 3
+    assert parts[2]["type"] == "text" and QUESTION in parts[2]["text"]
+    assert human.content == content
+
+
+async def test_the_note_quotes_the_users_words_not_their_documents(monkeypatch):
+    main, _ = _models(monkeypatch, _tool_then())
+    document = "[Attached file: a.txt]\nSECRET " + "x " * 2000 + "\n[End of attached file]"
+
+    await _turn(InMemorySaver(), "p4", _Source([(G1, "How long?")]), f"{document}\n\n{QUESTION}")
+
+    (noted,) = _noted(main.requests[1])
+    assert QUESTION in noted.content and "SECRET" not in noted.content
+
+
+async def test_a_long_question_is_quoted_in_part(monkeypatch):
+    main, _ = _models(monkeypatch, _tool_then())
+
+    await _turn(
+        InMemorySaver(), "p5", _Source([(G1, "How long?")]), f"{QUESTION} " + "word " * 2000
+    )
+
+    (noted,) = _noted(main.requests[1])
+    assert QUESTION in noted.content and len(noted.content) < 2000
+
+
+async def test_the_compaction_counts_the_note_with_the_overhead():
+    from tests.test_compaction_keep import _middleware
+
+    middleware = _middleware(_ScriptedSummaryModel(messages=iter([])))
+    human = HumanMessage("How long?", id=G1)
+    history = [HumanMessage(QUESTION, id="turn-q"), human]
+    middleware._freeze(history)
+    counter, budget = middleware._overhead, middleware._budget_overhead
+    registry = TurnSlipped()
+    registry.add([human])
+
+    def frozen():
+        enter_turn(registry)
+        middleware._freeze(history)
+        return len(pending_note(history)[1])
+
+    note_chars = contextvars.copy_context().run(frozen)
+
+    assert middleware._overhead - counter >= note_chars // 4
+    assert middleware._budget_overhead - budget >= note_chars // 5
+
+
+async def test_a_strict_template_gets_its_separators_around_the_noted_message(monkeypatch):
+    from src.engines import alternation_capability
+
+    monkeypatch.setattr(
+        alternation_capability,
+        "model_alternation_rules",
+        lambda _link: (alternation_capability.USER_USER, alternation_capability.TOOL_USER),
+    )
+    main, _ = _models(monkeypatch, _tool_then())
+
+    await _turn(InMemorySaver(), "p6", _Source([(G1, "first"), (G2, "second")]), QUESTION)
+
+    second = [m for m in main.requests[1] if m.type != "system"]
+    assert [m.type for m in second] == ["human", "ai", "tool", "ai", "human", "ai", "human"]
+    assert [m.id for m in _noted(second)] == [G2]
 
 
 # =====================================================================
@@ -318,7 +501,7 @@ async def test_a_failed_summary_pauses_and_keeps_the_slipped_message(monkeypatch
     cp = InMemorySaver()
     await _seed(cp, "x1", history)
 
-    await _turn(cp, "x1", _Source([(G1, _text(700, "g"))]))
+    await _turn(cp, "x1", _Source([(G1, _text(550, "g"))]))
 
     thread = await _state(cp, "x1")
     assert _ids(thread).count(G1) == 1
@@ -490,7 +673,7 @@ async def test_a_paused_compaction_that_fits_keeps_the_slipped_message(monkeypat
         as_node="model",
     )
 
-    await _turn(cp, "p1", _Source([(G1, _text(700, "g"))]))
+    await _turn(cp, "p1", _Source([(G1, _text(550, "g"))]))
 
     assert summary.prompts == []
     thread = await _state(cp, "p1")
@@ -518,7 +701,6 @@ async def test_a_failing_channel_says_the_slipped_messages_were_not_announced(ca
     """Its own record, once per turn, apart from the compaction's: the
     messages are in the conversation all the same."""
     import logging
-    from types import SimpleNamespace
 
     from langchain_core.messages import ToolMessage
 
