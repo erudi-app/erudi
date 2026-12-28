@@ -937,6 +937,7 @@ def erudi_chat_openai_class():
                     )
 
                 kwargs["max_tokens"] = retry_budget
+                bound = ToolCallBound(offered_tool_names(tools))
                 started_at = time.monotonic()
                 # A FRESH watchdog clock on purpose: the rejection came from
                 # the preflight, before any prefill, so the first attempt
