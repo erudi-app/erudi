@@ -1,0 +1,249 @@
+"""The answer-language line of a search result follows the user's words.
+
+The search query is the model's: a few keywords, in whatever language, whose
+detected language is often wrong ("Voltane 7 error E47 troubleshooting" is
+detected as Italian). It never decides the language the answer is asked in.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+
+import src.agents.runner as runner_module
+import src.agents.tools as tools_module
+from src.agents.language import detect_language, names_an_answer_language, question_language
+from src.agents.middleware import IMAGE_MARKER, _KbBeforeWebMiddleware
+from src.agents.mid_turn import TurnSlipped, enter_turn
+from src.agents.prompts import ANSWER_LANGUAGE_LINES, answer_language_line
+from src.agents.runner import AgentRunner, GenParams
+from src.agents.tools import (
+    TurnToolContext,
+    kb_then_web_result,
+    past_result_text,
+    search_knowledge_base,
+    turn_question,
+    web_search,
+)
+from src.core import config
+from src.engines.base_engine import BaseEngine
+from src.utils.kb_utils import KbExcerpt
+from tests._helpers import ToolableFakeChatModel
+
+pytestmark = pytest.mark.unit
+
+# Detected as Italian, whatever the user wrote.
+QUERY = "Voltane 7 error E47 troubleshooting"
+ENGLISH = "My Voltane 7 shows E47, what should I do?"
+FRENCH = "Ma Voltane 7 affiche E47, que dois-je faire ?"
+GENERIC = "Answer in the same language as the user's question."
+REQUESTED = "Answer in the language the user asked for, or else in the language of their question."
+_CTX = TurnToolContext(kb_id=1, kb_token_budget=500, web_token_budget=1000)
+
+
+@pytest.fixture(autouse=True)
+def _sources(monkeypatch):
+    monkeypatch.setattr(
+        tools_module,
+        "retrieve_kb_excerpts",
+        lambda query, kb_id, budget: [KbExcerpt(source_file="voltane7.txt", text="E47: low flow")],
+    )
+    monkeypatch.setattr(
+        tools_module,
+        "_run_ddgs_text",
+        lambda query, max_results: [{"title": "t", "href": "https://example.org", "body": "b"}],
+    )
+
+
+def _state(*texts) -> dict:
+    return {"messages": [HumanMessage(t) for t in texts]}
+
+
+async def _kb(state):
+    return await search_knowledge_base.coroutine(QUERY, SimpleNamespace(context=_CTX, state=state))
+
+
+async def _web(state):
+    return await web_search.coroutine(QUERY, SimpleNamespace(context=_CTX, state=state))
+
+
+async def _guarded(state):
+    request = SimpleNamespace(
+        tool_call={"name": "web_search", "args": {"query": QUERY}, "id": "w"},
+        state=state,
+        runtime=SimpleNamespace(context=_CTX),
+    )
+    return (await _KbBeforeWebMiddleware().awrap_tool_call(request, None)).text
+
+
+SEARCHES = pytest.mark.parametrize("search", [_kb, _web, _guarded])
+
+
+def test_the_query_of_these_tests_is_misdetected():
+    assert detect_language(QUERY) == "it"
+
+
+@SEARCHES
+@pytest.mark.parametrize(
+    "question, line",
+    [
+        (ENGLISH, "Answer in English."),
+        (FRENCH, "Réponds en français."),
+        ("Mi bomba no funciona, ¿qué debo hacer?", "Responde en español."),
+        # Too short to tell: the generic line, never the query's language.
+        ("E47 Voltane 7?", GENERIC),
+        # Keywords the classifier is confidently wrong about.
+        (QUERY, GENERIC),
+        ("docker compose volume", GENERIC),
+    ],
+)
+async def test_the_line_follows_the_users_question(search, question, line):
+    assert (await search(_state(question))).endswith(f"\n\n{line}")
+
+
+@SEARCHES
+async def test_without_a_user_message_the_line_is_generic(search):
+    assert (await search(_state())).endswith(f"\n\n{GENERIC}")
+
+
+async def test_the_excerpts_frame_follows_the_question_too():
+    assert (await _kb(_state(ENGLISH))).startswith("Document excerpts:")
+    assert (await _kb(_state(FRENCH))).startswith("Extraits de documents :")
+
+
+async def test_what_the_user_brought_along_does_not_decide():
+    attached = (
+        "[Attached file: contratto.txt]\nIl presente contratto di locazione è stipulato tra le "
+        "parti e ha una durata di dodici mesi.\n[End of attached file]\n\n"
+    )
+    assert (await _web(_state(attached + ENGLISH))).endswith("Answer in English.")
+    pasted = "Look this up for me: " + "Il compressore non parte e la pompa fa molto rumore. " * 4
+    assert (await _web(_state(pasted))).endswith("Answer in English.")
+
+
+async def test_a_message_with_images_is_read_by_its_text_parts():
+    content = [
+        {"type": "text", "text": FRENCH},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        {"type": "text", "text": IMAGE_MARKER},
+    ]
+    assert (await _web({"messages": [HumanMessage(content)]})).endswith("Réponds en français.")
+
+
+@pytest.mark.parametrize(
+    "slipped, line",
+    [
+        ("Et combien coûte la réparation, à peu près ?", "Réponds en français."),
+        ("E12?", "Answer in English."),
+    ],
+)
+async def test_the_latest_confident_message_of_the_turn_decides(slipped, line):
+    question, late = HumanMessage(ENGLISH, id="q"), HumanMessage(slipped, id="s")
+    registry = TurnSlipped()
+    registry.add([late])
+    enter_turn(registry)
+    assert (await _web({"messages": [question, AIMessage("…"), late]})).endswith(line)
+
+
+async def test_a_question_too_short_to_tell_follows_the_earlier_ones():
+    summary = HumanMessage(
+        "Here is a summary of the conversation to date:\n\nThe user has a heat pump.",
+        additional_kwargs={"lc_source": "summarization"},
+    )
+    earlier = [summary, HumanMessage(FRENCH), AIMessage("Débit trop faible.")]
+    assert (await _web({"messages": [*earlier, HumanMessage("E12?")]})).endswith(
+        "Réponds en français."
+    )
+    # A question that tells is not overruled, and a summary tells nothing.
+    assert (await _web({"messages": [*earlier, HumanMessage(ENGLISH)]})).endswith(
+        "Answer in English."
+    )
+    assert (await _web({"messages": [summary, HumanMessage("E12?")]})).endswith(GENERIC)
+
+
+@pytest.mark.parametrize(
+    "text, code",
+    [
+        # Keywords detect_language is confidently wrong about.
+        ("server installation guide", None),
+        ("flight cancellation refund", None),
+        ("rental agreement deposit", None),
+        # Questions it is wrong or unsure about.
+        ("Can I freeze mozzarella?", "en"),
+        ("Comment cuire un risotto ?", "fr"),
+        ("Mi bomba Voltane 7 muestra E47, ¿qué debo hacer?", "es"),
+        ("¿Qué significa E47?", "es"),
+        # Keywords it is right about.
+        ("remboursement vol annulé", "fr"),
+        ("rimborso volo cancellato", "it"),
+        ("Erstattung stornierter Flug", "de"),
+        ("Voltane 7 maintenance interval", "en"),
+        # A sentence in a language that shares function words with Dutch.
+        ("Hvad er den bedste måde at rense en varmepumpe på?", "da"),
+        ("E47", None),
+        ("", None),
+    ],
+)
+def test_the_language_of_a_short_question(text, code):
+    assert question_language(text) == code
+
+
+@SEARCHES
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What does E47 mean on my heat pump? Answer in Spanish.",
+        "Que signifie le code E47 sur ma pompe ? Réponds en anglais.",
+        "Was bedeutet der Fehlercode E47? Antworte bitte auf Französisch.",
+        # The request sits past the first line of a longer message.
+        "What does E47 mean?\nIt has shown on the panel since the power cut. Reply in French.",
+    ],
+)
+async def test_a_language_the_user_asks_for_is_not_contradicted(search, question):
+    assert (await search(_state(question))).endswith(f"\n\n{REQUESTED}")
+
+
+def test_a_language_named_without_asking_for_it_changes_nothing():
+    for question in ("Who won the French election?", "Is the English version up to date?"):
+        assert not names_an_answer_language(question)
+        assert answer_language_line(question) == "Answer in English."
+
+
+def test_every_line_leaves_a_past_result():
+    for line in ANSWER_LANGUAGE_LINES:
+        result = kb_then_web_result("", [], [], 100).removesuffix(GENERIC) + line
+        assert line not in past_result_text("web_search", result)
+
+
+@pytest.mark.parametrize("thread_id", ["c-1", None], ids=["conversation", "arena"])
+async def test_the_line_the_model_reads_in_a_turn(monkeypatch, thread_id):
+    class _Engine(BaseEngine):
+        """Supplies the generation guard without a real engine."""
+
+    monkeypatch.setattr(config, "LLM_Engine", _Engine)
+    received: list = []
+
+    class _Model(ToolableFakeChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            received.append(list(messages))
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    call = {"name": "web_search", "args": {"query": QUERY}, "id": "w"}
+    model = _Model(messages=iter([AIMessage("", tool_calls=[call]), AIMessage("Low flow.")]))
+    monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: model)
+    runner = AgentRunner(checkpointer=InMemorySaver() if thread_id else None)
+    async for _ in runner.astream_text(
+        llm=SimpleNamespace(id=1, name="m", type="qwen", link="x", local=1, param_size=4.0),
+        user_message=ENGLISH,
+        system_prompt="s",
+        params=GenParams(temperature=0.0, top_p=1.0, max_tokens=64),
+        thread_id=thread_id,
+        tools=[web_search],
+        context=_CTX,
+    ):
+        pass
+    results = [m for m in received[-1] if m.type == "tool"]
+    assert len(results) == 1
+    assert results[0].text.endswith("\n\nAnswer in English.")
+    assert turn_question({"messages": received[-1]}) == ENGLISH

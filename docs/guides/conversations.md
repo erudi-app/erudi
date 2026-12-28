@@ -3004,6 +3004,24 @@ documents searches the Knowledge Base first with the same query, and the call's 
 (see [Knowledge Base](knowledge_base.md#with-web-search-on-the-documents-first)). The trace shows
 the model's one `web_search` call and its one result.
 
+### The language of the answer after a search
+
+A search result ends with a line that says which language to answer in ("Answer in English.",
+"Réponds en français."). It follows the user's own words, never the query the model searched with: a
+few keywords are often detected as another language (`turn_question` in
+`backend/src/agents/tools.py`).
+
+The words read are those of the turn's question and of the messages slipped into the answer, the
+latest one that tells deciding; attachments, code, URLs, quoted lines and a pasted text following an
+instruction line do not count. A few keywords are often detected as the wrong language, so the
+function words of the text decide first (`question_language` in `backend/src/agents/language.py`).
+When the turn does not tell ("E12?"), the latest earlier message that does is followed; when none
+does, the line is the generic "Answer in the same language as the user's question.".
+
+When a message says "in <language>" ("answer in Spanish", "réponds en anglais"), it is "Answer in
+the language the user asked for, or else in the language of their question.". A systematic Knowledge
+Base turn, which has no search tool, builds its line from the question alone, by the same rules.
+
 ### Search results in later turns
 
 A knowledge-base or web search result stays in every request of the conversation until a

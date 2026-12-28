@@ -61,7 +61,7 @@ def _get_identifier() -> Optional[LanguageIdentifier]:
     return _identifier
 
 
-def detect_language(text: str) -> Optional[str]:
+def detect_language(text: str, min_confidence: float = MIN_CONFIDENCE) -> Optional[str]:
     """ISO 639-1 code of ``text``'s language, or None when unconfident."""
     text = (text or "").strip()
     if not text:
@@ -76,7 +76,7 @@ def detect_language(text: str) -> Optional[str]:
         # text itself is already in the request's INFO records.
         logger.debug("Language detection failed for this turn", exc_info=True)
         return None
-    return language if probability >= MIN_CONFIDENCE else None
+    return language if probability >= min_confidence else None
 
 
 # English names of the languages an instruction can name. The instruction is
@@ -156,6 +156,15 @@ def message_words(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _typed_text(text: str) -> str:
+    """``text`` without its attachment blocks, code, URLs and quoted lines."""
+    text = _ATTACHED_BLOCK_RE.sub(" ", text or "")
+    text = _FENCED_RE.sub(" ", text)
+    text = _INLINE_CODE_RE.sub(" ", text)
+    text = _URL_RE.sub(" ", text)
+    return _QUOTED_LINE_RE.sub(" ", text).strip()
+
+
 def own_words(text: str) -> str:
     """The user's own words in a message, without what they brought along.
 
@@ -166,11 +175,7 @@ def own_words(text: str) -> str:
     this text: <text>", a question followed by a traceback) once the payload
     is clearly longer than the instruction.
     """
-    text = _ATTACHED_BLOCK_RE.sub(" ", text or "")
-    text = _FENCED_RE.sub(" ", text)
-    text = _INLINE_CODE_RE.sub(" ", text)
-    text = _URL_RE.sub(" ", text)
-    text = _QUOTED_LINE_RE.sub(" ", text).strip()
+    text = _typed_text(text)
     split = _PAYLOAD_SPLIT_RE.match(text)
     if split and len(split.group(2).strip()) > _PAYLOAD_FACTOR * len(split.group(1).strip()):
         text = split.group(1)
@@ -209,6 +214,134 @@ def language_name(texts: "str | list[Optional[str]]") -> Optional[str]:
     """
     code = language_code(texts)
     return LANGUAGE_NAMES[code] if code else None
+
+
+# The languages a user asks an answer in, as English, French, Spanish, German,
+# Italian, Portuguese and Dutch name them (accents removed, as ``_normalize``
+# does), beside the English names of ``LANGUAGE_NAMES``.
+_REQUESTED_NAMES = (
+    "anglais francais espagnol allemand italien portugais neerlandais chinois japonais russe arabe "
+    "ingles frances espanol castellano aleman italiano portugues neerlandes chino japones ruso "
+    "englisch franzosisch spanisch deutsch italienisch portugiesisch niederlandisch chinesisch "
+    "japanisch russisch arabisch inglese francese spagnolo tedesco portoghese olandese cinese "
+    "giapponese russo arabo espanhol alemao holandes chines engels frans spaans duits italiaans "
+    "portugees nederlands chinees japans"
+).split()
+_REQUESTED_LANGUAGE_RE = re.compile(
+    r"\b(?:in|into|in het|en|em|auf) (?:"
+    + "|".join(sorted({*_REQUESTED_NAMES, *(n.lower() for n in LANGUAGE_NAMES.values())}))
+    + r")\b"
+)
+
+
+def names_an_answer_language(text: str) -> bool:
+    """Whether the user's text says "in <language>" ("answer in Spanish",
+    "réponds en anglais"): the language it is written in may then not be the
+    one the user wants to read."""
+    return _REQUESTED_LANGUAGE_RE.search(_normalize(_typed_text(text))) is not None
+
+
+# Function words of the languages an answer-language line exists for: what a
+# sentence holds and a string of keywords or product names does not.
+_FUNCTION_WORDS = {
+    code: frozenset(words.split())
+    for code, words in {
+        "en": (
+            "the a an of to in on is are was were be been do does did have has can could should "
+            "would will what which who when where why how my your his our their it this that "
+            "these and or for with from about not i you we they me there at by if than any"
+        ),
+        "fr": (
+            "le la les un une des du de et ou est sont était a ai as ont au aux en dans sur pour "
+            "avec sans par que qui quoi quel quelle quels quelles quand où comment pourquoi "
+            "combien je tu il elle on nous vous ils elles mon ma mes ton ta tes son sa ses ce "
+            "cette ces ne pas plus moi se y"
+        ),
+        "es": (
+            "el la los las un una unos unas de del y o es son era está están ha he han al en con "
+            "sin por para que qué quién cuál cuáles cuándo dónde cómo cuánto cuánta cuesta yo tú "
+            "él ella mi mis tu tus su sus este esta estos lo le me se no más hay"
+        ),
+        "de": (
+            "der die das den dem des ein eine einen einem einer und oder ist sind war hat haben "
+            "kann soll wird werden im am in an auf für mit ohne von vom zu zum zur bei aus was "
+            "wer wie wo wann warum welche welcher welches wieviel ich du er sie es wir ihr mein "
+            "meine dein nicht noch mehr mir man"
+        ),
+        "it": (
+            "il lo la i gli le un una uno di del della dei delle e o è sono era ha ho hanno al "
+            "alla in nel nella con senza per da dal che chi cosa quale quali quando dove come "
+            "perché quanto quanta io tu lui lei mio mia tuo suo questo questa non più mi si ci"
+        ),
+        "pt": (
+            "o a os as um uma uns umas de do da dos das e ou é são era está tem ao em no na nos "
+            "nas com sem por para que quem qual quais quando onde como quanto quanta eu você ele "
+            "ela meu minha seu sua este esta isso não mais me se"
+        ),
+        "nl": (
+            "de het een en of is zijn was heeft hebben kan moet wordt in op aan van voor met "
+            "zonder bij uit naar te wat wie hoe waar wanneer waarom welke welk hoeveel ik jij je "
+            "hij zij wij mijn jouw deze dit dat niet nog meer mij er hem"
+        ),
+    }.items()
+}
+
+
+# From this many words on, a confident detection outside ``_FUNCTION_WORDS``
+# is believed over the function words its language shares with them (Danish
+# "er" and "en" are Dutch words too).
+_SENTENCE_WORDS = 8
+# How sure the classifier must be that unaccented keywords ("rimborso volo
+# cancellato") are not English: over 393 short texts in seven languages, most
+# of its mistakes on English keywords lie below it, and few of its right
+# answers on the other languages.
+_KEYWORDS_CONFIDENCE = 0.95
+
+
+def question_language(text: str) -> Optional[str]:
+    """The language to answer ``text`` in, or None when nothing tells.
+
+    Stricter than ``detect_language`` on the few words a question often is:
+    the classifier is confidently wrong on keywords and names ("flight
+    cancellation refund" is Italian, "opening hours Louvre" French at 0.998),
+    which no threshold alone sorts out. The function words decide; the
+    classifier settles a tie. Without any, it is believed for English and for
+    a text with an accented or non-Latin letter, and else when it is nearly
+    certain.
+    """
+    code = detect_language(text)
+    tokens = re.findall(r"\w+", (text or "").lower())
+    if code and code not in _FUNCTION_WORDS and len(tokens) >= _SENTENCE_WORDS:
+        return code
+    hits = {c: sum(t in known for t in tokens) for c, known in _FUNCTION_WORDS.items()}
+    if "¿" in (text or "") or "¡" in (text or ""):
+        hits["es"] += 1
+    best = max(hits.values())
+    if best == 0:
+        accented = any(ord(c) > 127 and c.isalpha() for c in text or "")
+        if code == "en" or accented:
+            return code
+        return detect_language(text, _KEYWORDS_CONFIDENCE)
+    top = [c for c, count in hits.items() if count == best]
+    if len(top) == 1:
+        return top[0]
+    return code if code in top else None
+
+
+def language_deciding_text(texts: "list[str]") -> str:
+    """Of the messages the user sent, in order, the text that says which
+    language to answer in: the latest one that asks for a language, else the
+    own words of the latest one whose language is known
+    (``question_language``). ``""`` when none tells: the generic
+    same-language line is better than a guess."""
+    for text in reversed(texts):
+        if names_an_answer_language(text):
+            return _typed_text(text)
+    for text in reversed(texts):
+        words = own_words(text)[-_DETECTION_MAX_CHARS:]
+        if question_language(words):
+            return words
+    return ""
 
 
 # ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, List, Optional
 
-from src.agents.language import detect_language
+from src.agents.language import names_an_answer_language, question_language
 from src.agents.token_accounting import counter_head, counter_text_tokens
 from src.utils.prompt_utils import build_system_prompt, get_prompting_strategy
 
@@ -89,8 +89,15 @@ _LANGUAGE_LINES = {
     "nl": "Antwoord in het Nederlands.",
 }
 _GENERIC_LANGUAGE_LINE = "Answer in the same language as the user's question."
+# For a question that says "in <language>" ("answer in Spanish"): naming the
+# language it is written in would contradict the user.
+_REQUESTED_LANGUAGE_LINE = (
+    "Answer in the language the user asked for, or else in the language of their question."
+)
 # Every line ``answer_language_line`` can return.
-ANSWER_LANGUAGE_LINES = frozenset({*_LANGUAGE_LINES.values(), _GENERIC_LANGUAGE_LINE})
+ANSWER_LANGUAGE_LINES = frozenset(
+    {*_LANGUAGE_LINES.values(), _GENERIC_LANGUAGE_LINE, _REQUESTED_LANGUAGE_LINE}
+)
 
 # The per-turn block's scaffolding is LOCALIZED too: runs 3-5 of the eval
 # showed Gemma answers in the language of the scaffolding around the
@@ -422,7 +429,7 @@ def build_kb_context_block(
     only): the KB-before-web result (``src.agents.tools.kb_then_web_result``)
     carries its own single instruction, which the reminder would contradict.
     """
-    scaffold = _SCAFFOLDS.get(detect_language(question), _SCAFFOLDS["en"])
+    scaffold = _SCAFFOLDS.get(question_language(question), _SCAFFOLDS["en"])
     blocks = "\n\n".join(
         f"[Document: {excerpt.source_file}]\n{excerpt.text}" for excerpt in excerpts
     )
@@ -436,5 +443,8 @@ def answer_language_line(question: str) -> str:
     language (generic fallback when detection is unconfident). Appended
     by the runner's middleware AFTER the question — the one spot this
     model demonstrably honors (eval T5: in-question language requests
-    are followed and even persist to the next turn)."""
-    return _LANGUAGE_LINES.get(detect_language(question), _GENERIC_LANGUAGE_LINE)
+    are followed and even persist to the next turn). A question that asks
+    for a language gets the line that leaves the choice to it."""
+    if names_an_answer_language(question):
+        return _REQUESTED_LANGUAGE_LINE
+    return _LANGUAGE_LINES.get(question_language(question), _GENERIC_LANGUAGE_LINE)
