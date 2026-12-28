@@ -38,6 +38,7 @@ from fastapi.concurrency import run_in_threadpool
 from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
+from src.agents.language import language_deciding_text
 from src.agents.prompts import (
     ANSWER_LANGUAGE_LINES,
     KB_EXCERPT_HEADERS,
@@ -198,16 +199,40 @@ KB_NO_EXCERPTS_TEXT = f"{KB_NO_EXCERPTS_FACT} {KB_NO_EXCERPTS_ORDER}"
 KB_SEARCH_FAILED_TEXT = "The knowledge base could not be searched right now."
 
 
-def format_kb_tool_result(excerpts: List[KbExcerpt], query: str) -> str:
+def turn_question(state) -> str:
+    """The user's words that set the language of a search result's
+    instructions, from the agent's ``state``: the running turn's question and
+    the messages slipped into its answer (``language_deciding_text``), else
+    the conversation's earlier messages when those are too short to tell
+    ("E12?"): small models read the generic line as English. Never the model's
+    search query: a few keywords, whose detected language is often wrong.
+    ``""`` (the generic line) when no message tells."""
+    from src.agents.runner import _is_previous_summary, _user_text
+    from src.agents.token_accounting import last_human_index
+
+    messages = list((state or {}).get("messages", []))
+    start = last_human_index(messages) or 0
+
+    def words(sent) -> list:
+        users = [m for m in sent if m.type == "human" and not _is_previous_summary(m)]
+        return [_user_text(m.content) for m in users]
+
+    return language_deciding_text(words(messages[start:])) or language_deciding_text(
+        words(messages[:start])
+    )
+
+
+def format_kb_tool_result(excerpts: List[KbExcerpt], question: str) -> str:
     """Grounded ToolMessage payload: attributed excerpts + grounding reminder +
-    the localized answer-language line, LAST (close to generation — the spot
+    the answer-language line in ``question``'s language (the user's words,
+    ``turn_question``), LAST (close to generation — the spot
     small local models honor, per the issue #81 findings). Reuses the systematic
     block builder so both KB paths ground identically. Empty pool -> an explicit
     "not in the documents" instruction rather than silence."""
     if not excerpts:
         return KB_NO_EXCERPTS_TEXT
-    block = build_kb_context_block(excerpts=excerpts, question=query)
-    return f"{block}\n\n{answer_language_line(query)}"
+    block = build_kb_context_block(excerpts=excerpts, question=question)
+    return f"{block}\n\n{answer_language_line(question)}"
 
 
 async def run_kb_search(query: str, ctx: TurnToolContext) -> Optional[List[KbExcerpt]]:
@@ -254,7 +279,7 @@ async def search_knowledge_base(query: str, runtime: ToolRuntime[TurnToolContext
     excerpts = await run_kb_search(query, runtime.context)
     if excerpts is None:
         return KB_SEARCH_FAILED_TEXT
-    return format_kb_tool_result(excerpts, query)
+    return format_kb_tool_result(excerpts, turn_question(runtime.state))
 
 
 # ===================== Web search (issue #310) =====================
@@ -412,21 +437,21 @@ def format_web_blocks(results: list, token_budget: int) -> str:
     return "\n\n".join(blocks)
 
 
-def format_web_tool_result(results: list, query: str, token_budget: int) -> str:
+def format_web_tool_result(results: list, question: str, token_budget: int) -> str:
     """ToolMessage payload for a web search: attributed snippets with SOURCE
     URLS (``title - href`` + snippet) so the model can cite, kept whole and
     best-first within ``token_budget`` tokens as measured by
     ``_estimate_web_tokens`` (the first result always survives — mirroring the
-    KB budget rule), a citation reminder, and the localized answer-language
-    line LAST (the spot small local models honor, same as
-    ``format_kb_tool_result``). Empty results are NOT an error."""
+    KB budget rule), a citation reminder, and the answer-language line in
+    ``question``'s language (the user's words, ``turn_question``) LAST (the
+    spot small local models honor, same as ``format_kb_tool_result``). Empty results are NOT an error."""
     if not results:
         return _WEB_NO_RESULTS_TEXT
     return (
         f"{WEB_RESULTS_HEADER}\n\n"
         f"{format_web_blocks(results, token_budget)}\n\n"
         f"{WEB_CITATION_REMINDER}\n\n"
-        f"{answer_language_line(query)}"
+        f"{answer_language_line(question)}"
     )
 
 
@@ -445,7 +470,7 @@ async def web_search(query: str, runtime: ToolRuntime[TurnToolContext]) -> str:
     results = await run_web_search(query, ctx)
     if isinstance(results, str):
         return results
-    return format_web_tool_result(results, query, ctx.web_token_budget)
+    return format_web_tool_result(results, turn_question(runtime.state), ctx.web_token_budget)
 
 
 async def run_web_search(query: str, ctx: TurnToolContext):
@@ -494,12 +519,12 @@ KB_THEN_WEB_ARBITRATION = (
 )
 
 
-def _kb_part(excerpts: Optional[List[KbExcerpt]], query: str) -> str:
+def _kb_part(excerpts: Optional[List[KbExcerpt]], question: str) -> str:
     if excerpts is None:
         return KB_SEARCH_FAILED_TEXT
     if not excerpts:
         return KB_NO_EXCERPTS_FACT
-    return build_kb_context_block(excerpts=excerpts, question=query, reminder=False)
+    return build_kb_context_block(excerpts=excerpts, question=question, reminder=False)
 
 
 def _web_part(results, token_budget: int) -> str:
@@ -511,22 +536,23 @@ def _web_part(results, token_budget: int) -> str:
 
 
 def kb_then_web_result(
-    query: str, excerpts: Optional[List[KbExcerpt]], web_results, web_token_budget: int
+    question: str, excerpts: Optional[List[KbExcerpt]], web_results, web_token_budget: int
 ) -> str:
     """The one tool result that answers a ``web_search`` call the guard
     preceded with a Knowledge Base search: the documents' part (excerpts, or
     the fact that there were none, or that the store failed), the web's part
     (snippets, no results, or the error text), the arbitration, and the
-    answer-language line, once, last. Paragraphs are separated by a blank
+    answer-language line in ``question``'s language (the user's words,
+    ``turn_question``), once, last. Paragraphs are separated by a blank
     line, which ``kb_then_web_answer`` relies on to drop the frame."""
     return "\n\n".join(
         [
             KB_THEN_WEB_DOCUMENTS_HEADER,
-            _kb_part(excerpts, query),
+            _kb_part(excerpts, question),
             KB_THEN_WEB_WEB_HEADER,
             _web_part(web_results, web_token_budget),
             KB_THEN_WEB_ARBITRATION,
-            answer_language_line(query),
+            answer_language_line(question),
         ]
     )
 

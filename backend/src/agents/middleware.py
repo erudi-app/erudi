@@ -785,7 +785,7 @@ class _KbBeforeWebMiddleware(AgentMiddleware):
         query = self._guarded_query(request)
         if query is None:
             return await handler(request)
-        from src.agents.tools import kb_then_web_result, run_web_search
+        from src.agents.tools import kb_then_web_result, run_web_search, turn_question
 
         logger.info(
             "KB-first guard: web_search called before any knowledge base search "
@@ -796,7 +796,9 @@ class _KbBeforeWebMiddleware(AgentMiddleware):
         web_results = await run_web_search(query, ctx)
         call = request.tool_call
         return ToolMessage(
-            content=kb_then_web_result(query, excerpts, web_results, ctx.web_token_budget),
+            content=kb_then_web_result(
+                turn_question(request.state), excerpts, web_results, ctx.web_token_budget
+            ),
             name=_WEB_TOOL,
             tool_call_id=call["id"],
             artifact=KB_FIRST_ARTIFACT,
