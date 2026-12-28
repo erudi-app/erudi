@@ -1305,18 +1305,21 @@ has no boundary: its queued messages wait for its end and run as their own turns
   (`backend/src/agents/mid_turn.py`); once the turn has ended, they are ordinary user messages.
 - **What the answer covers.** The question and every message that slipped in, except what a later
   message corrects or cancels. The requests of that turn carry a note after the last slipped
-  message (`pending_note` in `backend/src/agents/mid_turn.py`, added by
+  message (`pending_notes` in `backend/src/agents/mid_turn.py`, added by
   `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet and
   quotes the user's own words of each message (at most 300 characters each, never the text of a
   document). Without it a model reads the last message alone as its question and drops the one
   the turn started with. The note is in the request only: not in the thread, not in the stream,
   not in a later turn. It stays after the same message while the turn calls more tools, so the
-  next request keeps the same prefix, and moves when another message slips in. Text the model
-  writes beside a tool call is shown as its thinking, not as the answer; once a message has slipped
+  next request keeps the same prefix, and moves when another message slips in. When a request
+  ends with the result of a tool called since, a reminder closes that result, after its
+  answer-language line: the same list, to be read in order, leaving out a message that a later one
+  cancels or corrects. Without it the model answers what it searched for last and forgets the
+  rest. Text the model writes beside a tool call is shown as its thinking, not as the answer; once a message has slipped
   in, that text is left out of the turn's next requests (the thread keeps it), or the model takes
   the question as answered there and leaves it out of the answer. The compaction
-  counts it with the request's overhead, like the system prompt; the context gauge, which
-  measures the next request, never holds it.
+  counts both with the request's overhead, like the system prompt; the context gauge, which
+  measures the next request, never holds them.
 - **The database.** The take runs on a connection of its own (see
   [Persistence](../architecture.md#persistence)): each queue row is locked in turn, compared with
   what was read and deleted, in queue order; the first one edited or removed since stops the take

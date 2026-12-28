@@ -405,7 +405,7 @@ An answer belongs to the app, not to the page that shows it: it keeps running wh
 - [ ] When I take back the message whose answer is being written while others are queued, then that exchange is removed and the composer receives my taken-back message followed by the queued ones, in order.
 
 **Messages that slip into the answer**
-- [ ] When an answer uses a tool (a calculation, a document or web search) and I send a message while it runs, then my message slips into the answer at its next tool step: it leaves the queue and shows as my own message between my question and the answer, and the answer covers **both my question and that message**; nothing marks it as special.
+- [ ] When an answer uses a tool (a calculation, a document or web search) and I send a message while it runs, then my message slips into the answer at its next tool step: it leaves the queue and shows as my own message between my question and the answer, and the answer covers **both my question and that message**, also when it searches again after my message slipped in; nothing marks it as special.
 - [ ] When the message that slips in corrects or cancels my question ("actually, make it about the Voltane 9", "never mind, stop that"), then the answer follows that message instead of answering the question as first asked.
 - [ ] When I send several messages while that answer runs, then each one shows as its own message, in the order I sent them, and the answer covers my question and all of them; on Gemma and Mistral models the answer goes on without an error.
 - [ ] When the answer uses no tool, then my messages wait in the queue and run as their own turns once it ends.
