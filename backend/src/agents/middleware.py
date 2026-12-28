@@ -294,6 +294,52 @@ class _StoppedQuestionNoteMiddleware(AgentMiddleware):
         return await handler(self._note(request))
 
 
+class _PendingMessagesNoteMiddleware(AgentMiddleware):
+    """Send the last message that slipped into the running turn with the note
+    that names every message the turn still has to answer
+    (``mid_turn.pending_note``).
+
+    The messages a turn answers stand apart in its request, the question
+    before the tool calls and each slipped message after their results: a
+    model then answers the last one only. In the request only: the thread
+    keeps the messages as they were sent, and no later turn carries the note.
+    It stays after the same message while the turn calls more tools, so the
+    request's prefix does not change until another message slips in. The
+    compaction counts it with the request's overhead (``_freeze``).
+
+    What the model writes beside a tool call is shown as its thinking, never
+    as the answer (#297). After the note it often is the answer to the first
+    question ("E47 means..., now the warranty"), which the model then does not
+    repeat: the tool calls made since a message slipped in are sent without
+    that text, so the answer that follows covers every message.
+    """
+
+    def _note(self, request):
+        from src.agents.mid_turn import pending_note, slipped_positions
+
+        messages = list(request.messages)
+        pending = pending_note(messages)
+        if pending is None:
+            return request
+        index, note = pending
+        content = messages[index].content
+        if isinstance(content, list):
+            noted = [*content, {"type": "text", "text": note}]
+        else:
+            noted = f"{content}\n\n{note}"
+        messages[index] = messages[index].model_copy(update={"content": noted})
+        for i in range(slipped_positions(messages)[0] + 1, len(messages)):
+            if getattr(messages[i], "tool_calls", None) and messages[i].content:
+                messages[i] = messages[i].model_copy(update={"content": ""})
+        return request.override(messages=messages)
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._note(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._note(request))
+
+
 class _LastImageOnlyMiddleware(AgentMiddleware):
     """Send a model that reads one image per request its last image only.
 

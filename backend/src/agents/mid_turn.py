@@ -139,6 +139,59 @@ def bounds_a_turn(message: Any) -> bool:
     return running is None or getattr(message, "id", None) not in running.ids()
 
 
+# What the model reads after the last message that slipped into the running
+# turn, in that turn's requests only (``pending_note``): without it, it takes
+# that message alone as its question and drops the one the turn started with.
+# In the user's voice; ASCII, addressed to the model.
+PENDING_NOTE_OPENING = "[You have not answered my earlier messages yet."
+PENDING_NOTE = (
+    PENDING_NOTE_OPENING + " If this message cancels, corrects or replaces them, do only "
+    "what this message says. Otherwise answer all of these, one after the other, and "
+    "search again for what the results above do not cover:\n{messages}]"
+)
+# How much of a message the note quotes: enough to name it, the message
+# itself is in the request.
+PENDING_QUOTE_CHARS = 300
+# A message without words of its own (an image, a document) in that list.
+NO_WORDS = "(what I attached)"
+
+
+def _quoted(message: Any) -> str:
+    """The user's own words of ``message`` (``language.own_words``: no
+    document, no pasted payload), on one line and bounded; ``""`` when it
+    holds none."""
+    from src.agents.language import own_words
+    from src.agents.token_accounting import message_text
+
+    words = own_words(message_text(message))
+    if len(words) > PENDING_QUOTE_CHARS:
+        words = words[:PENDING_QUOTE_CHARS].rstrip() + "..."
+    return words
+
+
+def slipped_positions(messages: List[Any]) -> List[int]:
+    """The positions of the messages that slipped into the running turn, in
+    order; ``[]`` outside a turn."""
+    running = _RUNNING.get()
+    ids = running.ids() if running is not None else frozenset()
+    return [i for i, m in enumerate(messages) if getattr(m, "id", None) in ids]
+
+
+def pending_note(messages: List[Any]) -> Optional[tuple[int, str]]:
+    """``(index, note)``: the note that names to the model every message the
+    running turn still has to answer (its question, then the ones that
+    slipped in), and the index of the message it follows, the last one that
+    slipped in. None when nothing slipped into the running turn, and outside
+    a turn."""
+    slipped = slipped_positions(messages)
+    if not slipped:
+        return None
+    question = [m for m in messages[: slipped[0]] if bounds_a_turn(m)][-1:]
+    pending = [*question, *(messages[i] for i in slipped)]
+    lines = [f"{n}. {_quoted(m) or NO_WORDS}" for n, m in enumerate(pending, 1)]
+    return slipped[-1], PENDING_NOTE.replace("{messages}", "\n".join(lines))
+
+
 def user_injected_event(messages: List[SlippedMessage]) -> dict:
     """The ``user_injected`` event of the messages that slipped in at one
     boundary."""
