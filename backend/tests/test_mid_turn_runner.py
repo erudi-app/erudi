@@ -394,6 +394,23 @@ async def test_the_note_quotes_the_users_words_not_their_documents(monkeypatch):
     assert QUESTION in noted.content and "SECRET" not in noted.content
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Question: what does error code E47 mean on the Voltane 7 heat pump?",
+        "Hi!\nWhat does error code `E47` mean on the Voltane 7 heat pump?",
+        "Read https://example.com/voltane: what does E47 mean?",
+    ],
+)
+async def test_the_note_quotes_what_follows_a_greeting_or_a_colon(monkeypatch, question):
+    main, _ = _models(monkeypatch, _tool_then())
+
+    await _turn(InMemorySaver(), "p9", _Source([(G1, "How long?")]), question)
+
+    (noted,) = _noted(main.requests[1])
+    assert f"1. {' '.join(question.split())}\n2. How long?" in noted.content
+
+
 async def test_a_long_question_is_quoted_in_part(monkeypatch):
     main, _ = _models(monkeypatch, _tool_then())
 

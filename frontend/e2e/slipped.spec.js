@@ -27,6 +27,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  PENDING_NOTE_OPENING,
   carrierText,
   queuedIds,
   sendFromComposer,
@@ -137,7 +138,10 @@ test("a message sent during a tool step slips in after the tool's result (CH-M1)
   // An answer that calls a tool carries no text: the client sends null.
   expect(turn[1]).toMatch(/^assistant: null tool_call=calculator/);
   expect(turn[2]).toMatch(/^tool id=/);
-  expect(turn[3]).toBe(`user: "${slipped}"`);
+  // The note after it names the question still to answer.
+  expect(turn[3].startsWith(`user: "${slipped}\\n\\n${PENDING_NOTE_OPENING}`)).toBe(true);
+  expect(turn[3]).toContain("1. Compute it");
+  expect(turn[3]).toContain(`2. ${slipped}`);
   // The window shows it between the question and the answer, out of the queue.
   await expect(queuedBubbles(appPage)).toHaveCount(0);
   const messages = appPage.getByTestId("message");
@@ -176,8 +180,10 @@ test("two messages are two messages for the model, on a strict template too (CH-
     'assistant: ""',
     `user: "${first}"`,
     'assistant: ""',
-    `user: "${second}"`,
+    expect.stringContaining(`user: "${second}\\n\\n${PENDING_NOTE_OPENING}`),
   ]);
+  // One note, after the last message, naming the three in order.
+  expect(turn.at(-1)).toMatch(/1\. Compute twice.*2\. First slipped.*3\. Second slipped/);
   await expect(appPage.getByTestId("message")).toHaveCount(4);
   await expect(appPage.locator('[data-testid="message"][data-error="true"]')).toHaveCount(0);
 });

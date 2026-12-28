@@ -167,13 +167,12 @@ NO_WORDS = "(what I attached)"
 
 
 def _quoted(message: Any) -> str:
-    """The user's own words of ``message`` (``language.own_words``: no
-    document, no pasted payload), on one line and bounded; ``""`` when it
-    holds none."""
-    from src.agents.language import own_words
+    """What ``message`` says (``language.message_words``: no document, no
+    code block), on one line and bounded; ``""`` when it holds no words."""
+    from src.agents.language import message_words
     from src.agents.token_accounting import message_text
 
-    words = own_words(message_text(message))
+    words = message_words(message_text(message))
     if len(words) > PENDING_QUOTE_CHARS:
         words = words[:PENDING_QUOTE_CHARS].rstrip() + "..."
     return words

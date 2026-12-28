@@ -146,6 +146,16 @@ _PAYLOAD_SPLIT_RE = re.compile(r"^(.{3,160}?(?:[:：]|\n))(.+)$", re.DOTALL)
 _PAYLOAD_FACTOR = 2
 
 
+def message_words(text: str) -> str:
+    """What a message says, on one line, to name it: without its attachment
+    blocks, fenced code and quoted lines. Unlike ``own_words``, which only
+    has to tell a language, it keeps what follows a greeting or a colon
+    ("Question: what does E47 mean?"), inline code and links."""
+    for brought in (_ATTACHED_BLOCK_RE, _FENCED_RE, _QUOTED_LINE_RE):
+        text = brought.sub(" ", text or "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def own_words(text: str) -> str:
     """The user's own words in a message, without what they brought along.
 

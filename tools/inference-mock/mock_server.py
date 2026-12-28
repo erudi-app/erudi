@@ -118,6 +118,11 @@ SUMMARY_POOL_MARKER = "\nConversation:\n"
 #: (``runner.SUMMARY_MESSAGE_PREFIX``): never a carrier.
 SUMMARY_MESSAGE_PREFIX = "Here is a summary of the conversation to date:\n\n"
 
+#: How the note the backend adds after a slipped message opens
+#: (``mid_turn.PENDING_NOTE_OPENING``): it quotes the turn's messages, their
+#: directives included, and scripts nothing.
+PENDING_NOTE_OPENING = "[You have not answered my earlier messages yet."
+
 #: The answer to a title request.
 TITLE_TEXT = "Mock Title"
 
@@ -213,6 +218,13 @@ def content_text(content: Any) -> str:
     return ""
 
 
+def sent_text(message: Dict[str, Any]) -> str:
+    """The text of ``message`` as it was sent: without the note the backend
+    adds after a slipped message."""
+    text, note, _ = content_text(message.get("content")).partition(PENDING_NOTE_OPENING)
+    return text.rstrip() if note else text
+
+
 def is_summary_message(message: Dict[str, Any]) -> bool:
     """The summary a compaction left in the history (a ``user`` message)."""
     return SUMMARY_MESSAGE_PREFIX in content_text(message.get("content"))
@@ -220,12 +232,13 @@ def is_summary_message(message: Dict[str, Any]) -> bool:
 
 def select_carrier(messages: List[Dict[str, Any]]) -> Optional[int]:
     """The index of the turn's message: the last ``user`` message carrying a
-    ``[MOCK:`` directive (a compaction summary never counts), or ``None``."""
+    ``[MOCK:`` directive (a compaction summary and the note after a slipped
+    message never count), or ``None``."""
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
         if message.get("role") != "user" or is_summary_message(message):
             continue
-        if "[MOCK:" in content_text(message.get("content")):
+        if "[MOCK:" in sent_text(message):
             return index
     return None
 
@@ -585,7 +598,7 @@ def plan_request(body: Dict[str, Any], images: Optional[ImageModel] = None) -> P
                 return Plan("summary", content=_lines(inert("[echo-summary]\n" + pool)))
             return Plan("summary", content=_lines(default_summary(pool)))
     carrier = select_carrier(messages)
-    carrier_text = content_text(messages[carrier].get("content")) if carrier is not None else ""
+    carrier_text = sent_text(messages[carrier]) if carrier is not None else ""
     try:
         directives = parse_directives(carrier_text)
     except DirectiveError as exc:

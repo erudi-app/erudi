@@ -496,6 +496,27 @@ class TestReadingRule:
         assert mock.select_carrier(messages) == 1
         assert mock.select_carrier([_user(summary), _user(G)]) is None
 
+    def test_the_note_after_a_slipped_message_is_never_read(self, mock):
+        """The note quotes the question, its directives whole or cut."""
+        from src.agents.mid_turn import PENDING_NOTE
+
+        for quoted in (Q1, Q1[: Q1.index("tool=")]):
+            note = PENDING_NOTE.replace("{messages}", f"1. {quoted}\n2. {G}")
+            for content in (
+                f"{G}\n\n{note}",
+                [{"type": "text", "text": G}, {"type": "text", "text": note}],
+            ):
+                messages = [_user(Q1), _call(), _tool(), _user(content)]
+                assert mock.select_carrier(messages) == 0
+                assert mock.plan_request(_chat(messages, [_CALCULATOR])).kind == "text"
+
+    def test_the_note_opens_as_the_backend_writes_it(self, mock):
+        from src.agents.mid_turn import PENDING_NOTE_OPENING
+
+        helper = Path(__file__).parents[2] / "frontend" / "e2e" / "helpers" / "conversation.js"
+        assert mock.PENDING_NOTE_OPENING == PENDING_NOTE_OPENING
+        assert f'"{PENDING_NOTE_OPENING}"' in helper.read_text(encoding="utf-8")
+
     def test_oom_is_answered_once_then_inert(self, mock):
         first = [_user("boom [MOCK:error=oom]")]
         plan = mock.plan_request(_chat(first))
