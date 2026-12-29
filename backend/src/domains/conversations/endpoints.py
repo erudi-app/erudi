@@ -137,7 +137,10 @@ from src.domains.permissions.schemas import (
     ConversationPermissionsResponse,
     ConversationPermissionsUpdate,
 )
-from src.domains.permissions.services import conversation_permissions, update_conversation_permissions
+from src.domains.permissions.services import (
+    conversation_permissions,
+    update_conversation_permissions,
+)
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import summarized_zone_boundary_row_id
@@ -973,9 +976,7 @@ async def retract_turn(
 # ===================== Permissions and approval cards (#902) =====================
 
 
-@router.get(
-    "/{conversation_id}/permissions", response_model=ConversationPermissionsResponse
-)
+@router.get("/{conversation_id}/permissions", response_model=ConversationPermissionsResponse)
 async def get_conversation_permissions(conversation_id: int, db: Session = Depends(get_db)):
     """The conversation's own permission mode (null: it follows the global
     one), the mode in effect, its own rules, and the id of the approval card
@@ -983,9 +984,7 @@ async def get_conversation_permissions(conversation_id: int, db: Session = Depen
     return await run_in_threadpool(conversation_permissions, db, conversation_id)
 
 
-@router.put(
-    "/{conversation_id}/permissions", response_model=ConversationPermissionsResponse
-)
+@router.put("/{conversation_id}/permissions", response_model=ConversationPermissionsResponse)
 async def put_conversation_permissions(
     conversation_id: int,
     payload: ConversationPermissionsUpdate,
@@ -1007,9 +1006,7 @@ async def put_conversation_permissions(
             settled = await service.settle_approval_for(
                 conversation_id, approvals.CAUSE_MODE_CHANGE
             )
-    result = await run_in_threadpool(
-        update_conversation_permissions, db, conversation_id, payload
-    )
+    result = await run_in_threadpool(update_conversation_permissions, db, conversation_id, payload)
     return result.model_copy(update={"settled": settled})
 
 
@@ -1048,9 +1045,7 @@ async def answer_approval(
     )
 
 
-@router.post(
-    "/{conversation_id}/approvals/{approval_id}/stop", response_model=ApprovalStopResponse
-)
+@router.post("/{conversation_id}/approvals/{approval_id}/stop", response_model=ApprovalStopResponse)
 async def stop_approval(
     conversation_id: int,
     approval_id: Annotated[str, Path(max_length=36)],

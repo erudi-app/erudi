@@ -86,7 +86,6 @@ ClientTurnId = Annotated[
 QueueId = ClientTurnId
 
 
-
 class MessageBase(BaseModel):
     """Base schema for messages with sender and content validation.
 

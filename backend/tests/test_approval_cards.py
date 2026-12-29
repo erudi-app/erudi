@@ -374,3 +374,23 @@ async def test_a_resume_with_no_paused_step_left_is_refused(test_db_session, moc
     with pytest.raises(StateConflictException):
         await service.answer_approval(cid, card["approval_id"], "allow_once")
     assert _rows(service, cid)[-1].content == INTERRUPTED_ANSWER_MESSAGE
+
+
+async def test_a_turn_that_no_longer_offers_a_tool_closes_its_step_instead_of_resuming(
+    test_db_session, mock_llm, monkeypatch
+):
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    monkeypatch.setattr(
+        conversation_services,
+        "plan_turn",
+        lambda llm, **kw: TurnPlan(
+            system_prompt="s", tools=[], kb_context_block=None, kb_language_line="", context=None
+        ),
+    )
+
+    events = await _answer(service, cid, card["approval_id"], "allow_once")
+
+    assert events[-1]["t"] == "done"
+    assert _types(await _thread(checkpointer, cid)) == ["human", "ai", "tool", "ai"]
+    assert _rows(service, cid)[-1].content == INTERRUPTED_ANSWER_MESSAGE

@@ -3302,8 +3302,10 @@ class AgentRunner:
         # from the agent once it is built (``recursion_limit_for``).
         run_config: dict = {"recursion_limit": 3 * (MAX_TOOL_HOPS + 1)}
         # The verdict of each call of the turn (the permission step's), read
-        # when its ``tool_call`` event goes out.
+        # when its ``tool_call`` event goes out; ``permission_step`` is set
+        # once the turn's agent carries the step.
         verdicts: dict = {}
+        permission_step: Optional[TurnPermissions] = None
         if stateful:
             run_config["configurable"] = {"thread_id": thread_id}
 
@@ -3529,6 +3531,7 @@ class AgentRunner:
                 if stateful and permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
 
+                    permission_step = permissions
                     # Outermost: a refused call never reaches another
                     # tool wrapper (the KB-before-web guard would search).
                     middleware = [
@@ -3814,7 +3817,7 @@ class AgentRunner:
                         # and no closure -- any of them would write over the
                         # pending step and lose the card. Its calls and the card
                         # go out, and the turn ends here, its memory with it.
-                        pause = await self._pending_approval(agent, run_config, permissions)
+                        pause = await self._pending_approval(agent, run_config, permission_step)
                         if pause is not None:
                             for buffered in hop_text_buffer:
                                 yield {"t": "thinking", "text": buffered}

@@ -2427,6 +2427,23 @@ class ConversationService:
                 web_search_enabled=bool(conversation.web_search_enabled),
                 effort_section=effort_plan.prompt_section,
             )
+            if resume is not None and not plan.tools:
+                # The conversation no longer offers a tool (its web search was
+                # switched off while the card waited): the paused step cannot
+                # run, so it is closed, and the answer ends interrupted.
+                logger.warning(
+                    f"Paused turn of conversation {conversation_id} not resumed: it offers "
+                    f"no tool any more; its step is closed"
+                )
+                await self.runner.aclose_paused_turn(
+                    str(conversation_id),
+                    frozenset(),
+                    approvals.SETTLE_RESULTS[approvals.CAUSE_STOP],
+                    INTERRUPTED_ANSWER_MESSAGE,
+                )
+                await _persist_assistant_once(interrupted=True)
+                yield _ndjson(_done_event(user_message_id, assistant_message_id))
+                return
             params = GenParams(
                 temperature=payload.temperature
                 if payload.temperature is not None
