@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import time
 import uuid
 from collections.abc import Iterable, Mapping
@@ -40,6 +41,16 @@ from .launcher import check_root
 
 SCHEMA = 1
 LIVE_STATES = frozenset({"starting", "ready", "stopping"})
+
+
+SESSION_TOKEN_FILE = "session-token"
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write `text` to a new file only its owner can read (0600 on POSIX)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as handle:
+        handle.write(text + "\n")
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -80,6 +91,12 @@ class SessionState:
     def path(folder: Path) -> Path:
         return Path(folder) / "session.json"
 
+    @staticmethod
+    def token_path(folder: Path) -> Path:
+        """The session token's file: beside session.json, not in it, since the
+        workflow uploads the session's JSON files."""
+        return Path(folder) / SESSION_TOKEN_FILE
+
     @classmethod
     def exists(cls, folder: Path) -> bool:
         return cls.path(folder).is_file()
@@ -91,6 +108,7 @@ class SessionState:
         root = folder / "root"
         check_root(root)
         root.mkdir(parents=True, exist_ok=True)
+        _write_private(cls.token_path(folder), secrets.token_urlsafe(32))
         state = cls(
             folder,
             {
@@ -121,6 +139,19 @@ class SessionState:
     @property
     def leg(self) -> str:
         return self.data["leg"]
+
+    @property
+    def session_token(self) -> str:
+        """The token every backend of this session requires (#89): minted
+        when the session is created, handed to each backend in
+        ERUDI_SESSION_TOKEN and presented by every client of the session."""
+        return self.token_path(self.folder).read_text(encoding="ascii").strip()
+
+    def api(self, url: str, timeout: float | None = None) -> BackendApi:
+        """A client of this session's backend at `url`, carrying its token."""
+        if timeout is None:
+            return BackendApi(url, session_token=self.session_token)
+        return BackendApi(url, timeout=timeout, session_token=self.session_token)
 
     @property
     def root(self) -> Path:
@@ -274,7 +305,7 @@ def run_model(
     if session is None:
         model_entry = state.data["models"][key]
         session = LiveSession(
-            BackendApi(run["url"]),
+            state.api(run["url"]),
             model_entry["row_id"],
             model_dir=Path(model_entry["link"]),
             log_dir=state.folder,

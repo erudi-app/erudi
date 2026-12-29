@@ -29,10 +29,23 @@ Env: SMOKE_TIMEOUT (seconds, default 240).
 import argparse
 import json
 import os
+import secrets
 import subprocess
 import sys
 import threading
 from pathlib import Path
+
+
+def boot_env(environ) -> dict:
+    """The backend's environment: the caller's, with the CPU engine and
+    unbuffered output unless the caller set them, and a session token of this
+    boot's own, as the Electron app gives the backend it starts (#89): the boot
+    then reads it the way a real one does, and does not log that it has none."""
+    env = dict(environ)
+    env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner — keep it explicit
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    env["ERUDI_SESSION_TOKEN"] = secrets.token_urlsafe(32)
+    return env
 
 
 def parse_args(argv):
@@ -89,9 +102,7 @@ def main(argv=None) -> int:
         print(f"SMOKE FAIL: exe not found at {exe}", flush=True)
         return 1
 
-    env = dict(os.environ)
-    env.setdefault("ERUDI_FORCE_CPU", "1")  # no GPU on the runner — keep it explicit
-    env.setdefault("PYTHONUNBUFFERED", "1")
+    env = boot_env(os.environ)
 
     print(f"SMOKE: launching {exe} --port {port} (timeout {timeout}s)", flush=True)
     proc = subprocess.Popen(

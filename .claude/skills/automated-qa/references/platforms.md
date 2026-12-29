@@ -127,8 +127,14 @@ Then wait on conditions:
 
 ```bash
 until curl -s http://127.0.0.1:9222/json/version >/dev/null; do sleep 1; done
-until [ "$(curl -s -o /dev/null -w '%{http_code}' -L http://127.0.0.1:27182/erudi/health)" = 200 ]; do sleep 2; done
+# The API refuses every request without the launch's session token: read it in
+# the window through the driver (`await page.evaluate(() =>
+# window.backendAPI.getSessionToken())`), then export it.
+export ERUDI_SESSION_TOKEN=<the token the window gave>
+until [ "$(curl -s -o /dev/null -w '%{http_code}' -L -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/health)" = 200 ]; do sleep 2; done
 ```
+
+Each launch mints a new token: read it again after every relaunch.
 
 ## Quit, close, hard-kill
 

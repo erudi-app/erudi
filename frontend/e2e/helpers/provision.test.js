@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import http from "node:http";
-import { createBackendApi } from "./backendApi";
+import { createBackendApi as createApi } from "./backendApi";
+
+// The backend refuses every request without the launch's session token (#89).
+const createBackendApi = (url) => createApi(url, { sessionToken: "t".repeat(43) });
 import { HF_FIXTURES, hfRequests } from "./hfFixtures";
 import {
   DownloadFailedError,

@@ -416,7 +416,7 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     )
     running = running_erudi(procs, layout, 27182, {os.getpid()})
     show("Erudi processes running", running or "none")
-    show("API 127.0.0.1:27182", "answering" if ErudiApi().health_ok() else "not answering")
+    show("API 127.0.0.1:27182", "answering" if ErudiApi().answers() else "not answering")
     try:
         import websocket  # noqa: F401
 

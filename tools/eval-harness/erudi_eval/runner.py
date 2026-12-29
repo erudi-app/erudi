@@ -18,7 +18,7 @@ from typing import Any, Callable
 from . import flavour as flavour_mod
 from . import lifecycle, storage
 from .api import ErudiApi, parse_ndjson, summarize_turn
-from .cdp import CdpClient
+from .cdp import CdpClient, read_session_token
 from .layout import AppLayout, app_version
 from .sampler import DiscoveryState, RendererSampler, Sampler
 from .workload import Workload, default_workload_path, load_workload, workload_drift
@@ -123,7 +123,10 @@ class Run:
         self.dir = Path(cfg.results_dir) / self.run_id
         (self.dir / "storage").mkdir(parents=True, exist_ok=True)
         self.events = JsonlWriter(self.dir / "events.jsonl")
-        self.api = ErudiApi(port=cfg.api_port, run_tag=self.run_id.split("-")[0])
+        self._token: str | None = None
+        self.api = ErudiApi(
+            port=cfg.api_port, run_tag=self.run_id.split("-")[0], session_token=self.session_token
+        )
         self.cdp = CdpClient(port=cfg.cdp_port)
         self.state = DiscoveryState(layout, cfg.api_port, main_pid=cfg.main_pid)
         # The workload costs ~11 ms per sample for ~60 processes (measured on an M4), against ~70 ms for the
@@ -227,6 +230,12 @@ class Run:
         return facts
 
     # --- helpers ------------------------------------------------------------------------
+
+    def session_token(self, refresh: bool = False) -> str | None:
+        """The launch's session token (#89), read in the app window once, again after a 401."""
+        if self._token is None or refresh:
+            self._token = read_session_token(self.cfg.cdp_port)
+        return self._token
 
     def event(self, kind: str, **data: Any) -> None:
         self.events.write({"ts": utc_iso(), "type": kind, "phase": self.sampler.phase, **data})

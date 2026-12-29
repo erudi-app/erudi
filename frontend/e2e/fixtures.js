@@ -6,7 +6,8 @@
  *   worker, one app); each test is traced, and a failing test keeps its trace
  *   and a screenshot under test-results/.
  * - `api`: the backend the app runs (helpers/backendApi.js), the one the app
- *   log named last.
+ *   log named last, with the launch's session token read from the window.
+ * - `sessionToken`: that token (#89), for a spec that builds its own client.
  * - `controlDir`: the inference mock's control directory (helpers/mockControl.js).
  * - `backendLog`, automatic: a test fails on an ERROR or CRITICAL record the
  *   backend wrote since the previous test settled (the first test: since the
@@ -17,7 +18,7 @@
  *   fails on anything no test allowed.
  */
 import { chromium, expect, test as base } from "@playwright/test";
-import { createBackendApi } from "./helpers/backendApi";
+import { createBackendApi, readSessionToken } from "./helpers/backendApi";
 import { BackendLog, LogCursor, recordAllowedErrors } from "./helpers/backendLog";
 import { connectToApp } from "./helpers/cdp";
 import { currentBackendUrl, readE2eEnvironment } from "./helpers/environment";
@@ -80,10 +81,19 @@ export const test = base.extend({
     }
   },
 
+  // The launch's session token (#89): one per app launch, kept across a
+  // backend restart, so read once per worker from the window.
+  sessionToken: [
+    async ({ appConnection }, use) => {
+      await use(await readSessionToken(appConnection.page));
+    },
+    { scope: "worker" },
+  ],
+
   // The backend the app runs now: a backend restarted by an earlier test
   // (the inference engine switch) may answer on another port.
-  api: async ({ e2e }, use) => {
-    await use(createBackendApi(currentBackendUrl(e2e)));
+  api: async ({ e2e, sessionToken }, use) => {
+    await use(createBackendApi(currentBackendUrl(e2e), { sessionToken }));
   },
 
   controlDir: async ({ e2e }, use) => {
