@@ -47,7 +47,7 @@
     "toggleSettings": "Afficher ou masquer les réglages",
     "creativity": "Créativité",
     "diversity": "Diversité",
-    "customizePrompt": "Personnaliser les instructions",
+    "customizePrompt": "Personnaliser le prompt",
     "apply": "Appliquer",
     "tooltips": {
       "temperature": "Contrôle la créativité. Plus bas = ciblé, plus haut = créatif.",
@@ -136,7 +136,7 @@
     "instructions": {
       "label": "Instructions personnalisées",
       "help": "Définissez des instructions personnalisées qui guident les réponses de l'IA. Elles s'appliqueront à tous les messages de cette conversation.",
-      "placeholder": "Saisissez vos instructions système personnalisées ici...",
+      "placeholder": "Saisissez votre prompt système personnalisé ici...",
       "save": "Enregistrer les instructions"
     },
     "global": {
@@ -349,9 +349,9 @@
     "truncated": "(étapes précédentes omises)"
   },
   "prompt": {
-    "title": "Personnaliser les instructions système",
+    "title": "Personnaliser le prompt système",
     "description": "Définissez des instructions personnalisées qui guident les réponses de l'IA. Elles s'appliqueront à tous les messages de cette conversation.",
-    "placeholder": "Saisissez vos instructions système personnalisées ici...",
+    "placeholder": "Saisissez votre prompt système personnalisé ici...",
     "saveChanges": "Enregistrer les modifications"
   },
   "download": {
