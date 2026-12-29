@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, with_expression
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.agents.runner import ERROR_SENTINEL
@@ -72,6 +72,17 @@ def search_excerpt(text: str, query: str) -> str:
     return f"{'…' if left > 0 else ''}{excerpt}{'…' if right < len(flat) else ''}"
 
 
+def _last_activity():
+    """``Conversation.last_message_time`` in SQL: the newest message's
+    timestamp, else the creation time, for the conversation of the row."""
+    return func.coalesce(
+        select(func.max(Message.timestamp))
+        .where(Message.conversation_id == Conversation.id)
+        .scalar_subquery(),
+        Conversation.created_at,
+    )
+
+
 def _like_pattern(text: str) -> str:
     """``%text%`` with the user's ``\\``, ``%`` and ``_`` taken literally."""
     escaped = (
@@ -103,8 +114,13 @@ class ConversationRepository:
         """
         try:
             logger.debug("Retrieving all conversations")
+            # One statement: each row's last activity is computed with it, so
+            # no conversation's messages are loaded to list it.
             conversations = (
-                self.db.query(Conversation).filter(Conversation.ephemeral.is_(False)).all()
+                self.db.query(Conversation)
+                .options(with_expression(Conversation.listed_last_activity, _last_activity()))
+                .filter(Conversation.ephemeral.is_(False))
+                .all()
             )
             logger.debug(f"Retrieved {len(conversations)} conversations")
             return conversations
@@ -143,16 +159,10 @@ class ConversationRepository:
             in_a_message = exists().where(
                 and_(Message.conversation_id == Conversation.id, matching_message)
             )
-            # ``Conversation.last_message_time`` in SQL: the newest message's
-            # timestamp, else the creation time.
-            last_activity = func.coalesce(
-                select(func.max(Message.timestamp))
-                .where(Message.conversation_id == Conversation.id)
-                .scalar_subquery(),
-                Conversation.created_at,
-            )
+            last_activity = _last_activity()
             hits = (
                 self.db.query(Conversation)
+                .options(with_expression(Conversation.listed_last_activity, last_activity))
                 .filter(Conversation.ephemeral.is_(False))
                 .filter(or_(Conversation.name.ilike(pattern, escape=_LIKE_ESCAPE), in_a_message))
                 .order_by(last_activity.desc(), Conversation.id.desc())
