@@ -9,19 +9,32 @@ nothing runs, and the turn's recursion limit never applies: it is one model call
 
 ``ToolCallBound`` sits between the server's stream and LangChain
 (``Erudi_Chat_OpenAI._astream``). It holds each call back until its arguments
-are complete, then releases it whole, and asks for the stream to be cut on:
+parse as JSON, then releases it whole, and asks for the stream to be cut on:
 
 - a call already made in this completion (same tool, same arguments): the tools
   only read, so running it twice brings nothing;
 - a call past ``MAX_CALLS_PER_COMPLETION``: what is dropped is not lost, the
   model reads the results next and can call again;
-- arguments past ``MAX_ARGUMENT_CHARS`` without closing. LangChain repairs
-  partial JSON into a runnable call, which is why a call is held until complete:
-  a half-written one must not run.
+- arguments past ``MAX_ARGUMENT_CHARS`` without closing: the call is dropped,
+  never released. LangChain repairs partial JSON into a runnable call, which is
+  why the bound never releases a call it cut.
+
+A call whose arguments do not parse is still released as written when the
+server itself moves past it: the next call starts, or the completion ends (its
+length cap reached). That is the stock client's behaviour, LangChain repairing
+or rejecting the arguments, and the bound adds nothing to it.
 
 A server that reports its calls once the generation is over (all of them in one
-chunk, or with the finish reason: mlx_vlm.server) has nothing left to stop. The
-excess is dropped the same way and the stream is read to its end, usage included.
+chunk, or with the finish reason: mlx_vlm.server, whose calls carry an
+``index``) has nothing left to stop. The excess is dropped the same way and the
+stream is read to its end, usage included.
+
+The first call of a completion is named as soon as its name arrives (the
+narration before it is then known not to be the answer), and its arguments
+follow in a second chunk that LangChain merges with the first by ``index``.
+LangChain's OpenAI client drops a streamed call that has no ``index`` key, so
+every call that reaches the bound carries one; a call whose ``index`` is null
+is released whole, in one chunk, since nothing would join its two halves.
 
 It also recovers one call written as TEXT. Qwen2.5 sometimes opens its call with
 another token than ``<tool_call>``; the server then sees prose, and the raw JSON
@@ -49,8 +62,12 @@ CUT_WRITTEN_AS_TEXT = "call written as text"
 
 _CLOSING_TAG = "</tool_call>"
 # What an answer may open with and still be a call written as text: the token
-# Qwen2.5 writes for ``<tool_call>``, then a JSON object.
-_MAYBE_CALL = re.compile(r"\s*\u9046?\s*(?:\{.*)?", re.DOTALL)
+# Qwen2.5 writes for ``<tool_call>``, then an object whose first key is
+# ``"name"`` (its braces doubled as in #721), or the start of one. Any other
+# JSON (an answer the user asked for in JSON) goes out as it streams.
+_MAYBE_CALL = re.compile(
+    r'\s*\u9046?\s*(?:\{\{?\s*(?:"(?:n(?:a(?:m(?:e(?:".*)?)?)?)?)?)?)?', re.DOTALL
+)
 _OPENING = re.compile(r"\s*\u9046?\s*")
 
 
@@ -202,7 +219,13 @@ class ToolCallBound:
             return out + self._settle(call, generating)
         if generating and len(call.args) > MAX_ARGUMENT_CHARS:
             self._drop(call, CUT_ARGUMENTS, generating)
-        elif not call.settled and not self._seen and call.name and not call.announced:
+        elif (
+            not call.settled
+            and not self._seen
+            and call.name
+            and not call.announced
+            and call.index is not None
+        ):
             # The first call is named at once: what the model wrote before it
             # is then known to be narration, not the answer.
             out.append(self._chunk(call))

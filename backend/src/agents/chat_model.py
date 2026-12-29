@@ -750,15 +750,21 @@ def erudi_chat_openai_class():
                         yield out
                 else:
                     ready = bound.finish()
+            if bound.cut and not bound.kept:
+                # Nothing to run: the runner ends the turn and writes the record.
+                raise RunawayToolCallException(
+                    f"No complete tool call: {bound.cut}",
+                    reason=bound.cut,
+                    dropped=bound.dropped,
+                )
             if bound.dropped or bound.cut:
-                # The app degraded on its own: counts only, never the arguments.
+                # The app degraded on its own and the turn goes on with the
+                # calls kept: counts only, never the arguments.
                 logger.warning(
                     f"Tool calls of one model call bounded: "
                     f"reason={bound.cut or 'excess calls dropped'}, kept={bound.kept}, "
                     f"dropped={bound.dropped}, model={self.model_name}"
                 )
-            if bound.cut and not bound.kept:
-                raise RunawayToolCallException(f"No complete tool call: {bound.cut}")
             for out in ready + (bound.closing() if bound.cut else []):
                 yield out
 
@@ -973,7 +979,7 @@ def erudi_chat_openai_class():
                     budget_est = self._budget_estimate(messages, tools)
                     logger.info(
                         f"Model call: {self.call_log_label} hop={self._calls} "
-                        + ("cut" if bound.cut and bound.kept else "failed")
+                        + ("cut" if bound.cut else "failed")
                         + (f" est_prompt_tokens={est}" if est is not None else "")
                         + (f" est_budget_tokens={budget_est}" if budget_est is not None else "")
                     )

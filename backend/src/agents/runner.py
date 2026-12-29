@@ -3830,7 +3830,8 @@ class AgentRunner:
                         # client (``tool_call_bound``) and ends the same way.
                         logger.warning(
                             "%s: llm=%s, thread_id=%s",
-                            "Agent stopped inside a tool call that never ended"
+                            f"Agent stopped inside a tool call that never ended: "
+                            f"reason={exc.reason}, kept=0, dropped={exc.dropped}"
                             if isinstance(exc, RunawayToolCallException)
                             else f"Agent hit recursion limit ({AGENT_RECURSION_LIMIT}) "
                             f"-- likely a tool-call loop",

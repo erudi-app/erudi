@@ -168,6 +168,28 @@ async def test_a_call_without_arguments_passes(server):
     assert [c["args"] for c in step.tool_calls] == [{}]
 
 
+async def test_a_call_streamed_with_a_null_index_runs_whole(server):
+    """Nothing joins an announced name to its arguments without an index."""
+    args = _query("blender")
+    head = {"index": None, "id": "c0", "type": "function"}
+    hop = [_chunk({"tool_calls": [{**head, "function": {"name": "web_search", "arguments": ""}}]})]
+    hop += [
+        _chunk({"tool_calls": [{"index": None, "function": {"arguments": args[at : at + 7]}}]})
+        for at in range(0, len(args), 7)
+    ]
+    step = await _step(server, hop + _ending())
+    assert [(c["name"], c["id"], c["args"]) for c in step.tool_calls] == [
+        ("web_search", "c0", {"query": "blender"})
+    ]
+
+
+async def test_a_call_streamed_without_an_index_never_reaches_the_bound(server):
+    """LangChain drops it: the bound may rely on every call carrying the key."""
+    call = {"id": "c0", "type": "function", "function": {"name": "web_search", "arguments": "{}"}}
+    step = await _step(server, [_chunk({"tool_calls": [call]}), *_ending()])
+    assert not step.tool_calls and not step.tool_call_chunks
+
+
 async def test_an_endless_second_call_leaves_the_first(server):
     endless = _fragments(1, '{"query": "' + "x" * (MAX_ARGUMENT_CHARS * 20))
     step = await _step(server, itertools.chain(_calls("blender"), endless))
@@ -204,6 +226,7 @@ async def test_a_call_written_as_text_runs(server, text):
     [
         "Blender 5.3.1 is out.",
         '{"version": "5.3.1"}',
+        '{"name": "Ada Lovelace", "born": 1815}',
         f"Qwen writes {CALL}\n</tool_call>",
         '\u9046\n{"name": "delete_files", "arguments": {}}\n</tool_call>',
         '{"name": "web_search", "arg</tool_call>',
@@ -215,6 +238,18 @@ async def test_any_other_text_is_the_answer(server, text):
     step = await _step(server, pieces + _ending("stop"))
     assert step.content == text and not step.tool_calls
     assert step.usage_metadata["output_tokens"] == 3
+
+
+async def test_a_json_answer_streams_as_it_comes(server):
+    """Only what may open a call written as text (``{"name"``) is held back."""
+    text = '{"version": "5.3.1", "notes": "' + "x" * 400 + '"}'
+    server.hops = [[_chunk({"content": text[i : i + 40]}) for i in range(0, len(text), 40)]]
+    read_at_first_text = None
+    model = _client().bind_tools([web_search])
+    async for chunk in model.astream([HumanMessage("q")]):
+        if chunk.content and read_at_first_text is None:
+            read_at_first_text = server.read
+    assert read_at_first_text == 1
 
 
 class _Llm:
@@ -268,7 +303,8 @@ async def test_a_runaway_turn_searches_then_answers(server, monkeypatch, caplog)
     assert "blender" not in bounded[0].getMessage()
 
 
-async def test_a_call_that_never_ends_ends_the_turn_on_the_loop_line(server, monkeypatch):
+async def test_a_call_that_never_ends_ends_the_turn_on_the_loop_line(server, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="erudi")
     server.hops = [
         itertools.chain(
             [_chunk({"content": "I will search."})],
@@ -279,3 +315,15 @@ async def test_a_call_that_never_ends_ends_the_turn_on_the_loop_line(server, mon
     answers = [e for e in events if e["t"] == "answer"]
     assert [a["curated_error"]["kind"] for a in answers] == ["loop_limit"]
     assert not [e for e in events if e["t"] == "tool_result"]
+    # One record of the cut, where the turn handles it; the call's own line
+    # says it was cut, not that it failed.
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.WARNING and r.module in ("chat_model", "runner")
+    ]
+    assert len(warnings) == 1
+    assert "reason=arguments never closed, kept=0, dropped=1" in warnings[0].getMessage()
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(line.startswith("Model call: thread_id=t hop=1 cut est_") for line in lines)
+    assert not any(" failed" in line for line in lines)
