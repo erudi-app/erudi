@@ -144,16 +144,40 @@ def test_backfill_completes_installed_rows(test_db_session, tmp_path):
     dropped = _installed("Qwen/Qwen3-30B-A3B", str(mlx_dir))
     community = _installed("mlx-community/Qwen3-4B-4bit", str(mlx_dir))
     unreadable = _installed("Qwen/Qwen2-7B", str(tmp_path / "missing"))
-    db.add_all([legacy, dropped, community, unreadable])
+    # A gated base behind a GGUF quant: copied facts without an architecture.
+    gated = _installed(
+        "Qwen/Qwen3-30B-A3B-Instruct-2507", str(mlx_dir), {"base_repo": "x", "moe": None}
+    )
+    # Weights gone, but the name states experts.
+    named = _installed("Qwen/Qwen3-235B-A22B", str(tmp_path / "missing"))
+    db.add_all([legacy, dropped, community, unreadable, gated, named])
     db.commit()
 
-    assert backfill_local_catalog_facts(db) == 2
+    assert backfill_local_catalog_facts(db) == 4
 
     assert legacy.catalog_facts["base_repo"] == "Qwen/Qwen3-4B"
     assert legacy.catalog_facts["downloads"] == 100
     assert dropped.catalog_facts == {"base_repo": "Qwen/Qwen3-30B-A3B", "moe": True}
     assert community.catalog_facts is None
     assert unreadable.catalog_facts is None
+    assert gated.catalog_facts["moe"] is True
+    assert named.catalog_facts == {"base_repo": "Qwen/Qwen3-235B-A22B", "moe": True}
+    # Every row it could complete is complete: a second boot writes nothing.
+    assert backfill_local_catalog_facts(db) == 0
+
+
+def test_a_failing_update_rule_leaves_the_list_served(client, test_db_session, monkeypatch):
+    from src.domains.llms import updates
+
+    row = _installed("Qwen/Qwen3-4B", "/models/1", {"base_repo": "Qwen/Qwen3-4B", "moe": False})
+    test_db_session.add(row)
+    test_db_session.commit()
+
+    def broken(*_args):
+        raise TypeError("unexpected facts")
+
+    monkeypatch.setattr(updates, "compute_updates", broken)
+    assert _local_by_id(client)[row.id]["update"] == {"state": "none", "target": None}
 
 
 def test_moe_from_local_artifact_reads_a_gguf_header(tmp_path, monkeypatch):

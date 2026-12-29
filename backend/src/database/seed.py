@@ -1391,6 +1391,19 @@ class Startup_Initializer:
         return True
 
 
+def _keep_known_architecture(old: Any, new: Dict[str, Any]) -> Dict[str, Any]:
+    """``new`` facts, with ``old``'s architecture when ``new`` could not read it
+    for the same base repository."""
+    if (
+        isinstance(old, dict)
+        and new.get("moe") is None
+        and old.get("moe") is not None
+        and old.get("base_repo") == new.get("base_repo")
+    ):
+        return {**new, "moe": old["moe"]}
+    return new
+
+
 # ============ Main Database Seeder (Facade) ============
 
 
@@ -1548,6 +1561,10 @@ class Database_Seeder:
                     # boot). Fresh rows carrying a REAL category still propagate.
                     if field in self._PRESERVE_ON_NONE and value is None:
                         continue
+                    # A build that could not read a config this time (a
+                    # transient Hub error) does not erase a known architecture.
+                    if field == "catalog_facts":
+                        value = _keep_known_architecture(current.catalog_facts, value)
                     setattr(current, field, value)
                 updated += 1
 

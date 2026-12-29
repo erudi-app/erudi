@@ -84,7 +84,8 @@ def dict_to_llm(entry: Dict[str, Any]) -> Llm:
         artifact_size_bytes=entry.get("artifact_size_bytes"),
         # Snapshots built before the catalog facts carry none (key absent or
         # null). None = no facts: the reconcile keeps a row's existing facts,
-        # and an installed model of that base reads the Update state "none".
+        # and a line no catalog row with facts lists reads the Update state
+        # "none" on its installed models.
         catalog_facts=entry.get("catalog_facts"),
     )
 

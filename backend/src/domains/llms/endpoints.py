@@ -126,7 +126,7 @@ from src.domains.llms.schemas import (
     ConversationDefaultsUpdate,
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
-from src.domains.llms.updates import compute_updates
+from src.domains.llms.updates import update_states
 from src.domains.llms.download_errors import (
     HOSTILE_DOWNLOAD_CODES,
     REFUSED_DOWNLOAD_CODES,
@@ -691,7 +691,7 @@ async def get_local_llms(
     """
     # Read-only operation, no commit needed
     llms = llm_repo.get_all_local()
-    updates = compute_updates(db, llms)
+    updates = update_states(db, llms)
     return [
         LocalLLMResponse.model_validate(llm).model_copy(
             update={"update": UpdateStatusResponse.model_validate(updates[llm.id])}

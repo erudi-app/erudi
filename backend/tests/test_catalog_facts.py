@@ -78,6 +78,9 @@ CASES = [
     ("nvidia/Nemotron-Mini-4B-Instruct", 16, A, "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"),
     ("nvidia/Llama-3.1-Nemotron-Nano-8B-v1", 16, A, "nvidia/NVIDIA-Nemotron-Nano-9B-v2"),
     ("openai/gpt-oss-20b", 16, U, None),
+    # Undated Hunyuan-7B-Instruct (2025-07) is newer than -0124 (2025-01), which is
+    # never offered; Hy3 and Hy4 are far too big.
+    ("tencent/Hunyuan-7B-Instruct", 16, N, None),
     # A preview updates to its final release.
     ("tencent/Hy3-preview", 512, A, "tencent/Hy3"),
     ("XiaomiMiMo/MiMo-7B-RL", 16, A, "XiaomiMiMo/MiMo-7B-RL-0530"),
@@ -97,6 +100,7 @@ def _candidate(row):
         artifact_size_bytes=row["artifact_size_bytes"],
         multimodal=row["multimodal"],
         downloads=row["downloads"],
+        release_date=row["release_date"],
     )
 
 
@@ -170,6 +174,27 @@ def test_unknown_architecture_is_never_a_target_and_never_judged():
     assert update_target(dense, [unknown], lambda _c: True).state == N
 
 
+def test_a_catalog_that_does_not_list_the_line_knows_nothing():
+    me = Candidate(base_repo="Qwen/Qwen3-4B", moe=False, params_total_b=4.0)
+    assert update_target(me, [], lambda _c: True).state == X
+    gemma = Candidate(base_repo="google/gemma-4-E4B-it", moe=False)
+    assert update_target(me, [gemma], lambda _c: True).state == X
+    assert update_target(me, [me], lambda _c: True).state == U
+
+
+def test_an_older_dated_checkpoint_is_not_newer():
+    undated = Candidate(
+        base_repo="tencent/Hunyuan-7B-Instruct", moe=False, release_date="2025-07-30T10:00:00Z"
+    )
+    dated = Candidate(
+        base_repo="tencent/Hunyuan-7B-Instruct-0124",
+        moe=False,
+        release_date="2025-01-24T10:00:00+00:00",
+    )
+    assert update_target(undated, [undated, dated], lambda _c: True).state == U
+    assert update_target(dated, [undated, dated], lambda _c: True).target == undated
+
+
 def test_outside_the_families_reads_none():
     for repo in ("microsoft/Phi-4", "mlx-community/Qwen3-4B-4bit", "nvidia/Cosmos-Reason1-7B"):
         assert update_target(Candidate(base_repo=repo, moe=False), [], lambda _c: True).state == X
@@ -194,6 +219,11 @@ def test_outside_the_families_reads_none():
         ("ibm-granite/granite-docling-258M", "granite", "vision", None, None, False),
         ("ibm-granite/granite-4.0-h-small", "granite", "general", (4,), None, False),
         ("tencent/Hy3-preview", "hy", "general", (3,), None, True),
+        ("deepseek-ai/DeepSeek-V3.2-Exp", "deepseek-v", "general", (3, 2), None, True),
+        ("tencent/Hunyuan-MT-7B", "hy", "translation", (1,), None, False),
+        ("nvidia/Nemotron-4-Mini-Hindi-4B-Instruct", "nemotron-4", "general", (4,), None, False),
+        ("nvidia/Llama-3_3-Nemotron-Super-49B-v1_5", "nemotron", "general", (1, 5), None, False),
+        ("meta-models/Muse-Glimmer-2", "muse", "general", (2,), None, False),
         ("tencent/Hunyuan-7B-Instruct", "hy", "general", (1,), None, False),
         (
             "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
@@ -231,6 +261,7 @@ def test_a_preview_sorts_before_its_release_and_4_0_equals_4():
         ("mistralai/Mixtral-8x7B-Instruct-v0.1", 56.0, False, True),
         ("google/functiongemma-270m-it", 0.27, True, False),
         ("tencent/Hunyuan-A13B-Instruct", None, True, True),
+        ("ibm-granite/granite-3.1-3b-a800m-instruct", 3.0, True, True),
     ],
 )
 def test_the_size_a_name_states(repo, size, total, moe_in_name):

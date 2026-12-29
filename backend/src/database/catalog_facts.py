@@ -46,7 +46,11 @@ FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     ("zai-org", "GLM", r"glm"),
     ("moonshotai", "Kimi", r"^kimi"),
     ("MiniMaxAI", "MiniMax", r"^minimax"),
-    ("mistralai", "Mistral", r"^(mistral|ministral|magistral|devstral|mixtral|codestral|pixtral)"),
+    (
+        "mistralai",
+        "Mistral",
+        r"^(mistral|ministral|magistral|devstral|mixtral|codestral|pixtral|voxtral|leanstral)",
+    ),
     ("google", "Gemma", r"gemma"),
     ("meta-llama", "Llama", r"llama|prompt-guard"),
     ("Amazon-FMR", "Amazon Ergo", r"^ergo"),
@@ -70,7 +74,8 @@ KIND_VISION = "vision"
 KINDS: Tuple[Tuple[str, str], ...] = (
     ("pretrained", r"(^|-)(base|pretrain|pretrained|pt)(-|$)"),
     ("distill", r"distill|-qwen3-\d|r1-0528-qwen"),
-    ("guard", r"guard|shield|safeguard|safety"),
+    ("guard", r"guard|shield|safeguard|safety|reward"),
+    ("translation", r"(^|-)mt(-|$)|translat"),
     ("medical", r"^med|medgemma|cellgemma"),
     ("function", r"function"),
     ("agent", r"autoglm|phone|webvia|ui2code|agentworld|webworld|kimi-dev"),
@@ -96,12 +101,13 @@ _SIZE = re.compile(r"(?<![a-z0-9.])(e?)(\d+(?:\.\d+)?)([bmt])(?:-?a(\d+(?:\.\d+)
 _EXPERT_SIZE = re.compile(r"(?<![a-z0-9.])(\d+)x(\d+(?:\.\d+)?)b(?![a-z0-9])")
 # A name that states experts: ``-a3b`` (active count), ``-16e`` (expert count),
 # ``8x7b``. The publisher's own naming, read when the config cannot be.
-_MOE_IN_NAME = re.compile(r"(^|-)a\d+(\.\d+)?b(-|$)|-\d+e(-|$)|\d+x\d+(\.\d+)?b")
+_MOE_IN_NAME = re.compile(r"(^|-)a\d+(\.\d+)?[bm](-|$)|-\d+e(-|$)|\d+x\d+(\.\d+)?b")
 # A release suffix: ``2507`` (YYMM) or ``0528`` (MMDD). A line uses one format.
 _DATE = re.compile(r"(?<![0-9.])(2[0-9](?:0[1-9]|1[0-2])|(?:0[1-9]|1[0-2])[0-3][0-9])(?![0-9])")
 _YYMM = re.compile(r"2[0-9](0[1-9]|1[0-2])")
-_PREVIEW = re.compile(r"(^|-)preview(-|$)")
-_THINKING = re.compile(r"(^|-)(thinking|reasoning)(-|$)")
+# A preview or an experimental release: never a target.
+_PREVIEW = re.compile(r"(^|-)(preview|exp)(-|$)")
+_THINKING = re.compile(r"thinking|reasoning")
 _SIZE_UNIT = {"b": 1.0, "m": 1e-3, "t": 1e3}
 
 
@@ -191,9 +197,13 @@ def _parse_line(family: str, n: str) -> Tuple[str, Optional[Tuple[int, ...]]]:
         m = re.search(r"ergo-(\d+(?:\.\d+)?)(?=-|$)", n)
         return "ergo", _version(m.group(1)) if m else (1,)
     if family == "Meta Muse":
-        m = re.search(r"muse-[a-z]+-(\d+(?:\.\d+)?)(?=-)", n)
+        m = re.search(r"muse-[a-z]+-(\d+(?:\.\d+)?)(?=-|$)", n)
         return "muse", _version(m.group(1)) if m else (1,)
     if family == "NVIDIA Nemotron":
+        # Nemotron-4 (2024: 340B, Mini-Hindi) predates Nemotron 3 and 3.5 (2026):
+        # its own line, never compared with them.
+        if re.match(r"nemotron-4-", n):
+            return "nemotron-4", (4,)
         m = re.search(r"nemotron-(\d+(?:\.\d+)?)(?=-|$)", n)
         if m:
             return "nemotron", _version(m.group(1))
@@ -272,7 +282,8 @@ def _name_size(n: str) -> Tuple[Optional[float], bool, bool]:
 def derive_lineage(repo: str) -> Lineage:
     """The name facts of ``repo`` (``org/name``)."""
     org, _, name = (repo or "").partition("/")
-    n = name.lower().replace("_", "-")
+    # ``v1_5`` and ``3_3`` are versions: an underscore between digits is a dot.
+    n = re.sub(r"(?<=\d)_(?=\d)", ".", name.lower()).replace("_", "-")
     size_b, size_is_total, moe_in_name = _name_size(n)
     rule = _FAMILY_BY_ORG.get(org)
     if not name or rule is None or not re.search(rule[1], n):
@@ -457,6 +468,38 @@ def _size_key(ratio: float, size: float) -> Tuple[float, float]:
     return (round(distance, 2) if distance > _SAME_SIZE_LOG else 0.0, -size)
 
 
+def is_newer(candidate: Candidate, installed: Candidate) -> bool:
+    """Whether ``candidate`` is a later release than ``installed`` of one line.
+
+    A higher version is newer. Within one version, two checkpoints with the
+    same release suffix are one release (``-Instruct-2507`` and
+    ``-Thinking-2507``), except that the final release follows its preview;
+    otherwise the creation dates decide when both are known (an ``MMDD``
+    suffix carries no year, and ``Hunyuan-7B-Instruct-0124`` predates the
+    undated ``Hunyuan-7B-Instruct``), else the suffixes do.
+    """
+    a, b = candidate.lineage, installed.lineage
+    if a.version != b.version:
+        return a.version > b.version
+    if (a.date or 0) == (b.date or 0):
+        return b.preview and not a.preview
+    mine, theirs = _day(installed), _day(candidate)
+    if mine and theirs and mine != theirs:
+        return theirs > mine
+    return (a.date or 0) > (b.date or 0)
+
+
+def _day(c: Candidate) -> str:
+    """The creation time, to the second, of an ISO-8601 string (the Hub writes
+    ``...000Z``, ``isoformat`` writes ``+00:00``: both are UTC)."""
+    return (c.release_date or "")[:19]
+
+
+def _release_order(c: Candidate) -> Tuple[Any, ...]:
+    f = c.lineage
+    return (f.version, _day(c), f.date or 0, 0 if f.preview else 1)
+
+
 def update_target(
     installed: Candidate,
     catalog: Iterable[Candidate],
@@ -465,54 +508,58 @@ def update_target(
 ) -> UpdateVerdict:
     """The Update state of ``installed`` against the catalog base rows.
 
-    A target is a newer generation of the same family, line, kind and
-    architecture (a dense model never moves to a mixture of experts, nor the
-    reverse); a vision model may also move to a general model that is itself
-    multimodal. Never a preview. Its size lies within ``SIZE_WINDOW`` of the
-    installed model's, and it fits the computer (``fits``). The newest
-    generation that has one wins; within it the closest size, the larger on a
+    A target is a newer release (``is_newer``) of the same family, line, kind
+    and architecture (a dense model never moves to a mixture of experts, nor
+    the reverse); a vision model may also move to a general model that is
+    itself multimodal. Never a preview. Its size lies within ``SIZE_WINDOW`` of
+    the installed model's, and it fits the computer (``fits``). The newest
+    release that has one wins; within it the closest size, the larger on a
     tie; then the checkpoint matching ``prefer_thinking`` (``None``: no
     preference), then the most downloaded.
 
-    States: ``available`` (with the target); ``up_to_date`` (no newer release of
-    the family, line and kind, whatever its architecture); ``no_fit`` (newer
-    releases exist, but none of the same architecture and a close size fits);
-    ``none`` (outside the retained families, a generation the name does not
-    state, or newer releases exist and the installed architecture is unknown).
-    A row whose architecture is unknown counts as a newer release, never as a
-    target.
+    States: ``available`` (with the target); ``up_to_date`` (the catalog lists
+    the model's line, and no newer release of its family, line and kind,
+    whatever the architecture); ``no_fit`` (newer releases exist, but none of
+    the same architecture and a close size fits); ``none`` (outside the
+    retained families, a generation the name does not state, a line the
+    catalog does not list, or newer releases exist and the installed
+    architecture is unknown). A row whose architecture is unknown counts as a
+    newer release, never as a target.
     """
     me = installed.lineage
-    if me.family is None:
-        return UpdateVerdict(STATE_NONE)
-    if me.generation_key is None:
+    if me.family is None or me.generation_key is None:
         return UpdateVerdict(STATE_NONE)
     kinds = {me.kind} | ({KIND_GENERAL} if me.kind == KIND_VISION else set())
+    line_listed = False
     any_newer = False
     newer: Dict[Tuple[Any, ...], List[Candidate]] = {}
     for c in catalog:
-        if c.base_repo == installed.base_repo:
-            continue
         f = c.lineage
-        key = f.generation_key
-        if f.family != me.family or f.line != me.line or key is None or f.preview:
+        if f.family != me.family or f.line != me.line or f.generation_key is None:
             continue
-        if f.kind not in kinds or key <= me.generation_key:
+        line_listed = True
+        if c.base_repo == installed.base_repo or f.preview or f.kind not in kinds:
             continue
         if f.kind != me.kind and not c.multimodal:  # vision -> general: multimodal only
             continue
+        if not is_newer(c, installed):
+            continue
         any_newer = True
         if installed.moe is not None and c.moe == installed.moe:
-            newer.setdefault(key, []).append(c)
+            newer.setdefault(f.generation_key, []).append(c)
+    if not line_listed:
+        # A catalog without this line (or without facts) knows nothing of it.
+        return UpdateVerdict(STATE_NONE)
     if not any_newer:
         return UpdateVerdict(STATE_UP_TO_DATE)
     if installed.moe is None:
         return UpdateVerdict(STATE_NONE)
     my_size = installed.compare_size()
     low, high = SIZE_WINDOW
-    for gen in sorted(newer, reverse=True):
+    ordered = sorted(newer.values(), key=lambda g: max(_release_order(c) for c in g), reverse=True)
+    for group in ordered:
         ranked = []
-        for c in newer[gen]:
+        for c in group:
             size = c.compare_size()
             if not size or not my_size:
                 continue

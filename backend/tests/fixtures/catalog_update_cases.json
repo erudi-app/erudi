@@ -1,5 +1,5 @@
 {
- "_source": "Recorded 29/12/2026 from the Hugging Face Hub: the base rows of the 18/11 bundled snapshots (gguf artifact size), the chat repos of the six orgs the catalog build adds, and Qwen3.5-27B / Qwen3.5-35B-A3B / Qwen4-35B-A3B. Per row: safetensors.total, pipeline_tag, downloads and config.json (the mlx quant's config for a gated base).",
+ "_source": "Recorded 29/12/2026 from the Hugging Face Hub: the base rows of the 18/11 bundled snapshots (gguf artifact size), the chat repos of the six orgs the catalog build adds, and Qwen3.5-27B / Qwen3.5-35B-A3B / Qwen4-35B-A3B. Per row: safetensors.total, pipeline_tag, downloads, createdAt and config.json (the mlx quant's config for a gated base).",
  "catalog": [
   {
    "artifact_size_bytes": 491417792,
@@ -8,7 +8,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.49,
-   "params_total_b": 0.494
+   "params_total_b": 0.494,
+   "release_date": "2024-09-16T11:52:46.000Z"
   },
   {
    "artifact_size_bytes": 1117338496,
@@ -17,7 +18,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.54,
-   "params_total_b": 1.544
+   "params_total_b": 1.544,
+   "release_date": "2024-09-17T14:10:29.000Z"
   },
   {
    "artifact_size_bytes": 2104946584,
@@ -26,7 +28,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.09,
-   "params_total_b": 3.086
+   "params_total_b": 3.086,
+   "release_date": "2024-09-17T14:08:52.000Z"
   },
   {
    "artifact_size_bytes": 4683092169,
@@ -35,7 +38,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.62,
-   "params_total_b": 7.616
+   "params_total_b": 7.616,
+   "release_date": "2024-09-16T11:55:40.000Z"
   },
   {
    "artifact_size_bytes": 8988129638,
@@ -44,7 +48,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 14.77,
-   "params_total_b": 14.77
+   "params_total_b": 14.77,
+   "release_date": "2024-11-06T07:49:46.000Z"
   },
   {
    "artifact_size_bytes": 4683092876,
@@ -53,7 +58,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.62,
-   "params_total_b": 7.616
+   "params_total_b": 7.616,
+   "release_date": "2024-09-17T13:38:49.000Z"
   },
   {
    "artifact_size_bytes": 6037239533,
@@ -62,7 +68,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.29,
-   "params_total_b": 8.292
+   "params_total_b": 8.292,
+   "release_date": "2025-01-26T09:26:37.000Z"
   },
   {
    "artifact_size_bytes": 639466546,
@@ -71,7 +78,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.75,
-   "params_total_b": 0.752
+   "params_total_b": 0.752,
+   "release_date": "2025-04-27T03:40:08.000Z"
   },
   {
    "artifact_size_bytes": 1834445939,
@@ -80,7 +88,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 2.03,
-   "params_total_b": 2.032
+   "params_total_b": 2.032,
+   "release_date": "2025-04-27T03:41:05.000Z"
   },
   {
    "artifact_size_bytes": 9001774074,
@@ -89,7 +98,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 14.77,
-   "params_total_b": 14.768
+   "params_total_b": 14.768,
+   "release_date": "2025-04-27T03:42:45.000Z"
   },
   {
    "artifact_size_bytes": 19762170138,
@@ -98,7 +108,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 32.76,
-   "params_total_b": 32.762
+   "params_total_b": 32.762,
+   "release_date": "2025-04-27T03:52:59.000Z"
   },
   {
    "artifact_size_bytes": 2497301444,
@@ -107,7 +118,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 4.02,
-   "params_total_b": 4.022
+   "params_total_b": 4.022,
+   "release_date": "2025-04-27T03:41:29.000Z"
   },
   {
    "artifact_size_bytes": 2497284456,
@@ -116,7 +128,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 4.02,
-   "params_total_b": 4.022
+   "params_total_b": 4.022,
+   "release_date": "2025-08-05T10:58:03.000Z"
   },
   {
    "artifact_size_bytes": 2497284456,
@@ -125,7 +138,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 4.02,
-   "params_total_b": 4.022
+   "params_total_b": 4.022,
+   "release_date": "2025-08-05T11:02:27.000Z"
   },
   {
    "artifact_size_bytes": 5027804677,
@@ -134,7 +148,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.19,
-   "params_total_b": 8.191
+   "params_total_b": 8.191,
+   "release_date": "2025-04-27T03:42:21.000Z"
   },
   {
    "artifact_size_bytes": 18632190232,
@@ -143,7 +158,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 30.53,
-   "params_total_b": 30.532
+   "params_total_b": 30.532,
+   "release_date": "2025-07-31T07:04:55.000Z"
   },
   {
    "artifact_size_bytes": 48411000124,
@@ -152,7 +168,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 79.67,
-   "params_total_b": 79.674
+   "params_total_b": 79.674,
+   "release_date": "2026-01-30T15:08:18.000Z"
   },
   {
    "artifact_size_bytes": 48411003482,
@@ -161,7 +178,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 81.32,
-   "params_total_b": 81.325
+   "params_total_b": 81.325,
+   "release_date": "2025-09-09T15:40:56.000Z"
   },
   {
    "artifact_size_bytes": 3787443876,
@@ -170,7 +188,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.44,
-   "params_total_b": 4.438
+   "params_total_b": 4.438,
+   "release_date": "2025-10-11T07:23:22.000Z"
   },
   {
    "artifact_size_bytes": 6939114066,
@@ -179,7 +198,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.77,
-   "params_total_b": 8.767
+   "params_total_b": 8.767,
+   "release_date": "2025-10-11T07:23:39.000Z"
   },
   {
    "artifact_size_bytes": 734852640,
@@ -188,7 +208,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 0.87,
-   "params_total_b": 0.873
+   "params_total_b": 0.873,
+   "release_date": "2026-02-28T23:57:01.000Z"
   },
   {
    "artifact_size_bytes": 529307242,
@@ -197,7 +218,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 0.87,
-   "params_total_b": 0.873
+   "params_total_b": 0.873,
+   "release_date": "2026-02-28T23:57:45.000Z"
   },
   {
    "artifact_size_bytes": 1942184304,
@@ -206,7 +228,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 2.27,
-   "params_total_b": 2.274
+   "params_total_b": 2.274,
+   "release_date": "2026-02-28T23:56:16.000Z"
   },
   {
    "artifact_size_bytes": 1270811454,
@@ -215,7 +238,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 2.27,
-   "params_total_b": 2.274
+   "params_total_b": 2.274,
+   "release_date": "2026-02-28T23:57:23.000Z"
   },
   {
    "artifact_size_bytes": 3383086320,
@@ -224,7 +248,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.66,
-   "params_total_b": 4.66
+   "params_total_b": 4.66,
+   "release_date": "2026-02-27T14:45:03.000Z"
   },
   {
    "artifact_size_bytes": 6548752592,
@@ -233,7 +258,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 9.65,
-   "params_total_b": 9.653
+   "params_total_b": 9.653,
+   "release_date": "2026-02-27T12:58:26.000Z"
   },
   {
    "artifact_size_bytes": 17478548504,
@@ -242,7 +268,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 27.78,
-   "params_total_b": 27.781
+   "params_total_b": 27.781,
+   "release_date": "2026-04-21T07:50:43.000Z"
   },
   {
    "artifact_size_bytes": 22069583640,
@@ -251,7 +278,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 35.95,
-   "params_total_b": 35.952
+   "params_total_b": 35.952,
+   "release_date": "2026-04-15T05:59:19.000Z"
   },
   {
    "artifact_size_bytes": 17741864058,
@@ -260,7 +288,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 27.78,
-   "params_total_b": 27.781
+   "params_total_b": 27.781,
+   "release_date": "2026-08-05T08:22:59.000Z"
   },
   {
    "artifact_size_bytes": 4597832673,
@@ -269,7 +298,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 180.0,
-   "params_total_b": 180.0
+   "params_total_b": 180.0,
+   "release_date": "2026-08-24T08:24:59.000Z"
   },
   {
    "artifact_size_bytes": 484226541,
@@ -278,7 +308,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.75,
-   "params_total_b": 0.752
+   "params_total_b": 0.752,
+   "release_date": "2025-09-23T11:35:17.000Z"
   },
   {
    "artifact_size_bytes": 5027790302,
@@ -287,7 +318,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.19,
-   "params_total_b": 8.191
+   "params_total_b": 8.191,
+   "release_date": "2025-09-23T11:40:09.000Z"
   },
   {
    "artifact_size_bytes": 10364424756,
@@ -296,7 +328,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 15.71,
-   "params_total_b": 15.706
+   "params_total_b": 15.706,
+   "release_date": "2024-06-14T06:23:33.000Z"
   },
   {
    "artifact_size_bytes": 404430241611,
@@ -305,7 +338,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 684.49,
-   "params_total_b": 684.49
+   "params_total_b": 684.49,
+   "release_date": "2025-01-20T03:46:07.000Z"
   },
   {
    "artifact_size_bytes": 404941942466,
@@ -314,7 +348,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 684.53,
-   "params_total_b": 684.49
+   "params_total_b": 684.49,
+   "release_date": "2025-05-28T09:46:42.000Z"
   },
   {
    "artifact_size_bytes": 5027787102,
@@ -323,7 +358,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.19,
-   "params_total_b": 8.191
+   "params_total_b": 8.191,
+   "release_date": "2025-05-29T11:07:47.000Z"
   },
   {
    "artifact_size_bytes": 4920740526,
@@ -332,7 +368,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.03,
-   "params_total_b": 8.03
+   "params_total_b": 8.03,
+   "release_date": "2025-01-20T09:09:42.000Z"
   },
   {
    "artifact_size_bytes": 1117324726,
@@ -341,7 +378,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.78,
-   "params_total_b": 1.777
+   "params_total_b": 1.777,
+   "release_date": "2025-01-20T09:04:18.000Z"
   },
   {
    "artifact_size_bytes": 8988114158,
@@ -350,7 +388,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 14.77,
-   "params_total_b": 14.77
+   "params_total_b": 14.77,
+   "release_date": "2025-01-20T09:18:27.000Z"
   },
   {
    "artifact_size_bytes": 19851339758,
@@ -359,7 +398,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 32.76,
-   "params_total_b": 32.764
+   "params_total_b": 32.764,
+   "release_date": "2025-01-20T09:19:00.000Z"
   },
   {
    "artifact_size_bytes": 4683077414,
@@ -368,7 +408,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.62,
-   "params_total_b": 7.616
+   "params_total_b": 7.616,
+   "release_date": "2025-01-20T09:16:14.000Z"
   },
   {
    "artifact_size_bytes": 10364422978,
@@ -377,7 +418,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 15.71,
-   "params_total_b": 15.706
+   "params_total_b": 15.706,
+   "release_date": "2024-05-15T05:34:09.000Z"
   },
   {
    "artifact_size_bytes": 404430220795,
@@ -386,7 +428,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 684.49,
-   "params_total_b": 684.49
+   "params_total_b": 684.49,
+   "release_date": "2024-12-25T12:52:23.000Z"
   },
   {
    "artifact_size_bytes": 404430196357,
@@ -395,7 +438,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 684.53,
-   "params_total_b": 684.49
+   "params_total_b": 684.49,
+   "release_date": "2025-03-24T09:28:22.000Z"
   },
   {
    "artifact_size_bytes": 365713692765,
@@ -404,7 +448,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 763.21,
-   "params_total_b": 763.205
+   "params_total_b": 763.205,
+   "release_date": "2026-09-10T02:17:58.000Z"
   },
   {
    "artifact_size_bytes": 9920152171,
@@ -413,7 +458,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 763.21,
-   "params_total_b": 763.205
+   "params_total_b": 763.205,
+   "release_date": "2026-10-17T02:40:38.000Z"
   },
   {
    "artifact_size_bytes": 4227646102,
@@ -422,7 +468,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 6.91,
-   "params_total_b": 6.91
+   "params_total_b": 6.91,
+   "release_date": "2024-01-25T15:51:02.000Z"
   },
   {
    "artifact_size_bytes": 1118522883,
@@ -431,7 +478,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 1.98,
-   "params_total_b": 1.975
+   "params_total_b": 1.975,
+   "release_date": "2024-03-07T06:46:08.000Z"
   },
   {
    "artifact_size_bytes": 4155211674,
@@ -440,7 +488,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 7.34,
-   "params_total_b": 7.344
+   "params_total_b": 7.344,
+   "release_date": "2024-03-07T06:14:29.000Z"
   },
   {
    "artifact_size_bytes": 9298727203,
@@ -449,7 +498,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 16.15,
-   "params_total_b": 16.148
+   "params_total_b": 16.148,
+   "release_date": "2024-12-13T09:01:03.000Z"
   },
   {
    "artifact_size_bytes": 542851128,
@@ -458,7 +508,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.27,
-   "params_total_b": 0.268
+   "params_total_b": 0.268,
+   "release_date": "2025-10-08T17:33:31.000Z"
   },
   {
    "artifact_size_bytes": 1630278218,
@@ -467,7 +518,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 2.51,
-   "params_total_b": 2.506
+   "params_total_b": 2.506,
+   "release_date": "2024-03-26T22:40:36.000Z"
   },
   {
    "artifact_size_bytes": 5329765915,
@@ -476,7 +528,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.54,
-   "params_total_b": 8.538
+   "params_total_b": 8.538,
+   "release_date": "2024-03-26T22:40:00.000Z"
   },
   {
    "artifact_size_bytes": 16645390738,
@@ -485,7 +538,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 27.23,
-   "params_total_b": 27.227
+   "params_total_b": 27.227,
+   "release_date": "2024-06-24T08:05:04.000Z"
   },
   {
    "artifact_size_bytes": 1708589675,
@@ -494,7 +548,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 2.61,
-   "params_total_b": 2.614
+   "params_total_b": 2.614,
+   "release_date": "2024-07-16T10:51:39.000Z"
   },
   {
    "artifact_size_bytes": 1710970491,
@@ -503,7 +558,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 2.61,
-   "params_total_b": 2.614
+   "params_total_b": 2.614,
+   "release_date": "2024-09-25T13:30:02.000Z"
   },
   {
    "artifact_size_bytes": 5761065481,
@@ -512,7 +568,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 9.24,
-   "params_total_b": 9.242
+   "params_total_b": 9.242,
+   "release_date": "2024-06-24T08:05:41.000Z"
   },
   {
    "artifact_size_bytes": 1495255947,
@@ -521,7 +578,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 2.51,
-   "params_total_b": 2.506
+   "params_total_b": 2.506,
+   "release_date": "2024-02-08T13:23:59.000Z"
   },
   {
    "artifact_size_bytes": 8154779942,
@@ -530,7 +588,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 12.19,
-   "params_total_b": 12.187
+   "params_total_b": 12.187,
+   "release_date": "2025-03-01T19:11:34.000Z"
   },
   {
    "artifact_size_bytes": 806062811,
@@ -539,7 +598,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.0,
-   "params_total_b": 1.0
+   "params_total_b": 1.0,
+   "release_date": "2025-03-10T12:09:00.000Z"
   },
   {
    "artifact_size_bytes": 253118389,
@@ -548,7 +608,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.27,
-   "params_total_b": 0.268
+   "params_total_b": 0.268,
+   "release_date": "2025-07-30T18:06:27.000Z"
   },
   {
    "artifact_size_bytes": 17404148646,
@@ -557,7 +618,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 27.43,
-   "params_total_b": 27.432
+   "params_total_b": 27.432,
+   "release_date": "2025-03-01T19:10:19.000Z"
   },
   {
    "artifact_size_bytes": 3341013694,
@@ -566,7 +628,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.3,
-   "params_total_b": 4.3
+   "params_total_b": 4.3,
+   "release_date": "2025-02-20T21:20:07.000Z"
   },
   {
    "artifact_size_bytes": 7556502393,
@@ -575,7 +638,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 11.96,
-   "params_total_b": 11.96
+   "params_total_b": 11.96,
+   "release_date": "2026-05-23T01:17:15.000Z"
   },
   {
    "artifact_size_bytes": 17990848924,
@@ -584,7 +648,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 25.81,
-   "params_total_b": 25.806
+   "params_total_b": 25.806,
+   "release_date": "2026-03-11T21:25:57.000Z"
   },
   {
    "artifact_size_bytes": 19887793788,
@@ -593,7 +658,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 31.27,
-   "params_total_b": 31.273
+   "params_total_b": 31.273,
+   "release_date": "2026-03-11T18:22:36.000Z"
   },
   {
    "artifact_size_bytes": 4414717532,
@@ -602,7 +668,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 2.0,
-   "params_total_b": 5.123
+   "params_total_b": 5.123,
+   "release_date": "2026-03-02T19:58:09.000Z"
   },
   {
    "artifact_size_bytes": 6326847676,
@@ -611,7 +678,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.0,
-   "params_total_b": 7.996
+   "params_total_b": 7.996,
+   "release_date": "2026-03-02T19:57:40.000Z"
   },
   {
    "artifact_size_bytes": 5334707105,
@@ -620,7 +688,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.54,
-   "params_total_b": 8.538
+   "params_total_b": 8.538,
+   "release_date": "2024-02-13T01:07:30.000Z"
   },
   {
    "artifact_size_bytes": 5869286287,
@@ -629,7 +698,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.3,
-   "params_total_b": 4.3
+   "params_total_b": 4.3,
+   "release_date": "2026-01-07T23:07:01.000Z"
   },
   {
    "artifact_size_bytes": 19942089418,
@@ -638,7 +708,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 27.43,
-   "params_total_b": 27.432
+   "params_total_b": 27.432,
+   "release_date": "2025-07-09T17:00:00.000Z"
   },
   {
    "artifact_size_bytes": 16546408326,
@@ -647,7 +718,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 27.01,
-   "params_total_b": 27.009
+   "params_total_b": 27.009,
+   "release_date": "2025-05-19T20:53:04.000Z"
   },
   {
    "artifact_size_bytes": 3341149733,
@@ -656,7 +728,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.3,
-   "params_total_b": 4.3
+   "params_total_b": 4.3,
+   "release_date": "2025-05-19T20:52:44.000Z"
   },
   {
    "artifact_size_bytes": 9833569950,
@@ -665,7 +738,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 9.24,
-   "params_total_b": 9.242
+   "params_total_b": 9.242,
+   "release_date": "2024-07-16T20:37:09.000Z"
   },
   {
    "artifact_size_bytes": 2016892653,
@@ -674,7 +748,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 3.3,
-   "params_total_b": 3.299
+   "params_total_b": 3.299,
+   "release_date": "2024-12-06T20:00:37.000Z"
   },
   {
    "artifact_size_bytes": 4942862941,
@@ -683,7 +758,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.17,
-   "params_total_b": 8.171
+   "params_total_b": 8.171,
+   "release_date": "2024-12-06T19:56:54.000Z"
   },
   {
    "artifact_size_bytes": 4942863158,
@@ -692,7 +768,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.17,
-   "params_total_b": 8.171
+   "params_total_b": 8.171,
+   "release_date": "2025-02-17T22:52:53.000Z"
   },
   {
    "artifact_size_bytes": 1545306370,
@@ -701,7 +778,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 2.53,
-   "params_total_b": 2.534
+   "params_total_b": 2.534,
+   "release_date": "2025-04-09T11:40:55.000Z"
   },
   {
    "artifact_size_bytes": 4942876386,
@@ -710,7 +788,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.17,
-   "params_total_b": 8.171
+   "params_total_b": 8.171,
+   "release_date": "2025-04-09T11:41:39.000Z"
   },
   {
    "artifact_size_bytes": 1023648668,
@@ -719,7 +798,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.63,
-   "params_total_b": 1.632
+   "params_total_b": 1.632,
+   "release_date": "2025-10-07T20:24:27.000Z"
   },
   {
    "artifact_size_bytes": 4570486543,
@@ -728,7 +808,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.0,
-   "params_total_b": 3.997
+   "params_total_b": 3.997,
+   "release_date": "2026-03-03T18:03:28.000Z"
   },
   {
    "artifact_size_bytes": 19476625009,
@@ -737,7 +818,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 32.21,
-   "params_total_b": 32.207
+   "params_total_b": 32.207,
+   "release_date": "2025-09-16T19:50:49.000Z"
   },
   {
    "artifact_size_bytes": 4230979357,
@@ -746,7 +828,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 6.94,
-   "params_total_b": 6.939
+   "params_total_b": 6.939,
+   "release_date": "2025-09-16T19:51:16.000Z"
   },
   {
    "artifact_size_bytes": 2099505514,
@@ -755,7 +838,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.4,
-   "params_total_b": 3.403
+   "params_total_b": 3.403,
+   "release_date": "2025-09-16T19:47:09.000Z"
   },
   {
    "artifact_size_bytes": 2099504562,
@@ -764,7 +848,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.4,
-   "params_total_b": 3.403
+   "params_total_b": 3.403,
+   "release_date": "2026-04-06T13:18:12.000Z"
   },
   {
    "artifact_size_bytes": 5347917298,
@@ -773,7 +858,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.79,
-   "params_total_b": 8.792
+   "params_total_b": 8.792,
+   "release_date": "2026-04-06T13:18:47.000Z"
   },
   {
    "artifact_size_bytes": 17721475516,
@@ -782,7 +868,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 29.28,
-   "params_total_b": 29.277
+   "params_total_b": 29.277,
+   "release_date": "2026-08-07T16:29:50.000Z"
   },
   {
    "artifact_size_bytes": 2244031089,
@@ -791,7 +878,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.66,
-   "params_total_b": 3.66
+   "params_total_b": 3.66,
+   "release_date": "2026-08-07T16:26:43.000Z"
   },
   {
    "artifact_size_bytes": 5347937534,
@@ -800,7 +888,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.79,
-   "params_total_b": 8.792
+   "params_total_b": 8.792,
+   "release_date": "2026-08-07T16:29:09.000Z"
   },
   {
    "artifact_size_bytes": 2437843568,
@@ -809,7 +898,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 2.98,
-   "params_total_b": 2.975
+   "params_total_b": 2.975,
+   "release_date": "2025-02-17T22:50:24.000Z"
   },
   {
    "artifact_size_bytes": 2437841275,
@@ -818,7 +908,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 2.98,
-   "params_total_b": 2.975
+   "params_total_b": 2.975,
+   "release_date": "2026-01-29T18:48:08.000Z"
   },
   {
    "artifact_size_bytes": 3261860590,
@@ -827,7 +918,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 4.0,
-   "params_total_b": 3.997
+   "params_total_b": 3.997,
+   "release_date": "2026-04-16T13:58:07.000Z"
   },
   {
    "artifact_size_bytes": 7873102411,
@@ -836,7 +928,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 13.02,
-   "params_total_b": 13.016
+   "params_total_b": 13.016,
+   "release_date": "2023-07-13T15:11:20.000Z"
   },
   {
    "artifact_size_bytes": 41422920437,
@@ -845,7 +938,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 68.98,
-   "params_total_b": 68.977
+   "params_total_b": 68.977,
+   "release_date": "2023-07-14T18:02:07.000Z"
   },
   {
    "artifact_size_bytes": 4085576221,
@@ -854,7 +948,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 6.74,
-   "params_total_b": 6.738
+   "params_total_b": 6.738,
+   "release_date": "2023-07-13T16:45:23.000Z"
   },
   {
    "artifact_size_bytes": 431240981291,
@@ -863,7 +958,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 405.85,
-   "params_total_b": 405.853
+   "params_total_b": 405.853,
+   "release_date": "2024-07-16T18:24:44.000Z"
   },
   {
    "artifact_size_bytes": 42520405555,
@@ -872,7 +968,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 70.55,
-   "params_total_b": 70.554
+   "params_total_b": 70.554,
+   "release_date": "2024-07-16T16:07:46.000Z"
   },
   {
    "artifact_size_bytes": 4925764946,
@@ -881,7 +978,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.03,
-   "params_total_b": 8.03
+   "params_total_b": 8.03,
+   "release_date": "2024-07-18T08:56:00.000Z"
   },
   {
    "artifact_size_bytes": 7901823307,
@@ -890,7 +988,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 10.67,
-   "params_total_b": 10.67
+   "params_total_b": 10.67,
+   "release_date": "2024-09-18T16:47:28.000Z"
   },
   {
    "artifact_size_bytes": 807710412,
@@ -899,7 +998,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.24,
-   "params_total_b": 1.236
+   "params_total_b": 1.236,
+   "release_date": "2024-09-18T15:12:47.000Z"
   },
   {
    "artifact_size_bytes": 2019397439,
@@ -908,7 +1008,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.21,
-   "params_total_b": 3.213
+   "params_total_b": 3.213,
+   "release_date": "2024-09-18T15:19:20.000Z"
   },
   {
    "artifact_size_bytes": 42520418494,
@@ -917,7 +1018,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 70.55,
-   "params_total_b": 70.554
+   "params_total_b": 70.554,
+   "release_date": "2024-11-26T16:08:47.000Z"
   },
   {
    "artifact_size_bytes": 246260771482,
@@ -926,7 +1028,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 17.0,
-   "params_total_b": 401.584
+   "params_total_b": 401.584,
+   "release_date": "2025-04-01T22:17:20.000Z"
   },
   {
    "artifact_size_bytes": 69292973536,
@@ -935,7 +1038,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 17.0,
-   "params_total_b": 108.642
+   "params_total_b": 108.642,
+   "release_date": "2025-04-02T13:34:17.000Z"
   },
   {
    "artifact_size_bytes": 956782213,
@@ -944,7 +1048,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.5,
-   "params_total_b": 1.498
+   "params_total_b": 1.498,
+   "release_date": "2024-09-20T16:04:40.000Z"
   },
   {
    "artifact_size_bytes": 4920755250,
@@ -953,7 +1058,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.03,
-   "params_total_b": 8.03
+   "params_total_b": 8.03,
+   "release_date": "2024-07-22T08:10:45.000Z"
   },
   {
    "artifact_size_bytes": 4081048177,
@@ -962,7 +1068,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 6.74,
-   "params_total_b": 6.738
+   "params_total_b": 6.738,
+   "release_date": "2023-12-05T22:29:49.000Z"
   },
   {
    "artifact_size_bytes": 42520424956,
@@ -971,7 +1078,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 70.55,
-   "params_total_b": 70.554
+   "params_total_b": 70.554,
+   "release_date": "2024-04-17T09:34:54.000Z"
   },
   {
    "artifact_size_bytes": 4925754726,
@@ -980,7 +1088,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.03,
-   "params_total_b": 8.03
+   "params_total_b": 8.03,
+   "release_date": "2024-04-17T09:35:12.000Z"
   },
   {
    "artifact_size_bytes": 4368460515,
@@ -989,7 +1098,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.24,
-   "params_total_b": 7.242
+   "params_total_b": 7.242,
+   "release_date": "2023-09-27T14:31:52.000Z"
   },
   {
    "artifact_size_bytes": 4368464603,
@@ -998,7 +1108,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.24,
-   "params_total_b": 7.242
+   "params_total_b": 7.242,
+   "release_date": "2023-12-11T13:18:44.000Z"
   },
   {
    "artifact_size_bytes": 1122004575069,
@@ -1007,7 +1118,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 52.0,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2026-09-30T18:35:13.000Z"
   },
   {
    "artifact_size_bytes": 42520403164,
@@ -1016,7 +1128,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 70.55,
-   "params_total_b": 70.554
+   "params_total_b": 70.554,
+   "release_date": "2024-10-12T02:37:13.000Z"
   },
   {
    "artifact_size_bytes": 4925745708,
@@ -1025,7 +1138,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.03,
-   "params_total_b": 8.03
+   "params_total_b": 8.03,
+   "release_date": "2025-03-16T03:13:15.000Z"
   },
   {
    "artifact_size_bytes": 30215596779,
@@ -1034,7 +1148,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 49.87,
-   "params_total_b": 49.867
+   "params_total_b": 49.867,
+   "release_date": "2025-03-16T01:39:48.000Z"
   },
   {
    "artifact_size_bytes": 24648713804,
@@ -1043,7 +1158,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 31.58,
-   "params_total_b": 31.578
+   "params_total_b": 31.578,
+   "release_date": "2025-12-04T03:37:11.000Z"
   },
   {
    "artifact_size_bytes": 2837088445,
@@ -1052,7 +1168,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.97,
-   "params_total_b": 3.974
+   "params_total_b": 3.974,
+   "release_date": "2026-03-07T01:23:35.000Z"
   },
   {
    "artifact_size_bytes": 83930839373,
@@ -1061,7 +1178,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 123.61,
-   "params_total_b": 123.611
+   "params_total_b": 123.611,
+   "release_date": "2026-03-10T18:32:14.000Z"
   },
   {
    "artifact_size_bytes": 358773417321,
@@ -1070,7 +1188,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 560.52,
-   "params_total_b": 560.525
+   "params_total_b": 560.525,
+   "release_date": "2026-06-03T14:50:04.000Z"
   },
   {
    "artifact_size_bytes": 6885552334,
@@ -1079,7 +1198,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.0,
-   "params_total_b": 7.996
+   "params_total_b": 7.996,
+   "release_date": "2026-10-05T04:25:48.000Z"
   },
   {
    "artifact_size_bytes": 25430746921,
@@ -1088,7 +1208,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 31.58,
-   "params_total_b": 31.578
+   "params_total_b": 31.578,
+   "release_date": "2026-08-01T06:55:21.000Z"
   },
   {
    "artifact_size_bytes": 6525647652,
@@ -1097,7 +1218,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.89,
-   "params_total_b": 8.888
+   "params_total_b": 8.888,
+   "release_date": "2025-08-12T22:43:32.000Z"
   },
   {
    "artifact_size_bytes": 874396979,
@@ -1106,7 +1228,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 0.63,
-   "params_total_b": 0.631
+   "params_total_b": 0.631,
+   "release_date": "2026-09-03T06:29:29.000Z"
   },
   {
    "artifact_size_bytes": 8388157801,
@@ -1115,7 +1238,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 4.0,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2024-09-10T16:09:36.000Z"
   },
   {
    "artifact_size_bytes": 63387349310,
@@ -1124,7 +1248,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 116.83,
-   "params_total_b": 116.829
+   "params_total_b": 116.829,
+   "release_date": "2025-08-04T22:33:06.000Z"
   },
   {
    "artifact_size_bytes": 12109569312,
@@ -1133,7 +1258,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 20.91,
-   "params_total_b": 20.915
+   "params_total_b": 20.915,
+   "release_date": "2025-08-04T22:33:29.000Z"
   },
   {
    "artifact_size_bytes": 63387350291,
@@ -1142,7 +1268,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 116.83,
-   "params_total_b": 116.829
+   "params_total_b": 116.829,
+   "release_date": "2025-09-18T18:50:45.000Z"
   },
   {
    "artifact_size_bytes": 12109570241,
@@ -1151,7 +1278,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 21.51,
-   "params_total_b": 20.915
+   "params_total_b": 20.915,
+   "release_date": "2025-09-18T18:51:08.000Z"
   },
   {
    "artifact_size_bytes": 7953541036,
@@ -1160,7 +1288,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 9.0,
-   "params_total_b": 0.001
+   "params_total_b": 0.001,
+   "release_date": "2025-12-08T08:20:34.000Z"
   },
   {
    "artifact_size_bytes": 6642968250,
@@ -1169,7 +1298,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 9.0,
-   "params_total_b": 0.001
+   "params_total_b": 0.001,
+   "release_date": "2025-12-09T04:16:21.000Z"
   },
   {
    "artifact_size_bytes": 19680026304,
@@ -1178,7 +1308,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 32.57,
-   "params_total_b": 32.566
+   "params_total_b": 32.566,
+   "release_date": "2025-04-07T12:53:41.000Z"
   },
   {
    "artifact_size_bytes": 6166578392,
@@ -1187,7 +1318,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 9.4,
-   "params_total_b": 9.4
+   "params_total_b": 9.4,
+   "release_date": "2025-04-07T11:57:02.000Z"
   },
   {
    "artifact_size_bytes": 6172059208,
@@ -1196,7 +1328,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 10.29,
-   "params_total_b": 10.293
+   "params_total_b": 10.293,
+   "release_date": "2025-06-28T14:24:10.000Z"
   },
   {
    "artifact_size_bytes": 218524692586,
@@ -1205,7 +1338,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 358.34,
-   "params_total_b": 358.338
+   "params_total_b": 358.338,
+   "release_date": "2025-07-20T03:25:36.000Z"
   },
   {
    "artifact_size_bytes": 73501940469,
@@ -1214,7 +1348,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 110.47,
-   "params_total_b": 110.469
+   "params_total_b": 110.469,
+   "release_date": "2025-07-20T03:25:55.000Z"
   },
   {
    "artifact_size_bytes": 70448220547,
@@ -1223,7 +1358,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 107.71,
-   "params_total_b": 107.711
+   "params_total_b": 107.711,
+   "release_date": "2025-08-10T13:55:30.000Z"
   },
   {
    "artifact_size_bytes": 215582649142,
@@ -1232,7 +1368,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 356.79,
-   "params_total_b": 356.786
+   "params_total_b": 356.786,
+   "release_date": "2025-09-29T18:22:51.000Z"
   },
   {
    "artifact_size_bytes": 71392339500,
@@ -1241,7 +1378,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 107.71,
-   "params_total_b": 107.711
+   "params_total_b": 107.711,
+   "release_date": "2025-12-07T07:20:45.000Z"
   },
   {
    "artifact_size_bytes": 7953541271,
@@ -1250,7 +1388,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 10.29,
-   "params_total_b": 10.293
+   "params_total_b": 10.293,
+   "release_date": "2025-12-07T06:30:04.000Z"
   },
   {
    "artifact_size_bytes": 216455598244,
@@ -1259,7 +1398,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 358.34,
-   "params_total_b": 358.338
+   "params_total_b": 358.338,
+   "release_date": "2025-12-22T07:45:52.000Z"
   },
   {
    "artifact_size_bytes": 18132724941,
@@ -1268,7 +1408,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 31.22,
-   "params_total_b": 31.221
+   "params_total_b": 31.221,
+   "release_date": "2026-01-19T06:28:10.000Z"
   },
   {
    "artifact_size_bytes": 455879314234,
@@ -1277,7 +1418,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 753.86,
-   "params_total_b": 753.864
+   "params_total_b": 753.864,
+   "release_date": "2026-02-11T04:55:46.000Z"
   },
   {
    "artifact_size_bytes": 464504350928,
@@ -1286,7 +1428,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 753.86,
-   "params_total_b": 753.864
+   "params_total_b": 753.864,
+   "release_date": "2026-04-03T09:28:47.000Z"
   },
   {
    "artifact_size_bytes": 465825555283,
@@ -1295,7 +1438,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 753.33,
-   "params_total_b": 753.33
+   "params_total_b": 753.33,
+   "release_date": "2026-06-16T07:39:20.000Z"
   },
   {
    "artifact_size_bytes": 801357708796,
@@ -1304,7 +1448,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 753.33,
-   "params_total_b": 753.33
+   "params_total_b": 753.33,
+   "release_date": "2026-08-25T06:42:50.000Z"
   },
   {
    "artifact_size_bytes": 203121844264,
@@ -1313,7 +1458,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 321.32,
-   "params_total_b": 321.323
+   "params_total_b": 321.323,
+   "release_date": "2026-08-25T06:43:14.000Z"
   },
   {
    "artifact_size_bytes": 19680026713,
@@ -1322,7 +1468,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 32.57,
-   "params_total_b": 32.566
+   "params_total_b": 32.566,
+   "release_date": "2025-04-08T06:57:28.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1331,7 +1478,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1105.55,
-   "params_total_b": 1105.551
+   "params_total_b": 1105.551,
+   "release_date": "2026-11-23T19:59:25.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1340,7 +1488,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 27.36,
-   "params_total_b": 27.357
+   "params_total_b": 27.357,
+   "release_date": "2026-11-08T15:35:23.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1349,7 +1498,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 456.09,
-   "params_total_b": 456.09
+   "params_total_b": 456.09,
+   "release_date": "2025-06-05T08:42:49.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1358,7 +1508,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 456.09,
-   "params_total_b": 456.09
+   "params_total_b": 456.09,
+   "release_date": "2025-07-01T16:56:51.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1367,7 +1518,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 456.09,
-   "params_total_b": 456.09
+   "params_total_b": 456.09,
+   "release_date": "2025-06-13T08:21:14.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1376,7 +1528,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 456.09,
-   "params_total_b": 456.09
+   "params_total_b": 456.09,
+   "release_date": "2025-07-01T16:52:58.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1385,7 +1538,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 228.69,
-   "params_total_b": 228.69
+   "params_total_b": 228.69,
+   "release_date": "2025-10-22T13:45:10.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1394,7 +1548,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 228.69,
-   "params_total_b": 228.69
+   "params_total_b": 228.69,
+   "release_date": "2025-12-20T05:45:05.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1403,7 +1558,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 228.69,
-   "params_total_b": 228.69
+   "params_total_b": 228.69,
+   "release_date": "2026-02-12T06:05:24.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1412,7 +1568,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 228.69,
-   "params_total_b": 228.69
+   "params_total_b": 228.69,
+   "release_date": "2026-04-09T03:37:12.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1421,7 +1578,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 427.04,
-   "params_total_b": 427.04
+   "params_total_b": 427.04,
+   "release_date": "2026-06-02T07:49:31.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1430,7 +1588,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 220.49,
-   "params_total_b": 220.491
+   "params_total_b": 220.491,
+   "release_date": "2026-10-17T06:37:50.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1439,7 +1598,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 456.09,
-   "params_total_b": 456.09
+   "params_total_b": 456.09,
+   "release_date": "2025-01-12T13:48:31.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1448,7 +1608,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 456.09,
-   "params_total_b": 456.09
+   "params_total_b": 456.09,
+   "release_date": "2025-06-03T09:38:42.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1457,7 +1618,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 456.44,
-   "params_total_b": 456.437
+   "params_total_b": 456.437,
+   "release_date": "2025-01-12T15:02:13.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1466,7 +1628,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.83,
-   "params_total_b": 7.833
+   "params_total_b": 7.833,
+   "release_date": "2025-04-29T23:41:27.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1475,7 +1638,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.83,
-   "params_total_b": 7.833
+   "params_total_b": 7.833,
+   "release_date": "2025-04-29T23:48:55.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1484,7 +1648,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.83,
-   "params_total_b": 7.833
+   "params_total_b": 7.833,
+   "release_date": "2025-05-30T01:19:37.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1493,7 +1658,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.83,
-   "params_total_b": 7.833
+   "params_total_b": 7.833,
+   "release_date": "2025-04-29T23:56:19.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1502,7 +1668,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.83,
-   "params_total_b": 7.833
+   "params_total_b": 7.833,
+   "release_date": "2025-04-29T23:30:47.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1511,7 +1678,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.02,
-   "params_total_b": 8.019
+   "params_total_b": 8.019,
+   "release_date": "2025-09-18T20:55:36.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1520,7 +1688,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.02,
-   "params_total_b": 8.019
+   "params_total_b": 8.019,
+   "release_date": "2025-09-18T21:28:00.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1529,7 +1698,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.3,
-   "params_total_b": 1.296
+   "params_total_b": 1.296,
+   "release_date": "2025-09-18T20:56:05.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1538,7 +1708,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.31,
-   "params_total_b": 8.306
+   "params_total_b": 8.306,
+   "release_date": "2025-11-19T09:34:27.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1547,7 +1718,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 309.77,
-   "params_total_b": 309.767
+   "params_total_b": 309.767,
+   "release_date": "2025-12-16T08:47:02.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1556,7 +1728,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 309.77,
-   "params_total_b": 309.767
+   "params_total_b": 309.767,
+   "release_date": "2025-12-16T09:08:24.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1565,7 +1738,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 310.76,
-   "params_total_b": 310.756
+   "params_total_b": 310.756,
+   "release_date": "2026-04-27T13:37:38.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1574,7 +1748,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 310.76,
-   "params_total_b": 310.756
+   "params_total_b": 310.756,
+   "release_date": "2026-04-27T12:49:45.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1583,7 +1758,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1023.18,
-   "params_total_b": 1023.183
+   "params_total_b": 1023.183,
+   "release_date": "2026-04-27T12:52:53.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1592,7 +1768,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1023.18,
-   "params_total_b": 1023.183
+   "params_total_b": 1023.183,
+   "release_date": "2026-04-27T11:32:54.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1601,7 +1778,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 9.41,
-   "params_total_b": 9.41
+   "params_total_b": 9.41,
+   "release_date": "2026-09-21T18:18:40.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1610,7 +1788,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 310.76,
-   "params_total_b": 310.756
+   "params_total_b": 310.756,
+   "release_date": "2026-09-27T04:01:00.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1619,7 +1798,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 310.76,
-   "params_total_b": 310.756
+   "params_total_b": 310.756,
+   "release_date": "2026-09-21T15:39:51.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1628,7 +1808,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1024.22,
-   "params_total_b": 1024.217
+   "params_total_b": 1024.217,
+   "release_date": "2026-09-27T03:58:00.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1637,7 +1818,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1024.22,
-   "params_total_b": 1024.217
+   "params_total_b": 1024.217,
+   "release_date": "2026-09-21T15:39:33.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1646,7 +1828,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.31,
-   "params_total_b": 8.306
+   "params_total_b": 8.306,
+   "release_date": "2025-05-30T00:37:21.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1655,7 +1838,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.31,
-   "params_total_b": 8.306
+   "params_total_b": 8.306,
+   "release_date": "2025-08-07T09:59:03.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1664,7 +1848,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.31,
-   "params_total_b": 8.306
+   "params_total_b": 8.306,
+   "release_date": "2025-05-30T00:44:26.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1673,7 +1858,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 8.31,
-   "params_total_b": 8.306
+   "params_total_b": 8.306,
+   "release_date": "2025-08-07T09:36:36.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1682,7 +1868,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 29.78,
-   "params_total_b": 29.777
+   "params_total_b": 29.777,
+   "release_date": "2026-12-10T21:32:05.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1691,7 +1878,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 29.78,
-   "params_total_b": 29.777
+   "params_total_b": 29.777,
+   "release_date": "2026-08-09T17:51:35.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1700,7 +1888,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 822.04,
-   "params_total_b": 822.037
+   "params_total_b": 822.037,
+   "release_date": "2026-09-15T19:23:19.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1709,7 +1898,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 22.25,
-   "params_total_b": 22.247
+   "params_total_b": 22.247,
+   "release_date": "2024-05-29T11:28:50.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1718,7 +1908,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 125.03,
-   "params_total_b": 125.026
+   "params_total_b": 125.026,
+   "release_date": "2025-11-28T17:32:09.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1727,7 +1918,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 24.01,
-   "params_total_b": 24.011
+   "params_total_b": 24.011,
+   "release_date": "2025-11-28T11:27:11.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1736,7 +1928,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 23.57,
-   "params_total_b": 23.572
+   "params_total_b": 23.572,
+   "release_date": "2025-05-12T21:49:21.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1745,7 +1938,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 23.57,
-   "params_total_b": 23.572
+   "params_total_b": 23.572,
+   "release_date": "2025-07-04T14:23:44.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1754,7 +1948,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 23.57,
-   "params_total_b": 23.572
+   "params_total_b": 23.572,
+   "release_date": "2025-06-04T10:51:21.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1763,7 +1958,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 23.57,
-   "params_total_b": 23.572
+   "params_total_b": 23.572,
+   "release_date": "2025-07-18T08:14:36.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1772,7 +1968,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 24.01,
-   "params_total_b": 24.011
+   "params_total_b": 24.011,
+   "release_date": "2025-09-12T09:45:10.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1781,7 +1978,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 13.95,
-   "params_total_b": 13.945
+   "params_total_b": 13.945,
+   "release_date": "2025-10-31T08:41:49.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1790,7 +1988,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 13.95,
-   "params_total_b": 13.945
+   "params_total_b": 13.945,
+   "release_date": "2025-10-31T08:43:24.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1799,7 +1998,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 13.95,
-   "params_total_b": 13.945
+   "params_total_b": 13.945,
+   "release_date": "2025-10-31T08:42:28.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1808,7 +2008,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.85,
-   "params_total_b": 3.849
+   "params_total_b": 3.849,
+   "release_date": "2025-10-31T08:38:59.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1817,7 +2018,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.85,
-   "params_total_b": 3.849
+   "params_total_b": 3.849,
+   "release_date": "2025-10-31T08:43:46.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1826,7 +2028,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 3.85,
-   "params_total_b": 3.849
+   "params_total_b": 3.849,
+   "release_date": "2025-10-31T08:39:58.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1835,7 +2038,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.92,
-   "params_total_b": 8.918
+   "params_total_b": 8.918,
+   "release_date": "2025-10-31T08:40:56.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1844,7 +2048,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.92,
-   "params_total_b": 8.918
+   "params_total_b": 8.918,
+   "release_date": "2025-10-31T08:43:35.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1853,7 +2058,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.92,
-   "params_total_b": 8.918
+   "params_total_b": 8.918,
+   "release_date": "2025-10-31T08:41:36.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1862,7 +2068,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 8.02,
-   "params_total_b": 8.02
+   "params_total_b": 8.02,
+   "release_date": "2024-10-15T09:20:23.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1871,7 +2078,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.25,
-   "params_total_b": 7.248
+   "params_total_b": 7.248,
+   "release_date": "2024-05-22T09:57:04.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1880,7 +2088,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.24,
-   "params_total_b": 7.242
+   "params_total_b": 7.242,
+   "release_date": "2023-09-20T13:03:50.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1889,7 +2098,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.25,
-   "params_total_b": 7.248
+   "params_total_b": 7.248,
+   "release_date": "2024-05-22T09:56:38.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1898,7 +2108,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2025-11-30T13:05:40.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1907,7 +2118,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2025-11-28T18:05:12.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1916,7 +2128,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": 122.61,
-   "params_total_b": 122.61
+   "params_total_b": 122.61,
+   "release_date": "2024-07-24T11:27:22.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1925,7 +2138,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 122.61,
-   "params_total_b": 122.61
+   "params_total_b": 122.61,
+   "release_date": "2024-11-14T20:03:52.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1934,7 +2148,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 127.7,
-   "params_total_b": 127.704
+   "params_total_b": 127.704,
+   "release_date": "2026-03-31T09:50:20.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1943,7 +2158,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 12.25,
-   "params_total_b": 12.248
+   "params_total_b": 12.248,
+   "release_date": "2024-07-18T10:26:55.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1952,7 +2168,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 12.25,
-   "params_total_b": 12.248
+   "params_total_b": 12.248,
+   "release_date": "2024-07-17T17:26:49.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1961,7 +2178,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 23.57,
-   "params_total_b": 23.572
+   "params_total_b": 23.572,
+   "release_date": "2025-01-23T14:13:54.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1970,7 +2188,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 23.57,
-   "params_total_b": 23.572
+   "params_total_b": 23.572,
+   "release_date": "2025-01-28T13:30:13.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1979,7 +2198,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 24.01,
-   "params_total_b": 24.011
+   "params_total_b": 24.011,
+   "release_date": "2025-03-16T23:31:11.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1988,7 +2208,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 24.01,
-   "params_total_b": 24.011
+   "params_total_b": 24.011,
+   "release_date": "2025-03-11T17:04:58.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -1997,7 +2218,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 24.01,
-   "params_total_b": 24.011
+   "params_total_b": 24.011,
+   "release_date": "2025-06-19T17:41:13.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2006,7 +2228,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 119.4,
-   "params_total_b": 119.401
+   "params_total_b": 119.401,
+   "release_date": "2026-01-23T13:14:14.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2015,7 +2238,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 22.25,
-   "params_total_b": 22.247
+   "params_total_b": 22.247,
+   "release_date": "2024-09-17T13:05:37.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2024,7 +2248,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 140.63,
-   "params_total_b": 140.63
+   "params_total_b": 140.63,
+   "release_date": "2024-04-16T20:08:01.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2033,7 +2258,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 140.62,
-   "params_total_b": 140.621
+   "params_total_b": 140.621,
+   "release_date": "2024-04-16T18:58:08.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2042,7 +2268,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 46.7,
-   "params_total_b": 46.703
+   "params_total_b": 46.703,
+   "release_date": "2023-12-10T18:47:12.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2051,7 +2278,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 46.7,
-   "params_total_b": 46.703
+   "params_total_b": 46.703,
+   "release_date": "2023-12-01T09:42:00.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2060,7 +2288,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2024-09-11T18:11:16.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2069,7 +2298,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2024-10-17T12:04:42.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2078,7 +2308,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2024-11-14T20:07:26.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2087,7 +2318,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 72.71,
-   "params_total_b": 72.706
+   "params_total_b": 72.706,
+   "release_date": "2025-06-16T11:40:59.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2096,7 +2328,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1026.41,
-   "params_total_b": 1026.408
+   "params_total_b": 1026.408,
+   "release_date": "2025-07-03T12:49:14.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2105,7 +2338,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1026.41,
-   "params_total_b": 1026.408
+   "params_total_b": 1026.408,
+   "release_date": "2025-07-11T00:55:12.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2114,7 +2348,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1026.41,
-   "params_total_b": 1026.408
+   "params_total_b": 1026.408,
+   "release_date": "2025-09-03T03:34:36.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2123,7 +2358,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 1026.41,
-   "params_total_b": 1026.408
+   "params_total_b": 1026.408,
+   "release_date": "2025-11-04T08:25:31.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2132,7 +2368,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 1026.88,
-   "params_total_b": 1026.879
+   "params_total_b": 1026.879,
+   "release_date": "2026-01-01T06:06:03.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2141,7 +2378,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 1026.88,
-   "params_total_b": 1026.879
+   "params_total_b": 1026.879,
+   "release_date": "2026-04-14T04:23:36.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2150,7 +2388,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 1026.88,
-   "params_total_b": 1026.879
+   "params_total_b": 1026.879,
+   "release_date": "2026-06-11T07:51:47.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2159,7 +2398,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 2779.93,
-   "params_total_b": 2779.932
+   "params_total_b": 2779.932,
+   "release_date": "2026-06-13T06:42:57.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2168,7 +2408,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 2780.11,
-   "params_total_b": 2780.11
+   "params_total_b": 2780.11,
+   "release_date": "2026-11-02T04:13:51.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2177,7 +2418,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 49.12,
-   "params_total_b": 49.123
+   "params_total_b": 49.123,
+   "release_date": "2025-10-30T12:39:14.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2186,7 +2428,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 49.12,
-   "params_total_b": 49.123
+   "params_total_b": 49.123,
+   "release_date": "2025-10-30T12:37:31.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2195,7 +2438,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 16.41,
-   "params_total_b": 16.408
+   "params_total_b": 16.408,
+   "release_date": "2025-04-09T08:07:06.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2204,7 +2448,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 16.41,
-   "params_total_b": 16.408
+   "params_total_b": 16.408,
+   "release_date": "2025-04-09T08:13:53.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2213,7 +2458,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 16.41,
-   "params_total_b": 16.408
+   "params_total_b": 16.408,
+   "release_date": "2025-06-21T09:40:28.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2222,7 +2468,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.54,
-   "params_total_b": 0.539
+   "params_total_b": 0.539,
+   "release_date": "2025-07-30T03:13:14.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2231,7 +2478,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 0.54,
-   "params_total_b": 0.539
+   "params_total_b": 0.539,
+   "release_date": "2025-07-28T06:10:04.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2240,7 +2488,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.79,
-   "params_total_b": 1.791
+   "params_total_b": 1.791,
+   "release_date": "2025-07-30T03:14:30.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2249,7 +2498,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 1.79,
-   "params_total_b": 1.791
+   "params_total_b": 1.791,
+   "release_date": "2025-07-28T06:27:24.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2258,7 +2508,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 4.22,
-   "params_total_b": 4.222
+   "params_total_b": 4.222,
+   "release_date": "2025-07-30T03:33:05.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2267,7 +2518,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 4.22,
-   "params_total_b": 4.222
+   "params_total_b": 4.222,
+   "release_date": "2025-07-28T06:32:35.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2276,7 +2528,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.5,
-   "params_total_b": 7.505
+   "params_total_b": 7.505,
+   "release_date": "2025-07-30T03:40:59.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2285,7 +2538,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2025-01-24T08:11:33.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2294,7 +2548,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": 7.5,
-   "params_total_b": 7.505
+   "params_total_b": 7.505,
+   "release_date": "2025-07-28T06:35:56.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2303,7 +2558,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2025-01-24T08:10:41.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2312,7 +2568,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 80.39,
-   "params_total_b": 80.393
+   "params_total_b": 80.393,
+   "release_date": "2025-06-25T12:39:52.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2321,7 +2578,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 80.39,
-   "params_total_b": 80.393
+   "params_total_b": 80.393,
+   "release_date": "2025-06-27T09:43:47.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2330,7 +2588,8 @@
    "moe": null,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2025-09-23T03:00:03.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2339,7 +2598,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": 1.12,
-   "params_total_b": 1.12
+   "params_total_b": 1.12,
+   "release_date": "2025-11-18T04:08:56.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2348,7 +2608,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": null
+   "params_total_b": null,
+   "release_date": "2024-12-02T11:51:57.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2357,7 +2618,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 298.79,
-   "params_total_b": 298.786
+   "params_total_b": 298.786,
+   "release_date": "2026-07-02T13:23:54.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2366,7 +2628,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 298.79,
-   "params_total_b": 298.786
+   "params_total_b": 298.786,
+   "release_date": "2026-04-13T06:07:57.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2375,7 +2638,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 298.79,
-   "params_total_b": 298.786
+   "params_total_b": 298.786,
+   "release_date": "2026-04-13T06:07:47.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2384,7 +2648,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 774.43,
-   "params_total_b": 774.434
+   "params_total_b": 774.434,
+   "release_date": "2026-10-29T08:29:16.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2393,7 +2658,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 771.14,
-   "params_total_b": 771.143
+   "params_total_b": 771.143,
+   "release_date": "2026-11-18T07:01:12.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2402,7 +2668,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 220.25,
-   "params_total_b": 220.251
+   "params_total_b": 220.251,
+   "release_date": "2026-11-17T03:44:46.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2411,7 +2678,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 219.41,
-   "params_total_b": 219.406
+   "params_total_b": 219.406,
+   "release_date": "2026-11-17T03:46:18.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2420,7 +2688,8 @@
    "moe": true,
    "multimodal": false,
    "param_size": 779.96,
-   "params_total_b": 779.961
+   "params_total_b": 779.961,
+   "release_date": "2026-08-27T08:52:40.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2429,7 +2698,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": 220.26,
-   "params_total_b": 220.258
+   "params_total_b": 220.258,
+   "release_date": "2026-12-22T12:27:47.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2438,7 +2708,8 @@
    "moe": false,
    "multimodal": true,
    "param_size": null,
-   "params_total_b": 27.781
+   "params_total_b": 27.781,
+   "release_date": "2026-02-24T09:41:56.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2447,7 +2718,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": null,
-   "params_total_b": 35.952
+   "params_total_b": 35.952,
+   "release_date": "2026-02-24T09:39:25.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2456,7 +2728,8 @@
    "moe": true,
    "multimodal": true,
    "param_size": null,
-   "params_total_b": 56.823
+   "params_total_b": 56.823,
+   "release_date": "2026-12-03T02:45:46.000Z"
   }
  ],
  "installed_only": [
@@ -2467,7 +2740,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": 4.022
+   "params_total_b": 4.022,
+   "release_date": "2025-08-05T10:58:03.000Z"
   },
   {
    "artifact_size_bytes": null,
@@ -2476,7 +2750,8 @@
    "moe": false,
    "multimodal": false,
    "param_size": null,
-   "params_total_b": 4.022
+   "params_total_b": 4.022,
+   "release_date": "2025-08-05T11:02:27.000Z"
   }
  ]
 }
