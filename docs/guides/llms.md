@@ -49,6 +49,36 @@ fetches, or an estimate when Hugging Face does not answer.
 (`false`). The UI splits the catalog on that flag alone — there is no hand-maintained list of base
 model names.
 
+### Catalog facts
+
+Each curated base row carries `catalog_facts`, a JSON object built with the catalog
+(`backend/src/database/catalog_facts.py`, called by the snapshot build) and served as is on
+`LLMResponse.catalog_facts`. A community row carries none (`null`).
+
+| Key | Source | Meaning |
+|-----|--------|---------|
+| `base_repo` | the base repository id | What the other facts describe |
+| `family` | the org and a name check | One of the 15 retained families (`Qwen`, `DeepSeek`, `GLM`, `Kimi`, `MiniMax`, `Mistral`, `Gemma`, `Llama`, `Amazon Ergo`, `Meta Muse`, `NVIDIA Nemotron`, `IBM Granite`, `gpt-oss`, `Tencent Hy`, `Xiaomi MiMo`), or `null` |
+| `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines |
+| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard`, `medical`, `function`, `agent`, `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
+| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview; `null` when the name states no version the rules read |
+| `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
+| `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
+| `moe` | `config.json` (the quant's when the base is gated) | `true` for a mixture of experts (an expert count above 1), `false` for dense; without a readable config, `true` only when the name states experts (`-A3B`, `-16E`, `8x7B`), else `null` |
+| `multimodal` | the base's pipeline | Image input (`image-text-to-text`, `any-to-any`) |
+| `thinking` | the name | A thinking-only checkpoint (`-Thinking`, `-Reasoning`, the R1 and Z1 lines, Magistral) |
+| `lineup` | `line`, `kind`, `moe` | `qwen:general:dense`: what an update never leaves |
+| `release_date` | the base's `created_at` | ISO-8601 |
+| `downloads`, `likes` | the base's `model_info` | As Hugging Face counts them when the catalog is built |
+
+A family is the org **and** a name check: NVIDIA's Cosmos, Google's T5 or Tencent's 3D models
+carry no family. The catalog build discovers the chat models of 25 foundation orgs
+(`Database_Seeder.FOUNDATION_ORGS`), among them `moonshotai` (Kimi), `MiniMaxAI`, `Amazon-FMR`
+(Ergo), `meta-models` (Muse), `tencent` (Hy, Hunyuan) and `XiaomiMiMo`. A gated base repository
+(Llama, some Gemma) hides its `config.json` from the anonymous build, so its `moe` reads from an
+MLX quant's config, or stays `null` when the quant is a GGUF repository and the name states no
+experts.
+
 ### Publication date
 
 `LLMResponse.published_at` (and `published_at` on each Hugging Face search hit) is an ISO-8601
@@ -357,6 +387,60 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
 | `context_window` | The model's trained context window in tokens (`generation_hints.context_length`); `null` when unknown |
 | `allocated_context_window` | The window the engine's loaded child actually runs with; non-null only for the currently loaded model, resolved live and never persisted (see [Context windows](../dev/architecture/engines.md#context-windows)) |
 
+`GET /erudi/llms/local` adds `update` to each row (`LocalLLMResponse`), computed by the backend
+(`backend/src/domains/llms/updates.py`, rule in `catalog_facts.update_target`):
+
+```json
+{
+  "state": "available",
+  "target": {
+    "llm_id": 57,
+    "name": "Qwen3.5 4B",
+    "base_repo": "Qwen/Qwen3.5-4B",
+    "release_date": "2026-02-24T10:12:03+00:00",
+    "artifact_size_bytes": 3383086320,
+    "params_b": 4.0,
+    "installed_llm_id": null
+  }
+}
+```
+
+| `state` | When |
+|---------|------|
+| `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes; `installed_llm_id` an installed row of that base, if any) |
+| `up_to_date` | No newer release of the model's family, line and kind is in the catalog |
+| `no_fit` | Newer releases exist, but none of the same architecture and a close size fits this computer |
+| `none` | Outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
+
+The rule, in order:
+
+- **Same lineup.** Family, line and kind are equal; a `vision` model may also move to a `general`
+  model that is itself multimodal. A distill only follows a newer distill, a coder a newer coder.
+- **Same architecture.** A dense model never moves to a mixture of experts, nor the reverse; a row
+  whose architecture is unknown is never a target.
+- **Never a preview**; a preview sorts before the release it previews, so `Hy3-preview` updates to
+  `Hy3`.
+- **Size window** x0.75 to x2 of the installed model's size, compared on the size the name states,
+  or on the total parameters when the name gives an active count (`17B-16E`) or none. Measured on
+  the hand-checked cases (`backend/tests/test_catalog_facts.py`): x0.5 offered a 4B model a 2B one.
+- **Fits this computer**: the ideal or good tier of the Models page, that is the measured download
+  size (else the total parameters) within 1.12 x the recommended maximum of
+  `recommended_param_range`.
+- **The newest generation that has a candidate wins**; within it the closest size (sizes within
+  about 15 % tie, the larger wins), then the checkpoint matching the default reasoning effort
+  (`none` prefers the one that does not think, `high` and `xhigh` the one that does, `low` and
+  `medium` state no preference), then the most downloaded.
+
+The installed row is known by its `Model ID:` line. Its architecture is its own `catalog_facts`,
+copied from the catalog row at download, else the catalog row of the same base repository; a model
+installed before the facts existed gets them at startup (`backfill_local_catalog_facts`): the
+catalog row lends its facts, or, when the catalog no longer lists that base, the weights on disk
+tell the architecture (`config.json` of an MLX folder, the expert count of a GGUF header).
+
+Consequences of the rule: `Mistral-7B-Instruct-v0.3` reads `up_to_date` (Ministral is another
+line); `DeepSeek-R1` never points to a V model; a dense model whose only successors are mixtures of
+experts (`granite-4.0-h-small` is the reverse case) reads `no_fit`.
+
 The Models page marks a catalog or search card as installed (its button reads "Installed" and
 offers no second download) when it shares a Hugging Face repository with an installed row
 (`modelRepoKeys` and `isInstalledIn` in `frontend/src/utils/modelCatalog.js`, compared
@@ -458,7 +542,7 @@ Regenerated from `backend/src/domains/llms/endpoints.py`.
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/erudi/llms/` | Every model, local and remote |
-| `GET` | `/erudi/llms/local` | Installed models (`local = 1`) |
+| `GET` | `/erudi/llms/local` | Installed models (`local = 1`), each with its Update state |
 | `GET` | `/erudi/llms/remote` | Catalog entries (`local = 0`) |
 | `GET` | `/erudi/llms/search?name=` | Search the catalog by name |
 | `GET` | `/erudi/llms/search/huggingface?q=&limit=` | Live Hugging Face search in the engine's format |

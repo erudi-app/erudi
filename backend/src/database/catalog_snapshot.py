@@ -38,6 +38,7 @@ _SNAPSHOT_FIELDS = (
     "category",
     "generation_hints",
     "artifact_size_bytes",
+    "catalog_facts",
 )
 
 
@@ -81,6 +82,10 @@ def dict_to_llm(entry: Dict[str, Any]) -> Llm:
         # None = unknown: the reconcile keeps an existing row's known size, and
         # the frontend keeps its estimate for a row that never had one.
         artifact_size_bytes=entry.get("artifact_size_bytes"),
+        # Snapshots built before the catalog facts carry none (key absent or
+        # null). None = no facts: the reconcile keeps a row's existing facts,
+        # and an installed model of that base reads the Update state "none".
+        catalog_facts=entry.get("catalog_facts"),
     )
 
 

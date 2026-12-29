@@ -444,6 +444,11 @@ python -m src.database.catalog_snapshot                     # active engine (mlx
 ERUDI_FORCE_CPU=1 python -m src.database.catalog_snapshot   # gguf
 ```
 
+Each curated base row carries its structured facts (`catalog_facts`: family, line, kind,
+generation, total parameters, architecture, release date, downloads, likes), built by
+`src/database/catalog_facts.py` during the same run; installed models read their Update state from
+them on `GET /erudi/llms/local` (see [LLMs](guides/llms.md#catalog-facts)).
+
 ## Code conventions
 
 ### Naming
@@ -642,7 +647,7 @@ One database, three tenants:
 ### Main entities
 
 - **Llm** — catalog and local models (name, link, `local`, `quantized`, `param_size`,
-  `is_base`, `supports_tools`, KB binding)
+  `is_base`, `supports_tools`, `catalog_facts`, KB binding)
 - **Conversation** — chat sessions (llm_id, temperature, top_p, max_tokens, custom_prompt)
 - **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id;
   `attachments` on a user row: what its question carried — the words as typed, the images' and

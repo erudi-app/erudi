@@ -112,6 +112,8 @@ from src.entities.Llm import Llm
 from src.domains.llms.schemas import (
     LLMCreate,
     LLMResponse,
+    LocalLLMResponse,
+    UpdateStatusResponse,
     DownloadJobResponse,
     HFSearchResult,
     HFDownloadRequest,
@@ -124,6 +126,7 @@ from src.domains.llms.schemas import (
     ConversationDefaultsUpdate,
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
+from src.domains.llms.updates import compute_updates
 from src.domains.llms.download_errors import (
     HOSTILE_DOWNLOAD_CODES,
     REFUSED_DOWNLOAD_CODES,
@@ -562,6 +565,7 @@ def _start_download(
     background_tasks: BackgroundTasks,
     generation_hints: Optional[dict] = None,
     artifact_size_bytes: Optional[int] = None,
+    catalog_facts: Optional[dict] = None,
 ) -> DownloadJobModel:
     """Create the local=2 placeholder + DownloadJob and enqueue the download.
 
@@ -592,6 +596,9 @@ def _start_download(
         # The catalog's real size keeps the card exact while the download runs;
         # completion overwrites it with the measured footprint either way.
         artifact_size_bytes=artifact_size_bytes,
+        # The catalog row's facts (family, architecture...) ride along so the
+        # installed model keeps its Update state if the catalog drops the row.
+        catalog_facts=catalog_facts,
     )
     temp_path = config.LLM_DIR / f"temp_{local_llm.id}"
     final_path = config.LLM_DIR / str(local_llm.id)
@@ -667,19 +674,30 @@ async def get_all_llms(llm_repo: Llm_Repository = Depends(get_llm_repository)):
     return llms
 
 
-@router.get("/local", response_model=List[LLMResponse])
-async def get_local_llms(llm_repo: Llm_Repository = Depends(get_llm_repository)):
-    """List only local (downloaded) LLMs ready for inference.
+@router.get("/local", response_model=List[LocalLLMResponse])
+async def get_local_llms(
+    llm_repo: Llm_Repository = Depends(get_llm_repository), db: Session = Depends(get_db)
+):
+    """List only local (downloaded) LLMs ready for inference, each with its
+    Update state (``src.domains.llms.updates``).
 
     Args:
         llm_repo: Injected LLM repository.
+        db: Database session (the catalog rows, the hardware profile and the
+            settings the Update state reads).
 
     Returns:
-        List[LLMResponse]: LLMs with local=1.
+        List[LocalLLMResponse]: LLMs with local=1.
     """
     # Read-only operation, no commit needed
     llms = llm_repo.get_all_local()
-    return llms
+    updates = compute_updates(db, llms)
+    return [
+        LocalLLMResponse.model_validate(llm).model_copy(
+            update={"update": UpdateStatusResponse.model_validate(updates[llm.id])}
+        )
+        for llm in llms
+    ]
 
 
 @router.get("/remote", response_model=List[LLMResponse])
@@ -1328,6 +1346,7 @@ async def download_llm_route(
             background_tasks=background_tasks,
             generation_hints=getattr(remote_llm, "generation_hints", None),
             artifact_size_bytes=remote_llm.artifact_size_bytes,
+            catalog_facts=remote_llm.catalog_facts or None,
         )
 
     except (ModelNotFoundException, InvalidInputException, FileSystemException):

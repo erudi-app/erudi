@@ -1,0 +1,2482 @@
+{
+ "_source": "Recorded 29/12/2026 from the Hugging Face Hub: the base rows of the 18/11 bundled snapshots (gguf artifact size), the chat repos of the six orgs the catalog build adds, and Qwen3.5-27B / Qwen3.5-35B-A3B / Qwen4-35B-A3B. Per row: safetensors.total, pipeline_tag, downloads and config.json (the mlx quant's config for a gated base).",
+ "catalog": [
+  {
+   "artifact_size_bytes": 491417792,
+   "base_repo": "Qwen/Qwen2.5-0.5B-Instruct",
+   "downloads": 3556066,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.49,
+   "params_total_b": 0.494
+  },
+  {
+   "artifact_size_bytes": 1117338496,
+   "base_repo": "Qwen/Qwen2.5-1.5B-Instruct",
+   "downloads": 3051359,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.54,
+   "params_total_b": 1.544
+  },
+  {
+   "artifact_size_bytes": 2104946584,
+   "base_repo": "Qwen/Qwen2.5-3B-Instruct",
+   "downloads": 2040480,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.09,
+   "params_total_b": 3.086
+  },
+  {
+   "artifact_size_bytes": 4683092169,
+   "base_repo": "Qwen/Qwen2.5-7B-Instruct",
+   "downloads": 4915177,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.62,
+   "params_total_b": 7.616
+  },
+  {
+   "artifact_size_bytes": 8988129638,
+   "base_repo": "Qwen/Qwen2.5-Coder-14B-Instruct",
+   "downloads": 1049725,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 14.77,
+   "params_total_b": 14.77
+  },
+  {
+   "artifact_size_bytes": 4683092876,
+   "base_repo": "Qwen/Qwen2.5-Coder-7B-Instruct",
+   "downloads": 667814,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.62,
+   "params_total_b": 7.616
+  },
+  {
+   "artifact_size_bytes": 6037239533,
+   "base_repo": "Qwen/Qwen2.5-VL-7B-Instruct",
+   "downloads": 2120606,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.29,
+   "params_total_b": 8.292
+  },
+  {
+   "artifact_size_bytes": 639466546,
+   "base_repo": "Qwen/Qwen3-0.6B",
+   "downloads": 9164667,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.75,
+   "params_total_b": 0.752
+  },
+  {
+   "artifact_size_bytes": 1834445939,
+   "base_repo": "Qwen/Qwen3-1.7B",
+   "downloads": 2180617,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 2.03,
+   "params_total_b": 2.032
+  },
+  {
+   "artifact_size_bytes": 9001774074,
+   "base_repo": "Qwen/Qwen3-14B",
+   "downloads": 10495915,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 14.77,
+   "params_total_b": 14.768
+  },
+  {
+   "artifact_size_bytes": 19762170138,
+   "base_repo": "Qwen/Qwen3-32B",
+   "downloads": 3639849,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 32.76,
+   "params_total_b": 32.762
+  },
+  {
+   "artifact_size_bytes": 2497301444,
+   "base_repo": "Qwen/Qwen3-4B",
+   "downloads": 3147983,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 4.02,
+   "params_total_b": 4.022
+  },
+  {
+   "artifact_size_bytes": 2497284456,
+   "base_repo": "Qwen/Qwen3-4B-Instruct-2507",
+   "downloads": 4254933,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 4.02,
+   "params_total_b": 4.022
+  },
+  {
+   "artifact_size_bytes": 2497284456,
+   "base_repo": "Qwen/Qwen3-4B-Thinking-2507",
+   "downloads": 159460,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 4.02,
+   "params_total_b": 4.022
+  },
+  {
+   "artifact_size_bytes": 5027804677,
+   "base_repo": "Qwen/Qwen3-8B",
+   "downloads": 4455960,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.19,
+   "params_total_b": 8.191
+  },
+  {
+   "artifact_size_bytes": 18632190232,
+   "base_repo": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+   "downloads": 1304816,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 30.53,
+   "params_total_b": 30.532
+  },
+  {
+   "artifact_size_bytes": 48411000124,
+   "base_repo": "Qwen/Qwen3-Coder-Next",
+   "downloads": 333147,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 79.67,
+   "params_total_b": 79.674
+  },
+  {
+   "artifact_size_bytes": 48411003482,
+   "base_repo": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+   "downloads": 111602,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 81.32,
+   "params_total_b": 81.325
+  },
+  {
+   "artifact_size_bytes": 3787443876,
+   "base_repo": "Qwen/Qwen3-VL-4B-Instruct",
+   "downloads": 1087093,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.44,
+   "params_total_b": 4.438
+  },
+  {
+   "artifact_size_bytes": 6939114066,
+   "base_repo": "Qwen/Qwen3-VL-8B-Instruct",
+   "downloads": 2206894,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.77,
+   "params_total_b": 8.767
+  },
+  {
+   "artifact_size_bytes": 734852640,
+   "base_repo": "Qwen/Qwen3.5-0.8B",
+   "downloads": 1694047,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 0.87,
+   "params_total_b": 0.873
+  },
+  {
+   "artifact_size_bytes": 529307242,
+   "base_repo": "Qwen/Qwen3.5-0.8B-Base",
+   "downloads": 300473,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 0.87,
+   "params_total_b": 0.873
+  },
+  {
+   "artifact_size_bytes": 1942184304,
+   "base_repo": "Qwen/Qwen3.5-2B",
+   "downloads": 2382427,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 2.27,
+   "params_total_b": 2.274
+  },
+  {
+   "artifact_size_bytes": 1270811454,
+   "base_repo": "Qwen/Qwen3.5-2B-Base",
+   "downloads": 206697,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 2.27,
+   "params_total_b": 2.274
+  },
+  {
+   "artifact_size_bytes": 3383086320,
+   "base_repo": "Qwen/Qwen3.5-4B",
+   "downloads": 3383839,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.66,
+   "params_total_b": 4.66
+  },
+  {
+   "artifact_size_bytes": 6548752592,
+   "base_repo": "Qwen/Qwen3.5-9B",
+   "downloads": 2881528,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 9.65,
+   "params_total_b": 9.653
+  },
+  {
+   "artifact_size_bytes": 17478548504,
+   "base_repo": "Qwen/Qwen3.6-27B",
+   "downloads": 916193,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 27.78,
+   "params_total_b": 27.781
+  },
+  {
+   "artifact_size_bytes": 22069583640,
+   "base_repo": "Qwen/Qwen3.6-35B-A3B",
+   "downloads": 2912151,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 35.95,
+   "params_total_b": 35.952
+  },
+  {
+   "artifact_size_bytes": 17741864058,
+   "base_repo": "Qwen/Qwen3.8-27B",
+   "downloads": 3102551,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 27.78,
+   "params_total_b": 27.781
+  },
+  {
+   "artifact_size_bytes": 4597832673,
+   "base_repo": "Qwen/Qwen3.8-Flash-Next",
+   "downloads": 149272,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 180.0,
+   "params_total_b": 180.0
+  },
+  {
+   "artifact_size_bytes": 484226541,
+   "base_repo": "Qwen/Qwen3Guard-Gen-0.6B",
+   "downloads": 168943,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.75,
+   "params_total_b": 0.752
+  },
+  {
+   "artifact_size_bytes": 5027790302,
+   "base_repo": "Qwen/Qwen3Guard-Gen-8B",
+   "downloads": 25113,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.19,
+   "params_total_b": 8.191
+  },
+  {
+   "artifact_size_bytes": 10364424756,
+   "base_repo": "deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct",
+   "downloads": 62190,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 15.71,
+   "params_total_b": 15.706
+  },
+  {
+   "artifact_size_bytes": 404430241611,
+   "base_repo": "deepseek-ai/DeepSeek-R1",
+   "downloads": 2419622,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 684.49,
+   "params_total_b": 684.49
+  },
+  {
+   "artifact_size_bytes": 404941942466,
+   "base_repo": "deepseek-ai/DeepSeek-R1-0528",
+   "downloads": 103540,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 684.53,
+   "params_total_b": 684.49
+  },
+  {
+   "artifact_size_bytes": 5027787102,
+   "base_repo": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+   "downloads": 105054,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.19,
+   "params_total_b": 8.191
+  },
+  {
+   "artifact_size_bytes": 4920740526,
+   "base_repo": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+   "downloads": 69210,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.03,
+   "params_total_b": 8.03
+  },
+  {
+   "artifact_size_bytes": 1117324726,
+   "base_repo": "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+   "downloads": 513676,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.78,
+   "params_total_b": 1.777
+  },
+  {
+   "artifact_size_bytes": 8988114158,
+   "base_repo": "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+   "downloads": 54948,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 14.77,
+   "params_total_b": 14.77
+  },
+  {
+   "artifact_size_bytes": 19851339758,
+   "base_repo": "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B",
+   "downloads": 661240,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 32.76,
+   "params_total_b": 32.764
+  },
+  {
+   "artifact_size_bytes": 4683077414,
+   "base_repo": "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+   "downloads": 255396,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.62,
+   "params_total_b": 7.616
+  },
+  {
+   "artifact_size_bytes": 10364422978,
+   "base_repo": "deepseek-ai/DeepSeek-V2-Lite-Chat",
+   "downloads": 156814,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 15.71,
+   "params_total_b": 15.706
+  },
+  {
+   "artifact_size_bytes": 404430220795,
+   "base_repo": "deepseek-ai/DeepSeek-V3",
+   "downloads": 1045835,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 684.49,
+   "params_total_b": 684.49
+  },
+  {
+   "artifact_size_bytes": 404430196357,
+   "base_repo": "deepseek-ai/DeepSeek-V3-0324",
+   "downloads": 70480,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 684.53,
+   "params_total_b": 684.49
+  },
+  {
+   "artifact_size_bytes": 365713692765,
+   "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash",
+   "downloads": 813637,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 763.21,
+   "params_total_b": 763.205
+  },
+  {
+   "artifact_size_bytes": 9920152171,
+   "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+   "downloads": 388215,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 763.21,
+   "params_total_b": 763.205
+  },
+  {
+   "artifact_size_bytes": 4227646102,
+   "base_repo": "deepseek-ai/deepseek-coder-7b-instruct-v1.5",
+   "downloads": 3197,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 6.91,
+   "params_total_b": 6.91
+  },
+  {
+   "artifact_size_bytes": 1118522883,
+   "base_repo": "deepseek-ai/deepseek-vl-1.3b-chat",
+   "downloads": 3592,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 1.98,
+   "params_total_b": 1.975
+  },
+  {
+   "artifact_size_bytes": 4155211674,
+   "base_repo": "deepseek-ai/deepseek-vl-7b-chat",
+   "downloads": 2514,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 7.34,
+   "params_total_b": 7.344
+  },
+  {
+   "artifact_size_bytes": 9298727203,
+   "base_repo": "deepseek-ai/deepseek-vl2-small",
+   "downloads": 2429,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 16.15,
+   "params_total_b": 16.148
+  },
+  {
+   "artifact_size_bytes": 542851128,
+   "base_repo": "google/functiongemma-270m-it",
+   "downloads": 10909,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.27,
+   "params_total_b": 0.268
+  },
+  {
+   "artifact_size_bytes": 1630278218,
+   "base_repo": "google/gemma-1.1-2b-it",
+   "downloads": 4087,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 2.51,
+   "params_total_b": 2.506
+  },
+  {
+   "artifact_size_bytes": 5329765915,
+   "base_repo": "google/gemma-1.1-7b-it",
+   "downloads": 5475,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.54,
+   "params_total_b": 8.538
+  },
+  {
+   "artifact_size_bytes": 16645390738,
+   "base_repo": "google/gemma-2-27b-it",
+   "downloads": 16556,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 27.23,
+   "params_total_b": 27.227
+  },
+  {
+   "artifact_size_bytes": 1708589675,
+   "base_repo": "google/gemma-2-2b-it",
+   "downloads": 268867,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 2.61,
+   "params_total_b": 2.614
+  },
+  {
+   "artifact_size_bytes": 1710970491,
+   "base_repo": "google/gemma-2-2b-jpn-it",
+   "downloads": 2232,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 2.61,
+   "params_total_b": 2.614
+  },
+  {
+   "artifact_size_bytes": 5761065481,
+   "base_repo": "google/gemma-2-9b-it",
+   "downloads": 451653,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 9.24,
+   "params_total_b": 9.242
+  },
+  {
+   "artifact_size_bytes": 1495255947,
+   "base_repo": "google/gemma-2b-it",
+   "downloads": 9091,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 2.51,
+   "params_total_b": 2.506
+  },
+  {
+   "artifact_size_bytes": 8154779942,
+   "base_repo": "google/gemma-3-12b-it",
+   "downloads": 160508,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 12.19,
+   "params_total_b": 12.187
+  },
+  {
+   "artifact_size_bytes": 806062811,
+   "base_repo": "google/gemma-3-1b-it",
+   "downloads": 178462,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.0,
+   "params_total_b": 1.0
+  },
+  {
+   "artifact_size_bytes": 253118389,
+   "base_repo": "google/gemma-3-270m-it",
+   "downloads": 45175,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.27,
+   "params_total_b": 0.268
+  },
+  {
+   "artifact_size_bytes": 17404148646,
+   "base_repo": "google/gemma-3-27b-it",
+   "downloads": 273650,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 27.43,
+   "params_total_b": 27.432
+  },
+  {
+   "artifact_size_bytes": 3341013694,
+   "base_repo": "google/gemma-3-4b-it",
+   "downloads": 672955,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.3,
+   "params_total_b": 4.3
+  },
+  {
+   "artifact_size_bytes": 7556502393,
+   "base_repo": "google/gemma-4-12B-it",
+   "downloads": 1308239,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 11.96,
+   "params_total_b": 11.96
+  },
+  {
+   "artifact_size_bytes": 17990848924,
+   "base_repo": "google/gemma-4-26B-A4B-it",
+   "downloads": 2619313,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 25.81,
+   "params_total_b": 25.806
+  },
+  {
+   "artifact_size_bytes": 19887793788,
+   "base_repo": "google/gemma-4-31B-it",
+   "downloads": 4074223,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 31.27,
+   "params_total_b": 31.273
+  },
+  {
+   "artifact_size_bytes": 4414717532,
+   "base_repo": "google/gemma-4-E2B-it",
+   "downloads": 2125227,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 2.0,
+   "params_total_b": 5.123
+  },
+  {
+   "artifact_size_bytes": 6326847676,
+   "base_repo": "google/gemma-4-E4B-it",
+   "downloads": 2975288,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.0,
+   "params_total_b": 7.996
+  },
+  {
+   "artifact_size_bytes": 5334707105,
+   "base_repo": "google/gemma-7b-it",
+   "downloads": 14982,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.54,
+   "params_total_b": 8.538
+  },
+  {
+   "artifact_size_bytes": 5869286287,
+   "base_repo": "google/medgemma-1.5-4b-it",
+   "downloads": 133899,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.3,
+   "params_total_b": 4.3
+  },
+  {
+   "artifact_size_bytes": 19942089418,
+   "base_repo": "google/medgemma-27b-it",
+   "downloads": 7892,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 27.43,
+   "params_total_b": 27.432
+  },
+  {
+   "artifact_size_bytes": 16546408326,
+   "base_repo": "google/medgemma-27b-text-it",
+   "downloads": 86306,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 27.01,
+   "params_total_b": 27.009
+  },
+  {
+   "artifact_size_bytes": 3341149733,
+   "base_repo": "google/medgemma-4b-it",
+   "downloads": 223186,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.3,
+   "params_total_b": 4.3
+  },
+  {
+   "artifact_size_bytes": 9833569950,
+   "base_repo": "google/shieldgemma-9b",
+   "downloads": 1641,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 9.24,
+   "params_total_b": 9.242
+  },
+  {
+   "artifact_size_bytes": 2016892653,
+   "base_repo": "ibm-granite/granite-3.1-3b-a800m-instruct",
+   "downloads": 16798,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 3.3,
+   "params_total_b": 3.299
+  },
+  {
+   "artifact_size_bytes": 4942862941,
+   "base_repo": "ibm-granite/granite-3.1-8b-instruct",
+   "downloads": 23564,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.17,
+   "params_total_b": 8.171
+  },
+  {
+   "artifact_size_bytes": 4942863158,
+   "base_repo": "ibm-granite/granite-3.2-8b-instruct",
+   "downloads": 28977,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.17,
+   "params_total_b": 8.171
+  },
+  {
+   "artifact_size_bytes": 1545306370,
+   "base_repo": "ibm-granite/granite-3.3-2b-instruct",
+   "downloads": 31649,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 2.53,
+   "params_total_b": 2.534
+  },
+  {
+   "artifact_size_bytes": 4942876386,
+   "base_repo": "ibm-granite/granite-3.3-8b-instruct",
+   "downloads": 52444,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.17,
+   "params_total_b": 8.171
+  },
+  {
+   "artifact_size_bytes": 1023648668,
+   "base_repo": "ibm-granite/granite-4.0-1b",
+   "downloads": 16504,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.63,
+   "params_total_b": 1.632
+  },
+  {
+   "artifact_size_bytes": 4570486543,
+   "base_repo": "ibm-granite/granite-4.0-3b-vision",
+   "downloads": 2796,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.0,
+   "params_total_b": 3.997
+  },
+  {
+   "artifact_size_bytes": 19476625009,
+   "base_repo": "ibm-granite/granite-4.0-h-small",
+   "downloads": 15180,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 32.21,
+   "params_total_b": 32.207
+  },
+  {
+   "artifact_size_bytes": 4230979357,
+   "base_repo": "ibm-granite/granite-4.0-h-tiny",
+   "downloads": 50228,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 6.94,
+   "params_total_b": 6.939
+  },
+  {
+   "artifact_size_bytes": 2099505514,
+   "base_repo": "ibm-granite/granite-4.0-micro",
+   "downloads": 24087,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.4,
+   "params_total_b": 3.403
+  },
+  {
+   "artifact_size_bytes": 2099504562,
+   "base_repo": "ibm-granite/granite-4.1-3b",
+   "downloads": 51837,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.4,
+   "params_total_b": 3.403
+  },
+  {
+   "artifact_size_bytes": 5347917298,
+   "base_repo": "ibm-granite/granite-4.1-8b",
+   "downloads": 34783,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.79,
+   "params_total_b": 8.792
+  },
+  {
+   "artifact_size_bytes": 17721475516,
+   "base_repo": "ibm-granite/granite-4.2-30b",
+   "downloads": 27460,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 29.28,
+   "params_total_b": 29.277
+  },
+  {
+   "artifact_size_bytes": 2244031089,
+   "base_repo": "ibm-granite/granite-4.2-3b",
+   "downloads": 40177,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.66,
+   "params_total_b": 3.66
+  },
+  {
+   "artifact_size_bytes": 5347937534,
+   "base_repo": "ibm-granite/granite-4.2-8b",
+   "downloads": 70372,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.79,
+   "params_total_b": 8.792
+  },
+  {
+   "artifact_size_bytes": 2437843568,
+   "base_repo": "ibm-granite/granite-vision-3.2-2b",
+   "downloads": 3078,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 2.98,
+   "params_total_b": 2.975
+  },
+  {
+   "artifact_size_bytes": 2437841275,
+   "base_repo": "ibm-granite/granite-vision-3.3-2b-chart2csv-preview",
+   "downloads": 2341,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 2.98,
+   "params_total_b": 2.975
+  },
+  {
+   "artifact_size_bytes": 3261860590,
+   "base_repo": "ibm-granite/granite-vision-4.1-4b",
+   "downloads": 19718,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 4.0,
+   "params_total_b": 3.997
+  },
+  {
+   "artifact_size_bytes": 7873102411,
+   "base_repo": "meta-llama/Llama-2-13b-chat-hf",
+   "downloads": 114255,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 13.02,
+   "params_total_b": 13.016
+  },
+  {
+   "artifact_size_bytes": 41422920437,
+   "base_repo": "meta-llama/Llama-2-70b-chat-hf",
+   "downloads": 1806,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 68.98,
+   "params_total_b": 68.977
+  },
+  {
+   "artifact_size_bytes": 4085576221,
+   "base_repo": "meta-llama/Llama-2-7b-chat-hf",
+   "downloads": 70497,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 6.74,
+   "params_total_b": 6.738
+  },
+  {
+   "artifact_size_bytes": 431240981291,
+   "base_repo": "meta-llama/Llama-3.1-405B-Instruct",
+   "downloads": 15200,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 405.85,
+   "params_total_b": 405.853
+  },
+  {
+   "artifact_size_bytes": 42520405555,
+   "base_repo": "meta-llama/Llama-3.1-70B-Instruct",
+   "downloads": 483636,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 70.55,
+   "params_total_b": 70.554
+  },
+  {
+   "artifact_size_bytes": 4925764946,
+   "base_repo": "meta-llama/Llama-3.1-8B-Instruct",
+   "downloads": 3265744,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.03,
+   "params_total_b": 8.03
+  },
+  {
+   "artifact_size_bytes": 7901823307,
+   "base_repo": "meta-llama/Llama-3.2-11B-Vision-Instruct",
+   "downloads": 44351,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 10.67,
+   "params_total_b": 10.67
+  },
+  {
+   "artifact_size_bytes": 807710412,
+   "base_repo": "meta-llama/Llama-3.2-1B-Instruct",
+   "downloads": 1413276,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.24,
+   "params_total_b": 1.236
+  },
+  {
+   "artifact_size_bytes": 2019397439,
+   "base_repo": "meta-llama/Llama-3.2-3B-Instruct",
+   "downloads": 443395,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.21,
+   "params_total_b": 3.213
+  },
+  {
+   "artifact_size_bytes": 42520418494,
+   "base_repo": "meta-llama/Llama-3.3-70B-Instruct",
+   "downloads": 290201,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 70.55,
+   "params_total_b": 70.554
+  },
+  {
+   "artifact_size_bytes": 246260771482,
+   "base_repo": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+   "downloads": 14655,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 17.0,
+   "params_total_b": 401.584
+  },
+  {
+   "artifact_size_bytes": 69292973536,
+   "base_repo": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+   "downloads": 83575,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 17.0,
+   "params_total_b": 108.642
+  },
+  {
+   "artifact_size_bytes": 956782213,
+   "base_repo": "meta-llama/Llama-Guard-3-1B",
+   "downloads": 265104,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.5,
+   "params_total_b": 1.498
+  },
+  {
+   "artifact_size_bytes": 4920755250,
+   "base_repo": "meta-llama/Llama-Guard-3-8B",
+   "downloads": 26799,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.03,
+   "params_total_b": 8.03
+  },
+  {
+   "artifact_size_bytes": 4081048177,
+   "base_repo": "meta-llama/LlamaGuard-7b",
+   "downloads": 2843,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 6.74,
+   "params_total_b": 6.738
+  },
+  {
+   "artifact_size_bytes": 42520424956,
+   "base_repo": "meta-llama/Meta-Llama-3-70B-Instruct",
+   "downloads": 23669,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 70.55,
+   "params_total_b": 70.554
+  },
+  {
+   "artifact_size_bytes": 4925754726,
+   "base_repo": "meta-llama/Meta-Llama-3-8B-Instruct",
+   "downloads": 416951,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.03,
+   "params_total_b": 8.03
+  },
+  {
+   "artifact_size_bytes": 4368460515,
+   "base_repo": "mistralai/Mistral-7B-Instruct-v0.1",
+   "downloads": 134736,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.24,
+   "params_total_b": 7.242
+  },
+  {
+   "artifact_size_bytes": 4368464603,
+   "base_repo": "mistralai/Mistral-7B-Instruct-v0.2",
+   "downloads": 803997,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.24,
+   "params_total_b": 7.242
+  },
+  {
+   "artifact_size_bytes": 1122004575069,
+   "base_repo": "mistralai/Mistral-Large-4-1T-A52B",
+   "downloads": 793090,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 52.0,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": 42520403164,
+   "base_repo": "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF",
+   "downloads": 7130,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 70.55,
+   "params_total_b": 70.554
+  },
+  {
+   "artifact_size_bytes": 4925745708,
+   "base_repo": "nvidia/Llama-3.1-Nemotron-Nano-8B-v1",
+   "downloads": 44773,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.03,
+   "params_total_b": 8.03
+  },
+  {
+   "artifact_size_bytes": 30215596779,
+   "base_repo": "nvidia/Llama-3_3-Nemotron-Super-49B-v1",
+   "downloads": 24262,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 49.87,
+   "params_total_b": 49.867
+  },
+  {
+   "artifact_size_bytes": 24648713804,
+   "base_repo": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+   "downloads": 264592,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 31.58,
+   "params_total_b": 31.578
+  },
+  {
+   "artifact_size_bytes": 2837088445,
+   "base_repo": "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16",
+   "downloads": 72745,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.97,
+   "params_total_b": 3.974
+  },
+  {
+   "artifact_size_bytes": 83930839373,
+   "base_repo": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+   "downloads": 645736,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 123.61,
+   "params_total_b": 123.611
+  },
+  {
+   "artifact_size_bytes": 358773417321,
+   "base_repo": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+   "downloads": 185032,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 560.52,
+   "params_total_b": 560.525
+  },
+  {
+   "artifact_size_bytes": 6885552334,
+   "base_repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
+   "downloads": 26035,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.0,
+   "params_total_b": 7.996
+  },
+  {
+   "artifact_size_bytes": 25430746921,
+   "base_repo": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+   "downloads": 115640,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 31.58,
+   "params_total_b": 31.578
+  },
+  {
+   "artifact_size_bytes": 6525647652,
+   "base_repo": "nvidia/NVIDIA-Nemotron-Nano-9B-v2",
+   "downloads": 136261,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.89,
+   "params_total_b": 8.888
+  },
+  {
+   "artifact_size_bytes": 874396979,
+   "base_repo": "nvidia/Nemotron-3.5-Parse",
+   "downloads": 23359,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 0.63,
+   "params_total_b": 0.631
+  },
+  {
+   "artifact_size_bytes": 8388157801,
+   "base_repo": "nvidia/Nemotron-Mini-4B-Instruct",
+   "downloads": 160677,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 4.0,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": 63387349310,
+   "base_repo": "openai/gpt-oss-120b",
+   "downloads": 1302413,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 116.83,
+   "params_total_b": 116.829
+  },
+  {
+   "artifact_size_bytes": 12109569312,
+   "base_repo": "openai/gpt-oss-20b",
+   "downloads": 4702337,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 20.91,
+   "params_total_b": 20.915
+  },
+  {
+   "artifact_size_bytes": 63387350291,
+   "base_repo": "openai/gpt-oss-safeguard-120b",
+   "downloads": 19301,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 116.83,
+   "params_total_b": 116.829
+  },
+  {
+   "artifact_size_bytes": 12109570241,
+   "base_repo": "openai/gpt-oss-safeguard-20b",
+   "downloads": 45745,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 21.51,
+   "params_total_b": 20.915
+  },
+  {
+   "artifact_size_bytes": 7953541036,
+   "base_repo": "zai-org/AutoGLM-Phone-9B",
+   "downloads": 2638,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 9.0,
+   "params_total_b": 0.001
+  },
+  {
+   "artifact_size_bytes": 6642968250,
+   "base_repo": "zai-org/AutoGLM-Phone-9B-Multilingual",
+   "downloads": 2640,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 9.0,
+   "params_total_b": 0.001
+  },
+  {
+   "artifact_size_bytes": 19680026304,
+   "base_repo": "zai-org/GLM-4-32B-0414",
+   "downloads": 12624,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 32.57,
+   "params_total_b": 32.566
+  },
+  {
+   "artifact_size_bytes": 6166578392,
+   "base_repo": "zai-org/GLM-4-9B-0414",
+   "downloads": 20077,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 9.4,
+   "params_total_b": 9.4
+  },
+  {
+   "artifact_size_bytes": 6172059208,
+   "base_repo": "zai-org/GLM-4.1V-9B-Thinking",
+   "downloads": 32333,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 10.29,
+   "params_total_b": 10.293
+  },
+  {
+   "artifact_size_bytes": 218524692586,
+   "base_repo": "zai-org/GLM-4.5",
+   "downloads": 195433,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 358.34,
+   "params_total_b": 358.338
+  },
+  {
+   "artifact_size_bytes": 73501940469,
+   "base_repo": "zai-org/GLM-4.5-Air",
+   "downloads": 85139,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 110.47,
+   "params_total_b": 110.469
+  },
+  {
+   "artifact_size_bytes": 70448220547,
+   "base_repo": "zai-org/GLM-4.5V",
+   "downloads": 15759,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 107.71,
+   "params_total_b": 107.711
+  },
+  {
+   "artifact_size_bytes": 215582649142,
+   "base_repo": "zai-org/GLM-4.6",
+   "downloads": 10450,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 356.79,
+   "params_total_b": 356.786
+  },
+  {
+   "artifact_size_bytes": 71392339500,
+   "base_repo": "zai-org/GLM-4.6V",
+   "downloads": 7518,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 107.71,
+   "params_total_b": 107.711
+  },
+  {
+   "artifact_size_bytes": 7953541271,
+   "base_repo": "zai-org/GLM-4.6V-Flash",
+   "downloads": 74605,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 10.29,
+   "params_total_b": 10.293
+  },
+  {
+   "artifact_size_bytes": 216455598244,
+   "base_repo": "zai-org/GLM-4.7",
+   "downloads": 31778,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 358.34,
+   "params_total_b": 358.338
+  },
+  {
+   "artifact_size_bytes": 18132724941,
+   "base_repo": "zai-org/GLM-4.7-Flash",
+   "downloads": 524402,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 31.22,
+   "params_total_b": 31.221
+  },
+  {
+   "artifact_size_bytes": 455879314234,
+   "base_repo": "zai-org/GLM-5",
+   "downloads": 94931,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 753.86,
+   "params_total_b": 753.864
+  },
+  {
+   "artifact_size_bytes": 464504350928,
+   "base_repo": "zai-org/GLM-5.1",
+   "downloads": 76986,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 753.86,
+   "params_total_b": 753.864
+  },
+  {
+   "artifact_size_bytes": 465825555283,
+   "base_repo": "zai-org/GLM-5.2",
+   "downloads": 853515,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 753.33,
+   "params_total_b": 753.33
+  },
+  {
+   "artifact_size_bytes": 801357708796,
+   "base_repo": "zai-org/GLM-5.3",
+   "downloads": 693540,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 753.33,
+   "params_total_b": 753.33
+  },
+  {
+   "artifact_size_bytes": 203121844264,
+   "base_repo": "zai-org/GLM-5.3-Flash",
+   "downloads": 2122332,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 321.32,
+   "params_total_b": 321.323
+  },
+  {
+   "artifact_size_bytes": 19680026713,
+   "base_repo": "zai-org/GLM-Z1-32B-0414",
+   "downloads": 4293,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 32.57,
+   "params_total_b": 32.566
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "Amazon-FMR/Ergo",
+   "downloads": 96103,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1105.55,
+   "params_total_b": 1105.551
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-H3-Image-PE",
+   "downloads": 4971,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 27.36,
+   "params_total_b": 27.357
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M1-40k",
+   "downloads": 63096,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 456.09,
+   "params_total_b": 456.09
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M1-40k-hf",
+   "downloads": 989,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 456.09,
+   "params_total_b": 456.09
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M1-80k",
+   "downloads": 2704,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 456.09,
+   "params_total_b": 456.09
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M1-80k-hf",
+   "downloads": 951,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 456.09,
+   "params_total_b": 456.09
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M2",
+   "downloads": 89729,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 228.69,
+   "params_total_b": 228.69
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M2.1",
+   "downloads": 12281,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 228.69,
+   "params_total_b": 228.69
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M2.5",
+   "downloads": 115222,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 228.69,
+   "params_total_b": 228.69
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M2.7",
+   "downloads": 67799,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 228.69,
+   "params_total_b": 228.69
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M3",
+   "downloads": 106823,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 427.04,
+   "params_total_b": 427.04
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-M3.1-Flash",
+   "downloads": 64732,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 220.49,
+   "params_total_b": 220.491
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-Text-01",
+   "downloads": 3993,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 456.09,
+   "params_total_b": 456.09
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-Text-01-hf",
+   "downloads": 3037,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 456.09,
+   "params_total_b": 456.09
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "MiniMaxAI/MiniMax-VL-01",
+   "downloads": 3995,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 456.44,
+   "params_total_b": 456.437
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-7B-Base",
+   "downloads": 10023,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.83,
+   "params_total_b": 7.833
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-7B-RL",
+   "downloads": 23145,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.83,
+   "params_total_b": 7.833
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-7B-RL-0530",
+   "downloads": 1844,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.83,
+   "params_total_b": 7.833
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-7B-RL-Zero",
+   "downloads": 453,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.83,
+   "params_total_b": 7.833
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-7B-SFT",
+   "downloads": 1913,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.83,
+   "params_total_b": 7.833
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-Audio-7B-Base",
+   "downloads": 1437,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.02,
+   "params_total_b": 8.019
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-Audio-7B-Instruct",
+   "downloads": 1499,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.02,
+   "params_total_b": 8.019
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-Audio-Tokenizer",
+   "downloads": 11126,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.3,
+   "params_total_b": 1.296
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-Embodied-7B",
+   "downloads": 2212,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.31,
+   "params_total_b": 8.306
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2-Flash",
+   "downloads": 8307,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 309.77,
+   "params_total_b": 309.767
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2-Flash-Base",
+   "downloads": 640,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 309.77,
+   "params_total_b": 309.767
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.5",
+   "downloads": 10568,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 310.76,
+   "params_total_b": 310.756
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.5-Base",
+   "downloads": 1760,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 310.76,
+   "params_total_b": 310.756
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.5-Pro",
+   "downloads": 14160,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1023.18,
+   "params_total_b": 1023.183
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.5-Pro-Base",
+   "downloads": 2987,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1023.18,
+   "params_total_b": 1023.183
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B",
+   "downloads": 17871,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 9.41,
+   "params_total_b": 9.41
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+   "downloads": 56286,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 310.76,
+   "params_total_b": 310.756
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+   "downloads": 41202,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 310.76,
+   "params_total_b": 310.756
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.6-Pro-MOPD",
+   "downloads": 41167,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1024.22,
+   "params_total_b": 1024.217
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+   "downloads": 32868,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1024.22,
+   "params_total_b": 1024.217
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-VL-7B-RL",
+   "downloads": 1780,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.31,
+   "params_total_b": 8.306
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-VL-7B-RL-2508",
+   "downloads": 4600,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.31,
+   "params_total_b": 8.306
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-VL-7B-SFT",
+   "downloads": 29511,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.31,
+   "params_total_b": 8.306
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "XiaomiMiMo/MiMo-VL-7B-SFT-2508",
+   "downloads": 1266,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 8.31,
+   "params_total_b": 8.306
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "meta-models/Muse-Glimmer-1.5-30B",
+   "downloads": 99263,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 29.78,
+   "params_total_b": 29.777
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "meta-models/Muse-Glimmer-30B",
+   "downloads": 141628,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 29.78,
+   "params_total_b": 29.777
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "meta-models/Muse-Spark-Open-816B-A42B",
+   "downloads": 8845,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 822.04,
+   "params_total_b": 822.037
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Codestral-22B-v0.1",
+   "downloads": 4222,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 22.25,
+   "params_total_b": 22.247
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Devstral-2-123B-Instruct-2512",
+   "downloads": 15351,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 125.03,
+   "params_total_b": 125.026
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+   "downloads": 276802,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 24.01,
+   "params_total_b": 24.011
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Devstral-Small-2505",
+   "downloads": 3799,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 23.57,
+   "params_total_b": 23.572
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Devstral-Small-2507",
+   "downloads": 8493,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 23.57,
+   "params_total_b": 23.572
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Magistral-Small-2506",
+   "downloads": 5500,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 23.57,
+   "params_total_b": 23.572
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Magistral-Small-2507",
+   "downloads": 1157,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 23.57,
+   "params_total_b": 23.572
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Magistral-Small-2509",
+   "downloads": 25228,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 24.01,
+   "params_total_b": 24.011
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-14B-Base-2512",
+   "downloads": 7177,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 13.95,
+   "params_total_b": 13.945
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-14B-Instruct-2512",
+   "downloads": 135202,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 13.95,
+   "params_total_b": 13.945
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-14B-Reasoning-2512",
+   "downloads": 302554,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 13.95,
+   "params_total_b": 13.945
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-3B-Base-2512",
+   "downloads": 15141,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.85,
+   "params_total_b": 3.849
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-3B-Instruct-2512",
+   "downloads": 86191,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.85,
+   "params_total_b": 3.849
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-3B-Reasoning-2512",
+   "downloads": 20527,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 3.85,
+   "params_total_b": 3.849
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-8B-Base-2512",
+   "downloads": 15185,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.92,
+   "params_total_b": 8.918
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-8B-Instruct-2512",
+   "downloads": 54071,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.92,
+   "params_total_b": 8.918
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-3-8B-Reasoning-2512",
+   "downloads": 13890,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.92,
+   "params_total_b": 8.918
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Ministral-8B-Instruct-2410",
+   "downloads": 292227,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 8.02,
+   "params_total_b": 8.02
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-7B-Instruct-v0.3",
+   "downloads": 1370689,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.25,
+   "params_total_b": 7.248
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-7B-v0.1",
+   "downloads": 127834,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.24,
+   "params_total_b": 7.242
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-7B-v0.3",
+   "downloads": 819974,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.25,
+   "params_total_b": 7.248
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Large-3-675B-Base-2512",
+   "downloads": 298,
+   "moe": null,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Large-3-675B-Instruct-2512",
+   "downloads": 3541,
+   "moe": null,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Large-Instruct-2407",
+   "downloads": 3375,
+   "moe": null,
+   "multimodal": false,
+   "param_size": 122.61,
+   "params_total_b": 122.61
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Large-Instruct-2411",
+   "downloads": 13248,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 122.61,
+   "params_total_b": 122.61
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Medium-3.5-128B",
+   "downloads": 19298,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 127.7,
+   "params_total_b": 127.704
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Nemo-Base-2407",
+   "downloads": 14034,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 12.25,
+   "params_total_b": 12.248
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Nemo-Instruct-2407",
+   "downloads": 60820,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 12.25,
+   "params_total_b": 12.248
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-24B-Base-2501",
+   "downloads": 12624,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 23.57,
+   "params_total_b": 23.572
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-24B-Instruct-2501",
+   "downloads": 75880,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 23.57,
+   "params_total_b": 23.572
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-3.1-24B-Base-2503",
+   "downloads": 3117,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 24.01,
+   "params_total_b": 24.011
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+   "downloads": 183316,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 24.01,
+   "params_total_b": 24.011
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+   "downloads": 81860,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 24.01,
+   "params_total_b": 24.011
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-4-119B-2603",
+   "downloads": 46533,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 119.4,
+   "params_total_b": 119.401
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mistral-Small-Instruct-2409",
+   "downloads": 7852,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 22.25,
+   "params_total_b": 22.247
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mixtral-8x22B-Instruct-v0.1",
+   "downloads": 17500,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 140.63,
+   "params_total_b": 140.63
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mixtral-8x22B-v0.1",
+   "downloads": 5087,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 140.62,
+   "params_total_b": 140.621
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mixtral-8x7B-Instruct-v0.1",
+   "downloads": 264345,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 46.7,
+   "params_total_b": 46.703
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Mixtral-8x7B-v0.1",
+   "downloads": 22739,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 46.7,
+   "params_total_b": 46.703
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Pixtral-12B-2409",
+   "downloads": 9330,
+   "moe": null,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Pixtral-12B-Base-2409",
+   "downloads": 77,
+   "moe": null,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "mistralai/Pixtral-Large-Instruct-2411",
+   "downloads": 237,
+   "moe": null,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-Dev-72B",
+   "downloads": 4106,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 72.71,
+   "params_total_b": 72.706
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2-Base",
+   "downloads": 12697,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1026.41,
+   "params_total_b": 1026.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2-Instruct",
+   "downloads": 143094,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1026.41,
+   "params_total_b": 1026.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2-Instruct-0905",
+   "downloads": 11803,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1026.41,
+   "params_total_b": 1026.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2-Thinking",
+   "downloads": 32308,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 1026.41,
+   "params_total_b": 1026.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2.5",
+   "downloads": 207285,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 1026.88,
+   "params_total_b": 1026.879
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2.6",
+   "downloads": 113270,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 1026.88,
+   "params_total_b": 1026.879
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K2.7-Code",
+   "downloads": 54276,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 1026.88,
+   "params_total_b": 1026.879
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K3",
+   "downloads": 306369,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 2779.93,
+   "params_total_b": 2779.932
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-K3.1-Pro",
+   "downloads": 180421,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 2780.11,
+   "params_total_b": 2780.11
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-Linear-48B-A3B-Base",
+   "downloads": 7580,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 49.12,
+   "params_total_b": 49.123
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-Linear-48B-A3B-Instruct",
+   "downloads": 40640,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 49.12,
+   "params_total_b": 49.123
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-VL-A3B-Instruct",
+   "downloads": 34461,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 16.41,
+   "params_total_b": 16.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-VL-A3B-Thinking",
+   "downloads": 10675,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 16.41,
+   "params_total_b": 16.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "moonshotai/Kimi-VL-A3B-Thinking-2506",
+   "downloads": 10128,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 16.41,
+   "params_total_b": 16.408
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-0.5B-Instruct",
+   "downloads": 2287,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.54,
+   "params_total_b": 0.539
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-0.5B-Pretrain",
+   "downloads": 721,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 0.54,
+   "params_total_b": 0.539
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-1.8B-Instruct",
+   "downloads": 2811,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.79,
+   "params_total_b": 1.791
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-1.8B-Pretrain",
+   "downloads": 375,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 1.79,
+   "params_total_b": 1.791
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-4B-Instruct",
+   "downloads": 889,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 4.22,
+   "params_total_b": 4.222
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-4B-Pretrain",
+   "downloads": 3093,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 4.22,
+   "params_total_b": 4.222
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-7B-Instruct",
+   "downloads": 5545,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.5,
+   "params_total_b": 7.505
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-7B-Instruct-0124",
+   "downloads": 325,
+   "moe": false,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-7B-Pretrain",
+   "downloads": 453,
+   "moe": false,
+   "multimodal": false,
+   "param_size": 7.5,
+   "params_total_b": 7.505
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-7B-Pretrain-0124",
+   "downloads": 213,
+   "moe": false,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-A13B-Instruct",
+   "downloads": 88257,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 80.39,
+   "params_total_b": 80.393
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan-A13B-Pretrain",
+   "downloads": 367,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 80.39,
+   "params_total_b": 80.393
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hunyuan3D-Part",
+   "downloads": 7751,
+   "moe": null,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/HunyuanOCR",
+   "downloads": 398230,
+   "moe": false,
+   "multimodal": true,
+   "param_size": 1.12,
+   "params_total_b": 1.12
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/HunyuanVideo-PromptRewrite",
+   "downloads": 145,
+   "moe": true,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": null
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy3",
+   "downloads": 12290,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 298.79,
+   "params_total_b": 298.786
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy3-preview",
+   "downloads": 145981,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 298.79,
+   "params_total_b": 298.786
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy3-preview-Base",
+   "downloads": 1831,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 298.79,
+   "params_total_b": 298.786
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy4",
+   "downloads": 15622,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 774.43,
+   "params_total_b": 774.434
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy4-base",
+   "downloads": 1804,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 771.14,
+   "params_total_b": 771.143
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy4-flash",
+   "downloads": 28668,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 220.25,
+   "params_total_b": 220.251
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy4-flash-base",
+   "downloads": 4041,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 219.41,
+   "params_total_b": 219.406
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy4-preview",
+   "downloads": 6898,
+   "moe": true,
+   "multimodal": false,
+   "param_size": 779.96,
+   "params_total_b": 779.961
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "tencent/Hy4.1-flash",
+   "downloads": 9351,
+   "moe": true,
+   "multimodal": true,
+   "param_size": 220.26,
+   "params_total_b": 220.258
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "Qwen/Qwen3.5-27B",
+   "downloads": 1413743,
+   "moe": false,
+   "multimodal": true,
+   "param_size": null,
+   "params_total_b": 27.781
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "Qwen/Qwen3.5-35B-A3B",
+   "downloads": 539275,
+   "moe": true,
+   "multimodal": true,
+   "param_size": null,
+   "params_total_b": 35.952
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "Qwen/Qwen4-35B-A3B",
+   "downloads": 600651,
+   "moe": true,
+   "multimodal": true,
+   "param_size": null,
+   "params_total_b": 56.823
+  }
+ ],
+ "installed_only": [
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "Qwen/Qwen3-4B-Instruct-2507",
+   "downloads": 4254933,
+   "moe": false,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": 4.022
+  },
+  {
+   "artifact_size_bytes": null,
+   "base_repo": "Qwen/Qwen3-4B-Thinking-2507",
+   "downloads": 159460,
+   "moe": false,
+   "multimodal": false,
+   "param_size": null,
+   "params_total_b": 4.022
+  }
+ ]
+}

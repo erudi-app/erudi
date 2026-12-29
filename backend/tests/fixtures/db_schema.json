@@ -282,6 +282,7 @@
       "kind": "table",
       "columns": {
         "artifact_size_bytes": "bigint",
+        "catalog_facts": "json",
         "category": "character varying not null",
         "conversational": "boolean",
         "description": "character varying",
