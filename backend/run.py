@@ -200,6 +200,11 @@ def parse_args():
             "then exit without starting anything"
         ),
     )
+    parser.add_argument(
+        "--bashkit-probe",
+        action="store_true",
+        help="Check that the 1.6.0 dependencies import and work, then exit (trial)",
+    )
     return parser.parse_args()
 
 
@@ -959,6 +964,10 @@ def main() -> None:
     if args.build_flags:
         print_build_flags()
         return
+    if args.bashkit_probe:
+        from src.core.dependency_probe import run_dependency_probe
+
+        sys.exit(run_dependency_probe())
     requested_port = args.port
     host = "127.0.0.1"
 

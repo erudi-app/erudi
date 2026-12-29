@@ -20,7 +20,12 @@ relative paths (data/) resolve correctly at runtime.
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_submodules,
+    copy_metadata,
+)
 
 spec_root = Path(SPECPATH)  # resolves to backend/
 
@@ -102,6 +107,40 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 # "No such file or directory: .../pgserver/pginstall/bin".
 tmp_ret = collect_all("pgserver")
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+
+# ── 1.6.0 dependency set (trial) ──────────────────────────────────────────────
+# bashkit: native abi3 extension. Its deepagents and pydantic_ai adapters are
+# left out: they import optional frameworks the app does not ship.
+_bashkit_optional = ("bashkit.deepagents", "bashkit.pydantic_ai")
+tmp_ret = collect_all(
+    "bashkit",
+    filter_submodules=lambda name: name not in _bashkit_optional,
+    exclude_datas=["deepagents.py", "pydantic_ai.py"],
+)
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+# mcp reads its own version from its metadata; --bashkit-probe reads all of them.
+for _dist in (
+    "bashkit",
+    "send2trash",
+    "cryptography",
+    "keyring",
+    "mcp",
+    "langchain-mcp-adapters",
+    "langchain-anthropic",
+    "anthropic",
+):
+    datas += copy_metadata(_dist)
+hiddenimports += [
+    "src.core.dependency_probe",
+    "bashkit._bashkit",
+    "send2trash",
+    "cryptography.hazmat.primitives.asymmetric.ed25519",
+    "keyring",
+    "mcp",
+    "langchain_mcp_adapters.client",
+    "langchain_anthropic",
+    "anthropic",
+]
 
 # ── Build flags: a smoke (test) build or a release ────────────────────────────
 # pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
@@ -313,6 +352,8 @@ a = Analysis(
         "torchaudio",
         "sentence_transformers",
         "sklearn",
+        # bashkit's optional adapters (see "1.6.0 dependency set" above).
+        *_bashkit_optional,
         # The seam packages, in a release only (see "Build flags" above).
         *_build_flags.excludes,
     ],
