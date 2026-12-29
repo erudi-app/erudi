@@ -99,7 +99,8 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "This conversation no longer fits the model's context window, and its earlier "
         "messages could not be summarized to make room (with room for an answer the request "
         "needs about {prompt_tokens} tokens; the window holds {context_tokens}). Start a new "
-        "conversation, or use Compact in this conversation's settings to summarize it now."
+        'conversation, or choose "Compact the conversation" in the + menu beside the message box '
+        "to summarize it now."
     ),
     # The MLX child's GPU ran out of memory (#504): the model is probably too
     # large for this computer's memory right now. No numbers: the engine's own
