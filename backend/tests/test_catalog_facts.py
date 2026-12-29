@@ -237,6 +237,7 @@ def test_outside_the_families_reads_none():
         ("mistralai/Devstral-Small-2507", "devstral-small", "coder", (0,), 2507, False),
         ("moonshotai/Kimi-K2-Instruct-0905", "kimi-k", "general", (2,), 905, False),
         ("XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B", "mimo", "distill", (2, 6), None, False),
+        ("XiaomiMiMo/MiMo-Embodied-7B", "mimo", "agent", (1,), None, False),
     ],
 )
 def test_lineage_of_a_name(repo, line, kind, version, date, preview):
@@ -285,6 +286,15 @@ def test_fit_uses_the_measured_artifact_before_the_parameter_count():
     assert fits_window(c, 10.0 / FIT_GRACE)
     assert not fits_window(c, 9.0 / FIT_GRACE)
     assert not fits_window(Candidate(base_repo="x/y", moe=False), 100.0)
+    # A 763B model measured at 9.9 GB (one file of a split GGUF) never fits 24B.
+    split = Candidate(
+        base_repo="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        moe=True,
+        params_total_b=763.2,
+        artifact_size_bytes=9_920_152_171,
+    )
+    assert split.effective_params_b() == pytest.approx(763.2 * 0.15 / 0.6)
+    assert not fits_window(split, 24.2)
 
 
 @pytest.mark.parametrize(

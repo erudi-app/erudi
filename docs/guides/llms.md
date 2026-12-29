@@ -60,7 +60,7 @@ Each curated base row carries `catalog_facts`, a JSON object built with the cata
 | `base_repo` | the base repository id | What the other facts describe |
 | `family` | the org and a name check | One of the 15 retained families (`Qwen`, `DeepSeek`, `GLM`, `Kimi`, `MiniMax`, `Mistral`, `Gemma`, `Llama`, `Amazon Ergo`, `Meta Muse`, `NVIDIA Nemotron`, `IBM Granite`, `gpt-oss`, `Tencent Hy`, `Xiaomi MiMo`), or `null` |
 | `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines |
-| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `medical`, `function`, `agent`, `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
+| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
 | `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read |
 | `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
 | `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
@@ -435,7 +435,9 @@ The rule, in order:
   the hand-checked cases (`backend/tests/test_catalog_facts.py`): x0.5 offered a 4B model a 2B one.
 - **Fits this computer**: the ideal or good tier of the Models page, that is the measured download
   size (else the total parameters) within 1.12 x the recommended maximum of
-  `recommended_param_range`.
+  `recommended_param_range`. A download size below 0.15 GB per billion total parameters (about
+  1.2 bits per weight, lighter than any quant the engines load) was mismeasured, such as a split
+  GGUF counted by one file, and that floor stands in for it.
 - **The newest generation that has a candidate wins**; within it the closest size (sizes within
   about 15 % tie, the larger wins), then the checkpoint matching the default reasoning effort
   (`none` prefers the one that does not think, `high` and `xhigh` the one that does, `low` and

@@ -78,7 +78,7 @@ KINDS: Tuple[Tuple[str, str], ...] = (
     ("translation", r"(^|-)mt(-|$)|translat"),
     ("medical", r"^med|medgemma|cellgemma"),
     ("function", r"function"),
-    ("agent", r"autoglm|phone|webvia|ui2code|agentworld|webworld|kimi-dev"),
+    ("agent", r"autoglm|phone|webvia|ui2code|agentworld|webworld|kimi-dev|embodied"),
     ("embedding", r"embed|rerank"),
     ("speech", r"audio|speech|asr|tts|voxtral"),
     ("media", r"hunyuan3d|hunyuanvideo|(^|-)(3d|video|image)(-|$)"),
@@ -87,7 +87,7 @@ KINDS: Tuple[Tuple[str, str], ...] = (
     (
         "vision",
         r"(^|-)vl\d?(-|$)|vision|\d+(\.\d+)?v(-|$)|glm-\d(\.\d)?v|pixtral|paligemma|glyph"
-        r"|ocr|parse|docling|embodied",
+        r"|ocr|parse|docling",
     ),
     ("diffusion", r"diffusion"),
 )
@@ -435,15 +435,23 @@ class Candidate:
 
     def effective_params_b(self) -> Optional[float]:
         """What fitting this model costs, in billions of 4-bit parameters: the
-        measured artifact converted back, else the total count."""
+        measured artifact converted back, else the total count. An artifact
+        lighter than ``MIN_GB_PER_BILLION_PARAMS`` per total parameter was
+        mismeasured (a split GGUF counted by one file): the floor stands."""
+        total = self.params_total_b or self.param_size
         if self.artifact_size_bytes:
-            return self.artifact_size_bytes / 1e9 / GB_PER_BILLION_PARAMS_Q4
-        return self.params_total_b or self.param_size
+            gb = self.artifact_size_bytes / 1e9
+            if total:
+                gb = max(gb, total * MIN_GB_PER_BILLION_PARAMS)
+            return gb / GB_PER_BILLION_PARAMS_Q4
+        return total
 
 
 # The 4-bit footprint per billion parameters, as the hardware window computes it
 # (``src.domains.hardware.services._GB_PER_BILLION_PARAMS_Q4``).
 GB_PER_BILLION_PARAMS_Q4 = 0.6
+# No quant the engines load stores a weight in fewer than about 1.2 bits.
+MIN_GB_PER_BILLION_PARAMS = 0.15
 # The ideal / good boundary of the frontend's fit tiers (``fitForModel`` in
 # ``frontend/src/utils/hardwareFit.js``): "fits this computer" is either tier.
 FIT_GRACE = 1.12
