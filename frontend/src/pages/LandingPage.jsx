@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import Sidebar from "../components/Sidebar";
-import ModelCollapsibleSection from "../components/ModelCollapsibleSection";
 import ModelCard from "../components/ModelCard";
 import ExploreModelCard from "../components/ExploreModelCard";
 import MachineReadout from "../components/MachineReadout";
@@ -10,20 +8,16 @@ import HuggingFaceSearchPanel from "../components/HuggingFaceSearchPanel";
 import CategorySections from "../components/CategorySections";
 import CatalogFilters from "../components/CatalogFilters";
 import CatalogSearch from "../components/CatalogSearch";
-import ExploreIndex from "../components/ExploreIndex";
-import ConnectionStatus from "../components/ConnectionStatus";
 import ModelInfoModal from "../components/modals/ModelInfoModal";
 import DeleteModelModal from "../components/modals/DeleteModelModal";
 import MessageModal from "../components/modals/MessageModal";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
-import HardwareLoadingPopup from "../components/LoadingPopup";
 import { RefreshCcw } from "lucide-react";
-import WelcomeModal from "../components/modals/WelcomeModal";
-import logoErudi from "../assets/images/logos/logoerudifinal.png";
 import { API_BASE_URL } from "../config/api";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { transformAppStartupInfo } from "../utils/hardwareTransform";
 import { createLogger } from "../utils/logger";
+import { homeWithModelPath, knowledgeBaseWithModelPath } from "../utils/routes";
 import { splitByBase, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
 import { searchCatalog } from "../utils/catalogSearch";
 import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
@@ -40,8 +34,6 @@ export default function LandingPage() {
 
   const { open, completionCount } = useDownloadModal();
   const navigate = useNavigate();
-  const [showWelcome, setShowWelcome] = useState(false);
-  const [showLoadingPopup, setShowLoadingPopup] = useState(false);
   const [hardwareInfo, setHardwareInfo] = useState(null);
   const [machineDetail, setMachineDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -59,7 +51,6 @@ export default function LandingPage() {
     model: null,
     dependents: null,
   });
-  const [brainSidebarCollapsed, setBrainSidebarCollapsed] = useState(false);
   const [communityOpen, setCommunityOpen] = useState(false);
   const [filters, setFilters] = useState({ size: "any", fitOnly: false });
   // Offline catalog search (#380): the box is controlled on every keystroke,
@@ -74,7 +65,6 @@ export default function LandingPage() {
   const [online, setOnline] = useState(
     () => typeof navigator === "undefined" || navigator.onLine !== false
   );
-  const localModelsRef = useRef(null);
 
   // Same signal the Hugging Face panel uses for its offline guard, kept live so
   // the "search Hugging Face instead" escalation appears/disappears with it.
@@ -223,16 +213,6 @@ export default function LandingPage() {
   }, [loadCatalog]);
 
   useEffect(() => {
-    const fetchWelcomePopupStatus = async () => {
-      try {
-        const data = await apiClient.get("/startup/welcome-popup");
-        setShowWelcome(!data.has_already_displayed);
-      } catch (error) {
-        // The popup is simply not shown: degraded.
-        log.warn("Failed to fetch the welcome popup status", error);
-      }
-    };
-
     const fetchHardwareEvaluation = async () => {
       try {
         const data = await apiClient.get("/hardware/app_startup");
@@ -263,7 +243,6 @@ export default function LandingPage() {
       }
     };
 
-    fetchWelcomePopupStatus();
     fetchHardwareEvaluation();
     fetchMachineDetail();
     // loadCatalog sets state only once its requests have answered (the rule
@@ -272,20 +251,6 @@ export default function LandingPage() {
     loadCatalog();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadCatalog]);
-
-  const closeWelcome = () => {
-    if (loading) {
-      setShowLoadingPopup(true);
-      return;
-    }
-    setShowWelcome(false);
-  };
-
-  const closeLoadingOnly = () => setShowLoadingPopup(false);
-
-  const handleMainPageRefresh = async () => {
-    await reloadLocalModels();
-  };
 
   const reloadLocalModels = async () => {
     if (!modelsShownRef.current) setModelsLoading(true);
@@ -314,10 +279,10 @@ export default function LandingPage() {
     if (!completionCount) {
       return;
     }
+    // A reload raises the loading state only while nothing has been shown;
+    // the list itself is set once the request answered.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     reloadLocalModels();
-    if (localModelsRef.current) {
-      localModelsRef.current.reloadLocalModels();
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [completionCount]);
 
@@ -378,9 +343,6 @@ export default function LandingPage() {
       open(model, {
         onComplete: async () => {
           await reloadLocalModels();
-          if (localModelsRef.current) {
-            localModelsRef.current.reloadLocalModels();
-          }
         },
         onError: () => {
           // A failed start means the page data may be stale (e.g. the catalog id
@@ -394,9 +356,8 @@ export default function LandingPage() {
   };
 
   const handleInfo = (model) => setSelectedModelInfo(model);
-  const handleChat = (model) => navigate(`/erudi/chat?model=${encodeURIComponent(model.name)}`);
-  const handleKnowledgeBase = (model) =>
-    navigate(`/erudi/attach_knowledge_base?model=${encodeURIComponent(model.name)}`);
+  const handleChat = (model) => navigate(homeWithModelPath(model.name));
+  const handleKnowledgeBase = (model) => navigate(knowledgeBaseWithModelPath(model.name));
   // Guarded base delete (#225): pre-check the dependents endpoint so the
   // confirmation dialog can list what the deletion orphans. Best-effort — if
   // the pre-check fails the plain dialog opens and the DELETE's 409 below
@@ -428,9 +389,6 @@ export default function LandingPage() {
       if (response.ok) {
         setSuccessMessage(t("landing:messages.modelDeleted", { name: modelToDelete.name }));
         await reloadLocalModels();
-        if (localModelsRef.current) {
-          localModelsRef.current.reloadLocalModels();
-        }
       } else if (response.status === 409) {
         // Safety net: the pre-check missed dependents (raced or failed). The
         // 409 payload carries the same dependents shape — reopen the dialog
@@ -468,17 +426,12 @@ export default function LandingPage() {
         t("landing:messages.assistantRebound", { assistant: assistant.name, target: target.name })
       );
       await reloadLocalModels();
-      if (localModelsRef.current) {
-        localModelsRef.current.reloadLocalModels();
-      }
     } catch (error) {
       log.error("Failed to rebind assistant:", error);
       setErrorMessage(t("landing:messages.rebindFailed"));
     }
   };
-  const handleToggleBrainSidebar = () => setBrainSidebarCollapsed(!brainSidebarCollapsed);
-
-  // Left-rail Explore index scrolls the main panel to a section.
+  // Scrolls the main panel to a section.
   const scrollToSection = (id) => {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -491,46 +444,7 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="flex h-screen">
-      <Sidebar
-        showBrainCollapsible={true}
-        onToggleBrainSidebar={handleToggleBrainSidebar}
-        brainCollapsed={brainSidebarCollapsed}
-      />
-
-      <aside
-        className={`${brainSidebarCollapsed ? "w-0 opacity-0 overflow-hidden" : "w-64 opacity-100 p-6 overflow-visible"} bg-[#272727] text-white flex flex-col transition-all duration-300`}
-      >
-        <div className="flex items-center justify-start mb-6 flex-shrink-0">
-          <img
-            src={logoErudi}
-            alt="Erudi"
-            className="h-[40px] ml-2 w-auto cursor-pointer hover:opacity-80 transition-opacity"
-            onClick={() => setShowWelcome(true)}
-            onError={(e) => log.warn("Failed to load the logo", e.target.src)}
-          />
-        </div>
-        <div className="mb-6 flex-shrink-0">
-          <ModelCollapsibleSection
-            kind="local"
-            ref={localModelsRef}
-            onLocalModelRefresh={handleMainPageRefresh}
-          />
-        </div>
-        <div className="flex-1 min-h-0 overflow-y-auto custom-scroll">
-          <ExploreIndex
-            models={filteredBase}
-            communityCount={filteredCommunity.length}
-            hasRecommended={recommended.length > 0}
-            loading={modelsLoading}
-            onJump={scrollToSection}
-          />
-        </div>
-        <div className="flex-shrink-0">
-          <ConnectionStatus />
-        </div>
-      </aside>
-
+    <div className="flex h-full">
       {/* Main explore panel */}
       <main
         data-testid="models-page"
@@ -756,12 +670,6 @@ export default function LandingPage() {
         </div>
       </main>
 
-      <WelcomeModal
-        isOpen={showWelcome}
-        onClose={closeWelcome}
-        hardwareInfo={hardwareInfo}
-        loading={loading}
-      />
       <ModelInfoModal
         modelInfo={selectedModelInfo}
         isOpen={!!selectedModelInfo}
@@ -790,7 +698,6 @@ export default function LandingPage() {
         type="error"
         onClose={() => setErrorMessage("")}
       />
-      <HardwareLoadingPopup show={showLoadingPopup} loading={loading} onClose={closeLoadingOnly} />
     </div>
   );
 }

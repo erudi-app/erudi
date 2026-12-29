@@ -3,10 +3,11 @@ Repository layer for conversation domain.
 Handles all database operations: conversations, messages, queued messages.
 """
 
+import re
 from datetime import datetime, timezone
-from typing import List, Optional
-from sqlalchemy import and_, exists, func, or_
-from sqlalchemy.orm import Session
+from typing import Dict, List, Optional, Tuple
+from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy.orm import Session, with_expression
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from src.agents.runner import ERROR_SENTINEL
@@ -29,9 +30,16 @@ from src.core.exceptions import (
     MessageNotFoundException,
 )
 
-# What a history search returns at most (#429): the sidebar lists them in one
-# column, and a longer answer is a query too short to mean anything.
-SEARCH_LIMIT = 50
+# What a history search returns (#429): the search palette lists this many by
+# default, and never more than the maximum: a longer answer is a query too
+# short to mean anything.
+SEARCH_LIMIT = 20
+SEARCH_LIMIT_MAX = 50
+
+# The excerpt a search hit shows of its first matching message: this many
+# characters of context before the match and after it, whitespace collapsed.
+EXCERPT_BEFORE = 60
+EXCERPT_AFTER = 140
 
 _LIKE_ESCAPE = "\\"
 
@@ -39,6 +47,40 @@ _LIKE_ESCAPE = "\\"
 # ``[image_path:...]``, ``[image]``): the chat never shows them, so a search
 # never reads them. A path inside a marker has its ``]`` encoded as ``%5D``.
 _HIDDEN_MARKERS = r"\[(file_path|image_path):[^\]]*\]|\[image\]"
+
+
+def search_excerpt(text: str, query: str) -> str:
+    """The part of ``text`` around the first occurrence of ``query``.
+
+    Case-insensitive, whitespace collapsed to single spaces, cut at word
+    boundaries where it can, with an ellipsis on each side that was cut. A
+    ``query`` the text does not contain (PostgreSQL and Python fold case a
+    little differently) gives the beginning of the text.
+    """
+    flat = " ".join(text.split())
+    found = re.search(re.escape(" ".join(query.split())), flat, re.IGNORECASE)
+    start, end = (found.start(), found.end()) if found else (0, 0)
+    left = max(0, start - EXCERPT_BEFORE)
+    right = min(len(flat), end + EXCERPT_AFTER)
+    if left > 0:
+        space = flat.find(" ", left, start)
+        left = space + 1 if space != -1 else left
+    if right < len(flat):
+        space = flat.rfind(" ", end, right)
+        right = space if space != -1 else right
+    excerpt = flat[left:right].strip()
+    return f"{'…' if left > 0 else ''}{excerpt}{'…' if right < len(flat) else ''}"
+
+
+def _last_activity():
+    """``Conversation.last_message_time`` in SQL: the newest message's
+    timestamp, else the creation time, for the conversation of the row."""
+    return func.coalesce(
+        select(func.max(Message.timestamp))
+        .where(Message.conversation_id == Conversation.id)
+        .scalar_subquery(),
+        Conversation.created_at,
+    )
 
 
 def _like_pattern(text: str) -> str:
@@ -72,15 +114,22 @@ class ConversationRepository:
         """
         try:
             logger.debug("Retrieving all conversations")
+            # One statement: each row's last activity is computed with it, so
+            # no conversation's messages are loaded to list it.
             conversations = (
-                self.db.query(Conversation).filter(Conversation.ephemeral.is_(False)).all()
+                self.db.query(Conversation)
+                .options(with_expression(Conversation.listed_last_activity, _last_activity()))
+                .filter(Conversation.ephemeral.is_(False))
+                .all()
             )
             logger.debug(f"Retrieved {len(conversations)} conversations")
             return conversations
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve conversations", trace=str(e))
 
-    def search_conversations(self, query: str, limit: int = SEARCH_LIMIT) -> List[Conversation]:
+    def search_conversations(
+        self, query: str, limit: int = SEARCH_LIMIT
+    ) -> List[Tuple[Conversation, Optional[str]]]:
         """
         Find the conversations whose title or message text contains ``query``.
 
@@ -88,8 +137,11 @@ class ConversationRepository:
         ``%`` / ``_`` / ``\\`` escaped). Only ``messages.content`` is searched, minus its hidden attachment markers:
         the model's reasoning lives in ``messages.trace`` and never matches, and
         a failed turn (``ERROR_SENTINEL``) is not conversation text. An
-        ephemeral conversation (#428) is never found. Newest first, at most
-        ``limit``; a blank query matches nothing.
+        ephemeral conversation (#428) is never found. Most recently active
+        first, at most ``limit``; a blank query matches nothing.
+
+        Each hit comes with the excerpt of its first matching message
+        (``search_excerpt``), or ``None`` when only its title matched.
 
         Raises:
             DatabaseException: If database query fails
@@ -100,23 +152,41 @@ class ConversationRepository:
         pattern = _like_pattern(text)
         try:
             visible_text = func.regexp_replace(Message.content, _HIDDEN_MARKERS, "", "g")
-            in_a_message = exists().where(
-                and_(
-                    Message.conversation_id == Conversation.id,
-                    visible_text.ilike(pattern, escape=_LIKE_ESCAPE),
-                    ~Message.content.contains(ERROR_SENTINEL, autoescape=True),
-                )
+            matching_message = and_(
+                visible_text.ilike(pattern, escape=_LIKE_ESCAPE),
+                ~Message.content.contains(ERROR_SENTINEL, autoescape=True),
             )
-            return (
+            in_a_message = exists().where(
+                and_(Message.conversation_id == Conversation.id, matching_message)
+            )
+            last_activity = _last_activity()
+            hits = (
                 self.db.query(Conversation)
+                .options(with_expression(Conversation.listed_last_activity, last_activity))
                 .filter(Conversation.ephemeral.is_(False))
                 .filter(or_(Conversation.name.ilike(pattern, escape=_LIKE_ESCAPE), in_a_message))
-                .order_by(Conversation.id.desc())
+                .order_by(last_activity.desc(), Conversation.id.desc())
                 .limit(limit)
                 .all()
             )
+            first_match: Dict[int, str] = {}
+            if hits:
+                # One row per conversation: its oldest matching message.
+                rows = (
+                    self.db.query(Message.conversation_id, visible_text)
+                    .filter(Message.conversation_id.in_([c.id for c in hits]))
+                    .filter(matching_message)
+                    .order_by(Message.conversation_id, Message.id)
+                    .distinct(Message.conversation_id)
+                    .all()
+                )
+                first_match = {conversation_id: content for conversation_id, content in rows}
         except SQLAlchemyError as e:
             raise DatabaseException("Could not search conversations", trace=str(e))
+        return [
+            (conv, search_excerpt(first_match[conv.id], text) if conv.id in first_match else None)
+            for conv in hits
+        ]
 
     def get_conversation_by_id(self, conversation_id: int) -> Conversation:
         """

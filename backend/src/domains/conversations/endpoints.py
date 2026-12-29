@@ -117,6 +117,7 @@ from src.domains.conversations.schemas import (
     ConversationCreate,
     ConversationQuery,
     ConversationResponse,
+    ConversationSearchHit,
     ConversationUpdate,
     ConversationWithMessagesResponse,
     MessageResponse,
@@ -130,7 +131,12 @@ from src.domains.conversations.schemas import (
     QueueSettleResponse,
 )
 from src.domains.conversations.queue import ConversationQueueService
-from src.domains.conversations.repository import ConversationRepository, MessageRepository
+from src.domains.conversations.repository import (
+    SEARCH_LIMIT,
+    SEARCH_LIMIT_MAX,
+    ConversationRepository,
+    MessageRepository,
+)
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import summarized_zone_boundary_row_id
 from src.domains.conversations.turns import conversation_turns
@@ -369,25 +375,35 @@ async def get_all_conversations(
 
 # Declared before ``/{conversation_id}``: a later declaration would let the id
 # route take "search" as a path parameter and answer 422.
-@router.get("/search", response_model=List[ConversationResponse])
+@router.get("/search", response_model=List[ConversationSearchHit])
 async def search_conversations(
     q: str = Query(..., max_length=200, description="Text to find (title or message text)"),
+    limit: int = Query(
+        SEARCH_LIMIT, ge=1, le=SEARCH_LIMIT_MAX, description="How many conversations at most"
+    ),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository),
 ):
-    """Search the history by title and message text (#429).
+    """Search the history by title and message text (#429), for the search palette.
 
-    Case-insensitive substring match; the model's reasoning is not searched.
-    Newest first, at most ``SEARCH_LIMIT`` conversations; a blank ``q`` matches
-    nothing.
+    Case-insensitive substring match; the model's reasoning is not searched,
+    nor an ephemeral conversation. Most recently active first, at most
+    ``limit`` conversations (``SEARCH_LIMIT`` by default, ``SEARCH_LIMIT_MAX``
+    at most); a blank ``q`` matches nothing. Each hit carries the conversation
+    row and ``excerpt``: the text around the first match in its oldest
+    matching message, or ``null`` when only the title matched.
 
     Example:
         ::
 
-            GET /erudi/conversations/search?q=zeppelin
-            → [{"id": 7, "name": "Airships", ...}]
+            GET /erudi/conversations/search?q=zeppelin&limit=8
+            → [{"id": 7, "name": "Airships", "excerpt": "…how a zeppelin floats…", ...}]
     """
     logger.debug("Searching conversations")
-    return await run_in_threadpool(conversation_repo.search_conversations, q)
+    hits = await run_in_threadpool(conversation_repo.search_conversations, q, limit)
+    return [
+        ConversationSearchHit.model_validate(conv).model_copy(update={"excerpt": excerpt})
+        for conv, excerpt in hits
+    ]
 
 
 # ===================== The queue mirror =====================

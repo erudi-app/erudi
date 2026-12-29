@@ -30,8 +30,6 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 }));
 
 vi.mock("../utils/logger", () => ({ createLogger: () => logMock }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div data-testid="answer">{content}</div>,

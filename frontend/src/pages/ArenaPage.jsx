@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import Sidebar from "../components/Sidebar";
 import GradientBox from "../components/GradientBox";
 import QuestionInput from "../components/QuestionInput";
 import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
@@ -346,8 +345,7 @@ export default function ArenaPage() {
         ].join(", ");
 
   return (
-    <div className="flex h-screen">
-      <Sidebar />
+    <div className="flex h-full">
       <main
         className="flex-1 flex flex-col bg-[#071b18] relative overflow-auto custom-scroll"
         style={{ paddingBottom: "4rem" }}

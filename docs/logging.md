@@ -82,7 +82,7 @@ ERUDI_LOG_LEVEL=DEBUG open -a Erudi
 ## The Diagnostics page
 
 Neither log file has to be found by hand. The **Diagnostics** page — where the
-bug icon at the bottom of the left rail leads — shows the same information the
+**Report a bug** entry at the bottom of the sidebar leads — shows the same information the
 two files carry, without leaving the app:
 
 - **Your setup**: the Erudi version, the operating system and architecture, the

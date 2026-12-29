@@ -56,12 +56,7 @@
     "noRebindTarget": "没有可用的已安装基础模型"
   },
   "explore": {
-    "title": "探索",
-    "buildingCatalog": "正在构建目录...",
     "buildingCatalogInline": "正在构建目录…",
-    "recommended": "为您推荐",
-    "searchHuggingFace": "搜索 Hugging Face",
-    "community": "社区",
     "seeAll": "查看全部",
     "notSupported": "您的硬件不支持",
     "sizeUnknown": "大小未知",

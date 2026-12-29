@@ -1,7 +1,6 @@
 import React, { useEffect } from "react";
 import { Bug } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import Sidebar from "../components/Sidebar";
 import DiagnosticsPanel from "../components/DiagnosticsPanel";
 import { markDiagnosticsVisited } from "../utils/bugCounter";
 
@@ -27,8 +26,7 @@ export default function DiagnosticsPage() {
   }, []);
 
   return (
-    <div className="flex h-screen bg-[#071b18]">
-      <Sidebar />
+    <div className="flex h-full bg-[#071b18]">
       <main className="flex-1 bg-[var(--canvas)] relative custom-scroll overflow-auto">
         <div className="mx-auto max-w-3xl px-8 py-10 space-y-9">
           <header className="rise flex items-start gap-3.5">

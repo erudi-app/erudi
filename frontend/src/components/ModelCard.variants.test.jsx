@@ -139,7 +139,7 @@ describe("ModelCard local card", () => {
     expect(onDelete).toHaveBeenCalledWith(model);
     fireEvent.click(screen.getByTitle("Chat"));
     expect(onChat).toHaveBeenCalledWith(model);
-    fireEvent.click(screen.getByTitle("Knowledge Base"));
+    fireEvent.click(screen.getByTitle("Knowledge bases"));
     expect(onKnowledgeBase).toHaveBeenCalledWith(model);
     fireEvent.click(screen.getByTitle("Info"));
     expect(onInfo).toHaveBeenCalledTimes(1);

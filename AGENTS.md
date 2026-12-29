@@ -131,9 +131,10 @@ frontend/src/
 │                        owns auto-update via electron-updater
 ├── preload.js           contextBridge surface for the renderer
 ├── renderer.js          React entry
-├── App.jsx              react-router-dom routes
-├── pages/               top-level screens (ChatPage, ConversationPage, ArenaPage, …)
-├── components/          shared UI (Tailwind + lucide-react + framer-motion)
+├── App.jsx              react-router-dom routes (paths in utils/routes.js)
+├── pages/               top-level screens (ChatPage = the home page, ConversationPage, ArenaPage, …)
+├── components/          shared UI (Tailwind + lucide-react + framer-motion); AppLayout puts the
+│                        one Sidebar and the SearchPalette around every page
 ├── contexts/            React contexts (KnowledgeBase, DownloadModal)
 ├── services/api/client.js  fetch wrapper with retry + timeout + error normalization
 ├── config/api.js        API_BASE_URL = http://127.0.0.1:27182/erudi

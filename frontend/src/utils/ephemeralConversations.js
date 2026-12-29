@@ -4,11 +4,12 @@ import { tracedFetch } from "../services/api/client";
 import { dropDraft } from "../shared/composerDrafts";
 import { dropConversation, resetTurnStore } from "../shared/turns/turnStore";
 import { createLogger } from "./logger";
+import { CONVERSATION_ROUTE } from "./routes";
 
 // Ephemeral conversations (#428): the renderer's half. A conversation created
-// with the ephemeral toggle is deleted when the user leaves it -- when the
-// conversation id in the route changes (another conversation, the Chat page,
-// any other page), and when the window closes or reloads (`pagehide`).
+// with the ephemeral switch (the home page's ghost icon) is deleted when the
+// user leaves it -- when the conversation id in the route changes (another
+// conversation, the home page, any other page), and when the window closes or reloads (`pagehide`).
 // `EphemeralConversationGuard` (mounted once, inside the router) watches both
 // and calls `leaveConversation`; the conversation page marks the
 // conversations it shows as ephemeral. Leaving drops the conversation from
@@ -19,8 +20,6 @@ import { createLogger } from "./logger";
 // not (the app quit, a crash) at shutdown and at the next start.
 
 const log = createLogger("ephemeralConversations");
-
-const CONVERSATION_ROUTE = "/erudi/conversations/:id";
 
 // Ids are kept as strings: the route's form.
 const ephemeralIds = new Set();

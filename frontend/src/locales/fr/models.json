@@ -56,12 +56,7 @@
     "noRebindTarget": "Aucun modèle de base installé disponible"
   },
   "explore": {
-    "title": "Explorer",
-    "buildingCatalog": "Construction du catalogue...",
     "buildingCatalogInline": "construction du catalogue…",
-    "recommended": "Recommandés pour vous",
-    "searchHuggingFace": "Rechercher sur Hugging Face",
-    "community": "Communauté",
     "seeAll": "Tout voir",
     "notSupported": "Non pris en charge par votre matériel",
     "sizeUnknown": "Taille inconnue",

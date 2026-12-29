@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 const mockDownloadModal = { isDownloading: false };
 vi.mock("../contexts/DownloadModalContext", () => ({
@@ -24,15 +24,61 @@ vi.mock("../shared/turns/useArena", () => ({
   useArenaStatus: () => mockArenaStatus.value,
 }));
 
-import Sidebar from "./Sidebar";
+// The turns' statuses: a turn that ends makes the list be read again.
+const mockTurnStatuses = { value: new Map() };
+vi.mock("../shared/turns/useTurnStatuses", () => ({
+  default: () => mockTurnStatuses.value,
+}));
 
-function renderAt(path, props = {}) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Sidebar {...props} />
-    </MemoryRouter>
-  );
+// The pill polls the backend's health; it is tested in ConnectionStatus.test.jsx.
+vi.mock("./ConnectionStatus", () => ({
+  default: ({ compact }) => <div data-testid="connection-status" data-compact={String(compact)} />,
+}));
+
+const { getMock, tracedFetchMock } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  tracedFetchMock: vi.fn(),
+}));
+vi.mock("../services/api/client", () => ({
+  default: { get: getMock },
+  apiClient: { get: getMock },
+  tracedFetch: tracedFetchMock,
+}));
+
+import Sidebar, { COLLAPSED_STORAGE_KEY } from "./Sidebar";
+import { resetConversationList } from "../shared/conversationList";
+import { onNewConversationRequest } from "../shared/newConversation";
+
+const CONVERSATIONS = [
+  { id: 7, name: "Older", last_message_time: "2026-12-01T10:00:00" },
+  { id: 9, name: "Newer", last_message_time: "2026-12-20T10:00:00" },
+];
+
+function Where() {
+  const location = useLocation();
+  return <p data-testid="where">{location.pathname}</p>;
 }
+
+const tree = (path, props = {}) => (
+  <MemoryRouter initialEntries={[path]}>
+    <Sidebar onOpenSearch={() => {}} {...props} />
+    <Routes>
+      <Route path="*" element={<Where />} />
+    </Routes>
+  </MemoryRouter>
+);
+const renderAt = (path, props) => render(tree(path, props));
+const listReads = () => getMock.mock.calls.filter(([path]) => path === "/conversations/").length;
+
+const link = (name) => screen.getByRole("link", { name });
+
+beforeEach(() => {
+  resetConversationList();
+  window.localStorage.clear();
+  getMock.mockReset();
+  getMock.mockImplementation(async (path) => (path === "/conversations/" ? CONVERSATIONS : []));
+  tracedFetchMock.mockReset();
+});
 
 afterEach(() => {
   cleanup();
@@ -40,170 +86,217 @@ afterEach(() => {
   mockBugCounter.count = 0;
   mockBugCounter.label = "";
   mockArenaStatus.value = "idle";
+  mockTurnStatuses.value = new Map();
   vi.restoreAllMocks();
 });
 
 describe("Sidebar", () => {
-  it("renders the navigation links and the settings gear with their routes", () => {
-    renderAt("/erudi/models");
-    expect(screen.getByLabelText("Models").getAttribute("href")).toBe("/erudi/models");
-    expect(screen.getByLabelText("Chat").getAttribute("href")).toBe("/erudi/chat");
-    expect(screen.getByLabelText("Arena").getAttribute("href")).toBe("/erudi/arena");
-    expect(screen.getByLabelText("Knowledge Base").getAttribute("href")).toBe(
-      "/erudi/attach_knowledge_base"
-    );
-    expect(screen.getByLabelText("Settings").getAttribute("href")).toBe("/erudi/settings");
+  it("leads to every page, the conversations and the search", () => {
+    const onOpenSearch = vi.fn();
+    renderAt("/erudi/models", { onOpenSearch });
+    expect(link("New conversation").getAttribute("href")).toBe("/erudi/chat");
+    expect(link("Models").getAttribute("href")).toBe("/erudi/models");
+    expect(link("Knowledge bases").getAttribute("href")).toBe("/erudi/attach_knowledge_base");
+    expect(link("Arena").getAttribute("href")).toBe("/erudi/arena");
+    expect(link("Settings").getAttribute("href")).toBe("/erudi/settings");
+    expect(link("Erudi home").getAttribute("href")).toBe("/erudi/chat");
+    fireEvent.click(screen.getByTestId("sidebar-search"));
+    expect(onOpenSearch).toHaveBeenCalledTimes(1);
   });
 
-  it("highlights the entry matching the current route", () => {
+  it("flags only the entry of the current page with aria-current=page", () => {
     renderAt("/erudi/arena");
-    expect(screen.getByLabelText("Arena").className).toContain("border-green-500");
-    expect(screen.getByLabelText("Models").className).toContain("border-transparent");
-  });
-
-  it("flags only the active entry with aria-current=page", () => {
-    renderAt("/erudi/arena");
-    expect(screen.getByRole("link", { name: "Arena" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Models" }).hasAttribute("aria-current")).toBe(false);
-    expect(screen.getByRole("link", { name: "Settings" }).hasAttribute("aria-current")).toBe(false);
-  });
-
-  it("flags the active toggle button too, on the Models and the Chat pages", () => {
-    const toggles = { showBrainCollapsible: true, showCollapsible: true };
-    const models = renderAt("/erudi/models", toggles);
-    expect(
-      screen.getByRole("button", { name: "Toggle models sidebar" }).getAttribute("aria-current")
-    ).toBe("page");
-    expect(
-      screen.getByRole("button", { name: "Toggle chat sidebar" }).hasAttribute("aria-current")
-    ).toBe(false);
-    models.unmount();
-
-    for (const path of ["/erudi/chat", "/erudi/conversations/42"]) {
-      const view = renderAt(path, toggles);
-      expect(
-        screen.getByRole("button", { name: "Toggle chat sidebar" }).getAttribute("aria-current")
-      ).toBe("page");
-      expect(
-        screen.getByRole("button", { name: "Toggle models sidebar" }).hasAttribute("aria-current")
-      ).toBe(false);
-      view.unmount();
+    expect(link("Arena").getAttribute("aria-current")).toBe("page");
+    for (const name of ["Models", "Knowledge bases", "Settings", "New conversation"]) {
+      expect(link(name).getAttribute("aria-current")).toBeNull();
     }
   });
 
-  it("treats conversation routes as the chat section", () => {
+  it("marks New conversation on the home page", () => {
+    renderAt("/erudi/chat");
+    expect(link("New conversation").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("starts the home page over from New conversation when it is already shown", () => {
+    const heard = vi.fn();
+    const stop = onNewConversationRequest(heard);
+    renderAt("/erudi/models");
+    fireEvent.click(link("New conversation"));
+    // From another page it is a link home.
+    expect(screen.getByTestId("where").textContent).toBe("/erudi/chat");
+    expect(heard).not.toHaveBeenCalled();
+    fireEvent.click(link("New conversation"));
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("lists the conversations under Recents, newest activity first, and marks the open one", async () => {
+    renderAt("/erudi/conversations/7");
+    await waitFor(() => expect(screen.getAllByTestId("conversation-row")).toHaveLength(2));
+    const rows = screen.getAllByTestId("conversation-row");
+    expect(rows.map((row) => row.dataset.conversationId)).toEqual(["9", "7"]);
+    expect(rows[1].querySelector("a").getAttribute("aria-current")).toBe("page");
+    expect(getMock).toHaveBeenCalledWith("/conversations/");
+  });
+
+  it("does not read the list again on a plain page change", async () => {
+    renderAt("/erudi/models");
+    await waitFor(() => expect(listReads()).toBe(1));
+    fireEvent.click(link("Arena"));
+    fireEvent.click(link("Settings"));
+    await act(async () => {});
+    expect(listReads()).toBe(1);
+  });
+
+  it("reads the list again when a turn ends (its title, the new order)", async () => {
+    const view = renderAt("/erudi/models");
+    await waitFor(() => expect(listReads()).toBe(1));
+    mockTurnStatuses.value = new Map([["7", { status: "streaming" }]]);
+    view.rerender(tree("/erudi/models"));
+    await act(async () => {});
+    expect(listReads()).toBe(1);
+    mockTurnStatuses.value = new Map([["7", { status: "done-unseen" }]]);
+    view.rerender(tree("/erudi/models"));
+    await waitFor(() => expect(listReads()).toBe(2));
+  });
+
+  it("reads the list again for a conversation it does not hold (one just created)", async () => {
+    renderAt("/erudi/conversations/7");
+    await screen.findAllByTestId("conversation-row");
+    expect(listReads()).toBe(1);
+    cleanup();
+    getMock.mockClear();
+    // The list already read, the page shows a conversation it does not hold:
+    // the mount's read, and one for that conversation.
     renderAt("/erudi/conversations/42");
-    expect(screen.getByLabelText("Chat").className).toContain("border-green-500");
+    await waitFor(() => expect(listReads()).toBe(2));
+  });
+
+  it("says under Recents that the list could not be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    getMock.mockRejectedValue(new Error("backend down"));
+    renderAt("/erudi/models");
+    expect((await screen.findByRole("alert")).textContent).toContain("backend down");
+  });
+
+  describe("deleting a conversation from Recents (#228)", () => {
+    const confirmDelete = async (id) => {
+      const row = (await screen.findAllByTestId("conversation-row")).find(
+        (r) => r.dataset.conversationId === String(id)
+      );
+      fireEvent.click(row.querySelector('[aria-label="Delete conversation"]'));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    };
+
+    beforeEach(() => {
+      // The backend's list loses the deleted conversation.
+      let listed = [...CONVERSATIONS];
+      getMock.mockImplementation(async () => listed);
+      tracedFetchMock.mockImplementation(async (url) => {
+        listed = listed.filter((c) => !url.endsWith(`/conversations/${c.id}`));
+        return { ok: true, json: async () => ({}) };
+      });
+    });
+
+    const deletes = () => tracedFetchMock.mock.calls.filter(([, o]) => o?.method === "DELETE");
+
+    it("sends one DELETE, drops the row and leaves the open conversation for the home page", async () => {
+      renderAt("/erudi/conversations/7");
+      await confirmDelete(7);
+      await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/erudi/chat"));
+      expect(deletes()).toHaveLength(1);
+      expect(deletes()[0][0]).toMatch(/\/conversations\/7$/);
+      expect(
+        screen.getAllByTestId("conversation-row").map((r) => r.dataset.conversationId)
+      ).toEqual(["9"]);
+    });
+
+    it("stays on the page when another conversation is deleted", async () => {
+      renderAt("/erudi/conversations/7");
+      await confirmDelete(9);
+      await waitFor(() => expect(screen.getAllByTestId("conversation-row")).toHaveLength(1));
+      expect(screen.getByTestId("where").textContent).toBe("/erudi/conversations/7");
+    });
+  });
+
+  it("renames a row in place", async () => {
+    tracedFetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+    renderAt("/erudi/models");
+    const [row] = await screen.findAllByTestId("conversation-row");
+    fireEvent.click(row.querySelector('[aria-label="Rename conversation"]'));
+    const input = screen.getByDisplayValue("Newer");
+    fireEvent.change(input, { target: { value: "Renamed" } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    await waitFor(() => expect(screen.getByText("Renamed")).toBeTruthy());
+  });
+
+  it("folds to its icons, hides Recents, and remembers it", async () => {
+    renderAt("/erudi/models");
+    await screen.findAllByTestId("conversation-row");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse the sidebar" }));
+    expect(screen.getByTestId("sidebar").dataset.collapsed).toBe("true");
+    expect(screen.queryAllByTestId("conversation-row")).toHaveLength(0);
+    // The entries keep their names (for screen readers, and as tooltips).
+    expect(link("Models").getAttribute("title")).toBe("Models");
+    expect(screen.getByTestId("connection-status").dataset.compact).toBe("true");
+    expect(window.localStorage.getItem(COLLAPSED_STORAGE_KEY)).toBe("true");
+
+    cleanup();
+    renderAt("/erudi/models");
+    expect(screen.getByTestId("sidebar").dataset.collapsed).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Expand the sidebar" }));
+    expect(screen.getByTestId("sidebar").dataset.collapsed).toBe("false");
   });
 
   it("marks the Arena entry when a comparison ended out of sight", () => {
     mockArenaStatus.value = "done-unseen";
     renderAt("/erudi/models");
-    const badge = screen.getByLabelText("Arena").querySelector('[role="status"]');
-    expect(badge.getAttribute("aria-label")).toBe("Answer ready");
+    const badge = screen.getByRole("status", { name: "Answer ready" });
+    expect(badge.className).toContain("bg-emerald-400");
+    expect(link(/Arena/).contains(badge)).toBe(true);
   });
 
   it("marks the Arena entry as failed when a comparison failed out of sight", () => {
     mockArenaStatus.value = "error-unseen";
     renderAt("/erudi/models");
-    const badge = screen.getByLabelText("Arena").querySelector('[role="status"]');
-    expect(badge.getAttribute("aria-label")).toBe("Answer failed");
-    expect(badge.className).toContain("bg-red-400");
+    expect(screen.getByRole("status", { name: "Answer failed" }).className).toContain("bg-red-400");
   });
 
   it("shows no Arena badge when nothing is unseen", () => {
-    mockArenaStatus.value = "idle";
     renderAt("/erudi/models");
-    expect(screen.getByLabelText("Arena").querySelector('[role="status"]')).toBeNull();
+    expect(screen.queryByRole("status", { name: /Answer/ })).toBeNull();
   });
 
-  it("replaces the chat link with a toggle button when showCollapsible is set", () => {
-    const onToggleSidebar = vi.fn();
-    renderAt("/erudi/chat", { showCollapsible: true, onToggleSidebar });
-    const toggle = screen.getByLabelText("Toggle chat sidebar");
-    fireEvent.click(toggle);
-    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
-    expect(screen.queryByLabelText("Chat")).toBeNull();
-  });
-
-  it("swaps the chat icon to a panel icon on hover, matching the collapsed state", () => {
-    renderAt("/erudi/chat", { showCollapsible: true, collapsed: false });
-    const toggle = screen.getByLabelText("Toggle chat sidebar");
-    expect(document.querySelector(".lucide-panel-left-close")).toBeNull();
-    fireEvent.mouseEnter(toggle);
-    expect(document.querySelector(".lucide-panel-left-close")).not.toBeNull();
-    fireEvent.mouseLeave(toggle);
-    expect(document.querySelector(".lucide-panel-left-close")).toBeNull();
-    cleanup();
-
-    renderAt("/erudi/chat", { showCollapsible: true, collapsed: true });
-    fireEvent.mouseEnter(screen.getByLabelText("Toggle chat sidebar"));
-    expect(document.querySelector(".lucide-panel-left-open")).not.toBeNull();
-  });
-
-  it("replaces the models link with a brain toggle when showBrainCollapsible is set", () => {
-    const onToggleBrainSidebar = vi.fn();
-    renderAt("/erudi/models", { showBrainCollapsible: true, onToggleBrainSidebar });
-    const toggle = screen.getByLabelText("Toggle models sidebar");
-    fireEvent.click(toggle);
-    expect(onToggleBrainSidebar).toHaveBeenCalledTimes(1);
-    expect(screen.queryByLabelText("Models")).toBeNull();
-  });
-
-  it("swaps the brain icon on hover based on the collapsed state", () => {
-    renderAt("/erudi/models", { showBrainCollapsible: true, brainCollapsed: true });
-    const toggle = screen.getByLabelText("Toggle models sidebar");
-    fireEvent.mouseEnter(toggle);
-    expect(document.querySelector(".lucide-panel-left-open")).not.toBeNull();
-    fireEvent.mouseLeave(toggle);
-    expect(document.querySelector(".lucide-brain")).not.toBeNull();
-  });
-
-  it("sends the bug report button to the Diagnostics page, not straight to a web page", () => {
+  it("sends the bug report entry to the Diagnostics page, not straight to a web page", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => {});
     renderAt("/erudi/models");
-    const button = screen.getByLabelText("Report a bug");
+    const entry = screen.getByLabelText("Report a bug");
     // In-app first: the page shows the user what to send before any link out.
-    expect(button.getAttribute("href")).toBe("/erudi/diagnostics");
-    fireEvent.click(button);
+    expect(entry.getAttribute("href")).toBe("/erudi/diagnostics");
+    fireEvent.click(entry);
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("highlights the bug button on the diagnostics route, like any other destination", () => {
+  it("marks the bug entry on the diagnostics route, like any other destination", () => {
     renderAt("/erudi/diagnostics");
-    const button = screen.getByLabelText("Report a bug");
-    expect(button.className).toContain("border-green-500");
-    expect(button.querySelector("svg").getAttribute("class")).toContain("text-green-400");
-    expect(screen.getByLabelText("Settings").className).toContain("border-transparent");
+    expect(screen.getByLabelText("Report a bug").getAttribute("aria-current")).toBe("page");
+    expect(link("Settings").getAttribute("aria-current")).toBeNull();
   });
 
-  it("hovers the bug button green rather than red: it is a destination, not an alarm", () => {
-    renderAt("/erudi/models");
-    const icon = screen.getByLabelText("Report a bug").querySelector("svg");
-    expect(icon.getAttribute("class")).toContain("hover:text-green-400");
-    expect(icon.getAttribute("class")).not.toContain("red");
-  });
-
-  it("hides the bug report button during a download, and only that button", () => {
+  it("hides the bug report entry during a download, and only that entry", () => {
     mockDownloadModal.isDownloading = true;
     renderAt("/erudi/models");
     expect(screen.queryByLabelText("Report a bug")).toBeNull();
-    expect(screen.getByLabelText("Settings")).toBeTruthy();
-  });
-
-  it("highlights the settings gear on the settings route", () => {
-    renderAt("/erudi/settings");
-    expect(screen.getByLabelText("Settings").className).toContain("border-green-500");
-    expect(screen.getByLabelText("Models").className).toContain("border-transparent");
+    expect(link("Settings")).toBeTruthy();
   });
 
   describe("bug counter badge (#485)", () => {
     it("shows no badge and the plain label when the count is 0", () => {
-      mockBugCounter.count = 0;
-      mockBugCounter.label = "";
       renderAt("/erudi/models");
-      const button = screen.getByLabelText("Report a bug");
-      expect(button.querySelector('[data-testid="bug-badge"]')).toBeNull();
+      const entry = screen.getByLabelText("Report a bug");
+      expect(entry.querySelector('[data-testid="bug-badge"]')).toBeNull();
     });
 
     it("shows the exact count on the badge", () => {

@@ -50,13 +50,19 @@
     "models": "Modèles",
     "chat": "Discussion",
     "arena": "Arène",
-    "knowledgeBase": "Base de connaissances",
+    "knowledgeBase": "Bases de connaissances",
     "settings": "Paramètres",
     "reportBug": "Signaler un bug",
     "reportBugWithCount_one": "Signaler un bug ({{count}} nouvelle erreur)",
     "reportBugWithCount_other": "Signaler un bug ({{count}} nouvelles erreurs)",
-    "toggleModelsSidebar": "Afficher ou masquer le panneau des modèles",
-    "toggleChatSidebar": "Afficher ou masquer le panneau des discussions"
+    "label": "Navigation principale",
+    "home": "Accueil d'Erudi",
+    "newConversation": "Nouvelle conversation",
+    "search": "Rechercher",
+    "searchShortcut": "Ctrl+K",
+    "searchShortcutMac": "⌘K",
+    "collapseSidebar": "Réduire la barre latérale",
+    "expandSidebar": "Déplier la barre latérale"
   },
   "boot": {
     "logoAlt": "Logo erudi",
@@ -101,5 +107,10 @@
     "failed": "l'application n'a pas pu en extraire le texte",
     "empty_folder": "aucun document pris en charge dans ce dossier",
     "too_many": "seuls les {{limit}} premiers fichiers ont été joints"
+  },
+  "relative": {
+    "yesterday": "hier",
+    "daysAgo_one": "{{count}} j",
+    "daysAgo_other": "{{count}} j"
   }
 }

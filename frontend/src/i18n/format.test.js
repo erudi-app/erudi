@@ -6,6 +6,7 @@ import {
   formatDate,
   formatPercent,
   formatList,
+  formatRelativeDay,
   currentLocale,
 } from "./format";
 import { displayModelSize } from "../utils/modelSize";
@@ -67,5 +68,21 @@ describe("format helpers follow the active language", () => {
     await i18n.changeLanguage("zh");
     expect(formatList(files)).toBe("a.pdf、b.txt和c.docx");
     expect(formatList(["a.pdf"])).toBe("a.pdf");
+  });
+
+  it("says how long ago a date was, short, by calendar day", async () => {
+    const now = new Date(2026, 11, 29, 9, 30);
+    const at = (month, day, hour = 12) => new Date(2026, month, day, hour);
+    expect(formatRelativeDay(at(11, 29, 8), now)).toBe("8:00 AM");
+    expect(formatRelativeDay(at(11, 28, 23), now)).toBe("yesterday");
+    expect(formatRelativeDay(at(11, 26), now)).toBe("3 d");
+    expect(formatRelativeDay(at(10, 29), now)).toBe("30 d");
+    expect(formatRelativeDay(at(10, 28), now)).toBe("Nov 28");
+    expect(formatRelativeDay(new Date(2025, 4, 2), now)).toBe("May 2, 2025");
+    expect(formatRelativeDay("not a date", now)).toBe("");
+    await i18n.changeLanguage("fr");
+    expect(formatRelativeDay(at(11, 28), now)).toBe("hier");
+    expect(formatRelativeDay(at(11, 26), now)).toBe("3 j");
+    expect(formatRelativeDay(at(11, 29, 14), now)).toBe("14:00");
   });
 });

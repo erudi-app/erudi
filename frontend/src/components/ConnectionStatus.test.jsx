@@ -170,6 +170,20 @@ describe("ConnectionStatus pill (#166)", () => {
   });
 });
 
+describe("ConnectionStatus folded with the sidebar", () => {
+  it("shows the dot alone, its label kept for screen readers and the Restart as an icon", async () => {
+    respondHealth = () => {
+      throw new Error("refused");
+    };
+    const { container } = render(<ConnectionStatus compact />);
+    const pill = container.querySelector('[data-testid="connection-status"]');
+    await waitFor(() => expect(pill.getAttribute("data-state")).toBe("unreachable"));
+    expect(screen.getByText("Backend unreachable").className).toBe("sr-only");
+    const restart = screen.getByRole("button", { name: "Restart" });
+    expect(restart.textContent).toBe("");
+  });
+});
+
 describe("ConnectionStatus connectivity signal", () => {
   it("flips to Offline the moment the link drops, with no poll to wait for", async () => {
     render(<ConnectionStatus />);

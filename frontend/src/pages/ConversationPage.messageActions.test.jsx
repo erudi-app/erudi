@@ -31,8 +31,6 @@ vi.mock("react-router-dom", () => ({
 }));
 
 // Stub the heavy children — only the message list and its action buttons matter.
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/QuestionInput", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));

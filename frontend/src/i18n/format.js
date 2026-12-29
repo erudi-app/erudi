@@ -79,3 +79,30 @@ export function formatDate(value, options = { dateStyle: "medium" }) {
   if (Number.isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat(currentLocale(), options).format(date);
 }
+
+// How far back a date reads as "<n> days ago" ("3 d", « 3 j ») before it
+// reads as a date.
+const RELATIVE_DAYS_MAX = 30;
+
+const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+/**
+ * How long ago `value` was, short, in the app language: the time for today
+ * ("14:05"), "yesterday", "3 d" up to a month, then the date ("12 Nov", with
+ * the year when it is not this year's). Calendar days of the computer's local
+ * time. A date in the future reads as today.
+ */
+export function formatRelativeDay(value, now = new Date()) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+  if (days <= 0) return formatDate(date, { hour: "numeric", minute: "2-digit" });
+  if (days === 1) return i18n.t("common:relative.yesterday");
+  if (days <= RELATIVE_DAYS_MAX) return i18n.t("common:relative.daysAgo", { count: days });
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return formatDate(date, {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}

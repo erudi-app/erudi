@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The Diagnostics page: the destination of the bug button in the sidebar
- * rail. It carries the same chrome as the other pages (rail, heading) and the
- * diagnostics content.
+ * The Diagnostics page: the destination of the sidebar's Report a bug entry.
+ * It carries a heading and the diagnostics content (the sidebar is the app
+ * layout's, around every page).
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -14,10 +14,6 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock("../services/api/client", () => ({
   default: { get: getMock },
   apiClient: { get: getMock },
-}));
-
-vi.mock("../components/Sidebar", () => ({
-  default: () => <div data-testid="sidebar" />,
 }));
 
 import DiagnosticsPage from "./DiagnosticsPage";
@@ -64,9 +60,8 @@ const renderPage = () =>
   );
 
 describe("DiagnosticsPage", () => {
-  it("renders the rail, a heading and the diagnostics content", async () => {
+  it("renders a heading and the diagnostics content", async () => {
     renderPage();
-    expect(screen.getByTestId("sidebar")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Diagnostics" })).toBeTruthy();
     expect(await screen.findByText("MLX_Engine")).toBeTruthy();
     // The lighter Diagnostics rendering has no text preview, and this mock

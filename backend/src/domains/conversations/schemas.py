@@ -367,6 +367,18 @@ class ConversationResponse(ConversationBase):
         from_attributes = True
 
 
+class ConversationSearchHit(ConversationResponse):
+    """A conversation the history search found (#429).
+
+    Attributes:
+        excerpt: The text around the first match in its oldest matching
+            message, whitespace collapsed, with an ellipsis on each side that
+            was cut; ``None`` when only the title matched.
+    """
+
+    excerpt: Optional[str] = None
+
+
 class ConversationWithMessagesResponse(ConversationResponse):
     """Extended conversation response including full message history.
 
