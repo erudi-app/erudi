@@ -191,6 +191,9 @@ async def test_ephemeral_sweeps_run_while_the_checkpointer_is_open(monkeypatch):
     monkeypatch.setattr(api, "open_checkpointer", lambda *_: _RecordingCM())
     monkeypatch.setattr(api, "sweep_at_start", _sweep)
     monkeypatch.setattr(api, "purge_at_shutdown", _purge)
+    # The approval cards left waiting (#902) are closed from the database;
+    # not under test here.
+    monkeypatch.setattr(api, "close_interrupted_at_start", _no_sweep)
     monkeypatch.setattr(api, "startup_populate_database", _fake_populate)
     monkeypatch.setattr(api, "BaseEngine", SimpleNamespace(get_engine=lambda: _FakeEngine()))
     monkeypatch.setattr(config, "LLM_Engine", None, raising=False)
