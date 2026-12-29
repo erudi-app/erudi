@@ -1,4 +1,4 @@
-# What leaves your machine
+# What leaves your computer
 
 Erudi's promise is simple to state and easy to get wrong: your prompts, your answers and your documents are processed on this computer and stay on it. This page is the audit of that promise. It lists every network request the application can make, what is exposed on your computer while it runs, where your data is written, and the gaps we know about. Each claim links to the code that backs it, on the `main` branch at the time of writing — if the code moves, the link still shows the file.
 
