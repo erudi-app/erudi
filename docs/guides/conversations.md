@@ -553,7 +553,7 @@ read on every turn.
 In the app the level is a 5-notch slider in `/effort` and `/config`, saved through a one-field
 PATCH the moment it changes; on the home page the same slider starts at the level the
 conversation would get (see [Session controls in the
-app](#session-controls-in-the-app-the-header-and-the-slash-commands)). The Settings page's
+app](#session-controls-in-the-app-the-header-the-settings-window-the-menu-and-the-slash-commands)). The Settings page's
 "Default reasoning effort" card sets the global default.
 
 What a level costs on the wire depends on the model's own chat template, never on its family name: a
