@@ -241,7 +241,7 @@ def build_summary_prompt(
     ``images``: the request carries image parts), ``{messages}`` left to fill.
 
     The language is read from the last user messages of the conversation being
-    summarized, a message with images by its text parts (``_user_text``); the
+    summarized, a message with images by its text parts (``user_text``); the
     previous summary (a human-role message the middleware inserts) and the
     model's own answers do not count.
     """
@@ -250,8 +250,8 @@ def build_summary_prompt(
     users = [
         text
         for m in messages
-        if bounds_a_turn(m) and not _is_previous_summary(m)
-        for text in [_user_text(m.content)]
+        if bounds_a_turn(m) and not is_previous_summary(m)
+        for text in [user_text(m.content)]
         if text and not text.startswith(SUMMARY_MESSAGE_PREFIX)
     ]
     language = language_name(users[-SUMMARY_LANGUAGE_MESSAGES:])
@@ -265,7 +265,7 @@ def build_summary_prompt(
     )
 
 
-def _user_text(content: Any) -> str:
+def user_text(content: Any) -> str:
     """The words of a user message: its string, or the text parts of a list
     of parts, each ``[image]`` mention and the stopped-question note
     (``STOPPED_QUESTION_NOTE``, English whatever the user writes) left out."""
@@ -1070,7 +1070,7 @@ def compaction_cutoff(
             cutoff = paired if paired < cutoff else cutoff - 1
         else:
             break
-    if cutoff <= 1 and messages and _is_previous_summary(messages[0]):
+    if cutoff <= 1 and messages and is_previous_summary(messages[0]):
         return 0
     if futility and cutoff > 0 and _known_window(working_window):
         total = counter(messages)
@@ -1216,7 +1216,7 @@ def project_next_request(
         dense=COUNTER_DENSE_TOKENS,
         weight_floor=COUNTER_WEIGHT_FLOOR,
     )
-    has_summary = _is_previous_summary(projected[0])
+    has_summary = is_previous_summary(projected[0])
     summary_tokens = counter(projected[:1]) if has_summary else 0
     message_tokens = counter(projected[1:] if has_summary else projected)
     conversation_tokens = fixed + summary_tokens + message_tokens
@@ -1272,7 +1272,9 @@ def _token_cutoff(messages: list, budget: int, counter: Any) -> int:
     return low
 
 
-def _is_previous_summary(message: Any) -> bool:
+def is_previous_summary(message: Any) -> bool:
+    """Whether ``message`` is the summary a compaction left in the history
+    (LangChain's ``lc_source`` marker), not a message the user sent."""
     kwargs = getattr(message, "additional_kwargs", None) or {}
     return kwargs.get("lc_source") == SUMMARY_SOURCE_MARKER
 
@@ -1304,7 +1306,7 @@ def _message_body(message: Any) -> str:
     text = getattr(message, "text", None)
     if not isinstance(text, str):
         text = str(getattr(message, "content", "") or "")
-    if _is_previous_summary(message) and text.startswith(SUMMARY_MESSAGE_PREFIX):
+    if is_previous_summary(message) and text.startswith(SUMMARY_MESSAGE_PREFIX):
         text = text[len(SUMMARY_MESSAGE_PREFIX) :]
     if text.endswith(STOPPED_QUESTION_NOTE):
         text = text[: -len(STOPPED_QUESTION_NOTE)].rstrip()
@@ -1375,12 +1377,12 @@ def summary_rejection(summary: str, read: list) -> Optional[str]:
         return "too_short"
     wanted = _normalized(summary)
     previous = next(
-        (body for m, body in zip(read, bodies) if _is_previous_summary(m)),
+        (body for m, body in zip(read, bodies) if is_previous_summary(m)),
         None,
     )
     if previous is not None:
         new_tokens = sum(
-            content_tokens(body) for m, body in zip(read, bodies) if not _is_previous_summary(m)
+            content_tokens(body) for m, body in zip(read, bodies) if not is_previous_summary(m)
         )
         previous_normalized = _normalized(previous)
         novel_floor = max(
@@ -1398,7 +1400,7 @@ def summary_rejection(summary: str, read: list) -> Optional[str]:
             kind = getattr(message, "type", None)
             if (
                 kind in ("human", "ai")
-                and not _is_previous_summary(message)
+                and not is_previous_summary(message)
                 and body.strip()
                 and _reads_as_copy(wanted, _normalized(body))
             ):
@@ -1489,7 +1491,7 @@ def first_kept_turn_id(preserved: list) -> Optional[str]:
     (``compaction_cutoff``, rules 2-3). Recorded from what was REALLY kept,
     never assumed."""
     for message in preserved:
-        if bounds_a_turn(message) and not _is_previous_summary(message):
+        if bounds_a_turn(message) and not is_previous_summary(message):
             return getattr(message, "id", None)
     return None
 
@@ -1503,7 +1505,7 @@ def summarized_message_count(messages: list) -> int:
     count = 0
     for message in messages:
         kind = getattr(message, "type", None)
-        if bounds_a_turn(message) and not _is_previous_summary(message):
+        if bounds_a_turn(message) and not is_previous_summary(message):
             count += 1
         elif kind == "ai" and not getattr(message, "tool_calls", None):
             count += 1
@@ -1763,7 +1765,7 @@ def _compaction_paused(messages: list, paused_at: Optional[str]) -> bool:
     for index, message in enumerate(messages):
         if getattr(message, "id", None) == paused_at:
             later = sum(
-                1 for m in messages[index + 1 :] if bounds_a_turn(m) and not _is_previous_summary(m)
+                1 for m in messages[index + 1 :] if bounds_a_turn(m) and not is_previous_summary(m)
             )
             return later <= COMPACTION_PAUSE_MESSAGES
     return False
@@ -2196,7 +2198,7 @@ def _summarization_middleware_class():
             runs. The memory kind when that window is the child's memory
             bound."""
             last = last_human_index(messages)
-            if last is None or _is_previous_summary(messages[last]):
+            if last is None or is_previous_summary(messages[last]):
                 return
             figures = self._alone_figures(messages[last])
             if figures is None:
@@ -2314,7 +2316,7 @@ def _summarization_middleware_class():
             # The summary call may take a while (it reads the whole pool):
             # said before it starts.
             self._announce(lambda: {"t": COMPACTION_EVENT, "phase": "start"})
-            previous = next((m for m in messages_to_summarize if _is_previous_summary(m)), None)
+            previous = next((m for m in messages_to_summarize if is_previous_summary(m)), None)
             # The pool holds only past turns: their KB/web results are read as
             # the light copies the model last saw (excerpts, snippets and
             # sources, no instruction lines), so what the summarizer reads is
@@ -4710,7 +4712,7 @@ class AgentRunner:
         messages = await self._committed_messages({"configurable": {"thread_id": thread_id}})
         questions = []
         for message in messages:
-            if getattr(message, "type", None) != "human" or _is_previous_summary(message):
+            if getattr(message, "type", None) != "human" or is_previous_summary(message):
                 continue
             content = message.content
             if isinstance(content, str):

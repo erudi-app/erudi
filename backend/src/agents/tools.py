@@ -207,15 +207,15 @@ def turn_question(state) -> str:
     ("E12?"): small models read the generic line as English. Never the model's
     search query: a few keywords, whose detected language is often wrong.
     ``""`` (the generic line) when no message tells."""
-    from src.agents.runner import _is_previous_summary, _user_text
+    from src.agents.runner import is_previous_summary, user_text
     from src.agents.token_accounting import last_human_index
 
     messages = list((state or {}).get("messages", []))
     start = last_human_index(messages) or 0
 
     def words(sent) -> list:
-        users = [m for m in sent if m.type == "human" and not _is_previous_summary(m)]
-        return [_user_text(m.content) for m in users]
+        users = [m for m in sent if m.type == "human" and not is_previous_summary(m)]
+        return [user_text(m.content) for m in users]
 
     return language_deciding_text(words(messages[start:])) or language_deciding_text(
         words(messages[:start])
