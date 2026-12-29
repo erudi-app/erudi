@@ -42,7 +42,7 @@ database, ingestion, launcher) live outside the domains.
 
 Routers are mounted under the `/erudi` prefix in `register_routers`
 (`backend/src/core/api.py`): `llms`, `hardware`, `arena`, `knowledge_base`,
-`conversations`, `health`, `startup`, `user_settings`.
+`conversations`, `health`, `startup`, `user_settings`, `permissions`.
 
 ### 1. Conversations
 
@@ -58,8 +58,17 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   both stores, in an exclusive section of the conversation),
   `POST /erudi/conversations/star_message` and `/unstar_message`; the queue mirror:
   `POST` / `GET /erudi/conversations/{id}/queue`, `PATCH` / `DELETE
-  /erudi/conversations/queue/{queue_id}`, `POST /erudi/conversations/queue/settle`
-- **Entities**: `Conversation`, `Message`, `ConversationQueueItem`
+  /erudi/conversations/queue/{queue_id}`, `POST /erudi/conversations/queue/settle`; the
+  permissions of the agent's tools: `GET` / `PUT /erudi/conversations/{id}/permissions`,
+  `POST /erudi/conversations/{id}/approvals/{approval_id}` (answer an approval card and resume
+  the paused turn) and `.../stop`, with the global ones on `GET` / `PUT /erudi/permissions/`
+- **Entities**: `Conversation`, `Message`, `ConversationQueueItem`, `PermissionRule`,
+  `ToolApproval`
+- **Permissions of the agent's tools**: every tool call of a conversation turn is decided by
+  the conversation's mode and the tool's rule; a call the rules ask about pauses the turn on an
+  approval card (a LangGraph interrupt, its calls in `tool_approvals`), whose answer resumes it,
+  and every gesture that writes to the thread while it waits refuses it first (see
+  [Permissions of the tools](guides/permissions.md))
 - **Queued messages**: the renderer owns the queue of the messages sent while an answer is
   being written and mirrors it in `conversation_queue`; a query carrying a `queue_id` deletes its
   row in the transaction that writes the question, and the settle the renderer asks for at every
@@ -274,7 +283,16 @@ Conversations and Arena share one streaming primitive, `AgentRunner`
   their exact output tokens, new text a script weight of its own (`real_tokens_est`). The
   output budget, the compaction counter and the amber-warning projection all read it; the
   first-chunk watchdog keeps its own one-token-per-byte upper bound (see Streaming budgets).
-- **Arena** runs stateless: no `thread_id`, no summarization, no checkpointer.
+- **Arena** runs stateless: no `thread_id`, no summarization, no checkpointer, and no
+  permission step (it cannot pause).
+- **The permission step** (`permission_middleware.py`) decides every tool call of a
+  conversation turn that carries tools; a step that asks pauses the turn on one interrupt,
+  and the runner then ends the stream on `approval_request` instead of an answer, skipping the
+  empty-answer fallback and line. A turn resumes from the card's answer (`resume=`, the graph
+  run with `Command(resume=...)`). LangGraph's recursion limit is computed from the agent each
+  turn builds for `MAX_TOOL_HOPS` tool steps (`recursion_limit_for`), and the permission step
+  counts the open turn's steps from the thread, which a resume keeps (see
+  [Permissions of the tools](guides/permissions.md)).
 
 Each conversation or Arena turn claims the engine's prefix cache for itself
 (`claim_prefix`); on Apple Silicon the cache holds one conversation at a time and is
@@ -305,6 +323,8 @@ Other modules in the layer:
 |---|---|
 | `checkpoint.py` | Opens the `AsyncPostgresSaver` checkpointer held on `app.state.checkpointer`; `prune_thread` deletes a thread's older checkpoints in batches bounded in time, after every turn (`src/domains/conversations/checkpoint_prunes.py`, one worker for the process that the shutdown cancels as it begins) and, to the end, after a take-back or a regenerate (`keep_latest_checkpoint`) |
 | `kb_mode.py` | Chooses agentic (tool-driven) vs systematic KB retrieval; `ERUDI_KB_AGENTIC` overrides |
+| `permissions.py` | The permission modes, the rules, the registry of the tools' rule keys and defaults (`PERMISSION_TOOLS`), the decision (`decide`) and a card's explanation (`explanation`); pure |
+| `permission_middleware.py` | The permission step of a conversation turn: decides each call, records a step that asks and pauses on one interrupt, refuses a call without running it, counts the turn's tool steps |
 | `tools.py` | Tool definitions, including `search_knowledge_base` |
 | `prompts.py` | System-prompt construction |
 | `reasoning_effort.py` | The five reasoning-effort levels and how each is delivered on a given model (`src/engines/reasoning_lever.py` reads that model's lever) |
@@ -389,7 +409,10 @@ cause: the model never started on a prompt this size, or it started and went sil
    (`src/domains/conversations/ephemeral.py:sweep_at_start`) deletes every ephemeral
    conversation a crash or a force-quit left over, and every checkpointer thread whose
    conversation is gone (see [Ephemeral conversations](guides/conversations.md#ephemeral-conversations)).
-   A failed sweep is one `ERROR` and the start goes on. The queued messages are never put
+   A failed sweep is one `ERROR` and the start goes on. Then the approval cards left waiting
+   at the last quit are closed as interrupted, from `tool_approvals`
+   (`src/domains/conversations/approvals.py:close_interrupted_at_start`), before the first
+   request. The queued messages are never put
    back here: the renderer asks for that at its own boot (`POST /conversations/queue/settle`),
    so a backend restarted under a living window leaves the window's queue alone.
 9. **Idle cleanup task** — `config.LLM_Engine.start_cleanup_task()`; the monitor ticks
@@ -647,6 +670,13 @@ One database, three tenants:
 - **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id;
   `attachments` on a user row: what its question carried — the words as typed, the images' and
   documents' paths — which a regenerate sends again)
+- **PermissionRule** — the `permission_rules` table: a rule (`allow`, `ask`, `refuse`) for a
+  tool key, global (no conversation) or a conversation's own; only what the user changed is
+  stored, a key without a row keeps its default
+- **ToolApproval** — the `tool_approvals` table: each call of a step that asked, under its
+  card's `approval_id`, with its arguments, its status (`pending`, `approved`, `refused`,
+  `interrupted`, `superseded`), who decided and the user's reason; the source of truth of a
+  paused turn
 - **ConversationQueueItem** — the `conversation_queue` table: a message queued behind an answer
   (`queue_id`, conversation_id, position, question, image and attachment paths), deleted with
   its conversation
@@ -872,6 +902,10 @@ structured events → one JSON line each → renderer
   ↓
 assistant message persisted before `done` (or, when the client left, in the turn's finally)
 ```
+
+A step whose rules ask the user ends the stream on `approval_request` then `done`, its answer
+row holding the pending line; `POST /erudi/conversations/{id}/approvals/{approval_id}` flips
+the card's rows and streams the same turn resumed, which continues that answer row.
 
 ### Model download
 
