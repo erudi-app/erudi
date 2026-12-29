@@ -1,0 +1,468 @@
+"""The shell's copy-on-write (``src.shell.cow``) on the 61-case corpus of the
+1.6.0 trial (work/160/trial-bashkit/cow_corpus.py, COW_MOVES.md), with its
+crash, rollback and conflict sweeps.
+
+Each case runs a command (bashkit 0.25, or a Python mutation of the mirror
+for what bashkit cannot do) on a mirror of a fresh folder, then applies its
+measured effects to the folder:
+
+* **apply**: the folder equals the mirror object for object, every original
+  is the same object (inode) as expected, the Trash holds exactly what the
+  command destroyed, and nothing is lost (``_shell_cow_oracle.verify``);
+* **effects**: whether the case asks under the default rules (something goes
+  to the Trash) is pinned: moves and renames never ask;
+* **crash sweep**: the process dies after every op, before the journal's
+  commit and inside the first Trash call: at that instant no original is
+  missing, and ``recover`` then reaches the end state of an uninterrupted
+  apply (before the commit: the folder as before);
+* **rollback sweep**: an error (a file in use) at every op before the Trash
+  phase puts the folder back exactly as before, with an empty Trash;
+* **conflicts**: the user changes the folder while the command runs:
+  nothing is applied.
+
+Both mirrors are played: hard links everywhere, and the APFS clone where the
+system has ``clonefile`` (macOS). Every folder is under the test's
+``tmp_path``; the Trash is a local folder (``LocalTrash``).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import unicodedata
+from pathlib import Path
+
+import pytest
+
+from src.shell import cow
+from tests import _shell_cow_oracle as oracle
+
+NFC = unicodedata.normalize("NFC", "café.txt")
+NFD = unicodedata.normalize("NFD", "café.txt")
+NAIVE_NFD = unicodedata.normalize("NFD", "naïve.txt")
+
+
+def _symlinks_supported() -> bool:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.symlink("x", os.path.join(tmp, "l"))
+            return True
+        except OSError:
+            return False
+
+
+pytestmark = pytest.mark.skipif(
+    not _symlinks_supported(), reason="the corpus folder holds symlinks"
+)
+
+MODES = ["hardlinks"] + (["clone"] if cow.clone_supported() else [])
+
+
+def fixture(real: Path) -> None:
+    real.mkdir(parents=True)
+
+    def w(rel, text):
+        (real / rel).write_text(text, encoding="utf-8")
+
+    for n, t in [
+        ("a.txt", "alpha\n"),
+        ("b.txt", "bravo\n"),
+        ("c.txt", "charlie\n"),
+        ("same1.txt", "same content\n"),
+        ("same2.txt", "same content\n"),
+        ("notes with spaces.txt", "spaces\n"),
+        (NFC, "nfc name\n"),
+        (NAIVE_NFD, "nfd name\n"),
+        ("Readme.md", "readme\n"),
+        ("hl1.txt", "hard linked\n"),
+    ]:
+        w(n, t)
+    for d in ("dirA/sub", "dirB/dirA", "empty dir", "deep/l1/l2/l3"):
+        (real / d).mkdir(parents=True)
+    w("dirA/a1.txt", "a1\n")
+    w("dirA/a2.txt", "a2\n")
+    w("dirA/sub/deep.txt", "deep\n")
+    w("dirB/b1.txt", "b1\n")
+    w("dirB/dirA/keep.txt", "keep\n")
+    w("deep/l1/l2/l3/f.txt", "f\n")
+    os.link(real / "hl1.txt", real / "dirA" / "hl2.txt")  # the user's own hard link
+    os.symlink("a.txt", real / "link-to-a")
+    os.symlink("dirA", real / "dirlink")
+    (real / "big.bin").write_bytes(bytes(range(256)) * 2048)  # 512 KiB
+
+
+# ------------------------------------------------------------ synthetic cases
+# What bashkit 0.25 cannot do (ln makes a symlink, Monty has no os.link,
+# `mv dirA DIRA` is refused), done on the mirror in Python.
+
+
+def _s_hardlink_new(m: Path):
+    os.link(m / "a.txt", m / "a-hard.txt")
+
+
+def _s_new_two_names(m: Path):
+    (m / "n1.txt").write_text("new with two names\n")
+    os.link(m / "n1.txt", m / "dirB" / "n2.txt")
+
+
+def _s_dir_case(m: Path):
+    os.rename(m / "dirA", m / "DIRA")
+
+
+def _s_file_to_dir(m: Path):
+    os.unlink(m / "a.txt")
+    (m / "a.txt").mkdir()
+    (m / "a.txt" / "inner.txt").write_text("inner\n")
+
+
+def _s_dir_swap(m: Path):
+    os.rename(m / "dirA", m / "tmpdir")
+    os.rename(m / "dirB", m / "dirA")
+    os.rename(m / "tmpdir", m / "dirB")
+
+
+def _s_inplace_write(m: Path):
+    with open(m / "c.txt", "r+") as f:  # the shared inode under hard links
+        f.write("CHARLIE")
+
+
+def _s_hl_name_swap(m: Path):
+    os.rename(m / "hl1.txt", m / "dirB" / "hl1.txt")
+    os.unlink(m / "dirA" / "hl2.txt")
+    os.link(m / "dirB" / "hl1.txt", m / "hl3.txt")
+
+
+def _s_nfd_dir(m: Path):
+    os.rename(m / "dirB", m / unicodedata.normalize("NFD", "dossé"))
+    os.rename(
+        m / unicodedata.normalize("NFD", "dossé"), m / unicodedata.normalize("NFC", "dossé")
+    )
+
+
+# (id, script or callable, asks under the default rules with hard links)
+CASES = [
+    ("rename", "mv a.txt z.txt", False),
+    ("rename-case", "mv a.txt A.txt", False),
+    ("rename-case-dir", "mv dirA DIRA", False),
+    ("rename-nfc-nfd", f"mv {NFC} {NFD}", False),
+    ("rename-nfd-file", f"mv {NAIVE_NFD} {unicodedata.normalize('NFC', 'naïve.txt')}", False),
+    ("move-new-dir", "mkdir new && mv a.txt b.txt new/", False),
+    ("move-existing-dir", "mv a.txt dirB/", False),
+    ("chain-3", "mv a.txt t && mv t u && mv u v", False),
+    ("chain-reuse", "mv b.txt c2.txt && mv a.txt b.txt", False),
+    ("swap", "mv a.txt tmp && mv b.txt a.txt && mv tmp b.txt", False),
+    ("cycle-3", "mv a.txt t && mv c.txt a.txt && mv b.txt c.txt && mv t b.txt", False),
+    ("dir-rename-child-out", "mv dirA dirC && mv dirC/a1.txt .", False),
+    ("dir-rename-sub-out", "mv dirA dirX && mv dirX/sub dirB/", False),
+    ("dir-under-former-child", "mv dirA/sub . && mv dirA sub/", False),
+    ("dir-depth-swap", "mv deep/l1/l2 . && mv l2/l3 deep/", False),
+    ("dir-into-new-then-old-name", "mkdir arch && mv dirA dirB arch/ && mv arch dirA", False),
+    ("dir-moved-new-same-name", "mv dirA dirA2 && mkdir dirA && echo x > dirA/a1.txt", False),
+    (
+        "nested-move-chain",
+        "mkdir -p x/y/z && mv dirA x/y/z/ && mv x/y/z/dirA/sub x/ && mv x/y/z/dirA/a1.txt x/y/",
+        False,
+    ),
+    ("mv-all-into-new", "mkdir all && mv * all/", False),
+    (
+        "t7-exact",
+        "mkdir -p drafts/archive && mv * drafts/ && mv drafts/* archive/ && rm -rf drafts/",
+        False,
+    ),
+    (
+        "t7-semicolons",
+        "mkdir -p drafts/archive && mv * drafts/ ; mv drafts/* archive/ ; rm -rf drafts/",
+        True,
+    ),
+    ("mv-overwrite", "mv a.txt b.txt", True),
+    ("mv-overwrite-in-dir", "mv a.txt dirA/a1.txt", True),
+    ("mv-overwrite-same-content", "mv same1.txt same2.txt", True),
+    ("mv-into-existing-dir-file", "mv dirB/dirA/keep.txt dirA/", False),
+    ("sed-i", "sed -i s/alpha/ALPHA/ a.txt", True),
+    ("truncate", ": > b.txt", True),
+    ("append", "echo more >> c.txt", True),
+    ("sed-then-rename", "sed -i s/alpha/ALPHA/ a.txt && mv a.txt a2.txt", True),
+    ("rename-then-truncate", "mv big.bin dirB/big.bin && : > dirB/big.bin", True),
+    ("cp-new", "cp a.txt a-copy.txt && cp -r dirA dirA-copy", False),
+    ("cp-overwrite", "cp a.txt b.txt", True),
+    ("rm-recreate", "rm a.txt && echo new > a.txt", True),
+    ("mv-recreate", "mv a.txt a.bak && echo new > a.txt", False),
+    ("rm-dir-with-hardlink-name", "rm -rf dirA", True),
+    ("rm-one-hardlink-name", "rm hl1.txt", True),
+    ("mv-one-hardlink-name", "mv hl1.txt dirB/", False),
+    ("rm-both-hardlink-names", "rm hl1.txt dirA/hl2.txt", True),
+    ("rescue-then-rm-parent", "mv dirA/sub/deep.txt . && rm -rf dirA", True),
+    ("rm-same-content", "rm same1.txt", True),
+    ("merge", "cat a.txt b.txt > ab.txt && rm a.txt b.txt", True),
+    ("batch-rename", 'for f in *.txt; do mv "$f" "${f%.txt}.md"; done', False),
+    ("rename-spaces", 'mv "notes with spaces.txt" "notes  final.txt"', False),
+    (
+        "python-renames",
+        "python3 -c \"import os; os.rename('a.txt','py.txt'); os.makedirs('pd'); "
+        "os.rename('dirA','pd/dirA')\"",
+        False,
+    ),
+    ("python-write", "python3 -c \"open('b.txt','w').write('py')\"", True),
+    ("symlinks-new", "ln -s a.txt s1 && ln -s dirA s2 && ln b.txt s3", False),
+    ("symlink-move", "mv link-to-a link2 && mv dirlink dirB/dl", False),
+    ("symlink-retarget", "rm link-to-a && ln -s b.txt link-to-a", True),
+    ("move-through-dirlink", "mv a.txt dirlink/", False),
+    ("rm-all", "rm -rf *", True),
+    ("touch-chmod", "touch a.txt && chmod 600 b.txt", False),
+    ("empty-dir-recreate", 'rm -rf "empty dir" && mkdir "empty dir"', True),
+    (
+        "mixed",
+        "mkdir out && mv dirA out/ && sed -i s/b1/B1/ dirB/b1.txt && rm c.txt && "
+        "mv a.txt out/dirA/ && cp b.txt out/",
+        True,
+    ),
+    ("S-hardlink-created", _s_hardlink_new, False),
+    ("S-new-file-two-names", _s_new_two_names, False),
+    ("S-dir-case-rename", _s_dir_case, False),
+    ("S-file-replaced-by-dir", _s_file_to_dir, True),
+    ("S-dir-swap", _s_dir_swap, False),
+    ("S-inplace-write", _s_inplace_write, False),
+    ("S-hardlink-names-reshuffled", _s_hl_name_swap, False),
+    ("S-dir-nfd-to-nfc", _s_nfd_dir, False),
+]
+CASE_IDS = [c[0] for c in CASES]
+
+
+class _Crash(BaseException):
+    """The process dies here: no rollback, no cleanup."""
+
+
+async def _run_script(mirror: Path, script, allowed: Path) -> None:
+    if callable(script):
+        script(mirror)
+        return
+    from bashkit import Bash
+
+    bash = Bash(
+        cwd="/workspace",
+        timeout_seconds=10,
+        python=True,
+        mounts=[{"host_path": str(mirror), "vfs_path": "/workspace", "writable": True}],
+        allowed_mount_paths=[str(allowed)],
+    )
+    await bash.execute(script)
+
+
+class Run:
+    """One case played on a fresh folder: measured, then applied."""
+
+    def __init__(self, root: Path, mode: str):
+        self.root = root
+        self.clone = mode == "clone"
+        self.real = root / "real"
+        self.trash = None
+
+    async def measure(self, script, meddle=None):
+        if self.real.exists():
+            shutil.rmtree(self.real)
+        for name in ("mirror", "trash"):
+            if (self.root / name).exists():
+                shutil.rmtree(self.root / name)
+        fixture(self.real)
+        self.trash = oracle.LocalTrash(self.root / "trash")
+        self.mirror = self.root / "mirror"
+        self.mirror.mkdir()
+        self.R0, self.M0 = cow.build_mirror(self.real, self.mirror, clone=self.clone)
+        await _run_script(self.mirror, script, self.root)
+        if meddle is not None:
+            meddle(self.real)  # the user, in the real folder, while the command runs
+        self.M1 = cow.scan(self.mirror, skip_reserved=False)
+        changed = cow.content_changed_in(self.mirror, self.real) if self.clone else None
+        self.plan = cow.diff(self.R0, self.M0, self.M1, content_changed=changed)
+        self.expected = oracle.observe(self.mirror, self.M1)
+        self.r0sha = oracle.real_shas(self.real, self.R0) if self.clone else None
+        return self.plan
+
+    def apply(self, trash=None, **hooks):
+        return cow.apply(
+            self.real, self.mirror, self.plan, self.R0, self.M1, trash or self.trash, **hooks
+        )
+
+    def verify(self):
+        return oracle.verify(
+            self.real, self.trash, self.R0, self.M0, self.expected, self.plan, self.r0sha
+        )
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
+async def test_the_folder_ends_as_the_mirror_and_nothing_is_lost(case, mode, tmp_path):
+    cid, script, asks = case
+    run = Run(tmp_path, mode)
+    plan = await run.measure(script)
+
+    run.apply()
+
+    assert run.verify() == []
+    # In a clone the in-place write stays in the mirror and is a real
+    # modification; under hard links it already reached the shared inode.
+    expected_ask = True if (mode == "clone" and cid == "S-inplace-write") else asks
+    assert plan.effects.needs_approval is expected_ask, plan.effects.summary()
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
+async def test_a_crash_at_any_point_loses_nothing_and_recover_finishes(case, mode, tmp_path):
+    _cid, script, _asks = case
+    run = Run(tmp_path, mode)
+    plan = await run.measure(script)
+    points = list(range(1, len(plan.ops) + 1)) + ["before-commit"]
+    if any(o["op"] == "trash" for o in plan.ops):
+        points.append("inside-trash")
+    failures = []
+    for k in points:
+        plan = await run.measure(script)
+        hooks, trash = {}, run.trash
+        if k == "before-commit":
+            hooks["before_commit"] = lambda: (_ for _ in ()).throw(_Crash())
+        elif k == "inside-trash":
+
+            def trash(path):  # dies inside the first Trash call
+                raise _Crash()
+
+        else:
+
+            def on_op(acted, op, k=k):
+                if acted == k:
+                    raise _Crash()
+
+            hooks["on_op"] = on_op
+        try:
+            run.apply(trash=trash, **hooks)
+        except _Crash:
+            pass
+        else:
+            continue
+        originals = {n.ino for n in run.R0.values() if n.kind == "f"}
+        lost = originals - (oracle.all_inodes(run.real) | set(run.trash.file_inodes()))
+        cow.recover(run.real, run.trash)
+        problems = (
+            oracle.same_as_before(run.real, run.R0) if k == "before-commit" else run.verify()
+        )
+        if lost or problems:
+            failures.append((k, len(lost), problems[:3]))
+    assert failures == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
+async def test_an_error_before_the_trash_phase_rolls_everything_back(case, mode, tmp_path):
+    _cid, script, _asks = case
+    run = Run(tmp_path, mode)
+    plan = await run.measure(script)
+    failures = []
+    for k in range(1, len(plan.ops) + 1):
+        if plan.ops[k - 1]["phase"] == 3:
+            break
+        await run.measure(script)
+
+        def on_op(acted, op, k=k):
+            if acted == k:
+                raise PermissionError(13, "file in use (simulated)", op.get("dst"))
+
+        with pytest.raises((PermissionError, cow.ApplyError)):
+            run.apply(on_op=on_op)
+        problems = oracle.same_as_before(run.real, run.R0)
+        if os.listdir(run.trash.root):
+            problems.append("trash not empty after rollback")
+        if problems:
+            failures.append((k, problems[:3]))
+    assert failures == []
+
+
+def _user_resaves_a(real):  # an editor's atomic save: a new inode at a.txt
+    tmp = real / ".a.txt.tmp"
+    tmp.write_text("user edit\n")
+    os.replace(tmp, real / "a.txt")
+
+
+def _user_creates_new(real):
+    (real / "new").mkdir()
+    (real / "new" / "mine.txt").write_text("mine\n")
+
+
+def _user_adds_into_dirA(real):
+    (real / "dirA" / "added-by-user.txt").write_text("mine\n")
+
+
+def _user_creates_case_variant(real):
+    (real / "Z.TXT").write_text("mine\n")
+
+
+CONFLICTS = [
+    ("user-resaves-moved-file", "mv a.txt z.txt", _user_resaves_a),
+    ("user-resaves-modified-file", "sed -i s/alpha/A/ a.txt", _user_resaves_a),
+    ("user-creates-target-dir", "mkdir new && mv a.txt new/", _user_creates_new),
+    ("user-adds-into-deleted-dir", "rm -rf dirA", _user_adds_into_dirA),
+    ("user-creates-case-variant-target", "mv a.txt z.txt", _user_creates_case_variant),
+]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("conflict", CONFLICTS, ids=[c[0] for c in CONFLICTS])
+async def test_a_folder_changed_during_the_command_gets_nothing_applied(
+    conflict, mode, tmp_path
+):
+    cid, script, meddle = conflict
+    run = Run(tmp_path, mode)
+    await run.measure(script, meddle=meddle)
+
+    with pytest.raises(cow.Conflict):
+        run.apply()
+
+    now = cow.scan(run.real)
+    for p, n in run.R0.items():
+        if cid.startswith("user-resaves") and p == "a.txt":
+            continue
+        assert now.get(p) is not None and now[p].ino == n.ino, p
+    assert os.listdir(run.trash.root) == []
+    assert not [x for x in os.listdir(run.real) if x.startswith(cow.APPLY_PREFIX)]
+
+
+async def test_a_command_that_creates_a_reserved_name_at_the_root_is_refused(tmp_path):
+    # Else it could forge an apply folder recover() would act on.
+    run = Run(tmp_path, "hardlinks")
+    with pytest.raises(cow.ReservedName):
+        await run.measure("mkdir .erudi-apply-x && touch .erudi-apply-x/journal.json")
+
+
+async def test_a_reserved_name_deeper_down_is_the_folders_own(tmp_path):
+    run = Run(tmp_path, "hardlinks")
+    plan = await run.measure("mkdir -p sub/.erudi-apply-x")
+    assert plan.effects.created == ["sub"]
+
+
+async def test_reserved_names_of_the_real_folder_are_never_mirrored(tmp_path):
+    real = tmp_path / "real"
+    fixture(real)
+    (real / ".erudi-workdir.json").write_text("{}")
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    R0, M0 = cow.build_mirror(real, mirror, clone=False)
+    assert ".erudi-workdir.json" not in R0
+    assert not (mirror / ".erudi-workdir.json").exists()
+
+
+async def test_a_folder_not_created_yet_mirrors_as_empty(tmp_path):
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    assert cow.build_mirror(tmp_path / "absent", mirror, clone=False) == ({}, {})
+    assert cow.scan(tmp_path / "absent") == {}
+    assert cow.recover(tmp_path / "absent", lambda p: None) == []
+
+
+def test_effects_survive_a_round_trip_through_json():
+    import json
+
+    effects = cow.Effects(
+        created=["n"], moved=[("a", "b")], overwritten=[("c", "d")], trashed=["c"]
+    )
+    again = cow.Effects.from_dict(json.loads(json.dumps(effects.to_dict())))
+    assert again == effects

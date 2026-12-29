@@ -1,0 +1,994 @@
+"""Copy-on-write for the shell: a command runs on a mirror, its effects are
+measured, and only then applied to the real folder (#541).
+
+A command runs on a mirror of the folder, built into an empty folder of the
+same volume (``build_mirror``): an APFS clone of each top-level entry on
+macOS (``clone=True``: separate inodes, blocks shared until written, so not
+even a ``touch`` reaches the real file before the apply), else hard links
+(any volume with hard links: NTFS, ext4, APFS). A volume without either, or a
+folder that changes while it is mirrored, raises ``MirrorUnsupported``: the
+shell then runs in its fallback mode (``src.shell.session``). Afterwards the
+mirror is compared with its own snapshot taken before the command, by
+IDENTITY:
+
+  * a regular file is its REAL inode: the mirror inode of each file is mapped to
+    the real inode at the same path when the mirror was built (the identity map for
+    hard links; for a clone it also rejoins the user's hard links, which clonefile
+    splits);
+  * a directory or a symlink of the mirror is its mirror inode, mapped back to
+    the real object at the same path when the mirror was built.
+
+Every object of the folder is then either KEPT where it was (same parent object,
+same name), MOVED (its own rename, a dir carries its children), or DESTROYED
+(its identity is gone from the mirror). Every path of the mirror after the
+command is either an original object or NEW content.
+
+The apply never deletes and never copies an original:
+
+  phase 0  prepare  : conflict checks, new content hard-linked into
+                      <real>/.erudi-apply-<token>/n, journal written (fsync).
+  phase 1  detach   : deepest first, every moved original is renamed into
+                      .../s/<i> and every destroyed original into .../t/<i>/<name>.
+  phase 2  attach   : shallowest first, every final path is produced by a
+                      no-replace rename (or mkdir for a new dir); extra names
+                      of a file are hard links, made last.
+  phase 3  trash    : destroyed originals go to the Trash, from their original
+                      path when it is free again (so "Put back"/Restore point at
+                      it), else from the staging folder. Trash is last.
+
+Every original is, at every instant, at exactly one place inside the real
+folder (renames are atomic on one volume) or in the Trash. A crash leaves the
+journal; recover() rolls the plan forward (ops are idempotent, checked by inode).
+An error that is not a crash (a file in use on Windows, a path taken meanwhile)
+rolls back the ops already done, in reverse.
+
+Every name at the folder's root that starts with ``RESERVED_PREFIX`` is
+Erudi's (the work folder's marker, the apply folders): never mirrored, never
+scanned as the folder's content, and a command that creates one at the root
+of the mirror is refused whole (``ReservedName``), so a command can never
+forge an apply folder that ``recover`` would act on.
+
+Blocking (file system walks and renames): run it from a thread. Ported from
+the 1.6.0 trial (work/160/trial-bashkit/cow2.py, COW_MOVES.md), whose corpus,
+crash and rollback sweeps are ``backend/tests/test_shell_cow*.py``.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import json
+import os
+import shutil
+import stat
+import sys
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+# Names at a folder's root that belong to Erudi (the work folder's marker,
+# the apply folders); ``src.domains.conversations.workdirs`` uses the same.
+RESERVED_PREFIX = ".erudi-"
+APPLY_PREFIX = f"{RESERVED_PREFIX}apply-"
+ROOTKEY = ("root",)
+
+
+# --------------------------------------------------------------------------- fs helpers
+
+
+class MirrorUnsupported(Exception):
+    """The folder cannot be mirrored with hard links (other volume inside, ...)."""
+
+
+class Conflict(Exception):
+    """The real folder changed during the command; nothing was applied."""
+
+
+class ApplyError(Exception):
+    """The apply could not finish; what it did is rolled back, or left in
+    the apply folder for ``recover``."""
+
+
+class ReservedName(Exception):
+    """The command created a name Erudi reserves at the folder's root."""
+
+
+def _libc():
+    if sys.platform not in ("darwin",) and not sys.platform.startswith("linux"):
+        return None
+    name = ctypes.util.find_library("c")
+    return ctypes.CDLL(name, use_errno=True) if name else None
+
+
+def _load_rename_noreplace():
+    libc = _libc()
+    if libc is not None and sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        fn = libc.renamex_np
+        fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        RENAME_EXCL = 0x00000004
+
+        def _r(src: str, dst: str) -> None:
+            if fn(os.fsencode(src), os.fsencode(dst), RENAME_EXCL) != 0:
+                e = ctypes.get_errno()
+                raise OSError(e, os.strerror(e), dst)
+
+        return _r
+    if libc is not None and sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        fn = libc.renameat2
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        AT_FDCWD, RENAME_NOREPLACE = -100, 1
+
+        def _r(src: str, dst: str) -> None:
+            if fn(AT_FDCWD, os.fsencode(src), AT_FDCWD, os.fsencode(dst), RENAME_NOREPLACE) != 0:
+                e = ctypes.get_errno()
+                raise OSError(e, os.strerror(e), dst)
+
+        return _r
+
+    def _r(src: str, dst: str) -> None:
+        # Windows: MoveFileExW without MOVEFILE_REPLACE_EXISTING, which refuses
+        # an existing target; the check before it keeps a glibc without
+        # renameat2 from replacing one.
+        if os.path.lexists(dst):
+            raise FileExistsError(dst)
+        os.rename(src, dst)
+
+    return _r
+
+
+rename_noreplace = _load_rename_noreplace()
+
+
+def _lstat(p: str):
+    try:
+        return os.lstat(p)
+    except FileNotFoundError:
+        return None
+
+
+def _kind(mode: int) -> str | None:
+    if stat.S_ISREG(mode):
+        return "f"
+    if stat.S_ISDIR(mode):
+        return "d"
+    if stat.S_ISLNK(mode):
+        return "l"
+    return None  # fifo, socket, device: invisible to the command, never touched
+
+
+def _abs(root: Path | str, rel: str) -> str:
+    return os.path.join(str(root), *rel.split("/")) if rel else str(root)
+
+
+def _parent(p: str) -> str:
+    return p.rsplit("/", 1)[0] if "/" in p else ""
+
+
+def _base(p: str) -> str:
+    return p.rsplit("/", 1)[-1]
+
+
+def _depth(p: str) -> int:
+    return p.count("/")
+
+
+def _under(p: str, anc: str) -> bool:
+    return p.startswith(anc + "/")
+
+
+@dataclass(frozen=True)
+class Node:
+    kind: str  # f d l
+    ino: int
+    size: int
+    mtime_ns: int
+    nlink: int
+    target: str | None = None
+    mode: int = 0
+
+
+def _node(st, path: str) -> Node | None:
+    k = _kind(st.st_mode)
+    if k is None:
+        return None
+    return Node(
+        k,
+        st.st_ino,
+        st.st_size if k == "f" else 0,
+        st.st_mtime_ns,
+        st.st_nlink,
+        os.readlink(path) if k == "l" else None,
+        stat.S_IMODE(st.st_mode),
+    )
+
+
+def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
+    """Relative path ('/'-joined, names exactly as stored) -> Node. Skips the
+    names Erudi reserves at the root, unless ``skip_reserved`` is False (a
+    mirror after the command, where such a name is the command's)."""
+    out: dict[str, Node] = {}
+    if not os.path.isdir(root):
+        return out
+    stack = [("", str(root))]
+    while stack:
+        rel, absdir = stack.pop()
+        with os.scandir(absdir) as it:
+            for e in it:
+                if skip_reserved and not rel and e.name.startswith(RESERVED_PREFIX):
+                    continue
+                n = _node(e.stat(follow_symlinks=False), e.path)
+                if n is None:
+                    continue
+                r = f"{rel}/{e.name}" if rel else e.name
+                out[r] = n
+                if n.kind == "d":
+                    stack.append((r, e.path))
+    return out
+
+
+def _entries(real: Path):
+    """The top-level entries of ``real`` the command may see."""
+    if not os.path.isdir(real):
+        return []
+    with os.scandir(real) as it:
+        return [e for e in it if not e.name.startswith(RESERVED_PREFIX)]
+
+
+def _check_volume(real: Path, mirror: Path) -> None:
+    if os.path.isdir(real) and os.lstat(real).st_dev != os.lstat(mirror).st_dev:
+        raise MirrorUnsupported("the mirror is on another volume than the folder")
+
+
+def build_mirror_hardlinks(real: Path, mirror: Path) -> tuple[dict[str, Node], dict[str, Node]]:
+    """Hard-link mirror in one walk, into the empty folder ``mirror``.
+    Returns (real snapshot R0, mirror snapshot M0), same keys. Files share
+    their inode; dirs and symlinks get mirror inodes. A folder that does not
+    exist yet mirrors as empty."""
+    _check_volume(real, mirror)
+    R0: dict[str, Node] = {}
+    M0: dict[str, Node] = {}
+    if not os.path.isdir(real):
+        return R0, M0
+    root_dev = os.lstat(real).st_dev
+    stack = [("", str(real), str(mirror))]
+    while stack:
+        rel, src_dir, dst_dir = stack.pop()
+        with os.scandir(src_dir) as it:
+            for e in it:
+                if not rel and e.name.startswith(RESERVED_PREFIX):
+                    continue
+                st = e.stat(follow_symlinks=False)
+                n = _node(st, e.path)
+                if n is None:
+                    continue
+                if st.st_dev != root_dev:
+                    raise MirrorUnsupported(f"other volume inside the folder: {e.path}")
+                r = f"{rel}/{e.name}" if rel else e.name
+                dst = os.path.join(dst_dir, e.name)
+                R0[r] = n
+                if n.kind == "f":
+                    try:
+                        os.link(e.path, dst)
+                    except OSError as exc:  # FAT/exFAT, a network share: no hard links
+                        raise MirrorUnsupported(f"no hard link: {exc}") from exc
+                    M0[r] = n
+                elif n.kind == "d":
+                    os.mkdir(dst)
+                    M0[r] = _node(os.lstat(dst), dst)
+                    stack.append((r, e.path, dst))
+                else:
+                    os.symlink(n.target, dst)
+                    M0[r] = _node(os.lstat(dst), dst)
+    return R0, M0
+
+
+def _load_clonefile():
+    if sys.platform != "darwin":
+        return None
+    libc = _libc()
+    if libc is None or not hasattr(libc, "clonefile"):
+        return None
+    fn = libc.clonefile
+    fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+    clone_nofollow = 0x0001  # a symlink is cloned as a symlink, never followed
+
+    def _c(src: str, dst: str) -> None:
+        if fn(os.fsencode(src), os.fsencode(dst), clone_nofollow) != 0:
+            e = ctypes.get_errno()
+            raise OSError(e, os.strerror(e), dst)
+
+    return _c
+
+
+clonefile = _load_clonefile()
+
+
+def clone_supported() -> bool:
+    """Whether this system can clone (macOS ``clonefile``; the volume must
+    be APFS too, which ``build_mirror_clone`` finds out)."""
+    return clonefile is not None
+
+
+def build_mirror_clone(real: Path, mirror: Path) -> tuple[dict[str, Node], dict[str, Node]]:
+    """APFS: clone each top-level entry into the empty folder ``mirror``
+    (separate inodes, blocks shared until written). The identity of every
+    object is then positional, like dirs in the hard-link mirror: mirror path
+    p at clone time <-> real path p."""
+    if clonefile is None:
+        raise MirrorUnsupported("clonefile unavailable")
+    _check_volume(real, mirror)
+    for e in _entries(real):
+        try:
+            clonefile(e.path, os.path.join(str(mirror), e.name))
+        except OSError as exc:  # EXDEV, ENOTSUP (not APFS)
+            raise MirrorUnsupported(str(exc)) from exc
+    R0, M0 = scan(real), scan(mirror)
+    if set(R0) != set(M0) or any(R0[p].kind != M0[p].kind for p in R0):
+        # the folder changed between the clone and the scan, or a volume is
+        # mounted inside it
+        raise MirrorUnsupported("folder changed while mirroring")
+    return R0, M0
+
+
+def build_mirror(
+    real: Path, mirror: Path, *, clone: bool
+) -> tuple[dict[str, Node], dict[str, Node]]:
+    """Mirror ``real`` into the empty folder ``mirror``; on
+    ``MirrorUnsupported`` the caller empties ``mirror`` (``empty_folder``)."""
+    return (build_mirror_clone if clone else build_mirror_hardlinks)(real, mirror)
+
+
+def empty_folder(folder: Path, into: Path) -> None:
+    """Move every entry of ``folder`` (a mirror: Erudi's) into the new folder
+    ``into`` on the same volume, one rename each, so ``folder`` is empty at
+    once and ``into`` can be deleted later, off the critical path."""
+    os.mkdir(into)
+    with os.scandir(folder) as it:
+        names = [e.name for e in it]
+    for name in names:
+        os.rename(os.path.join(str(folder), name), os.path.join(str(into), name))
+
+
+# --------------------------------------------------------------------------- diff
+
+
+@dataclass
+class Effects:
+    created: list[str] = field(default_factory=list)  # top-level new paths
+    moved: list[tuple[str, str]] = field(default_factory=list)  # original object, old -> new path
+    modified: list[str] = field(default_factory=list)  # content replaced; previous version -> Trash
+    overwritten: list[tuple[str, str]] = field(
+        default_factory=list
+    )  # (path, by old path): previous -> Trash
+    deleted: list[str] = field(default_factory=list)  # gone, nothing at its place
+    unlinked: list[str] = field(
+        default_factory=list
+    )  # a removed name of a file that still exists elsewhere
+    linked: list[tuple[str, str]] = field(
+        default_factory=list
+    )  # new extra name (hard link) of a file
+    trashed: list[str] = field(
+        default_factory=list
+    )  # every top-level original path sent to the Trash
+    metadata_only: list[str] = field(
+        default_factory=list
+    )  # touch/chmod: already on the real file (shared inode)
+    inplace_writes: list[str] = field(
+        default_factory=list
+    )  # same inode, size changed: reached the real file
+
+    @property
+    def needs_approval(self) -> bool:
+        """Whether anything the folder held is lost from it (to the Trash),
+        or was written in place: what the default rules ask about."""
+        return bool(self.trashed or self.inplace_writes)
+
+    @property
+    def any(self) -> bool:
+        return any(getattr(self, name) for name in _EFFECT_FIELDS)
+
+    def to_dict(self) -> dict:
+        return {
+            name: [list(v) if isinstance(v, tuple) else v for v in getattr(self, name)]
+            for name in _EFFECT_FIELDS
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Effects":
+        def value(item):
+            return tuple(item) if isinstance(item, list) else item
+
+        return cls(
+            **{name: [value(v) for v in (data or {}).get(name) or []] for name in _EFFECT_FIELDS}
+        )
+
+    def summary(self) -> str:
+        parts = []
+        for name in (
+            "created",
+            "moved",
+            "modified",
+            "overwritten",
+            "deleted",
+            "unlinked",
+            "linked",
+            "metadata_only",
+            "inplace_writes",
+        ):
+            v = getattr(self, name)
+            if v:
+                parts.append(f"{name}={v if len(v) <= 4 else v[:4] + [f'... {len(v)} in all']}")
+        return " ".join(parts) or "no effect"
+
+
+_EFFECT_FIELDS = (
+    "created",
+    "moved",
+    "modified",
+    "overwritten",
+    "deleted",
+    "unlinked",
+    "linked",
+    "trashed",
+    "metadata_only",
+    "inplace_writes",
+)
+
+
+@dataclass
+class Plan:
+    token: str
+    effects: Effects
+    new_content: list[tuple[str, str, str]]  # (kind f|l, mirror rel path, staging rel path)
+    ops: list[dict]
+    touched0: dict[str, Node]  # S0 paths phase 1 detaches, with their real node (conflict check)
+    destroyed_dirs: list[str]  # trashed dirs: their real subtree must still be what the mirror saw
+    targets: list[str]  # produced S1 paths whose parent is already final in the real folder
+
+
+def diff(
+    R0: dict[str, Node],
+    M0: dict[str, Node],
+    M1: dict[str, Node],
+    token: str | None = None,
+    content_changed: Callable[[str, str], bool] | None = None,
+) -> Plan:
+    """content_changed(mirror path, real path) is given for a mirror that does not share
+    inodes with the folder (clone): an original whose mirror copy was written in place is
+    then NEW content (the real file is replaced, its previous version trashed)."""
+    for q in M1:
+        if "/" not in q and q.startswith(RESERVED_PREFIX):
+            raise ReservedName(q)
+    token = token or uuid.uuid4().hex[:12]
+    T = APPLY_PREFIX + token
+
+    # identities of the originals. A file is its REAL inode (one object for all its names,
+    # the user's hard links included); a dir or symlink is its mirror inode. With the
+    # hard-link mirror the two inodes of a file are the same; with a clone mirror,
+    # m2r maps every mirror inode of a file (clonefile splits hard links) to the real one.
+    key0: dict[str, tuple] = {}
+    names0: dict[tuple, list[str]] = defaultdict(list)
+    real_ino: dict[tuple, int] = {}
+    m2r: dict[int, int] = {}
+    m0_by_ino: dict[int, tuple[str, Node]] = {}
+    for p, m in M0.items():
+        if m.kind == "f":
+            m2r[m.ino] = R0[p].ino
+            m0_by_ino[m.ino] = (p, m)
+            k = ("f", R0[p].ino)
+        else:
+            k = (m.kind, m.ino)
+        key0[p] = k
+        names0[k].append(p)
+        real_ino[k] = R0[p].ino
+
+    key1: dict[str, tuple] = {}
+    names1: dict[tuple, list[str]] = defaultdict(list)
+    for q, n in M1.items():
+        if n.kind == "f":
+            k = ("f", m2r[n.ino]) if n.ino in m2r else ("nf", n.ino)  # new files grouped by inode
+            if k[0] == "f" and content_changed is not None:
+                p0, a = m0_by_ino[n.ino]
+                if (a.size, a.mtime_ns) != (n.size, n.mtime_ns) and (
+                    a.size != n.size or content_changed(q, p0)
+                ):
+                    k = ("nf", n.ino)  # written in place in the clone: new content
+        else:
+            k = (n.kind, n.ino)
+            if k not in names0:
+                k = ("n" + n.kind, q)  # new dir / symlink
+            elif n.kind == "l" and M0[names0[k][0]].target != n.target:
+                k = ("nl", q)  # inode reused by another symlink (ext4): new
+        key1[q] = k
+        names1[k].append(q)
+
+    def pkey0(p: str) -> tuple:
+        par = _parent(p)
+        return key0[par] if par else ROOTKEY
+
+    def pkey1(q: str) -> tuple:
+        par = _parent(q)
+        return key1[par] if par else ROOTKEY
+
+    # kept names: same object, same parent object, same name (byte-exact: case and
+    # Unicode normalisation differences are renames)
+    kept0: set[str] = set()
+    kept1: set[str] = set()
+    for k, qs in names1.items():
+        if k not in names0:
+            continue
+        for q in qs:
+            for p in names0[k]:
+                if p not in kept0 and _base(p) == _base(q) and pkey0(p) == pkey1(q):
+                    kept0.add(p)
+                    kept1.add(q)
+                    break
+
+    eff = Effects()
+    moves: list[tuple[str, str, tuple]] = []  # (S0 path, S1 path, key)
+    links: list[tuple[str, str, tuple]] = []  # (carrier S1 path, extra S1 path, key)
+    trash_names: list[tuple[str, tuple]] = []  # (S0 path, key)
+    destroyed = {k for k in names0 if k not in names1}
+    for k, ps in names0.items():
+        rem = sorted(p for p in ps if p not in kept0)
+        add = sorted(q for q in names1.get(k, []) if q not in kept1)
+        for p, q in zip(rem, add):
+            moves.append((p, q, k))
+        carrier = sorted(q for q in names1.get(k, []) if q in kept1) + add[: len(rem)]
+        for q in add[len(rem) :]:
+            links.append((carrier[0], q, k))
+        for p in rem[len(add) :]:
+            trash_names.append((p, k))
+    for k, qs in names1.items():
+        if (
+            k[0] == "nf" and len(qs) > 1
+        ):  # new file with several names (hard links made by the command)
+            qs = sorted(qs)
+            for q in qs[1:]:
+                links.append((qs[0], q, k))
+
+    # only the top-level trashed names move: a trashed dir carries its trashed children
+    trash_set = {p for p, _ in trash_names}
+
+    def has_trashed_ancestor(p: str) -> bool:
+        a = _parent(p)
+        while a:
+            if a in trash_set:
+                return True
+            a = _parent(a)
+        return False
+
+    top_trash = sorted(
+        ((p, k) for p, k in trash_names if not has_trashed_ancestor(p)), key=lambda x: x[0]
+    )
+
+    # ---- effects (what the card and the rules see)
+    by_path1 = {q: key1[q] for q in M1}
+    for p, k in top_trash:
+        eff.trashed.append(p)
+        if k not in destroyed:
+            eff.unlinked.append(p)
+            continue
+        k1 = by_path1.get(p)
+        if k1 is None:
+            eff.deleted.append(p)
+        elif k1 in names0:
+            eff.overwritten.append((p, names0[k1][0]))
+        else:
+            eff.modified.append(p)
+    eff.moved = sorted((p, q) for p, q, _ in moves)
+    eff.linked = sorted((c, q) for c, q, _ in links)
+    replaced = set(eff.modified) | {p for p, _b in eff.overwritten}
+    for q, k in key1.items():
+        if k[0].startswith("n") and q not in {x for _c, x, _k in links} and q not in replaced:
+            par = _parent(q)
+            if not par or not key1[par][0].startswith("n"):
+                eff.created.append(q)
+    eff.created.sort()
+    for k, qs in names1.items():
+        if k[0] == "f" and k in names0:
+            a, b = m0_by_ino[M1[qs[0]].ino][1], M1[qs[0]]
+            if a.size != b.size:
+                eff.inplace_writes.append(qs[0])
+            elif a.mtime_ns != b.mtime_ns or a.mode != b.mode:
+                eff.metadata_only.append(
+                    qs[0]
+                )  # touch/chmod, or a same-size in-place write (undetectable)
+
+    # ---- ops
+    ops: list[dict] = []
+    new_content: list[tuple[str, str, str]] = []
+    phase1: list[tuple[str, dict]] = []
+    stage_of: dict[str, str] = {}
+    for i, (p, q, k) in enumerate(moves):
+        s = f"{T}/s/{i}"
+        stage_of[q] = s
+        phase1.append((p, {"op": "rename", "src": p, "dst": s, "ino": real_ino[k], "phase": 1}))
+    for i, (p, k) in enumerate(top_trash):
+        t = f"{T}/t/{i}/{_base(p)}"
+        phase1.append((p, {"op": "rename", "src": p, "dst": t, "ino": real_ino[k], "phase": 1}))
+    phase1.sort(key=lambda x: (-_depth(x[0]), x[0]))
+    ops += [o for _p, o in phase1]
+
+    link_dsts = {q for _c, q, _k in links}
+    produced = sorted(
+        (q for q in M1 if q not in kept1 and q not in link_dsts), key=lambda q: (_depth(q), q)
+    )
+    for j, q in enumerate(produced):
+        k = key1[q]
+        if q in stage_of:
+            ops.append(
+                {"op": "rename", "src": stage_of[q], "dst": q, "ino": real_ino[k], "phase": 2}
+            )
+        elif k[0] == "nd":
+            ops.append({"op": "mkdir", "dst": q, "phase": 2})
+        else:  # new file or symlink, prepared in phase 0
+            s = f"{T}/n/{j}"
+            new_content.append((k[0][1], q, s))
+            ops.append({"op": "rename", "src": s, "dst": q, "ino": None, "phase": 2})
+    for c, q, k in sorted(links, key=lambda x: (_depth(x[1]), x[1])):
+        ops.append({"op": "link", "src": c, "dst": q, "ino": real_ino.get(k), "phase": 2})
+    if content_changed is not None:  # clone: touch/chmod stayed in the mirror; carry them over
+        for k, qs in names1.items():
+            if k[0] == "f" and k in names0:
+                a, b = R0[names0[k][0]], M1[qs[0]]
+                if (a.mtime_ns, a.mode) != (b.mtime_ns, b.mode):
+                    ops.append(
+                        {
+                            "op": "meta",
+                            "dst": sorted(qs)[0],
+                            "ino": real_ino[k],
+                            "mtime_ns": b.mtime_ns,
+                            "mode": b.mode,
+                            "old_mtime_ns": a.mtime_ns,
+                            "old_mode": a.mode,
+                            "phase": 2,
+                        }
+                    )
+    for i, (p, k) in enumerate(top_trash):
+        ops.append(
+            {
+                "op": "trash",
+                "at": f"{T}/t/{i}/{_base(p)}",
+                "origin": p,
+                "ino": real_ino[k],
+                "destroyed": k in destroyed,
+                "phase": 3,
+            }
+        )
+
+    touched0 = {o["src"]: R0[o["src"]] for _p, o in phase1}
+    destroyed_dirs = [p for p, k in top_trash if k[0] == "d"]
+    # a produced path whose ancestors are all kept has the same real path before and after:
+    # whatever occupies it now must be an original that phase 1 detaches
+    stable = set()
+    for q in sorted(kept1, key=_depth):
+        if not _parent(q) or _parent(q) in stable:
+            stable.add(q)
+    targets = [q for q in produced if not _parent(q) or _parent(q) in stable]
+    return Plan(token, eff, new_content, ops, touched0, destroyed_dirs, targets)
+
+
+# --------------------------------------------------------------------------- apply
+
+
+TrashFn = Callable[[str], None]
+
+
+def _check_conflicts(real: Path, plan: Plan, R0: dict[str, Node]) -> None:
+    for p, n in plan.touched0.items():
+        st = _lstat(_abs(real, p))
+        if st is None or st.st_ino != n.ino or _kind(st.st_mode) != n.kind:
+            raise Conflict(f"{p} changed in the folder during the command")
+    for d in plan.destroyed_dirs:  # the Trash must receive exactly what the command destroyed
+        want = {p: n.ino for p, n in R0.items() if _under(p, d)}
+        got = {f"{d}/{p}": n.ino for p, n in scan(_abs(real, d)).items()}
+        if want != got:
+            raise Conflict(f"{d}/ changed in the folder during the command")
+    vacated = {n.ino for n in plan.touched0.values()}
+    for (
+        q
+    ) in plan.targets:  # case/normalisation-insensitive volumes: the occupant may be a variant name
+        st = _lstat(_abs(real, q))
+        if st is not None and st.st_ino not in vacated:
+            raise Conflict(f"{q} was created in the folder during the command")
+
+
+def _fsync_dir(p: str) -> None:
+    if os.name == "nt":
+        return
+    fd = os.open(p, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def prepare(
+    real: Path,
+    mirror: Path,
+    plan: Plan,
+    R0: dict[str, Node],
+    M1: dict[str, Node],
+    before_commit: Callable[[], None] | None = None,
+) -> list[dict]:
+    """Phase 0. Returns the ops with the new content's inodes filled in.
+    ``before_commit`` is a test hook, called right before the journal's
+    commit point."""
+    _check_conflicts(real, plan, R0)
+    T = _abs(real, APPLY_PREFIX + plan.token)
+    os.mkdir(T)
+    for sub in ("s", "n", "t"):
+        os.mkdir(os.path.join(T, sub))
+    for i in range(sum(1 for o in plan.ops if o["op"] == "trash")):
+        os.mkdir(os.path.join(T, "t", str(i)))
+    ino_of: dict[str, int] = {}
+    for kind, q, s in plan.new_content:
+        src, dst = _abs(mirror, q), _abs(real, s)
+        if kind == "f":
+            try:
+                os.link(src, dst)  # same volume: no copy, same inode
+            except OSError:
+                shutil.copy2(src, dst)
+        else:
+            os.symlink(M1[q].target, dst)
+        ino_of[s] = os.lstat(dst).st_ino
+    ops = [
+        dict(o, ino=ino_of[o["src"]]) if o["op"] == "rename" and o["ino"] is None else o
+        for o in plan.ops
+    ]
+    j = os.path.join(T, "journal.json")
+    with open(j + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "token": plan.token, "ops": ops}, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    if before_commit is not None:
+        before_commit()
+    os.replace(j + ".tmp", j)  # the commit point: from here the plan is rolled forward
+    _fsync_dir(T)
+    return ops
+
+
+def _do(
+    real: Path,
+    op: dict,
+    trash: TrashFn,
+    resume: bool,
+    later: tuple[str, ...] = (),
+    trash_bound: bool = False,
+) -> bool:
+    """Run one op if not already done. Returns True when it acted. `later`: the
+    destinations of the same object's next renames (resume: it may be further on)."""
+    if op["op"] == "rename":
+        src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
+        s = _lstat(src)
+        if s is not None and s.st_ino == op["ino"]:
+            rename_noreplace(src, dst)
+            return True
+        for p in (op["dst"], *later):
+            d = _lstat(_abs(real, p))
+            if d is not None and d.st_ino == op["ino"]:
+                return False
+        if resume and trash_bound:
+            return False  # already in the Trash (its trash op ran before the interruption)
+        raise ApplyError(f"object {op['ino']} found neither at {op['src']} nor at {op['dst']}")
+    if op["op"] == "mkdir":
+        dst = _abs(real, op["dst"])
+        try:
+            os.mkdir(dst)
+            return True
+        except FileExistsError:
+            if resume and os.path.isdir(dst) and not os.path.islink(dst):
+                return False
+            raise
+    if op["op"] == "link":
+        src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
+        d = _lstat(dst)
+        if d is not None and d.st_ino == os.lstat(src).st_ino:
+            return False
+        os.link(src, dst)
+        return True
+    if op["op"] == "trash":
+        at, origin = _abs(real, op["at"]), _abs(real, op["origin"])
+        a = _lstat(at)
+        if a is not None and a.st_ino == op["ino"]:
+            if (
+                op["destroyed"]
+                and _lstat(origin) is None
+                and os.path.isdir(os.path.dirname(origin))
+            ):
+                rename_noreplace(
+                    at, origin
+                )  # back to where it was: the Trash records that location
+                trash(origin)
+            else:
+                trash(at)
+            return True
+        o = _lstat(origin)
+        if resume and op["destroyed"] and o is not None and o.st_ino == op["ino"]:
+            trash(origin)  # crashed between the return and the trash
+            return True
+        return False
+    if op["op"] == "meta":
+        dst = _abs(real, op["dst"])
+        st = os.lstat(dst)
+        if st.st_ino != op["ino"]:
+            raise ApplyError(f"{op['dst']} is not the expected object")
+        if (st.st_mtime_ns, stat.S_IMODE(st.st_mode)) == (op["mtime_ns"], op["mode"]):
+            return False
+        os.chmod(dst, op["mode"])
+        os.utime(dst, ns=(st.st_atime_ns, op["mtime_ns"]))
+        return True
+    raise ValueError(op)
+
+
+def _undo(real: Path, op: dict) -> None:
+    if op["op"] == "rename":
+        rename_noreplace(_abs(real, op["dst"]), _abs(real, op["src"]))
+    elif op["op"] == "mkdir":
+        os.rmdir(_abs(real, op["dst"]))
+    elif op["op"] == "link":
+        os.unlink(_abs(real, op["dst"]))  # only a name this apply created; the inode has others
+    elif op["op"] == "meta":
+        dst = _abs(real, op["dst"])
+        os.chmod(dst, op["old_mode"])
+        os.utime(dst, ns=(os.lstat(dst).st_atime_ns, op["old_mtime_ns"]))
+
+
+def _cleanup(real: Path, token: str) -> None:
+    T = _abs(real, APPLY_PREFIX + token)
+    if not os.path.isdir(T):
+        return
+    j = os.path.join(T, "journal.json")
+    for p in (j, j + ".tmp"):
+        if os.path.exists(p):
+            os.unlink(p)
+    # rmdir only: anything still inside is a bug and must stay visible, never deleted
+    for sub in ("t",):
+        d = os.path.join(T, sub)
+        if os.path.isdir(d):
+            for c in os.listdir(d):
+                os.rmdir(os.path.join(d, c))
+    for sub in ("s", "n", "t"):
+        d = os.path.join(T, sub)
+        if os.path.isdir(d):
+            os.rmdir(d)
+    os.rmdir(T)
+
+
+def execute(
+    real: Path,
+    ops: list[dict],
+    trash: TrashFn,
+    token: str,
+    *,
+    resume: bool = False,
+    on_op: Callable[[int, dict], None] | None = None,
+) -> int:
+    """Run the journaled ops. A failure before the Trash phase rolls back what was
+    done; a failure in the Trash phase leaves the rest for recover(). A
+    ``BaseException`` that is not an ``Exception`` (the process going away) is
+    neither rolled back nor cleaned up: the journal stays for recover().
+    ``on_op`` is a test hook, called after each op that acted."""
+    done: list[dict] = []
+    acted = 0
+    op = None
+    later: dict[int, list[str]] = defaultdict(list)  # op index -> next destinations of its object
+    seen: dict[int, list[int]] = defaultdict(list)
+    for i, o in enumerate(ops):
+        if o["op"] == "rename":
+            for j in seen[o["ino"]]:
+                later[j].append(o["dst"])
+            seen[o["ino"]].append(i)
+    trash_bound = {o["ino"] for o in ops if o["op"] == "trash"}
+    try:
+        for i, op in enumerate(ops):
+            if _do(real, op, trash, resume, tuple(later[i]), op.get("ino") in trash_bound):
+                acted += 1
+                if op["op"] != "trash":
+                    done.append(op)
+                if on_op is not None:  # test hook: crash, intruder, file in use
+                    on_op(acted, op)
+    except Exception:
+        if not resume and op is not None and op["phase"] < 3:
+            try:
+                for d in reversed(done):  # nothing went to the Trash yet: put everything back
+                    _undo(real, d)
+                _discard(real, token)
+            except (
+                Exception
+            ) as exc:  # a path retaken meanwhile: the journal stays, recover() finishes
+                raise ApplyError(
+                    f"rollback incomplete ({exc}); the folder's objects are all under "
+                    f"{APPLY_PREFIX}{token} or in place"
+                ) from exc
+        raise
+    _cleanup(real, token)
+    return acted
+
+
+def _discard(real: Path, token: str) -> None:
+    """Remove the apply folder of a plan that was rolled back (only new-content links remain)."""
+    T = _abs(real, APPLY_PREFIX + token)
+    s, t = os.path.join(T, "s"), os.path.join(T, "t")
+    if os.listdir(s) or any(os.listdir(os.path.join(t, c)) for c in os.listdir(t)):
+        raise ApplyError(f"{APPLY_PREFIX}{token} still holds originals; left for recover()")
+    shutil.rmtree(T)  # Erudi's apply folder: only links of new content are left
+
+
+def recover(real: Path, trash: TrashFn) -> list[str]:
+    """Startup: finish (roll forward) every journaled apply, discard unjournaled ones."""
+    report = []
+    if not os.path.isdir(real):
+        return report
+    for name in sorted(os.listdir(real)):
+        if not name.startswith(APPLY_PREFIX):
+            continue
+        T = os.path.join(str(real), name)
+        token = name[len(APPLY_PREFIX) :]
+        j = os.path.join(T, "journal.json")
+        if not os.path.exists(j):
+            # crashed in phase 0: no original was touched, only new-content links exist
+            s, t = os.path.join(T, "s"), os.path.join(T, "t")
+            if (os.path.isdir(s) and os.listdir(s)) or (
+                os.path.isdir(t) and any(os.listdir(os.path.join(t, c)) for c in os.listdir(t))
+            ):
+                report.append(f"{name}: originals inside but no journal; left untouched")
+                continue
+            shutil.rmtree(T)
+            report.append(f"{name}: discarded (not committed)")
+            continue
+        with open(j, encoding="utf-8") as f:
+            ops = json.load(f)["ops"]
+        n = execute(real, ops, trash, token, resume=True)
+        report.append(f"{name}: rolled forward ({n} ops)")
+    return report
+
+
+def apply(
+    real: Path,
+    mirror: Path,
+    plan: Plan,
+    R0: dict[str, Node],
+    M1: dict[str, Node],
+    trash: TrashFn,
+    *,
+    on_op: Callable[[int, dict], None] | None = None,
+    before_commit: Callable[[], None] | None = None,
+) -> int:
+    """Apply a measured command to the real folder, all or nothing: phase 0
+    then the journaled ops. A ``Conflict`` (the folder changed during the
+    command) applies nothing and leaves no apply folder; an error before
+    the Trash phase rolls back; an error in it leaves the rest for
+    ``recover``. Returns the number of ops that acted."""
+    if not plan.ops:
+        return 0
+    try:
+        ops = prepare(real, mirror, plan, R0, M1, before_commit=before_commit)
+    except Conflict:
+        _discard_quiet(real, plan.token)
+        raise
+    return execute(real, ops, trash, plan.token, on_op=on_op)
+
+
+def file_sha(p: str) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for c in iter(lambda: f.read(1 << 20), b""):
+            h.update(c)
+    return h.hexdigest()
+
+
+def content_changed_in(mirror: Path, real: Path) -> Callable[[str, str], bool]:
+    """The ``content_changed`` of ``diff`` for a clone mirror."""
+    return lambda q, p: file_sha(_abs(mirror, q)) != file_sha(_abs(real, p))
+
+
+def _discard_quiet(real: Path, token: str) -> None:
+    T = _abs(real, APPLY_PREFIX + token)
+    if os.path.isdir(T):
+        _discard(real, token)
