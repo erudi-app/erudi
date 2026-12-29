@@ -15,7 +15,8 @@ const FOCUSABLE = [
 
 /**
  * The shell the command popups share (#585), in the app's glass modal style.
- * When it opens it takes the focus (its first field), keeps Tab and
+ * When it opens it takes the focus (its first field, outside any part marked
+ * `data-initial-focus-skip`), keeps Tab and
  * Shift+Tab inside, closes on Escape, and gives the focus back to the element
  * that held it before. A popup never opens another one on top of itself.
  *
@@ -43,10 +44,13 @@ export default function ModalShell({
     const previous = document.activeElement;
     const panel = panelRef.current;
     // The first field, never the close button nor a `?` help button (its
-    // tooltip would open over the field it explains).
-    const first = Array.from(panel?.querySelectorAll(FOCUSABLE) ?? []).find(
+    // tooltip would open over the field it explains), and outside a part the
+    // popup marks to be passed over (the settings window's Model section);
+    // the first field of that part when nothing else can take it.
+    const fields = Array.from(panel?.querySelectorAll(FOCUSABLE) ?? []).filter(
       (el) => el !== closeRef.current && !el.hasAttribute("data-help-tip")
     );
+    const first = fields.find((el) => !el.closest("[data-initial-focus-skip]")) ?? fields[0];
     (first ?? closeRef.current)?.focus();
     return () => {
       // The element that opened the popup may be gone (a re-rendered list).

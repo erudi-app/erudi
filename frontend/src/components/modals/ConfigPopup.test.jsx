@@ -341,8 +341,41 @@ describe("ConfigPopup's Model section", () => {
     // Before Effort and every other field of the window.
     const effort = screen.getByRole("slider", { name: "Reasoning effort" });
     expect(section.compareDocumentPosition(effort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The window opens on it: the first field takes the focus.
+  });
+
+  it("opens with the focus on the reasoning effort, as before the Model section came", async () => {
+    // Opened once the conversation's values are in, as the page opens it.
+    const { rerender } = render(<Harness isOpen={false} />);
+    await settle();
+    rerender(<Harness isOpen />);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("slider", { name: "Reasoning effort" }))
+    );
+  });
+
+  it("gives the focus back to the picker when its list closes by itself (another conversation)", async () => {
+    const { rerender } = render(<Harness />);
+    await settle();
+    const picker = screen.getByTestId("conversation-settings-model-picker");
+    fireEvent.click(picker);
+    expect(document.activeElement).toBe(screen.getByRole("listbox"));
+    act(() => hookRef.adopt({ ...CONVERSATION, llm_id: 2 }));
+    rerender(<Harness model={OTHER_MODEL} />);
+    expect(screen.queryByRole("listbox")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(picker));
+  });
+
+  it("keeps the focus in the Model section when the picker locks while its list is open", async () => {
+    const { rerender } = render(<Harness />);
+    await settle();
+    fireEvent.click(screen.getByTestId("conversation-settings-model-picker"));
+    expect(document.activeElement).toBe(screen.getByRole("listbox"));
+    rerender(<Harness modelLocked />);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    // A disabled button cannot hold it: the section it sits in does.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("conversation-settings-model"))
+    );
   });
 
   it("switches the model through the page's pick, offering the same models as the header", async () => {
@@ -402,12 +435,26 @@ describe("ConfigPopup's Model section", () => {
     await waitFor(() => expect(screen.queryByTestId("conversation-settings-unload")).toBeNull());
   });
 
-  it("shows no Unload button when no model is in memory", async () => {
-    getMock.mockResolvedValue(null);
-    render(<Harness />);
+  it("shows no Unload button when no model is in memory, and one once a model is", async () => {
+    let answer;
+    getMock.mockImplementation(
+      (path) =>
+        new Promise((resolve) => {
+          if (path === "/llms/loaded") answer = resolve;
+          else resolve(undefined);
+        })
+    );
+    const { rerender } = render(<Harness unloadRefreshKey="a" />);
     await settle();
-    expect(getMock).toHaveBeenCalledWith("/llms/loaded");
+    // The read has answered "nothing loaded": no button, not even an empty one.
+    await act(async () => answer(null));
     expect(screen.queryByTestId("conversation-settings-unload")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Unload/ })).toBeNull();
+
+    // The same window, read again once a model is in memory, shows it.
+    rerender(<Harness unloadRefreshKey="b" />);
+    await act(async () => answer({ llm_id: 1, name: "Qwen3-4B" }));
+    expect(screen.getByTestId("conversation-settings-unload").textContent).toBe("Unload Qwen3-4B");
   });
 });
 

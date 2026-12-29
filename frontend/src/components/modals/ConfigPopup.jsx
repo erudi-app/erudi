@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import ModalShell from "./ModalShell";
@@ -102,6 +102,7 @@ export default function ConfigPopup({
 }) {
   const { t } = useTranslation();
   const { values, setField, saveFailed, isDraft } = settings;
+  const modelSectionRef = useRef(null);
   const ids = {
     temperature: useId(),
     topP: useId(),
@@ -168,7 +169,17 @@ export default function ConfigPopup({
     >
       <div className="grid gap-6 md:grid-cols-2">
         <div className="flex flex-col gap-6">
-          <section aria-label={modelLabel} data-testid="conversation-settings-model">
+          {/* The window opens on the reasoning effort, as before this
+              section came (`data-initial-focus-skip`); the section takes the
+              focus when its picker locks with its list open. */}
+          <section
+            ref={modelSectionRef}
+            aria-label={modelLabel}
+            data-testid="conversation-settings-model"
+            data-initial-focus-skip=""
+            tabIndex={-1}
+            className="outline-none"
+          >
             <Field label={modelLabel} help={t("chat:config.model.help")}>
               <ModelPicker
                 variant="field"
@@ -179,6 +190,7 @@ export default function ConfigPopup({
                 currentId={values.llm_id}
                 onPick={onPickModel}
                 disabled={modelLocked}
+                fallbackFocusRef={modelSectionRef}
               />
               <div className="mt-2 flex justify-end empty:hidden">
                 <UnloadModelButton refreshKey={unloadRefreshKey} />

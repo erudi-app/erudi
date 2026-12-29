@@ -18,7 +18,8 @@ import { offeredModels } from "../utils/modelWeights";
  * arrows, Home and End move, Enter and Space pick, Escape closes and returns
  * the focus to the button, Tab closes. `disabled` closes it too, moving the
  * focus to `fallbackFocusRef` (the button cannot take it any more), and so
- * does a change of `currentId` (another conversation).
+ * does a change of `currentId` (another conversation), which gives the focus
+ * back to the button.
  *
  * The menu is drawn inside `menuHost` (an element the page anchors, outside
  * the heading the button sits in, so the options never join the heading's
@@ -87,8 +88,9 @@ export default function ModelPicker({
     if (isOpen) popupRef.current?.focus();
   }, [isOpen]);
 
-  // Locked while open: the focus sat in the menu that just went, and the
-  // disabled button cannot take it back, so it goes to a stable element.
+  // Closed by itself while open (locked, or another conversation): the focus
+  // sat in the menu that just went. The button takes it back, or, locked and
+  // unable to, a stable element.
   useEffect(() => {
     if (isOpen) {
       wasOpenRef.current = true;
@@ -96,7 +98,9 @@ export default function ModelPicker({
     }
     if (!wasOpenRef.current) return;
     wasOpenRef.current = false;
-    if (disabled && document.activeElement === document.body) fallbackFocusRef?.current?.focus();
+    if (document.activeElement !== document.body) return;
+    if (disabled) fallbackFocusRef?.current?.focus();
+    else triggerRef.current?.focus();
   }, [isOpen, disabled, fallbackFocusRef]);
 
   // A press outside closes it, the focus staying where the user put it.
