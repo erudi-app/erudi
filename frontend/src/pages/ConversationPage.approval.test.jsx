@@ -302,6 +302,48 @@ describe("a conversation whose answer waits for the user's approval", () => {
     expect(within(assistant).queryByTestId("approval-card")).toBeNull();
   });
 
+  it("shows the notices that open a paused answer, never its stored line", async () => {
+    const paused = {
+      ...PAUSED,
+      content: "*Your image was ignored.*\n\n[Waiting for the user's approval.]",
+    };
+    const state = { pending: PENDING, rows: [QUESTION, paused] };
+    tracedFetchMock.mockImplementation(backend(state));
+    await renderPage();
+
+    await screen.findByTestId("approval-card");
+    const answer = screen.getByTestId("answer").textContent;
+    expect(answer).toContain("Your image was ignored.");
+    expect(answer).not.toContain("Waiting for the user");
+  });
+
+  it("reads the conversation again, without an error, when the stream says the card was answered", async () => {
+    const state = { pending: PENDING, rows: [QUESTION, PAUSED] };
+    const resumed = controlledStream();
+    tracedFetchMock.mockImplementation(
+      backend(state, { "/approvals/ap-1": () => resumed.response })
+    );
+    await renderPage();
+    fireEvent.click(await screen.findByTestId("approval-allow-once"));
+    await waitFor(() => expect(callsTo("/approvals/ap-1")).toHaveLength(1));
+
+    state.pending = null;
+    state.rows = [QUESTION, { ...PAUSED, content: "Done.", trace: [...PAUSED.trace, DECIDED] }];
+    await act(async () => {
+      resumed.push({
+        t: "error",
+        text: "[ERROR_MESSAGE_SYSTEM] This request was already answered; nothing was changed.",
+        refused: "approval_not_pending",
+      });
+      resumed.push({ t: "done", user_message_id: null, assistant_message_id: null });
+      resumed.end();
+    });
+
+    await screen.findByTestId("approval-line");
+    expect(screen.getByTestId("answer").textContent).toBe("Done.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("turns a streamed request into the card once the answer pauses", async () => {
     const state = { pending: null, rows: [] };
     const query = controlledStream();

@@ -120,7 +120,7 @@ import {
   manualCompactions,
   permissionItemsOf,
 } from "../utils/traceEvents";
-import { isWaitingForApproval } from "../utils/permissions";
+import { isWaitingForApproval, withoutApprovalMarker } from "../utils/permissions";
 import {
   anotherMessageFollows,
   keptFromSeparator,
@@ -536,9 +536,10 @@ const withoutResumedRow = (rows, rowId) =>
   rowId === null || rowId === undefined ? rows : rows.filter((row) => row.id !== rowId);
 
 // An answer with nothing to show but its permission events: paused on a card
-// (its stored line is never shown), or settled before a refetch with no text.
+// with no notice before its stored line (never shown), or settled before a
+// refetch with no text.
 const answerIsOnlyPermissions = (msg) =>
-  isWaitingForApproval(msg.content) ||
+  (isWaitingForApproval(msg.content) && !withoutApprovalMarker(msg.content).trim()) ||
   (!msg.content && !msg.streaming && permissionItemsOf(msg.trace).length > 0);
 
 export default function ConversationPage() {
@@ -2071,7 +2072,10 @@ export default function ConversationPage() {
                 : onlyPermissions
                   ? ""
                   : withCuratedTurn(
-                      withNotices(isInterrupted ? interrupted.content : msg.content, msg.trace),
+                      withNotices(
+                        isInterrupted ? interrupted.content : withoutApprovalMarker(msg.content),
+                        msg.trace
+                      ),
                       msg.trace
                     );
               const displayText = getDisplayContent(content, failureHeadline);

@@ -172,4 +172,17 @@ describe("exportLabels", () => {
 
     expect(answer).toBe("*Permission asked: Calculator · 2+2*");
   });
+
+  it("keeps the notices of an answer paused on a card, never its stored line", () => {
+    const call = { tool: "calculator", tool_key: "calculator", args: { expression: "2+2" } };
+    const trace = [{ t: "approval_request", approval_id: "a1", mode: "ask", calls: [call] }];
+
+    const answer = exportLabels(conversation, tr).answer(
+      "Notice line.\n\n[Waiting for the user's approval.]",
+      trace
+    );
+
+    expect(answer).not.toContain("Waiting for the user");
+    expect(answer.startsWith("*Permission asked: Calculator · 2+2*")).toBe(true);
+  });
 });

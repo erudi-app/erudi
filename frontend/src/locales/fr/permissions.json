@@ -2,11 +2,11 @@
   "modes": {
     "ask": {
       "label": "Demander",
-      "description": "Les règles ci-dessous s'appliquent ; ce qu'elles ne couvrent pas demande votre accord."
+      "description": "Les règles ci-dessous s'appliquent ; ce qui est réglé sur « Demander » attend votre accord."
     },
     "auto": {
       "label": "Auto",
-      "description": "Ce qui est réglé sur « Demander » s'exécute sans vous demander quand l'action ne touche que des fichiers créés par l'agent dans cette conversation ou que vous avez nommés ; sinon, Erudi vous demande."
+      "description": "Ce qui est réglé sur « Demander » s'exécute sans vous demander seulement quand Erudi a mesuré que l'action ne touche que des fichiers créés par l'agent dans cette conversation ou que vous avez nommés ; sinon, Erudi vous demande. Aucun outil de cette version n'indique les fichiers qu'il touche : Auto demande donc partout où Demander demande."
     },
     "never_ask": {
       "label": "Ne jamais demander",

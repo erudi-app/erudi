@@ -1166,6 +1166,16 @@ async function runTurn(record, item) {
             return undefined;
           }
           live.eventSeen = true;
+          if (item.resume && evt.t === "error" && evt.refused === APPROVAL_NOT_PENDING) {
+            // Another gesture answered the card between the backend's check
+            // and this stream: nothing was changed, as with the 409.
+            log.info(
+              `Permission request ${item.resume.approvalId} of conversation ${id} was already answered`
+            );
+            live.persistedNothing = true;
+            live.approvalGone = true;
+            return undefined;
+          }
           if (evt.t === "error" && evt.refused === QUEUE_ITEM_GONE) {
             // Already sent, or put back by a settle: nothing was written,
             // and the turn leaves the thread (`finalizeTurn`).
@@ -1504,6 +1514,22 @@ function finalizeTurn(record, item, aborted) {
   } else if (final.sawDone) {
     // An answer that ended without a card leaves none waiting.
     record.approvalKnown = true;
+  }
+  // A Stop that landed as the answer paused: the backend holds the card the
+  // stream already named, and Stop is a refusal, so it is refused like a
+  // Stop on a waiting card (the history's indicator then agrees).
+  const stoppedOnCard =
+    !paused && (aborted || stopRequested) && !record.dropped
+      ? openApprovalRequest(final.trace)
+      : null;
+  if (stoppedOnCard) {
+    record.pendingApproval = {
+      approval_id: stoppedOnCard.approval_id,
+      assistant_message_id: final.assistantMessageId,
+      mode: stoppedOnCard.mode ?? null,
+      calls: Array.isArray(stoppedOnCard.calls) ? stoppedOnCard.calls : [],
+    };
+    void stopApproval(record.id);
   }
   if (restartCut) {
     restartCuts.set(record.id, { turnId, error: restartCut });

@@ -25,9 +25,22 @@ export const APPROVAL_ANSWERS = Object.freeze({
 // shown, the card stands in its place.
 export const WAITING_FOR_APPROVAL_MARKER = "[Waiting for the user's approval.]";
 
-/** Whether a stored answer is the line of an answer paused on a card. */
+/**
+ * Whether a stored answer is paused on a card: it ends with the pending line,
+ * alone or after the notices that open the answer (a paragraph of its own).
+ */
 export function isWaitingForApproval(content) {
-  return String(content ?? "").trim() === WAITING_FOR_APPROVAL_MARKER;
+  return String(content ?? "")
+    .trimEnd()
+    .endsWith(WAITING_FOR_APPROVAL_MARKER);
+}
+
+/** A stored answer without its pending line: what is left to show (its notices). */
+export function withoutApprovalMarker(content) {
+  const text = String(content ?? "");
+  if (!isWaitingForApproval(text)) return text;
+  const trimmed = text.trimEnd();
+  return trimmed.slice(0, trimmed.length - WAITING_FOR_APPROVAL_MARKER.length).trimEnd();
 }
 
 // The 409 an answer gets when its card was already answered (a second click,

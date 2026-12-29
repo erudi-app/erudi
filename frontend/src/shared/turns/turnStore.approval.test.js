@@ -296,6 +296,31 @@ describe("answerApproval", () => {
     expect(logMock.error).not.toHaveBeenCalled();
   });
 
+  it("reads the conversation again, saying nothing, when the stream says the card was answered", async () => {
+    await pausedConversation([
+      [
+        "/approvals/ap-1",
+        () =>
+          linesResponse([
+            {
+              t: "error",
+              text: "[ERROR_MESSAGE_SYSTEM] This request was already answered; nothing was changed.",
+              refused: "approval_not_pending",
+            },
+            { t: "done", user_message_id: null, assistant_message_id: null },
+          ]),
+      ],
+    ]);
+    const endedSeq = getSnapshot("7").endedSeq;
+    answerApproval("7", { approvalId: "ap-1", answer: "allow_once" });
+    await vi.waitFor(() => expect(getSnapshot("7").endedSeq).toBe(endedSeq + 1));
+    const snapshot = getSnapshot("7");
+    expect(snapshot.pendingApproval).toBe(null);
+    expect(snapshot.live).toBe(null);
+    expect(snapshot.approvalFailed).toBe(false);
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
   it("brings the card back when the answer cannot be sent", async () => {
     await pausedConversation([["/approvals/ap-1", () => refusal("x", 500)]]);
     answerApproval("7", { approvalId: "ap-1", answer: "allow_once" });
@@ -354,6 +379,36 @@ describe("stopApproval", () => {
     await expect(stopApproval("7")).resolves.toBe(false);
     expect(getSnapshot("7").pendingApproval.approval_id).toBe("ap-1");
     expect(getSnapshot("7").approvalFailed).toBe(true);
+  });
+});
+
+describe("a Stop that lands as the answer pauses", () => {
+  it("refuses the card the answer paused on, as Stop does on a waiting card", async () => {
+    const query = controlledStream();
+    const fetcher = makeFetcher([
+      [
+        "/query",
+        (options) => {
+          query.bind(options.signal);
+          return query.response;
+        },
+      ],
+      ["/approvals/ap-1/stop", () => ({ ok: true, json: async () => ({ status: "refused" }) })],
+    ]);
+    configureTurnStore({ fetcher });
+    send("7", { question: "search it" });
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    query.push(PAUSED[0]);
+    query.push(REQUEST);
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(10));
+    stop("7");
+
+    await vi.waitFor(() =>
+      expect(fetcher.calls.some((c) => c.url.endsWith("/approvals/ap-1/stop"))).toBe(true)
+    );
+    await vi.waitFor(() => expect(getSnapshot("7").deciding).toBe(null));
+    expect(getSnapshot("7").pendingApproval).toBe(null);
+    expect(getSnapshot("7").status).toBe("idle");
   });
 });
 

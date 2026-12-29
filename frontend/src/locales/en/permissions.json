@@ -2,11 +2,11 @@
   "modes": {
     "ask": {
       "label": "Ask",
-      "description": "The rules below apply; what they do not cover asks for your approval."
+      "description": "The rules below apply; what is set to “Ask” waits for your approval."
     },
     "auto": {
       "label": "Auto",
-      "description": "What is set to “Ask” runs without asking you when the action only touches files the agent created in this conversation or files you named; otherwise, Erudi asks you."
+      "description": "What is set to “Ask” runs without asking you only when Erudi has measured that the action touches nothing but files the agent created in this conversation or files you named; otherwise, Erudi asks you. No tool of this version reports the files it touches, so Auto asks wherever Ask does."
     },
     "never_ask": {
       "label": "Never ask",
