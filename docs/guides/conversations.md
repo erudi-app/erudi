@@ -1318,7 +1318,12 @@ has no boundary: its queued messages wait for its end and run as their own turns
 - **What the answer covers.** The question and every message that slipped in, except what a later
   message corrects or cancels. The requests of that turn carry a note after the last slipped
   message (`pending_notes` in `backend/src/agents/mid_turn.py`, added by
-  `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet and
+  `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet, has
+  the model first decide, for each one, whether a later message drops, corrects or replaces it
+  (naming the ways people say so in French and English: "laisse tomber", "oublie", "plutot",
+  "en fait non", "je voulais dire", "never mind", "instead"), then answer only the ones still
+  wanted, one after the other, and say nothing of the dropped ones; a second question that is
+  unrelated or an addition ("Et au passage...", "Also...") is answered with the first. It
   quotes what each message says, on one line (`message_words` in
   `backend/src/agents/language.py`: never the text of a document, a code block or a quoted line).
   A message that holds nothing else, such as a lone code block, is quoted with all it holds
@@ -1329,8 +1334,11 @@ has no boundary: its queued messages wait for its end and run as their own turns
   not in the thread, not in the stream, not in a later turn. It stays after the same message while
   the turn calls more tools, and moves when another message slips in. When a request ends with the
   result of a tool called since, a reminder closes that result: the same list, to be read in
-  order, leaving out a message that a later one cancels or corrects. Without it the model answers
-  what it searched for last and forgets the rest. In a search result, which ends with its
+  order, with the same decision for each message before the answer to every one still wanted.
+  Without it the model answers what it searched for last and forgets the rest. Told only to
+  answer every message unless one cancels the others, a small model answers a question the user
+  dropped in passing ("laisse tomber le bitcoin, dis-moi plutôt...") even when its thinking says
+  it should not; the decision asked first is what makes it leave that question out. In a search result, which ends with its
   answer-language line, the reminder goes just before that line, so the line stays the last thing
   the model reads (the spot small models honour, see
   [Knowledge Base](knowledge_base.md)). The reminder follows the newest result at every hop: from
