@@ -12,7 +12,7 @@ import { describe, it, expect } from "vitest";
 import { NAMESPACES, resources } from "../i18n/resources";
 import { SUPPORTED_LANGUAGES } from "../i18n/languages";
 
-const SLASH_NAME = /(^|[^<\w])\/(config|model|effort|compact|context)\b/;
+const SLASH_NAME = /(^|[^<\w])\/(config|model|effort|compact|context|export)\b/;
 
 function leaves(obj, prefix = "", out = {}) {
   for (const [key, value] of Object.entries(obj)) {

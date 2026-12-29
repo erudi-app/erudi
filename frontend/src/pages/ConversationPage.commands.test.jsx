@@ -3,8 +3,9 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, within, act } from "@testing-library/react";
 
-// The command surface on a conversation (#585, #609): the static header, its
-// settings panel, the slash commands typed in the composer, and the popups
+// The command surface on a conversation (#585, #609): the static header and
+// the settings window its icon opens (with its Model section), the slash
+// commands typed in the composer or run from its "+" menu, and the popups
 // they open, wired to the conversation through one settings owner. The real
 // header, composer and popups render here; only the network is faked.
 
@@ -141,6 +142,13 @@ const typeAndEnter = (value) => {
   fireEvent.keyDown(composer(), { key: "Enter" });
 };
 const header = () => screen.getByRole("heading", { level: 3 });
+// The header's model picker (the settings window has one too).
+const headerPicker = () => within(header()).getByRole("button");
+const openSettings = async () => {
+  fireEvent.click(screen.getByTestId("conversation-settings-button"));
+  return screen.findByRole("dialog");
+};
+const windowPicker = (dialog) => within(dialog).getByTestId("conversation-settings-model-picker");
 const queries = () => order.filter(([kind]) => kind === "query");
 
 const renderPage = async () => {
@@ -173,37 +181,50 @@ afterEach(() => {
 });
 
 describe("the header", () => {
-  it("opens /config from its settings panel, showing the conversation's values", async () => {
+  it("opens the settings window directly from its icon, the Model section first", async () => {
     await renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Config/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await openSettings();
+    expect(windowPicker(dialog).textContent).toContain("Qwen3-4B");
     expect(within(dialog).getByRole("slider", { name: "Creativity" }).value).toBe("0.7");
     expect(within(dialog).getByRole("textbox", { name: "Custom instructions" }).value).toBe(
       "Be brief"
     );
+    // No panel of command buttons any more.
+    expect(screen.queryByRole("button", { name: /^(Config|Effort|Compact|Context)$/ })).toBeNull();
   });
 
-  it("offers to unload the loaded model from its settings panel", async () => {
+  it("offers to unload the loaded model from the settings window", async () => {
     getMock.mockImplementation(async (path) =>
       path === "/llms/loaded" ? { llm_id: 9, name: "Another Model" } : []
     );
     await renderPage();
     expect(getMock).not.toHaveBeenCalledWith("/llms/loaded");
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    expect(await screen.findByRole("button", { name: "Unload Another Model" })).toBeTruthy();
+    const dialog = await openSettings();
+    expect(
+      await within(dialog).findByRole("button", { name: "Unload Another Model" })
+    ).toBeTruthy();
   });
 
-  it("shows the Unload button once a turn has loaded the model, with the panel open", async () => {
+  it("shows the Unload button once a turn has loaded the model, with the window open", async () => {
     let loaded = null;
     getMock.mockImplementation(async (path) => (path === "/llms/loaded" ? loaded : []));
+    const stream = controlledStream();
+    tracedFetchMock.mockImplementation(async (url, opts) =>
+      String(url).includes("/query") ? stream.response : routeFetch(url, opts)
+    );
     await renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
+    typeAndEnter("Hello");
+    await waitFor(() => expect(headerPicker().disabled).toBe(true));
+    await openSettings();
     await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/loaded"));
     expect(screen.queryByRole("button", { name: /^Unload/ })).toBeNull();
 
     loaded = { llm_id: 1, name: "Qwen3-4B" };
-    typeAndEnter("Hello");
+    await act(async () => {
+      stream.push('{"t":"answer","text":"ok"}');
+      stream.push('{"t":"done"}');
+      stream.end();
+    });
     expect(await screen.findByRole("button", { name: "Unload Qwen3-4B" })).toBeTruthy();
   });
 
@@ -218,15 +239,15 @@ describe("the header", () => {
     );
     const reads = () => getMock.mock.calls.filter(([path]) => path === "/llms/loaded").length;
     await renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    await waitFor(() => expect(reads()).toBe(1));
 
     typeAndEnter("Hello again");
     // The composer stays usable while the answer is written (#604); the
     // model picker locking is what says the turn is live.
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Qwen3-4B/ }).disabled).toBe(true)
-    );
+    await waitFor(() => expect(headerPicker().disabled).toBe(true));
+    const dialog = await openSettings();
+    await waitFor(() => expect(reads()).toBe(1));
+    // The window's picker waits for the answer too.
+    expect(windowPicker(dialog).disabled).toBe(true);
     await act(async () => {
       stream.push('{"t":"memory_reload","reason":"manual"}');
     });
@@ -245,21 +266,30 @@ describe("the header", () => {
     });
     expect(await screen.findByRole("button", { name: "Unload Qwen3-4B" })).toBeTruthy();
     expect(reads()).toBeGreaterThan(readsDuringTheTurn);
+    expect(windowPicker(dialog).disabled).toBe(false);
   });
 
-  it("names the newly loaded model after a /model switch, with the panel open", async () => {
+  it("switches the model from the window's Model section, like the header, naming the newly loaded model", async () => {
     let loaded = { llm_id: 1, name: "Qwen3-4B" };
     getMock.mockImplementation(async (path) => (path === "/llms/loaded" ? loaded : []));
-    patchMock.mockImplementation(async () => ({ ...detail, llm_id: 2 }));
+    patchMock.mockImplementation(async (_path, body) => {
+      order.push(["patch", body]);
+      return { ...detail, ...body };
+    });
     await renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    expect(await screen.findByRole("button", { name: "Unload Qwen3-4B" })).toBeTruthy();
+    const dialog = await openSettings();
+    expect(await within(dialog).findByRole("button", { name: "Unload Qwen3-4B" })).toBeTruthy();
 
     loaded = { llm_id: 2, name: "Gemma-3-4B" };
-    typeAndEnter("/model");
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /Gemma-3-4B/ }));
-    expect(await screen.findByRole("button", { name: "Unload Gemma-3-4B" })).toBeTruthy();
+    fireEvent.click(windowPicker(dialog));
+    fireEvent.click(within(dialog).getByRole("option", { name: "Gemma-3-4B" }));
+    // The same PATCH of llm_id alone as the header's picker and /model.
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/conversations/7", { llm_id: 2 }));
+    await waitFor(() => expect(header().textContent).toBe("You are chatting with Gemma-3-4B"));
+    expect(windowPicker(dialog).textContent).toContain("Gemma-3-4B");
+    expect(await within(dialog).findByRole("button", { name: "Unload Gemma-3-4B" })).toBeTruthy();
+    // The window stays open on the new model.
+    expect(screen.getByRole("dialog")).toBe(dialog);
   });
 });
 
@@ -405,8 +435,7 @@ describe("while an answer streams", () => {
 
   it("disables Save as defaults in the settings window while the answer streams", async () => {
     const stream = await streaming();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Config/ }));
+    await openSettings();
     const button = await screen.findByRole("button", { name: "Save as defaults for Qwen3-4B" });
     expect(button.disabled).toBe(true);
     stream.push('{"t":"done"}');
@@ -423,24 +452,21 @@ describe("while an answer streams", () => {
     );
   });
 
-  it("disables Model in the header panel, and keeps Config and Effort", async () => {
+  it("opens the settings window with its model picker locked, the other settings usable", async () => {
     const stream = await streaming();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: /^Config/ }).disabled).toBe(false);
-    expect(screen.getByRole("button", { name: /^Effort/ }).disabled).toBe(false);
+    expect(screen.getByTestId("conversation-settings-button").disabled).toBe(false);
+    const dialog = await openSettings();
+    expect(windowPicker(dialog).disabled).toBe(true);
+    expect(within(dialog).getByRole("slider", { name: "Reasoning effort" })).toBeTruthy();
+    expect(within(dialog).getByRole("slider", { name: "Creativity" }).disabled).toBe(false);
     stream.push('{"t":"done"}');
     stream.end();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(false)
-    );
+    await waitFor(() => expect(windowPicker(dialog).disabled).toBe(false));
   });
 
   it("closes an open command popup before the engine failure dialog opens", async () => {
     const stream = await streaming();
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Config/ }));
-    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(await openSettings()).toBeTruthy();
 
     stream.push('{"t":"error","text":"[ERROR_MESSAGE_SYSTEM] failed","code":"CUDA_OOM"}');
     stream.end();
@@ -470,13 +496,14 @@ describe("before the conversation's values are loaded", () => {
     await waitFor(() => expect(composer().disabled).toBe(false));
   });
 
-  it("drops a load that lands after /model switched the conversation", async () => {
+  it("drops a load that lands after the settings window switched the model", async () => {
     const gate = gatedDetail();
     patchMock.mockImplementation(async (_path, body) => ({ ...detail, ...body }));
     render(<ConversationPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Conversation settings" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Model/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /Gemma-3-4B/ }));
+    await screen.findByTestId("conversation-settings-button");
+    const dialog = await openSettings();
+    fireEvent.click(windowPicker(dialog));
+    fireEvent.click(await within(dialog).findByRole("option", { name: "Gemma-3-4B" }));
     await waitFor(() => expect(header().textContent).toBe("You are chatting with Gemma-3-4B"));
 
     gate.resolve(); // the older row (llm_id 1) arrives now
@@ -615,7 +642,7 @@ describe("an orphaned conversation", () => {
     expect(patchMock).toHaveBeenCalledWith("/conversations/7", { llm_id: 1 });
   });
 
-  it("keeps the Model button working while the composer is blocked", async () => {
+  it("keeps the settings window's Model section working while the composer is blocked", async () => {
     detail = { ...DETAIL, llm_id: null };
     render(<ConversationPage />);
     await waitFor(() =>
@@ -626,9 +653,10 @@ describe("an orphaned conversation", () => {
     expect(composer().disabled).toBe(true);
 
     patchMock.mockImplementation(async (_path, body) => ({ ...detail, ...body }));
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Model/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /Qwen3-4B/ }));
+    const dialog = await openSettings();
+    expect(windowPicker(dialog).textContent).toContain("Please select a model");
+    fireEvent.click(windowPicker(dialog));
+    fireEvent.click(within(dialog).getByRole("option", { name: "Qwen3-4B" }));
 
     await waitFor(() => expect(composer().disabled).toBe(false));
     expect(patchMock).toHaveBeenCalledWith("/conversations/7", { llm_id: 1 });

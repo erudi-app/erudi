@@ -7,7 +7,6 @@ import GradientBox from "../components/GradientBox";
 import QuestionInput from "../components/QuestionInput";
 import { NEW_CONVERSATION_DRAFT_KEY } from "../shared/composerDrafts";
 import ConversationHeader from "../components/ConversationHeader";
-import UnloadModelButton from "../components/UnloadModelButton";
 import CommandPopups from "../components/CommandPopups";
 import ErrorModal from "../components/modals/ErrorModal";
 import logoErudi from "../assets/images/logos/logoerudifinal.png";
@@ -29,10 +28,15 @@ import { requestErrorText } from "../utils/apiErrors";
 const log = createLogger("ChatPage");
 
 // The slash commands the new-conversation page offers: they edit the draft
-// the conversation is created from. /compact and /context need a
-// conversation: typed here, they send nothing and a notice says why.
+// the conversation is created from. /compact, /context and /export need a
+// conversation: typed here, they send nothing and a notice says why (the "+"
+// menu does not offer them here).
 const COMMANDS = commandsFor(COMMAND_SCOPES.DRAFT);
 const NEEDS_CONVERSATION = commandsOutside(COMMAND_SCOPES.DRAFT);
+// What the header's settings icon runs: the settings window.
+const CONFIG_COMMAND = { name: "config", arg: null };
+// Where the composer's "+" menu opens here: below the message box.
+const PLUS_MENU_PLACEMENT = "below";
 
 export default function ChatPage() {
   const { t } = useTranslation();
@@ -51,8 +55,8 @@ export default function ChatPage() {
   const [ephemeral, setEphemeral] = useState(false);
 
   // The draft the conversation is created from (#609): the picked model's
-  // resolved defaults, and what the user set through /config, /effort and
-  // the header panel. Only what the user set is sent at creation; the
+  // resolved defaults, and what the user set through /config (the settings
+  // window) and /effort. Only what the user set is sent at creation; the
   // backend resolves the rest for the model.
   const draft = useConversationSettings(DRAFT);
   const { selectModel, ready, createPayload } = draft;
@@ -326,19 +330,15 @@ export default function ChatPage() {
               <img src={logoErudi} alt="Erudi" className="h-20 w-auto" />
             </div>
 
-            {/* The same header as a conversation; its commands edit the draft. */}
+            {/* The same header as a conversation; its settings edit the draft. */}
             <ConversationHeader
               modelName={selectedModel}
               attention={!selectedModel}
               models={models}
               currentModelId={draft.values.llm_id}
               onPickModel={pickModel}
-              commands={COMMANDS}
-              onCommand={runCommand}
-            >
-              {/* Re-read the loaded model when the draft's model changes. */}
-              <UnloadModelButton refreshKey={llm?.id} />
-            </ConversationHeader>
+              onOpenSettings={() => runCommand(CONFIG_COMMAND)}
+            />
 
             {/* The ephemeral toggle (#428): what it does, said plainly. */}
             <div className="mt-4 flex items-center gap-3 px-2">
@@ -361,6 +361,8 @@ export default function ChatPage() {
                 onSend={handleAsk}
                 disabled={!selectedModel}
                 placeholder={t("chat:composer.placeholderNew")}
+                // The home page's "+" menu opens below the message box.
+                plusMenuPlacement={PLUS_MENU_PLACEMENT}
                 canAttachImages={canAttachImages(llm)}
                 commands={COMMANDS}
                 onCommand={runCommand}
@@ -384,6 +386,10 @@ export default function ChatPage() {
         model={llm}
         models={models}
         onPickModel={pickModel}
+        modelAttention={!selectedModel}
+        // The settings window's Unload button reads the loaded model again
+        // when the draft's model changes.
+        unloadRefreshKey={llm?.id}
       />
     </div>
   );

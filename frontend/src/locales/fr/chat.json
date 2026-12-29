@@ -74,28 +74,28 @@
   "commands": {
     "listLabel": "Commandes",
     "config": {
-      "label": "Réglages",
       "description": "Ajuster les réglages de cette conversation"
     },
     "effort": {
-      "label": "Effort",
       "description": "Régler combien le modèle réfléchit avant de répondre"
     },
+    "export": {
+      "description": "Enregistrer cette conversation dans un fichier Markdown"
+    },
     "model": {
-      "label": "Modèle",
       "description": "Passer à un autre modèle installé"
     },
     "compact": {
-      "label": "Compacter",
       "description": "Résumer maintenant les messages précédents pour libérer du contexte"
     },
     "context": {
-      "label": "Contexte",
       "description": "Voir quelle part du contexte du modèle cette conversation occupe"
     },
     "needsConversation": "{{command}} fonctionne une fois la conversation créée : envoyez un premier message.",
-    "pickModelFirst": "Cette conversation n'a pas de modèle : choisissez-en d'abord un avec Modèle.",
-    "waitForAnswer": "Attendez la fin de la réponse pour utiliser /{{command}}."
+    "pickModelFirst": "Cette conversation n'a pas de modèle : choisissez-en d'abord un.",
+    "waitForAnswer": "Attendez la fin de la réponse pour utiliser /{{command}}.",
+    "exportEphemeral": "Une conversation éphémère n'est pas exportée : elle est supprimée quand vous la quittez.",
+    "waitForCompaction": "Attendez la fin de la compaction pour utiliser /{{command}}."
   },
   "config": {
     "title": "Réglages de la conversation",
@@ -103,6 +103,10 @@
     "subtitleDraft": "La nouvelle conversation démarre avec ces valeurs.",
     "help": "Aide : {{field}}",
     "saveFailed": "Votre modification n'a pas pu être enregistrée.",
+    "model": {
+      "label": "Modèle",
+      "help": "Le modèle installé qui écrit les réponses. Passer à un autre modèle applique ses propres réglages, dès le prochain message."
+    },
     "effort": {
       "label": "Effort de raisonnement",
       "help": "Détermine à quel point le modèle peut réfléchir avant de répondre. Les niveaux plus élevés raisonnent davantage mais prennent plus de temps ; Aucun lui demande de répondre directement.",
@@ -175,8 +179,6 @@
     "stop": "Arrêter — garder la réponse",
     "placeholder": "Posez une question…",
     "placeholderNew": "Demandez-moi ce que vous voulez...",
-    "attachImage": "Joindre une image",
-    "attachImageHint": "Joindre une image (ou coller / glisser-déposer)",
     "addImage": "Ajouter une image",
     "addAnotherImage": "Ajouter une autre image",
     "removeImage": "Retirer l'image",
@@ -195,9 +197,17 @@
       "noVision": "Ce modèle ne peut pas lire les images. Choisissez un modèle qui prend en charge les images pour en joindre une.",
       "noVisionAny": "Aucun des modèles sélectionnés ne peut lire les images. Choisissez un modèle qui prend en charge les images pour en joindre une."
     },
-    "attachFile": "Joindre un fichier",
-    "attachFileHint": "Joindre un document ou un dossier (ou glisser-déposer)",
     "removeFile": "Retirer le fichier"
+  },
+  "plusMenu": {
+    "open": "Ajouter des fichiers et plus",
+    "attach": "Ajouter des photos et des fichiers",
+    "attachHint": "Photos, documents ou un dossier ; vous pouvez aussi les déposer sur la zone de saisie, ou y coller une photo",
+    "attachFiles": "Ajouter des fichiers",
+    "attachFilesHint": "Documents ou un dossier ; vous pouvez aussi les déposer sur la zone de saisie",
+    "compact": "Compacter la conversation",
+    "context": "Contexte utilisé",
+    "export": "Exporter en Markdown"
   },
   "message": {
     "firstReplyHint": "La première réponse peut prendre un peu plus de temps pendant le chargement du modèle en mémoire...",

@@ -18,11 +18,16 @@ import { offeredModels } from "../utils/modelWeights";
  * arrows, Home and End move, Enter and Space pick, Escape closes and returns
  * the focus to the button, Tab closes. `disabled` closes it too, moving the
  * focus to `fallbackFocusRef` (the button cannot take it any more), and so
- * does a change of `currentId` (another conversation).
+ * does a change of `currentId` (another conversation), which gives the focus
+ * back to the button.
  *
  * The menu is drawn inside `menuHost` (an element the page anchors, outside
  * the heading the button sits in, so the options never join the heading's
  * accessible name), or right after the button when none is given.
+ *
+ * `variant` is how the button looks: `inline`, the name inside the header's
+ * sentence, or `field`, a full-width field of the conversation settings
+ * window's Model section. Either way its accessible name is the model's.
  */
 export default function ModelPicker({
   modelName,
@@ -33,7 +38,10 @@ export default function ModelPicker({
   disabled = false,
   menuHost = null,
   fallbackFocusRef = null,
+  variant = "inline",
+  testId,
 }) {
+  const field = variant === "field";
   const { t } = useTranslation();
   const baseId = useId();
   const listId = `${baseId}-list`;
@@ -80,8 +88,9 @@ export default function ModelPicker({
     if (isOpen) popupRef.current?.focus();
   }, [isOpen]);
 
-  // Locked while open: the focus sat in the menu that just went, and the
-  // disabled button cannot take it back, so it goes to a stable element.
+  // Closed by itself while open (locked, or another conversation): the focus
+  // sat in the menu that just went. The button takes it back, or, locked and
+  // unable to, a stable element.
   useEffect(() => {
     if (isOpen) {
       wasOpenRef.current = true;
@@ -89,7 +98,9 @@ export default function ModelPicker({
     }
     if (!wasOpenRef.current) return;
     wasOpenRef.current = false;
-    if (disabled && document.activeElement === document.body) fallbackFocusRef?.current?.focus();
+    if (document.activeElement !== document.body) return;
+    if (disabled) fallbackFocusRef?.current?.focus();
+    else triggerRef.current?.focus();
   }, [isOpen, disabled, fallbackFocusRef]);
 
   // A press outside closes it, the focus staying where the user put it.
@@ -151,7 +162,8 @@ export default function ModelPicker({
       ref={menuRef}
       onKeyDown={onPopupKeyDown}
       className={[
-        "absolute left-0 top-full z-30 mt-2 w-72 max-w-[80vw] rounded-xl p-1.5",
+        "absolute left-0 top-full z-30 mt-2 rounded-xl p-1.5",
+        field ? "w-full" : "w-72 max-w-[80vw]",
         "border border-white/10 bg-[rgba(14,28,25,0.95)] backdrop-blur-[18px] shadow-lg",
         "text-sm font-normal tracking-normal",
       ].join(" ")}
@@ -204,7 +216,7 @@ export default function ModelPicker({
   );
 
   return (
-    <span ref={rootRef} className="relative inline-block align-bottom">
+    <span ref={rootRef} className={field ? "relative block" : "relative inline-block align-bottom"}>
       <button
         ref={triggerRef}
         type="button"
@@ -212,16 +224,23 @@ export default function ModelPicker({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? listId : undefined}
+        data-testid={testId}
         onClick={() => (isOpen ? closeMenu(false) : openMenu())}
         onKeyDown={onTriggerKeyDown}
         className={[
-          "inline-flex items-baseline gap-1 rounded-lg px-1.5 -mx-1.5 text-left align-bottom",
-          "transition hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60",
+          field
+            ? "flex w-full items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-sm hover:border-white/25 disabled:opacity-60"
+            : "inline-flex items-baseline gap-1 rounded-lg px-1.5 -mx-1.5 align-bottom",
+          "text-left transition hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60",
           "disabled:cursor-not-allowed disabled:hover:bg-transparent",
         ].join(" ")}
       >
         <span
-          className={`min-w-0 break-words text-left [overflow-wrap:anywhere] ${attention ? "text-red-400" : "text-emerald-300"}`}
+          className={[
+            "min-w-0 text-left",
+            field ? "truncate" : "break-words [overflow-wrap:anywhere]",
+            attention ? "text-red-400" : "text-emerald-300",
+          ].join(" ")}
           title={attention ? undefined : modelName}
         >
           {attention ? t("chat:conversationHeader.pickerAttention") : modelName}
@@ -251,4 +270,6 @@ ModelPicker.propTypes = {
   disabled: PropTypes.bool,
   menuHost: PropTypes.instanceOf(Element),
   fallbackFocusRef: PropTypes.shape({ current: PropTypes.any }),
+  variant: PropTypes.oneOf(["inline", "field"]),
+  testId: PropTypes.string,
 };

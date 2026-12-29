@@ -70,7 +70,7 @@ describe("the drop-up", () => {
     type("/");
     const listbox = screen.getByRole("listbox");
     expect(listbox).toBeTruthy();
-    expect(optionNames()).toEqual(["config", "context", "compact", "effort", "model"]);
+    expect(optionNames()).toEqual(["config", "context", "compact", "effort", "export", "model"]);
     expect(screen.getByText("/config")).toBeTruthy();
     expect(screen.getByText("Adjust this conversation's settings")).toBeTruthy();
   });
@@ -82,8 +82,8 @@ describe("the drop-up", () => {
     expect(options()[1].getAttribute("aria-selected")).toBe("true");
     key("ArrowUp");
     key("ArrowUp");
-    expect(options()[4].getAttribute("aria-selected")).toBe("true");
-    expect(textarea().getAttribute("aria-activedescendant")).toBe(options()[4].id);
+    expect(options()[5].getAttribute("aria-selected")).toBe("true");
+    expect(textarea().getAttribute("aria-activedescendant")).toBe(options()[5].id);
   });
 
   it("runs the highlighted command on Enter for a partial name, and clears the composer", () => {
@@ -147,7 +147,7 @@ describe("the drop-up", () => {
   it("runs a clicked command", () => {
     renderComposer();
     type("/");
-    fireEvent.click(options()[4]);
+    fireEvent.click(options()[5]);
     expect(onCommand).toHaveBeenCalledWith({ name: "model", arg: null });
   });
 
@@ -205,7 +205,7 @@ describe("sending an exact command", () => {
     expect(onSend).toHaveBeenCalledWith(text, [], [], []);
   });
 
-  it.each(["  /context  "])(
+  it.each(["  /context  ", "/export"])(
     "sends nothing for %j on a page that does not offer it, and says so",
     (text) => {
       const onUnavailableCommand = vi.fn();

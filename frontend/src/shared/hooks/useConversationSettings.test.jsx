@@ -2,8 +2,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 
-// One owner for a conversation's settings (#609): the header panel, /config
-// and /effort all read and write through this hook. In a conversation it
+// One owner for a conversation's settings (#609): the header's model picker,
+// the settings window (/config) and /effort all read and write through this
+// hook. In a conversation it
 // saves every change (discrete ones at once, the sliders 300 ms after they
 // stop), keeps the saves in order, puts a control back when its save fails,
 // and lets the send path and /model wait for what is pending. On the

@@ -74,28 +74,28 @@
   "commands": {
     "listLabel": "Comandos",
     "config": {
-      "label": "Ajustes",
       "description": "Ajustar la configuración de esta conversación"
     },
     "effort": {
-      "label": "Esfuerzo",
       "description": "Ajustar cuánto razona el modelo antes de responder"
     },
+    "export": {
+      "description": "Guardar esta conversación en un archivo Markdown"
+    },
     "model": {
-      "label": "Modelo",
       "description": "Cambiar a otro modelo instalado"
     },
     "compact": {
-      "label": "Compactar",
       "description": "Resumir ahora los mensajes anteriores para liberar contexto"
     },
     "context": {
-      "label": "Contexto",
       "description": "Ver cuánto del contexto del modelo ocupa esta conversación"
     },
     "needsConversation": "{{command}} funciona cuando la conversación ya existe: envía un primer mensaje.",
-    "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero con Modelo.",
-    "waitForAnswer": "Espera a que termine la respuesta para usar /{{command}}."
+    "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero.",
+    "waitForAnswer": "Espera a que termine la respuesta para usar /{{command}}.",
+    "exportEphemeral": "Una conversación efímera no se exporta: se elimina cuando la abandonas.",
+    "waitForCompaction": "Espera a que termine la compactación para usar /{{command}}."
   },
   "config": {
     "title": "Ajustes de la conversación",
@@ -103,6 +103,10 @@
     "subtitleDraft": "La nueva conversación empieza con estos valores.",
     "help": "Ayuda: {{field}}",
     "saveFailed": "No se pudo guardar el cambio.",
+    "model": {
+      "label": "Modelo",
+      "help": "El modelo instalado que escribe las respuestas. Cambiar a otro modelo aplica sus propios ajustes, a partir del siguiente mensaje."
+    },
     "effort": {
       "label": "Esfuerzo de razonamiento",
       "help": "Indica cuánto puede deliberar el modelo antes de responder. Los niveles más altos razonan más pero tardan más; Ninguno le pide responder directamente.",
@@ -175,8 +179,6 @@
     "stop": "Detener — conservar la respuesta",
     "placeholder": "Haz una pregunta…",
     "placeholderNew": "Pregúntame lo que quieras...",
-    "attachImage": "Adjuntar imagen",
-    "attachImageHint": "Adjuntar imagen (o pegar / arrastrar y soltar)",
     "addImage": "Añadir imagen",
     "addAnotherImage": "Añadir otra imagen",
     "removeImage": "Quitar imagen",
@@ -195,9 +197,17 @@
       "noVision": "Este modelo no puede leer imágenes. Elige un modelo compatible con imágenes para adjuntar una.",
       "noVisionAny": "Ninguno de los modelos seleccionados puede leer imágenes. Elige un modelo compatible con imágenes para adjuntar una."
     },
-    "attachFile": "Adjuntar archivo",
-    "attachFileHint": "Adjunta un documento o una carpeta (o arrastra y suelta)",
     "removeFile": "Quitar archivo"
+  },
+  "plusMenu": {
+    "open": "Añadir archivos y más",
+    "attach": "Añadir fotos y archivos",
+    "attachHint": "Fotos, documentos o una carpeta; también puedes soltarlos en el cuadro de mensaje, o pegar allí una foto",
+    "attachFiles": "Añadir archivos",
+    "attachFilesHint": "Documentos o una carpeta; también puedes soltarlos en el cuadro de mensaje",
+    "compact": "Compactar la conversación",
+    "context": "Contexto usado",
+    "export": "Exportar como Markdown"
   },
   "message": {
     "firstReplyHint": "La primera respuesta puede tardar un poco más mientras el modelo se carga en memoria...",

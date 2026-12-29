@@ -5,16 +5,12 @@ import { render, screen, cleanup, fireEvent, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 
 // The conversation header (#585, #704): a line naming the model, whose name
-// is a picker, and a settings icon opening one button per command the page
-// offers. Later
-// commands and the unload button slot in without changing its structure.
+// is a picker, and a settings icon that opens the conversation settings
+// window directly (the page's /config).
 
 import ConversationHeader from "./ConversationHeader.jsx";
-import { COMMAND_SCOPES, commandsFor } from "../utils/slashCommands";
 
 afterEach(cleanup);
-
-const COMMANDS = commandsFor(COMMAND_SCOPES.CONVERSATION);
 
 const MODELS = [
   { id: 1, name: "Qwen3-4B" },
@@ -23,17 +19,13 @@ const MODELS = [
 
 const noop = () => {};
 
-const openPanel = () =>
-  fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-
 describe("ConversationHeader", () => {
   it("picks a model from the name, through onPickModel", () => {
     const onPickModel = vi.fn();
     render(
       <ConversationHeader
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
         models={MODELS}
         currentModelId={1}
         onPickModel={onPickModel}
@@ -44,86 +36,73 @@ describe("ConversationHeader", () => {
     expect(onPickModel).toHaveBeenCalledWith(MODELS[1]);
   });
 
-  it("locks the name picker and the panel's Model button when the page says Model is unavailable", () => {
+  it("locks the name picker when the page locks the model", () => {
     render(
       <ConversationHeader
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        disabledCommands={["model"]}
-        onCommand={vi.fn()}
+        modelLocked
+        onOpenSettings={noop}
         models={MODELS}
         onPickModel={vi.fn()}
       />
     );
     expect(screen.getByRole("button", { name: /Qwen3-4B/ }).disabled).toBe(true);
-    openPanel();
-    expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(true);
+    expect(screen.getByTestId("conversation-settings-button").disabled).toBe(false);
   });
 
-  it("shows no slash command name in the panel", () => {
+  it("opens the settings window from the settings icon, with no panel of commands", () => {
+    const onOpenSettings = vi.fn();
     render(
       <ConversationHeader
         models={MODELS}
         onPickModel={noop}
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={onOpenSettings}
       />
     );
-    openPanel();
-    expect(document.body.textContent).not.toMatch(/\/(model|config|effort|compact|context)/);
+    const icon = screen.getByRole("button", { name: "Conversation settings" });
+    expect(icon.getAttribute("data-testid")).toBe("conversation-settings-button");
+    expect(icon.getAttribute("aria-haspopup")).toBe("dialog");
+    fireEvent.click(icon);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    // The header holds the picker and the icon alone.
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(/\/(model|config|effort|compact|context|export)/);
   });
 
-  it("opens a panel with one button per command, each running it", () => {
-    const onCommand = vi.fn();
+  it("greys the settings icon while the page says so (a compaction runs)", () => {
+    const onOpenSettings = vi.fn();
     render(
       <ConversationHeader
         models={MODELS}
         onPickModel={noop}
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={onCommand}
+        onOpenSettings={onOpenSettings}
+        settingsDisabled
       />
     );
-    expect(screen.queryByRole("button", { name: /Config/ })).toBeNull();
-    openPanel();
-    const buttons = ["Config", "Effort", "Model", "Compact", "Context"].map((label) =>
-      screen.getByRole("button", { name: new RegExp(`^${label}`) })
-    );
-    fireEvent.click(buttons[0]);
-    fireEvent.click(buttons[2]);
-    fireEvent.click(buttons[3]);
-    fireEvent.click(buttons[4]);
-    expect(onCommand.mock.calls).toEqual([
-      [{ name: "config", arg: null }],
-      [{ name: "model", arg: null }],
-      [{ name: "compact", arg: null }],
-      [{ name: "context", arg: null }],
-    ]);
-    // In this order: Model, Config, Effort, Compact, Context.
-    const labels = screen
-      .getAllByRole("button")
-      .map((b) => b.textContent)
-      .filter((text) => ["Model", "Config", "Effort", "Compact", "Context"].includes(text));
-    expect(labels).toEqual(["Model", "Config", "Effort", "Compact", "Context"]);
+    const icon = screen.getByTestId("conversation-settings-button");
+    expect(icon.disabled).toBe(true);
+    fireEvent.click(icon);
+    expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it("shows the red attention state for an orphaned conversation, its Model button still working", () => {
-    const onCommand = vi.fn();
+  it("shows the red attention state for an orphaned conversation, its settings icon still working", () => {
+    const onOpenSettings = vi.fn();
     render(
       <ConversationHeader
         models={MODELS}
         onPickModel={noop}
         modelName=""
         attention
-        commands={COMMANDS}
-        onCommand={onCommand}
+        onOpenSettings={onOpenSettings}
       />
     );
     expect(screen.getByRole("button", { name: "Please select a model" })).toBeTruthy();
-    openPanel();
-    fireEvent.click(screen.getByRole("button", { name: /^Model/ }));
-    expect(onCommand).toHaveBeenCalledWith({ name: "model", arg: null });
+    const icon = screen.getByTestId("conversation-settings-button");
+    expect(icon.className).toContain("border-red-500/60");
+    fireEvent.click(icon);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
   it("shows a failed save", () => {
@@ -132,8 +111,7 @@ describe("ConversationHeader", () => {
         models={MODELS}
         onPickModel={noop}
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
         saveFailed
       />
     );
@@ -147,8 +125,7 @@ describe("ConversationHeader", () => {
         onPickModel={noop}
         modelName="Qwen3-4B"
         currentModelId={1}
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
       />
     );
     expect(screen.getByRole("heading").textContent).toBe("You are chatting with Qwen3-4B");
@@ -166,8 +143,7 @@ describe("ConversationHeader", () => {
         onPickModel={noop}
         modelName=""
         attention
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
       />
     );
     const status = document.querySelector('[aria-live="polite"]');
@@ -180,8 +156,7 @@ describe("ConversationHeader", () => {
         onPickModel={noop}
         modelName="Qwen3-4B"
         currentModelId={1}
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
       />
     );
     expect(document.querySelector('[aria-live="polite"]').textContent).toBe("");
@@ -198,8 +173,7 @@ describe("ConversationHeader", () => {
           attention={!model}
           currentModelId={model?.id}
           onPickModel={setModel}
-          commands={COMMANDS}
-          onCommand={vi.fn()}
+          onOpenSettings={noop}
         />
       );
     }
@@ -219,13 +193,12 @@ describe("ConversationHeader", () => {
       onPickModel: noop,
       modelName: "Qwen3-4B",
       currentModelId: 1,
-      commands: COMMANDS,
-      onCommand: vi.fn(),
+      onOpenSettings: noop,
     };
     const { rerender } = render(<ConversationHeader {...props} />);
     fireEvent.click(screen.getByRole("button", { name: /Qwen3-4B/ }));
     screen.getByRole("listbox").focus();
-    rerender(<ConversationHeader {...props} disabledCommands={["model"]} />);
+    rerender(<ConversationHeader {...props} modelLocked />);
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Conversation settings" })
@@ -238,8 +211,7 @@ describe("ConversationHeader", () => {
         models={MODELS}
         onPickModel={noop}
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
       />
     );
     expect(screen.queryByText("Ephemeral")).toBeNull();
@@ -249,8 +221,7 @@ describe("ConversationHeader", () => {
         models={MODELS}
         onPickModel={noop}
         modelName="Qwen3-4B"
-        commands={COMMANDS}
-        onCommand={vi.fn()}
+        onOpenSettings={noop}
         ephemeral
       />
     );

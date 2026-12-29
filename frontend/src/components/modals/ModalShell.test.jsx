@@ -68,6 +68,18 @@ describe("ModalShell", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("field")));
   });
 
+  it("passes over a part marked to be skipped when it picks the first field", async () => {
+    render(
+      <ModalShell isOpen onClose={() => {}} title="T">
+        <div data-initial-focus-skip="">
+          <button>skipped</button>
+        </div>
+        <input aria-label="field" />
+      </ModalShell>
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("field")));
+  });
+
   it("cycles Tab and Shift+Tab inside the dialog", async () => {
     render(<Harness />);
     open();

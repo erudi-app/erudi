@@ -104,11 +104,12 @@ describe("QuestionInput attachment management", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("opens the file picker from the attach icon and the add-another tile", async () => {
+  it("opens the file picker from the + menu and the add-another tile", async () => {
     const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
     render(<QuestionInput placeholder="ask" onSend={vi.fn()} canAttachImages maxImages={4} />);
 
-    fireEvent.click(screen.getByLabelText("Attach image"));
+    fireEvent.click(screen.getByTestId("plus-menu-button"));
+    fireEvent.click(screen.getByTestId("plus-menu-attach"));
     expect(clickSpy).toHaveBeenCalledTimes(1);
 
     fireEvent.change(fileInput(), { target: { files: [pngFile()] } });
