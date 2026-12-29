@@ -478,9 +478,13 @@ def test_the_access_line_writes_a_path_on_one_line(logging_client, caplog):
     # their own in backend.log (a forged ERROR would reach Diagnostics).
     with caplog.at_level(logging.DEBUG):
         logging_client.get("/nowhere%0A2026-12-29%2000:00:00%20-%20ERROR%20-%20forged")
-    # Only this request's line: a record another test's request left in the
-    # capture must not count.
-    lines = [m for m in (r.getMessage() for r in _http_records(caplog)) if "/nowhere" in m]
+    # Only the app's access line: httpx logs its own "HTTP Request: ..." record
+    # for the same request when its logger is enabled.
+    lines = [
+        m
+        for m in (r.getMessage() for r in _http_records(caplog))
+        if m.startswith("HTTP GET /nowhere")
+    ]
     (line,) = lines
     assert line.splitlines() == [line]
     assert "/nowhere%0A2026-12-29" in line
