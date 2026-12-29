@@ -1,7 +1,7 @@
 """Curated turns: the app's own sentence for a turn it could not answer normally.
 
 A curated turn names why a turn has no regular answer -- a prompt that does
-not fit the window or the machine's memory, a model that did not start
+not fit the window or the computer's memory, a model that did not start
 answering in time or went silent, the tool-loop limit, a Metal out-of-memory, a turn that ended
 during reasoning -- in words the app chose, never a traceback.
 

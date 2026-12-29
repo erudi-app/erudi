@@ -600,7 +600,7 @@ export default function LandingPage() {
             )}
           </section>
 
-          {/* Recommended for your machine — flagship, instruct-only picks */}
+          {/* Recommended for your computer — flagship, instruct-only picks */}
           {recommended.length > 0 && (
             <section id="explore-recommended" className="rise scroll-mt-6">
               <span className="eyebrow !text-[var(--fit-good)]">

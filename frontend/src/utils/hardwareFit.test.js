@@ -210,13 +210,13 @@ describe("applyCatalogFilters", () => {
     ]);
   });
 
-  it("'fits my machine' drops models that need more memory", () => {
+  it("'fits my computer' drops models that need more memory", () => {
     const kept = applyCatalogFilters(models, { size: "any", fitOnly: true }, { min: 4, max: 8 });
     expect(kept.map((m) => m.name)).not.toContain("huge"); // 70B is heavy
     expect(kept.map((m) => m.name)).toContain("mid");
   });
 
-  it("'fits my machine' judges a measured model by its real size, like its card", () => {
+  it("'fits my computer' judges a measured model by its real size, like its card", () => {
     // 12 GB of weights is what a 20B 4-bit model costs: heavy for an 8B window,
     // whatever the nominal parameter count says.
     const fat = [{ name: "fat", param_size: 7, artifact_size_bytes: 12_000_000_000 }];
