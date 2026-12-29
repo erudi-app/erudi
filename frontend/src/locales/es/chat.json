@@ -364,11 +364,6 @@
     "orphansBody": "Se eliminó el modelo base de todos los asistentes de Knowledge Base instalados. Descarga un modelo: podrás chatear con él y volver a vincular cada asistente a él desde la tarjeta del asistente en Modelos.",
     "orphansDownload": "Descargar un modelo"
   },
-  "languageNote": {
-    "title": "Nota sobre el idioma",
-    "body": "Los modelos base se han entrenado masivamente con datos en inglés. Obtendrás resultados bastante mejores si chateas en inglés.",
-    "frenchAside": "Para quienes hablan español, será un buen entrenamiento :)"
-  },
   "errorDetails": {
     "show": "Detalles",
     "hide": "Ocultar detalles",

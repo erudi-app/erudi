@@ -300,14 +300,3 @@ describe("ChatPage history sidebar", () => {
     expect(await screen.findByText(/Failed to refresh conversations: offline/)).toBeTruthy();
   });
 });
-
-describe("ChatPage composer chrome", () => {
-  it("expands the language note on click", async () => {
-    renderPage();
-    await screen.findByText("send-question");
-
-    expect(screen.queryByText(/massively trained on English data/)).toBeNull();
-    fireEvent.click(screen.getByText("Note on Language"));
-    expect(await screen.findByText(/massively trained on English data/)).toBeTruthy();
-  });
-});

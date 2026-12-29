@@ -364,11 +364,6 @@
     "orphansBody": "The base model of every installed Knowledge Base assistant was deleted. Download a model: you can chat with it, and re-bind each assistant to it from its card in Models.",
     "orphansDownload": "Download a model"
   },
-  "languageNote": {
-    "title": "Note on Language",
-    "body": "Base models have been massively trained on English data. You will get significantly better results by chatting in English.",
-    "frenchAside": "Pour les français, ça vous fera de l'entraînement :)"
-  },
   "errorDetails": {
     "show": "Details",
     "hide": "Hide details",

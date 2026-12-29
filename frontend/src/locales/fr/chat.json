@@ -364,11 +364,6 @@
     "orphansBody": "Le modèle de base de chaque assistant Knowledge Base installé a été supprimé. Téléchargez un modèle : vous pourrez discuter avec lui et y rattacher chaque assistant depuis sa carte dans Modèles.",
     "orphansDownload": "Télécharger un modèle"
   },
-  "languageNote": {
-    "title": "Remarque sur la langue",
-    "body": "Les modèles de base ont été massivement entraînés sur des données en anglais. Vous obtiendrez de bien meilleurs résultats en discutant en anglais.",
-    "frenchAside": "Pour les français, ça vous fera de l'entraînement :)"
-  },
   "errorDetails": {
     "show": "Détails",
     "hide": "Masquer les détails",
