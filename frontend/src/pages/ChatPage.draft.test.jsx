@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // The home page, a new conversation (#585, #609): the same commands as a
@@ -37,6 +37,8 @@ vi.mock("../contexts/DownloadModalContext", () => ({
 }));
 
 import ChatPage from "./ChatPage.jsx";
+import { requestNewConversation } from "../shared/newConversation";
+import { getDraft, NEW_CONVERSATION_DRAFT_KEY } from "../shared/composerDrafts";
 
 // Both run tools (web search can be switched on for them).
 const TOOLS = { supports_tools: true, supports_tools_wire: true };
@@ -230,6 +232,18 @@ describe("the new-conversation page", () => {
     fireEvent.click(effort);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getAllByText("Reasoning effort").length).toBeGreaterThan(0);
+  });
+
+  it("starts over in place when New conversation is asked for again: an empty, focused composer", async () => {
+    await renderPage();
+    fireEvent.change(composer(), { target: { value: "half a question" } });
+    expect(getDraft(NEW_CONVERSATION_DRAFT_KEY).text).toBe("half a question");
+    act(() => requestNewConversation());
+    expect(composer().value).toBe("");
+    expect(document.activeElement).toBe(composer());
+    expect(getDraft(NEW_CONVERSATION_DRAFT_KEY).text).toBe("");
+    // The model stays the one picked.
+    expect(picked().textContent).toContain("Alpha Model");
   });
 
   it("the settings window's Save as defaults button saves the draft values", async () => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   BookOpen,
@@ -31,6 +31,9 @@ import { requestErrorText } from "../utils/apiErrors";
 import { createLogger } from "../utils/logger";
 import useBugCounter from "../shared/hooks/useBugCounter";
 import { useArenaStatus } from "../shared/turns/useArena";
+import useTurnStatuses from "../shared/turns/useTurnStatuses";
+import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
+import { requestNewConversation } from "../shared/newConversation";
 import {
   refreshConversations,
   removeFromList,
@@ -83,6 +86,11 @@ const SETTINGS_ENTRY = {
   testId: "sidebar-settings",
 };
 
+// A conversation's turn is on its way in these statuses; when one leaves them
+// the turn has ended (answered, failed, stopped), and its title and its place
+// in the list may have changed.
+const LIVE_TURN = new Set(["waiting", "loading-model", "streaming"]);
+
 const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60";
 
 const readCollapsed = () => {
@@ -108,7 +116,7 @@ export default function Sidebar({ onOpenSearch }) {
   const { isDownloading } = useDownloadModal();
   const { count: bugCount, label: bugBadgeLabel } = useBugCounter();
   const arenaIndicator = ARENA_INDICATORS[useArenaStatus()];
-  const { items } = useConversationList();
+  const { items, loaded } = useConversationList();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [loadError, setLoadError] = useState(null);
 
@@ -126,17 +134,48 @@ export default function Sidebar({ onOpenSearch }) {
 
   const openConversationId = matchPath(CONVERSATION_ROUTE, location.pathname)?.params.id ?? null;
 
-  // Read on every page change: a conversation created, titled or deleted on
-  // the page just left is listed as it is now. A failed read keeps the list
+  // The list is read on the changes that move it, not on every page change:
+  // at mount, when a turn ends (a first answer's title, the new order), when
+  // the page shows a conversation the list does not hold (one just created),
+  // and when a restarted backend is ready again. A failed read keeps the list
   // on screen and says so under "Recents".
-  useEffect(() => {
+  const read = useCallback(() => {
     refreshConversations()
       .then(() => setLoadError(null))
       .catch((err) => {
         log.error("Failed to fetch conversations", err);
         setLoadError(t("chat:errors.loadConversations", { error: requestErrorText(err) }));
       });
-  }, [t, location.pathname]);
+  }, [t]);
+
+  const backendReady = useBackendReadyCount();
+  useEffect(() => {
+    read();
+  }, [read, backendReady]);
+
+  const turnStatuses = useTurnStatuses();
+  const liveTurnsRef = useRef(new Set());
+  useEffect(() => {
+    const live = new Set();
+    turnStatuses.forEach((entry, id) => {
+      if (LIVE_TURN.has(entry?.status)) live.add(id);
+    });
+    const ended = [...liveTurnsRef.current].some((id) => !live.has(id));
+    liveTurnsRef.current = live;
+    if (ended) read();
+  }, [turnStatuses, read]);
+
+  // What the list held when the page changed (before any read, the mount's
+  // read covers it).
+  const listRef = useRef({ items, loaded });
+  useEffect(() => {
+    listRef.current = { items, loaded };
+  }, [items, loaded]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (openConversationId === null || !list.loaded) return;
+    if (!list.items.some((c) => String(c.id) === String(openConversationId))) read();
+  }, [openConversationId, read]);
 
   // The Recents refresh button: its failure is shown by the list itself.
   const refreshNow = useCallback(async () => {
@@ -165,12 +204,20 @@ export default function Sidebar({ onOpenSearch }) {
   // Folded, the label is the entry's tooltip.
   const tip = (text) => (collapsed ? text : undefined);
 
-  const navEntry = ({ to, icon: Icon, textKey, testId }, badge = null) => {
+  const navEntry = ({ to, icon: Icon, textKey, testId }, badge = null, onActiveClick = null) => {
     const text = t(textKey);
     const active = isActive(to);
     return (
       <Link
         to={to}
+        onClick={
+          active && onActiveClick
+            ? (event) => {
+                event.preventDefault();
+                onActiveClick();
+              }
+            : undefined
+        }
         data-testid={testId}
         aria-current={active ? "page" : undefined}
         title={tip(text)}
@@ -231,7 +278,8 @@ export default function Sidebar({ onOpenSearch }) {
       </div>
 
       <div className={`flex flex-col gap-1 ${collapsed ? "px-0" : "px-3"}`}>
-        {navEntry(NEW_CONVERSATION_ENTRY)}
+        {/* On the home page it starts the new conversation over in place. */}
+        {navEntry(NEW_CONVERSATION_ENTRY, null, requestNewConversation)}
         <button
           type="button"
           data-testid="sidebar-search"

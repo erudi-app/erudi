@@ -40,19 +40,6 @@ vi.mock("../components/MarkdownRenderer", () => ({
 vi.mock("../components/modals/EngineFailureModal", () => ({ default: () => null }));
 
 import ConversationPage from "./ConversationPage.jsx";
-import { resetConversationList, useConversationList } from "../shared/conversationList";
-
-// What the sidebar's Recents would list: the names the page published.
-function ListProbe() {
-  const { items } = useConversationList();
-  return (
-    <ul data-testid="list-probe">
-      {items.map((c) => (
-        <li key={c.id}>{c.name}</li>
-      ))}
-    </ul>
-  );
-}
 import { resetTurnStore, send as sendTurn } from "../shared/turns/turnStore";
 import { resetCompacting } from "../shared/compactingConversations";
 import { GENERIC_ERROR_LINE } from "../utils/messageContent";
@@ -153,7 +140,6 @@ let messages;
 // What POST /compact answers (a function of nothing, so a test can gate it).
 let compactAnswer;
 // What GET /conversations/ answers (the sidebar's list).
-let conversationList;
 
 const routeFetch = async (url, opts = {}) => {
   const u = String(url);
@@ -163,7 +149,6 @@ const routeFetch = async (url, opts = {}) => {
   if (u.endsWith("/llms/local")) return { ok: true, json: async () => MODELS };
   if (u.endsWith("/fetch_messages")) return { ok: true, json: async () => messages };
   if (/\/conversations\/\d+$/.test(u)) return { ok: true, json: async () => detail };
-  if (u.endsWith("/conversations/")) return { ok: true, json: async () => conversationList };
   return { ok: true, json: async () => [] };
 };
 
@@ -200,13 +185,11 @@ const confirmCompact = async () => {
 };
 
 beforeEach(() => {
-  resetConversationList();
   resetTurnStore();
   Element.prototype.scrollTo = () => {};
   detail = { ...DETAIL };
   messages = HISTORY;
   compactAnswer = async () => jsonResponse(200, { summarized: 0 });
-  conversationList = [];
   navigateMock.mockReset();
   locationMock.state = null;
   paramsMock.id = "7";
@@ -854,24 +837,17 @@ describe("an answer that ends after a switch to another conversation", () => {
     return { stream, ...view };
   };
 
-  it("refreshes the history list and loads the conversation now shown", async () => {
+  it("loads the conversation now shown", async () => {
     const { stream, rerender } = await streamingOnA();
     typeAndEnter("A long answer please");
     await screen.findByText("Long");
 
     switchTo(rerender, "8");
-    conversationList = [
-      { id: 8, name: "B conversation", last_message_time: "2026-11-05T10:00:00Z" },
-      { id: 7, name: "Trip Title", last_message_time: "2026-11-05T11:00:00Z" },
-    ];
     messages = [{ id: 20, sender: "user", content: "B's own question" }];
     stream.end();
 
     await screen.findByText("B's own question");
     expect(screen.queryByText("Lyon is lovely.")).toBeNull();
-    // The sidebar's list (shared/conversationList) holds the new names.
-    render(<ListProbe />);
-    expect(within(screen.getByTestId("list-probe")).getByText("Trip Title")).toBeTruthy();
     await waitFor(() => expect(composer().disabled).toBe(false));
   });
 

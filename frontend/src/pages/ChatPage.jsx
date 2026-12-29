@@ -3,7 +3,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { Trans, useTranslation } from "react-i18next";
 import { Ghost, Sparkles } from "lucide-react";
 import QuestionInput from "../components/QuestionInput";
-import { NEW_CONVERSATION_DRAFT_KEY } from "../shared/composerDrafts";
+import { NEW_CONVERSATION_DRAFT_KEY, dropDraft } from "../shared/composerDrafts";
+import { onNewConversationRequest } from "../shared/newConversation";
 import HomeModelLine from "../components/HomeModelLine";
 import WelcomeDialog from "../components/WelcomeDialog";
 import CommandPopups from "../components/CommandPopups";
@@ -77,6 +78,19 @@ export default function ChatPage() {
   // conversation page handed over when it sent the user here (a /compact
   // that found its conversation deleted).
   const [commandNotice, setCommandNotice] = useState(() => location.state?.notice ?? null);
+  // How many times the page started over (the sidebar's New conversation
+  // while it is shown): the composer is mounted again, empty and focused.
+  const [restarts, setRestarts] = useState(0);
+  useEffect(
+    () =>
+      onNewConversationRequest(() => {
+        dropDraft(NEW_CONVERSATION_DRAFT_KEY);
+        setEphemeral(false);
+        setCommandNotice(null);
+        setRestarts((n) => n + 1);
+      }),
+    []
+  );
   // Read once: the history entry forgets it, so a reload of the window
   // (which keeps the entry's state) never shows it again.
   const handedOverNotice = Boolean(location.state?.notice);
@@ -285,6 +299,8 @@ export default function ChatPage() {
         <div className="mt-8">
           <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
           <QuestionInput
+            key={restarts}
+            autoFocus={restarts > 0}
             draftKey={NEW_CONVERSATION_DRAFT_KEY}
             onSend={handleAsk}
             disabled={!selectedModel}

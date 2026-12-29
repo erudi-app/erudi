@@ -73,7 +73,6 @@ import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { createLogger } from "../utils/logger";
 import { HOME_PATH } from "../utils/routes";
-import { publishConversations } from "../shared/conversationList";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor } from "../utils/slashCommands";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
@@ -845,19 +844,14 @@ export default function ConversationPage() {
   // the sequence guard would drop the older read's rows.
   const readsInFlightRef = useRef(0);
 
-  const fetchMessagesAndConversations = useCallback(async () => {
+  const fetchMessages = useCallback(async () => {
     const seq = ++readSeqRef.current;
     readsInFlightRef.current += 1;
     try {
-      const [msgRes, convRes] = await Promise.all([
-        tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
-        tracedFetch(`${API_BASE_URL}/conversations/`),
-      ]);
+      // The conversation list is the sidebar's: it reads it again itself
+      // when a turn ends (Sidebar.jsx).
+      const msgRes = await tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`);
       const msgs = await msgRes.json();
-      const convs = await convRes.json();
-      // The sidebar's list is the same whatever conversation is shown: it is
-      // always refreshed (a first turn's new title and the new order).
-      publishConversations(convs);
       // The rows of a conversation the page has left (or a page that is
       // gone) land nowhere, and neither do the rows of a read that a newer
       // one has overtaken: they would replace fresher rows.
@@ -881,7 +875,7 @@ export default function ConversationPage() {
       });
       loadedConvIdRef.current = id;
     } catch (err) {
-      log.error("Failed to fetch messages and conversations", err);
+      log.error("Failed to fetch the messages", err);
     } finally {
       readsInFlightRef.current -= 1;
     }
@@ -913,8 +907,8 @@ export default function ConversationPage() {
     // Context is usable again once the turn is over (like Model): a snapshot
     // taken while it streamed would describe a request already sent.
     clearContextPanels();
-    fetchMessagesAndConversations();
-  }, [id, turnSnapshot.endedSeq, fetchMessagesAndConversations, clearContextPanels]);
+    fetchMessages();
+  }, [id, turnSnapshot.endedSeq, fetchMessages, clearContextPanels]);
 
   // The refetch covered the settled turn (#303): the store may forget it.
   // Only rows newer than the turn's baseline count — an old identical row
@@ -979,14 +973,14 @@ export default function ConversationPage() {
         }
         if (readsInFlightRef.current === 0) {
           attempt += 1;
-          fetchMessagesAndConversations();
+          fetchMessages();
         }
         schedule();
       }, delay);
     };
     schedule();
     return () => clearTimeout(timer);
-  }, [id, awaitedSettledTurnId, awaitedUserMessageId, fetchMessagesAndConversations]);
+  }, [id, awaitedSettledTurnId, awaitedUserMessageId, fetchMessages]);
 
   // A turn starts (sent here, or a queued one the store dispatched): the
   // /context panels describe a request that is now sent, so they go. Applied
@@ -1043,17 +1037,13 @@ export default function ConversationPage() {
         // A row older than a save or a /model made while it loads is dropped,
         // and so is a row of a conversation the page has left.
         const stamp = loadStamp();
-        const [convRes, msgRes, convDetailRes] = await Promise.all([
-          tracedFetch(`${API_BASE_URL}/conversations/`),
+        const [msgRes, convDetailRes] = await Promise.all([
           tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
           tracedFetch(`${API_BASE_URL}/conversations/${id}`),
         ]);
 
-        // Load conversations
-        const convs = await convRes.json();
         const msgs = await msgRes.json();
         if (cancelled) return;
-        publishConversations(convs);
 
         // Load messages — unless a newer read has overtaken this one.
         if (readSeqRef.current === seq) {
@@ -1102,7 +1092,7 @@ export default function ConversationPage() {
         setEphemeral(Boolean(conversation.ephemeral));
         setLoadFailed(false);
       } catch (err) {
-        log.error("Failed to fetch conversations", err);
+        log.error("Failed to load the conversation", err);
         if (cancelled) return;
         setLoadFailed(true);
       }
@@ -1211,9 +1201,9 @@ export default function ConversationPage() {
   // A /compact this page did not start (one started before the user left
   // the page and came back) re-reads the conversation when it ends, so its
   // separator shows.
-  const rereadRef = useRef(fetchMessagesAndConversations);
+  const rereadRef = useRef(fetchMessages);
   useLayoutEffect(() => {
-    rereadRef.current = fetchMessagesAndConversations;
+    rereadRef.current = fetchMessages;
   });
   useEffect(() => {
     return subscribeCompacting((conversationId) => {
@@ -1403,7 +1393,7 @@ export default function ConversationPage() {
       if (outcome.after === AFTER_COMPACT.RELOAD) {
         setLoadAttempt((n) => n + 1);
       } else if (outcome.after === AFTER_COMPACT.REREAD) {
-        await withinCeiling(fetchMessagesAndConversations(), COMPACT_REREAD_CEILING_MS);
+        await withinCeiling(fetchMessages(), COMPACT_REREAD_CEILING_MS);
         if (!here()) return;
         clearContextPanels();
       }

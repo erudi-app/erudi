@@ -24,6 +24,12 @@ vi.mock("../shared/turns/useArena", () => ({
   useArenaStatus: () => mockArenaStatus.value,
 }));
 
+// The turns' statuses: a turn that ends makes the list be read again.
+const mockTurnStatuses = { value: new Map() };
+vi.mock("../shared/turns/useTurnStatuses", () => ({
+  default: () => mockTurnStatuses.value,
+}));
+
 // The pill polls the backend's health; it is tested in ConnectionStatus.test.jsx.
 vi.mock("./ConnectionStatus", () => ({
   default: ({ compact }) => <div data-testid="connection-status" data-compact={String(compact)} />,
@@ -41,6 +47,7 @@ vi.mock("../services/api/client", () => ({
 
 import Sidebar, { COLLAPSED_STORAGE_KEY } from "./Sidebar";
 import { resetConversationList } from "../shared/conversationList";
+import { onNewConversationRequest } from "../shared/newConversation";
 
 const CONVERSATIONS = [
   { id: 7, name: "Older", last_message_time: "2026-12-01T10:00:00" },
@@ -52,16 +59,16 @@ function Where() {
   return <p data-testid="where">{location.pathname}</p>;
 }
 
-function renderAt(path, props = {}) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Sidebar onOpenSearch={() => {}} {...props} />
-      <Routes>
-        <Route path="*" element={<Where />} />
-      </Routes>
-    </MemoryRouter>
-  );
-}
+const tree = (path, props = {}) => (
+  <MemoryRouter initialEntries={[path]}>
+    <Sidebar onOpenSearch={() => {}} {...props} />
+    <Routes>
+      <Route path="*" element={<Where />} />
+    </Routes>
+  </MemoryRouter>
+);
+const renderAt = (path, props) => render(tree(path, props));
+const listReads = () => getMock.mock.calls.filter(([path]) => path === "/conversations/").length;
 
 const link = (name) => screen.getByRole("link", { name });
 
@@ -79,6 +86,7 @@ afterEach(() => {
   mockBugCounter.count = 0;
   mockBugCounter.label = "";
   mockArenaStatus.value = "idle";
+  mockTurnStatuses.value = new Map();
   vi.restoreAllMocks();
 });
 
@@ -109,20 +117,59 @@ describe("Sidebar", () => {
     expect(link("New conversation").getAttribute("aria-current")).toBe("page");
   });
 
+  it("starts the home page over from New conversation when it is already shown", () => {
+    const heard = vi.fn();
+    const stop = onNewConversationRequest(heard);
+    renderAt("/erudi/models");
+    fireEvent.click(link("New conversation"));
+    // From another page it is a link home.
+    expect(screen.getByTestId("where").textContent).toBe("/erudi/chat");
+    expect(heard).not.toHaveBeenCalled();
+    fireEvent.click(link("New conversation"));
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("lists the conversations under Recents, newest activity first, and marks the open one", async () => {
     renderAt("/erudi/conversations/7");
     await waitFor(() => expect(screen.getAllByTestId("conversation-row")).toHaveLength(2));
     const rows = screen.getAllByTestId("conversation-row");
     expect(rows.map((row) => row.dataset.conversationId)).toEqual(["9", "7"]);
-    expect(rows[1].getAttribute("aria-current")).toBe("page");
+    expect(rows[1].querySelector("a").getAttribute("aria-current")).toBe("page");
     expect(getMock).toHaveBeenCalledWith("/conversations/");
   });
 
-  it("reads the list again when the page changes", async () => {
+  it("does not read the list again on a plain page change", async () => {
     renderAt("/erudi/models");
-    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listReads()).toBe(1));
     fireEvent.click(link("Arena"));
-    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+    fireEvent.click(link("Settings"));
+    await act(async () => {});
+    expect(listReads()).toBe(1);
+  });
+
+  it("reads the list again when a turn ends (its title, the new order)", async () => {
+    const view = renderAt("/erudi/models");
+    await waitFor(() => expect(listReads()).toBe(1));
+    mockTurnStatuses.value = new Map([["7", { status: "streaming" }]]);
+    view.rerender(tree("/erudi/models"));
+    await act(async () => {});
+    expect(listReads()).toBe(1);
+    mockTurnStatuses.value = new Map([["7", { status: "done-unseen" }]]);
+    view.rerender(tree("/erudi/models"));
+    await waitFor(() => expect(listReads()).toBe(2));
+  });
+
+  it("reads the list again for a conversation it does not hold (one just created)", async () => {
+    renderAt("/erudi/conversations/7");
+    await screen.findAllByTestId("conversation-row");
+    expect(listReads()).toBe(1);
+    cleanup();
+    getMock.mockClear();
+    // The list already read, the page shows a conversation it does not hold:
+    // the mount's read, and one for that conversation.
+    renderAt("/erudi/conversations/42");
+    await waitFor(() => expect(listReads()).toBe(2));
   });
 
   it("says under Recents that the list could not be read", async () => {

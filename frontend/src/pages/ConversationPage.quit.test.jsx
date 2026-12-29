@@ -103,8 +103,7 @@ afterEach(() => {
 });
 
 const entries = () => sendSpy.mock.calls.map(([entry]) => entry);
-const pageRead = () =>
-  entries().find((e) => e.msg === "Failed to fetch messages and conversations");
+const pageRead = () => entries().find((e) => e.msg === "Failed to fetch the messages");
 
 /** Send, then lose the backend while the answer is being written. */
 const loseBackendMidAnswer = async (announce) => {

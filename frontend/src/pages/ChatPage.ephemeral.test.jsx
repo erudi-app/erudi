@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // The ephemeral switch of the home page (#428), the ghost icon at its top
@@ -38,6 +38,7 @@ vi.mock("../components/QuestionInput", () => ({
 
 import apiClient from "../services/api/client";
 import ChatPage from "./ChatPage.jsx";
+import { requestNewConversation } from "../shared/newConversation";
 import { isEphemeral, resetEphemeralConversations } from "../utils/ephemeralConversations";
 
 const MODELS = [{ id: 7, name: "Alpha Model" }];
@@ -123,5 +124,14 @@ describe("ChatPage ephemeral switch", () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalled());
     expect(created()).toEqual({ llm_id: 7 });
     expect(isEphemeral(125)).toBe(false);
+  });
+
+  it("turns off when the home page starts a new conversation over", async () => {
+    renderPage();
+    const toggle = await screen.findByRole("button", { name: "Ephemeral conversation" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    act(() => requestNewConversation());
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 });
