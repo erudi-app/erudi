@@ -57,7 +57,7 @@ import { GENERIC_ERROR_LINE } from "../utils/messageContent";
 
 const SENTINEL = "[ERROR_MESSAGE_SYSTEM]";
 const MEMORY_EN =
-  "This conversation no longer fits what your machine's memory can hold for this model (the request needs about 13531 tokens; memory allows 8584). Start a new conversation, send less at once, or switch to a smaller model.";
+  "This conversation no longer fits what your computer's memory can hold for this model (the request needs about 13531 tokens; memory allows 8584). Start a new conversation, send less at once, or switch to a smaller model.";
 const MEMORY_FR =
   "Cette conversation dépasse ce que la mémoire de votre ordinateur peut contenir pour ce modèle (la requête demande environ 13 531 tokens ; la mémoire en permet 8 584). Démarrez une nouvelle conversation, envoyez moins de texte à la fois ou passez à un modèle plus petit.";
 const MEMORY_ES =

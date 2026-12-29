@@ -626,7 +626,7 @@ When the limit the engine refused on is the memory bound the Apple-Silicon child
 (`memory_bound_tokens()`, see [Engines](../dev/architecture/engines.md#the-memory-bound-mlx)), the
 turn names memory instead:
 
-`This conversation no longer fits what your machine's memory can hold for this model (the request
+`This conversation no longer fits what your computer's memory can hold for this model (the request
 needs about N tokens; memory allows W). Start a new conversation, send less at once, or switch to a
 smaller model.`
 

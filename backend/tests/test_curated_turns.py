@@ -165,7 +165,7 @@ def test_the_answer_event_carries_the_trace_beside_the_english_line():
     assert event == {
         "t": "answer",
         "text": (
-            f"{ERROR_SENTINEL} This conversation no longer fits what your machine's memory can "
+            f"{ERROR_SENTINEL} This conversation no longer fits what your computer's memory can "
             "hold for this model (the request needs about 13531 tokens; memory allows 8584). "
             "Start a new conversation, send less at once, or switch to a smaller model."
         ),
@@ -176,7 +176,7 @@ def test_the_answer_event_carries_the_trace_beside_the_english_line():
             # The English line itself, without the sentinel: what the
             # interface finds in the stored content and replaces (#690).
             "text": (
-                "This conversation no longer fits what your machine's memory can "
+                "This conversation no longer fits what your computer's memory can "
                 "hold for this model (the request needs about 13531 tokens; memory allows 8584). "
                 "Start a new conversation, send less at once, or switch to a smaller model."
             ),
