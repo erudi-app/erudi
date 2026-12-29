@@ -455,6 +455,22 @@ class GenerationException(AppBaseException):
         )
 
 
+class RunawayToolCallException(AppBaseException):
+    """Exception raised when a model call was cut inside a tool call that never
+    ended, with no complete call to run (``src.agents.tool_call_bound``).
+
+    The runner ends the turn as it ends a tool-call loop: on the last tool
+    result, else on the curated ``loop_limit`` line. It writes the one record
+    of the cut, from ``reason`` (the bound's cut) and ``dropped`` (the calls
+    the bound dropped).
+    """
+
+    def __init__(self, message: str, reason: str, dropped: int):
+        super().__init__(message)
+        self.reason = reason
+        self.dropped = dropped
+
+
 class GenerationTimeoutException(AppBaseException):
     """Exception raised when a local model's stream stays silent past its budget.
 

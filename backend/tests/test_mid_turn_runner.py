@@ -825,6 +825,46 @@ async def test_a_failing_channel_says_the_slipped_messages_were_not_announced(ca
     assert len(compaction) == 1 and compaction[0].levelno == logging.WARNING
 
 
+def test_both_notes_have_the_model_decide_what_a_later_message_drops():
+    """A message often drops an earlier one in passing ("laisse tomber le
+    bitcoin, dis-moi plutot..."): the note and the reminder both have the
+    model decide, for each message, whether a later one drops it, with the
+    ways people say so, before it answers what is still wanted. Prompt
+    text: ASCII."""
+    from src.agents.mid_turn import DROP_CUES
+
+    slipped = HumanMessage("En fait laisse tomber, et Marseille ?", id=G1)
+    history = [
+        HumanMessage(QUESTION, id="turn-q"),
+        AIMessage("", tool_calls=[CALL]),
+        ToolMessage("42", tool_call_id=CALL_ID),
+        slipped,
+        AIMessage("", tool_calls=[{**CALL, "id": "jklmnopqr"}]),
+        ToolMessage("43", tool_call_id="jklmnopqr"),
+    ]
+    registry = TurnSlipped()
+    registry.add([slipped])
+
+    def notes():
+        enter_turn(registry)
+        return pending_notes(history)
+
+    (_, note), (_, reminder) = contextvars.copy_context().run(notes)
+
+    for text in (note, reminder):
+        assert DROP_CUES in text and "decide" in text
+        assert text.index(DROP_CUES) < text.index("I still want")
+    assert note.startswith(PENDING_NOTE_OPENING)
+    assert reminder.startswith(PENDING_REMINDER_OPENING)
+
+
+def test_the_notes_own_words_are_ascii():
+    from src.agents.mid_turn import PENDING_NOTE, PENDING_REMINDER
+
+    for text in (PENDING_NOTE, PENDING_REMINDER):
+        assert text.isascii() and text.count("{messages}") == 1
+
+
 def test_a_quote_stays_within_its_bound_and_ends_between_two_words():
     from src.agents.mid_turn import PENDING_QUOTE_CHARS, _quoted
 
@@ -843,3 +883,60 @@ def test_message_words_keeps_what_follows_a_greeting_or_a_colon():
     assert message_words("Bonjour,\nque veut dire E47 ?") == "Bonjour, que veut dire E47 ?"
     assert message_words("Question: what is `E47`?") == "Question: what is `E47`?"
     assert message_words("Why?\n```\ntraceback\n```\n> quoted") == "Why?"
+
+
+@pytest.mark.parametrize(
+    "content, quoted",
+    [
+        ("```python\nprint(1)\n```", "```python print(1) ```"),
+        (
+            "[Attached file: a.txt]\nSECRET\n[End of attached file]\n\n```\nls -l\n```",
+            "``` ls -l ```",
+        ),
+        ("[Attached file: a.txt]\nSECRET\n[End of attached file]", ""),
+        ([{"type": "image_url", "image_url": {"url": "data:"}}], ""),
+    ],
+)
+def test_a_message_without_words_is_quoted_by_what_the_user_typed(content, quoted):
+    from src.agents.mid_turn import _quoted
+
+    assert _quoted(HumanMessage(content=content)) == quoted
+
+
+def test_a_long_code_block_is_quoted_in_part():
+    from src.agents.mid_turn import PENDING_QUOTE_CHARS, _quoted
+
+    quoted = _quoted(HumanMessage("```\n" + "x = 1\n" * 200 + "```"))
+
+    assert quoted.startswith("``` x = 1") and quoted.endswith("...")
+    assert len(quoted) <= PENDING_QUOTE_CHARS
+
+
+def test_the_words_of_each_text_part_stay_apart():
+    from src.agents.mid_turn import _quoted
+
+    message = HumanMessage(
+        content=[{"type": "text", "text": "And"}, {"type": "text", "text": "this"}]
+    )
+
+    assert _quoted(message) == "And this"
+
+
+@pytest.mark.parametrize("count, bound", [(1, 300), (5, 300), (6, 250), (20, 80)])
+def test_the_quotes_of_one_note_share_a_budget(count, bound):
+    history = [HumanMessage("word " * 200, id=f"m{n}") for n in range(count)]
+    registry = TurnSlipped()
+    # The first message is the turn's question, unless it is the only one.
+    registry.add(history[1:] or history)
+
+    def notes():
+        enter_turn(registry)
+        return pending_notes(history)
+
+    ((_index, note),) = contextvars.copy_context().run(notes)
+
+    quotes = [line for line in note.splitlines() if line[:1].isdigit()]
+    assert len(quotes) == count
+    for quote in quotes:
+        words = quote.removesuffix("]").split(". ", 1)[1]
+        assert bound - len("word ") < len(words) <= bound

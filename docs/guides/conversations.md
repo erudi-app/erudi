@@ -511,6 +511,32 @@ For families whose markers the server parser does not know, the runner's `ThinkS
 `<think>...</think>` that slips through still becomes `thinking` events instead of leaking into the
 answer.
 
+### A model that cannot stop calling tools
+
+Tools run when the model's completion ends, and some models never end it: Qwen2.5 14B writes a valid
+`web_search` call, then the same calls again and again. The chat client bounds the tool calls of one
+completion while they stream (`backend/src/agents/tool_call_bound.py`). It stops reading, and closes
+the request so the server stops generating, on a call already made in the completion (same tool, same
+arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters. The
+complete calls received before the cut run, and the turn goes on with their results. With none to run,
+the turn ends on the last tool result, else on the `loop_limit` line. mlx_vlm.server reports its calls
+once the generation is over: the excess ones are dropped and nothing is cut.
+
+A call is handed on once its arguments are complete JSON, so the bound never runs a call it cut
+half-written. A call the server itself leaves unfinished (the completion reaches its token cap, or
+the model starts the next call) is handed on as written, as the stock client does, and LangChain
+repairs or rejects its arguments.
+
+An answer that opens with a tool call written as text, naming a tool the turn offers, is read as that
+call: closed by `</tool_call>` (`{"name": "web_search", ...}</tool_call>`, the request then closed),
+or ending the completion when the model stops right after it. Only an answer that opens with
+`{"name"` (after blanks and the token Qwen2.5 writes for `<tool_call>`) is held back while the client
+waits to see which it is, and only until the value of `"name"` can no longer be an offered tool's
+(`{"name": "Ada Lovelace", ...}` streams from its name on). A JSON answer whose `"name"` is an offered
+tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to 4,000 characters, and
+a Stop during that hold loses it; any other text, JSON included, streams as it comes and is the
+answer, untouched.
+
 ### How much the model may think: reasoning effort
 
 A conversation carries a reasoning effort — one of `none`, `low`, `medium`, `high`, `xhigh` — that
@@ -672,7 +698,7 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `summary_failed` | `prompt_tokens`, `context_tokens` | The summary that would make room failed or was rejected, and the request does not fit; suggests a new conversation or Compact in the conversation's settings |
 | `prefill_timeout` | `minutes` | No first token within the budget |
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
-| `loop_limit` | — | The tool-loop limit, with no tool result to fall back to |
+| `loop_limit` | — | The tool-loop limit, or a tool call whose arguments never end, with no tool result to fall back to |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
 | `empty_answer_stop` | — | The turn closed without an answer (a normal answer, not red) |
@@ -1292,16 +1318,27 @@ has no boundary: its queued messages wait for its end and run as their own turns
 - **What the answer covers.** The question and every message that slipped in, except what a later
   message corrects or cancels. The requests of that turn carry a note after the last slipped
   message (`pending_notes` in `backend/src/agents/mid_turn.py`, added by
-  `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet and
-  quotes what each message says, whole and on one line (`message_words` in
-  `backend/src/agents/language.py`: never the text of a document, a code block or a quoted line;
-  at most 300 characters each, cut between two words). Without it a model reads the last message
+  `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet, has
+  the model first decide, for each one, whether a later message drops, corrects or replaces it
+  (naming the ways people say so in French and English: "laisse tomber", "oublie", "plutot",
+  "en fait non", "je voulais dire", "never mind", "instead"), then answer only the ones still
+  wanted, one after the other, and say nothing of the dropped ones; a second question that is
+  unrelated or an addition ("Et au passage...", "Also...") is answered with the first. It
+  quotes what each message says, on one line (`message_words` in
+  `backend/src/agents/language.py`: never the text of a document, a code block or a quoted line).
+  A message that holds nothing else, such as a lone code block, is quoted with all it holds
+  besides its documents. The quotes share 1500 characters: each one gets an equal part, at most
+  300 and at least 80 (so from 19 messages on they add up to more than 1500), and is cut between
+  two words. Without it a model reads the last message
   alone as its question and drops the one the turn started with. The note is in the request only:
   not in the thread, not in the stream, not in a later turn. It stays after the same message while
   the turn calls more tools, and moves when another message slips in. When a request ends with the
   result of a tool called since, a reminder closes that result: the same list, to be read in
-  order, leaving out a message that a later one cancels or corrects. Without it the model answers
-  what it searched for last and forgets the rest. In a search result, which ends with its
+  order, with the same decision for each message before the answer to every one still wanted.
+  Without it the model answers what it searched for last and forgets the rest. Told only to
+  answer every message unless one cancels the others, a small model answers a question the user
+  dropped in passing ("laisse tomber le bitcoin, dis-moi plutôt...") even when its thinking says
+  it should not; the decision asked first is what makes it leave that question out. In a search result, which ends with its
   answer-language line, the reminder goes just before that line, so the line stays the last thing
   the model reads (the spot small models honour, see
   [Knowledge Base](knowledge_base.md)). The reminder follows the newest result at every hop: from
@@ -3017,6 +3054,91 @@ On a Knowledge Base assistant's agentic turn, a `web_search` call made before th
 documents searches the Knowledge Base first with the same query, and the call's result carries both
 (see [Knowledge Base](knowledge_base.md#with-web-search-on-the-documents-first)). The trace shows
 the model's one `web_search` call and its one result.
+
+### The language of the answer after a search
+
+A search result ends with a line that says which language to answer in ("Answer in English.",
+"Réponds en français."). It follows the user's own words, never the query the model searched with: a
+few keywords are often detected as another language (`turn_question` in
+`backend/src/agents/tools.py`).
+
+Every user message of the conversation is read, newest first, and the latest one that tells
+decides, by asking for a language or by being in a known one; attachments, code, URLs, quoted lines
+and a pasted text following an instruction line do not count. A question too short to tell ("E12?")
+follows the earlier messages; when none tells, the line is the generic "Answer in the same language
+as the user's question.". An earlier request for the answers' language lasts over later messages
+("À partir de maintenant, réponds-moi en anglais", "answer in French", "In English, please.",
+"请用英语回答", or any request saying "from now on", "désormais", "toujours"); a request with
+something to translate or write is done with its turn ("Translate into French: good morning", then
+an English question, then "bitcoin price today": English).
+
+The classifier alone is confidently wrong on keywords and names ("Bordeaux wine regions" is French
+at 0.99999, "Bosch dishwasher error" German), so `question_language` in
+`backend/src/agents/language.py` reads the function words of the text first ("the", "de", "como"),
+compared without accents, with the attachments, code, URLs ("https://www.bbc.com" holds Portuguese
+"com"), quoted lines and quoted words ("Que veut dire 'out of memory' ?") left out:
+
+- the language with the most of them is the text's, an English request verb opening the text
+  ("Explain quantum computing simply") counting as one; anywhere else such a verb is a word French
+  and Spanish speakers use as is ("Trier une list Python", "Tu peux m'aider please ?");
+- on a tie, the one language whose function word opens the text wins: a title or a place in it sways
+  the classifier ("Who wrote Les Misérables?", "Is Le Monde a reliable source?"); else the confident
+  classifier settles it (French and Spanish share "tu", "me", "la", "un", "a");
+- a confident language without a word list (Danish, Russian, Chinese) is believed in a text of eight
+  words or more, or written in another script than Latin;
+- a single function word does not decide against the classifier when it places the text in a
+  language outside the table ("Co to jest E47?" is not English for its "to"): that language when the
+  classifier is sure of it (the generic line), nothing otherwise;
+- with no function word at all, the classifier is believed for English and for a text of two words
+  or more holding an accented or non-Latin letter ("remboursement vol annulé"); unaccented keywords
+  in another language ("rimborso volo cancellato") tell nothing, since the classifier is as sure of
+  English names;
+- a language without a name in the app's table (Albanian for "Ça marche pas", Breton) is noise.
+
+`backend/tests/fixtures/answer_language_corpus.json` holds everyday questions in seven languages
+(the Spanish ones half typed without accents), questions written to break these rules (English words,
+product names and URLs in French, foreign titles in English, unaccented Spanish), keyword queries, and
+messages that ask for an answer language or name one without asking. `test_answer_language.py`
+requires, in every language, at least as many right answers as the classifier alone, never a wrong
+language where the classifier alone is right, every French and English sentence right, no French or
+English question given another language but the three listed in `known_misses` (wrong with the
+classifier alone too), no keyword query given a wrong language, and every message of the requests
+read as it is listed.
+
+When a message asks for a language, the line is "Answer in the language the user asked for, or else
+in the language of their question.". A request verb opens its clause, possibly after "now",
+"please", "can you", "tu peux", "and", or a pronoun ("Tu peux me répondre en anglais ?"), and the
+language closes it or is followed by courtesy, "from now on", or what the request goes on with ("in
+German for this job"), never by a noun it qualifies ("in Portuguese culture"). The verbs
+(`_REQUEST_KINDS`):
+
+- answer, reply, speak, continue ("Réponds en anglais", "¿Puedes responder en inglés?"): the
+  request lasts;
+- say and tell, with the matter at hand as object ("Say it in Spanish", "Dis-moi en anglais"): it
+  lasts;
+- translate, to or into a language ("Translate this to Spanish", "Tradúcelo al inglés"), and write,
+  rewrite, summarize, give, make ("Write a cover letter in German", "Fais-moi un résumé en anglais"):
+  done with its turn;
+- want, with a word or two ("Je voudrais la réponse en anglais", never "I want to learn to speak in
+  German"): done with its turn;
+- explain, with the matter at hand as object ("Explique-moi ça en anglais"): with a noun, the
+  language is what is explained ("Can you explain the subjunctive in Spanish?" asks about Spanish
+  grammar, in English). Done with its turn.
+
+A clause that is only the request ("In French, please.", "Et en anglais ?") lasts. In Chinese, 用 and
+a language before an answer verb ("用中文回答") lasts, before a writing verb or after 翻译成 / 翻译为 /
+换成 it is done with its turn; a question about doing something in a language asks for nothing
+("怎么用英语写简历？", "用英语写邮件有什么技巧？", "用英语怎么说谢谢？").
+
+A question form asks for nothing, since no request verb opens it: "How do I reply in German to a
+formal email?", "Comment répondre à un mail en anglais ?", "I'm learning to write in Spanish". What
+a writing verb opening the request writes is in that language ("Write the word cat in Spanish"). A
+request inside a pasted text following an instruction and a colon ("Résume ce mail : Hi team,
+please reply in English…") does not count once the pasted text is clearly longer than the
+instruction, but the first clause after a label does ("Question : réponds en anglais, …", "Note:
+reply in French."). Only the first and the last 1,000 characters of a message are searched. A
+systematic Knowledge Base turn, which has no search tool, builds its line from the question alone,
+by the same rules: an earlier request does not last there.
 
 ### Search results in later turns
 

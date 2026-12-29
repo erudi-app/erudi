@@ -35,10 +35,10 @@ def _ctx(**kw):
 
 
 def _runtime(ctx):
-    # The tool only reads ``runtime.context`` — a namespace stands in for
-    # ToolRuntime in direct-coroutine unit tests (the full agent round trip
-    # is covered in test_agent_runner.py).
-    return SimpleNamespace(context=ctx)
+    # The tool only reads ``runtime.context`` and ``runtime.state`` — a
+    # namespace stands in for ToolRuntime in direct-coroutine unit tests (the
+    # full agent round trip is covered in test_agent_runner.py).
+    return SimpleNamespace(context=ctx, state={"messages": []})
 
 
 _RESULTS = [

@@ -258,7 +258,8 @@ them, so the order is enforced in the agent loop (`_KbBeforeWebMiddleware`,
 searched the Knowledge Base yet, the Knowledge Base is searched first with the same query, then the
 web search runs, and the model's `web_search` call gets one result holding both: the document
 excerpts, then the web results, then a single instruction — answer from the documents when they
-contain the answer, use the web for the rest and cite its URLs — and the answer-language line last.
+contain the answer, use the web for the rest and cite its URLs — and the answer-language line last
+(see [The language of the answer after a search](conversations.md#the-language-of-the-answer-after-a-search)).
 Neither tool's own instructions are repeated in it. A search that finds nothing or fails is said in
 its place ("No relevant excerpts were found…", "The knowledge base could not be searched right
 now.", `Error during Web Search: …`), and the other result is still delivered. `backend.log` shows

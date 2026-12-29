@@ -143,43 +143,78 @@ def bounds_a_turn(message: Any) -> bool:
 # turn, in that turn's requests only (``pending_notes``): without it, it takes
 # that message alone as its question and drops the one the turn started with.
 # In the user's voice; ASCII, addressed to the model.
+#
+# A message often drops an earlier one in passing ("laisse tomber le bitcoin,
+# dis-moi plutot..."), and a small model told to answer them all still answers
+# the dropped one, even when its thinking says it should not. Measured on
+# Qwen3 4B (MLX, thinking on, #909), a note saying "if this message cancels
+# them, do only what it says, otherwise answer all of these" left the dropped
+# question out in 18 turns of 60 (loose cancels and corrections), this one in
+# 52, with no fewer unrelated second questions answered. Both notes have it decide,
+# for each message, whether a later one drops, corrects or replaces it, first,
+# with the ways people say so in French and English (``DROP_CUES``), then
+# answer only the ones still wanted: an unrelated second question or an
+# addition ("Et au passage...", "Also...") is still answered with the first.
+DROP_CUES = (
+    '("laisse tomber", "oublie", "plutot", "en fait non", "je voulais dire", '
+    '"never mind", "instead")'
+)
 PENDING_NOTE_OPENING = "[You have not answered my earlier messages yet."
 PENDING_NOTE = (
-    PENDING_NOTE_OPENING + " If this message cancels, corrects or replaces them, do only "
-    "what this message says. Otherwise answer all of these, one after the other, and "
-    "search again for what the results above do not cover:\n{messages}]"
+    PENDING_NOTE_OPENING + " First decide, for each one, whether a later message drops, "
+    "corrects or replaces it " + DROP_CUES + ". Then answer only the ones I still want, "
+    "one after the other, searching again for what the results above do not cover, and "
+    "say nothing about the dropped ones:\n{messages}]"
 )
 # What it reads after the result of a search made since then: that result comes
 # after the note, and the model answers what it searched for alone. At the end
 # of the request, before the result's answer-language line when it has one:
 # that line stays last, the spot small models honour. A reminder that only
 # names the messages without an answer makes it answer a question the user
-# cancelled: this one has it read them in order first.
+# cancelled: this one has it read them in order and decide first.
 PENDING_REMINDER_OPENING = "[Before you answer, read my messages in order:"
 PENDING_REMINDER = (
-    PENDING_REMINDER_OPENING + "\n{messages}\nIf a later one cancels or corrects an earlier "
-    "one, say nothing about the earlier one. Answer every other one now.]"
+    PENDING_REMINDER_OPENING + "\n{messages}\nFor each one, decide whether a later message "
+    "drops, corrects or replaces it " + DROP_CUES + ". Answer now every one I still want, "
+    "and say nothing about the dropped ones.]"
 )
 # How much of a message the notes quote, at most, ellipsis included: enough
 # to name it, the message itself is in the request.
 PENDING_QUOTE_CHARS = 300
+# What the quotes of one note share: each gets an equal part of it, at most
+# ``PENDING_QUOTE_CHARS`` and at least ``PENDING_QUOTE_FLOOR``, under which a
+# quote no longer names its message (so very many messages exceed the total).
+PENDING_QUOTES_CHARS = 1500
+PENDING_QUOTE_FLOOR = 80
 _ELLIPSIS = "..."
-# A message without words of its own (an image, a document) in that list.
+# A message without text of its own (an image, a document) in that list.
 NO_WORDS = "(what I attached)"
 
 
-def _quoted(message: Any) -> str:
-    """What ``message`` says (``language.message_words``: no document, no
-    code block), on one line and bounded to ``PENDING_QUOTE_CHARS``, ellipsis
-    included, cut between two words when it has a space to cut at; ``""``
-    when it holds no words."""
-    from src.agents.language import message_words
-    from src.agents.token_accounting import message_text
+def _parts_text(message: Any) -> str:
+    """The text of ``message``'s content, each part on a line of its own: the
+    words of two parts stay apart, and what ``message_words`` reads line by
+    line (a quoted line) still starts one."""
+    content = message.content
+    if isinstance(content, str):
+        return content
+    parts = (p if isinstance(p, str) else p.get("text") for p in content)
+    return "\n".join(p for p in parts if isinstance(p, str))
 
-    words = message_words(message_text(message))
-    if len(words) <= PENDING_QUOTE_CHARS:
+
+def _quoted(message: Any, limit: int = PENDING_QUOTE_CHARS) -> str:
+    """What ``message`` says (``language.message_words``: no document, no
+    code block, no quoted line), or, when that leaves nothing, all it holds
+    besides its documents (a message that is only a code block); on one line
+    and bounded to ``limit`` characters, ellipsis included, cut between two
+    words when it has a space to cut at; ``""`` when it holds no text."""
+    from src.agents.language import message_words, without_attachments
+
+    text = _parts_text(message)
+    words = message_words(text) or " ".join(without_attachments(text).split())
+    if len(words) <= limit:
         return words
-    head = words[: PENDING_QUOTE_CHARS - len(_ELLIPSIS) + 1]
+    head = words[: limit - len(_ELLIPSIS) + 1]
     cut = head.rfind(" ")
     head = head[:cut] if cut > 0 else head[:-1]
     return head.rstrip() + _ELLIPSIS
@@ -206,7 +241,8 @@ def pending_notes(messages: List[Any]) -> List[tuple[int, str]]:
         return []
     question = [m for m in messages[: slipped[0]] if bounds_a_turn(m)][-1:]
     pending = [*question, *(messages[i] for i in slipped)]
-    named = "\n".join(f"{n}. {_quoted(m) or NO_WORDS}" for n, m in enumerate(pending, 1))
+    limit = max(PENDING_QUOTE_FLOOR, min(PENDING_QUOTE_CHARS, PENDING_QUOTES_CHARS // len(pending)))
+    named = "\n".join(f"{n}. {_quoted(m, limit) or NO_WORDS}" for n, m in enumerate(pending, 1))
     notes = [(slipped[-1], PENDING_NOTE.replace("{messages}", named))]
     if getattr(messages[-1], "type", None) == "tool":
         notes.append((len(messages) - 1, PENDING_REMINDER.replace("{messages}", named)))

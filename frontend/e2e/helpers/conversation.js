@@ -89,7 +89,8 @@ const textOf = (content) =>
 export function carrierText(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const [text] = textOf(messages[i].content).split(PENDING_NOTE_OPENING);
+    const [head, ...note] = textOf(messages[i].content).split(PENDING_NOTE_OPENING);
+    const text = note.length ? head.trimEnd() : head;
     if (messages[i].role === "user" && text.includes("[MOCK:")) return text;
   }
   return null;
