@@ -406,16 +406,19 @@
         "decided_by": "character varying(16)",
         "id": "character varying(36) not null",
         "message_id": "character varying(128) not null",
+        "position": "integer not null default 0",
         "reason": "text",
         "status": "character varying(12) not null",
         "tool_call_id": "character varying(128) not null",
         "tool_key": "character varying(64) not null",
-        "tool_name": "character varying(128) not null"
+        "tool_name": "character varying(128) not null",
+        "user_message_id": "integer"
       },
       "constraints": {
         "tool_approvals_assistant_message_id_fkey": "FOREIGN KEY (assistant_message_id) REFERENCES public.messages(id) ON DELETE SET NULL",
         "tool_approvals_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
-        "tool_approvals_pkey": "PRIMARY KEY (id)"
+        "tool_approvals_pkey": "PRIMARY KEY (id)",
+        "tool_approvals_user_message_id_fkey": "FOREIGN KEY (user_message_id) REFERENCES public.messages(id) ON DELETE SET NULL"
       },
       "indexes": {
         "ix_tool_approvals_approval_id": "CREATE INDEX ix_tool_approvals_approval_id ON public.tool_approvals USING btree (approval_id)",

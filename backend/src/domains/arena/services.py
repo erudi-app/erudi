@@ -47,9 +47,9 @@ from src.domains.llms.conversation_defaults import read_conversation_defaults
 from src.domains.llms.repository import detect_supports_vision
 from src.domains.user_settings.repository import User_Settings_Repository
 from src.domains.permissions.repository import PermissionRepository
-from src.agents.permissions import refused_tool_names
+from src.agents.permissions import kb_retrieval_refused, refused_tool_names
 from src.domains.arena.schemas import ArenaQueryPayload
-from src.domains.conversations.services import build_stream_error_event
+from src.domains.conversations.services import _no_kb_retrieval, build_stream_error_event
 from src.entities.Llm import Llm
 from src.core.exceptions import (
     EmbeddingModelMissingException,
@@ -183,7 +183,13 @@ class ArenaService:
             plan_turn,
             llm,
             question=payload.question,
-            retrieve=lambda: self._retrieve_kb_excerpts(llm, payload.question, strategy),
+            # A Refuse rule on the knowledge base also stops its systematic
+            # retrieval (#902).
+            retrieve=(
+                _no_kb_retrieval
+                if kb_retrieval_refused({}, global_rules)
+                else lambda: self._retrieve_kb_excerpts(llm, payload.question, strategy)
+            ),
             custom_prompt=payload.custom_prompt,
             web_search_enabled=web_search_enabled,
             effort_section=effort_plan.prompt_section,

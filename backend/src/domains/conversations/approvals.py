@@ -38,6 +38,7 @@ from src.entities.Message import Message
 from src.entities.ToolApproval import (
     APPROVAL_APPROVED,
     APPROVAL_INTERRUPTED,
+    APPROVAL_PENDING,
     APPROVAL_REFUSED,
     APPROVAL_SUPERSEDED,
 )
@@ -63,6 +64,9 @@ CAUSE_COMPACTION = "compaction"
 CAUSE_NEW_MESSAGE = "new_message"
 CAUSE_QUIT = "quit"
 CAUSE_SUPERSEDED = "superseded"
+# A resumed step whose tools the conversation no longer offers (its web
+# search was switched off while the card waited): never a user's refusal.
+CAUSE_UNAVAILABLE = "unavailable"
 SETTLE_RESULTS = {
     CAUSE_STOP: "Refused by the user: the user stopped the request.",
     CAUSE_MODEL_CHANGE: "Refused: the model was changed while this request waited.",
@@ -70,6 +74,7 @@ SETTLE_RESULTS = {
     CAUSE_COMPACTION: "Refused: the conversation was compacted while this request waited.",
     CAUSE_NEW_MESSAGE: "Refused: a new message was sent while this request waited.",
     CAUSE_QUIT: "[Request interrupted: Erudi was closed while this request waited.]",
+    CAUSE_UNAVAILABLE: "Not run: this tool is no longer offered in this conversation.",
 }
 
 # The answer to a card, as the route takes it: the row status, and the rule
@@ -149,7 +154,15 @@ def _flip(db, conversation_id, status, by, approval_id=None, reason=None) -> lis
 def answer(db, conversation_id: int, approval_id: str, decision: str, reason: Optional[str]):
     """Flip the card's pending rows for its answer and write the rule it
     asks for, in one transaction (committed here). Returns what was
-    flipped; raises the 409 when nothing waited."""
+    flipped; raises the 409 when nothing waited.
+
+    The rule ("In this conversation", "Always allow") is written only for a
+    key that can hold one: a row exists only for a tool the turn offered
+    (the permission step records nothing else), and its key must be a valid
+    rule key (``is_tool_key``); a key that is not gets the one-time answer
+    alone, never a 400 after the flip."""
+    from src.agents.permissions import is_tool_key
+
     status, scope = DECISIONS[decision]
     reason = (reason or "").strip() or None if status == APPROVAL_REFUSED else None
     repo = PermissionRepository(db)
@@ -161,7 +174,7 @@ def answer(db, conversation_id: int, approval_id: str, decision: str, reason: Op
             db.rollback()
             raise not_pending_conflict()
         if scope in ("conversation", "always"):
-            for key in sorted({row.tool_key for row in flipped}):
+            for key in sorted({row.tool_key for row in flipped if is_tool_key(row.tool_key)}):
                 repo.set_rule(conversation_id if scope == "conversation" else None, key, "allow")
         db.commit()
     except Exception:
@@ -195,17 +208,82 @@ def _mark_answer(db, answer_id: Optional[int], event: dict) -> None:
     row.trace = [*(row.trace or []), event]
 
 
-def mark_interrupted(db, answer_ids, approval_id: str) -> None:
-    """Mark the answer rows of a card whose paused step is gone (a resume
-    that never ran) as interrupted, and commit."""
-    event = decision_event(approval_id, "interrupted", CAUSE_SUPERSEDED)
+def close_lost(db, conversation_id: int, approval_id: str) -> None:
+    """Close a waiting card whose paused step is no longer in the thread
+    (nothing left to resume): its rows ``interrupted``, its answer row
+    marked, committed."""
     try:
-        for answer_id in answer_ids:
+        flipped = _flip(db, conversation_id, APPROVAL_INTERRUPTED, CAUSE_SUPERSEDED, approval_id)
+        event = decision_event(approval_id, "interrupted", CAUSE_SUPERSEDED)
+        for answer_id in {row.assistant_message_id for row in flipped}:
             _mark_answer(db, answer_id, event)
         db.commit()
     except Exception:
         db.rollback()
         raise
+
+
+def mark_if_settled(db, conversation_id: int, approval_id: str, answer_id: int) -> bool:
+    """The paused turn wrote its answer row (pending line) after a gesture
+    settled its card: the settle found no row to mark then, so the row is
+    marked here, from the card's rows. Returns whether it was; committed."""
+    rows = PermissionRepository(db).approval_rows(conversation_id, approval_id)
+    if not rows or any(row.status == APPROVAL_PENDING for row in rows):
+        return False
+    settled = next((r for r in rows if r.decided_by not in (None, "rule", "user")), None)
+    if settled is None:
+        return False
+    try:
+        row = db.get(Message, answer_id)
+        if row is None or APPROVAL_PENDING_MESSAGE not in (row.content or ""):
+            return False
+        _mark_answer(
+            db,
+            answer_id,
+            decision_event(
+                approval_id,
+                "interrupted" if settled.status == APPROVAL_INTERRUPTED else "refused",
+                settled.decided_by,
+            ),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return True
+
+
+def mark_answer_interrupted(db, answer_id: int, event: dict) -> bool:
+    """Mark a paused answer row interrupted (its pending line replaced, the
+    event appended) when it still holds the pending line; committed.
+    Returns whether it did."""
+    try:
+        row = db.get(Message, answer_id)
+        if row is None or APPROVAL_PENDING_MESSAGE not in (row.content or ""):
+            db.rollback()
+            return False
+        _mark_answer(db, answer_id, event)
+        db.commit()
+        return True
+    except Exception:
+        db.rollback()
+        raise
+
+
+def has_pending(db, conversation_id: int, approval_id: Optional[str] = None) -> bool:
+    """Whether a card waits in the conversation (``approval_id`` when given)."""
+    return any(
+        approval_id is None or row.approval_id == approval_id
+        for row in PermissionRepository(db).pending(conversation_id)
+    )
+
+
+def needs_settle(db, conversation_id: int) -> bool:
+    """Whether a new message may find something to settle, read cheaply
+    before any thread read: a card waits, or the conversation's last row is
+    the answer of a card (a resume that never ended may have left its step
+    open). Every other send skips the settle."""
+    return PermissionRepository(db).may_hold_open_step(conversation_id)
 
 
 async def settle(

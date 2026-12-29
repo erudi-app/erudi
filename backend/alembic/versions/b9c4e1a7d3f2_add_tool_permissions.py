@@ -8,9 +8,9 @@ one applies), the rules (``permission_rules``: a NULL conversation for a
 global rule; one rule per key and level, two partial unique indexes) and the
 calls a paused turn holds (``tool_approvals``, one row per call of a step
 that asked, keyed by its conversation, the thread's AI message and the
-call's id). Both tables are created empty, and both follow their
-conversation (ON DELETE CASCADE); an approval keeps its answer row as SET
-NULL.
+call's id, with its position in the step). Both tables are created empty,
+and both follow their conversation (ON DELETE CASCADE); an approval keeps
+its answer row and its turn's question row as SET NULL.
 
 Revision ID: b9c4e1a7d3f2
 Revises: d8b3f5a7c2e4
@@ -68,8 +68,10 @@ def upgrade() -> None:
         sa.Column("approval_id", sa.String(length=36), nullable=False),
         sa.Column("conversation_id", sa.Integer(), nullable=False),
         sa.Column("assistant_message_id", sa.Integer(), nullable=True),
+        sa.Column("user_message_id", sa.Integer(), nullable=True),
         sa.Column("message_id", sa.String(length=128), nullable=False),
         sa.Column("tool_call_id", sa.String(length=128), nullable=False),
+        sa.Column("position", sa.Integer(), server_default="0", nullable=False),
         sa.Column("tool_name", sa.String(length=128), nullable=False),
         sa.Column("tool_key", sa.String(length=64), nullable=False),
         sa.Column("args", sa.JSON(), nullable=True),
@@ -80,6 +82,7 @@ def upgrade() -> None:
         sa.Column("decided_at", sa.DateTime(), nullable=True),
         sa.ForeignKeyConstraint(["conversation_id"], ["conversations.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["assistant_message_id"], ["messages.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["user_message_id"], ["messages.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(

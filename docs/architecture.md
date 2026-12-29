@@ -674,9 +674,9 @@ One database, three tenants:
   tool key, global (no conversation) or a conversation's own; only what the user changed is
   stored, a key without a row keeps its default
 - **ToolApproval** — the `tool_approvals` table: each call of a step that asked, under its
-  card's `approval_id`, with its arguments, its status (`pending`, `approved`, `refused`,
-  `interrupted`, `superseded`), who decided and the user's reason; the source of truth of a
-  paused turn
+  card's `approval_id`, with its arguments, its position in the step, its status (`pending`,
+  `approved`, `refused`, `interrupted`, `superseded`), who decided and the user's reason, and
+  the paused turn's answer and question rows; the source of truth of a paused turn
 - **ConversationQueueItem** — the `conversation_queue` table: a message queued behind an answer
   (`queue_id`, conversation_id, position, question, image and attachment paths), deleted with
   its conversation

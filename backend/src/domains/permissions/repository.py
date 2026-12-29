@@ -23,6 +23,7 @@ from src.agents.permissions import (
     RULE_DECISIONS,
     RecordedCall,
     is_tool_key,
+    recorded_id,
 )
 from src.core.exceptions import InvalidInputException
 from src.entities.Conversation import Conversation
@@ -39,6 +40,7 @@ class FlippedApproval:
     tool_call_id: str
     tool_key: str
     assistant_message_id: Optional[int]
+    user_message_id: Optional[int] = None
 
 
 class PermissionRepository:
@@ -132,9 +134,9 @@ class PermissionRepository:
             self.db.query(ToolApproval)
             .filter(
                 ToolApproval.conversation_id == conversation_id,
-                ToolApproval.message_id == message_id,
+                ToolApproval.message_id == recorded_id(message_id),
             )
-            .order_by(ToolApproval.created_at, ToolApproval.id)
+            .order_by(ToolApproval.created_at, ToolApproval.approval_id, ToolApproval.position)
             .all()
         )
 
@@ -142,18 +144,26 @@ class PermissionRepository:
         self, conversation_id: int, message_id: str, calls: Iterable[RecordedCall]
     ) -> str:
         """Record every call of the step of the thread's AI message
-        ``message_id`` under one new approval id, returned."""
+        ``message_id`` under one new approval id, returned. The strings a
+        model wrote are bounded (``recorded_id``) and a call id is recorded
+        once (the step's unique key), so a step never fails to record."""
         approval_id = str(uuid.uuid4())
+        seen: set = set()
         for call in calls:
+            call_id = recorded_id(call.tool_call_id)
+            if call_id in seen:
+                continue
+            seen.add(call_id)
             self.db.add(
                 ToolApproval(
                     id=str(uuid.uuid4()),
                     approval_id=approval_id,
                     conversation_id=conversation_id,
-                    message_id=message_id,
-                    tool_call_id=call.tool_call_id,
-                    tool_name=call.tool_name,
-                    tool_key=call.tool_key,
+                    message_id=recorded_id(message_id),
+                    tool_call_id=call_id,
+                    tool_name=recorded_id(call.tool_name),
+                    tool_key=call.tool_key[:64],
+                    position=call.position,
                     args=call.args,
                     status=call.status,
                     decided_by=call.decided_by,
@@ -171,7 +181,7 @@ class PermissionRepository:
                 ToolApproval.conversation_id == conversation_id,
                 ToolApproval.status == APPROVAL_PENDING,
             )
-            .order_by(ToolApproval.created_at, ToolApproval.id)
+            .order_by(ToolApproval.created_at, ToolApproval.approval_id, ToolApproval.position)
             .all()
         )
 
@@ -182,7 +192,7 @@ class PermissionRepository:
                 ToolApproval.conversation_id == conversation_id,
                 ToolApproval.approval_id == approval_id,
             )
-            .order_by(ToolApproval.created_at, ToolApproval.id)
+            .order_by(ToolApproval.created_at, ToolApproval.approval_id, ToolApproval.position)
             .all()
         )
 
@@ -198,6 +208,43 @@ class PermissionRepository:
                 return set()
             query = query.filter(ToolApproval.conversation_id.in_(ids))
         return {row[0] for row in query.distinct().all()}
+
+    def pending_following_global_mode(self) -> set:
+        """The conversations whose card waits and that follow the global
+        mode (no mode of their own)."""
+        rows = (
+            self.db.query(ToolApproval.conversation_id)
+            .join(Conversation, Conversation.id == ToolApproval.conversation_id)
+            .filter(
+                ToolApproval.status == APPROVAL_PENDING,
+                Conversation.permission_mode.is_(None),
+            )
+            .distinct()
+            .all()
+        )
+        return {row[0] for row in rows}
+
+    def may_hold_open_step(self, conversation_id: int) -> bool:
+        """A card waits in the conversation, or its last message row is the
+        answer row of a card: one query, what a send reads before it pays a
+        thread read (``approvals.needs_settle``)."""
+        from src.entities.Message import Message
+
+        last = (
+            self.db.query(func.max(Message.id))
+            .filter(Message.conversation_id == conversation_id)
+            .scalar_subquery()
+        )
+        hit = (
+            self.db.query(ToolApproval.id)
+            .filter(
+                ToolApproval.conversation_id == conversation_id,
+                (ToolApproval.status == APPROVAL_PENDING)
+                | (ToolApproval.assistant_message_id == last),
+            )
+            .first()
+        )
+        return hit is not None
 
     def flip_pending(
         self,
@@ -224,22 +271,30 @@ class PermissionRepository:
                 ToolApproval.tool_call_id,
                 ToolApproval.tool_key,
                 ToolApproval.assistant_message_id,
+                ToolApproval.user_message_id,
             )
             .execution_options(synchronize_session=False)
         )
         if approval_id is not None:
             statement = statement.where(ToolApproval.approval_id == approval_id)
         rows = self.db.execute(statement).all()
-        return [FlippedApproval(r[0], r[1], r[2], r[3]) for r in rows]
+        return [FlippedApproval(r[0], r[1], r[2], r[3], r[4]) for r in rows]
 
-    def attach_answer(self, conversation_id: int, approval_id: str, answer_id: int) -> None:
-        """Name the paused turn's answer row on the card's rows."""
+    def attach_answer(
+        self,
+        conversation_id: int,
+        approval_id: str,
+        answer_id: int,
+        question_id: Optional[int],
+    ) -> None:
+        """Name the paused turn's answer row and its question on the card's
+        rows."""
         self.db.execute(
             update(ToolApproval)
             .where(
                 ToolApproval.conversation_id == conversation_id,
                 ToolApproval.approval_id == approval_id,
             )
-            .values(assistant_message_id=answer_id)
+            .values(assistant_message_id=answer_id, user_message_id=question_id)
             .execution_options(synchronize_session=False)
         )
