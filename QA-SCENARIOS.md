@@ -25,7 +25,7 @@ non-functional behavior.
 
 **Happy path**
 - [ ] When I launch the app, then I land on the Models screen and my **machine readout** shows (chip name, runtime, unified memory, GPU cores, bandwidth, inference score, and a "Sweet spot" size range).
-- [ ] When at least one base model fits my machine, then a **"Recommended for your machine"** row shows up to 3 fitting models.
+- [ ] When at least one base model fits my computer, then a **"Recommended for your computer"** row shows up to 3 fitting models.
 - [ ] When the catalog is loaded, then the left rail lists each **capability category with a live count** (General, Reasoning, Code, Vision & Multimodal, Math, Medical, Function Calling, Safety) plus Community, and clicking an entry scrolls to it.
 - [ ] When I have downloaded models, then the **Installed** section lists them with Chat / Info / Knowledge Base / Delete actions.
 - [ ] When I click **Download** on a runnable model and confirm, then a progress widget shows percentage, time left, cancel, and collapse; on completion the model appears in Installed.
@@ -34,7 +34,7 @@ non-functional behavior.
 **Edge cases & errors**
 - [ ] When it is my very first launch, then the **Welcome** dialog appears once; on later launches it does not.
 - [ ] When I have no installed models, then the Installed section shows "No models installed yet…" with my recommended size.
-- [ ] When no base model fits my machine, then the "Recommended" section is hidden (not empty).
+- [ ] When no base model fits my computer, then the "Recommended" section is hidden (not empty).
 - [ ] When a model is **not runnable on my hardware**, then its card shows "Not supported on your hardware" and Download is disabled.
 - [ ] *(Apple Silicon)* When I browse the catalog, then **OLMo 2 0425 1B Instruct**, **Internlm2 Chat 1_8b**, **Functiongemma 270M Instruct**, **Deepseek VL 1.3B Chat** and **Deepseek VL 7B Chat** are shown as not supported, with Download disabled; and a by-link download of one of them (`curl -X POST http://127.0.0.1:27182/erudi/llms/download/huggingface -H 'Content-Type: application/json' -d '{"link":"ekryski/OLMo-2-0425-1B-Instruct-4bit"}'`) is refused with a clear message, nothing transferred.
 - [ ] When a model is **gated** (from a Hugging Face search hit), then the card shows a "gated" tag.
@@ -42,7 +42,7 @@ non-functional behavior.
 - [ ] When a model is **under ~4B parameters**, then its card — catalog, explore and installed alike — carries the note that tool use, knowledge-base search and multi-step reasoning are unreliable below ~4B; a 7B or unknown-size card carries no such note.
 - [ ] When I view a model card (catalog, explore, installed or a Hugging Face search hit), then it shows **Published <month year>** in the interface language (for example "Publié en mars 2026" in French), the month the base repo was created for a catalog base model; nothing when the date is unknown (not a broken or wrong date).
 - [ ] When a category carousel has more than 4 models, then a "See all" control expands it to a grid (and back).
-- [ ] When I apply a **size filter** or **"Fits my machine"** and nothing matches, then I see "No models match these filters. Widen the size range or turn off 'Fits my machine'."
+- [ ] When I apply a **size filter** or **"Fits my computer"** and nothing matches, then I see "No models match these filters. Widen the size range or turn off 'Fits my computer'."
 - [ ] When there are no base models at all, then the browse area shows "No base models available" (not a crash).
 - [ ] When I search Hugging Face (for example "qwen") and download a hit whose card shows a size without `~`, then the installed card shows the same size and the same parameter count (Qwen2.5 VL 3B Instruct 4bit: 3.1 GB and 3.8B on both, not "~2.3 GB" on the search card, never "Parameters: Unknown" nor a "Last update: Unknown" line), and `backend.log` has one `HF search sizes: enriched=<n>/<hits> elapsed_ms=<ms> stopped_on_429=False cooldown=False` line for the search.
 - [ ] When a Hugging Face search hit's size cannot be read (offline after the listing, rate-limited, a gated repo), then its card keeps the `~` estimate and the search still lists every hit.

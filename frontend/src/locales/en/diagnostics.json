@@ -2,7 +2,7 @@
   "page": {
     "eyebrow": "Support",
     "title": "Diagnostics",
-    "description": "What this machine is running and the recent errors it recorded. Everything here is read on your computer; the app sends none of it anywhere.",
+    "description": "What this computer is running and the recent errors it recorded. Everything here is read on your computer; the app sends none of it anywhere.",
     "note": "If you report a problem, this is what to send: it tells your setup apart from someone else's."
   },
   "environment": {

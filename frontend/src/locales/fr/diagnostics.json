@@ -2,7 +2,7 @@
   "page": {
     "eyebrow": "Assistance",
     "title": "Diagnostic",
-    "description": "Ce que fait tourner cette machine et les erreurs récentes qu'elle a enregistrées. Tout est lu sur votre ordinateur ; l'application n'en envoie rien nulle part.",
+    "description": "Ce que fait tourner cet ordinateur et les erreurs récentes qu'il a enregistrées. Tout est lu sur votre ordinateur ; l'application n'en envoie rien nulle part.",
     "note": "Si vous signalez un problème, c'est ce qu'il faut envoyer : cela distingue votre configuration d'une autre."
   },
   "environment": {

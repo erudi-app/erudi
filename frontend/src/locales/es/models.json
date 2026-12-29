@@ -1,5 +1,5 @@
 {
-  "smallModelNote": "Modelo muy pequeño: adecuado para chats rápidos y equipos modestos; el uso de herramientas, la búsqueda en la base de conocimiento y el razonamiento en varios pasos no son fiables por debajo de ~{{threshold}}B.",
+  "smallModelNote": "Modelo muy pequeño: adecuado para chats rápidos y ordenadores modestos; el uso de herramientas, la búsqueda en la base de conocimiento y el razonamiento en varios pasos no son fiables por debajo de ~{{threshold}}B.",
   "categories": {
     "general": "General",
     "reasoning": "Razonamiento",
@@ -29,7 +29,7 @@
   },
   "filters": {
     "sizeLabel": "tamaño",
-    "fitsMyMachine": "Compatible con mi equipo"
+    "fitsMyMachine": "Compatible con mi ordenador"
   },
   "card": {
     "addTitle": "Añadir un modelo",
@@ -84,7 +84,7 @@
   },
   "machine": {
     "readingHardware": "leyendo el hardware…",
-    "yourMachine": "Tu equipo",
+    "yourMachine": "Tu ordenador",
     "runtime": "Motor {{backend}}",
     "catchphrase": {
       "excellent": "Una auténtica bestia. Sin límites.",
@@ -116,7 +116,7 @@
   },
   "search": {
     "title": "Buscar en Hugging Face",
-    "description": "Ve más allá de la lista seleccionada. Buscamos entre todos los modelos compatibles con tu motor y los ordenamos según lo bien que se ajustan a tu equipo.",
+    "description": "Ve más allá de la lista seleccionada. Buscamos entre todos los modelos compatibles con tu motor y los ordenamos según lo bien que se ajustan a tu ordenador.",
     "placeholder": "Prueba «qwen coder», «un modelo pequeño», «visión»…",
     "searching": "Buscando…",
     "tryLabel": "prueba",

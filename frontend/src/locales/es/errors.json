@@ -144,14 +144,14 @@
     "codes": {
       "computeCapabilityTooLow": {
         "title": "Esta tarjeta gráfica es demasiado antigua para el modo GPU",
-        "detail": "La tarjeta gráfica NVIDIA de este equipo es más antigua que la más antigua que admite el modo GPU de Erudi, así que no puede ejecutar modelos en la GPU.",
+        "detail": "La tarjeta gráfica NVIDIA de este ordenador es más antigua que la más antigua que admite el modo GPU de Erudi, así que no puede ejecutar modelos en la GPU.",
         "detailWithCapability": "{{gpu}} es una tarjeta de capacidad de cálculo {{capability}}. El modo GPU de Erudi necesita 5.0 o posterior, y ninguna actualización del controlador lo cambia.",
         "hint": "Ejecuta Erudi en el procesador. Es más lento, pero todas las funciones funcionan."
       },
       "driverTooOld": {
         "title": "El controlador NVIDIA es demasiado antiguo para el modo GPU",
-        "detail": "El modo GPU de Erudi necesita un controlador NVIDIA más reciente que el instalado en este equipo.",
-        "detailWithVersions": "{{gpu}} necesita un controlador NVIDIA que ofrezca CUDA {{required}} o posterior. Este equipo indica CUDA {{driver}}.",
+        "detail": "El modo GPU de Erudi necesita un controlador NVIDIA más reciente que el instalado en este ordenador.",
+        "detailWithVersions": "{{gpu}} necesita un controlador NVIDIA que ofrezca CUDA {{required}} o posterior. Este ordenador indica CUDA {{driver}}.",
         "hint": "Actualizar el controlador NVIDIA es la solución. Ejecutar en el procesador es la alternativa mientras tanto."
       },
       "outOfMemory": {
@@ -166,7 +166,7 @@
       }
     },
     "modal": {
-      "yourGpu": "La tarjeta gráfica de este equipo",
+      "yourGpu": "La tarjeta gráfica de este ordenador",
       "facts": "Lo que Erudi ha detectado",
       "gpuLabel": "Tarjeta gráfica",
       "computeCapabilityLabel": "Capacidad de cálculo",

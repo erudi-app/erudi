@@ -5,7 +5,7 @@
   "webSearch": {
     "title": "Recherche web",
     "description": "Définit si la recherche web démarre activée ou désactivée pour les nouvelles conversations, sur chaque modèle sans valeurs par défaut enregistrées. Chaque conversation conserve ensuite son propre interrupteur de recherche web dans ses réglages, donc modifier ce réglage n'affecte jamais une conversation déjà existante.",
-    "note": "Désactivée par défaut. Quand un modèle compatible avec les outils décide de chercher, la requête recherchée est envoyée à des moteurs de recherche externes — rien d'autre ne quitte votre machine.",
+    "note": "Désactivée par défaut. Quand un modèle compatible avec les outils décide de chercher, la requête recherchée est envoyée à des moteurs de recherche externes — rien d'autre ne quitte votre ordinateur.",
     "toggleLabel": "Recherche web"
   },
   "reasoningEffort": {
@@ -81,7 +81,7 @@
     "selectLabel": "Langue de l'application"
   },
   "privacy": {
-    "title": "Ce qui quitte votre machine",
+    "title": "Ce qui quitte votre ordinateur",
     "description": "Les modèles tournent sur cet ordinateur et vos conversations et documents y restent. La page liste chaque requête réseau que l'application peut faire, quand elle a lieu, et le code qui le prouve.",
     "note": "S'ouvre dans votre navigateur.",
     "linkLabel": "Lire la page"

@@ -91,3 +91,27 @@ describe("translation catalogs", () => {
     });
   }
 });
+
+// Vocabulary (docs/i18n.md, "Vocabulary"). A new legitimate use of one of
+// these words (a machine that is not the user's computer, "machine learning")
+// is excluded here by its key, with the reason.
+const allLeaves = (lang) =>
+  NAMESPACES.flatMap((ns) =>
+    Object.entries(flatten(resources[lang][ns])).map(([key, value]) => [`${ns}:${key}`, value])
+  );
+
+const offenders = (lang, pattern) =>
+  allLeaves(lang)
+    .filter(([, value]) => pattern.test(value))
+    .map(([key]) => key);
+
+describe("vocabulary", () => {
+  it.each([
+    ["en", /\bmachines?\b/i],
+    ["fr", /\bmachines?\b/i],
+    ["es", /máquina|\bmachines?\b/i],
+    ["zh", /机器|\bmachines?\b/i],
+  ])("%s calls the user's computer a computer, never a machine", (lang, pattern) => {
+    expect(offenders(lang, pattern)).toEqual([]);
+  });
+});

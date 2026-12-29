@@ -5,7 +5,7 @@
   "webSearch": {
     "title": "Búsqueda web",
     "description": "Define si la búsqueda web empieza activada o desactivada en las conversaciones nuevas, en cada modelo sin valores predeterminados guardados. Cada conversación conserva después su propio interruptor de búsqueda web en sus ajustes, así que cambiar este ajuste nunca afecta a una conversación ya existente.",
-    "note": "Desactivada por defecto. Cuando un modelo compatible con herramientas decide buscar, la consulta buscada se envía a motores de búsqueda externos; nada más sale de tu equipo.",
+    "note": "Desactivada por defecto. Cuando un modelo compatible con herramientas decide buscar, la consulta buscada se envía a motores de búsqueda externos; nada más sale de tu ordenador.",
     "toggleLabel": "Búsqueda web"
   },
   "reasoningEffort": {
@@ -36,7 +36,7 @@
   "idleUnload": {
     "title": "Liberar el modelo sin uso",
     "description": "Un modelo sin usar sale de la memoria tras este tiempo, lo que la libera para tus otras aplicaciones, y se recarga con tu siguiente mensaje. El tiempo cuenta desde la última respuesta del modelo y se aplica al momento, sin reiniciar Erudi.",
-    "note": "5 minutos por defecto. Nunca mantiene el modelo cargado por mucho tiempo que pase sin usarse; el modelo se libera igualmente cuando a tu equipo le falta memoria, y el botón Liberar de los ajustes de una conversación lo libera siempre que no se esté escribiendo una respuesta. Este tiempo no se aplica al modelo de búsqueda de las bases de conocimiento.",
+    "note": "5 minutos por defecto. Nunca mantiene el modelo cargado por mucho tiempo que pase sin usarse; el modelo se libera igualmente cuando a tu ordenador le falta memoria, y el botón Liberar de los ajustes de una conversación lo libera siempre que no se esté escribiendo una respuesta. Este tiempo no se aplica al modelo de búsqueda de las bases de conocimiento.",
     "selectLabel": "Liberar el modelo sin uso",
     "minutes": "{{minutes}} minutos",
     "never": "Nunca"
@@ -81,7 +81,7 @@
     "selectLabel": "Idioma de la aplicación"
   },
   "privacy": {
-    "title": "Qué sale de tu equipo",
+    "title": "Qué sale de tu ordenador",
     "description": "Los modelos se ejecutan en este ordenador y tus conversaciones y documentos se quedan en él. La página enumera cada solicitud de red que la aplicación puede hacer, cuándo ocurre y el código que lo demuestra.",
     "note": "Se abre en tu navegador.",
     "linkLabel": "Leer la página"
