@@ -14,7 +14,7 @@ All routes are mounted under `/erudi/conversations` on `127.0.0.1:27182`.
 ## Creating a conversation
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/ \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/ \
   -H 'Content-Type: application/json' \
   -d '{"llm_id": 57}'
 ```
@@ -126,7 +126,7 @@ keeps. The interface says what happens and nothing more.
 JSON object per line, no SSE framing.
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/query \
   -H 'Content-Type: application/json' \
   -d '{"question": "What is the capital of France?"}'
 ```
@@ -979,16 +979,16 @@ or streams anything.
 
 ```bash
 # Queue a message (the renderer waits for this answer before it sends the message)
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/queue \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/queue \
   -H 'Content-Type: application/json' \
   -d '{"queue_id": "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00", "question": "And in Spain?"}'
 # → 201 {"queue_id": "0b6f…", "conversation_id": 42, "position": 1, "question": "And in Spain?",
 #        "image_paths": null, "attachments": null, "created_at": "…"}
 
-curl http://127.0.0.1:27182/erudi/conversations/42/queue                    # in queue order
-curl -X PATCH http://127.0.0.1:27182/erudi/conversations/queue/0b6f… \
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/queue                    # in queue order
+curl -X PATCH -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/queue/0b6f… \
   -H 'Content-Type: application/json' -d '{"question": "And in Portugal?"}'
-curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {"deleted": true}
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {"deleted": true}
 ```
 
 - `POST /conversations/{id}/queue` puts the message at the end of the queue (the largest position
@@ -1740,7 +1740,7 @@ the user did not move, so the backend applies the model's saved or recommended v
 ### Generate a title
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/generate_title \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/generate_title \
   -H 'Content-Type: application/json' \
   -d '{"question": "Explain quantum entanglement in simple terms"}'
 ```
@@ -1786,7 +1786,7 @@ and Knowledge Base preparation.
 ### Read messages
 
 ```bash
-curl http://127.0.0.1:27182/erudi/conversations/42/fetch_messages
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/fetch_messages
 ```
 
 Each `MessageResponse` carries `id`, `conversation_id`, `sender` (`user`, `assistant` or `llm`),
@@ -1816,7 +1816,7 @@ turn finishes the truncation.
 ### Search the history
 
 ```bash
-curl 'http://127.0.0.1:27182/erudi/conversations/search?q=zeppelin'
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" 'http://127.0.0.1:27182/erudi/conversations/search?q=zeppelin'
 ```
 
 Returns the conversations (the same rows as `GET /erudi/conversations/`) whose **title** or whose
@@ -1877,7 +1877,7 @@ header has no export button, and `conversationExport.js` throws on one before ca
 ### Update a conversation
 
 ```bash
-curl -X PATCH http://127.0.0.1:27182/erudi/conversations/42 \
+curl -X PATCH -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42 \
   -H 'Content-Type: application/json' \
   -d '{"name": "Physics questions", "temperature": 0.3}'
 ```
@@ -1912,8 +1912,8 @@ is deleted with the model, so a model deleted and downloaded again starts with n
 KB assistant keeps its own values when it is re-bound).
 
 ```bash
-curl http://127.0.0.1:27182/erudi/llms/57/conversation_defaults
-curl -X PUT http://127.0.0.1:27182/erudi/llms/57/conversation_defaults \
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/57/conversation_defaults
+curl -X PUT -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/57/conversation_defaults \
   -H 'Content-Type: application/json' \
   -d '{"reasoning_effort": "high", "temperature": null, "custom_prompt": ""}'
 ```
@@ -1939,10 +1939,10 @@ window bounds them, and a prompt that does not fit gets the overflow answer (see
 Both are POSTs at the collection level, taking the message id in the body:
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/star_message \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/star_message \
   -H 'Content-Type: application/json' -d '{"message_id": 345}'
 
-curl -X POST http://127.0.0.1:27182/erudi/conversations/unstar_message \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/unstar_message \
   -H 'Content-Type: application/json' -d '{"message_id": 345}'
 ```
 
@@ -1961,7 +1961,7 @@ of a long one is not recalled from the star.
 ### Compact a conversation now
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/compact
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/compact
 ```
 
 Summarizes the earlier messages right away (`/compact` in the composer) with the same summary as
@@ -2027,7 +2027,7 @@ first, and a failure no response will carry is logged then.
 ### Context usage
 
 ```bash
-curl http://127.0.0.1:27182/erudi/conversations/42/context
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/context
 ```
 
 What the conversation's **next** request would carry (`/context` in the composer), a snapshot the
@@ -2083,7 +2083,7 @@ model swapped meanwhile never lends its window to the panel.
 ### Take back a turn
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
 → {"removed": true, "title_reset": false}
 ```
 
@@ -2203,7 +2203,7 @@ checkpoints=...`.
 ### Regenerate the answer
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/query \
   -H 'Content-Type: application/json' \
   -d '{"regenerate": true, "regenerate_user_message_id": 311,
        "client_turn_id": "a3d8f0c1-5b2e-4f69-9e7a-0c4b1d2e3f56"}'
@@ -2337,7 +2337,7 @@ N: older checkpoints deleted: ...`), or `Regenerate refused in conversation N:
 ### Edit a message
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/query \
   -H 'Content-Type: application/json' \
   -d '{"edit_of_message_id": 311, "question": "the corrected message",
        "client_turn_id": "0c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f"}'
@@ -2436,7 +2436,7 @@ conversation M: rows_removed=..., thread_messages_removed=...` or `Edit refused 
 ### Delete
 
 ```bash
-curl -X DELETE http://127.0.0.1:27182/erudi/conversations/42
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42
 ```
 
 Permanent. The app's history row aborts the answer the conversation is streaming before it sends

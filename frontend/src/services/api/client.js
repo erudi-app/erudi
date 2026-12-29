@@ -1,5 +1,10 @@
 import { createLogger } from "../../utils/logger";
-import { getApiBaseUrl } from "../../config/api";
+import {
+  SESSION_HEADER,
+  cachedSessionHeaders,
+  getApiBaseUrl,
+  sessionHeaders,
+} from "../../config/api";
 import { truncateValue } from "../../utils/interactionLogger";
 import { reportNetworkFailure, reportNetworkSuccess } from "../../utils/networkStatus";
 import i18n from "../../i18n";
@@ -19,6 +24,41 @@ const nextRequestId = () => {
 };
 
 const BODY_PREVIEW_MAX_CHARS = 500;
+
+/**
+ * The launch's session header (#89, config/api.js): without waiting once the
+ * token is known (or where there is no bridge), so a request made as the page
+ * goes away (`keepalive`) still leaves before it does.
+ * @returns {Promise<Object>|Object}
+ */
+function sessionHeadersFor() {
+  return cachedSessionHeaders() ?? sessionHeaders();
+}
+
+/** A caller's headers (an object or a `Headers`) as a plain object. */
+function plainHeaders(headers) {
+  return typeof Headers !== "undefined" && headers instanceof Headers
+    ? Object.fromEntries(headers.entries())
+    : headers || {};
+}
+
+/**
+ * The request's headers as a plain object: the caller's (an object or a
+ * `Headers`), less any session header of theirs in whatever letter case, then
+ * the launch's session header and the request id. The window's token is the
+ * only one a request carries: a caller's would be joined to it ("forged,
+ * <token>") rather than replaced.
+ * @param {Object|Headers|undefined} callerHeaders
+ * @param {Object} session - `{}` or `{"X-Erudi-Session": token}`.
+ * @param {Object} own - the client's own headers, set last.
+ * @returns {Object}
+ */
+function requestHeaders(callerHeaders, session, own) {
+  const entries = Object.entries(plainHeaders(callerHeaders));
+  const sessionName = SESSION_HEADER.toLowerCase();
+  const kept = entries.filter(([name]) => name.toLowerCase() !== sessionName);
+  return { ...Object.fromEntries(kept), ...session, ...own };
+}
 
 /** Path + query of an absolute URL for log entries; falls back to the raw string. */
 function pathForLog(url) {
@@ -82,7 +122,8 @@ function describeBody(body) {
  * Behaves exactly like `fetch`: no retry, no timeout, no JSON parsing, no
  * ok-check — the raw `Response` is returned (or the raw error rethrown) and
  * the body is never touched, so streaming readers keep working. The only
- * additions are the `X-Request-ID` header (merged into caller headers) and
+ * additions are the `X-Request-ID` and session (`X-Erudi-Session`, #89)
+ * headers (merged into caller headers) and
  * api.request / api.response / api.failure log entries, giving raw call sites
  * the same click→request correlation as `apiClient`. api.response is logged
  * when the headers arrive, before the body is consumed.
@@ -103,15 +144,17 @@ export async function tracedFetch(url, options = {}) {
     ...describeBody(options.body),
   });
 
-  const callerHeaders =
-    typeof Headers !== "undefined" && options.headers instanceof Headers
-      ? Object.fromEntries(options.headers.entries())
-      : options.headers;
-
   try {
+    const session = sessionHeadersFor();
     const response = await fetch(url, {
       ...options,
-      headers: { ...callerHeaders, "X-Request-ID": rid },
+      headers: requestHeaders(
+        options.headers,
+        session instanceof Promise ? await session : session,
+        {
+          "X-Request-ID": rid,
+        }
+      ),
     });
     reportNetworkSuccess();
     log.info("api.response", {
@@ -272,11 +315,12 @@ class APIClient {
       // Set timeout
       const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
-      const headers = {
-        "Content-Type": "application/json",
-        ...fetchOptions.headers,
-        "X-Request-ID": rid,
-      };
+      const session = sessionHeadersFor();
+      const headers = requestHeaders(
+        { "Content-Type": "application/json", ...plainHeaders(fetchOptions.headers) },
+        session instanceof Promise ? await session : session,
+        { "X-Request-ID": rid }
+      );
 
       const response = await fetch(url, {
         ...fetchOptions,

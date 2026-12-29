@@ -74,10 +74,19 @@ def _error_kind(payload: bytes) -> str:
         return "unknown"
 
 
+# The header the backend's session token rides in (src/core/session_token.py).
+SESSION_HEADER = "X-Erudi-Session"
+
+
 class BackendApi:
-    def __init__(self, base_url: str, timeout: float = 30.0):
+    """A client of one HTTP server: the backend, with the session's token
+    (the backend refuses every request without it, #89), or the sentinel's
+    llama-server, without one."""
+
+    def __init__(self, base_url: str, timeout: float = 30.0, session_token: str | None = None):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.session_token = session_token
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _open(self, method: str, path: str, body: Any, timeout: float):
@@ -85,6 +94,9 @@ class BackendApi:
         request = urllib.request.Request(self.base_url + path, data=data, method=method)
         if data is not None:
             request.add_header("Content-Type", "application/json")
+        if self.session_token:
+            # add_header: kept on the redirect the trailing-slash routes answer.
+            request.add_header(SESSION_HEADER, self.session_token)
         try:
             return self._opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:

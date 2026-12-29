@@ -64,6 +64,7 @@ All classes below live in `backend/src/core/exceptions.py`.
 | `EngineException` | `(message, trace=None)` | 500 | `LLM_ENGINE_FAILURE` |
 | `HardwareException` | `(message, trace=None)` | 500 | `HARDWARE_ERROR` |
 | `UnsupportedPlatformException` | `(feature, reason, trace=None)` | 501 | `UNSUPPORTED_PLATFORM` |
+| `SessionTokenRefusedException` | `(code)` | 401 | `SESSION_TOKEN_REQUIRED`, `SESSION_TOKEN_INVALID`, `SESSION_TOKEN_NOT_CONFIGURED` |
 | `HuggingFaceAPIException` | `(message, trace=None)` | 503 | `HUGGINGFACE_API_ERROR` |
 | `DatabaseBusyException` | `(timeout_seconds, trace=None)` | 503 | `DATABASE_BUSY` |
 | `GenerationTimeoutException` | `(message, *, phase, budget_s, estimated_prompt_tokens=0, trace=None)` | 504 | `GENERATION_TIMEOUT` |

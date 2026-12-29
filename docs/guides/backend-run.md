@@ -90,7 +90,7 @@ BACKEND_PORT=8000 bash scripts/dev/dev-start.sh
 ### Checking which port answers
 
 ```bash
-curl http://127.0.0.1:27182/erudi/health/
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/health/
 # {"status":"ok","message":"Backend is running","db":"ok"}
 ```
 
@@ -301,7 +301,7 @@ quit stands it down before any respawn.
 
 ## Usage
 
-- **Development**: `cd backend && source venv/bin/activate && python run.py --port 27182`
+- **Development**: `cd backend && source venv/bin/activate && python run.py --port 27182`, with `ERUDI_SESSION_TOKEN` exported (the same value as `npm start`'s: the API refuses every request without it)
 - **Bundled build**: PyInstaller executes the same module; no platform-specific launcher
   is required.
 - The frontend reads stdout line by line and acts on the JSON events.

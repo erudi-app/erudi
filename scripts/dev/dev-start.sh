@@ -43,29 +43,43 @@ if lsof -ti ":$BACKEND_PORT" >/dev/null 2>&1; then
     sleep 1
 fi
 
+# The local API's session token (#89, backend/.env.example): the backend
+# refuses every request without it, so both windows get the same one. Minted
+# here for this run, and carried by two scripts in a folder of this run's own
+# (mktemp -d: 0700, a fresh name nobody else can have prepared). Each script
+# deletes itself once its shell has it open, and the last one out deletes the
+# folder; a start that fails before the windows open deletes it here.
+SESSION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+umask 077
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/erudi-dev.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' ERR
+
 # Backend script
-BACKEND_SCRIPT="/tmp/erudi-backend-dev.sh"
+BACKEND_SCRIPT="$WORK_DIR/backend.sh"
 cat > "$BACKEND_SCRIPT" << BACKEND_EOF
 #!/usr/bin/env bash
+rm -f -- "\$0"; rmdir "$WORK_DIR" 2>/dev/null
 cd "$PROJECT_ROOT/backend"
 source "$VENV_ACTIVATE"
 echo "Backend starting on port $BACKEND_PORT..."
-PYTHONPATH=. uvicorn src.main:app --reload --port $BACKEND_PORT
+ERUDI_SESSION_TOKEN=$SESSION_TOKEN PYTHONPATH=. uvicorn src.main:app --reload --port $BACKEND_PORT
 BACKEND_EOF
-chmod +x "$BACKEND_SCRIPT"
+chmod 700 "$BACKEND_SCRIPT"
 
 # Frontend script
-FRONTEND_SCRIPT="/tmp/erudi-frontend-dev.sh"
+FRONTEND_SCRIPT="$WORK_DIR/frontend.sh"
 cat > "$FRONTEND_SCRIPT" << FRONTEND_EOF
 #!/usr/bin/env bash
+rm -f -- "\$0"; rmdir "$WORK_DIR" 2>/dev/null
 cd "$PROJECT_ROOT/frontend"
-BACKEND_PORT=$BACKEND_PORT npm start
+ERUDI_SESSION_TOKEN=$SESSION_TOKEN BACKEND_PORT=$BACKEND_PORT npm start
 FRONTEND_EOF
-chmod +x "$FRONTEND_SCRIPT"
+chmod 700 "$FRONTEND_SCRIPT"
 
 # Open terminals
 osascript -e "tell application \"Terminal\" to do script \"$BACKEND_SCRIPT\""
 sleep 3
 osascript -e "tell application \"Terminal\" to do script \"$FRONTEND_SCRIPT\""
+trap - ERR
 
 echo -e "${GREEN}Done — two Terminal windows opened.${NC}"

@@ -53,7 +53,7 @@ substitute: the specs test what ships.
 | `helpers/environment.js`  | the app under test, from the launcher's environment                                                                                                      |
 | `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                                                                                        |
 | `helpers/cdp.js`          | the DevTools endpoint, the CDP connection (a local browser: file inputs get paths), the app window                                                       |
-| `helpers/backendApi.js`   | a small client for the backend the app runs                                                                                                              |
+| `helpers/backendApi.js`   | a small client for the backend the app runs, and the read of the launch's session token in the app window                                                |
 | `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                                                                                          |
 | `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                                                                                                   |
 | `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities                                                                          |
@@ -188,14 +188,28 @@ facts before the command, a row per test as it ends, the close facts last.
 
 Import `test` and `expect` from `./fixtures`, not from `@playwright/test`:
 
-| Fixture                | Scope           | What it gives                                                                                                                                                                                                                            |
-| ---------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `summaryFile`, `launch`, `launches`                                                                                                                            |
-| `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and `failure.png` under `test-results/`                                                                                                                     |
-| `api`                  | test            | `get`, `post`, `put`, `patch`, `delete` on `/erudi/...` of the backend the app log named last (`currentBackendUrl`: a backend restarted by an earlier test may have moved); a non-2xx answer throws `BackendApiError` (`status`, `body`) |
-| `controlDir`           | test            | the mock's control directory                                                                                                                                                                                                             |
-| `backendLog`           | test, automatic | fails the test on an ERROR or CRITICAL record it answers for (below)                                                                                                                                                                     |
-| `allowedBackendErrors` | option          | the records the test expects: a `RegExp` over the message, or a function of the record                                                                                                                                                   |
+| Fixture                | Scope           | What it gives                                                                                                                                                                                                                                                             |
+| ---------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e`                  | worker          | `cdpUrl`, `backendUrl`, `dataRoot`, `backendLog`, `appLog`, `controlDir`, `summaryFile`, `launch`, `launches`                                                                                                                                                             |
+| `appPage`              | test            | the app window over CDP; the test is traced, and a failure keeps `trace.zip` and `failure.png` under `test-results/`                                                                                                                                                      |
+| `api`                  | test            | `get`, `post`, `put`, `patch`, `delete` on `/erudi/...` of the backend the app log named last (`currentBackendUrl`: a backend restarted by an earlier test may have moved), with the launch's session token; a non-2xx answer throws `BackendApiError` (`status`, `body`) |
+| `sessionToken`         | worker          | the launch's session token, read in the app window (below), for a spec that builds its own client (`createBackendApi(url, { sessionToken })`)                                                                                                                             |
+| `controlDir`           | test            | the mock's control directory                                                                                                                                                                                                                                              |
+| `backendLog`           | test, automatic | fails the test on an ERROR or CRITICAL record it answers for (below)                                                                                                                                                                                                      |
+| `allowedBackendErrors` | option          | the records the test expects: a `RegExp` over the message, or a function of the record                                                                                                                                                                                    |
+
+The backend refuses every request without the launch's session token
+(`X-Erudi-Session`). The packaged app mints it at each launch and takes none
+from outside, a smoke build included, so the suite reads it where the window's
+own code does: `window.backendAPI.getSessionToken()` (the preload bridge),
+evaluated in the app window over CDP (`readSessionToken`). One token serves the
+whole launch, across a backend restart; a relaunch mints another. The launcher
+reads it the same way for its health check; neither the launcher's code nor the
+suite's logs it, nor writes it to the result or the summary. Playwright's
+traces do hold it: each request the window sends carries it in its headers,
+and `readSessionToken`'s `page.evaluate` answer is recorded too. A trace kept
+for a failed test (and uploaded for 7 days) therefore carries the token of a
+launch that ended with the run, which no backend accepts any more.
 
 The backend's ERROR records are checked twice:
 

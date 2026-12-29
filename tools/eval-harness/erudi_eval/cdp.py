@@ -66,6 +66,10 @@ class CdpError(RuntimeError):
     pass
 
 
+# The launch's session token, read in the window (frontend/src/preload.js, #89).
+SESSION_TOKEN_EXPRESSION = "window.backendAPI.getSessionToken()"
+
+
 class CdpClient:
     def __init__(self, port: int = 9222, host: str = "127.0.0.1"):
         self.base = f"http://{host}:{port}"
@@ -196,3 +200,21 @@ class CdpClient:
 
     def reload(self) -> None:
         self.call("Page.reload", {"ignoreCache": False})
+
+
+def read_session_token(
+    port: int = 9222, host: str = "127.0.0.1", timeout: float = 5.0
+) -> str | None:
+    """The launch's session token, read in the app window over a CDP connection of its own (the
+    harness's session is left as it is), or None when no window answers it."""
+    client = CdpClient(port=port, host=host)
+    try:
+        if client.version() is None:
+            return None
+        client.connect(timeout=timeout)
+        token = client.evaluate(SESSION_TOKEN_EXPRESSION, await_promise=True, timeout=timeout)
+    except Exception:  # noqa: BLE001 - no window to ask: the call goes without, and its 401 says so
+        return None
+    finally:
+        client.close()
+    return token if isinstance(token, str) and token else None

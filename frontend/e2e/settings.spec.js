@@ -149,6 +149,7 @@ onLaunch(launch, 2, () => {
     appPage,
     api,
     e2e,
+    sessionToken,
   }) => {
     const { pinned } = keptFromFirstLaunch(e2e.dataRoot, KEPT);
     test.skip(!pinned, NO_ENGINE_CARD);
@@ -174,7 +175,8 @@ onLaunch(launch, 2, () => {
       { timeoutMs: 45_000, what: "the backend's restart in the app log" }
     );
     expect(restarted).toBe(true);
-    const fresh = createBackendApi(currentBackendUrl(e2e));
+    // The restarted backend takes the launch's token: one per app launch.
+    const fresh = createBackendApi(currentBackendUrl(e2e), { sessionToken });
     await expect
       .poll(async () => (await fresh.get("/health/")).status, { timeout: 15_000 })
       .toBe("ok");

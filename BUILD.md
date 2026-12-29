@@ -486,9 +486,15 @@ per-user install only.
 
 Development does **not** need a frozen backend. Run the two processes side by
 side; the Electron main process expects the backend to be up already and simply
-health-checks it.
+health-checks it. Both need the same session token (the backend refuses every
+request without it; a packaged app mints its own at each launch):
 
 ```bash
+# Once, in both terminals (the same value)
+export ERUDI_SESSION_TOKEN=<one value: python3 -c "import secrets; print(secrets.token_urlsafe(32))">
+# Windows (PowerShell): $env:ERUDI_SESSION_TOKEN = "<the same value>"
+#   (one value: py -3.12 -c "import secrets; print(secrets.token_urlsafe(32))")
+
 # Terminal 1 — backend
 cd backend && source venv/bin/activate && python run.py --port 27182
 
@@ -497,7 +503,7 @@ cd frontend && npm start
 ```
 
 `bash scripts/dev/dev-start.sh` does both in two Terminal windows (macOS only)
-after killing whatever holds `BACKEND_PORT`.
+after killing whatever holds `BACKEND_PORT`, with one token minted for the run.
 
 Keep `run.py` as the entrypoint rather than a bare `uvicorn` call: it supervises
 uvicorn, scans ports `27182-27199`, and emits the newline-delimited JSON
