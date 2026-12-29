@@ -3,7 +3,7 @@ import { formatNumber } from "../i18n/format";
 import { curatedErrorOf } from "./traceEvents";
 
 // Curated turns (#690.2): the app's own sentence for a turn it could not
-// answer normally (a prompt that does not fit the window or the machine's
+// answer normally (a prompt that does not fit the window or the computer's
 // memory, a model that did not start answering in time or went silent, the
 // tool-loop limit, a turn that ended during reasoning).
 //

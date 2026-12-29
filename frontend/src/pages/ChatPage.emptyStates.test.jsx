@@ -109,4 +109,16 @@ describe("ChatPage empty states (#690)", () => {
     await waitFor(() => expect(screen.getByText(/No current local models found/)).toBeTruthy());
     expect(screen.queryByTestId("composer")).toBeNull();
   });
+
+  it.each([
+    ["without a model", []],
+    ["with a model", [HEALTHY]],
+  ])("shows no note about the language to chat in, %s", async (_label, models) => {
+    useModels(models);
+    render(tree());
+    if (models.length) await screen.findByTestId("composer");
+    else await screen.findByText(/No current local models found/);
+    // The keys are gone: a restored note would show them raw.
+    expect(screen.queryByText(/languageNote/)).toBeNull();
+  });
 });

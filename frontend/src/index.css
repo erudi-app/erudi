@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* ── Erudi explore-panel design tokens (#122 redesign) ──────────────────────
-   The catalog is organized around one question: "what fits my machine?" The
+   The catalog is organized around one question: "what fits my computer?" The
    palette evolves the existing pine/emerald brand; the three fit colors are
    functional — they encode the hardware benchmark, not decoration. */
 :root {

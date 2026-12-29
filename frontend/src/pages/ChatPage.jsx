@@ -10,8 +10,6 @@ import ConversationHeader from "../components/ConversationHeader";
 import UnloadModelButton from "../components/UnloadModelButton";
 import CommandPopups from "../components/CommandPopups";
 import ErrorModal from "../components/modals/ErrorModal";
-import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown } from "lucide-react";
 import logoErudi from "../assets/images/logos/logoerudifinal.png";
 import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
@@ -48,7 +46,6 @@ export default function ChatPage() {
   const [conversations, setConversations] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [collapsed, setCollapsed] = useState(false);
-  const [isLanguageWarningExpanded, setIsLanguageWarningExpanded] = useState(false);
   // The ephemeral toggle (#428), off by default: set before the first
   // message, it creates a conversation that is deleted when the user leaves it.
   const [ephemeral, setEphemeral] = useState(false);
@@ -321,38 +318,6 @@ export default function ChatPage() {
             ) : (
               <div className="text-white text-center py-10">{t("chat:empty.noModels")}</div>
             )}
-            {/* Language Warning */}
-            <div className="flex justify-center px-2 pb-1">
-              <div className="w-[700px] max-w-full">
-                <div
-                  className={[
-                    "relative w-full rounded-[26px] overflow-hidden",
-                    "bg-[rgba(64,35,22,0.45)] backdrop-blur-[18px] saturate-[1.4]",
-                    "shadow-[0_8px_30px_-4px_rgba(0,0,0,0.45),0_2px_6px_-1px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,200,150,0.06)]",
-                  ].join(" ")}
-                >
-                  <div
-                    aria-hidden
-                    className="absolute inset-0 pointer-events-none rounded-[26px] mix-blend-overlay"
-                    style={{
-                      background:
-                        "linear-gradient(to bottom, rgba(255,180,100,0.18), rgba(255,180,100,0) 40%)",
-                    }}
-                  />
-
-                  {/* Content */}
-                  <div className="relative z-10 p-6">
-                    <h2 className="text-lg font-semibold tracking-tight text-orange-100 mb-3">
-                      {t("chat:languageNote.title")}
-                    </h2>
-                    <p className="text-sm text-orange-200/80 mb-3">{t("chat:languageNote.body")}</p>
-                    <p className="text-sm text-orange-200/70 italic">
-                      {t("chat:languageNote.frenchAside")}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
           </GradientBox>
         ) : (
           <div className="w-[700px] max-w-full">
@@ -402,63 +367,6 @@ export default function ChatPage() {
                 unavailableCommands={NEEDS_CONVERSATION}
                 onUnavailableCommand={explainUnavailable}
               />
-            </div>
-            {/* Language Warning */}
-            <div className="flex justify-center mt-6 px-2 pb-1">
-              <div className="w-[700px] max-w-full">
-                <div
-                  className={[
-                    "relative w-full rounded-[26px] overflow-hidden cursor-pointer transition-all duration-300",
-                    "bg-[rgba(64,35,22,0.45)] backdrop-blur-[18px] saturate-[1.4]",
-                    "shadow-[0_8px_30px_-4px_rgba(0,0,0,0.45),0_2px_6px_-1px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,200,150,0.06)]",
-                    "hover:border-orange-600/40",
-                  ].join(" ")}
-                  onClick={() => setIsLanguageWarningExpanded(!isLanguageWarningExpanded)}
-                >
-                  <div
-                    aria-hidden
-                    className="absolute inset-0 pointer-events-none rounded-[26px] mix-blend-overlay"
-                    style={{
-                      background:
-                        "linear-gradient(to bottom, rgba(255,180,100,0.18), rgba(255,180,100,0) 40%)",
-                    }}
-                  />
-
-                  {/* Content */}
-                  <div className="relative z-10 p-4 px-6">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-base font-semibold tracking-tight text-orange-100">
-                        {t("chat:languageNote.title")}
-                      </h2>
-                      <motion.div
-                        animate={{ rotate: isLanguageWarningExpanded ? 180 : 0 }}
-                        transition={{ duration: 0.3 }}
-                      >
-                        <ChevronDown className="w-5 h-5 text-orange-100" />
-                      </motion.div>
-                    </div>
-
-                    <AnimatePresence>
-                      {isLanguageWarningExpanded && (
-                        <motion.div
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: "auto", opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.3 }}
-                          className="overflow-hidden"
-                        >
-                          <p className="text-sm text-orange-200/80 mb-3 mt-3">
-                            {t("chat:languageNote.body")}
-                          </p>
-                          <p className="text-sm text-orange-200/70 italic">
-                            {t("chat:languageNote.frenchAside")}
-                          </p>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
         )}

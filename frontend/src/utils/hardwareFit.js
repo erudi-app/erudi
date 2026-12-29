@@ -172,7 +172,7 @@ export const isChatReady = (model) => {
 };
 
 /**
- * Order models best-fit first for the "Recommended for your machine" rail and the
+ * Order models best-fit first for the "Recommended for your computer" rail and the
  * catalog lists: conversational (chat) models first — non-chat ones still appear
  * but below — then ideal → good → tight → heavy, then larger-within-tier first.
  */
@@ -219,7 +219,7 @@ export function pickFlagships(models, range, count = 3) {
       // (DeepSeek-V3, GLM-4.5, gpt-oss, Qwen3-0.6B) are no longer excluded (#182).
       isChatReady(m) &&
       // Never recommend a model whose size we couldn't measure (#201): its fit is
-      // unknowable, so it can't earn a "runs on your machine" flagship slot.
+      // unknowable, so it can't earn a "runs on your computer" flagship slot.
       typeof m.param_size === "number" &&
       m.param_size > 0
   );

@@ -2,7 +2,7 @@
   "sidebar": {
     "localModels": "Modelos locales",
     "remoteModels": "Modelos remotos",
-    "localTooltip": "Modelos descargados y listos para usar en tu equipo. ¡Están disponibles para chatear y especializar!",
+    "localTooltip": "Modelos descargados y listos para usar en tu ordenador. ¡Están disponibles para chatear y especializar!",
     "remoteTooltip": "Modelos disponibles para descargar. Haz clic en cualquier modelo para descargarlo en tu almacenamiento local.",
     "searchPlaceholder": "¿Busca un modelo?",
     "loading": "Cargando modelos...",
@@ -17,7 +17,7 @@
     "eyebrow": "Instalados",
     "refreshTitle": "Actualizar modelos instalados",
     "loading": "cargando modelos instalados…",
-    "empty": "Aún no hay modelos instalados. Elige uno a continuación. Tu equipo maneja <fit>{{range}}</fit> con comodidad.",
+    "empty": "Aún no hay modelos instalados. Elige uno a continuación. Tu ordenador maneja <fit>{{range}}</fit> con comodidad.",
     "range": "{{min}}–{{max}}B",
     "rangeFallback": "modelos pequeños"
   },
@@ -25,12 +25,12 @@
     "fallbackChip": "Su hardware"
   },
   "recommended": {
-    "eyebrow": "Recomendados para tu equipo",
+    "eyebrow": "Recomendados para tu ordenador",
     "description": "Modelos populares y listos para chatear que funcionan bien en su {{chip}}."
   },
   "browse": {
     "eyebrow": "Explorar por capacidad",
-    "noMatch": "Ningún modelo coincide con estos filtros. Amplía el rango de tamaño o desactiva «Compatible con mi equipo»."
+    "noMatch": "Ningún modelo coincide con estos filtros. Amplía el rango de tamaño o desactiva «Compatible con mi ordenador»."
   },
   "community": {
     "title": "Ajustes finos de la comunidad",
@@ -53,7 +53,7 @@
     "tagline": "¡Prepárese para chatear y <accent>especializar</accent> sus <accent>propios</accent> modelos de IA!",
     "notice": {
       "title": "Aviso importante",
-      "local": "Erudi se ejecuta por completo en tu dispositivo: ningún dato sale de tu equipo. El rendimiento depende de tu hardware.",
+      "local": "Erudi se ejecuta por completo en tu dispositivo: ningún dato sale de tu ordenador. El rendimiento depende de tu hardware.",
       "earlyRelease": "Esta es una versión temprana y pueden quedar algunos detalles por pulir. Si encuentra un problema, nos encantaría saberlo.",
       "feedback": "Sus comentarios definen lo que construiremos a continuación. Gracias por usar Erudi.",
       "closing": "Bienvenido a su espacio de IA privado"
@@ -88,7 +88,7 @@
         "title": "Optimizado para modelos pequeños 💡",
         "description": "Empieza por los modelos pequeños ajustados para hardware limitado: dan resultados reales. Los más grandes funcionarán, pero el rendimiento puede variar."
       },
-      "window": "Tu equipo ejecuta cómodamente modelos de {{min}}B a {{max}}B."
+      "window": "Tu ordenador ejecuta cómodamente modelos de {{min}}B a {{max}}B."
     },
     "getStarted": "Empezar"
   }

@@ -201,7 +201,7 @@
   },
   "message": {
     "firstReplyHint": "La primera respuesta puede tardar un poco más mientras el modelo se carga en memoria...",
-    "memoryReload": "Se liberó memoria en tu equipo; recargando el modelo para retomar la conversación…",
+    "memoryReload": "Se liberó memoria en tu ordenador; recargando el modelo para retomar la conversación…",
     "idleReload": "El modelo se liberó de la memoria al no usarse; recargándolo para retomar la conversación…",
     "manualReload": "Liberaste el modelo; recargándolo…",
     "compacting": "Resumiendo los mensajes anteriores para hacer espacio…",
@@ -281,9 +281,9 @@
     "length_one": "{{count}} mensaje anterior se resumió para mantener la conversación dentro del contexto del modelo",
     "length_other": "{{count}} mensajes anteriores se resumieron para mantener la conversación dentro del contexto del modelo",
     "lengthNoCount": "Los mensajes anteriores se resumieron para mantener la conversación dentro del contexto del modelo",
-    "memory_one": "{{count}} mensaje anterior se resumió para caber en la memoria de este equipo",
-    "memory_other": "{{count}} mensajes anteriores se resumieron para caber en la memoria de este equipo",
-    "memoryNoCount": "Los mensajes anteriores se resumieron para caber en la memoria de este equipo",
+    "memory_one": "{{count}} mensaje anterior se resumió para caber en la memoria de este ordenador",
+    "memory_other": "{{count}} mensajes anteriores se resumieron para caber en la memoria de este ordenador",
+    "memoryNoCount": "Los mensajes anteriores se resumieron para caber en la memoria de este ordenador",
     "showSummary": "Mostrar resumen",
     "hideSummary": "Ocultar resumen",
     "manual_one": "Resumiste {{count}} mensaje anterior.",
@@ -364,11 +364,6 @@
     "orphansBody": "Se eliminó el modelo base de todos los asistentes de Knowledge Base instalados. Descarga un modelo: podrás chatear con él y volver a vincular cada asistente a él desde la tarjeta del asistente en Modelos.",
     "orphansDownload": "Descargar un modelo"
   },
-  "languageNote": {
-    "title": "Nota sobre el idioma",
-    "body": "Los modelos base se han entrenado masivamente con datos en inglés. Obtendrás resultados bastante mejores si chateas en inglés.",
-    "frenchAside": "Para quienes hablan español, será un buen entrenamiento :)"
-  },
   "errorDetails": {
     "show": "Detalles",
     "hide": "Ocultar detalles",
@@ -388,11 +383,11 @@
   "curated": {
     "context_overflow": "Esta conversación ya no cabe en la ventana de contexto del modelo (la solicitud necesita unos {{prompt_tokens}} tokens; la ventana admite {{context_tokens}}). Empieza una conversación nueva o envía menos texto a la vez.",
     "context_overflow_unsized": "Esta conversación ya no cabe en la ventana de contexto del modelo. Empieza una conversación nueva o envía menos texto a la vez.",
-    "memory_overflow": "Esta conversación ya no cabe en lo que la memoria de tu equipo puede contener para este modelo (la solicitud necesita unos {{prompt_tokens}} tokens; la memoria permite {{context_tokens}}). Empieza una conversación nueva, envía menos texto a la vez o cambia a un modelo más pequeño.",
+    "memory_overflow": "Esta conversación ya no cabe en lo que la memoria de tu ordenador puede contener para este modelo (la solicitud necesita unos {{prompt_tokens}} tokens; la memoria permite {{context_tokens}}). Empieza una conversación nueva, envía menos texto a la vez o cambia a un modelo más pequeño.",
     "message_too_long": "Este mensaje por sí solo es demasiado largo para la ventana de contexto del modelo (con las instrucciones de la aplicación y espacio para una respuesta necesita unos {{prompt_tokens}} tokens; la ventana admite {{context_tokens}}). Envía un mensaje más corto o divídelo en varios, o cambia a un modelo con una ventana más grande.",
-    "message_too_long_memory": "Este mensaje por sí solo es demasiado grande para lo que la memoria de tu equipo puede contener para este modelo (con las instrucciones de la aplicación y espacio para una respuesta necesita unos {{prompt_tokens}} tokens; la memoria permite {{context_tokens}}). Envía un mensaje más corto o divídelo en varios, o cambia a un modelo más pequeño.",
+    "message_too_long_memory": "Este mensaje por sí solo es demasiado grande para lo que la memoria de tu ordenador puede contener para este modelo (con las instrucciones de la aplicación y espacio para una respuesta necesita unos {{prompt_tokens}} tokens; la memoria permite {{context_tokens}}). Envía un mensaje más corto o divídelo en varios, o cambia a un modelo más pequeño.",
     "summary_failed": "Esta conversación ya no cabe en la ventana de contexto del modelo, y sus mensajes anteriores no se pudieron resumir para hacer espacio (con espacio para una respuesta la solicitud necesita unos {{prompt_tokens}} tokens; la ventana admite {{context_tokens}}). Empieza una conversación nueva, o usa Compactar en los ajustes de esta conversación para resumirla ahora.",
-    "prefill_timeout": "Este modelo no empezó a responder en {{minutes}} min en este equipo. Antes de escribir una palabra tiene que leer todo lo que este turno le envía (toda la conversación hasta ahora), y no lo terminó a tiempo. Enviar lo mismo otra vez tardará más, no menos: empieza una conversación nueva, envía menos texto a la vez o elige un modelo más pequeño.",
+    "prefill_timeout": "Este modelo no empezó a responder en {{minutes}} min en este ordenador. Antes de escribir una palabra tiene que leer todo lo que este turno le envía (toda la conversación hasta ahora), y no lo terminó a tiempo. Enviar lo mismo otra vez tardará más, no menos: empieza una conversación nueva, envía menos texto a la vez o elige un modelo más pequeño.",
     "decode_timeout": "Este modelo empezó a responder y luego se quedó en silencio durante {{seconds}} segundos, así que el turno se detuvo. Lo que ya había escrito se conserva arriba. Vuelve a hacer tu pregunta.",
     "loop_limit": "No pude llegar a una respuesta final para esta solicitud (el modelo siguió reintentando sin avanzar). Intenta reformular tu pregunta.",
     "metal_out_of_memory": "La memoria gráfica de este ordenador se agotó mientras el modelo respondía: este modelo probablemente es demasiado grande para él en este momento. Cierra otras aplicaciones que consuman mucha memoria o cambia a un modelo más pequeño, y vuelve a intentarlo.",
@@ -407,9 +402,9 @@
   "noticeUnknown": "Una parte de este mensaje no se pudo pasar al modelo.",
   "noticeFile": "{{name}} ({{reason}})",
   "memoryWarning": {
-    "bound": "La memoria de tu equipo limita esta conversación: el modelo y esta conversación ocupan juntos alrededor de {{size}}, casi todo el espacio que permite la memoria. Inicia una nueva conversación, envía menos a la vez o cambia a un modelo más pequeño.",
-    "pressure": "La memoria de tu equipo está bajo presión: esta conversación se resumirá antes para mantener la fluidez.",
-    "pressureExternal": "La memoria de tu equipo está bajo presión por otras aplicaciones; esta conversación usa poca.",
+    "bound": "La memoria de tu ordenador limita esta conversación: el modelo y esta conversación ocupan juntos alrededor de {{size}}, casi todo el espacio que permite la memoria. Inicia una nueva conversación, envía menos a la vez o cambia a un modelo más pequeño.",
+    "pressure": "La memoria de tu ordenador está bajo presión: esta conversación se resumirá antes para mantener la fluidez.",
+    "pressureExternal": "La memoria de tu ordenador está bajo presión por otras aplicaciones; esta conversación usa poca.",
     "gpuContention": "Otra aplicación está ocupando la memoria de tu tarjeta gráfica: las respuestas son más lentas hasta que esa aplicación libere parte de ella. Liberar la tarjeta descarga el modelo; tu próximo mensaje lo vuelve a cargar, solo con lo que quepa entonces en la tarjeta. No se pierde nada.",
     "freeGraphicsCard": "Liberar la tarjeta gráfica"
   }

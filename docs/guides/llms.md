@@ -99,7 +99,7 @@ curl http://127.0.0.1:27182/erudi/hardware/app_startup
 `recommended_param_range` (`backend/src/domains/hardware/services.py`) derives the window from real
 usable memory at 4-bit, capped by a memory-bandwidth comfort floor. The frontend scores each model
 against that window (ideal / good / tight / heavy), leads with instruction-tuned models
-(`conversational`), and builds the "recommended for your machine" rail from one flagship per
+(`conversational`), and builds the "recommended for your computer" rail from one flagship per
 well-known family. See [Hardware Detection](hardware.md) for the rest of the hardware surface.
 
 ## Downloading a model

@@ -2,7 +2,7 @@
   "page": {
     "eyebrow": "Soporte",
     "title": "Diagnóstico",
-    "description": "Qué está ejecutando este equipo y los errores recientes que ha registrado. Todo se lee en tu ordenador; la aplicación no envía nada a ninguna parte.",
+    "description": "Qué está ejecutando este ordenador y los errores recientes que ha registrado. Todo se lee en tu ordenador; la aplicación no envía nada a ninguna parte.",
     "note": "Si informas de un problema, esto es lo que hay que enviar: distingue tu configuración de la de otra persona."
   },
   "environment": {

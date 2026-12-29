@@ -190,7 +190,7 @@ comfortably at 4-bit, in billions of parameters: `recommended_param_min` and
 
 The window is the smaller of two limits — what fits in usable memory after an overhead
 reserve, and what is fast enough given memory bandwidth — clamped to a floor and a
-ceiling. The model library uses it to tell you which catalog entries fit your machine.
+ceiling. The model library uses it to tell you which catalog entries fit your computer.
 
 ## Refreshing hardware data
 

@@ -34,7 +34,7 @@ describe("curatedTurnText", () => {
   it("writes the memory overflow with its numbers in the interface language's format", async () => {
     await i18n.changeLanguage("fr");
     expect(curatedTurnText(memory)).toBe(
-      "Cette conversation dépasse ce que la mémoire de votre machine peut contenir pour ce modèle (la requête demande environ 13 531 tokens ; la mémoire en permet 8 584). Démarrez une nouvelle conversation, envoyez moins de texte à la fois ou passez à un modèle plus petit."
+      "Cette conversation dépasse ce que la mémoire de votre ordinateur peut contenir pour ce modèle (la requête demande environ 13 531 tokens ; la mémoire en permet 8 584). Démarrez une nouvelle conversation, envoyez moins de texte à la fois ou passez à un modèle plus petit."
     );
   });
 
