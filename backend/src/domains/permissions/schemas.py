@@ -74,6 +74,7 @@ class ApprovalCallItem(BaseModel):
     tool_call_id: str
     tool: str
     tool_key: str
+    kind: Literal["tool", "command"] = "tool"
     args: dict
     explanation: ApprovalExplanation
 

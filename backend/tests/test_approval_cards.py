@@ -135,6 +135,7 @@ async def test_a_step_that_asks_ends_the_turn_on_its_card(test_db_session, mock_
 
     assert [e["t"] for e in events] == ["turn", "tool_call", "approval_request", "done"]
     assert card["calls"][0]["args"] == {"expression": "6*7"}
+    assert card["calls"][0]["kind"] == "tool"
     assert card["calls"][0]["explanation"] == {
         "key": "calculator",
         "params": {"expression": "6*7"},

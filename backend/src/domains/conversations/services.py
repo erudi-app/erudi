@@ -482,6 +482,7 @@ class ConversationService:
         reasoning_effort: Optional[str] = None,
         compaction_threshold: Optional[int] = None,
         ephemeral: bool = False,
+        permission_mode: Optional[str] = None,
     ) -> Conversation:
         """Create a new conversation with the given LLM and generation params.
 
@@ -494,6 +495,8 @@ class ConversationService:
         The conversation owns its values afterwards -- later changes to the
         model's saved values or to the settings never retro-affect it.
         ``ephemeral`` (#428) is set here and never changed.
+        ``permission_mode`` is the mode the draft's settings window set
+        (#902); None: the conversation follows the global mode.
 
         Raises:
             ModelNotFoundException: If ``llm_id`` does not exist.
@@ -515,13 +518,16 @@ class ConversationService:
         }
         if max_tokens is None:
             max_tokens = resolve_sampling_defaults(llm).max_tokens
-        return self.conversation_repo.create_conversation(
+        conversation = self.conversation_repo.create_conversation(
             llm_id=llm_id,
             name=DEFAULT_CONVERSATION_NAME,
             max_tokens=max_tokens,
             ephemeral=ephemeral,
             **values,
         )
+        if permission_mode is not None:
+            conversation.permission_mode = permission_mode
+        return conversation
 
     def update_conversation(
         self,

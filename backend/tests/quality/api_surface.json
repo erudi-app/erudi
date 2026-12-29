@@ -112,6 +112,7 @@
   "properties": {
     "ApprovalCallItem.args": "tool_permissions",
     "ApprovalCallItem.explanation": "tool_permissions",
+    "ApprovalCallItem.kind": "tool_permissions",
     "ApprovalCallItem.tool": "tool_permissions",
     "ApprovalCallItem.tool_call_id": "tool_permissions",
     "ApprovalCallItem.tool_key": "tool_permissions",
@@ -193,6 +194,7 @@
     "ConversationCreate.ephemeral": "base",
     "ConversationCreate.llm_id": "base",
     "ConversationCreate.max_tokens": "base",
+    "ConversationCreate.permission_mode": "tool_permissions",
     "ConversationCreate.reasoning_effort": "base",
     "ConversationCreate.temperature": "base",
     "ConversationCreate.top_p": "base",

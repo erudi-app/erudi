@@ -619,6 +619,7 @@ async def create_conversation(
             reasoning_effort=payload.reasoning_effort,
             compaction_threshold=payload.compaction_threshold,
             ephemeral=payload.ephemeral,
+            permission_mode=payload.permission_mode,
         )
         db.commit()
         logger.info(

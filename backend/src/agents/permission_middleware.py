@@ -45,6 +45,7 @@ from src.agents.permissions import (
     VERDICT_ASK,
     VERDICT_REFUSE,
     VERDICT_RUN,
+    call_kind,
     decide,
     effective_rule,
     explanation,
@@ -242,6 +243,7 @@ class _PermissionMiddleware(AgentMiddleware):
                         "tool_call_id": call.get("id") or "",
                         "tool": call.get("name") or "",
                         "tool_key": tool_key_of(call.get("name") or ""),
+                        "kind": call_kind(call.get("name") or ""),
                         "args": dict(call.get("args") or {}),
                         "explanation": explanation(call.get("name") or "", call.get("args")),
                     }

@@ -93,6 +93,25 @@ def test_a_conversation_has_its_own_mode_and_rules(client, mock_llm):
     }["calculator"] == "allow"
 
 
+def test_a_new_conversation_starts_with_the_mode_its_draft_set(client, mock_llm):
+    cid = client.post(
+        "/erudi/conversations/", json={"llm_id": mock_llm.id, "permission_mode": "never_ask"}
+    ).json()["id"]
+
+    body = client.get(f"/erudi/conversations/{cid}/permissions").json()
+    assert (body["mode"], body["effective_mode"]) == ("never_ask", "never_ask")
+    assert client.get(f"/erudi/conversations/{cid}").json()["permission_mode"] == "never_ask"
+    # Without one it follows the global mode.
+    other = _conversation(client, mock_llm.id)
+    assert client.get(f"/erudi/conversations/{other}/permissions").json()["mode"] is None
+    assert (
+        client.post(
+            "/erudi/conversations/", json={"llm_id": mock_llm.id, "permission_mode": "maybe"}
+        ).status_code
+        == 422
+    )
+
+
 def test_an_unknown_conversation_has_no_permissions(client):
     assert client.get("/erudi/conversations/999999/permissions").status_code == 404
 

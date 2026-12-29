@@ -113,7 +113,7 @@ def pending_approval_of(db, conversation_id: int) -> Optional[dict]:
     """The card waiting in a conversation, from its pending rows: its id,
     its answer row, the mode in effect and the asked calls (what the
     ``approval_request`` event carried)."""
-    from src.agents.permissions import effective_mode, explanation
+    from src.agents.permissions import call_kind, effective_mode, explanation
 
     repo = PermissionRepository(db)
     rows = repo.pending(conversation_id)
@@ -125,6 +125,7 @@ def pending_approval_of(db, conversation_id: int) -> Optional[dict]:
             "tool_call_id": row.tool_call_id,
             "tool": row.tool_name,
             "tool_key": row.tool_key,
+            "kind": call_kind(row.tool_name),
             "args": dict(row.args or {}),
             "explanation": explanation(row.tool_name, row.args or {}),
         }

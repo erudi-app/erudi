@@ -60,17 +60,24 @@ GROUP_MCP = "mcp"
 GROUP_OTHER = "other"
 
 
+# What a card asks about: a ``tool`` call, or a ``command`` (the shell).
+KIND_TOOL = "tool"
+KIND_COMMAND = "command"
+
+
 @dataclass(frozen=True)
 class PermissionTool:
     """One rule key: the tool names it covers, its default rule, the group
-    the screens list it under, and the argument its card explanation names
-    (``None``: the generic sentence)."""
+    the screens list it under, the argument its card explanation names
+    (``None``: the generic sentence), and the kind of call it is (the card's
+    title: "Allow this tool?" or "Allow this command?")."""
 
     key: str
     tools: tuple
     default: str
     group: str
     explained_by: Optional[str] = None
+    kind: str = KIND_TOOL
 
 
 PERMISSION_TOOLS: tuple = (
@@ -90,6 +97,23 @@ def tool_key_of(tool_name: str) -> str:
     if entry is not None:
         return entry.key
     return (tool_name or "").strip().lower()[:64] or "unknown"
+
+
+def call_kind(tool_name: str) -> str:
+    """The kind of a call of ``tool_name``: its entry's, ``tool`` without one."""
+    entry = _BY_TOOL.get(tool_name)
+    return entry.kind if entry is not None else KIND_TOOL
+
+
+def refused_tool_names(tool_names: Iterable[str], global_rules: Mapping[str, str]) -> frozenset:
+    """The tools among ``tool_names`` whose global rule is ``refuse``: what a
+    turn that cannot show a card (the Arena) does not offer. Ask and the
+    modes need a card, so they do not apply there."""
+    return frozenset(
+        name
+        for name in tool_names
+        if effective_rule(tool_key_of(name), {}, global_rules) == RULE_REFUSE
+    )
 
 
 def default_rule(tool_key: str) -> str:

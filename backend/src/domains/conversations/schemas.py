@@ -291,6 +291,9 @@ class ConversationCreate(ConversationBase):
             "title, deleted when the user leaves it or the app stops."
         ),
     )
+    # The permission mode the draft's settings window set (#902); None: the
+    # conversation follows the global mode.
+    permission_mode: Optional[PermissionMode] = None
 
 
 class ConversationUpdate(ConversationBase):
