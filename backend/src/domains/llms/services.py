@@ -901,7 +901,7 @@ def _assert_repo_has_engine_artifact(model_link: str, repo_info, all_repo_files:
     engine_name = getattr(engine, "__name__", type(engine).__name__)
     raise with_download_code(
         InvalidInputException(
-            f"{model_link} has no {tag} artefact for this machine's engine ({engine_name}): "
+            f"{model_link} has no {tag} artefact for this computer's engine ({engine_name}): "
             f"Erudi only downloads pre-built {tag} models and does not convert weights locally. "
             f"Pick a repository that ships {tag} files (for example one found through the "
             f"Hugging Face search in the app)."
