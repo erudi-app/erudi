@@ -3051,12 +3051,27 @@ requires on its sentences at least as many right answers as the classifier alone
 and every French and English one right, and on its keyword queries never a wrong language.
 
 When a message asks for a language ("answer in Spanish", "réponds en anglais", "translate this into
-German", "In English, please."), it is "Answer in the language the user asked for, or else in the
-language of their question.". Asking needs an answer or translation verb shortly before the
-language, or a clause that is only the request; a language named for another reason ("restaurants in
-French Polynesia", "how do you say thank you in Japanese?", "il est nul en anglais") asks for
-nothing. A systematic Knowledge Base turn, which has no search tool, builds its line from the
-question alone, by the same rules.
+German", "Write a cover letter in German", "Explique-moi ça en anglais", "In English, please.",
+"请用英语回答"), it is "Answer in the language the user asked for, or else in the language of their
+question.". Asking takes one of:
+
+- an answer or translation verb shortly before the language, anywhere in the clause;
+- a writing verb ("write", "écris", "summarize") opening the clause, possibly after "now", "please"
+  or "can you", the language closing it or followed by what the request goes on with ("in German for
+  this job"), never by a noun it qualifies ("in Portuguese culture");
+- an explaining verb opening the clause in the same way, whose object is the matter at hand ("it",
+  "this", "ça"): with a noun, the language is what is explained ("Can you explain the subjunctive in
+  Spanish?" asks about Spanish grammar, in English);
+- a clause that is only the request ("In French, please.");
+- in Chinese, 用 and a language before an answer or writing verb ("用中文回答"), or 翻译成 and a
+  language.
+
+A language named for another reason asks for nothing: "restaurants in French Polynesia", "how do you
+say thank you in Japanese?", "How do I write hello in Japanese?", "I'm learning to write in
+Spanish", "il est nul en anglais", "用英语怎么说谢谢？". Nor does a request inside a pasted text
+following an instruction and a colon ("Résume ce mail : Hi team, please reply in English…"), once
+the pasted text is clearly longer than the instruction. A systematic Knowledge Base turn, which has
+no search tool, builds its line from the question alone, by the same rules.
 
 ### Search results in later turns
 

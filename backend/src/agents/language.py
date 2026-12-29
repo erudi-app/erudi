@@ -246,45 +246,125 @@ _IN_LANGUAGE = (
 )
 # The verbs that ask for an answer or a translation, in the same seven
 # languages (accents removed): "Answer in Spanish", "réponds-moi en anglais",
-# "translate this into German", "antworte bitte auf Französisch".
+# "translate this into German", "antworte bitte auf Französisch". They ask
+# wherever they stand in the clause.
 _ANSWER_VERBS = (
-    "answer reply respond write translate explain summarize summarise "
-    "reponds repondez repondre reponde ecris ecrivez ecrire traduis traduisez traduire "
-    "explique expliquez expliquer "
-    "responde responda respondeme contesta conteste contestame escribe escriba escribeme "
-    "traduce traduzca traducelo explica explicame "
-    "antworte antworten antwortet schreibe schreib schreiben ubersetze ubersetz ubersetzen "
-    "erklare erklar erklaren "
-    "rispondi risponda rispondere rispondimi scrivi scriva scrivere traduci traduca tradurre "
-    "spiega spieghi spiegami "
-    "escreva escreve escrever traduza traduz traduzir explicar "
-    "antwoord beantwoord schrijf vertaal"
+    "answer reply respond translate "
+    "reponds repondez repondre reponde traduis traduisez traduire "
+    "responde responda respondeme contesta conteste contestame traduce traduzca traducelo "
+    "antworte antworten antwortet ubersetze ubersetz ubersetzen "
+    "rispondi risponda rispondere rispondimi traduci traduca tradurre "
+    "traduza traduz traduzir "
+    "antwoord beantwoord vertaal"
+).split()
+# The verbs that make something the user reads: "Write a cover letter in
+# German", "Écris un poème en anglais". They ask only when they open the
+# request: "How do I write hello in Japanese?" and "I'm learning to write in
+# Spanish" ask about a language, in the user's own.
+_WRITE_VERBS = (
+    "write summarize summarise ecris ecrivez resume resumez escribe escriba escribeme "
+    "resumeme schreibe schreib fasse scrivi scriva riassumi escreva escreve resuma schrijf"
+).split()
+# The verbs that explain: they open the request too, and their object is the
+# matter at hand ("Explique-moi ça en anglais", "explain it in French"). With
+# a noun, the language is what is explained: "Can you explain the subjunctive
+# in Spanish?" asks about Spanish grammar.
+_EXPLAIN_VERBS = (
+    "explain explique expliquez explica explicame erklare erklar spiega spieghi spiegami"
+).split()
+_PRONOUNS = (
+    "it this that them me us all everything again moi ca cela le la les tout nous lui encore "
+    "lo eso esto todo nos mir es das dies alles uns nochmal mi questo quello tutto ancora isso "
+    "isto tudo het dit dat mij"
 ).split()
 # Words a bare request may carry around its language ("In English please").
 _COURTESY = (
     r"(?:please|pls|plz|only|svp|stp|sil (?:te|vous) plait|seulement|por favor|solo|bitte|nur"
     r"|per favore|alsjeblieft|graag)"
 )
+# What may open a request before its verb: "Now write it in French", "Can
+# you explain it in Spanish?", "Peux-tu écrire la lettre en anglais ?".
+_LEAD = (
+    r"(?:(?:" + _COURTESY + r"|now|then|and|so|ok|okay|also|just|maintenant|alors|et|puis|ahora"
+    r"|y|luego|jetzt|und|dann|ora|e|poi|agora|entao|nu|dan) )*"
+    r"(?:(?:can|could|would|will) (?:you|u) |(?:peux|pourrais) tu |(?:pouvez|pourriez) vous "
+    r"|tu (?:peux|pourrais) |vous pouvez |(?:me )?(?:puedes|podrias|puede|podria) "
+    r"|(?:kannst|konntest) du |(?:konnen|konnten) sie |(?:mi )?(?:puoi|potresti) "
+    r"|(?:voce )?(?:pode|podes|poderia) |kun je |kunt u )?"
+)
+# What may follow the language in a request: the end of the clause, courtesy,
+# or what the request goes on with ("in German for this job"), never a noun
+# the language qualifies ("in Portuguese culture").
+_TAIL = (
+    r"(?: " + _COURTESY + r")*(?: (?:for|to|and|with|so|pour|et|avec|para|y|con|fur|und|mit"
+    r"|per|e|voor|met)(?: \w+)*)?"
+)
 # "in <language>" a few words after an answer verb, within one clause...
 _ASKED_RE = re.compile(
     r"\b(?:" + "|".join(_ANSWER_VERBS) + r")(?: \w+){0,5} " + _IN_LANGUAGE + r"\b"
 )
+# ...or after a writing or explaining verb that opens the clause...
+_OPENING_RE = re.compile(
+    _LEAD
+    + r"(?:(?:"
+    + "|".join(_WRITE_VERBS)
+    + r")(?: \w+){0,5}|(?:"
+    + "|".join(_EXPLAIN_VERBS)
+    + r")(?: (?:"
+    + "|".join(_PRONOUNS)
+    + r")){0,3}) "
+    + _IN_LANGUAGE
+    + _TAIL
+)
 # ...or as a whole clause of its own ("Quick question. In French, please.").
 _BARE_RE = re.compile(rf"(?:{_COURTESY} )*{_IN_LANGUAGE}(?: {_COURTESY})*")
+# The same requests in Chinese: "请用英语回答", "翻译成法语". "用英语怎么说谢谢？"
+# (how do you say thank you in English) asks for nothing.
+_ZH_LANGUAGES = (
+    "英语 英文 中文 汉语 法语 法文 西班牙语 西班牙文 德语 德文 意大利语 葡萄牙语 日语 日文 "
+    "韩语 俄语 阿拉伯语 荷兰语"
+).split()
+_ZH_ASKED_RE = re.compile(
+    r"用(?:" + "|".join(_ZH_LANGUAGES) + r")来?(?:回答|回复|作答|答复|写|解释|说明|总结|讲|翻译)"
+    r"|(?:翻译|译)成(?:" + "|".join(_ZH_LANGUAGES) + r")"
+)
 # What ends a clause: "Il est nul en anglais, que faire ?" holds no request.
-_CLAUSE_END_RE = re.compile(r"[.!?;:,\n\u3002\uff01\uff1f\uff0c]+")
+_CLAUSE_END_RE = re.compile(r"[.!?;:,\n\u3002\uff01\uff1f\uff0c\uff1a]+")
+# "Instruction: <pasted text>": a request in the pasted text is not the user's.
+_INSTRUCTION_RE = re.compile(r"^(.{3,160}?[:：])(.+)$", re.DOTALL)
+
+
+def _request_words(text: str) -> str:
+    """The typed text of a message where a request for a language counts:
+    without a pasted text following an instruction ending in a colon
+    ("Résume ce mail : Hi team, please reply in English…") once it is clearly
+    longer than the instruction. Unlike ``own_words``, a question's next lines
+    stay ("What does E47 mean?\n… Reply in French.")."""
+    typed = _typed_text(text)
+    split = _INSTRUCTION_RE.match(typed)
+    if split and len(split.group(2).strip()) > _PAYLOAD_FACTOR * len(split.group(1).strip()):
+        return split.group(1)
+    return typed
 
 
 def names_an_answer_language(text: str) -> bool:
     """Whether the user's text asks for an answer in a language ("answer in
-    Spanish", "réponds en anglais", "In English please."): the language it is
-    written in may then not be the one the user wants to read. Naming a
-    language is not asking for it ("restaurants in French Polynesia", "how do
-    you say thank you in Japanese?"): the clause needs an answer or
-    translation verb before it, or to be nothing but the request."""
-    for clause in _CLAUSE_END_RE.split(_typed_text(text)):
+    Spanish", "réponds en anglais", "write it in German", "In English
+    please.", "请用英语回答"): the language it is written in may then not be
+    the one the user wants to read. Naming a language is not asking for it
+    ("restaurants in French Polynesia", "how do you say thank you in
+    Japanese?", "explain the subjunctive in Spanish"): the clause needs an
+    answer or translation verb before it, a writing or explaining verb that
+    opens it (``_OPENING_RE``), or to be nothing but the request. A request
+    inside a pasted text does not count (``_request_words``)."""
+    for clause in _CLAUSE_END_RE.split(_request_words(text)):
         words = _normalize(clause)
-        if _ASKED_RE.search(words) or _BARE_RE.fullmatch(words):
+        if (
+            _ASKED_RE.search(words)
+            or _OPENING_RE.fullmatch(words)
+            or _BARE_RE.fullmatch(words)
+            or _ZH_ASKED_RE.search(words)
+        ):
             return True
     return False
 

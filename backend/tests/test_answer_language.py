@@ -273,6 +273,21 @@ async def test_a_language_the_user_asks_for_is_not_contradicted(search, question
         "Translate 'bonjour tout le monde' into English",
         "Quick question. In French, please.",
         "Antwoord in het Engels",
+        "Translate this into German",
+        "Reply in Italian please",
+        # An explaining verb asks when its object is the matter at hand.
+        "Explique-moi ça en anglais",
+        "Can you explain it in French?",
+        # A writing verb that opens the request asks for what it writes.
+        "Write a cover letter in German for this job",
+        "Écris un poème en anglais",
+        "Summarize this article in Spanish",
+        # The request opens a message whose pasted text follows a colon.
+        "Translate into French: good morning",
+        "请用英语回答",
+        "用中文回答",
+        "用英文回答：法国的首都是什么？",
+        "把这段话翻译成法语",
     ],
 )
 def test_asking_for_a_language_is_recognized(question):
@@ -289,11 +304,28 @@ def test_asking_for_a_language_is_recognized(question):
         ("How do you say thank you in Japanese?", "Answer in English."),
         ("Is this word used in German?", "Answer in English."),
         ("Il est nul en anglais, que faire ?", "Réponds en français."),
+        # Learning a language: what is explained or written is in it, not the answer.
+        ("How do I write hello in Japanese?", "Answer in English."),
+        ("Can you explain the subjunctive in Spanish?", "Answer in English."),
+        ("Explain what 'saudade' means in Portuguese culture", "Answer in English."),
+        ("I'm learning to write in Spanish, any tips?", "Answer in English."),
+        ("Comment écrire bonjour en japonais ?", "Réponds en français."),
+        ("用英语怎么说谢谢？", GENERIC),
     ],
 )
 def test_a_language_named_without_asking_for_it_changes_nothing(question, line):
     assert not names_an_answer_language(question)
     assert answer_language_line(question) == line
+
+
+@SEARCHES
+async def test_a_request_in_a_pasted_text_is_not_the_users(search):
+    question = (
+        "Résume ce mail : Hi team, please reply in English by Friday. We will move the "
+        "project to phase two next month and need every report before then, thanks a lot."
+    )
+    assert not names_an_answer_language(question)
+    assert (await search(_state(question))).endswith("\n\nRéponds en français.")
 
 
 @pytest.mark.parametrize("question", ["Co to jest E47?", "Hvad er E47?"])
