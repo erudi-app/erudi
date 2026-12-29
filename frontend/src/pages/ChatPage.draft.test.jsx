@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// The new-conversation page (#585, #609): the same header and commands as a
-// conversation, editing a draft. The picked model's defaults are resolved by
+// The home page, a new conversation (#585, #609): the same commands as a
+// conversation and a model line under the composer, editing a draft. The picked model's defaults are resolved by
 // the backend; the creation sends only the values the user set, and the first
 // turn reads the conversation as created (nothing rides in the router state).
 
@@ -35,10 +35,10 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 vi.mock("../contexts/DownloadModalContext", () => ({
   useDownloadModal: () => ({ open: vi.fn(), completionCount: 0 }),
 }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 
 import ChatPage from "./ChatPage.jsx";
+import { requestNewConversation } from "../shared/newConversation";
+import { getDraft, NEW_CONVERSATION_DRAFT_KEY } from "../shared/composerDrafts";
 
 // Both run tools (web search can be switched on for them).
 const TOOLS = { supports_tools: true, supports_tools_wire: true };
@@ -66,7 +66,8 @@ const typeAndEnter = (value) => {
   fireEvent.change(composer(), { target: { value } });
   fireEvent.keyDown(composer(), { key: "Enter" });
 };
-const header = () => screen.getByRole("heading", { level: 3 });
+// The model line under the composer names the draft's model.
+const picked = () => screen.getByTestId("home-model-picker");
 const createCalls = () => tracedFetchMock.mock.calls.filter(([, opts]) => opts?.method === "POST");
 const createBody = () => JSON.parse(createCalls()[0][1].body);
 
@@ -76,11 +77,11 @@ const renderPage = async () => {
       <ChatPage />
     </MemoryRouter>
   );
-  await waitFor(() => expect(header().textContent).toContain("Alpha Model"));
+  await waitFor(() => expect(picked().textContent).toContain("Alpha Model"));
   await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/7/conversation_defaults"));
 };
 
-// The settings window opens from the header's icon; its Model section picks
+// The settings window opens from the model line's icon; its Model section picks
 // the model, and the window is closed after.
 const openSettingsAndPickModel = async (name) => {
   fireEvent.click(screen.getByTestId("conversation-settings-button"));
@@ -165,7 +166,7 @@ describe("the new-conversation page", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await openSettingsAndPickModel("Beta Model");
-    await waitFor(() => expect(header().textContent).toBe("You are chatting with Beta Model"));
+    await waitFor(() => expect(picked().textContent).toBe("Beta Model"));
     await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/42/conversation_defaults"));
 
     typeAndEnter("/config");
@@ -199,7 +200,7 @@ describe("the new-conversation page", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await openSettingsAndPickModel("Beta Model");
-    await waitFor(() => expect(header().textContent).toBe("You are chatting with Beta Model"));
+    await waitFor(() => expect(picked().textContent).toBe("Beta Model"));
     typeAndEnter("Now");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(createCalls()).toHaveLength(0);
@@ -210,7 +211,7 @@ describe("the new-conversation page", () => {
     expect(createBody()).toEqual({ llm_id: 42 });
   });
 
-  it("the header's model name switches the draft's model like the Model button (#704)", async () => {
+  it("the model line's model name switches the draft's model like the Model button (#704)", async () => {
     defaultsByModel[42] = resolved({
       llm_id: 42,
       reasoning_effort: { value: "low", source: "saved" },
@@ -218,8 +219,31 @@ describe("the new-conversation page", () => {
     await renderPage();
     fireEvent.click(screen.getByRole("button", { name: /Alpha Model/ }));
     fireEvent.click(screen.getByRole("option", { name: "Beta Model" }));
-    await waitFor(() => expect(header().textContent).toBe("You are chatting with Beta Model"));
+    await waitFor(() => expect(picked().textContent).toBe("Beta Model"));
     await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/42/conversation_defaults"));
+  });
+
+  it("the model line says where the model runs and its effort, which opens the effort popup", async () => {
+    await renderPage();
+    const line = screen.getByTestId("home-model-line");
+    expect(line.textContent).toContain("On this computer");
+    const effort = within(line).getByTestId("home-effort");
+    expect(effort.textContent).toBe("Medium effort");
+    fireEvent.click(effort);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByText("Reasoning effort").length).toBeGreaterThan(0);
+  });
+
+  it("starts over in place when New conversation is asked for again: an empty, focused composer", async () => {
+    await renderPage();
+    fireEvent.change(composer(), { target: { value: "half a question" } });
+    expect(getDraft(NEW_CONVERSATION_DRAFT_KEY).text).toBe("half a question");
+    act(() => requestNewConversation());
+    expect(composer().value).toBe("");
+    expect(document.activeElement).toBe(composer());
+    expect(getDraft(NEW_CONVERSATION_DRAFT_KEY).text).toBe("");
+    // The model stays the one picked.
+    expect(picked().textContent).toContain("Alpha Model");
   });
 
   it("the settings window's Save as defaults button saves the draft values", async () => {

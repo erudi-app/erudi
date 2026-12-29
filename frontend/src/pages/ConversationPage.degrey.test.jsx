@@ -4,18 +4,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from "@testing-library/react";
 
 // De-greying (#604): nothing app-wide is disabled by a turn. While an answer
-// is being written, the sidebar, the history list, export and the composer
-// stay usable; in the conversation being answered only the model picker,
+// is being written, export and the composer stay usable (the sidebar, with
+// its conversations, lives outside the page and has nothing a turn disables); in the conversation being answered only the model picker,
 // Save as defaults, /model, /context and /compact stay unavailable — in the
 // header, the settings window, the "+" menu AND in the composer (the old gate held only before the first stream
 // event, and never in the composer). A turn in ANOTHER conversation disables
 // nothing here.
 
-const { tracedFetchMock, navigateMock, paramsMock, historyProps } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, paramsMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   paramsMock: { id: "7" },
-  historyProps: [],
 }));
 
 vi.mock("../services/api/client", () => ({
@@ -28,15 +27,6 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-// The history section records the props the page hands it: the de-grey is
-// that no turn ever disables it. (The nav rail has nothing to disable.)
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: (props) => {
-    historyProps.push(props);
-    return null;
-  },
-}));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div data-testid="answer">{content}</div>,
@@ -142,7 +132,6 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => {};
   resetTurnStore();
   paramsMock.id = "7";
-  historyProps.length = 0;
   queryStream = controlledStream();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(routeFetch);
@@ -155,12 +144,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("de-greying (#604)", () => {
-  it("keeps the sidebar, the history, export and the composer usable while waiting", async () => {
+  it("keeps export and the composer usable while waiting", async () => {
     await renderAndSettle();
     await startTurnHere();
 
     // Nothing app-wide is disabled by a turn.
-    expect(historyProps.at(-1).disabled).toBeFalsy();
     expect(composer().disabled).toBe(false);
     expect(openPlusMenu()).toContain("plus-menu-export");
     expect(screen.getByTestId("plus-menu-export").disabled).toBe(false);
@@ -174,7 +162,6 @@ describe("de-greying (#604)", () => {
     // at the first stream event.
     await startTurnHere({ streaming: true });
     // While streaming, nothing app-wide is disabled either.
-    expect(historyProps.at(-1).disabled).toBeFalsy();
     expect(composer().disabled).toBe(false);
     expect(openPlusMenu()).toEqual(["plus-menu-attach", "plus-menu-export"]);
     closePlusMenu();

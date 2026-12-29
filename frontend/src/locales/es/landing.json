@@ -1,18 +1,4 @@
 {
-  "sidebar": {
-    "localModels": "Modelos locales",
-    "remoteModels": "Modelos remotos",
-    "localTooltip": "Modelos descargados y listos para usar en tu ordenador. ¡Están disponibles para chatear y especializar!",
-    "remoteTooltip": "Modelos disponibles para descargar. Haz clic en cualquier modelo para descargarlo en tu almacenamiento local.",
-    "searchPlaceholder": "¿Busca un modelo?",
-    "loading": "Cargando modelos...",
-    "deleteModel": "Eliminar modelo",
-    "unavailableTitle": "No disponible en su hardware",
-    "unavailableBadge": "no disponible",
-    "noneFound": "No se encontraron modelos...",
-    "noneLocal": "No hay modelos aquí...",
-    "noneRemote": "No hay modelos disponibles..."
-  },
   "installed": {
     "eyebrow": "Instalados",
     "refreshTitle": "Actualizar modelos instalados",

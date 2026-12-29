@@ -34,7 +34,7 @@ from sqlalchemy import (
     Text,
     Boolean,
 )
-from sqlalchemy.orm import relationship, validates
+from sqlalchemy.orm import query_expression, relationship, validates
 from src.agents.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
@@ -178,6 +178,10 @@ class Conversation(Base):
         order_by="Message.id",
     )
     llm = relationship("Llm", back_populates="conversations")
+    # The newest activity, when the query that loaded the row computed it in
+    # SQL (``with_expression``, the history list and the search): reading
+    # ``last_message_time`` then loads no message. None otherwise.
+    listed_last_activity = query_expression()
 
     @validates("temperature")
     def validate_temperature(self, key: str, temperature: float) -> float:
@@ -232,7 +236,11 @@ class Conversation(Base):
 
         Returns:
             Last message timestamp, or conversation created_at if no messages.
+            The value the query computed in SQL when it did
+            (``listed_last_activity``), without loading the messages.
         """
+        if self.listed_last_activity is not None:
+            return self.listed_last_activity
         if self.messages:
             return max(msg.timestamp for msg in self.messages)
         return self.created_at

@@ -599,8 +599,8 @@ model, once used, stays loaded until the backend stops. Nothing shorter than fiv
 brake's idle timings are calibrated against a reap at five minutes or later; with Never the brake
 still acts when the computer runs short of memory.
 
-The conversation settings window's Model section (opened from the header's settings icon, in a
-conversation and on the new-conversation page) shows a small red **Unload <model>** button while a model is loaded, naming it whichever conversation
+The conversation settings window's Model section (opened from the settings icon of a
+conversation's header and of the home page's model line) shows a small red **Unload <model>** button while a model is loaded, naming it whichever conversation
 loaded it (`GET /erudi/llms/loaded`, which checks that the inference child is alive, read when the
 window opens, when an answer starts streaming, once a turn has completed, when the conversation's
 model changes, and after an unload). Pressing it calls `POST /erudi/llms/loaded/unload` with the

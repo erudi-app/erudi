@@ -13,7 +13,15 @@ vi.mock("../../services/api/client", () => ({
   apiClient: { get: vi.fn(async () => []) },
   tracedFetch: vi.fn(async () => ({ ok: true, json: async () => [] })),
 }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => vi.fn(),
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 import ErrorModal from "./ErrorModal";
 import ConfirmationModal from "./ConfirmationModal";
@@ -23,7 +31,7 @@ import MessageModal from "./MessageModal";
 import WelcomeModal from "./WelcomeModal";
 import ModelInfoModal from "./ModelInfoModal";
 import LoadingPopup from "../LoadingPopup";
-import ChatCollapsibleSection from "../ChatCollapsibleSection";
+import RecentConversations from "../RecentConversations";
 
 afterEach(cleanup);
 
@@ -85,13 +93,7 @@ describe("overlays are modal dialogs that close on Escape", () => {
   });
 
   it("the sidebar's delete confirmation", () => {
-    render(
-      <ChatCollapsibleSection
-        title="Previous Chats"
-        items={[{ id: "7", name: "My chat" }]}
-        onDelete={() => {}}
-      />
-    );
+    render(<RecentConversations items={[{ id: "7", name: "My chat" }]} onDelete={() => {}} />);
     expect(document.querySelector("[role='dialog']")).toBeNull();
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     expect(document.querySelector("[role='dialog'][aria-modal='true']")).not.toBeNull();

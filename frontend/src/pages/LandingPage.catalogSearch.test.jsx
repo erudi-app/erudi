@@ -22,22 +22,10 @@ vi.mock("../services/api/client", () => ({
   tracedFetch: tracedFetchMock,
 }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ConnectionStatus", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
-vi.mock("../components/ModelCollapsibleSection", async () => {
-  const { forwardRef } = await import("react");
-  const Section = forwardRef(() => null);
-  Section.displayName = "ModelCollapsibleSectionMock";
-  return { default: Section };
-});
-vi.mock("../components/ExploreIndex", () => ({ default: () => null }));
-vi.mock("../components/modals/WelcomeModal", () => ({ default: () => null }));
-vi.mock("../components/LoadingPopup", () => ({ default: () => null }));
 vi.mock("../components/modals/ModelInfoModal", () => ({ default: () => null }));
 vi.mock("../components/modals/DeleteModelModal", () => ({ default: () => null }));
 vi.mock("../components/modals/MessageModal", () => ({ default: () => null }));
-vi.mock("../assets/images/logos/logoerudifinal.png", () => ({ default: "logo.png" }));
 
 // The carousels are what the search grid replaces: a marker is enough.
 vi.mock("../components/CategorySections", () => ({
@@ -114,7 +102,6 @@ beforeEach(() => {
   });
   apiClient.get.mockReset();
   apiClient.get.mockImplementation(async (path) => {
-    if (path === "/startup/welcome-popup") return { has_already_displayed: true };
     if (path === "/hardware/app_startup") return hardware;
     return {};
   });

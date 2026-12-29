@@ -29,8 +29,6 @@ vi.mock("../services/api/client", () => ({
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 
 // Stub the heavy children; keep one prop-receiving child as the download trigger.
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ModelCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ModelCard", () => ({ default: () => null }));
 vi.mock("../components/ExploreModelCard", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
@@ -39,14 +37,9 @@ vi.mock("../components/HuggingFaceSearchPanel", () => ({
 }));
 vi.mock("../components/CategorySections", () => ({ default: () => null }));
 vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
-vi.mock("../components/ExploreIndex", () => ({ default: () => null }));
-vi.mock("../components/ConnectionStatus", () => ({ default: () => null }));
-vi.mock("../components/LoadingPopup", () => ({ default: () => null }));
 vi.mock("../components/modals/ModelInfoModal", () => ({ default: () => null }));
 vi.mock("../components/modals/DeleteModelModal", () => ({ default: () => null }));
 vi.mock("../components/modals/MessageModal", () => ({ default: () => null }));
-vi.mock("../components/modals/WelcomeModal", () => ({ default: () => null }));
-vi.mock("../assets/images/logos/logoerudifinal.png", () => ({ default: "logo.png" }));
 
 import LandingPage from "./LandingPage.jsx";
 

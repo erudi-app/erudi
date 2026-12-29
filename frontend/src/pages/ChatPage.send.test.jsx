@@ -35,9 +35,6 @@ vi.mock("../contexts/DownloadModalContext", () => ({
   useDownloadModal: () => ({ open: vi.fn(), completionCount: 0 }),
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
-
 // The composer is stubbed with a trigger that sends a fixed ask; the page's
 // handleAsk (payload + navigation) is what this suite pins.
 vi.mock("../components/QuestionInput", () => ({
@@ -45,24 +42,6 @@ vi.mock("../components/QuestionInput", () => ({
     <button onClick={() => onSend("What is the sun?", ["data:img"], ["/tmp/img.png"])}>
       send-question
     </button>
-  ),
-}));
-
-// History section stub exposing the page callbacks as buttons.
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: ({ items, onItemClick, onRename, onDelete, onRefresh }) => (
-    <div>
-      <ul data-testid="history">
-        {items.map((c) => (
-          <li key={c.id}>
-            <button onClick={() => onItemClick(c.id)}>{c.name}</button>
-          </li>
-        ))}
-      </ul>
-      <button onClick={() => onRename(1, "Renamed chat")}>rename-first</button>
-      <button onClick={() => onDelete(1)}>delete-first</button>
-      <button onClick={() => onRefresh()}>refresh</button>
-    </div>
   ),
 }));
 
@@ -246,62 +225,5 @@ describe("ChatPage data loading errors", () => {
     renderPage();
 
     expect(await screen.findByText(/Failed to load models: boom/)).toBeTruthy();
-  });
-
-  it("surfaces a conversations fetch failure in the error modal", async () => {
-    apiClient.get.mockImplementation(async (path) => {
-      if (path === "/conversations/") throw new Error("down");
-      return MODELS;
-    });
-    renderPage();
-
-    expect(await screen.findByText(/Failed to load conversations: down/)).toBeTruthy();
-  });
-});
-
-describe("ChatPage history sidebar", () => {
-  it("lists conversations newest-first and navigates on click", async () => {
-    renderPage();
-
-    const history = await screen.findByTestId("history");
-    await waitFor(() => expect(within(history).getAllByRole("button")).toHaveLength(2));
-    expect(
-      within(history)
-        .getAllByRole("button")
-        .map((b) => b.textContent)
-    ).toEqual(["Newer chat", "Older chat"]);
-
-    fireEvent.click(within(history).getByText("Older chat"));
-    expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/1");
-  });
-
-  it("applies rename and delete locally", async () => {
-    renderPage();
-    await screen.findByTestId("history");
-    await waitFor(() => expect(screen.queryByText("Older chat")).toBeTruthy());
-
-    fireEvent.click(screen.getByText("rename-first"));
-    expect(await screen.findByText("Renamed chat")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("delete-first"));
-    await waitFor(() => expect(screen.queryByText("Renamed chat")).toBeNull());
-    expect(screen.getByText("Newer chat")).toBeTruthy();
-  });
-
-  it("re-fetches and re-sorts on refresh, and surfaces refresh failures", async () => {
-    renderPage();
-    await screen.findByTestId("history");
-
-    apiClient.get.mockImplementation(async () => [
-      { id: 3, name: "Fresh chat", last_message_time: "2026-03-01T10:00:00Z" },
-    ]);
-    fireEvent.click(screen.getByText("refresh"));
-    expect(await screen.findByText("Fresh chat")).toBeTruthy();
-
-    apiClient.get.mockImplementation(async () => {
-      throw new Error("offline");
-    });
-    fireEvent.click(screen.getByText("refresh"));
-    expect(await screen.findByText(/Failed to refresh conversations: offline/)).toBeTruthy();
   });
 });
