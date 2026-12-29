@@ -46,7 +46,8 @@
     "generic": "Usa la herramienta «{{tool}}» con los argumentos de arriba."
   },
   "card": {
-    "title": "¿Permitir esta acción?",
+    "titleTool": "¿Permitir esta herramienta?",
+    "titleCommand": "¿Permitir este comando?",
     "refuseWithReason": "Rechazar y decir por qué…",
     "reasonLabel": "Por qué rechazas",
     "reasonPlaceholder": "El modelo lee tu motivo.",

@@ -555,6 +555,7 @@ export default function ConversationPage() {
   // The answer paused on a permission card: nothing is sent until the user
   // answers it (the composer stays editable, Stop refuses the card).
   const approvalWaiting = turnSnapshot.pendingApproval !== null;
+  const sendBlockedByApproval = t("chat:composer.sendBlockedByApproval");
   // Whether ANY turn holds the engine (this conversation, another one, the
   // Arena): what gates "Free the graphics card" and pauses the contention poll.
   const engineBusy = useSyncExternalStore(subscribeEngineSlot, isEngineBusy);
@@ -1706,7 +1707,7 @@ export default function ConversationPage() {
 
   const regenerateAnswer = (sourceRowId) => {
     const row = messages.find((m) => m.id === sourceRowId);
-    if (!row || !rewritesOpen) {
+    if (!row || !rewritesOpen || approvalWaiting) {
       return;
     }
     confirmIfFollowed(row.id, () => {
@@ -1726,6 +1727,7 @@ export default function ConversationPage() {
   // "Edit this message": its record (the words as typed, its images read
   // again from their files, its documents) prefills the inline composer.
   const openEditor = async (row) => {
+    if (approvalWaiting) return;
     const conversationId = id;
     const initial = await readMessageRecord(row);
     if (idRef.current !== conversationId) return;
@@ -2130,7 +2132,7 @@ export default function ConversationPage() {
                       initial={editing.initial}
                       onSend={submitEdit}
                       onCancel={closeEditor}
-                      sendDisabled={!offersEdit}
+                      sendDisabled={!offersEdit || approvalWaiting}
                     />
                   )}
                   {/* Attached images: their OWN glass panel (chat-header
@@ -2368,13 +2370,17 @@ export default function ConversationPage() {
                         fill={starredIds[msg.id] ? "currentColor" : "none"}
                       />
                     </button>
+                    {/* Edit and Regenerate wait while a permission card
+                        waits for the user's answer: shown, disabled, and
+                        saying why. */}
                     {offersEdit && (
                       <button
                         type="button"
                         data-testid="message-edit"
                         onClick={() => openEditor(msg)}
-                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
-                        title={t("chat:message.edit")}
+                        disabled={approvalWaiting}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded disabled:opacity-40 disabled:hover:text-gray-400"
+                        title={approvalWaiting ? sendBlockedByApproval : t("chat:message.edit")}
                         aria-label={t("chat:message.edit")}
                       >
                         <Pencil size={16} />
@@ -2385,8 +2391,11 @@ export default function ConversationPage() {
                         type="button"
                         data-testid="message-regenerate"
                         onClick={() => regenerateAnswer(regenerateFrom)}
-                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
-                        title={t("chat:message.regenerate")}
+                        disabled={approvalWaiting}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded disabled:opacity-40 disabled:hover:text-gray-400"
+                        title={
+                          approvalWaiting ? sendBlockedByApproval : t("chat:message.regenerate")
+                        }
                         aria-label={t("chat:message.regenerate")}
                       >
                         <RotateCcw size={16} />
@@ -2519,9 +2528,7 @@ export default function ConversationPage() {
               onStop={handleStop}
               onRecallQueued={recallLastQueued}
               answering={liveHere || approvalWaiting}
-              sendBlockedReason={
-                approvalWaiting && !liveHere ? t("chat:composer.sendBlockedByApproval") : null
-              }
+              sendBlockedReason={approvalWaiting && !liveHere ? sendBlockedByApproval : null}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
               // runs too, its commands with it. NEVER locked by an answer

@@ -46,7 +46,8 @@
     "generic": "使用工具“{{tool}}”及上方的参数。"
   },
   "card": {
-    "title": "允许此操作吗？",
+    "titleTool": "允许使用此工具？",
+    "titleCommand": "允许执行此命令？",
     "refuseWithReason": "拒绝并说明原因…",
     "reasonLabel": "你拒绝的原因",
     "reasonPlaceholder": "模型会读取你的原因。",

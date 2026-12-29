@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const { getMock, putMock, navigateMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
@@ -14,7 +14,7 @@ vi.mock("../../services/api/client", () => ({
 }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => navigateMock }));
 
-import ConversationPermissions from "./ConversationPermissions";
+import ConversationPermissions, { DraftPermissionMode } from "./ConversationPermissions";
 import PermissionsWindow from "./PermissionsWindow";
 
 const OWN = {
@@ -90,5 +90,38 @@ describe("the permissions window", () => {
     expect(navigateMock).toHaveBeenCalledWith("/erudi/settings", {
       state: { focus: "permissions" },
     });
+  });
+});
+
+describe("the draft's permission mode", () => {
+  it("starts at the global mode, shows no rules, and hands the pick over", async () => {
+    getMock.mockResolvedValue({ mode: "auto", rules: [] });
+    const onChange = vi.fn();
+    const { rerender } = render(<DraftPermissionMode value={null} onChange={onChange} />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("conversation-permission-mode-auto").getAttribute("aria-pressed")
+      ).toBe("true")
+    );
+    expect(getMock).toHaveBeenCalledWith("/permissions/");
+    expect(screen.getByTestId("conversation-permissions").dataset.draft).toBe("true");
+    expect(screen.queryByTestId("conversation-permission-rule")).toBeNull();
+    expect(screen.queryByText("No rule of this conversation's own.")).toBeNull();
+    fireEvent.click(screen.getByTestId("conversation-permission-mode-never_ask"));
+    expect(onChange).toHaveBeenCalledWith("never_ask");
+    expect(putMock).not.toHaveBeenCalled();
+    rerender(<DraftPermissionMode value="never_ask" onChange={onChange} />);
+    expect(
+      screen.getByTestId("conversation-permission-mode-never_ask").getAttribute("aria-pressed")
+    ).toBe("true");
+  });
+
+  it("is usable even when the global mode cannot be read", async () => {
+    getMock.mockRejectedValue(new Error("HTTP 500"));
+    const onChange = vi.fn();
+    render(<DraftPermissionMode value={null} onChange={onChange} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("conversation-permission-mode-ask"));
+    expect(onChange).toHaveBeenCalledWith("ask");
   });
 });

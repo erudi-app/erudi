@@ -42,7 +42,7 @@ describe("the approval card", () => {
     render(<PermissionEvents trace={[request()]} pendingApprovalId="a1" onDecide={vi.fn()} />);
     const card = screen.getByTestId("approval-card");
     expect(card.getAttribute("data-approval-id")).toBe("a1");
-    expect(card.textContent).toContain("Allow this action?");
+    expect(card.textContent).toContain("Allow this tool?");
     const calls = screen.getAllByTestId("approval-card-call");
     expect(calls.map((c) => c.textContent)).toEqual([
       `web_search\nquery: ${longQuery}`,
@@ -99,6 +99,24 @@ describe("the approval card", () => {
       <PermissionEvents trace={[request()]} pendingApprovalId="a1" failed onDecide={vi.fn()} />
     );
     expect(screen.getByRole("alert").textContent).toBe("Your answer could not be sent. Try again.");
+  });
+});
+
+describe("the card's title", () => {
+  it("asks for a command when any call is one, for a tool otherwise", () => {
+    const command = { ...calc, tool_call_id: "c3", kind: "command" };
+    const { rerender } = render(
+      <PermissionEvents
+        trace={[request("a1", [{ ...search, kind: "tool" }, command])]}
+        pendingApprovalId="a1"
+        onDecide={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId("approval-card").textContent).toContain("Allow this command?");
+    // A call without a kind is a tool.
+    rerender(<PermissionEvents trace={[request()]} pendingApprovalId="a1" onDecide={vi.fn()} />);
+    expect(screen.getByTestId("approval-card").textContent).toContain("Allow this tool?");
+    expect(screen.getByRole("group", { name: "Allow this tool?" })).toBeTruthy();
   });
 });
 

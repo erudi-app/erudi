@@ -36,7 +36,8 @@ ApprovalCalls.propTypes = {
 };
 
 /**
- * The card an answer paused on: "Allow this action?", every call of the batch
+ * The card an answer paused on: "Allow this tool?" ("Allow this command?"
+ * when any call is a command, `kind` "command"), every call of the batch
  * shown whole with its explanation, then the four answers — Refuse, Always
  * allow (a rule for every conversation), In this conversation (a rule for
  * this one), Allow once — and "Refuse and say why…", whose reason goes to the
@@ -56,20 +57,24 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
     if (!disabled) onDecide(answer, withReason);
   };
   const trimmedReason = reason.trim();
+  // A call without a kind is a tool.
+  const title = t(
+    calls.some((call) => call.kind === "command")
+      ? "permissions:card.titleCommand"
+      : "permissions:card.titleTool"
+  );
 
   return (
     <div
       data-testid="approval-card"
       data-approval-id={request.approval_id}
       role="group"
-      aria-label={t("permissions:card.title")}
+      aria-label={title}
       className="mb-2 mr-auto flex w-full max-w-[75%] flex-col gap-3 rounded-2xl border border-amber-400/30 bg-[var(--surface)] p-4"
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <ShieldQuestion className="h-4 w-4 shrink-0 self-center text-amber-300" aria-hidden />
-        <span className="text-[15px] font-semibold text-[var(--ink)]">
-          {t("permissions:card.title")}
-        </span>
+        <span className="text-[15px] font-semibold text-[var(--ink)]">{title}</span>
         <span className="text-[13px] text-[var(--ink-faint)]">{tools.join(" · ")}</span>
       </div>
       <ApprovalCalls calls={calls} />

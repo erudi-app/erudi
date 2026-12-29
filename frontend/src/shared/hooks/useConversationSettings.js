@@ -104,7 +104,11 @@ const newBook = () => ({ saved: {}, latest: {}, inFlight: {}, changes: 0 });
  * when they arrive, the others stay); a value set after the switch started
  * stays. `ready()` resolves once the current model's defaults are in, and
  * `createPayload()` is then the creation body: the model and the values the
- * user set, every other one resolved by the backend.
+ * user set, every other one resolved by the backend. The draft's permission
+ * mode (`draftPermissionMode`, null until the user picks one with
+ * `setDraftPermissionMode`) joins it as `permission_mode` once picked; left
+ * out, the conversation follows the global mode. It is the conversation's,
+ * never the model's: `saveAsDefaults()` leaves it out.
  *
  * `saveAsDefaults()` (/config global) saves the six current values for the
  * current model; empty instructions clear the instructions saved for it. It
@@ -117,6 +121,8 @@ export default function useConversationSettings(conversationId) {
   const [values, setValues] = useState(EMPTY);
   const [loaded, setLoaded] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [draftPermissionMode, setDraftPermissionModeState] = useState(null);
+  const draftPermissionModeRef = useRef(null);
 
   // Synchronous mirrors: the send path reads the values right after adopt().
   const valuesRef = useRef(EMPTY);
@@ -461,10 +467,18 @@ export default function useConversationSettings(conversationId) {
     } while (pending !== pendingRequestRef.current);
   }, []);
 
+  const setDraftPermissionMode = useCallback((mode) => {
+    draftPermissionModeRef.current = mode;
+    setDraftPermissionModeState(mode);
+  }, []);
+
   const createPayload = useCallback(() => {
     const current = valuesRef.current;
     const payload = { llm_id: current.llm_id };
     for (const field of touchedRef.current.keys()) payload[field] = current[field];
+    if (draftPermissionModeRef.current !== null) {
+      payload.permission_mode = draftPermissionModeRef.current;
+    }
     return payload;
   }, []);
 
@@ -512,6 +526,8 @@ export default function useConversationSettings(conversationId) {
       ready,
       createPayload,
       saveAsDefaults,
+      draftPermissionMode,
+      setDraftPermissionMode,
     }),
     [
       isDraft,
@@ -528,6 +544,8 @@ export default function useConversationSettings(conversationId) {
       ready,
       createPayload,
       saveAsDefaults,
+      draftPermissionMode,
+      setDraftPermissionMode,
     ]
   );
 }

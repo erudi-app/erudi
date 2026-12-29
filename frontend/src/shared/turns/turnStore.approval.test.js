@@ -24,6 +24,7 @@ import {
   getSnapshot,
   getStatuses,
   onTurnEnded,
+  reconcileQueue,
   resetTurnStore,
   send,
   setPendingApproval,
@@ -100,6 +101,7 @@ const PAUSED = [
 ];
 
 const detail = { id: 7, name: "Named", messages: [{ id: 1, sender: "user", content: "earlier" }] };
+const PENDING_CARD = { approval_id: "ap-1", assistant_message_id: 11, mode: "ask", calls: [CALL] };
 
 function makeFetcher(routes) {
   const calls = [];
@@ -378,5 +380,96 @@ describe("what the backend says of the waiting card", () => {
     expect(getSnapshot("7").pendingApproval).not.toBe(null);
     syncApprovalsFromList([{ id: 7, approval_pending: false }], { since: approvalReadMark() });
     expect(getSnapshot("7").pendingApproval).toBe(null);
+  });
+});
+
+describe("a queued message adopted from the backend at open", () => {
+  const ROW = {
+    queue_id: "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00",
+    conversation_id: 7,
+    position: 1,
+    question: "left behind",
+    image_paths: null,
+    attachments: null,
+  };
+  const withCard = (pending) => [
+    ["/queue", () => ({ ok: true, json: async () => [ROW] })],
+    [
+      "/conversations/7",
+      (_options, url) =>
+        url.endsWith("/conversations/7")
+          ? { ok: true, json: async () => ({ ...detail, pending_approval: pending }) }
+          : null,
+    ],
+  ];
+  // makeFetcher matches substrings: "/conversations/7" would answer every
+  // route of the conversation, so the detail route answers only its own URL.
+  function fetcherWith(routes, onQuery) {
+    const calls = [];
+    const fetcher = vi.fn(async (url, options = {}) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.includes("/query")) return onQuery();
+      for (const [pattern, answer] of routes) {
+        if (u.includes(pattern)) {
+          const response = answer(options, u);
+          if (response) return response;
+        }
+      }
+      return { ok: true, json: async () => [] };
+    });
+    fetcher.calls = calls;
+    return fetcher;
+  }
+
+  it("is never sent before the window knows whether a card waits: it holds behind one", async () => {
+    let queries = 0;
+    const fetcher = fetcherWith(withCard(PENDING_CARD), () => {
+      queries += 1;
+      return linesResponse([{ t: "done" }]);
+    });
+    configureTurnStore({ fetcher });
+
+    await reconcileQueue("7");
+    await vi.waitFor(() => expect(getSnapshot("7").status).toBe("approval"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(queries).toBe(0);
+    expect(getSnapshot("7").queue).toHaveLength(1);
+    expect(fetcher.calls.some((u) => u.endsWith("/conversations/7"))).toBe(true);
+  });
+
+  it("is sent once the conversation is read and no card waits", async () => {
+    let queries = 0;
+    const fetcher = fetcherWith(withCard(null), () => {
+      queries += 1;
+      return linesResponse([{ t: "done" }]);
+    });
+    configureTurnStore({ fetcher });
+
+    await reconcileQueue("7");
+    await vi.waitFor(() => expect(queries).toBe(1));
+    const read = fetcher.calls.findIndex((u) => u.endsWith("/conversations/7"));
+    const query = fetcher.calls.findIndex((u) => u.includes("/query"));
+    expect(read).toBeGreaterThanOrEqual(0);
+    expect(read).toBeLessThan(query);
+  });
+
+  it("does not read the conversation again when the page already said", async () => {
+    let queries = 0;
+    const fetcher = fetcherWith(withCard(null), () => {
+      queries += 1;
+      return linesResponse([{ t: "done" }]);
+    });
+    configureTurnStore({ fetcher });
+    setPendingApproval("7", null);
+
+    await reconcileQueue("7");
+    await vi.waitFor(() => expect(queries).toBe(1));
+    // The first-turn probe reads the conversation before its send: that read
+    // alone, never one more for the card.
+    const query = fetcher.calls.findIndex((u) => u.includes("/query"));
+    expect(
+      fetcher.calls.slice(0, query).filter((u) => u.endsWith("/conversations/7"))
+    ).toHaveLength(1);
   });
 });

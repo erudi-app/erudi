@@ -11,6 +11,67 @@ import { SETTINGS_PATH } from "../../utils/routes";
 export const SETTINGS_FOCUS_PERMISSIONS = "permissions";
 
 const headingClass = "text-[0.72rem] uppercase tracking-wide font-semibold text-gray-300/80 mb-1.5";
+const labelClass = "mb-1.5 text-[11px] uppercase tracking-wide text-gray-400";
+
+/** The three modes as segmented options; Never ask in the alert colour. */
+function useModeOptions() {
+  const { t } = useTranslation();
+  return PERMISSION_MODES.map((mode) => ({
+    value: mode,
+    label: t(`permissions:modes.${mode}.label`),
+    testId: `conversation-permission-mode-${mode}`,
+    tone: mode === "never_ask" ? "danger" : "good",
+  }));
+}
+
+/**
+ * The new conversation's permission mode, in the settings window of the
+ * draft: the global mode (`GET /permissions/`) until the user picks one
+ * (`value`, null until then), which `onChange` hands to the draft and the
+ * creation carries. No rules: a rule needs the conversation.
+ */
+export function DraftPermissionMode({ value, onChange }) {
+  const { t } = useTranslation();
+  const [globalMode, setGlobalMode] = useState(null);
+  const options = useModeOptions();
+
+  useEffect(() => {
+    let live = true;
+    apiClient.get("/permissions/").then(
+      (body) => {
+        if (live) setGlobalMode(body?.mode ?? null);
+      },
+      () => {
+        // The API client recorded the failure; the control still takes a pick.
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  return (
+    <section
+      data-testid="conversation-permissions"
+      data-draft="true"
+      aria-label={t("permissions:conversation.title")}
+    >
+      <div className={headingClass}>{t("permissions:conversation.title")}</div>
+      <div className={labelClass}>{t("permissions:conversation.modeLabel")}</div>
+      <SegmentedControl
+        label={t("permissions:conversation.modeLabel")}
+        options={options}
+        value={value ?? globalMode ?? undefined}
+        onChange={onChange}
+      />
+    </section>
+  );
+}
+
+DraftPermissionMode.propTypes = {
+  value: PropTypes.oneOf([...PERMISSION_MODES, null]),
+  onChange: PropTypes.func.isRequired,
+};
 
 /**
  * One conversation's permissions (`GET/PUT /conversations/{id}/permissions`):
@@ -70,12 +131,7 @@ export default function ConversationPermissions({
     }
   };
 
-  const modeOptions = PERMISSION_MODES.map((mode) => ({
-    value: mode,
-    label: t(`permissions:modes.${mode}.label`),
-    testId: `conversation-permission-mode-${mode}`,
-    tone: mode === "never_ask" ? "danger" : "good",
-  }));
+  const modeOptions = useModeOptions();
   const rules = state?.rules ?? [];
 
   return (

@@ -68,7 +68,13 @@ const CALL = {
 };
 const REQUEST = { t: "approval_request", approval_id: "ap-1", mode: "ask", calls: [CALL] };
 const PENDING = { approval_id: "ap-1", assistant_message_id: 2, mode: "ask", calls: [CALL] };
-const QUESTION = { id: 1, sender: "user", content: "search it", trace: null };
+const QUESTION = {
+  id: 1,
+  sender: "user",
+  content: "search it",
+  trace: null,
+  client_turn_id: "6f1c2b7a-0000-4000-8000-000000000001",
+};
 const PAUSED = {
   id: 2,
   sender: "llm",
@@ -133,6 +139,9 @@ function backend(state, routes = {}) {
       return { ok: true, json: async () => detail(state.pending) };
     }
     if (u.includes("fetch_messages")) return { ok: true, json: async () => state.rows };
+    if (u.includes("/llms/local")) {
+      return { ok: true, json: async () => [{ id: 1, name: "Qwen3-4B", weights_available: true }] };
+    }
     if (u.endsWith("/conversations/")) {
       return {
         ok: true,
@@ -318,5 +327,22 @@ describe("a conversation whose answer waits for the user's approval", () => {
     expect(within(assistant).queryByTestId("message-bubble")).toBeNull();
     expect(screen.queryByTestId("answer")).toBeNull();
     expect(screen.getByTestId("composer-send").disabled).toBe(true);
+  });
+
+  it("disables Edit and Regenerate while the card waits, leaving the last exchange's Delete", async () => {
+    const state = { pending: PENDING, rows: [QUESTION, PAUSED] };
+    tracedFetchMock.mockImplementation(backend(state));
+    await renderPage();
+    await screen.findByTestId("approval-card");
+
+    const edit = await screen.findByTestId("message-edit");
+    const regenerate = screen.getByTestId("message-regenerate");
+    for (const button of [edit, regenerate]) {
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe("Answer the permission request first");
+    }
+    fireEvent.click(regenerate);
+    expect(callsTo("/query")).toHaveLength(0);
+    expect(screen.getByTestId("message-take-back-last").disabled).toBe(false);
   });
 });

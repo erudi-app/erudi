@@ -202,6 +202,9 @@ function ensureRecord(id) {
       resumeItem: null,
       approvalFailed: false,
       approvalMark: 0,
+      // The read of the conversation a queued message adopted from the
+      // backend waits on (`ensureApprovalKnown`), while it runs.
+      approvalRead: null,
     };
     records.set(key, record);
   }
@@ -1498,6 +1501,9 @@ function finalizeTurn(record, item, aborted) {
     record.approvalKnown = true;
     openApprovalHold(record);
     touchApproval(record);
+  } else if (final.sawDone) {
+    // An answer that ended without a card leaves none waiting.
+    record.approvalKnown = true;
   }
   if (restartCut) {
     restartCuts.set(record.id, { turnId, error: restartCut });
@@ -1560,6 +1566,11 @@ async function dispatch(record, item) {
   // While a card waits in this conversation, its queued messages hold here,
   // without the slot (another conversation may answer meanwhile); the card's
   // own answer never holds.
+  // A message adopted from the backend's queue (a reload, another window)
+  // waits until this window knows whether a card waits here.
+  if (item.adopted && !record.approvalKnown) {
+    await ensureApprovalKnown(record);
+  }
   let release;
   for (;;) {
     while (record.approvalHold && !item.resume && !item.cancelled && !record.dropped) {
@@ -2002,7 +2013,10 @@ const readMayChange = (record, since) =>
  * null for none), read since `since` (`approvalReadMark()` before the read).
  */
 export function setPendingApproval(id, pending, { since } = {}) {
-  const record = ensureRecord(id);
+  applyPendingRead(ensureRecord(id), pending, since);
+}
+
+function applyPendingRead(record, pending, since) {
   if (!readMayChange(record, since)) {
     return;
   }
@@ -2022,6 +2036,40 @@ export function setPendingApproval(id, pending, { since } = {}) {
   publish(record.id);
 }
 
+// Reads the conversation once (`pending_approval`) for a queued message that
+// must not be sent before this window knows whether a card waits there. A
+// read that fails lets the message go (WARNING): the backend still refuses a
+// card a new message supersedes.
+function ensureApprovalKnown(record) {
+  if (record.approvalKnown) {
+    return Promise.resolve();
+  }
+  if (!record.approvalRead) {
+    const since = approvalChanges;
+    record.approvalRead = (async () => {
+      try {
+        const res = await request(`${API_BASE_URL}/conversations/${record.id}`);
+        if (!res.ok) {
+          log.warn(
+            `Could not read whether a card waits in conversation ${record.id} (HTTP ${res.status}): its queued messages go`
+          );
+          return;
+        }
+        const body = await res.json();
+        applyPendingRead(record, body?.pending_approval ?? null, since);
+      } catch (error) {
+        log.warn(
+          `Could not read whether a card waits in conversation ${record.id}: its queued messages go`,
+          error
+        );
+      } finally {
+        record.approvalRead = null;
+      }
+    })();
+  }
+  return record.approvalRead;
+}
+
 /**
  * The history list says which conversations wait for an approval
  * (`approval_pending`): a card this session still holds that the backend no
@@ -2033,7 +2081,12 @@ export function syncApprovalsFromList(conversations, { since } = {}) {
       continue;
     }
     const record = records.get(String(conversation.id));
-    if (!record || !record.pendingApproval || !readMayChange(record, since)) {
+    if (!record || !readMayChange(record, since)) {
+      continue;
+    }
+    if (!record.pendingApproval) {
+      // None waits there: a message adopted from its queue may go.
+      record.approvalKnown = true;
       continue;
     }
     record.pendingApproval = null;
@@ -2440,6 +2493,8 @@ async function adoptQueueRow(record, row, baselineRowId) {
     // Its row exists: nothing to write.
     mirror: Promise.resolve(),
     persisted: true,
+    // Never sent before the window knows whether a card waits here.
+    adopted: true,
   };
   record.queue.push(item);
   publish(record.id);

@@ -46,7 +46,8 @@
     "generic": "Utilise l'outil « {{tool}} » avec les arguments ci-dessus."
   },
   "card": {
-    "title": "Autoriser cette action ?",
+    "titleTool": "Autoriser cet outil ?",
+    "titleCommand": "Autoriser cette commande ?",
     "refuseWithReason": "Refuser et dire pourquoi…",
     "reasonLabel": "Pourquoi vous refusez",
     "reasonPlaceholder": "Le modèle lit votre raison.",
