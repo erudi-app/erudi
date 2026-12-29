@@ -2,7 +2,7 @@
   "page": {
     "eyebrow": "Assistance",
     "title": "Diagnostic",
-    "description": "Ce que fait tourner cette machine et les erreurs récentes qu'elle a enregistrées. Tout est lu sur votre ordinateur ; l'application n'en envoie rien nulle part.",
+    "description": "Ce que fait tourner cet ordinateur et les erreurs récentes qu'il a enregistrées. Tout est lu sur votre ordinateur ; l'application n'en envoie rien nulle part.",
     "note": "Si vous signalez un problème, c'est ce qu'il faut envoyer : cela distingue votre configuration d'une autre."
   },
   "environment": {
@@ -31,8 +31,8 @@
     "body": "Sa part de ce rapport manque. Ce que l'application sait d'elle-même figure ci-dessous, et cela suffit généralement à décrire un backend qui refuse de démarrer."
   },
   "appLogUnavailable": {
-    "title": "Le journal de l'application n'a pas pu être lu",
-    "body": "Ce qu'il a enregistré manque à cette liste : une liste vide ne veut donc pas dire qu'il ne s'est rien passé. Ouvrir le dossier des journaux mène toujours au fichier."
+    "title": "Les logs de l'application n'ont pas pu être lus",
+    "body": "Ce qu'ils ont enregistré manque à cette liste : une liste vide ne veut donc pas dire qu'il ne s'est rien passé. Ouvrir le dossier des logs mène toujours au fichier."
   },
   "loading": "Lecture du diagnostic…",
   "openLogFolder": "Ouvrir le dossier des logs",

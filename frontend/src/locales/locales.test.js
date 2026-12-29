@@ -91,3 +91,50 @@ describe("translation catalogs", () => {
     });
   }
 });
+
+// Vocabulary (docs/i18n.md, "Vocabulary"). A new legitimate use of one of
+// these words (a machine that is not the user's computer, "machine learning")
+// needs an exception added to its pattern, with the reason.
+const allLeaves = (lang) =>
+  NAMESPACES.flatMap((ns) =>
+    Object.entries(flatten(resources[lang][ns])).map(([key, value]) => [`${ns}:${key}`, value])
+  );
+
+const offenders = (lang, pattern) =>
+  allLeaves(lang)
+    .filter(([, value]) => pattern.test(value))
+    .map(([key]) => key);
+
+describe("vocabulary", () => {
+  it.each([
+    ["en", /\bmachines?\b/i],
+    ["fr", /\bmachines?\b/i],
+    // « equipo » is also the computer in Spanish; « equipo de Erudi » is the team.
+    ["es", /m[aá]quinas?|equipos?(?!\s+de\s+Erudi)|\bmachines?\b/i],
+    ["zh", /机器|\bmachines?\b/i],
+  ])("%s calls the user's computer a computer, never a machine", (lang, pattern) => {
+    expect(offenders(lang, pattern)).toEqual([]);
+  });
+
+  // French only: the other languages keep their own wording for these terms.
+  // \b does not see accented letters as letters, hence the \p{L} lookarounds.
+  it.each([
+    ["tokens, never jetons", /(?<!\p{L})jetons?(?!\p{L})/iu],
+    ["repository, never dépôt", /(?<!\p{L})dépôts?(?!\p{L})/iu],
+    ["logs, never journal", /(?<!\p{L})(journal|journaux)(?!\p{L})/iu],
+  ])("fr says %s", (_rule, pattern) => {
+    expect(offenders("fr", pattern)).toEqual([]);
+  });
+
+  it.each([
+    ["token", /\btokens?\b/i, /token/i],
+    ["log", /\blogs?\b/i, /(?<!\p{L})logs?(?!\p{L})/iu],
+    ["prompt", /\bprompts?\b/i, /prompt/i],
+  ])("fr keeps %s where en uses it", (_term, inSource, inTarget) => {
+    const target = Object.fromEntries(allLeaves("fr"));
+    const lost = allLeaves(SOURCE)
+      .filter(([key, value]) => inSource.test(value) && !inTarget.test(target[key]))
+      .map(([key]) => key);
+    expect(lost).toEqual([]);
+  });
+});

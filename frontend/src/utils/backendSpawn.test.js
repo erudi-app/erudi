@@ -65,4 +65,23 @@ describe("buildBackendEnv", () => {
     const env = buildBackendEnv({ ERUDI_APP_VERSION: "0.0.1" });
     expect(env.ERUDI_APP_VERSION).toBeUndefined();
   });
+
+  it("hands the backend the launch's session token through its environment (#89)", () => {
+    const token = "s".repeat(43);
+    const env = buildBackendEnv({ PATH: "/usr/bin" }, { sessionToken: token });
+    expect(env.ERUDI_SESSION_TOKEN).toBe(token);
+  });
+
+  it("never forwards a session token inherited from the parent environment", () => {
+    // Only main's own token is the backend's: one left in a shell profile
+    // would otherwise pin a known value on the backend.
+    expect(buildBackendEnv({ ERUDI_SESSION_TOKEN: "x".repeat(43) })).not.toHaveProperty(
+      "ERUDI_SESSION_TOKEN"
+    );
+    const env = buildBackendEnv(
+      { ERUDI_SESSION_TOKEN: "x".repeat(43) },
+      { sessionToken: "y".repeat(43) }
+    );
+    expect(env.ERUDI_SESSION_TOKEN).toBe("y".repeat(43));
+  });
 });

@@ -8,7 +8,10 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
+
+# The local API refuses every request without the launch's session token in this header (#89).
+SESSION_HEADER = "X-Erudi-Session"
 
 
 @dataclass
@@ -26,8 +29,42 @@ class ApiError(RuntimeError):
     pass
 
 
+class SessionTokenCache:
+    """The launch's session token, for `ErudiApi(session_token=...)`.
+
+    `read()` asks the app window (`cdp.read_session_token`: a CDP connection each time). The token
+    is kept once read and read again only after a 401 (`refresh=True`, a relaunch mints a new one).
+    Reads are at most one per `retry_s`, a refresh included: a health poll every 0.1 s while the
+    window is not up yet costs one CDP read every `retry_s`, never one per poll.
+    """
+
+    def __init__(self, read: Callable[[], str | None], retry_s: float = 2.0, clock=time.monotonic):
+        self._read, self._retry_s, self._clock = read, retry_s, clock
+        self._token: str | None = None
+        self._read_at: float | None = None
+
+    def __call__(self, refresh: bool = False) -> str | None:
+        if self._token is not None and not refresh:
+            return self._token
+        now = self._clock()
+        if self._read_at is not None and now - self._read_at < self._retry_s:
+            return self._token
+        self._read_at = now
+        token = self._read()
+        if token:
+            self._token = token
+        elif refresh:
+            self._token = None  # the old one was refused: nothing to present until a new read
+        return self._token
+
+
 class ErudiApi:
-    """Talks to http://<host>:<port>/erudi. Every call carries X-Request-ID: eval-<run>-<n>."""
+    """Talks to http://<host>:<port>/erudi. Every call carries X-Request-ID: eval-<run>-<n>.
+
+    `session_token(refresh)` gives the launch's session token (`cdp.read_session_token` reads it in
+    the app window); every call carries it in X-Erudi-Session. A 401 means the app was relaunched
+    with a new token: the token is read again (`refresh=True`) and the call made once more.
+    """
 
     def __init__(
         self,
@@ -35,9 +72,11 @@ class ErudiApi:
         host: str = "127.0.0.1",
         run_tag: str = "run",
         prefix: str = "/erudi",
+        session_token: Callable[..., str | None] | None = None,
     ):
         self.host, self.port, self.prefix = host, port, prefix
         self.run_tag = run_tag
+        self._session_token = session_token
         self._counter = itertools.count(1)
         self._lock = threading.Lock()
 
@@ -45,10 +84,35 @@ class ErudiApi:
         with self._lock:
             return f"eval-{self.run_tag}-{next(self._counter)}"
 
-    def _open(self, method: str, path: str, body: Any, timeout: float):
+    def _open(self, method: str, path: str, body: Any, timeout: float, with_token: bool = True):
+        if not with_token:
+            return self._open_once(method, path, body, timeout, refresh=False, with_token=False)
+        conn, resp, rid = self._open_once(method, path, body, timeout, refresh=False)
+        if resp.status == 401 and self._session_token is not None:
+            resp.read()
+            conn.close()
+            conn, resp, rid = self._open_once(method, path, body, timeout, refresh=True)
+        return conn, resp, rid
+
+    def _open_once(
+        self,
+        method: str,
+        path: str,
+        body: Any,
+        timeout: float,
+        refresh: bool,
+        with_token: bool = True,
+    ):
         conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         rid = self._request_id()
         headers = {"X-Request-ID": rid, "Host": f"127.0.0.1:{self.port}", "Accept": "*/*"}
+        token = (
+            self._session_token(refresh=refresh)
+            if with_token and self._session_token is not None
+            else None
+        )
+        if token:
+            headers[SESSION_HEADER] = token
         payload = None
         if body is not None:
             payload = json.dumps(body).encode()
@@ -79,6 +143,19 @@ class ErudiApi:
 
     def delete(self, path: str, timeout: float = 120.0) -> ApiResponse:
         return self.call("DELETE", path, timeout=timeout)
+
+    def answers(self) -> bool:
+        """Whether the API answers at all, asked without the token: its 401 is an answer (the
+        backend serves from that moment), and no CDP read is made for it."""
+        try:
+            conn, resp, _ = self._open("GET", "/health/", None, 3, with_token=False)
+        except OSError:
+            return False
+        try:
+            resp.read()
+        finally:
+            conn.close()
+        return True
 
     def health_ok(self) -> bool:
         try:

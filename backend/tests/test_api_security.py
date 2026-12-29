@@ -13,9 +13,9 @@ Two findings from the security audit are pinned here:
   bypassed CORS entirely. ``TrustedHostMiddleware`` now rejects any Host that
   is not local.
 
-Documented residual: sandboxed iframes also send ``Origin: null``; Chromium's
-private-network-access blocks public->local fetches, other browsers may not.
-The full fix (per-session token minted by the Electron main) is tracked in #89.
+Sandboxed iframes also send ``Origin: null``, which the allowlist grants: the
+per-launch session token (``tests/test_session_token.py``) is what keeps them,
+and any page, from using the API; the ``client`` fixture carries it.
 """
 
 

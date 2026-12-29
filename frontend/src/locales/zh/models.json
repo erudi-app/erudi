@@ -1,5 +1,5 @@
 {
-  "smallModelNote": "非常小的模型——适合快速聊天和低配置机器；在 ~{{threshold}}B 以下，工具调用、知识库搜索和多步推理并不可靠。",
+  "smallModelNote": "非常小的模型——适合快速聊天和低配置电脑；在 ~{{threshold}}B 以下，工具调用、知识库搜索和多步推理并不可靠。",
   "categories": {
     "general": "通用",
     "reasoning": "推理",
@@ -29,7 +29,7 @@
   },
   "filters": {
     "sizeLabel": "大小",
-    "fitsMyMachine": "适合我的机器"
+    "fitsMyMachine": "适合我的电脑"
   },
   "card": {
     "addTitle": "添加新模型",
@@ -84,7 +84,7 @@
   },
   "machine": {
     "readingHardware": "正在读取硬件…",
-    "yourMachine": "您的机器",
+    "yourMachine": "您的电脑",
     "runtime": "{{backend}} 运行时",
     "catchphrase": {
       "excellent": "顶级配置，尽情发挥。",
@@ -116,7 +116,7 @@
   },
   "search": {
     "title": "搜索 Hugging Face",
-    "description": "超越精选列表。我们会搜索所有能在您的引擎上运行的模型，并按其与您机器的匹配程度排序。",
+    "description": "超越精选列表。我们会搜索所有能在您的引擎上运行的模型，并按其与您电脑的匹配程度排序。",
     "placeholder": "试试“qwen coder”、“a tiny model”、“vision”…",
     "searching": "搜索中…",
     "tryLabel": "试试",

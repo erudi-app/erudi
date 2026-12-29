@@ -48,7 +48,7 @@ DOM: create the conversation, then check which model it actually bound to. The
 UI can show a selection that never reached the request.
 
 ```bash
-curl -s -L http://127.0.0.1:27182/erudi/conversations/<id> | python3 -c "
+curl -s -L -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/<id> | python3 -c "
 import json,sys; d=json.load(sys.stdin); print('llm_id', d.get('llm_id'))"
 ```
 

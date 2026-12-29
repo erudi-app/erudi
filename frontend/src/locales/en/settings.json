@@ -5,7 +5,7 @@
   "webSearch": {
     "title": "Web Search",
     "description": "Sets whether web search starts on or off for new conversations, on every model with no defaults saved for it. Each conversation keeps its own web search switch in its settings afterwards, so changing this setting never affects a conversation that already exists.",
-    "note": "Off by default. When a tool-capable model decides to search, the searched query is sent to external search engines — nothing else leaves your machine.",
+    "note": "Off by default. When a tool-capable model decides to search, the searched query is sent to external search engines — nothing else leaves your computer.",
     "toggleLabel": "Web search"
   },
   "reasoningEffort": {
@@ -81,7 +81,7 @@
     "selectLabel": "Application language"
   },
   "privacy": {
-    "title": "What leaves your machine",
+    "title": "What leaves your computer",
     "description": "Models run on this computer and your conversations and documents stay on it. The page lists every network request the app can make, when it happens, and the code that proves it.",
     "note": "Opens in your browser.",
     "linkLabel": "Read the page"

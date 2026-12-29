@@ -17,7 +17,7 @@
     "eyebrow": "Installed",
     "refreshTitle": "Refresh installed models",
     "loading": "loading installed models…",
-    "empty": "No models installed yet. Pick one below. Your machine handles <fit>{{range}}</fit> comfortably.",
+    "empty": "No models installed yet. Pick one below. Your computer handles <fit>{{range}}</fit> comfortably.",
     "range": "{{min}}–{{max}}B",
     "rangeFallback": "small"
   },
@@ -25,12 +25,12 @@
     "fallbackChip": "Your hardware"
   },
   "recommended": {
-    "eyebrow": "Recommended for your machine",
+    "eyebrow": "Recommended for your computer",
     "description": "Popular, ready-to-chat models that run well on your {{chip}}."
   },
   "browse": {
     "eyebrow": "Browse by capability",
-    "noMatch": "No models match these filters. Widen the size range or turn off “Fits my machine”."
+    "noMatch": "No models match these filters. Widen the size range or turn off “Fits my computer”."
   },
   "community": {
     "title": "Community fine-tunes",
@@ -53,7 +53,7 @@
     "tagline": "Get ready to chat and <accent>specialize</accent> your <accent>own</accent> AI models!",
     "notice": {
       "title": "Important Notice",
-      "local": "Erudi runs entirely on your device — no data leaves your machine. Performance depends on your hardware.",
+      "local": "Erudi runs entirely on your device — no data leaves your computer. Performance depends on your hardware.",
       "earlyRelease": "This is an early release and some rough edges may remain. If you encounter an issue, we'd love to hear about it.",
       "feedback": "Your feedback shapes what we build next — thank you for using Erudi.",
       "closing": "Welcome to your private AI workspace"
@@ -88,7 +88,7 @@
         "title": "Optimized for Smaller Models 💡",
         "description": "Start with the smaller models tuned for limited hardware; they still give real results. Larger ones will run, but performance may vary."
       },
-      "window": "Your machine handles models from {{min}}B to {{max}}B comfortably."
+      "window": "Your computer handles models from {{min}}B to {{max}}B comfortably."
     },
     "getStarted": "Get Started"
   }

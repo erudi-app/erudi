@@ -17,8 +17,8 @@ from typing import Any, Callable
 
 from . import flavour as flavour_mod
 from . import lifecycle, storage
-from .api import ErudiApi, parse_ndjson, summarize_turn
-from .cdp import CdpClient
+from .api import ErudiApi, SessionTokenCache, parse_ndjson, summarize_turn
+from .cdp import CdpClient, read_session_token
 from .layout import AppLayout, app_version
 from .sampler import DiscoveryState, RendererSampler, Sampler
 from .workload import Workload, default_workload_path, load_workload, workload_drift
@@ -123,7 +123,11 @@ class Run:
         self.dir = Path(cfg.results_dir) / self.run_id
         (self.dir / "storage").mkdir(parents=True, exist_ok=True)
         self.events = JsonlWriter(self.dir / "events.jsonl")
-        self.api = ErudiApi(port=cfg.api_port, run_tag=self.run_id.split("-")[0])
+        # The launch's session token (#89), read in the app window, kept, read again after a 401.
+        self.session_token = SessionTokenCache(lambda: read_session_token(cfg.cdp_port))
+        self.api = ErudiApi(
+            port=cfg.api_port, run_tag=self.run_id.split("-")[0], session_token=self.session_token
+        )
         self.cdp = CdpClient(port=cfg.cdp_port)
         self.state = DiscoveryState(layout, cfg.api_port, main_pid=cfg.main_pid)
         # The workload costs ~11 ms per sample for ~60 processes (measured on an M4), against ~70 ms for the
@@ -235,8 +239,14 @@ class Run:
         time.sleep(self.cfg.settle_seconds if self.cfg.settle_seconds is not None else seconds)
 
     def require_app(self) -> None:
-        if not self.api.health_ok():
+        if not self.api.answers():
             raise Skip(f"app not answering on 127.0.0.1:{self.cfg.api_port}")
+        if self.session_token() is None:
+            raise Skip(
+                f"the app answers on 127.0.0.1:{self.cfg.api_port}, but its API refuses every request "
+                "without the launch's session token, read in the app window over CDP: start the app "
+                f"with --remote-debugging-port={self.cfg.cdp_port}"
+            )
         self.prepare_app()
 
     def require_cdp(self) -> None:

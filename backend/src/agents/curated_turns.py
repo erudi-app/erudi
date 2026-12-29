@@ -1,7 +1,7 @@
 """Curated turns: the app's own sentence for a turn it could not answer normally.
 
 A curated turn names why a turn has no regular answer -- a prompt that does
-not fit the window or the machine's memory, a model that did not start
+not fit the window or the computer's memory, a model that did not start
 answering in time or went silent, the tool-loop limit, a Metal out-of-memory, a turn that ended
 during reasoning -- in words the app chose, never a traceback.
 
@@ -70,7 +70,7 @@ CURATED_KINDS: dict[str, CuratedKind] = {
     # The limit refused on is the loaded child's memory bound
     # (``BaseEngine.memory_bound_tokens``).
     "memory_overflow": CuratedKind(
-        "This conversation no longer fits what your machine's memory can "
+        "This conversation no longer fits what your computer's memory can "
         "hold for this model (the request needs about {prompt_tokens} tokens; memory allows "
         "{context_tokens}). Start a new conversation, send less at once, or switch to a "
         "smaller model."
@@ -86,7 +86,7 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "or switch to a model with a larger window."
     ),
     "message_too_long_memory": CuratedKind(
-        "This message alone is too large for what your machine's memory can hold for this "
+        "This message alone is too large for what your computer's memory can hold for this "
         "model (with the app's instructions and room for an answer it needs about "
         "{prompt_tokens} tokens; memory allows {context_tokens}). Send a shorter message or "
         "split it into several, or switch to a smaller model."
@@ -114,7 +114,7 @@ CURATED_KINDS: dict[str, CuratedKind] = {
     # history only grows.
     "prefill_timeout": CuratedKind(
         "This model did not start answering within {minutes} minutes on this "
-        "machine. Before writing a word it has to read everything this turn sends it -- "
+        "computer. Before writing a word it has to read everything this turn sends it -- "
         "the whole conversation so far -- and it did not get through that in time. "
         "Sending the same thing again will take longer, not less: start a new "
         "conversation, send less at once, or pick a smaller model."

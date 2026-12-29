@@ -260,3 +260,38 @@ def test_a_backend_gone_is_a_session_error(backend):
     backend.close()
     with pytest.raises(SessionError):
         session.generation_busy()
+
+
+def _header_server(seen):
+    """A server that records each request's headers and answers `{}`."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            seen.append(dict(self.headers))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.mark.unit
+def test_the_session_token_rides_on_every_request():
+    # The backend refuses every request without it (#89).
+    seen = []
+    server = _header_server(seen)
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        BackendApi(url, session_token="t" * 43).get_json("/erudi/health/")
+        BackendApi(url).get_json("/erudi/health/")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen[0]["X-Erudi-Session"] == "t" * 43
+    assert "X-Erudi-Session" not in seen[1]

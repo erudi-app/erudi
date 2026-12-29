@@ -1,4 +1,4 @@
-# What leaves your machine
+# What leaves your computer
 
 Erudi's promise is simple to state and easy to get wrong: your prompts, your answers and your documents are processed on this computer and stay on it. This page is the audit of that promise. It lists every network request the application can make, what is exposed on your computer while it runs, where your data is written, and the gaps we know about. Each claim links to the code that backs it, on the `main` branch at the time of writing — if the code moves, the link still shows the file.
 
@@ -58,7 +58,7 @@ The first launch of a new version shows the release notes that came with its dow
 
 ## What is exposed on this computer
 
-The backend listens on `127.0.0.1` only, on the first free port from 27182 to 27199 ([run.py](https://github.com/erudi-app/erudi/blob/main/backend/run.py#L94-L98), [run.py](https://github.com/erudi-app/erudi/blob/main/backend/run.py#L571)). Nothing on your network can reach it. It refuses requests whose `Host` is not local, which blocks DNS-rebinding attacks from web pages, and it only accepts browser origins belonging to the app window ([api.py](https://github.com/erudi-app/erudi/blob/main/backend/src/core/api.py#L280-L326)).
+The backend listens on `127.0.0.1` only, on the first free port from 27182 to 27199 ([run.py](https://github.com/erudi-app/erudi/blob/main/backend/run.py#L94-L98), [run.py](https://github.com/erudi-app/erudi/blob/main/backend/run.py#L571)). Nothing on your network can reach it. Every request must carry a session token the app mints at each launch: the Electron process draws 32 random bytes, hands them to the backend it starts through its environment (never its command line, which other users of the machine can list), and gives them to the app window only; the backend refuses any request without them, whatever its path, and never writes them to a log ([session_token.py](https://github.com/erudi-app/erudi/blob/main/backend/src/core/session_token.py), [sessionToken.js](https://github.com/erudi-app/erudi/blob/main/frontend/src/utils/sessionToken.js)). A web page open in your browser can send a request to `127.0.0.1`, even from a sandboxed frame that presents the same `Origin: null` as the app window, but it never sees the token, so the backend refuses it. The backend also refuses requests whose `Host` is not local, which blocks DNS-rebinding attacks from web pages, and it lets only the app window's origins read its answers ([api.py](https://github.com/erudi-app/erudi/blob/main/backend/src/core/api.py#L280-L326)).
 
 The inference servers listen on `127.0.0.1` too: `llama-server` on 27200–27299, `mlx_vlm.server` on 27300–27399 ([base_llama_cpp_engine.py](https://github.com/erudi-app/erudi/blob/main/backend/src/engines/base_llama_cpp_engine.py#L93-L98), [mlx_engine.py](https://github.com/erudi-app/erudi/blob/main/backend/src/engines/mlx_engine.py#L137-L141)).
 

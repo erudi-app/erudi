@@ -56,7 +56,8 @@ def _first_str_arg(call: ast.Call) -> str | None:
 
 
 def _env_reads(tree: ast.AST) -> set[str]:
-    """Names read via os.getenv / os.environ.get / os.environ[...] / `in os.environ`."""
+    """Names read via os.getenv / os.environ.get / os.environ.pop / os.environ[...] /
+    `in os.environ`."""
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -64,7 +65,7 @@ def _env_reads(tree: ast.AST) -> set[str]:
             is_getenv = (
                 func.attr == "getenv" and isinstance(func.value, ast.Name) and func.value.id == "os"
             )
-            is_environ_get = func.attr == "get" and _is_os_environ(func.value)
+            is_environ_get = func.attr in ("get", "pop") and _is_os_environ(func.value)
             if is_getenv or is_environ_get:
                 name = _first_str_arg(node)
                 if name:
@@ -118,6 +119,19 @@ def test_every_env_read_is_documented():
     assert (
         not missing
     ), f"environment variables read but absent from backend/.env.example: {missing}"
+
+
+@pytest.mark.unit
+def test_a_read_that_removes_the_variable_counts():
+    # The session token is read with os.environ.pop (its children must not
+    # inherit it): a read all the same, so it must be listed.
+    tree = ast.parse('import os\nos.environ.pop("ERUDI_X", None)\n')
+    assert _env_reads(tree) == {"ERUDI_X"}
+
+
+@pytest.mark.unit
+def test_the_session_token_is_documented():
+    assert "ERUDI_SESSION_TOKEN" in _documented_names()
 
 
 @pytest.mark.unit

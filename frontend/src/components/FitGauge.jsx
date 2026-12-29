@@ -39,7 +39,7 @@ export default function FitGauge({ paramSize, quantized, sizeBytes, range, showL
             opacity: known ? 1 : 0.5,
           }}
         />
-        {/* Tick at the comfortable ceiling — "your machine's limit". */}
+        {/* Tick at the comfortable ceiling — "your computer's limit". */}
         {known && (
           <div
             className="absolute top-[-2px] bottom-[-2px] w-px bg-white/40"

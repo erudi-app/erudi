@@ -47,7 +47,7 @@ extra_css:
 nav:
   - Overview: index.md
   - Getting started: usage.md
-  - What leaves your machine: privacy.md
+  - What leaves your computer: privacy.md
   - How it works:
       - Architecture: architecture.md
       - Inference engines: dev/architecture/engines.md

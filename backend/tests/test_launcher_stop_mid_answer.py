@@ -129,7 +129,10 @@ def _wait_for(events: queue.Queue, name: str, timeout: float, seen: list) -> dic
 def test_closing_stdin_mid_answer_saves_it_and_stops_the_database(tmp_path):
     import httpx
 
+    import secrets
+
     port = _free_port()
+    token = secrets.token_urlsafe(32)
     instance = tmp_path / "instance"
     stderr_path = tmp_path / "stderr.txt"
     seen: list = []
@@ -142,6 +145,7 @@ def test_closing_stdin_mid_answer_saves_it_and_stops_the_database(tmp_path):
                 "PYTHONPATH": str(BACKEND_DIR),
                 "ERUDI_DATA_ROOT": str(instance),
                 "ERUDI_WATCH_STDIN": "1",
+                "ERUDI_SESSION_TOKEN": token,
             },
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -160,7 +164,7 @@ def test_closing_stdin_mid_answer_saves_it_and_stops_the_database(tmp_path):
                 tail = stderr_path.read_text(errors="replace")[-3000:]
                 raise AssertionError(f"{exc}\n--- backend stderr ---\n{tail}") from None
             base = f"http://127.0.0.1:{port}/erudi"
-            with httpx.Client(timeout=60) as client:
+            with httpx.Client(timeout=60, headers={"X-Erudi-Session": token}) as client:
                 llm = next(
                     m
                     for m in client.get(f"{base}/llms/local").json()

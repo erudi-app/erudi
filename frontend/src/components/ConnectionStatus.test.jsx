@@ -3,6 +3,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import ConnectionStatus from "./ConnectionStatus.jsx";
+import { resetSessionTokenForTests } from "../config/api";
 import { reportNetworkFailure, reportNetworkSuccess } from "../utils/networkStatus";
 import { isQueueHeldForBackendRestart, resetTurnStore } from "../shared/turns/turnStore";
 
@@ -43,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetTurnStore();
+  resetSessionTokenForTests();
   global.fetch = originalFetch;
   delete window.backendAPI;
   setLink(true);
@@ -78,6 +80,16 @@ describe("ConnectionStatus pill (#166)", () => {
     expect(pill.getAttribute("data-state")).toBe("unreachable");
     expect(screen.getByText("Backend unreachable")).toBeTruthy();
     expect(screen.getByText("Restart")).toBeTruthy();
+  });
+
+  it("carries the session token on its health poll (#89)", async () => {
+    const token = "s".repeat(43);
+    window.backendAPI = { getSessionToken: vi.fn(async () => token) };
+    const { container } = render(<ConnectionStatus />);
+    const pill = container.querySelector('[data-testid="connection-status"]');
+    await waitFor(() => expect(pill.getAttribute("data-checked")).toBe("true"));
+    const [, init] = global.fetch.mock.calls[0];
+    expect(init.headers["X-Erudi-Session"]).toBe(token);
   });
 
   it("asks nobody about connectivity: the only request it makes is the local health check", async () => {

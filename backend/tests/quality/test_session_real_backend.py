@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from tests.quality._fake_hub import FakeHub, sha256
-from tests.quality.session.api import BackendApi
 from tests.quality.session.cli import main
 from tests.quality.session.launcher import list_processes
 from tests.quality.session.state import SessionState
@@ -41,8 +40,8 @@ def test_the_pinned_model_survives_a_restart_of_the_real_backend(tmp_path):
         with hub:
             assert main(["start", "--dir", str(folder), "--leg", "ubuntu-cpu"]) == 0
             # The seeded catalog depends on the engine (gguf or mlx): name a row of it.
-            url = SessionState.load(folder).current_run()["url"]
-            rows = BackendApi(url).get_json("/erudi/llms/")
+            session = SessionState.load(folder)
+            rows = session.api(session.current_run()["url"]).get_json("/erudi/llms/")
             catalog = sorted(
                 (r for r in rows if r["local"] == 0 and not r.get("is_attached_to_kb")),
                 key=lambda r: r["id"],
@@ -83,7 +82,7 @@ def test_the_pinned_model_survives_a_restart_of_the_real_backend(tmp_path):
         assert state.data["runs"][0]["stop"]["shutdown_event"] is True
         assert weights.read_bytes() == WEIGHTS
         assert not control.exists(), "the real start no longer empties the models folder"
-        row = BackendApi(state.current_run()["url"]).get_json(f"/erudi/llms/{model['row_id']}")
+        row = state.api(state.current_run()["url"]).get_json(f"/erudi/llms/{model['row_id']}")
         assert (row["local"], row["link"], row["name"]) == (1, model["link"], "fixture")
         assert row["id"] == catalog[-1]["id"]
     finally:

@@ -177,7 +177,7 @@ It has **no** `compute_units` column: the CPU count is stored in `cpu_performanc
 **Stale hardware data** — force a re-detection:
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/hardware/refresh
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/refresh
 ```
 
 **Missing backend-specific fields** — branch on the `backend_type` discriminator before reading `mlx_*`, `cuda_*` or CPU-only fields; each backend only populates its own.

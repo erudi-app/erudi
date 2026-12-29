@@ -1,5 +1,5 @@
 {
-  "smallModelNote": "Very small model — good for quick chat and low-end machines; tool use, knowledge-base search and multi-step reasoning are unreliable below ~{{threshold}}B.",
+  "smallModelNote": "Very small model — good for quick chat and low-end computers; tool use, knowledge-base search and multi-step reasoning are unreliable below ~{{threshold}}B.",
   "categories": {
     "general": "General",
     "reasoning": "Reasoning",
@@ -29,7 +29,7 @@
   },
   "filters": {
     "sizeLabel": "size",
-    "fitsMyMachine": "Fits my machine"
+    "fitsMyMachine": "Fits my computer"
   },
   "card": {
     "addTitle": "Add New Model",
@@ -84,7 +84,7 @@
   },
   "machine": {
     "readingHardware": "reading hardware…",
-    "yourMachine": "Your machine",
+    "yourMachine": "Your computer",
     "runtime": "{{backend}} runtime",
     "catchphrase": {
       "excellent": "Big rig energy. Go wild.",
@@ -116,7 +116,7 @@
   },
   "search": {
     "title": "Search Hugging Face",
-    "description": "Look beyond the curated list. We search every model that runs on your engine and rank them by how well they fit your machine.",
+    "description": "Look beyond the curated list. We search every model that runs on your engine and rank them by how well they fit your computer.",
     "placeholder": "Try \"qwen coder\", \"a tiny model\", \"vision\"…",
     "searching": "Searching…",
     "tryLabel": "try",

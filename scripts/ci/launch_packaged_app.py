@@ -22,13 +22,19 @@ spawns that backend) and checks, in order:
      the window's console errors (`[renderer:console]`, main.js);
   2. the backend the app spawned: its port is read from the app log line
      `Backend reported ready on port N` (`<root>/logs/erudi-backend.log`), and
-     `/erudi/health/` answers there with `status` and `db` both `ok`;
+     `/erudi/health/` answers there with `status` and `db` both `ok`. The
+     backend refuses every request without the launch's session token
+     (`X-Erudi-Session`, #89), which the packaged app mints and takes from
+     nowhere: it is read in the window, from the preload bridge the window's
+     own code uses (`window.backendAPI.getSessionToken()` over DevTools), and
+     is never logged nor written to the result or the summary;
   3. the app closes the way the OS closes it (page close on Windows and Linux,
      SIGTERM, a non-forced `taskkill` of the app's pid alone on Windows: its
      main process owns the windows and ends its own children), so main's
      `before-quit` stops the backend and its PostgreSQL: the app log says
      `Stopping backend process before quit`, the health route no longer
-     answers and no `postmaster.pid` is left under the data root. Every stage
+     answers at all (a refusal of the token-less probe is an answer: the
+     backend still runs) and no `postmaster.pid` is left under the data root. Every stage
      waits longer than Electron itself waits for the backend
      (shutdown_budget.json), so an escalation never cuts the backend's own
      shutdown short. An app that ignores every stage is killed with its tree:
@@ -172,6 +178,9 @@ WINDOW_STATE_EXPRESSION = (
     " root: root !== null, children: root ? root.childElementCount : 0,"
     f" crashed: document.querySelector('{ERROR_PAGE_SELECTOR}') !== null }}; }})()"
 )
+# The launch's session token, read in the window (frontend/src/preload.js).
+SESSION_TOKEN_EXPRESSION = "window.backendAPI.getSessionToken()"
+SESSION_HEADER = "X-Erudi-Session"
 BACKEND_PROBE_SECONDS = 2.0
 XVFB_STOP_SECONDS = 10
 _T0 = time.monotonic()
@@ -203,11 +212,12 @@ class PollResult:
 
 
 def poll_http(
-    url, timeout, interval=0.5, alive=None, request_timeout=3.0, accept=None
+    url, timeout, interval=0.5, alive=None, request_timeout=3.0, accept=None, headers=None
 ) -> PollResult:
-    """GET `url` until it answers 200 (and `accept(body)` is true) or `timeout`
-    seconds pass. urllib follows redirects. `alive`, when given, is called between
-    attempts: a false answer (the app has exited) ends the wait at once.
+    """GET `url` with `headers` until it answers 200 (and `accept(body)` is
+    true) or `timeout` seconds pass. urllib follows redirects, the headers with
+    them. `alive`, when given, is called between attempts: a false answer (the
+    app has exited) ends the wait at once.
     """
     start = time.monotonic()
     detail = "no attempt made"
@@ -215,7 +225,8 @@ def poll_http(
         if alive is not None and not alive():
             return PollResult(False, time.monotonic() - start, detail="app exited while waiting")
         try:
-            with urllib.request.urlopen(url, timeout=request_timeout) as response:
+            request = urllib.request.Request(url, headers=dict(headers or {}))
+            with urllib.request.urlopen(request, timeout=request_timeout) as response:
                 body = response.read(65536).decode("utf-8", "replace")
                 if response.status != 200:
                     detail = f"HTTP {response.status}"
@@ -230,6 +241,18 @@ def poll_http(
         if time.monotonic() - start >= timeout:
             return PollResult(False, time.monotonic() - start, detail=detail)
         time.sleep(interval)
+
+
+def backend_answers(url, timeout) -> bool:
+    """Whether anything answers HTTP at `url`: a refusal (the token-less
+    probe gets a 401) counts, a refused or dropped connection does not."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
 
 
 def wait_for(read, timeout, interval=0.3, alive=None):
@@ -394,11 +417,14 @@ def _ws_receive_text(sock, reader, deadline: float) -> str:
             return b"".join(parts).decode("utf-8", "replace")
 
 
-def cdp_evaluate(ws_url: str, expression: str, timeout: float = CDP_REQUEST_SECONDS):
+def cdp_evaluate(
+    ws_url: str, expression: str, timeout: float = CDP_REQUEST_SECONDS, await_promise=False
+):
     """Evaluate `expression` in a page over its DevTools WebSocket and return
-    its value (`returnByValue`), within `timeout` seconds in all. Stdlib only:
-    one connection, one request. Raises CdpError (PageException when the
-    evaluation threw) or OSError when no value comes back."""
+    its value (`returnByValue`; a promise's when `await_promise`), within
+    `timeout` seconds in all. Stdlib only: one connection, one request.
+    Raises CdpError (PageException when the evaluation threw) or OSError when
+    no value comes back."""
     url = urllib.parse.urlsplit(ws_url)
     if url.scheme != "ws" or not url.hostname or not url.port:
         raise CdpError(f"not a DevTools WebSocket URL: {ws_url!r}")
@@ -439,7 +465,11 @@ def cdp_evaluate(ws_url: str, expression: str, timeout: float = CDP_REQUEST_SECO
                 {
                     "id": 1,
                     "method": "Runtime.evaluate",
-                    "params": {"expression": expression, "returnByValue": True},
+                    "params": {
+                        "expression": expression,
+                        "returnByValue": True,
+                        "awaitPromise": await_promise,
+                    },
                 }
             ),
         )
@@ -498,6 +528,27 @@ def window_state(cdp_port: int, timeout: float = CDP_REQUEST_SECONDS) -> dict:
     if not isinstance(state, dict):
         raise CdpError(f"unexpected window state: {state!r}")
     return state
+
+
+def read_session_token(cdp_port: int, timeout: float = CDP_REQUEST_SECONDS) -> str:
+    """The launch's session token, read in the app's window (#89). Raises
+    CdpError (or OSError) when the window gives none."""
+    deadline = time.monotonic() + timeout
+    base = f"http://127.0.0.1:{cdp_port}"
+    with urllib.request.urlopen(f"{base}/json/list", timeout=_remaining(deadline)) as response:
+        targets = json.loads(response.read())
+    page = app_page(targets)
+    if page is None:
+        raise CdpError("no page target")
+    token = cdp_evaluate(
+        page["webSocketDebuggerUrl"],
+        SESSION_TOKEN_EXPRESSION,
+        _remaining(deadline),
+        await_promise=True,
+    )
+    if not isinstance(token, str) or not token:
+        raise CdpError("the window gave no session token")
+    return token
 
 
 @dataclasses.dataclass
@@ -1032,11 +1083,23 @@ def _check_launch(proc, started, data_root, args, result) -> None:
         result["errors"].append(f"app log never said '{READY_MARKER}N'")
         log(f"app log never said '{READY_MARKER}N'")
         return
+    cdp_port = result.get("cdp_port")
+    try:
+        if cdp_port is None:
+            raise CdpError("no DevTools endpoint")
+        token = read_session_token(cdp_port)
+    except (CdpError, OSError, ValueError) as error:
+        # Never the token itself: the error names what failed to give it.
+        message = f"backend health: no session token from the window ({error})"
+        result["errors"].append(message)
+        log(message)
+        return
     health = poll_http(
         f"http://127.0.0.1:{backend_port}{HEALTH_PATH}",
         args.health_poll_timeout,
         alive=alive,
         accept=health_ok,
+        headers={SESSION_HEADER: token},
     )
     if health.ok:
         result["health_seconds"] = round(time.monotonic() - started, 1)
@@ -1069,12 +1132,9 @@ def _check_shutdown(proc, data_root, args, result) -> None:
         deadline = (
             time.monotonic() + BACKEND_GONE_WAIT_SECONDS
         )  # the backend's own moment to release the port
-        while (
-            poll_http(url, timeout=0, request_timeout=BACKEND_PROBE_SECONDS).ok
-            and time.monotonic() < deadline
-        ):
+        while backend_answers(url, BACKEND_PROBE_SECONDS) and time.monotonic() < deadline:
             time.sleep(1)
-        backend_gone = not poll_http(url, timeout=0, request_timeout=BACKEND_PROBE_SECONDS).ok
+        backend_gone = not backend_answers(url, BACKEND_PROBE_SECONDS)
         if not backend_gone:
             result["errors"].append("backend still answers after the app exited")
     leftovers = leftover_postmasters(data_root)

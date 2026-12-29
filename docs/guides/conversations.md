@@ -14,7 +14,7 @@ All routes are mounted under `/erudi/conversations` on `127.0.0.1:27182`.
 ## Creating a conversation
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/ \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/ \
   -H 'Content-Type: application/json' \
   -d '{"llm_id": 57}'
 ```
@@ -127,7 +127,7 @@ keeps. The interface says what happens and nothing more.
 JSON object per line, no SSE framing.
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/query \
   -H 'Content-Type: application/json' \
   -d '{"question": "What is the capital of France?"}'
 ```
@@ -486,7 +486,7 @@ the answers that described it are what the summary keeps of it.
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary`, `kept_from` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text, `kept_from` (automatic compactions only) = the `client_turn_id` of the first user message the compaction **kept** — the [summarized-zone boundary](#edit-a-message): that message and everything after it stay editable, regenerable and retractable. Omitted when no kept user message has an id; a marker stored by 1.4.x, and a `/compact` separator, carry none and freeze everything above the marker row. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `user_injected` | `items`: `[{queue_id, user_message_id, content, notices}]` | Messages sent while this answer is written slipped into it at a tool boundary (see [Messages that slip into the answer](#messages-that-slip-into-the-answer)): each one is a user row already committed (`user_message_id`, `content` its stored content, markers included), with the `{kind, params}` of what the model did not get from it (`notices`, stored in its row's trace too). One event per boundary that took some. Not the model speaking. Never persisted: the rows are the record |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the settings window's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
-| `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the machine's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
+| `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the computer's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
 | `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
 | `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
 
@@ -627,7 +627,7 @@ When the limit the engine refused on is the memory bound the Apple-Silicon child
 (`memory_bound_tokens()`, see [Engines](../dev/architecture/engines.md#the-memory-bound-mlx)), the
 turn names memory instead:
 
-`This conversation no longer fits what your machine's memory can hold for this model (the request
+`This conversation no longer fits what your computer's memory can hold for this model (the request
 needs about N tokens; memory allows W). Start a new conversation, send less at once, or switch to a
 smaller model.`
 
@@ -911,7 +911,7 @@ a curated one, its `curated_error` event, and their `notice` events — and no o
 line keeps its `curated_error` beside its reasoning, an answer its notices whatever reasoning
 follows them). `compaction` with `phase: "start"`, `turn`, `memory_warning` and `memory_reload` reach the wire but
 are **never** persisted: the first two describe the turn in flight, and the memory events describe the
-machine's memory at that moment — an old conversation reopened on a bigger machine must not replay
+computer's memory at that moment — an old conversation reopened on a bigger machine must not replay
 them.
 
 A turn the client **leaves** — Stop, a closed window, a reload — sends no `done` and persists what
@@ -980,16 +980,16 @@ or streams anything.
 
 ```bash
 # Queue a message (the renderer waits for this answer before it sends the message)
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/queue \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/queue \
   -H 'Content-Type: application/json' \
   -d '{"queue_id": "0b6f2f5e-2a43-4f7e-9a51-7c3d2b1e9f00", "question": "And in Spain?"}'
 # → 201 {"queue_id": "0b6f…", "conversation_id": 42, "position": 1, "question": "And in Spain?",
 #        "image_paths": null, "attachments": null, "created_at": "…"}
 
-curl http://127.0.0.1:27182/erudi/conversations/42/queue                    # in queue order
-curl -X PATCH http://127.0.0.1:27182/erudi/conversations/queue/0b6f… \
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/queue                    # in queue order
+curl -X PATCH -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/queue/0b6f… \
   -H 'Content-Type: application/json' -d '{"question": "And in Portugal?"}'
-curl -X DELETE http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {"deleted": true}
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/queue/0b6f…      # {"deleted": true}
 ```
 
 - `POST /conversations/{id}/queue` puts the message at the end of the queue (the largest position
@@ -1085,7 +1085,7 @@ A turn that ends in error shows a red bubble. Two kinds exist:
   renderer shows the headline translated (`chat:errors.generationFailed`) at display time, so it
   follows the interface language live, after a reload and after a language switch. Under it a
   discreet **Details** control shows the cleaned cause and the request id.
-- **Curated turn** (the prompt does not fit the window or the machine's memory, the model did not
+- **Curated turn** (the prompt does not fit the window or the computer's memory, the model did not
   start answering in time or went silent mid-answer, the tool-loop limit): the app's own sentence,
   in the interface language with its numbers in that language's format (see
   [Curated turns](#curated-turns)), without Details (`metal_out_of_memory` is the exception, see
@@ -1778,7 +1778,7 @@ the user did not move, so the backend applies the model's saved or recommended v
 ### Generate a title
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/generate_title \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/generate_title \
   -H 'Content-Type: application/json' \
   -d '{"question": "Explain quantum entanglement in simple terms"}'
 ```
@@ -1824,7 +1824,7 @@ and Knowledge Base preparation.
 ### Read messages
 
 ```bash
-curl http://127.0.0.1:27182/erudi/conversations/42/fetch_messages
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/fetch_messages
 ```
 
 Each `MessageResponse` carries `id`, `conversation_id`, `sender` (`user`, `assistant` or `llm`),
@@ -1854,7 +1854,7 @@ turn finishes the truncation.
 ### Search the history
 
 ```bash
-curl 'http://127.0.0.1:27182/erudi/conversations/search?q=zeppelin'
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" 'http://127.0.0.1:27182/erudi/conversations/search?q=zeppelin'
 ```
 
 Returns the conversations (the same rows as `GET /erudi/conversations/`) whose **title** or whose
@@ -1916,7 +1916,7 @@ header has no export button, and `conversationExport.js` throws on one before ca
 ### Update a conversation
 
 ```bash
-curl -X PATCH http://127.0.0.1:27182/erudi/conversations/42 \
+curl -X PATCH -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42 \
   -H 'Content-Type: application/json' \
   -d '{"name": "Physics questions", "temperature": 0.3}'
 ```
@@ -1951,8 +1951,8 @@ is deleted with the model, so a model deleted and downloaded again starts with n
 KB assistant keeps its own values when it is re-bound).
 
 ```bash
-curl http://127.0.0.1:27182/erudi/llms/57/conversation_defaults
-curl -X PUT http://127.0.0.1:27182/erudi/llms/57/conversation_defaults \
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/57/conversation_defaults
+curl -X PUT -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/57/conversation_defaults \
   -H 'Content-Type: application/json' \
   -d '{"reasoning_effort": "high", "temperature": null, "custom_prompt": ""}'
 ```
@@ -1978,10 +1978,10 @@ window bounds them, and a prompt that does not fit gets the overflow answer (see
 Both are POSTs at the collection level, taking the message id in the body:
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/star_message \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/star_message \
   -H 'Content-Type: application/json' -d '{"message_id": 345}'
 
-curl -X POST http://127.0.0.1:27182/erudi/conversations/unstar_message \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/unstar_message \
   -H 'Content-Type: application/json' -d '{"message_id": 345}'
 ```
 
@@ -2000,7 +2000,7 @@ of a long one is not recalled from the star.
 ### Compact a conversation now
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/compact
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/compact
 ```
 
 Summarizes the earlier messages right away (`/compact` in the composer) with the same summary as
@@ -2066,7 +2066,7 @@ first, and a failure no response will carry is logged then.
 ### Context usage
 
 ```bash
-curl http://127.0.0.1:27182/erudi/conversations/42/context
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/context
 ```
 
 What the conversation's **next** request would carry (`/context` in the composer), a snapshot the
@@ -2122,7 +2122,7 @@ model swapped meanwhile never lends its window to the panel.
 ### Take back a turn
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/turns/6f1c2b9e-0d4a-4e7b-8c3f-2a5d9e1b7c40/retract
 → {"removed": true, "title_reset": false}
 ```
 
@@ -2242,7 +2242,7 @@ checkpoints=...`.
 ### Regenerate the answer
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/query \
   -H 'Content-Type: application/json' \
   -d '{"regenerate": true, "regenerate_user_message_id": 311,
        "client_turn_id": "a3d8f0c1-5b2e-4f69-9e7a-0c4b1d2e3f56"}'
@@ -2376,7 +2376,7 @@ N: older checkpoints deleted: ...`), or `Regenerate refused in conversation N:
 ### Edit a message
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/42/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42/query \
   -H 'Content-Type: application/json' \
   -d '{"edit_of_message_id": 311, "question": "the corrected message",
        "client_turn_id": "0c9e8d7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f"}'
@@ -2475,7 +2475,7 @@ conversation M: rows_removed=..., thread_messages_removed=...` or `Edit refused 
 ### Delete
 
 ```bash
-curl -X DELETE http://127.0.0.1:27182/erudi/conversations/42
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/42
 ```
 
 Permanent. The app's history row aborts the answer the conversation is streaming before it sends
@@ -2745,7 +2745,7 @@ the prompt names it
    [When the prompt no longer fits the context window](#when-the-prompt-no-longer-fits-the-context-window)).
 
    **Warn only when memory limits the conversation and compaction cannot save it**: the memory
-   notice concerns only a model whose window the machine's memory bounds — on Apple Silicon, when
+   notice concerns only a model whose window the computer's memory bounds — on Apple Silicon, when
    the memory ceiling is smaller than the model's trained window, the inference child is lowered to
    that bound right after it loads (see [Engines](../dev/architecture/engines.md#the-memory-bound-mlx));
    on the CPU engine, when what 0.75 × the RAM affords is smaller than the model's trained window

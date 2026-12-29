@@ -25,11 +25,11 @@ describe("CatalogFilters", () => {
     const { rerender } = render(
       <CatalogFilters value={{ size: "any", fitOnly: false }} onChange={onChange} />
     );
-    expect(screen.queryByText("Fits my machine")).toBeNull();
+    expect(screen.queryByText("Fits my computer")).toBeNull();
     rerender(
       <CatalogFilters value={{ size: "any", fitOnly: false }} onChange={onChange} hasRange />
     );
-    fireEvent.click(screen.getByText("Fits my machine"));
+    fireEvent.click(screen.getByText("Fits my computer"));
     expect(onChange).toHaveBeenCalledWith({ size: "any", fitOnly: true });
   });
 });

@@ -22,6 +22,9 @@
 // the second lock, and it covers names we have not thought of.
 const BLOCKED_ENV_PREFIXES = ["LANGCHAIN_", "LANGSMITH_"];
 
+// Variables only main's own value may set: one inherited from the parent is dropped.
+const OWN_VARIABLES = ["ERUDI_APP_VERSION", "ERUDI_SESSION_TOKEN"];
+
 /**
  * Build the environment for the backend child process.
  *
@@ -45,20 +48,28 @@ const BLOCKED_ENV_PREFIXES = ["LANGCHAIN_", "LANGSMITH_"];
  * Diagnostics page lists that version's records only (#576). Only the value
  * main passes is used; one inherited from the parent environment is dropped.
  *
+ * ERUDI_SESSION_TOKEN is the launch's session token (utils/sessionToken.js,
+ * #89): the backend refuses every request that does not carry it. Passed in the
+ * environment, never on the command line, which any user of the machine can
+ * list; the backend removes it from its own environment as it reads it. Only
+ * the value main passes is used; one inherited from the parent is dropped.
+ *
  * @param {object} parentEnv - typically process.env; never mutated
- * @param {{appVersion?: string}} [options] - the app version to pass
+ * @param {{appVersion?: string, sessionToken?: string}} [options] - the app
+ *   version and the session token to pass
  * @returns {object} the environment to hand to spawn
  */
-export function buildBackendEnv(parentEnv, { appVersion } = {}) {
+export function buildBackendEnv(parentEnv, { appVersion, sessionToken } = {}) {
   const env = {};
   for (const [key, value] of Object.entries(parentEnv)) {
     if (BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
-    if (key === "ERUDI_APP_VERSION") continue;
+    if (OWN_VARIABLES.includes(key)) continue;
     env[key] = value;
   }
   env.PYTHONUTF8 = "1";
   env.ERUDI_WATCH_STDIN = "1";
   if (appVersion) env.ERUDI_APP_VERSION = appVersion;
+  if (sessionToken) env.ERUDI_SESSION_TOKEN = sessionToken;
   return env;
 }
 

@@ -82,7 +82,7 @@ resolved, shows no date; the next snapshot regeneration fills it in.
 parameters:
 
 ```bash
-curl http://127.0.0.1:27182/erudi/hardware/app_startup
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/app_startup
 ```
 
 ```json
@@ -99,7 +99,7 @@ curl http://127.0.0.1:27182/erudi/hardware/app_startup
 `recommended_param_range` (`backend/src/domains/hardware/services.py`) derives the window from real
 usable memory at 4-bit, capped by a memory-bandwidth comfort floor. The frontend scores each model
 against that window (ideal / good / tight / heavy), leads with instruction-tuned models
-(`conversational`), and builds the "recommended for your machine" rail from one flagship per
+(`conversational`), and builds the "recommended for your computer" rail from one flagship per
 well-known family. See [Hardware Detection](hardware.md) for the rest of the hardware surface.
 
 ## Downloading a model
@@ -110,7 +110,7 @@ the transfer in a background task.
 **From the catalog, by id:**
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/llms/57/download
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/57/download
 ```
 
 ```json
@@ -129,7 +129,7 @@ curl -X POST http://127.0.0.1:27182/erudi/llms/57/download
 persisted into the catalog:
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/llms/download/huggingface \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/download/huggingface \
   -H 'Content-Type: application/json' \
   -d '{
         "link": "lmstudio-community/Qwen3-4B-MLX-4bit",
@@ -213,13 +213,13 @@ consumer treats conservatively).
 
 ```bash
 # one job
-curl http://127.0.0.1:27182/erudi/llms/downloads/123/status
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/downloads/123/status
 
 # the most recent job still active in the last 60 seconds (single-download UI)
-curl http://127.0.0.1:27182/erudi/llms/downloads/status
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/downloads/status
 
 # cancel
-curl -X POST http://127.0.0.1:27182/erudi/llms/downloads/123/cancel
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/downloads/123/cancel
 ```
 
 `status` is one of `pending`, `running`, `completed`, `failed`, `cancelled`. Polling a `failed` or
@@ -301,10 +301,10 @@ Two different searches:
 
 ```bash
 # the local catalog, by name (case-insensitive partial match)
-curl 'http://127.0.0.1:27182/erudi/llms/search?name=qwen'
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" 'http://127.0.0.1:27182/erudi/llms/search?name=qwen'
 
 # live Hugging Face, in the active engine's format, chat/vision models only
-curl 'http://127.0.0.1:27182/erudi/llms/search/huggingface?q=uncensored&limit=30'
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" 'http://127.0.0.1:27182/erudi/llms/search/huggingface?q=uncensored&limit=30'
 ```
 
 Hugging Face hits (`HFSearchResult`: `link`, `name`, `param_size`, `category`, `downloads`, `likes`,
@@ -342,7 +342,7 @@ the search itself never fails because of a size. Each search writes one `INFO` l
 ## Installed models
 
 ```bash
-curl http://127.0.0.1:27182/erudi/llms/local
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/local
 ```
 
 `local` encodes the state: `0` remote, `1` installed and ready, `2` downloading. Beyond the stored
@@ -391,7 +391,7 @@ Deleting a **base model that has dependent assistants** is guarded. Without the 
 **409** carrying the dependents payload:
 
 ```bash
-curl -X DELETE http://127.0.0.1:27182/erudi/llms/42
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/42
 ```
 
 ```json
@@ -418,13 +418,13 @@ curl -X DELETE http://127.0.0.1:27182/erudi/llms/42
 The same payload is available up front:
 
 ```bash
-curl http://127.0.0.1:27182/erudi/llms/42/dependents
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/42/dependents
 ```
 
 To proceed anyway:
 
 ```bash
-curl -X DELETE 'http://127.0.0.1:27182/erudi/llms/42?orphan_dependents=true'
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" 'http://127.0.0.1:27182/erudi/llms/42?orphan_dependents=true'
 ```
 
 The base is deleted, the assistants **remain** with a dangling link (`weights_available` becomes
@@ -442,7 +442,7 @@ delete (409) unloads nothing.
 ### Rebinding an orphaned assistant
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/llms/108/rebind \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/108/rebind \
   -H 'Content-Type: application/json' \
   -d '{"new_base_llm_id": 57}'
 ```

@@ -70,9 +70,12 @@ The shape is identical everywhere — the exact commands per OS are in
 5. **Verify the artifact** — version string, signature/notarization where the
    platform has one.
 6. **Launch with the debugging port** — `--remote-debugging-port=9222` — and
-   wait for `curl -s http://127.0.0.1:9222/json/version` to answer, then for
-   `/erudi/health` to return 200 (follow redirects: the route answers 307 on
-   the bare path). A first run pays for database initialisation and catalog
+   wait for `curl -s http://127.0.0.1:9222/json/version` to answer, then read
+   the launch's session token in the window (`window.backendAPI.getSessionToken()`
+   through the driver: the API refuses every request without it in
+   `X-Erudi-Session`, and each launch mints a new one), then wait for
+   `/erudi/health` to return 200 with it (follow redirects: the route answers
+   307 on the bare path). A first run pays for database initialisation and catalog
    seeding; it is still a few seconds, not minutes.
 
 ## Driving

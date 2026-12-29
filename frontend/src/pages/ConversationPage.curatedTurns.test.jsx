@@ -57,11 +57,11 @@ import { GENERIC_ERROR_LINE } from "../utils/messageContent";
 
 const SENTINEL = "[ERROR_MESSAGE_SYSTEM]";
 const MEMORY_EN =
-  "This conversation no longer fits what your machine's memory can hold for this model (the request needs about 13531 tokens; memory allows 8584). Start a new conversation, send less at once, or switch to a smaller model.";
+  "This conversation no longer fits what your computer's memory can hold for this model (the request needs about 13531 tokens; memory allows 8584). Start a new conversation, send less at once, or switch to a smaller model.";
 const MEMORY_FR =
-  "Cette conversation dépasse ce que la mémoire de votre machine peut contenir pour ce modèle (la requête demande environ 13 531 tokens ; la mémoire en permet 8 584). Démarrez une nouvelle conversation, envoyez moins de texte à la fois ou passez à un modèle plus petit.";
+  "Cette conversation dépasse ce que la mémoire de votre ordinateur peut contenir pour ce modèle (la requête demande environ 13 531 tokens ; la mémoire en permet 8 584). Démarrez une nouvelle conversation, envoyez moins de texte à la fois ou passez à un modèle plus petit.";
 const MEMORY_ES =
-  "Esta conversación ya no cabe en lo que la memoria de tu equipo puede contener para este modelo (la solicitud necesita unos 13.531 tokens; la memoria permite 8584). Empieza una conversación nueva, envía menos texto a la vez o cambia a un modelo más pequeño.";
+  "Esta conversación ya no cabe en lo que la memoria de tu ordenador puede contener para este modelo (la solicitud necesita unos 13.531 tokens; la memoria permite 8584). Empieza una conversación nueva, envía menos texto a la vez o cambia a un modelo más pequeño.";
 const MEMORY_ZH =
   "此对话已超出本机内存可为该模型容纳的范围（请求约需 13,531 个 token；内存允许 8,584 个）。请开始新对话、一次少发送一些内容，或改用更小的模型。";
 const STOP_EN =

@@ -132,10 +132,11 @@ def _say(message: str) -> None:
     print(f"quality session: {message}", flush=True)
 
 
-def backend_env(root: Path, profile: str) -> dict[str, str]:
+def backend_env(root: Path, profile: str, session_token: str) -> dict[str, str]:
     """The backend's environment: the runner's, without the variables in
     `_CLEARED` (in any case: `http_proxy` as `HTTP_PROXY`) nor the test seams,
-    plus the session's own and the profile's."""
+    plus the session's own (its session token among them, #89) and the
+    profile's."""
     env = {
         name: value
         for name, value in os.environ.items()
@@ -144,6 +145,7 @@ def backend_env(root: Path, profile: str) -> dict[str, str]:
     env.update(
         {
             "ERUDI_DATA_ROOT": str(root),
+            "ERUDI_SESSION_TOKEN": session_token,
             "ERUDI_WATCH_STDIN": "1",  # the supervisor stops it by closing stdin
             "ERUDI_NO_PARENT_WATCHDOG": "1",  # its parent, the supervisor, is detached
             "PYTHONUNBUFFERED": "1",
@@ -204,7 +206,7 @@ def _start_backend(state: SessionState, run: dict[str, Any], index: int, report,
     while True:
         backend = BackendProcess(
             run["argv"],
-            backend_env(state.root, run["profile"]),
+            backend_env(state.root, run["profile"], state.session_token),
             state.folder / f"backend-{index}.log",
             cwd=BACKEND,
         )
@@ -221,7 +223,7 @@ def _start_backend(state: SessionState, run: dict[str, Any], index: int, report,
                 backend.proc.wait(timeout=60)
             time.sleep(DATA_DIR_RETRY_PAUSE_S)
             continue
-        _check_serving(backend, port)
+        _check_serving(backend, port, state)
         return backend, port
 
 
@@ -232,11 +234,11 @@ class _Failed(Exception):
         self.failure = failure
 
 
-def _check_serving(backend: BackendProcess, port: int) -> None:
+def _check_serving(backend: BackendProcess, port: int, state: SessionState) -> None:
     """`ready` must mean a backend that answers: one that exited right after,
     or that does not serve its health route, failed its start."""
     try:
-        BackendApi(f"http://127.0.0.1:{port}", timeout=HEALTH_TIMEOUT_S).get_json("/erudi/health/")
+        state.api(f"http://127.0.0.1:{port}", timeout=HEALTH_TIMEOUT_S).get_json("/erudi/health/")
         if backend.poll() is None:
             return
     except SessionError as exc:
@@ -614,7 +616,7 @@ def cmd_provision(args) -> int:
         state.save()
         _say(f"the models file is invalid: {exc}")
         return DEFECT
-    api = BackendApi(run["url"])
+    api = state.api(run["url"])
     for key in args.model:
         _provision_one(state, api, specs[key], args)
         state.save()
@@ -636,7 +638,7 @@ def cmd_profile(args) -> int:
     started = _launch(state, args.name, timeout, port, DATA_DIR_RETRY_S)
     if started != DONE:
         return started
-    lost = _check_models(state, BackendApi(state.current_run()["url"]))
+    lost = _check_models(state, state.api(state.current_run()["url"]))
     if lost:
         state.add_defect("restart", "model_lost_on_restart", "; ".join(lost))
         state.save()

@@ -17,7 +17,7 @@
     "eyebrow": "Installés",
     "refreshTitle": "Actualiser les modèles installés",
     "loading": "chargement des modèles installés…",
-    "empty": "Aucun modèle installé pour l'instant. Choisissez-en un ci-dessous. Votre machine gère confortablement <fit>{{range}}</fit>.",
+    "empty": "Aucun modèle installé pour l'instant. Choisissez-en un ci-dessous. Votre ordinateur gère confortablement <fit>{{range}}</fit>.",
     "range": "{{min}}–{{max}}B",
     "rangeFallback": "les petits modèles"
   },
@@ -25,12 +25,12 @@
     "fallbackChip": "Votre matériel"
   },
   "recommended": {
-    "eyebrow": "Recommandés pour votre machine",
+    "eyebrow": "Recommandés pour votre ordinateur",
     "description": "Des modèles populaires, prêts à discuter, qui tournent bien sur votre {{chip}}."
   },
   "browse": {
     "eyebrow": "Parcourir par capacité",
-    "noMatch": "Aucun modèle ne correspond à ces filtres. Élargissez la plage de taille ou désactivez « Compatible avec ma machine »."
+    "noMatch": "Aucun modèle ne correspond à ces filtres. Élargissez la plage de taille ou désactivez « Compatible avec mon ordinateur »."
   },
   "community": {
     "title": "Fine-tunes communautaires",
@@ -53,7 +53,7 @@
     "tagline": "Préparez-vous à discuter avec vos <accent>propres</accent> modèles d'IA et à les <accent>spécialiser</accent> !",
     "notice": {
       "title": "Avis important",
-      "local": "Erudi fonctionne entièrement sur votre appareil — aucune donnée ne quitte votre machine. Les performances dépendent de votre matériel.",
+      "local": "Erudi fonctionne entièrement sur votre appareil — aucune donnée ne quitte votre ordinateur. Les performances dépendent de votre matériel.",
       "earlyRelease": "Il s'agit d'une première version et quelques imperfections peuvent subsister. Si vous rencontrez un problème, nous serions ravis d'en être informés.",
       "feedback": "Vos retours façonnent ce que nous construisons ensuite — merci d'utiliser Erudi.",
       "closing": "Bienvenue dans votre espace d'IA privé"
@@ -88,7 +88,7 @@
         "title": "Optimisé pour les petits modèles 💡",
         "description": "Commencez par les petits modèles ajustés pour le matériel limité : ils donnent de vrais résultats. Les plus grands fonctionneront, mais les performances peuvent varier."
       },
-      "window": "Votre machine fait tourner confortablement les modèles de {{min}}B à {{max}}B."
+      "window": "Votre ordinateur fait tourner confortablement les modèles de {{min}}B à {{max}}B."
     },
     "getStarted": "Commencer"
   }

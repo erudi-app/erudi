@@ -14,13 +14,13 @@ Erudi is a desktop app that downloads open-source language models, runs them on 
 
 <sub>Qwen3 4B (MLX, 4-bit) on a MacBook Air M4 with 16 GB, in the packaged 1.0.0 build. The model's reasoning streams into the collapsible strip; the answer below it is the model's own.</sub>
 
-## What leaves your machine
+## What leaves your computer
 
 - **Nothing you type.** Prompts, answers and documents are processed by a model running in a child process on this computer, started from a local file and bound to `127.0.0.1`, and stored in an embedded database in your user folder.
 - **No account, no telemetry, no crash reporter.** The backend listens on `127.0.0.1` only; nothing on your network can reach it.
 - **Two requests you did not ask for, neither carrying your data**: an update check against this repository's releases, which you can turn off in Settings, and a fetch of a model's generation defaults after you download it. Everything else — model downloads, Hugging Face search, the optional web search (off by default) — happens when you press the button.
 
-Every request, when it happens and the code behind it: **[What leaves your machine →](https://www.erudi.app/open-source/desktop/docs/privacy)**
+Every request, when it happens and the code behind it: **[What leaves your computer →](https://www.erudi.app/open-source/desktop/docs/privacy)**
 
 ## What it does
 

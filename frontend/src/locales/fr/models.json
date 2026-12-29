@@ -1,5 +1,5 @@
 {
-  "smallModelNote": "Très petit modèle — adapté aux discussions rapides et aux machines modestes ; l'usage d'outils, la recherche dans la base de connaissances et le raisonnement en plusieurs étapes ne sont pas fiables en dessous de ~{{threshold}}B.",
+  "smallModelNote": "Très petit modèle — adapté aux discussions rapides et aux ordinateurs modestes ; l'usage d'outils, la recherche dans la base de connaissances et le raisonnement en plusieurs étapes ne sont pas fiables en dessous de ~{{threshold}}B.",
   "categories": {
     "general": "Généraliste",
     "reasoning": "Raisonnement",
@@ -29,7 +29,7 @@
   },
   "filters": {
     "sizeLabel": "taille",
-    "fitsMyMachine": "Compatible avec ma machine"
+    "fitsMyMachine": "Compatible avec mon ordinateur"
   },
   "card": {
     "addTitle": "Ajouter un modèle",
@@ -84,7 +84,7 @@
   },
   "machine": {
     "readingHardware": "lecture du matériel…",
-    "yourMachine": "Votre machine",
+    "yourMachine": "Votre ordinateur",
     "runtime": "Moteur {{backend}}",
     "catchphrase": {
       "excellent": "Une vraie bête de course. Lâchez-vous.",
@@ -116,7 +116,7 @@
   },
   "search": {
     "title": "Rechercher sur Hugging Face",
-    "description": "Allez au-delà de la liste sélectionnée. Nous cherchons parmi tous les modèles compatibles avec votre moteur et les classons selon leur adéquation à votre machine.",
+    "description": "Allez au-delà de la liste sélectionnée. Nous cherchons parmi tous les modèles compatibles avec votre moteur et les classons selon leur adéquation à votre ordinateur.",
     "placeholder": "Essayez « qwen coder », « un petit modèle », « vision »…",
     "searching": "Recherche…",
     "tryLabel": "essayez",

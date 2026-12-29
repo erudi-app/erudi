@@ -13,7 +13,8 @@ database, ingestion, launcher) live outside the domains.
 ┌─────────────────────────────────────────────────────────────────┐
 │ Frontend (Electron + React + Tailwind)                          │
 │  - Contexts: KnowledgeBase, DownloadModal                       │
-│  - services/api/client.js (retry, timeout, X-Request-ID)         │
+│  - services/api/client.js (retry, timeout, X-Request-ID,        │
+│    X-Erudi-Session: the launch's session token)                 │
 └────────────────┬────────────────────────────────────────────────┘
                  │ HTTP on 127.0.0.1:27182, all routes under /erudi
 ┌────────────────▼────────────────────────────────────────────────┐

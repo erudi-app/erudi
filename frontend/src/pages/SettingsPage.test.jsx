@@ -497,9 +497,9 @@ describe("SettingsPage — how a failure is reported", () => {
 });
 
 describe("SettingsPage — privacy link", () => {
-  it("links to the 'what leaves your machine' page in the system browser", async () => {
+  it("links to the 'what leaves your computer' page in the system browser", async () => {
     renderPage();
-    expect(await screen.findByText("What leaves your machine")).toBeTruthy();
+    expect(await screen.findByText("What leaves your computer")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Read the page" });
     expect(link.getAttribute("href")).toBe(
       "https://www.erudi.app/open-source/desktop/docs/privacy"

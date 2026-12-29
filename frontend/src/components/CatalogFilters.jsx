@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { SIZE_BUCKETS } from "../utils/hardwareFit";
 
 /**
- * Catalog filters for the browse area: a size bucket plus a "Fits my machine"
+ * Catalog filters for the browse area: a size bucket plus a "Fits my computer"
  * toggle that leans on the startup benchmark to hide anything that needs more
  * memory. Plain mono chips — no icons — consistent with the search suggestions.
  */

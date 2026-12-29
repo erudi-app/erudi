@@ -1293,7 +1293,7 @@ def _mlx_overflow_model(limit: int):
     return _MlxOverflowModel(messages=iter([]))
 
 
-_MEMORY_WORDING = "no longer fits what your machine's memory can hold for this model"
+_MEMORY_WORDING = "no longer fits what your computer's memory can hold for this model"
 _MODEL_WORDING = "no longer fits the model's context window"
 
 
@@ -1314,7 +1314,7 @@ async def test_events_an_overflow_on_the_memory_bound_says_memory_limits_it(monk
 
     text = _answers(events)
     assert text == (
-        f"{ERROR_SENTINEL} This conversation no longer fits what your machine's memory can "
+        f"{ERROR_SENTINEL} This conversation no longer fits what your computer's memory can "
         f"hold for this model (the request needs about {bound + 941} tokens; memory allows "
         f"{bound}). Start a new conversation, send less at once, or switch to a smaller model."
     )

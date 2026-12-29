@@ -489,6 +489,8 @@ def test_run_reports_a_launch_that_cannot_start(tmp_path):
 # FAKE_WINDOW names: rendered (the default), blank, late (rendered from
 # FAKE_RENDER_DELAY seconds after its first read), crashed (the app's error page),
 # throws (the evaluation raises), garbage (a message that is not an object).
+# Its preload bridge gives the launch's session token (FAKE_SESSION_TOKEN) to
+# an awaited `getSessionToken()`, and its backend answers 401 without it.
 # Each window it serves is appended to `<root>/window-reads.txt`. Its target
 # list puts a DevTools window first, as an open DevTools would.
 _FAKE_APP = """
@@ -496,6 +498,7 @@ import base64, hashlib, http.server, json, os, pathlib, signal, socketserver, sy
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 root = pathlib.Path(os.environ["ERUDI_DATA_ROOT"])
 mode = os.environ["FAKE_MODE"]
+TOKEN = os.environ.get("FAKE_SESSION_TOKEN", "f" * 43)
 (root / "logs").mkdir(parents=True, exist_ok=True)
 (root / "electron").mkdir(parents=True, exist_ok=True)
 applog = root / "logs" / "erudi-backend.log"
@@ -541,7 +544,11 @@ def evaluate(handler):
     mask = handler.rfile.read(4)
     request = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(handler.rfile.read(length))))
     assert request["method"] == "Runtime.evaluate" and request["params"]["returnByValue"]
-    if os.environ.get("FAKE_WINDOW") == "throws":
+    if "getSessionToken" in request["params"]["expression"]:
+        # The preload bridge answers a promise: read only when awaited.
+        assert request["params"].get("awaitPromise") is True
+        result = {"result": {"type": "string", "value": TOKEN}}
+    elif os.environ.get("FAKE_WINDOW") == "throws":
         result = {"result": {"type": "object"}, "exceptionDetails": {"text": "Uncaught"}}
     else:
         result = {"result": {"type": "object", "value": window()}}
@@ -577,6 +584,14 @@ class Cdp(http.server.BaseHTTPRequestHandler):
         pass
 class Health(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        # The backend refuses every request without the launch's token (#89).
+        if self.headers.get("X-Erudi-Session") != TOKEN:
+            body = json.dumps({"success": False, "error": {"type": "SESSION_TOKEN_REQUIRED"}})
+            self.send_response(401)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body.encode())
+            return
         reply(self, {"status": "ok", "db": os.environ.get("FAKE_DB", "ok")})
     def log_message(self, *a):
         pass
@@ -1513,11 +1528,11 @@ def test_the_backend_gone_check_follows_the_port_the_app_named_last(tmp_path, mo
         handle.write("[t] Stopping backend process before quit\n")
     polled = []
 
-    def fake_poll(url, timeout, **kwargs):
+    def fake_answers(url, timeout):
         polled.append(url)
-        return launch.PollResult(False, 0.0, detail="refused")
+        return False
 
-    monkeypatch.setattr(launch, "poll_http", fake_poll)
+    monkeypatch.setattr(launch, "backend_answers", fake_answers)
     monkeypatch.setattr(launch, "PLATFORM", "linux")
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     proc.wait()
@@ -1526,3 +1541,55 @@ def test_the_backend_gone_check_follows_the_port_the_app_named_last(tmp_path, mo
     launch._check_shutdown(proc, tmp_path, args, result)
     assert polled and all(":27102/" in url for url in polled), polled
     assert result["backend_stop_logged"] is True
+
+
+def test_the_session_token_is_read_in_the_app_window(tmp_path, monkeypatch):
+    # The backend refuses every request without it (#89); the packaged app
+    # mints it and takes none from outside, so the launcher reads it where
+    # the window's own code does: the preload bridge.
+    monkeypatch.setenv("FAKE_SESSION_TOKEN", "w" * 43)
+    proc, root = _fake_app(tmp_path, "close")
+    try:
+        assert launch.read_session_token(_published_port(root)) == "w" * 43
+    finally:
+        _reap(proc)
+
+
+def test_the_health_check_carries_the_token_and_nothing_records_it(tmp_path, monkeypatch):
+    token = "k" * 43
+    code, result, summary = _run_main(tmp_path, monkeypatch, "close", FAKE_SESSION_TOKEN=token)
+    assert code == 0, result
+    assert result["health_seconds"] is not None
+    assert token not in json.dumps(result)
+    assert token not in summary.read_text(encoding="utf-8")
+
+
+def test_poll_http_sends_the_headers_it_is_given():
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("X-Erudi-Session"))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    httpd = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/x"
+        assert launch.poll_http(url, 5, headers={"X-Erudi-Session": "t" * 43}).ok
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert seen == ["t" * 43]
+
+
+def test_a_backend_that_refuses_the_probe_still_answers():
+    # The close probes without the token: a 401 is a backend still running.
+    with _Server({"/erudi/health/": (401, b"{}", {})}) as srv:
+        assert launch.backend_answers(f"http://127.0.0.1:{srv.port}/erudi/health/", 2) is True
+    assert launch.backend_answers("http://127.0.0.1:1/erudi/health/", 1) is False
