@@ -33,23 +33,6 @@ vi.mock("react-router-dom", () => ({
   useLocation: () => locationMock,
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-// The history list, reduced to its names and a trigger for deleting another
-// conversation.
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: ({ items, onDelete }) => (
-    <div>
-      <ul aria-label="history">
-        {items.map((c) => (
-          <li key={c.id}>{c.name}</li>
-        ))}
-      </ul>
-      <button type="button" onClick={() => onDelete(99)}>
-        delete-other-conversation
-      </button>
-    </div>
-  ),
-}));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div>{content}</div>,
@@ -57,6 +40,19 @@ vi.mock("../components/MarkdownRenderer", () => ({
 vi.mock("../components/modals/EngineFailureModal", () => ({ default: () => null }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import { resetConversationList, useConversationList } from "../shared/conversationList";
+
+// What the sidebar's Recents would list: the names the page published.
+function ListProbe() {
+  const { items } = useConversationList();
+  return (
+    <ul data-testid="list-probe">
+      {items.map((c) => (
+        <li key={c.id}>{c.name}</li>
+      ))}
+    </ul>
+  );
+}
 import { resetTurnStore, send as sendTurn } from "../shared/turns/turnStore";
 import { resetCompacting } from "../shared/compactingConversations";
 import { GENERIC_ERROR_LINE } from "../utils/messageContent";
@@ -204,6 +200,7 @@ const confirmCompact = async () => {
 };
 
 beforeEach(() => {
+  resetConversationList();
   resetTurnStore();
   Element.prototype.scrollTo = () => {};
   detail = { ...DETAIL };
@@ -751,16 +748,6 @@ describe("panels and re-reads", () => {
     await waitFor(() => expect(contextPanel()).toBeNull());
   });
 
-  it("are kept when another conversation is deleted from the history", async () => {
-    await renderPage();
-    typeAndEnter("/context");
-    await screen.findByRole("region", { name: "Context usage" });
-    fireEvent.click(screen.getByRole("button", { name: "delete-other-conversation" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(contextPanel()).toBeTruthy();
-    expect(navigateMock).not.toHaveBeenCalled();
-  });
-
   it("scroll the thread when one is added, never when one is closed", async () => {
     const scrollTo = vi.fn();
     Element.prototype.scrollTo = scrollTo;
@@ -882,8 +869,9 @@ describe("an answer that ends after a switch to another conversation", () => {
 
     await screen.findByText("B's own question");
     expect(screen.queryByText("Lyon is lovely.")).toBeNull();
-    const history = screen.getByRole("list", { name: "history" });
-    expect(within(history).getByText("Trip Title")).toBeTruthy();
+    // The sidebar's list (shared/conversationList) holds the new names.
+    render(<ListProbe />);
+    expect(within(screen.getByTestId("list-probe")).getByText("Trip Title")).toBeTruthy();
     await waitFor(() => expect(composer().disabled).toBe(false));
   });
 

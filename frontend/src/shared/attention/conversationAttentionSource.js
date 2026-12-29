@@ -9,12 +9,11 @@ import { answerExcerpt } from "../../utils/answerExcerpt";
 import { conversationPath } from "../../utils/routes";
 import { conversationName } from "../conversationTitles";
 import { getStatuses, onTurnEnded, subscribe, viewedConversation } from "../turns/turnStore";
+import { DEFAULT_CONVERSATION_NAME } from "../../utils/conversationNames";
 
 const UNSEEN_STATUSES = new Set(["done-unseen", "error-unseen"]);
 // A turn of the conversation is on its way: its end will say what to announce.
 const LIVE_STATUSES = new Set(["waiting", "loading-model", "streaming"]);
-// The name the backend stores for a conversation with no title.
-const DEFAULT_CONVERSATION_NAME = "New Conversation";
 
 // The title as the sidebar shows it: the name the history list holds, else
 // the title written this session, else the translated "New Conversation".

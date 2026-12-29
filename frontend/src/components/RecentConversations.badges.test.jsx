@@ -22,7 +22,7 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 import { configureTurnStore, resetTurnStore, send, setViewing } from "../shared/turns/turnStore";
 
 const encoder = new TextEncoder();
@@ -97,7 +97,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     expect(screen.queryByRole("status")).toBeNull();
 
     await act(async () => {
@@ -134,7 +134,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
 
     // The page shows the conversation, but the window is hidden: the end
     // still marks it unseen.
@@ -180,7 +180,7 @@ describe("the history rows' answering indicator", () => {
       { id: 7, name: "New Conversation" },
       { id: 9, name: "Another chat" },
     ];
-    const { rerender } = render(<ChatCollapsibleSection title="Previous Chats" items={untitled} />);
+    const { rerender } = render(<RecentConversations items={untitled} />);
     // The default name shows translated ("New Conversation" in English).
     expect(screen.getByText("New Conversation")).toBeTruthy();
 
@@ -194,8 +194,7 @@ describe("the history rows' answering indicator", () => {
 
     // The refetch brought the stored name: the draft yields to it.
     rerender(
-      <ChatCollapsibleSection
-        title="Previous Chats"
+      <RecentConversations
         items={[
           { id: 7, name: "Renamed by hand" },
           { id: 9, name: "Another chat" },
@@ -220,7 +219,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     await act(async () => {
       send("7", { question: "hi" });
     });
@@ -250,7 +249,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     await act(async () => {
       send("7", { question: "hi" });
     });

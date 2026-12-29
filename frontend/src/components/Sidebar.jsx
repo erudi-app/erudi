@@ -1,246 +1,330 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
-  Brain,
-  MessageSquare,
-  Swords,
   BookOpen,
+  Brain,
+  Bug,
   PanelLeftClose,
   PanelLeftOpen,
-  Bug,
+  Search,
   Settings,
+  SquarePen,
+  Swords,
 } from "lucide-react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import ConnectionStatus from "./ConnectionStatus";
+import RecentConversations from "./RecentConversations";
+import logoErudi from "../assets/images/logos/logoerudifinal.png";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
-import { DIAGNOSTICS_PATH, SETTINGS_PATH } from "../utils/routes";
+import {
+  ARENA_PATH,
+  CONVERSATION_ROUTE,
+  DIAGNOSTICS_PATH,
+  HOME_PATH,
+  KNOWLEDGE_BASE_PATH,
+  MODELS_PATH,
+  SETTINGS_PATH,
+} from "../utils/routes";
+import { searchShortcutLabel } from "../utils/shortcuts";
+import { requestErrorText } from "../utils/apiErrors";
+import { createLogger } from "../utils/logger";
 import useBugCounter from "../shared/hooks/useBugCounter";
 import { useArenaStatus } from "../shared/turns/useArena";
+import {
+  refreshConversations,
+  removeFromList,
+  renameInList,
+  useConversationList,
+} from "../shared/conversationList";
+
+const log = createLogger("Sidebar");
+
+// Whether the sidebar is folded to its icons, kept across launches.
+export const COLLAPSED_STORAGE_KEY = "erudi.sidebarCollapsed";
 
 // The Arena entry says a comparison ended out of sight, with the
-// conversations' vocabulary (ChatCollapsibleSection's row dots): ready (a
-// solid emerald dot) or failed (a solid red dot), until the Arena is opened.
+// conversations' vocabulary (RecentConversations' row dots): ready (a solid
+// emerald dot) or failed (a solid red dot), until the Arena is opened.
 const ARENA_INDICATORS = {
   "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
   "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
 };
 
+// The sidebar's destinations: the page, its icon, its name, its test id.
+const NEW_CONVERSATION_ENTRY = {
+  to: HOME_PATH,
+  icon: SquarePen,
+  textKey: "common:nav.newConversation",
+  testId: "sidebar-new-conversation",
+};
+const MODELS_ENTRY = {
+  to: MODELS_PATH,
+  icon: Brain,
+  textKey: "common:nav.models",
+  testId: "sidebar-models",
+};
+const KNOWLEDGE_BASE_ENTRY = {
+  to: KNOWLEDGE_BASE_PATH,
+  icon: BookOpen,
+  textKey: "common:nav.knowledgeBase",
+  testId: "sidebar-knowledge-base",
+};
+const ARENA_ENTRY = {
+  to: ARENA_PATH,
+  icon: Swords,
+  textKey: "common:nav.arena",
+  testId: "sidebar-arena",
+};
+const SETTINGS_ENTRY = {
+  to: SETTINGS_PATH,
+  icon: Settings,
+  textKey: "common:nav.settings",
+  testId: "sidebar-settings",
+};
+
+const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60";
+
+const readCollapsed = () => {
+  try {
+    return window.localStorage.getItem(COLLAPSED_STORAGE_KEY) === "true";
+  } catch {
+    // No storage (a locked-down profile): the sidebar opens unfolded.
+    return false;
+  }
+};
+
 /**
- * Sidebar with icons that highlight based on the current route.
+ * The one sidebar of every page: the logo and the fold button, New
+ * conversation, Search (the palette, also ⌘K / Ctrl+K), the Models, Knowledge
+ * bases and Arena pages, "Recents" (the conversations, `RecentConversations`),
+ * then Settings, Report a bug and the connection status at the bottom. Folded,
+ * it keeps the icons and hides the conversations.
  */
-export default function Sidebar({
-  onToggleSidebar,
-  showCollapsible = false,
-  collapsed = false,
-  showBrainCollapsible = false,
-  onToggleBrainSidebar,
-  brainCollapsed = false,
-}) {
+export default function Sidebar({ onOpenSearch }) {
   const { t } = useTranslation();
-  const [isHovering, setIsHovering] = useState(false);
-  const [isBrainHovering, setIsBrainHovering] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
   const { isDownloading } = useDownloadModal();
   const { count: bugCount, label: bugBadgeLabel } = useBugCounter();
   const arenaIndicator = ARENA_INDICATORS[useArenaStatus()];
-  const location = useLocation();
-  const isModelsActive = location.pathname === "/erudi/models";
-  const isChatActive =
-    location.pathname.startsWith("/erudi/chat") ||
-    location.pathname.startsWith("/erudi/conversations");
-  const isArenaActive = location.pathname === "/erudi/arena";
-  const isKnowledgeBaseActive = location.pathname === "/erudi/attach_knowledge_base";
-  const isSettingsActive = location.pathname === SETTINGS_PATH;
-  const isDiagnosticsActive = location.pathname === DIAGNOSTICS_PATH;
+  const { items } = useConversationList();
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [loadError, setLoadError] = useState(null);
 
-  return (
-    <div className="w-14 bg-[#121212] mt-0 flex flex-col items-center">
-      {showBrainCollapsible ? (
-        <button
-          aria-label={t("common:nav.toggleModelsSidebar")}
-          aria-current={isModelsActive ? "page" : undefined}
-          onClick={onToggleBrainSidebar}
-          onMouseEnter={() => setIsBrainHovering(true)}
-          onMouseLeave={() => setIsBrainHovering(false)}
-          className={`w-full flex justify-center items-center py-5 border-l-4 ${
-            isModelsActive ? "border-green-500" : "border-transparent"
-          }`}
-        >
-          {isBrainHovering ? (
-            brainCollapsed ? (
-              <PanelLeftOpen
-                className={`w-5 h-5 ${isModelsActive ? "text-green-400" : "text-gray-400"}`}
-              />
-            ) : (
-              <PanelLeftClose
-                className={`w-5 h-5 ${isModelsActive ? "text-green-400" : "text-gray-400"}`}
-              />
-            )
-          ) : (
-            <Brain className={`w-5 h-5 ${isModelsActive ? "text-green-400" : "text-gray-400"}`} />
-          )}
-        </button>
-      ) : (
-        <Link
-          to="/erudi/models"
-          aria-current={isModelsActive ? "page" : undefined}
-          aria-label={t("common:nav.models")}
-          className={`w-full flex justify-center items-center py-5 border-l-4 ${
-            isModelsActive ? "border-green-500" : "border-transparent"
-          }`}
-        >
-          <Brain
-            className={`w-5 h-5 transition-colors duration-200 ${
-              isModelsActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-            }`}
-          />
-        </Link>
-      )}
+  const toggleCollapsed = () => {
+    setCollapsed((was) => {
+      const next = !was;
+      try {
+        window.localStorage.setItem(COLLAPSED_STORAGE_KEY, String(next));
+      } catch {
+        // Not kept across launches: the fold still applies now.
+      }
+      return next;
+    });
+  };
 
-      {showCollapsible ? (
-        <button
-          aria-label={t("common:nav.toggleChatSidebar")}
-          aria-current={isChatActive ? "page" : undefined}
-          onClick={onToggleSidebar}
-          onMouseEnter={() => setIsHovering(true)}
-          onMouseLeave={() => setIsHovering(false)}
-          className={`w-full flex justify-center items-center py-5 border-l-4 ${
-            isChatActive ? "border-green-500" : "border-transparent"
-          }`}
-        >
-          {isHovering ? (
-            collapsed ? (
-              <PanelLeftOpen
-                className={`w-5 h-5 ${isChatActive ? "text-green-400" : "text-gray-400"}`}
-              />
-            ) : (
-              <PanelLeftClose
-                className={`w-5 h-5 ${isChatActive ? "text-green-400" : "text-gray-400"}`}
-              />
-            )
-          ) : (
-            <MessageSquare
-              className={`w-5 h-5 ${isChatActive ? "text-green-400" : "text-gray-400"}`}
-            />
-          )}
-        </button>
-      ) : (
-        <Link
-          to="/erudi/chat"
-          aria-current={isChatActive ? "page" : undefined}
-          aria-label={t("common:nav.chat")}
-          className={`w-full flex justify-center items-center py-5 border-l-4 ${
-            isChatActive ? "border-green-500" : "border-transparent"
-          }`}
-        >
-          <MessageSquare
-            className={`w-5 h-5 transition-colors duration-200 ${
-              isChatActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-            }`}
-          />
-        </Link>
-      )}
+  const openConversationId = matchPath(CONVERSATION_ROUTE, location.pathname)?.params.id ?? null;
+
+  // Read on every page change: a conversation created, titled or deleted on
+  // the page just left is listed as it is now. A failed read keeps the list
+  // on screen and says so under "Recents".
+  useEffect(() => {
+    refreshConversations()
+      .then(() => setLoadError(null))
+      .catch((err) => {
+        log.error("Failed to fetch conversations", err);
+        setLoadError(t("chat:errors.loadConversations", { error: requestErrorText(err) }));
+      });
+  }, [t, location.pathname]);
+
+  // The Recents refresh button: its failure is shown by the list itself.
+  const refreshNow = useCallback(async () => {
+    await refreshConversations();
+    setLoadError(null);
+  }, []);
+
+  const handleDeleted = (id) => {
+    removeFromList(id);
+    // The conversation on screen is gone: the home page takes its place.
+    if (openConversationId !== null && String(id) === String(openConversationId)) {
+      navigate(HOME_PATH);
+    }
+  };
+
+  const isActive = (path) => location.pathname === path;
+  const entryClass = (active) =>
+    [
+      "flex items-center gap-3 rounded-lg text-sm transition-colors",
+      collapsed ? "justify-center w-10 h-10 mx-auto" : "px-3 py-2",
+      active ? "bg-white/10 text-white" : "text-gray-300 hover:bg-white/5 hover:text-white",
+      FOCUS_RING,
+    ].join(" ");
+  const iconClass = (active) => `w-[18px] h-[18px] shrink-0 ${active ? "text-emerald-400" : ""}`;
+  const label = (text) => (collapsed ? <span className="sr-only">{text}</span> : text);
+  // Folded, the label is the entry's tooltip.
+  const tip = (text) => (collapsed ? text : undefined);
+
+  const navEntry = ({ to, icon: Icon, textKey, testId }, badge = null) => {
+    const text = t(textKey);
+    const active = isActive(to);
+    return (
       <Link
-        to="/erudi/arena"
-        aria-current={isArenaActive ? "page" : undefined}
-        aria-label={t("common:nav.arena")}
-        className={`w-full flex justify-center items-center py-5 border-l-4 ${
-          isArenaActive ? "border-green-500" : "border-transparent"
-        }`}
+        to={to}
+        data-testid={testId}
+        aria-current={active ? "page" : undefined}
+        title={tip(text)}
+        className={entryClass(active)}
       >
         <span className="relative inline-flex">
-          <Swords
-            className={`w-5 h-5 transition-colors duration-200 ${
-              isArenaActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-            }`}
+          <Icon aria-hidden className={iconClass(active)} />
+          {badge}
+        </span>
+        {label(text)}
+      </Link>
+    );
+  };
+
+  const bugLabel =
+    bugCount > 0
+      ? t("common:nav.reportBugWithCount", { count: bugCount })
+      : t("common:nav.reportBug");
+
+  return (
+    <nav
+      data-testid="sidebar"
+      data-collapsed={collapsed ? "true" : "false"}
+      aria-label={t("common:nav.label")}
+      className={`${
+        collapsed ? "w-16" : "w-64"
+      } shrink-0 h-full bg-[#272727] text-white flex flex-col transition-[width] duration-200`}
+    >
+      {/* The logo (home) and the fold button. */}
+      <div
+        className={`flex items-center pt-4 pb-3 ${
+          collapsed ? "flex-col gap-3" : "justify-between px-4"
+        }`}
+      >
+        <Link to={HOME_PATH} aria-label={t("common:nav.home")} className={`rounded ${FOCUS_RING}`}>
+          <img
+            src={logoErudi}
+            alt="Erudi"
+            className={collapsed ? "h-6 w-auto" : "h-8 w-auto"}
+            onError={(e) => log.warn("Failed to load the logo", e.target.src)}
           />
-          {arenaIndicator && (
+        </Link>
+        <button
+          type="button"
+          data-testid="sidebar-collapse"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? t("common:nav.expandSidebar") : t("common:nav.collapseSidebar")}
+          title={collapsed ? t("common:nav.expandSidebar") : t("common:nav.collapseSidebar")}
+          onClick={toggleCollapsed}
+          className={`rounded p-1 text-gray-400 hover:text-white hover:bg-white/5 ${FOCUS_RING}`}
+        >
+          {collapsed ? (
+            <PanelLeftOpen aria-hidden className="w-5 h-5" />
+          ) : (
+            <PanelLeftClose aria-hidden className="w-5 h-5" />
+          )}
+        </button>
+      </div>
+
+      <div className={`flex flex-col gap-1 ${collapsed ? "px-0" : "px-3"}`}>
+        {navEntry(NEW_CONVERSATION_ENTRY)}
+        <button
+          type="button"
+          data-testid="sidebar-search"
+          aria-keyshortcuts="Meta+K Control+K"
+          title={tip(t("common:nav.search"))}
+          onClick={onOpenSearch}
+          className={entryClass(false)}
+        >
+          <Search aria-hidden className={iconClass(false)} />
+          {!collapsed && (
+            <>
+              <span className="flex-1 text-left">{t("common:nav.search")}</span>
+              <kbd className="font-sans text-[11px] text-gray-500">{searchShortcutLabel()}</kbd>
+            </>
+          )}
+          {collapsed && <span className="sr-only">{t("common:nav.search")}</span>}
+        </button>
+      </div>
+
+      <div className={`my-3 border-t border-white/10 ${collapsed ? "mx-3" : "mx-4"}`} />
+
+      <div className={`flex flex-col gap-1 ${collapsed ? "px-0" : "px-3"}`}>
+        {navEntry(MODELS_ENTRY)}
+        {navEntry(KNOWLEDGE_BASE_ENTRY)}
+        {navEntry(
+          ARENA_ENTRY,
+          arenaIndicator && (
             <span
               role="status"
               aria-label={t(arenaIndicator.labelKey)}
               className={`absolute -top-1 -right-1.5 h-2 w-2 rounded-full ${arenaIndicator.className}`}
             />
-          )}
-        </span>
-      </Link>
-      <Link
-        to="/erudi/attach_knowledge_base"
-        aria-current={isKnowledgeBaseActive ? "page" : undefined}
-        aria-label={t("common:nav.knowledgeBase")}
-        className={`w-full flex justify-center items-center py-5 border-l-4 ${
-          isKnowledgeBaseActive ? "border-green-500" : "border-transparent"
-        }`}
-      >
-        <BookOpen
-          className={`w-5 h-5 transition-colors duration-200 ${
-            isKnowledgeBaseActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-          }`}
-        />
-      </Link>
+          )
+        )}
+      </div>
 
-      {/* Settings + Bug Report - Bottom of sidebar */}
-      <div className="flex-1" />
-      <Link
-        to={SETTINGS_PATH}
-        aria-current={isSettingsActive ? "page" : undefined}
-        aria-label={t("common:nav.settings")}
-        className={`w-full flex justify-center items-center py-5 border-l-4 ${
-          isSettingsActive ? "border-green-500" : "border-transparent"
-        }`}
-      >
-        <Settings
-          className={`w-5 h-5 transition-colors duration-200 ${
-            isSettingsActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-          }`}
-        />
-      </Link>
-      {!isDownloading && (
-        // Reporting a bug starts on the Diagnostics page: it shows the user
-        // what to send, lets them copy it, and takes them to the issue form or
-        // the contact page from there. A destination like the others, so it
-        // highlights like the others.
-        //
-        // The small badge (#485) is the whole surface for errors the app
-        // recovered from silently: it counts real defects (ERROR/CRITICAL,
-        // environmental failures excluded -- see utils/bugCounter.js) recorded
-        // since the later of app launch and the last Diagnostics visit, caps
-        // its text at "9+", and disappears the moment that page is opened
-        // (DiagnosticsPage marks the visit on mount). Nothing pops up, ever:
-        // no dialog, no toast, no sound -- this number is it.
-        <Link
-          to={DIAGNOSTICS_PATH}
-          aria-current={isDiagnosticsActive ? "page" : undefined}
-          aria-label={
-            bugCount > 0
-              ? t("common:nav.reportBugWithCount", { count: bugCount })
-              : t("common:nav.reportBug")
-          }
-          className={`w-full flex justify-center items-center py-5 border-l-4 mb-4 ${
-            isDiagnosticsActive ? "border-green-500" : "border-transparent"
-          }`}
-        >
-          <span className="relative inline-flex">
-            <Bug
-              className={`w-5 h-5 transition-colors duration-200 ${
-                isDiagnosticsActive ? "text-green-400" : "text-gray-400 hover:text-green-400"
-              }`}
-            />
-            {bugCount > 0 && (
-              <span
-                data-testid="bug-badge"
-                aria-hidden="true"
-                className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-[3px] flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-semibold leading-none"
-              >
-                {bugBadgeLabel}
-              </span>
-            )}
-          </span>
-        </Link>
-      )}
-    </div>
+      {/* The conversations: unfolded only. */}
+      <div className="flex-1 min-h-0 mt-4 px-1">
+        {!collapsed && (
+          <RecentConversations
+            items={items}
+            selectedId={openConversationId}
+            onRename={renameInList}
+            onDelete={handleDeleted}
+            onRefresh={refreshNow}
+            loadError={loadError}
+          />
+        )}
+      </div>
+
+      <div className={`border-t border-white/10 ${collapsed ? "mx-3" : "mx-4"}`} />
+      <div className={`flex flex-col gap-1 pt-2 ${collapsed ? "px-0" : "px-3"}`}>
+        {navEntry(SETTINGS_ENTRY)}
+        {/* Reporting a bug starts on the Diagnostics page: it shows the user
+            what to send, lets them copy it, and takes them to the issue form
+            or the contact page from there. Hidden during a download.
+
+            The small badge (#485) is the whole surface for errors the app
+            recovered from silently: it counts real defects (ERROR/CRITICAL,
+            environmental failures excluded -- see utils/bugCounter.js)
+            recorded since the later of app launch and the last Diagnostics
+            visit, caps its text at "9+", and disappears the moment that page
+            is opened. Nothing pops up, ever: this number is it. */}
+        {!isDownloading && (
+          <Link
+            to={DIAGNOSTICS_PATH}
+            data-testid="sidebar-report-bug"
+            aria-current={isActive(DIAGNOSTICS_PATH) ? "page" : undefined}
+            aria-label={bugLabel}
+            title={tip(bugLabel)}
+            className={entryClass(isActive(DIAGNOSTICS_PATH))}
+          >
+            <span className="relative inline-flex">
+              <Bug aria-hidden className={iconClass(isActive(DIAGNOSTICS_PATH))} />
+              {bugCount > 0 && (
+                <span
+                  data-testid="bug-badge"
+                  aria-hidden="true"
+                  className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-[3px] flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-semibold leading-none"
+                >
+                  {bugBadgeLabel}
+                </span>
+              )}
+            </span>
+            {!collapsed && <span aria-hidden>{t("common:nav.reportBug")}</span>}
+          </Link>
+        )}
+      </div>
+      <ConnectionStatus compact={collapsed} />
+    </nav>
   );
 }
 
 Sidebar.propTypes = {
-  onToggleSidebar: PropTypes.func,
-  isSidebarCollapsed: PropTypes.bool,
+  onOpenSearch: PropTypes.func.isRequired,
 };

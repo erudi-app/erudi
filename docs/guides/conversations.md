@@ -53,9 +53,10 @@ unbound, until it is pointed at another model.
 ## Ephemeral conversations
 
 A conversation created with `"ephemeral": true` is deleted when the user leaves it. In the app, the
-new-conversation page has an **Ephemeral conversation** toggle under the header, off by default,
-which reads "This conversation is deleted when you leave it."; it applies to the conversation the
-next message creates. The flag is a column of the conversation (`conversations.ephemeral`, `NOT
+home page has a private-browsing **ghost** icon at its top right, off by default (its tooltip:
+"This conversation is deleted when you leave it."); clicked, it turns green and a discreet line
+under the greeting says "Ephemeral conversation: nothing will be kept"; a second click turns it
+off. It applies to the conversation the next message creates. The flag is a column of the conversation (`conversations.ephemeral`, `NOT
 NULL`, `false` by default) and never changes afterwards: `PATCH` ignores it.
 
 What differs from a regular conversation:
@@ -65,7 +66,7 @@ What differs from a regular conversation:
   deletion does not include it. `GET /erudi/conversations/{id}` still reads it: the open page needs
   it.
 - **A badge.** The conversation header shows an **Ephemeral** badge, whose tooltip says the same
-  thing as the toggle and that the conversation is not in the history.
+  thing as the ghost icon and that the conversation is not in the history.
 - **No title.** The page asks for none, and `generate_title` streams nothing and stores nothing for
   it; the stored name stays `New Conversation`.
 - **No export.** The "+" menu offers no **Export as Markdown**; `/export` typed exports nothing and
@@ -73,7 +74,7 @@ What differs from a regular conversation:
   ephemeral conversation before anything reaches the main process.
 
 **Leaving deletes it.** Leaving is the conversation id of the route changing (another conversation,
-the Chat page, a new chat, any other page) or the window closing or reloading (`pagehide`; on
+the home page, any other page) or the window closing or reloading (`pagehide`; on
 macOS closing the window does not quit the app). `EphemeralConversationGuard`
 (`frontend/src/components/`, mounted once inside the router in `App.jsx`) watches the route, not a
 page unmounting (the conversation page stays mounted from one conversation to the next), and the
@@ -550,7 +551,7 @@ row: a panel that sends no level runs at the level saved for its model, else at 
 read on every turn.
 
 In the app the level is a 5-notch slider in `/effort` and `/config`, saved through a one-field
-PATCH the moment it changes; on the new-conversation page the same slider starts at the level the
+PATCH the moment it changes; on the home page the same slider starts at the level the
 conversation would get (see [Session controls in the
 app](#session-controls-in-the-app-the-header-and-the-slash-commands)). The Settings page's
 "Default reasoning effort" card sets the global default.
@@ -832,7 +833,7 @@ a system notification, unless the **System notifications** switch of the Setting
   user did: an answer stopped or taken back, a conversation deleted, a regenerate the backend
   refused, an answer cut by the backend restart that switching the inference engine causes, a
   queued message the backend no longer held.
-  Its title is the conversation's title, as the history list last held it (read from memory,
+  Its title is the conversation's title, as the sidebar's Recents last held it (read from memory,
   `frontend/src/shared/conversationTitles.js`, else the title being written, else "New
   Conversation"); its body the beginning of the answer, as plain text cut at about 100 characters
   with an ellipsis (`frontend/src/utils/answerExcerpt.js`), or "The answer failed" for a failure,
@@ -1601,7 +1602,7 @@ reloading it…" until the model answers (see [Model residency](#model-residency
 
 Left of the message box, a green **+** (`frontend/src/components/PlusMenu.jsx`,
 `data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the
-new-conversation page (`plus-menu`, `data-placement` `above` or `below`): **Add photos and
+home page (`plus-menu`, `data-placement` `above` or `below`): **Add photos and
 files** (`plus-menu-attach`; **Add files** on a model without vision) opens the composer's file
 picker, with the same accepted types and caps as before, greyed while the composer is blocked or
 both caps are reached; its tooltip says files and a folder can also be dropped on the message box,
@@ -1609,7 +1610,7 @@ and a photo pasted there; then, after a line, **Compact the conversation** (`plu
 **Context used** (`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its
 slash form as a hint and run exactly as typing it does, without touching the text being written.
 The menu lists those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and
-`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the new-conversation page and in
+`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the home page and in
 the Arena it holds the attach item alone, while this conversation answers Compact and Context
 leave it, as they leave the drop-up, and on an ephemeral conversation Export is left out. Enter,
 Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and Space
@@ -1672,7 +1673,7 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   and the send path read one state (`frontend/src/shared/hooks/useConversationSettings.js`), so
   two views never disagree. At the bottom of the window, **Save as defaults for <model>** does what
   `/config global` does (it opens the same popup, after saving the instructions being edited), on a
-  conversation and on the new-conversation page, so the defaults are reachable without typing. It
+  conversation and on the home page, so the defaults are reachable without typing. It
   is disabled while an answer is being written or a compaction runs, as `/config global` cannot be
   typed then.
 - **`/config global`** saves the six current values as the defaults of the current model with
@@ -1712,7 +1713,7 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   - `{"summarized": 0}` shows "Nothing to compact yet." for a few seconds and re-reads nothing.
   - A conversation whose model is gone (`no_model`) is loaded again, so its header asks for a
     model, and the notice says to pick one.
-  - A conversation deleted meanwhile (404) is left for the new-conversation page, which shows
+  - A conversation deleted meanwhile (404) is left for the home page, which shows
     "This conversation no longer exists." (no re-read: it could only fail). The page hands the
     notice over in the history entry's state and clears it from there once read, so a reload of
     the window does not show it again.
@@ -1747,7 +1748,25 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   closing one never moves it. A read that fails says the usage could not be read; for a
   conversation whose model is gone it loads the conversation again and says to pick a model first.
 
-The new-conversation page carries the same header, settings window and commands, editing the draft
+The home page (`/erudi/chat`, `frontend/src/pages/ChatPage.jsx`) is a new conversation, and the
+page the app opens on: `/`, `/erudi` and any unknown route lead there (`HOME_PATH` in
+`frontend/src/utils/routes.js`, where every route path lives). It has no header: a greeting by the
+time of day (`chat:home.greeting.<morning|afternoon|evening>`, from 5:00, 12:00 and 18:00 local
+time, `utils/greeting.js`), the composer, and under it one discreet line
+(`frontend/src/components/HomeModelLine.jsx`, `data-testid="home-model-line"`): the model's name, the
+same picker as a conversation's header; a laptop icon and "On this computer"; the reasoning effort
+("Medium effort"), which opens the effort popup (`/effort`); and the settings icon
+(`conversation-settings-button`), which opens the settings window. A private-browsing ghost icon at
+the top right switches the next conversation to [ephemeral](#ephemeral-conversations). With no model
+that can answer (none installed, or only Knowledge Base assistants whose base model is gone), the
+greeting stays, the composer is disabled and one line replaces the model line: "No model on this
+computer — Choose a model" (or "Your assistants have no model to run on — Download a model"), whose
+link opens the Models page; on a first launch the welcome dialog
+(`frontend/src/components/WelcomeDialog.jsx`) opens over it. A `?model=<id or name>` deep link
+preselects that model; a reference the page does not know reads the installed models once more (a
+model installed while the page was open).
+
+The home page carries the same settings window and commands as a conversation, editing the draft
 the conversation is created from. `/compact`, `/context` and `/export` are neither in its drop-up
 nor in its "+" menu, which holds **Add photos and files** alone and opens below the message box;
 typed exactly, they send nothing
@@ -1772,6 +1791,30 @@ instructions). Each panel shows the values its model starts from (`GET
 /erudi/llms/{id}/conversation_defaults`, re-read when the panel's model changes; the model's
 recommended sampling when that read fails). It sends no reasoning effort, and `null` for a slider
 the user did not move, so the backend applies the model's saved or recommended value.
+
+## The sidebar and its Recents
+
+Every page shares one sidebar (`frontend/src/components/Sidebar.jsx`, mounted once by
+`AppLayout.jsx` around the routes of `App.jsx`): the Erudi logo (a link to the home page) and a
+fold button, **New conversation** (the home page), **Search** (the [search
+palette](#search-the-history), ⌘K or Ctrl+K), **Models**, **Knowledge bases**, **Arena**, then
+**Recents ▾**, and at the bottom **Settings**, **Report a bug** (the Diagnostics page, hidden during a
+download, with its error badge) and the connection status. The current page's entry is marked
+(`aria-current="page"`). Folded, the sidebar keeps the icons (their names as tooltips), hides Recents
+and shows the connection's dot alone; the choice is kept in `localStorage`
+(`erudi.sidebarCollapsed`).
+
+Recents (`frontend/src/components/RecentConversations.jsx`) lists the conversations, newest
+activity first, from one list the pages share (`frontend/src/shared/conversationList.js`): the
+sidebar reads `GET /erudi/conversations/` on every page change, a conversation page publishes the
+list it reads with its messages (a first turn's title, the new order), and a rename or a delete
+from a row changes it in place; a read overtaken by a change is dropped, so a deleted row never
+comes back. A failed read keeps the list and says so above it. Each row opens its conversation
+(the open one is marked); on hover or keyboard focus it offers export, rename (in place: Enter
+saves, Escape cancels) and delete (after a confirmation; the row issues the one `DELETE`). Deleting
+the open conversation leads to the home page. A row shows its conversation's turn as a dot
+(answering, waiting, ready or failed out of sight) and, while the first answer's title streams,
+that title. The heading folds the list; its refresh icon reads it again.
 
 ## Other endpoints
 
@@ -1854,11 +1897,16 @@ turn finishes the truncation.
 ### Search the history
 
 ```bash
-curl 'http://127.0.0.1:27182/erudi/conversations/search?q=zeppelin'
+curl 'http://127.0.0.1:27182/erudi/conversations/search?q=zeppelin&limit=8'
 ```
 
-Returns the conversations (the same rows as `GET /erudi/conversations/`) whose **title** or whose
-**message text** contains `q`, newest first, at most 50. The match is a case-insensitive substring
+Returns the conversations (the same rows as `GET /erudi/conversations/`, each with an `excerpt`)
+whose **title** or whose **message text** contains `q`, most recently active first (the newest
+message's time, else the creation's), at most `limit`: 20 by default, between 1 and 50 (422
+otherwise). `excerpt` is the text around the first match in the oldest matching message: its
+visible text (markers cut, whitespace collapsed to single spaces), about 60 characters before the
+match and 140 after, cut at word boundaries, with "…" on each side that was cut; `null` when only
+the title matched. The match is a case-insensitive substring
 (`ILIKE`); an ephemeral conversation is never found. The `%`, `_` and `\` the user types are
 taken literally (`ESCAPE`), so `100%` finds
 "100%" and never "1000". Only `messages.content` is searched: the model's reasoning lives in the
@@ -1870,16 +1918,21 @@ an attached file's path finds nothing. A blank `q` matches
 nothing; `q` is required and holds at most 200 characters (422 otherwise). The route is declared
 before `/{conversation_id}`, which would otherwise take `search` for an id.
 
-In the app, the history list in the sidebar has a search field. Typing, after a pause of 300 ms,
-replaces the list with the matches (a "No conversation matches." line when there is none, a red
-line when the search fails); the matches open, rename, export and delete like any row. Emptying the
-field, its clear button or Escape brings the whole list back. Only the latest query's answer is
-shown, and the search runs again when the history changes under it (a rename, a new conversation,
-a delete), so the results never keep a title the history no longer has.
+In the app, the search is the **search palette** (`frontend/src/components/SearchPalette.jsx`),
+opened by the sidebar's **Search** and by ⌘K (macOS) or Ctrl+K (Windows, Linux) on any page
+(`AppLayout.jsx`; the shortcut closes it again). With nothing typed it lists the 8 most recent
+conversations (the sidebar's list). Typing asks `GET /erudi/conversations/search?q=<text>&limit=20`
+after a pause of 200 ms; each result shows the conversation's title in bold, the excerpt below it,
+the typed text highlighted in green in both (`utils/highlight.js`), and on the right its last
+activity (`formatRelativeDay` in `frontend/src/i18n/format.js`: the time today, "yesterday",
+"3 d" up to 30 days, then the date). A "No conversation matches." line says when nothing does, a
+red line when the search fails. Only the latest query's answer is shown; the previous results stay
+on screen while the next answer is on its way. ↑ and ↓ move the highlighted result, Enter opens it,
+Escape or a click outside closes the palette and the focus goes back where it was.
 
 ### Export as Markdown
 
-A conversation exports from two places: the download icon on its history row (with rename and
+A conversation exports from two places: the download icon on its row under the sidebar's Recents (with rename and
 delete: shown on hover or keyboard focus, each reachable with Tab and pressed with Enter or Space) and,
 for the open conversation, `/export`, typed or run from **Export as Markdown** in the composer's "+"
 menu; `/export` exports nothing while a compaction runs (a notice says to wait for it) nor on an
@@ -1910,7 +1963,7 @@ notices opening an answer and a curated empty-answer line, as the conversation s
 `> Image: <file name>` (`> Image` for a pasted one that has no file), an attached document is
 `> Attachment: <file name>`; no file path is written.
 
-An [ephemeral conversation](#ephemeral-conversations) is not exported: it has no history row, its
+An [ephemeral conversation](#ephemeral-conversations) is not exported: it has no row under Recents, its
 header has no export button, and `conversationExport.js` throws on one before calling main.
 
 ### Update a conversation
@@ -2478,7 +2531,7 @@ conversation M: rows_removed=..., thread_messages_removed=...` or `Edit refused 
 curl -X DELETE http://127.0.0.1:27182/erudi/conversations/42
 ```
 
-Permanent. The app's history row aborts the answer the conversation is streaming before it sends
+Permanent. The app's row under Recents aborts the answer the conversation is streaming before it sends
 the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row, its messages and its queued messages (they cascade), its
 checkpointer thread, and its pasted images (those of its queued messages included). It first waits for a turn, a title or a manual
 compaction still writing to the conversation (see [Ephemeral
@@ -2528,7 +2581,7 @@ There is **no multi-tier memory**. Two mechanisms, and only two:
 
    The threshold is a whole percent from **50 to 90 in steps of 5, 80 by default**. Each
    conversation owns its own (`compaction_threshold`, set in `/config`, in a conversation or on the
-   new-conversation page); the Settings page's "Default compaction threshold" card sets the
+   home page); the Settings page's "Default compaction threshold" card sets the
    default a new conversation copies when its model has none saved
    (`default_compaction_threshold`). One helper turns it into the trigger every part of
    compaction reads (`trigger_tokens` in `backend/src/engines/working_window.py`):

@@ -24,7 +24,7 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 import { getSnapshot, resetTurnStore, send } from "../shared/turns/turnStore";
 import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
 
@@ -43,14 +43,14 @@ afterEach(() => {
   cleanup();
 });
 
-describe("ChatCollapsibleSection delete (#228)", () => {
+describe("RecentConversations delete (#228)", () => {
   it("drops the unsent draft of the deleted conversation, only once the delete succeeded", async () => {
     const empty = { images: [], imagePaths: [], attachments: [] };
     setDraft("7", { ...empty, text: "unsent" });
     tracedFetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
     vi.spyOn(window, "alert").mockImplementation(() => {});
     const onDelete = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
+    render(<RecentConversations items={items} onDelete={onDelete} />);
 
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -107,7 +107,7 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     await waitFor(() => expect(streamingSignal).not.toBe(null));
 
     const onDelete = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
+    render(<RecentConversations items={items} onDelete={onDelete} />);
 
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -156,7 +156,7 @@ describe("ChatCollapsibleSection delete (#228)", () => {
 
     vi.spyOn(window, "alert").mockImplementation(() => {});
     const onDelete = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
+    render(<RecentConversations items={items} onDelete={onDelete} />);
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -180,7 +180,7 @@ describe("ChatCollapsibleSection delete (#228)", () => {
     );
     vi.spyOn(window, "alert").mockImplementation(() => {});
     const onDelete = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onDelete={onDelete} />);
+    render(<RecentConversations items={items} onDelete={onDelete} />);
 
     // Open the confirm modal, then confirm the delete.
     fireEvent.click(screen.getByLabelText("Delete conversation"));

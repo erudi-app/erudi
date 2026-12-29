@@ -24,7 +24,7 @@ vi.mock("react-router-dom", () => ({
 
 vi.mock("../utils/conversationExport", () => ({ exportConversation: exportMock }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 
 const items = [
   { id: 7, name: "My chat" },
@@ -41,22 +41,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ChatCollapsibleSection export", () => {
+describe("RecentConversations export", () => {
   it("exports the conversation of the row, without opening it", async () => {
-    const onSelect = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onSelect={onSelect} />);
+    render(<RecentConversations items={items} />);
     fireEvent.click(screen.getAllByLabelText("Export as Markdown")[1]);
 
     await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
     expect(exportMock.mock.calls[0][0]).toBe(8);
-    expect(onSelect).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
     expect(window.alert).not.toHaveBeenCalled();
   });
 
   it("says so in the error dialog when the export fails, never in a native alert", async () => {
     exportMock.mockRejectedValue(new Error("disk full"));
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     fireEvent.click(screen.getAllByLabelText("Export as Markdown")[0]);
 
     expect(await screen.findByText("Could not export the conversation: disk full")).toBeTruthy();
@@ -75,22 +73,21 @@ describe("ChatCollapsibleSection export", () => {
     ];
 
     it("puts the row icons in the tab order", () => {
-      render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+      render(<RecentConversations items={items} />);
       icons().forEach((icon) => expect(icon.getAttribute("tabindex")).toBe("0"));
     });
 
     // Enter goes through the same row-action handler in the rename case below.
     it("exports on Space without opening the row", async () => {
-      const onSelect = vi.fn();
-      render(<ChatCollapsibleSection title="Previous Chats" items={items} onSelect={onSelect} />);
+      render(<RecentConversations items={items} />);
       fireEvent.keyDown(icons()[0], { key: " " });
       await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
       expect(exportMock.mock.calls[0][0]).toBe(7);
-      expect(onSelect).not.toHaveBeenCalled();
+      expect(navigateMock).not.toHaveBeenCalled();
     });
 
     it("renames on Enter and opens the delete confirmation on Space", () => {
-      render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+      render(<RecentConversations items={items} />);
       fireEvent.keyDown(icons()[1], { key: "Enter" });
       expect(screen.getByDisplayValue("My chat")).toBeTruthy();
       fireEvent.keyDown(icons()[2], { key: " " });
@@ -98,7 +95,7 @@ describe("ChatCollapsibleSection export", () => {
     });
 
     it("ignores the other keys", () => {
-      render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+      render(<RecentConversations items={items} />);
       fireEvent.keyDown(icons()[0], { key: "a" });
       expect(exportMock).not.toHaveBeenCalled();
     });
@@ -106,7 +103,7 @@ describe("ChatCollapsibleSection export", () => {
 
   it("stays quiet when the user cancels the save dialog", async () => {
     exportMock.mockResolvedValue({ status: "cancelled" });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     fireEvent.click(screen.getAllByLabelText("Export as Markdown")[0]);
     await waitFor(() => expect(exportMock).toHaveBeenCalled());
     // A failure is told in the error dialog: a cancel opens none.

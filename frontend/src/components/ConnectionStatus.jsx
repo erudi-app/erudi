@@ -11,7 +11,9 @@ import { holdForBackendRestart, resumeAfterBackendRestart } from "../shared/turn
 const log = createLogger("ConnectionStatus");
 
 /**
- * Live status pill for the bottom of the left rail.
+ * Live status pill for the bottom of the sidebar. `compact` (the sidebar
+ * folded to its icons) shows the dot alone, its label kept for screen readers
+ * and in the tooltip, and the Restart button as an icon.
  *
  * Two signals, neither of which costs a request to anyone else:
  *
@@ -88,6 +90,7 @@ function resolveDisplay({ backendReachable, dbState, online }) {
 export default function ConnectionStatus({
   healthPollMs = HEALTH_POLL_MS,
   healthTimeoutMs = HEALTH_TIMEOUT_MS,
+  compact = false,
 }) {
   const { t } = useTranslation();
   // Optimistic backend defaults so mounting never flashes an alarming state
@@ -183,7 +186,9 @@ export default function ConnectionStatus({
       data-testid="connection-status"
       data-state={d.state}
       data-checked={checked ? "true" : undefined}
-      className="flex items-center gap-2.5 px-4 py-3 border-t border-white/10"
+      className={
+        compact ? "flex flex-col items-center gap-2 py-3" : "flex items-center gap-2.5 px-4 py-3"
+      }
       title={t(`errors:connection.${d.state}.title`)}
     >
       <span className="relative flex w-2.5 h-2.5">
@@ -194,21 +199,26 @@ export default function ConnectionStatus({
         )}
         <span className={`relative inline-flex w-2.5 h-2.5 rounded-full ${d.dot}`} />
       </span>
-      <span className={`text-sm ${d.labelClass}`}>{t(`errors:connection.${d.state}.label`)}</span>
+      <span className={compact ? "sr-only" : `text-sm ${d.labelClass}`}>
+        {t(`errors:connection.${d.state}.label`)}
+      </span>
       {d.showRestart && (
         <button
           type="button"
           onClick={handleRestart}
           title={t("errors:connection.restartTitle")}
+          aria-label={compact ? t("errors:connection.restart") : undefined}
           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-gray-300 hover:text-white hover:bg-white/10 transition-colors"
         >
           <RefreshCw className="w-3 h-3" />
-          {t("errors:connection.restart")}
+          {!compact && t("errors:connection.restart")}
         </button>
       )}
-      <Tooltip side="top-right" width="w-64" content={t(`errors:connection.${d.state}.tooltip`)}>
-        <CircleQuestionMark className="w-3.5 h-3.5 text-gray-400 hover:text-emerald-400 transition-colors cursor-help" />
-      </Tooltip>
+      {!compact && (
+        <Tooltip side="top-right" width="w-64" content={t(`errors:connection.${d.state}.tooltip`)}>
+          <CircleQuestionMark className="w-3.5 h-3.5 text-gray-400 hover:text-emerald-400 transition-colors cursor-help" />
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -216,4 +226,5 @@ export default function ConnectionStatus({
 ConnectionStatus.propTypes = {
   healthPollMs: PropTypes.number,
   healthTimeoutMs: PropTypes.number,
+  compact: PropTypes.bool,
 };

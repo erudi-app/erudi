@@ -14,8 +14,6 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => () => {},
   useLocation: () => ({ pathname: "/conversation/7", state: null }),
 }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({

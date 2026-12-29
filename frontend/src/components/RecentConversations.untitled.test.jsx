@@ -14,19 +14,18 @@ vi.mock("../services/api/client", () => ({
 }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 
 afterEach(async () => {
   cleanup();
   await i18n.changeLanguage("en");
 });
 
-describe("ChatCollapsibleSection untitled conversations", () => {
+describe("RecentConversations untitled conversations", () => {
   it("shows the stored default name in the interface language", async () => {
     await i18n.changeLanguage("fr");
     render(
-      <ChatCollapsibleSection
-        title="Previous Chats"
+      <RecentConversations
         items={[
           { id: "1", name: "New Conversation" },
           { id: "2", name: "Photosynthèse" },
@@ -40,12 +39,7 @@ describe("ChatCollapsibleSection untitled conversations", () => {
 
   it("opens the rename input empty for the default name, with the translated name as placeholder", async () => {
     await i18n.changeLanguage("fr");
-    render(
-      <ChatCollapsibleSection
-        title="Previous Chats"
-        items={[{ id: "1", name: "New Conversation" }]}
-      />
-    );
+    render(<RecentConversations items={[{ id: "1", name: "New Conversation" }]} />);
     fireEvent.click(screen.getByLabelText(i18n.t("chat:history.renameConversation")));
     const input = screen.getByPlaceholderText("Nouvelle conversation");
     expect(input.value).toBe("");

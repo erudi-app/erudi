@@ -23,7 +23,7 @@ import MessageModal from "./MessageModal";
 import WelcomeModal from "./WelcomeModal";
 import ModelInfoModal from "./ModelInfoModal";
 import LoadingPopup from "../LoadingPopup";
-import ChatCollapsibleSection from "../ChatCollapsibleSection";
+import RecentConversations from "../RecentConversations";
 
 afterEach(cleanup);
 
@@ -85,13 +85,7 @@ describe("overlays are modal dialogs that close on Escape", () => {
   });
 
   it("the sidebar's delete confirmation", () => {
-    render(
-      <ChatCollapsibleSection
-        title="Previous Chats"
-        items={[{ id: "7", name: "My chat" }]}
-        onDelete={() => {}}
-      />
-    );
+    render(<RecentConversations items={[{ id: "7", name: "My chat" }]} onDelete={() => {}} />);
     expect(document.querySelector("[role='dialog']")).toBeNull();
     fireEvent.click(screen.getByLabelText("Delete conversation"));
     expect(document.querySelector("[role='dialog'][aria-modal='true']")).not.toBeNull();

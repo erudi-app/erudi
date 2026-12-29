@@ -3,10 +3,10 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
-// Rename path of ChatCollapsibleSection: pins the PATCH payload (URL, method,
+// Rename path of RecentConversations: pins the PATCH payload (URL, method,
 // headers, body), the onRename callback, and the failure path (error dialog +
 // no onRename). The delete path is pinned separately in
-// ChatCollapsibleSection.delete.test.jsx.
+// RecentConversations.delete.test.jsx.
 
 const { tracedFetchMock, navigateMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 
 const items = [{ id: "7", name: "My chat" }];
 
@@ -44,10 +44,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ChatCollapsibleSection rename", () => {
+describe("RecentConversations rename", () => {
   it("fires one PATCH with the trimmed name and calls onRename on Enter", async () => {
     const onRename = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onRename={onRename} />);
+    render(<RecentConversations items={items} onRename={onRename} />);
 
     const input = startEditing();
     fireEvent.change(input, { target: { value: "  Renamed chat  " } });
@@ -69,7 +69,7 @@ describe("ChatCollapsibleSection rename", () => {
   it("says so in the error dialog and skips onRename when the PATCH fails, and still closes editing", async () => {
     tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
     const onRename = vi.fn();
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onRename={onRename} />);
+    render(<RecentConversations items={items} onRename={onRename} />);
 
     const input = startEditing();
     fireEvent.change(input, { target: { value: "Renamed chat" } });
@@ -86,7 +86,7 @@ describe("ChatCollapsibleSection rename", () => {
   });
 
   it("does not PATCH when the new name is blank", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
 
     const input = startEditing();
     fireEvent.change(input, { target: { value: "   " } });
@@ -96,7 +96,7 @@ describe("ChatCollapsibleSection rename", () => {
   });
 
   it("cancels editing on Escape without any PATCH", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
 
     const input = startEditing();
     fireEvent.change(input, { target: { value: "Renamed chat" } });
@@ -109,7 +109,7 @@ describe("ChatCollapsibleSection rename", () => {
   });
 
   it("closes editing on blur without any PATCH", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
 
     const input = startEditing();
     fireEvent.blur(input);

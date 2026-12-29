@@ -31,8 +31,6 @@ vi.mock("react-router-dom", () => ({
 
 // Stub heavy/irrelevant children. MarkdownRenderer echoes content so the answer
 // bubble text is assertable. TraceStrip is the real component under test.
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({

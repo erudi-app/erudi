@@ -16,7 +16,6 @@ vi.mock("../services/api/client", () => ({
   tracedFetch: tracedFetchMock,
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
 vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
 vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div data-testid="answer">{content}</div>,

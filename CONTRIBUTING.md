@@ -18,8 +18,8 @@ Thank you for your interest in contributing. This document explains how the proj
 
 ## How to contribute
 
-0. **Reporting a bug?** Open **Diagnostics** in the app (the bug icon at the
-   bottom of the left rail goes there — a small badge appears on it when the
+0. **Reporting a bug?** Open **Diagnostics** in the app (**Report a bug** at
+   the bottom of the sidebar goes there — a small badge appears on it when the
    app has recorded a real defect since your last visit, and disappears once
    you open the page). It shows your version, hardware, engine and recent
    errors; when there is at least one, a *Copy the full report* button copies

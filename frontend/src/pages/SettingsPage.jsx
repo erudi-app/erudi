@@ -1,7 +1,6 @@
 import React, { useCallback } from "react";
 import { Bell, Brain, Cpu, Globe, Languages, ScrollText, ShieldCheck, Timer } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import Sidebar from "../components/Sidebar";
 import SettingsCard from "../components/SettingsCard";
 import ToggleSwitch from "../components/ToggleSwitch";
 import UpdatePreferencesCard from "../components/UpdatePreferencesCard";
@@ -174,8 +173,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="flex h-screen bg-[#071b18]">
-      <Sidebar />
+    <div className="flex h-full bg-[#071b18]">
       <main className="flex-1 bg-[var(--canvas)] relative custom-scroll overflow-auto">
         <div className="mx-auto max-w-3xl px-8 py-10 space-y-9">
           <header className="rise">

@@ -23,7 +23,6 @@ vi.mock("../utils/logger", async (importOriginal) => {
   return { ...mod, createLogger: () => loggerMock };
 });
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
 vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
 vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div data-testid="answer">{content}</div>,

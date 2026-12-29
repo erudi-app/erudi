@@ -3,8 +3,8 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
-// Non-mutating interactions of ChatCollapsibleSection: selection/navigation,
-// new chat, refresh (success + failure), collapse toggle and empty state.
+// Non-mutating interactions of RecentConversations: opening a conversation,
+// the open one marked, refresh (success + failure) and the empty state.
 // The DELETE and PATCH mutations are pinned in their own test files.
 
 const { tracedFetchMock, navigateMock } = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 
 const items = [
   { id: "7", name: "My chat" },
@@ -37,41 +37,38 @@ afterEach(() => {
   cleanup();
 });
 
-describe("ChatCollapsibleSection interactions", () => {
-  it("selecting a conversation calls onSelect and navigates to it", () => {
-    const onSelect = vi.fn();
-    render(
-      <ChatCollapsibleSection
-        title="Previous Chats"
-        items={items}
-        selectedId="8"
-        onSelect={onSelect}
-      />
-    );
+describe("RecentConversations interactions", () => {
+  it("opens the conversation of a clicked row", () => {
+    render(<RecentConversations items={items} selectedId="8" />);
 
     fireEvent.click(screen.getByText("My chat"));
-    expect(onSelect).toHaveBeenCalledWith("7");
-    expect(String(navigateMock.mock.calls[0][0])).toContain("7");
+    expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/7");
   });
 
-  it("highlights the selected conversation", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} selectedId="8" />);
+  it("marks the open conversation, whatever the type of its id", () => {
+    render(<RecentConversations items={items} selectedId={8} />);
 
-    const selectedRow = screen.getByText("Other chat").closest("div");
-    const otherRow = screen.getByText("My chat").closest("div");
-    expect(selectedRow.className).toContain("bg-emerald-500/50");
-    expect(otherRow.className).not.toContain("bg-emerald-500/50");
+    const rows = screen.getAllByTestId("conversation-row");
+    expect(rows[1].getAttribute("aria-current")).toBe("page");
+    expect(rows[1].className).toContain("bg-white/10");
+    expect(rows[0].getAttribute("aria-current")).toBeNull();
+  });
+
+  it("shows the read error it is given above the list", () => {
+    render(<RecentConversations items={items} loadError="Could not load" />);
+    expect(screen.getByRole("alert").textContent).toBe("Could not load");
+    expect(screen.getByText("My chat")).toBeDefined();
   });
 
   it("shows the empty state when there are no conversations", () => {
-    render(<ChatCollapsibleSection title="Previous Chats" items={[]} />);
+    render(<RecentConversations items={[]} />);
     expect(screen.getByText("Nothing here…")).toBeDefined();
   });
 
   it("refresh awaits onRefresh, showing a spinner meanwhile", async () => {
     let resolveRefresh;
     const onRefresh = vi.fn(() => new Promise((resolve) => (resolveRefresh = resolve)));
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onRefresh={onRefresh} />);
+    render(<RecentConversations items={items} onRefresh={onRefresh} />);
 
     fireEvent.click(screen.getByLabelText("Refresh conversations"));
 
@@ -87,7 +84,7 @@ describe("ChatCollapsibleSection interactions", () => {
     const onRefresh = vi.fn(async () => {
       throw new Error("backend gone");
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} onRefresh={onRefresh} />);
+    render(<RecentConversations items={items} onRefresh={onRefresh} />);
 
     fireEvent.click(screen.getByLabelText("Refresh conversations"));
     await waitFor(() =>

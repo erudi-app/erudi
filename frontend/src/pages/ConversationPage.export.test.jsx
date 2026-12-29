@@ -28,8 +28,6 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../utils/conversationExport", () => ({ exportConversation: exportMock }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
 // The composer, reduced to the /export its "+" menu runs.
 vi.mock("../components/QuestionInput", () => ({
   default: ({ onCommand }) => (
