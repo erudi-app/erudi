@@ -130,6 +130,11 @@ describe("carrierText", () => {
     expect(carrierText(body)).toBe("q1 [MOCK:tokens=1]");
   });
 
+  it("reads a noted message without the blank lines before the note", () => {
+    const noted = `q2 [MOCK:tokens=1]\n\n${PENDING_NOTE_OPENING} ...]`;
+    expect(carrierText({ messages: [user(noted)] })).toBe("q2 [MOCK:tokens=1]");
+  });
+
   it("reads the text parts of a multimodal message", () => {
     const body = {
       messages: [

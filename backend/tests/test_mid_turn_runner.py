@@ -843,3 +843,60 @@ def test_message_words_keeps_what_follows_a_greeting_or_a_colon():
     assert message_words("Bonjour,\nque veut dire E47 ?") == "Bonjour, que veut dire E47 ?"
     assert message_words("Question: what is `E47`?") == "Question: what is `E47`?"
     assert message_words("Why?\n```\ntraceback\n```\n> quoted") == "Why?"
+
+
+@pytest.mark.parametrize(
+    "content, quoted",
+    [
+        ("```python\nprint(1)\n```", "```python print(1) ```"),
+        (
+            "[Attached file: a.txt]\nSECRET\n[End of attached file]\n\n```\nls -l\n```",
+            "``` ls -l ```",
+        ),
+        ("[Attached file: a.txt]\nSECRET\n[End of attached file]", ""),
+        ([{"type": "image_url", "image_url": {"url": "data:"}}], ""),
+    ],
+)
+def test_a_message_without_words_is_quoted_by_what_the_user_typed(content, quoted):
+    from src.agents.mid_turn import _quoted
+
+    assert _quoted(HumanMessage(content=content)) == quoted
+
+
+def test_a_long_code_block_is_quoted_in_part():
+    from src.agents.mid_turn import PENDING_QUOTE_CHARS, _quoted
+
+    quoted = _quoted(HumanMessage("```\n" + "x = 1\n" * 200 + "```"))
+
+    assert quoted.startswith("``` x = 1") and quoted.endswith("...")
+    assert len(quoted) <= PENDING_QUOTE_CHARS
+
+
+def test_the_words_of_each_text_part_stay_apart():
+    from src.agents.mid_turn import _quoted
+
+    message = HumanMessage(
+        content=[{"type": "text", "text": "And"}, {"type": "text", "text": "this"}]
+    )
+
+    assert _quoted(message) == "And this"
+
+
+@pytest.mark.parametrize("count, bound", [(1, 300), (5, 300), (6, 250), (20, 80)])
+def test_the_quotes_of_one_note_share_a_budget(count, bound):
+    history = [HumanMessage("word " * 200, id=f"m{n}") for n in range(count)]
+    registry = TurnSlipped()
+    # The first message is the turn's question, unless it is the only one.
+    registry.add(history[1:] or history)
+
+    def notes():
+        enter_turn(registry)
+        return pending_notes(history)
+
+    ((_index, note),) = contextvars.copy_context().run(notes)
+
+    quotes = [line for line in note.splitlines() if line[:1].isdigit()]
+    assert len(quotes) == count
+    for quote in quotes:
+        words = quote.removesuffix("]").split(". ", 1)[1]
+        assert bound - len("word ") < len(words) <= bound

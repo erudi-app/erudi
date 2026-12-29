@@ -1314,9 +1314,12 @@ has no boundary: its queued messages wait for its end and run as their own turns
   message corrects or cancels. The requests of that turn carry a note after the last slipped
   message (`pending_notes` in `backend/src/agents/mid_turn.py`, added by
   `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet and
-  quotes what each message says, whole and on one line (`message_words` in
-  `backend/src/agents/language.py`: never the text of a document, a code block or a quoted line;
-  at most 300 characters each, cut between two words). Without it a model reads the last message
+  quotes what each message says, on one line (`message_words` in
+  `backend/src/agents/language.py`: never the text of a document, a code block or a quoted line).
+  A message that holds nothing else, such as a lone code block, is quoted with all it holds
+  besides its documents. The quotes share 1500 characters: each one gets an equal part, at most
+  300 and at least 80 (so from 19 messages on they add up to more than 1500), and is cut between
+  two words. Without it a model reads the last message
   alone as its question and drops the one the turn started with. The note is in the request only:
   not in the thread, not in the stream, not in a later turn. It stays after the same message while
   the turn calls more tools, and moves when another message slips in. When a request ends with the

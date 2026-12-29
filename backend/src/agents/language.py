@@ -153,6 +153,11 @@ _PAYLOAD_SPLIT_RE = re.compile(r"^(.{3,160}?(?:[:：]|\n))(.+)$", re.DOTALL)
 _PAYLOAD_FACTOR = 2
 
 
+def without_attachments(text: str) -> str:
+    """``text`` without its attachment blocks."""
+    return _ATTACHED_BLOCK_RE.sub(" ", text or "")
+
+
 def message_words(text: str) -> str:
     """What a message says, on one line, to name it: without its attachment
     blocks, fenced code and quoted lines. Unlike ``own_words``, which only
