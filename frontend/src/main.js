@@ -584,7 +584,10 @@ const startRealBackend = () => {
           !mainWindow.isDestroyed() &&
           // Only the packaged supervisor waits it out; without it (dev), the
           // error screen is the answer.
-          !(app.isPackaged && isWaitedOutStartupError(event))
+          !(app.isPackaged && isWaitedOutStartupError(event)) &&
+          // Quitting: the window was told the backend is stopping, and a late
+          // `ready` would take that back (App.jsx).
+          !(shuttingDown && event.event === "ready")
         ) {
           mainWindow.webContents.send("backend-event", event);
         }

@@ -57,6 +57,11 @@ describe("a backend stopped for a quit or Clear All Data (#817)", () => {
     expect(clearAll).toMatch(/announceBackendStopping\(\);/);
   });
 
+  it("forwards no ready event of a backend once it quits", () => {
+    const forwarding = block('backendProcess.stdout.on("data"', "webContents.send(");
+    expect(forwarding).toMatch(/!\(shuttingDown && event\.event === "ready"\)/);
+  });
+
   it("ignores the window's answer-ended and unseen signals while it quits", () => {
     for (const channel of ["attention:answer-ended", "attention:set-unseen"]) {
       const handler = block(`ipcMain.on("${channel}"`, "});");

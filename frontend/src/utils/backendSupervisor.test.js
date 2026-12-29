@@ -97,6 +97,18 @@ describe("the wait for a data folder the previous backend still holds", () => {
     expect(io.logError).toHaveBeenCalledTimes(1);
   });
 
+  it("does not announce a backend that comes up once the app is quitting", async () => {
+    // A quit during startup: the window was told the backend is stopping, and a
+    // late `backend_ready` would make it count the failures of that stop again.
+    const run = supervisor().start();
+    await flush();
+    quitting = true;
+    starts.pending[0].resolve({ port: 27182 });
+    await run;
+
+    expect(io.onReady).not.toHaveBeenCalled();
+  });
+
   it("never respawns once the app is quitting", async () => {
     const run = supervisor().start();
     await flush();

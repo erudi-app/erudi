@@ -4,6 +4,7 @@ import { truncateValue } from "../../utils/interactionLogger";
 import { reportNetworkFailure, reportNetworkSuccess } from "../../utils/networkStatus";
 import i18n from "../../i18n";
 import { apiErrorDetail, apiErrorMessage } from "../../utils/apiErrors";
+import { markIfBackendStopping } from "../../utils/backendStopping";
 
 const log = createLogger("APIClient");
 
@@ -120,10 +121,13 @@ export async function tracedFetch(url, options = {}) {
     });
     return response;
   } catch (error) {
-    if (isNetworkLevelError(error)) reportNetworkFailure();
+    const unanswered = isNetworkLevelError(error);
+    if (unanswered) reportNetworkFailure();
     // A caller that aborted its own request (the user stopped an answer or
-    // a comparison) got what it asked for: that is an INFO, not a failure.
-    const write = error?.name === "AbortError" ? log.info : log.error;
+    // a comparison) got what it asked for, and a request the stopping backend
+    // did not answer is the quit the user asked for: an INFO, not a failure.
+    const expected = error?.name === "AbortError" || (unanswered && markIfBackendStopping(error));
+    const write = expected ? log.info : log.error;
     write("api.failure", {
       rid,
       method: options.method || "GET",
@@ -312,7 +316,8 @@ class APIClient {
       if (error.name === "AbortError") {
         const timeoutError = new Error(i18n.t("errors:api.timeout"));
         timeoutError.code = "TIMEOUT";
-        (silentFailure ? log.info : log.error)("api.failure", {
+        const stopped = markIfBackendStopping(timeoutError);
+        (silentFailure || stopped ? log.info : log.error)("api.failure", {
           rid,
           method,
           path: endpoint,
@@ -322,8 +327,12 @@ class APIClient {
         throw timeoutError;
       }
 
+      // A request that got no answer because the backend is stopping for good
+      // has nothing to retry against and is not a failure.
+      const stopped = error.status === undefined && markIfBackendStopping(error);
+
       // Retry on transient errors
-      if (this.isTransientError(error) && attempt < this.maxRetries) {
+      if (!stopped && this.isTransientError(error) && attempt < this.maxRetries) {
         const delay = this.retryDelay * Math.pow(2, attempt - 1); // Exponential backoff
         log.warn(`Request failed, retrying in ${delay}ms (attempt ${attempt}/${this.maxRetries})`, {
           rid,
@@ -337,7 +346,7 @@ class APIClient {
       // network is fine, and reporting each attempt would flicker the pill.
       if (isNetworkLevelError(error)) reportNetworkFailure();
 
-      const level = silentFailure ? "info" : failureLevel(error.status);
+      const level = silentFailure || stopped ? "info" : failureLevel(error.status);
       log[level]("api.failure", {
         rid,
         method,

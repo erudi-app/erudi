@@ -104,7 +104,9 @@ export function createBackendSupervisor({
       onFailed(code, error);
       return;
     }
-    if (gen !== generation) return; // a newer loop owns the backend now
+    // A newer loop owns the backend now, or the app is quitting: the window was
+    // told the backend is stopping, and no word of a ready one may follow.
+    if (standsDown(gen)) return;
     dataDirWaitSince = null;
     log(`Backend is ready on port ${port}.`);
     onReady(port);
