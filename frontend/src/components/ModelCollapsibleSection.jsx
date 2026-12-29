@@ -5,7 +5,15 @@ import { useTranslation } from "react-i18next";
 import Tooltip from "./Tooltip";
 import DeleteModelModal from "./modals/DeleteModelModal";
 import MessageModal from "./modals/MessageModal";
-import { ChevronDown, RefreshCcw, HelpCircle, Trash2, Database, Globe, Search } from "lucide-react";
+import {
+  ChevronDown,
+  RefreshCcw,
+  CircleQuestionMark,
+  Trash2,
+  Database,
+  Globe,
+  Search,
+} from "lucide-react";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { API_BASE_URL } from "../config/api";
 import { tracedFetch } from "../services/api/client";
@@ -56,7 +64,7 @@ const CollapsibleSection = forwardRef(
 
       return (
         <Tooltip content={tooltipText} side="right" width="w-80">
-          <HelpCircle className="w-3 h-3 sm:w-4 sm:h-4 text-gray-400 hover:text-emerald-400 transition-colors cursor-help" />
+          <CircleQuestionMark className="w-3 h-3 sm:w-4 sm:h-4 text-gray-400 hover:text-emerald-400 transition-colors cursor-help" />
         </Tooltip>
       );
     };

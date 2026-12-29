@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, Database, CheckCircle2, AlertTriangle } from "lucide-react";
+import { LoaderCircle, Database, CircleCheck, TriangleExclamationPoint } from "lucide-react";
 import { GATE } from "../../utils/embeddingGate";
 
 // Blocking, backdrop-blurred gate over the Knowledge Base page (#146). The KB
@@ -46,7 +46,7 @@ export default function EmbeddingModelGateModal({ state, error, onDownload, onLe
 
         {state === GATE.DOWNLOADING && (
           <div className="flex flex-col items-center gap-4 py-4 text-center">
-            <Loader2 className="animate-spin text-emerald-300" size={36} />
+            <LoaderCircle className="animate-spin text-emerald-300" size={36} />
             <p className="text-sm text-gray-300">{t("downloads:embeddingGate.downloadingBody")}</p>
           </div>
         )}
@@ -54,7 +54,7 @@ export default function EmbeddingModelGateModal({ state, error, onDownload, onLe
         {state === GATE.DONE && (
           <>
             <div className="mb-3 flex items-center gap-2 text-emerald-300">
-              <CheckCircle2 size={20} />
+              <CircleCheck size={20} />
               <h2 className="text-lg font-semibold">{t("downloads:embeddingGate.doneTitle")}</h2>
             </div>
             <p className="mb-6 text-sm text-gray-300">{t("downloads:embeddingGate.doneBody")}</p>
@@ -73,7 +73,7 @@ export default function EmbeddingModelGateModal({ state, error, onDownload, onLe
         {state === GATE.ERROR && (
           <>
             <div className="mb-3 flex items-center gap-2 text-amber-300">
-              <AlertTriangle size={20} />
+              <TriangleExclamationPoint size={20} />
               <h2 className="text-lg font-semibold">{t("downloads:embeddingGate.errorTitle")}</h2>
             </div>
             <p className="mb-2 text-sm text-gray-300">{t("downloads:embeddingGate.errorBody")}</p>

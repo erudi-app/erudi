@@ -1,7 +1,13 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, BadgeCheck, Download, Heart, Image as ImageIcon } from "lucide-react";
+import {
+  TriangleExclamationPoint,
+  BadgeCheck,
+  Download,
+  Heart,
+  Image as ImageIcon,
+} from "lucide-react";
 import GradientBox from "./GradientBox";
 import FitGauge from "./FitGauge";
 import { CATEGORY_META } from "../utils/modelCatalog";
@@ -92,7 +98,7 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
           data-testid="small-model-note"
           className="mt-2 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--ink-dim)]"
         >
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--fit-tight)]" />
+          <TriangleExclamationPoint className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--fit-tight)]" />
           <span>{t("models:smallModelNote", { threshold: SMALL_MODEL_PARAM_THRESHOLD_B })}</span>
         </p>
       )}

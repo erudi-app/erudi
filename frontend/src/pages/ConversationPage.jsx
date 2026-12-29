@@ -57,11 +57,11 @@ import ErrorModal from "../components/modals/ErrorModal";
 import DropFollowingDialog from "../components/modals/DropFollowingDialog";
 import InlineMessageEditor from "../components/InlineMessageEditor";
 import {
-  AlertTriangle,
+  TriangleExclamationPoint,
   Copy,
   Check,
   FileText,
-  Loader2,
+  LoaderCircle,
   Pencil,
   RotateCcw,
   Star,
@@ -2126,7 +2126,7 @@ export default function ConversationPage() {
                       role="status"
                       className="ml-auto flex items-center gap-1 px-1 text-xs italic text-[var(--ink-faint)]"
                     >
-                      <Loader2 size={12} className="animate-spin" aria-hidden />
+                      <LoaderCircle size={12} className="animate-spin" aria-hidden />
                       {t("chat:message.takingBack")}
                     </div>
                   )}
@@ -2143,13 +2143,13 @@ export default function ConversationPage() {
                       role="status"
                       className="flex items-center gap-1 px-1 text-xs italic text-[var(--ink-faint)]"
                     >
-                      <Loader2 size={12} className="animate-spin" aria-hidden />
+                      <LoaderCircle size={12} className="animate-spin" aria-hidden />
                       {t("chat:message.takingBack")}
                     </div>
                   )}
                   {waitsToRewrite && (
                     <span className="flex items-center gap-2 text-xs italic text-gray-400">
-                      <Loader2 size={14} className="animate-spin" aria-hidden />
+                      <LoaderCircle size={14} className="animate-spin" aria-hidden />
                       {t(pendingRewrite.edit ? "chat:edit.waiting" : "chat:regenerate.waiting")}
                       <button
                         type="button"
@@ -2308,7 +2308,7 @@ export default function ConversationPage() {
                 role="alert"
                 className="mb-3 flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs"
               >
-                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                <TriangleExclamationPoint className="w-4 h-4 flex-shrink-0" />
                 <span className="flex-1 min-w-0">
                   {t(MEMORY_WARNING_KEYS[memoryWarning.reason], {
                     size: formatBytes(memoryWarning.footprintBytes) ?? "?",

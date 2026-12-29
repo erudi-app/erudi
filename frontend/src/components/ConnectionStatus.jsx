@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
-import { HelpCircle, RefreshCw } from "lucide-react";
+import { CircleQuestionMark, RefreshCw } from "lucide-react";
 import Tooltip from "./Tooltip";
 import { getApiBaseUrl } from "../config/api";
 import { isNetworkOnline, subscribeNetworkStatus } from "../utils/networkStatus";
@@ -207,7 +207,7 @@ export default function ConnectionStatus({
         </button>
       )}
       <Tooltip side="top-right" width="w-64" content={t(`errors:connection.${d.state}.tooltip`)}>
-        <HelpCircle className="w-3.5 h-3.5 text-gray-400 hover:text-emerald-400 transition-colors cursor-help" />
+        <CircleQuestionMark className="w-3.5 h-3.5 text-gray-400 hover:text-emerald-400 transition-colors cursor-help" />
       </Tooltip>
     </div>
   );

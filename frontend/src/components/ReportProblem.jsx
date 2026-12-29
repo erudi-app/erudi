@@ -1,9 +1,10 @@
 import React, { useCallback, useState } from "react";
 import PropTypes from "prop-types";
-import { Check, Copy, Github } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { createLogger } from "../utils/logger";
+import GitHubMark from "./icons/GitHubMark";
 
 const log = createLogger("ReportProblem");
 
@@ -165,7 +166,7 @@ export default function ReportProblem({
           onClick={openIssueForm}
           className="inline-flex items-center gap-1.5 text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] px-3 py-1.5 hover:border-[var(--fit-good)] focus:outline-none focus:border-[var(--fit-good)] transition-colors"
         >
-          <Github className="w-3.5 h-3.5" />
+          <GitHubMark className="w-3.5 h-3.5" />
           {t("diagnostics:report.github")}
         </button>
       </div>
