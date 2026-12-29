@@ -33,6 +33,7 @@ const {
 const { buildBackendSpawnOptions, buildBackendEnv } = require("./utils/backendSpawn");
 const {
   SESSION_TOKEN_ENV,
+  appPageMatcher,
   createSessionTokenHandler,
   resolveSessionToken,
 } = require("./utils/sessionToken");
@@ -979,12 +980,18 @@ if (process.platform === "linux") {
 // recover the resolved port / ready state if it mounted after the events fired
 // (race-safe); restart actually re-spawns the backend (used by the Retry button).
 ipcMain.handle("backend:getInfo", () => ({ port: resolvedPort, ready: backendIsReady }));
-// The session token, to the app window's main frame only (preload.js).
+// The session token, to the app window's main frame only, and only while it
+// shows the app's own page (preload.js, utils/sessionToken.js).
 ipcMain.handle(
   "backend:getSessionToken",
   createSessionTokenHandler({
     token: sessionToken.token,
     isTrustedSender: (event) => isAppWindowEvent(event, mainWindow),
+    isAppPage: appPageMatcher({
+      isPackaged: app.isPackaged,
+      indexPath: MAIN_WINDOW_RENDERER_INDEX,
+      devUrl: RENDERER_DEV_URL,
+    }),
   })
 );
 ipcMain.handle("app:getLogPath", () => logFile);

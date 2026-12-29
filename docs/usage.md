@@ -112,6 +112,7 @@ source venv/bin/activate        # macOS/Linux
 # Windows: .\venv\Scripts\Activate
 
 export ERUDI_SESSION_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+# Windows (PowerShell): $env:ERUDI_SESSION_TOKEN = py -3.12 -c "import secrets; print(secrets.token_urlsafe(32))"
 python run.py --port 27182
 ```
 
@@ -185,7 +186,11 @@ below read it from `$ERUDI_SESSION_TOKEN`:
 - a backend you started by hand: the value you exported to it;
 - the installed app: open **View → Toggle Developer Tools**, and in the Console run
   `await backendAPI.getSessionToken()`, then `export ERUDI_SESSION_TOKEN=<that value>` in
-  your terminal. The token lasts as long as that launch of the app.
+  your terminal (PowerShell: `$env:ERUDI_SESSION_TOKEN = "<that value>"`). The token lasts
+  as long as that launch of the app.
+
+In PowerShell, call `curl.exe` (not the `curl` alias of `Invoke-WebRequest`) and write the
+header `-H "X-Erudi-Session: $env:ERUDI_SESSION_TOKEN"`.
 
 The token keeps web pages out of the API: a page can send a request to `127.0.0.1`, and a
 sandboxed frame does it with the same `Origin: null` as the app's window, but it cannot

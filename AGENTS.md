@@ -34,6 +34,7 @@ bash scripts/dev/backend/build-llamacpp-cpu-macos-silicon.sh
 # The API refuses every request without the session token: export one value
 # to the backend and to `npm start` (dev-start.sh does it for both windows).
 export ERUDI_SESSION_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+# Windows (PowerShell): $env:ERUDI_SESSION_TOKEN = py -3.12 -c "import secrets; print(secrets.token_urlsafe(32))"
 cd backend && source venv/bin/activate && python run.py --port 27182
 
 # Alternative: uvicorn with reload (skips JSON events, fine for API-only work)

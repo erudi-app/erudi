@@ -756,7 +756,7 @@ the card only appears where the setting does something.*
 
 ## Security — localhost hardening
 
-*The API refuses every request without the app's session token. To send one with `curl`, open **View → Toggle Developer Tools** in the app, run `await backendAPI.getSessionToken()` in the Console, and `export ERUDI_SESSION_TOKEN=<that value>` in the terminal; it lasts until the app quits. The scenarios below send it unless they say otherwise.*
+*The API refuses every request without the app's session token. To send one with `curl`, open **View → Toggle Developer Tools** in the app, run `await backendAPI.getSessionToken()` in the Console, and `export ERUDI_SESSION_TOKEN=<that value>` in the terminal (Windows PowerShell: `$env:ERUDI_SESSION_TOKEN = "<that value>"`, then `curl.exe` with `-H "X-Erudi-Session: $env:ERUDI_SESSION_TOKEN"`); it lasts until the app quits. The scenarios below send it unless they say otherwise.*
 
 - [ ] When the packaged app is running and I send the API a request **without the session token** (`curl -i http://127.0.0.1:27182/erudi/health/`), then it answers **401** with `SESSION_TOKEN_REQUIRED`, and with a **wrong** token (`curl -i -H "X-Erudi-Session: wrong-token-0123456789abcdef0123456789" http://127.0.0.1:27182/erudi/health/`) **401** with `SESSION_TOKEN_INVALID`; `backend.log` has one `INFO` line per refusal naming the code and never the value sent.
 - [ ] When I quit the app and start it again, then the token read before the quit is refused (**401** `SESSION_TOKEN_INVALID`): each launch mints its own.

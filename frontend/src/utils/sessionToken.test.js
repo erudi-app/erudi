@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
+import { pathToFileURL } from "node:url";
 import {
   SESSION_TOKEN_ENV,
+  appPageMatcher,
   createSessionTokenHandler,
   isSessionToken,
   mintSessionToken,
@@ -77,13 +79,86 @@ describe("resolveSessionToken", () => {
   });
 });
 
-describe("createSessionTokenHandler", () => {
-  it("answers the app window only", () => {
-    const handler = createSessionTokenHandler({
-      token: DEV_TOKEN,
-      isTrustedSender: (event) => event.trusted,
+describe("appPageMatcher", () => {
+  const index =
+    process.platform === "win32"
+      ? "C:\\Program Files\\Erudi\\index.html"
+      : "/opt/Erudi app/index.html";
+  const indexUrl = pathToFileURL(index).href;
+
+  it("knows the packaged app's own page, on any of its routes", () => {
+    const isApp = appPageMatcher({
+      isPackaged: true,
+      indexPath: index,
+      devUrl: "http://localhost:3000/",
     });
-    expect(handler({ trusted: true })).toBe(DEV_TOKEN);
-    expect(handler({ trusted: false })).toBeNull();
+    expect(isApp(indexUrl)).toBe(true);
+    expect(isApp(`${indexUrl}#/erudi/conversations/4`)).toBe(true);
+    expect(isApp(`${indexUrl}?x=1#/erudi/chat`)).toBe(true);
+  });
+
+  it("refuses any other page in a packaged app, the dev server's included", () => {
+    const isApp = appPageMatcher({
+      isPackaged: true,
+      indexPath: index,
+      devUrl: "http://localhost:3000/",
+    });
+    for (const url of [
+      "https://evil.example/",
+      "http://localhost:3000/",
+      pathToFileURL(index.replace("index.html", "other.html")).href,
+      "file:///etc/passwd",
+      "about:blank",
+      "",
+      undefined,
+      "not a url",
+    ]) {
+      expect(isApp(url)).toBe(false);
+    }
+  });
+
+  it("takes the dev server's page in a development run, and nothing else", () => {
+    const isApp = appPageMatcher({
+      isPackaged: false,
+      indexPath: index,
+      devUrl: "http://localhost:3000/",
+    });
+    expect(isApp("http://localhost:3000/#/erudi/chat")).toBe(true);
+    expect(isApp("http://localhost:3001/")).toBe(false);
+    expect(isApp("http://127.0.0.1:3000/")).toBe(false);
+    expect(isApp(indexUrl)).toBe(false);
+  });
+
+  it("reads a drive letter in any case on Windows", () => {
+    const isApp = appPageMatcher({
+      isPackaged: true,
+      indexPath: "C:\\Erudi\\index.html",
+      devUrl: "http://localhost:3000/",
+      platform: "win32",
+      // What pathToFileURL answers on Windows (the test may run elsewhere).
+      toFileUrl: () => new URL("file:///C:/Erudi/index.html"),
+    });
+    expect(isApp("file:///c:/Erudi/index.html#/erudi/chat")).toBe(true);
+    expect(isApp("file:///C:/Erudi/other.html")).toBe(false);
+  });
+});
+
+describe("createSessionTokenHandler", () => {
+  const handler = createSessionTokenHandler({
+    token: DEV_TOKEN,
+    isTrustedSender: (event) => event.trusted,
+    isAppPage: (url) => url === "file:///app/index.html",
+  });
+
+  it("answers the app window showing the app's page", () => {
+    expect(handler({ trusted: true, senderFrame: { url: "file:///app/index.html" } })).toBe(
+      DEV_TOKEN
+    );
+  });
+
+  it("answers nobody else: another window, or the app window showing another page", () => {
+    expect(handler({ trusted: false, senderFrame: { url: "file:///app/index.html" } })).toBeNull();
+    expect(handler({ trusted: true, senderFrame: { url: "https://evil.example/" } })).toBeNull();
+    expect(handler({ trusted: true, senderFrame: null })).toBeNull();
   });
 });

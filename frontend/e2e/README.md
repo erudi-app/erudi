@@ -204,8 +204,12 @@ from outside, a smoke build included, so the suite reads it where the window's
 own code does: `window.backendAPI.getSessionToken()` (the preload bridge),
 evaluated in the app window over CDP (`readSessionToken`). One token serves the
 whole launch, across a backend restart; a relaunch mints another. The launcher
-reads it the same way for its health check, and never writes it to its result
-or the summary.
+reads it the same way for its health check; neither the launcher's code nor the
+suite's logs it, nor writes it to the result or the summary. Playwright's
+traces do hold it: each request the window sends carries it in its headers,
+and `readSessionToken`'s `page.evaluate` answer is recorded too. A trace kept
+for a failed test (and uploaded for 7 days) therefore carries the token of a
+launch that ended with the run, which no backend accepts any more.
 
 The backend's ERROR records are checked twice:
 

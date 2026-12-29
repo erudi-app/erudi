@@ -492,6 +492,8 @@ request without it; a packaged app mints its own at each launch):
 ```bash
 # Once, in both terminals (the same value)
 export ERUDI_SESSION_TOKEN=<one value: python3 -c "import secrets; print(secrets.token_urlsafe(32))">
+# Windows (PowerShell): $env:ERUDI_SESSION_TOKEN = "<the same value>"
+#   (one value: py -3.12 -c "import secrets; print(secrets.token_urlsafe(32))")
 
 # Terminal 1 — backend
 cd backend && source venv/bin/activate && python run.py --port 27182

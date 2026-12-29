@@ -395,6 +395,25 @@ describe("session token", () => {
     expect(fetchMock.mock.calls[0][1].headers[SESSION_HEADER]).toBe(TOKEN);
   });
 
+  it("a caller cannot replace it in another letter case, nor through a Headers object", async () => {
+    window.backendAPI = { getSessionToken: vi.fn(async () => TOKEN) };
+    await tracedFetch("http://127.0.0.1:27182/erudi/a", {
+      headers: { "x-erudi-session": "forged", "X-ERUDI-SESSION": "forged" },
+    });
+    await tracedFetch("http://127.0.0.1:27182/erudi/b", {
+      headers: new Headers({ "X-Erudi-Session": "forged", Accept: "text/plain" }),
+    });
+    await apiClient.get("/c", { headers: { "x-erudi-session": "forged" } });
+    await apiClient.get("/d", { headers: new Headers({ "x-erudi-session": "forged" }) });
+    for (const [, init] of fetchMock.mock.calls) {
+      const names = Object.keys(init.headers).filter((n) => n.toLowerCase() === "x-erudi-session");
+      expect(names).toEqual([SESSION_HEADER]);
+      expect(init.headers[SESSION_HEADER]).toBe(TOKEN);
+    }
+    // The caller's other headers are kept.
+    expect(fetchMock.mock.calls[1][1].headers.accept).toBe("text/plain");
+  });
+
   it("sends no token header where there is no bridge", async () => {
     await apiClient.get("/a");
     await tracedFetch("http://127.0.0.1:27182/erudi/b");

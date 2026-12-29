@@ -131,6 +131,7 @@ until curl -s http://127.0.0.1:9222/json/version >/dev/null; do sleep 1; done
 # the window through the driver (`await page.evaluate(() =>
 # window.backendAPI.getSessionToken())`), then export it.
 export ERUDI_SESSION_TOKEN=<the token the window gave>
+# Windows (PowerShell): $env:ERUDI_SESSION_TOKEN = "<the token the window gave>"
 until [ "$(curl -s -o /dev/null -w '%{http_code}' -L -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/health)" = 200 ]; do sleep 2; done
 ```
 
