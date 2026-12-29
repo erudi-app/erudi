@@ -46,6 +46,10 @@ LIVE_STATES = frozenset({"starting", "ready", "stopping"})
 SESSION_TOKEN_FILE = "session-token"
 
 
+class SessionTokenMissing(RuntimeError):
+    """A session created before its backends required a token (#89)."""
+
+
 def _write_private(path: Path, text: str) -> None:
     """Write `text` to a new file only its owner can read (0600 on POSIX)."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -145,7 +149,13 @@ class SessionState:
         """The token every backend of this session requires (#89): minted
         when the session is created, handed to each backend in
         ERUDI_SESSION_TOKEN and presented by every client of the session."""
-        return self.token_path(self.folder).read_text(encoding="ascii").strip()
+        try:
+            return self.token_path(self.folder).read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            raise SessionTokenMissing(
+                f"the quality session in {self.folder} was created before the session "
+                "token its backends now require: `stop` it, then `start` a new session"
+            ) from None
 
     def api(self, url: str, timeout: float | None = None) -> BackendApi:
         """A client of this session's backend at `url`, carrying its token."""

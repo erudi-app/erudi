@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from erudi_eval import api as api_mod
-from erudi_eval.api import ErudiApi
+from erudi_eval.api import ErudiApi, SessionTokenCache
+from erudi_eval.runner import Run as Runner, Skip
 
 
 class _Response:
@@ -104,3 +106,86 @@ def test_a_refusal_is_still_an_answer(server):
 def test_health_needs_the_token(server):
     assert ErudiApi().health_ok() is False
     assert ErudiApi(session_token=lambda refresh=False: "a" * 43).health_ok() is True
+
+
+def test_answers_never_asks_for_the_token(server):
+    # Whether the app runs says nothing of the window: no CDP read for it.
+    asked = []
+    api = ErudiApi(session_token=lambda refresh=False: asked.append(refresh) or "a" * 43)
+    assert api.answers() is True
+    assert asked == []
+    assert "X-Erudi-Session" not in server.seen[0]
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_the_token_is_read_once_the_window_answers_then_kept():
+    clock, reads = _Clock(), []
+    answers = iter([None, None, "a" * 43, "b" * 43])
+
+    def read():
+        reads.append(clock.now)
+        return next(answers)
+
+    cache = SessionTokenCache(read, retry_s=2.0, clock=clock)
+    assert cache() is None  # no window yet
+    for _ in range(20):  # a 0.1 s poll for 1.9 s: no second CDP read
+        clock.now += 0.1
+        assert cache() is None
+    assert reads == [100.0]
+    clock.now = 102.5
+    assert cache() is None
+    clock.now = 105.0
+    assert cache() == "a" * 43
+    clock.now = 500.0
+    assert cache() == "a" * 43  # kept: no read until a 401
+    assert len(reads) == 3
+    assert cache(refresh=True) == "b" * 43  # after a 401
+    assert len(reads) == 4
+
+
+def test_a_refresh_is_bounded_too():
+    clock = _Clock()
+    reads = []
+    cache = SessionTokenCache(lambda: reads.append(1) or "a" * 43, retry_s=2.0, clock=clock)
+    cache()
+    clock.now += 0.5
+    assert cache(refresh=True) == "a" * 43
+    assert len(reads) == 1  # a 401 right after a read does not read again at once
+
+
+def _runner(answers: bool, token: str | None):
+    calls = []
+    return SimpleNamespace(
+        cfg=SimpleNamespace(api_port=27182, cdp_port=9222),
+        api=SimpleNamespace(answers=lambda: answers, health_ok=lambda: token is not None),
+        session_token=lambda refresh=False: token,
+        prepare_app=lambda: calls.append("prepared"),
+        calls=calls,
+    )
+
+
+def test_an_app_that_does_not_answer_is_said_so():
+    with pytest.raises(Skip, match="not answering on 127.0.0.1:27182"):
+        Runner.require_app(_runner(answers=False, token=None))
+
+
+def test_an_app_without_a_debugging_port_is_named_as_such():
+    # It answers (401), but its session token is read in the window over CDP.
+    with pytest.raises(Skip) as caught:
+        Runner.require_app(_runner(answers=True, token=None))
+    message = str(caught.value)
+    assert "answers" in message and "--remote-debugging-port=9222" in message
+    assert "not answering" not in message
+
+
+def test_an_app_with_its_token_is_prepared():
+    run = _runner(answers=True, token="a" * 43)
+    Runner.require_app(run)
+    assert run.calls == ["prepared"]

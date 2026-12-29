@@ -32,7 +32,7 @@ from tests.quality.session.launcher import (
     stop_budget,
     stop_grace_seconds,
 )
-from tests.quality.session.state import SessionState, read_json
+from tests.quality.session.state import SessionState, SessionTokenMissing, read_json
 from tests.quality.session.status import GATE_RED, PASS, read_status
 
 FAKE = Path(__file__).resolve().parent / "fixtures" / "fake_backend.py"
@@ -730,3 +730,17 @@ def test_a_session_mints_its_own_token_readable_by_its_owner_only(tmp_path):
         assert (state.folder / "session-token").stat().st_mode & 0o777 == 0o600
     other = SessionState.create(tmp_path / "other", leg="ubuntu-cpu", backend_argv=["x"])
     assert other.session_token != token
+
+
+@pytest.mark.unit
+def test_a_session_from_before_the_token_says_so(tmp_path):
+    # Created before its backends required a token (#89): it can still be
+    # loaded and stopped, but nothing can start or reach a backend for it.
+    state = SessionState.create(tmp_path / "session", leg="ubuntu-cpu", backend_argv=["x"])
+    SessionState.token_path(state.folder).unlink()
+    old = SessionState.load(state.folder)
+    with pytest.raises(SessionTokenMissing) as caught:
+        old.session_token
+    assert not isinstance(caught.value, FileNotFoundError)
+    assert "before the session token" in str(caught.value)
+    assert "stop" in str(caught.value) and "start" in str(caught.value)

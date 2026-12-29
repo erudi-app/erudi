@@ -147,13 +147,13 @@ Shipped examples: `workloads/clean-mac.json`, `workloads/nominal-mac.json`, `wor
 
 Every phase is marked in `events.jsonl`, and the sampler tags each 1 s sample with the current phase.
 
-The app's API refuses every request without the launch's session token (`X-Erudi-Session`), which the packaged app mints for itself and takes from nowhere. The harness reads it in the app window over CDP (`window.backendAPI.getSessionToken()`, on a connection of its own), presents it on every API call, and reads it again after a 401 (a relaunch mints a new one); it never writes it to a result. So every API phase needs the app started with `--remote-debugging-port`, as `cold_boot` does; the `status` command's API line only says whether the API answers.
+The app's API refuses every request without the launch's session token (`X-Erudi-Session`), which the packaged app mints for itself and takes from nowhere. The harness reads it in the app window over CDP (`window.backendAPI.getSessionToken()`, on a connection of its own), presents it on every API call, and reads it again after a 401 (a relaunch mints a new one); it writes it to no result nor event. It reads the window at most once every 2 s until it gets the token, then keeps it. So every API phase needs the app started with `--remote-debugging-port`, as `cold_boot` does: a running app the harness cannot read the token from is reported as such ("start the app with --remote-debugging-port"), not as an app that does not answer; the `status` command's API line only says whether the API answers.
 
 | # | Phase | What happens | Typical duration |
 |---|---|---|---|
 | 0 | `preflight` | system info, app version, free disk, `iogpu.wired_limit_mb`; **refuses to start if Erudi is running** (unless `--attach`); first storage snapshot | 2–5 s |
 | 0b | `baseline` | the app is not running yet: samples the idle machine (skipped with `--attach`) | 60 s |
-| 1 | `cold_boot` | switches the sampler to 0.25 s and wakes it, then launches the app binary with `--remote-debugging-port`; records when CDP, the lifecycle events, health 200 and the renderer `load` event first appear; builds the boot timeline with app memory at each mark; restores the normal interval | 5–60 s (first run is longer) |
+| 1 | `cold_boot` | switches the sampler to 0.25 s and wakes it, then launches the app binary with `--remote-debugging-port`; records when CDP, the lifecycle events, the API's first answer (`api_answering`: its health route asked without the session token, a 401 included, so the mark needs no window) and the renderer `load` event first appear; builds the boot timeline with app memory at each mark; restores the normal interval | 5–60 s (first run is longer) |
 | 2 | `idle_after_boot` | nothing | 60 s |
 | 3 | `ui_tour` | hash navigation models → chat → knowledge base → settings → chat; renderer metrics per page | ~30 s |
 | 4 | `model_ready` | finds the installed model (see below), else downloads it from `/llms/remote` after the disk check | 0 s, or the download (5–30 min) |
