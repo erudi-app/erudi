@@ -527,10 +527,13 @@ half-written. A call the server itself leaves unfinished (the completion reaches
 the model starts the next call) is handed on as written, as the stock client does, and LangChain
 repairs or rejects its arguments.
 
-An answer that opens with a tool call written as text (`{"name": "web_search", ...}</tool_call>`,
-naming a tool the turn offers) is read as that call. Only an answer that opens with `{"name"` (after
-blanks and the token Qwen2.5 writes for `<tool_call>`) is held back while the client waits to see
-which it is; any other text, JSON included, streams as it comes and is the answer, untouched.
+An answer that opens with a tool call written as text, naming a tool the turn offers, is read as that
+call: closed by `</tool_call>` (`{"name": "web_search", ...}</tool_call>`, the request then closed),
+or ending the completion when the model stops right after it. Only an answer that opens with
+`{"name"` (after blanks and the token Qwen2.5 writes for `<tool_call>`) is held back while the client
+waits to see which it is, and only until the value of `"name"` can no longer be an offered tool's
+(`{"name": "Ada Lovelace", ...}` streams from its name on), so a Stop during the hold loses no
+answer; any other text, JSON included, streams as it comes and is the answer, untouched.
 
 ### How much the model may think: reasoning effort
 

@@ -39,8 +39,11 @@ is released whole, in one chunk, since nothing would join its two halves.
 It also recovers one call written as TEXT. Qwen2.5 sometimes opens its call with
 another token than ``<tool_call>``; the server then sees prose, and the raw JSON
 was the answer. Only an answer that OPENS with such a call, naming a tool this
-request offers and closed by ``</tool_call>``, is read as one; any other text goes
-through untouched.
+request offers, closed by ``</tool_call>`` (the stream is then cut) or ending the
+completion, is read as one; any other text goes through untouched. The answer is
+held back only while it may still be such a call: once the value of its
+``"name"`` cannot be an offered tool's, it streams, so a Stop during the hold
+loses no answer.
 """
 
 from __future__ import annotations
@@ -69,6 +72,11 @@ _MAYBE_CALL = re.compile(
     r'\s*\u9046?\s*(?:\{\{?\s*(?:"(?:n(?:a(?:m(?:e(?:".*)?)?)?)?)?)?)?', re.DOTALL
 )
 _OPENING = re.compile(r"\s*\u9046?\s*")
+# The value of that ``"name"`` so far: a string (closed or not), else anything
+# that cannot open one.
+_NAME_VALUE = re.compile(
+    r'\s*\u9046?\s*\{\{?\s*"name"\s*:\s*(?:"((?:[^"\\]|\\.)*)(")?|(?=[^\s"]))', re.DOTALL
+)
 
 
 def offered_tool_names(tools: Optional[Iterable[Any]]) -> frozenset:
@@ -83,6 +91,19 @@ def _json_object(raw: str) -> Optional[dict]:
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def _names_no_offered_tool(text: str, names: frozenset) -> bool:
+    """Whether ``text``, opening like a call, already names no offered tool."""
+    named = _NAME_VALUE.match(text)
+    if named is None:
+        return False
+    value = named.group(1)
+    if value is None:
+        return True
+    if named.group(2):
+        return value not in names
+    return not any(name.startswith(value) for name in names)
 
 
 def _call_in_text(text: str, names: frozenset) -> Optional[tuple]:
@@ -121,6 +142,8 @@ class ToolCallBound:
         self.cut: Optional[str] = None
         self.kept = 0
         self.dropped = 0
+        # A call written as text was read as one.
+        self.recovered = False
         self._names = tool_names
         self._calls: dict = {}
         self._current: Optional[_Call] = None
@@ -139,16 +162,18 @@ class ToolCallBound:
         self._opening.append(chunk)
         self._opening_text += message.text
         ended = bool((chunk.generation_info or {}).get("finish_reason"))
-        if _CLOSING_TAG in self._opening_text:
+        if _CLOSING_TAG in self._opening_text or ended:
             call = _call_in_text(self._opening_text, self._names)
             if call is not None:
                 self._opening = None
-                return self._recover(*call)
-        elif (
-            not message.tool_call_chunks
+                return self._recover(*call, ending=chunk if ended else None)
+        if (
+            _CLOSING_TAG not in self._opening_text
+            and not message.tool_call_chunks
             and not ended
             and len(self._opening_text) <= MAX_ARGUMENT_CHARS
             and _MAYBE_CALL.fullmatch(self._opening_text)
+            and not _names_no_offered_tool(self._opening_text, self._names)
         ):
             # Blank so far (a role delta, reasoning): nothing to hold back.
             return [] if self._opening_text.strip() else self._release_opening()
@@ -158,6 +183,11 @@ class ToolCallBound:
 
     def finish(self) -> list:
         """What a stream that ended by itself still owes."""
+        if self._opening:
+            call = _call_in_text(self._opening_text, self._names)
+            if call is not None:
+                self._opening = None
+                return self._recover(*call, ending=self._chunk())
         out = self._release_opening() if self._opening else []
         return out + self._settle(self._current)
 
@@ -170,11 +200,19 @@ class ToolCallBound:
         held, self._opening = self._opening or [], []
         return [out for chunk in held for out in self._feed_calls(chunk)]
 
-    def _recover(self, name: str, arguments: dict) -> list:
-        self.cut = CUT_WRITTEN_AS_TEXT
+    def _recover(self, name: str, arguments: dict, ending: Any = None) -> list:
+        """The call written as text, then: the stream cut when it goes on, or
+        ``ending`` (the chunk that ended it) without its text."""
+        self.recovered = True
         call = _Call(0)
         call.name, call.id, call.args = name, uuid.uuid4().hex, json.dumps(arguments)
-        return self._settle(call)
+        out = self._settle(call)
+        if ending is None:
+            self.cut = CUT_WRITTEN_AS_TEXT
+            return out
+        message = ending.message.model_copy(update={"content": ""})
+        info = {**(ending.generation_info or {}), "finish_reason": "tool_calls"}
+        return out + [ending.model_copy(update={"message": message, "generation_info": info})]
 
     def _feed_calls(self, chunk: Any) -> list:
         fragments = chunk.message.tool_call_chunks
@@ -246,8 +284,10 @@ class ToolCallBound:
         return [self._chunk(call, args=call.args)]
 
     def _drop(self, call: _Call, reason: str, generating: bool) -> None:
-        call.settled = True
-        self.dropped += 1
+        if not call.settled:
+            # A call already released was counted as kept: it runs.
+            call.settled = True
+            self.dropped += 1
         if generating:
             self.cut = reason
 

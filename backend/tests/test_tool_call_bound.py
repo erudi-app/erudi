@@ -221,6 +221,50 @@ async def test_a_call_written_as_text_runs(server, text):
     assert step.response_metadata["finish_reason"] == "tool_calls"
 
 
+@pytest.mark.parametrize("finish", [True, False], ids=["finish-reason", "stream-end"])
+@pytest.mark.parametrize("text", [f"\u9046\n{CALL}\n", CALL, f"{{{CALL}}}"])
+async def test_a_call_written_as_text_that_ends_the_completion_runs(server, text, finish):
+    """The model stops after the call without closing it: the call runs, the
+    stream ended by itself, and the user never reads the raw JSON."""
+    ended = []
+    pieces = [_chunk({"content": text[i : i + 4]}) for i in range(0, len(text), 4)]
+    step = await _step(
+        server,
+        pieces + (_ending("stop") if finish else []),
+        abandon_hook=lambda: ended.append("abandoned"),
+        complete_hook=lambda started: ended.append("completed"),
+    )
+    assert _queries(step) == ["blender"] and step.content == ""
+    assert step.response_metadata["finish_reason"] == "tool_calls"
+    assert ended == ["completed"]
+    if finish:
+        assert step.usage_metadata["output_tokens"] == 3
+
+
+async def test_reading_a_call_written_as_text_is_no_warning(server, caplog):
+    """The app read the model's call as it meant it: nothing degraded."""
+    caplog.set_level(logging.INFO, logger="erudi")
+    text = f"\u9046\n{CALL}\n</tool_call>"
+    await _step(server, [_chunk({"content": text[i : i + 4]}) for i in range(0, len(text), 4)])
+    records = [r for r in caplog.records if r.module == "chat_model" and "ool call" in r.msg]
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (logging.INFO, "Tool call written as text read as a call: model=m")
+    ]
+
+
+async def test_a_released_call_that_runs_on_is_counted_once(server, caplog):
+    caplog.set_level(logging.INFO, logger="erudi")
+    more = {"index": 0, "function": {"arguments": "x" * 700}}
+    hop = itertools.chain(_fragments(0, _query("blender")), [_chunk({"tool_calls": [more]})] * 20)
+    step = await _step(server, hop)
+    assert _queries(step) == ["blender"]
+    bounded = [r.getMessage() for r in caplog.records if "Tool calls of one" in r.getMessage()]
+    assert bounded == [
+        "Tool calls of one model call bounded: reason=arguments never closed, kept=1, "
+        "dropped=0, model=m"
+    ]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -250,6 +294,26 @@ async def test_a_json_answer_streams_as_it_comes(server):
         if chunk.content and read_at_first_text is None:
             read_at_first_text = server.read
     assert read_at_first_text == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"name": "Ada Lovelace", "born": 1815, "notes": "' + "x" * 400 + '"}',
+        '{"name": 3, "notes": "' + "x" * 400 + '"}',
+    ],
+)
+async def test_a_json_answer_naming_no_tool_streams_once_the_name_tells(server, text):
+    """Held back only while it may still be a call to an offered tool: a Stop
+    during the hold loses no answer."""
+    server.hops = [[_chunk({"content": text[i : i + 4]}) for i in range(0, len(text), 4)]]
+    read_at_first_text = None
+    model = _client().bind_tools([web_search])
+    async for chunk in model.astream([HumanMessage("q")]):
+        if chunk.content and read_at_first_text is None:
+            read_at_first_text = server.read
+    # '{"na', 'me":', ' "Ad': "Ad" opens no offered tool's name.
+    assert read_at_first_text <= 3
 
 
 class _Llm:

@@ -245,8 +245,10 @@ counts it (the script weight of each new text, a digit as the loaded model's tok
 tool schemas included in both. The line says `cut` instead of `failed` when the app ended the call
 because the model kept writing tool calls. When complete calls remain and run, one `WARNING` from
 the chat client before it gives the reason and the counts (`Tool calls of one model call bounded:
-reason=... kept=<n> dropped=<n>`, also written when a server that reports its calls at the end
-sent more than are kept); when none remains, the turn ends on the loop line and the runner writes
+reason=... kept=<n> dropped=<n>`, a call counted once, also written when a server that reports its
+calls at the end sent more than are kept); a call the model wrote as text and the client read as one
+is no degradation: one `INFO` (`Tool call written as text read as a call: model=...`), and the call's
+line says `cut` when the client closed the request after `</tool_call>`; when none remains, the turn ends on the loop line and the runner writes
 the one `WARNING` (`Agent stopped inside a tool call that never ended: reason=... kept=0
 dropped=<n>`). A call the engine rejects on its preflight and the app retries
 once is one call and writes the single line of the attempt that answered. The lines carry counts

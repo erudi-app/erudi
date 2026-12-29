@@ -138,7 +138,7 @@ from src.agents.token_accounting import (
     messages_have_images,
     request_tokens_est,
 )
-from src.agents.tool_call_bound import ToolCallBound, offered_tool_names
+from src.agents.tool_call_bound import CUT_WRITTEN_AS_TEXT, ToolCallBound, offered_tool_names
 from src.core.exceptions import GenerationTimeoutException, RunawayToolCallException
 from src.core.logging import logger
 
@@ -757,7 +757,10 @@ def erudi_chat_openai_class():
                     reason=bound.cut,
                     dropped=bound.dropped,
                 )
-            if bound.dropped or bound.cut:
+            if bound.recovered:
+                # The model's call, read as it meant it: nothing degraded.
+                logger.info(f"Tool call written as text read as a call: model={self.model_name}")
+            if bound.dropped or bound.cut not in (None, CUT_WRITTEN_AS_TEXT):
                 # The app degraded on its own and the turn goes on with the
                 # calls kept: counts only, never the arguments.
                 logger.warning(
