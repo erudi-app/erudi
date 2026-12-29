@@ -42,8 +42,9 @@ was the answer. Only an answer that OPENS with such a call, naming a tool this
 request offers, closed by ``</tool_call>`` (the stream is then cut) or ending the
 completion, is read as one; any other text goes through untouched. The answer is
 held back only while it may still be such a call: once the value of its
-``"name"`` cannot be an offered tool's, it streams, so a Stop during the hold
-loses no answer.
+``"name"`` cannot be an offered tool's, it streams. A JSON answer naming an
+offered tool (``{"name": "web_search", "description": ...}``) is held to its end
+or to ``MAX_ARGUMENT_CHARS``, and a Stop during that hold loses it.
 """
 
 from __future__ import annotations

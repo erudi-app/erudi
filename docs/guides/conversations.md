@@ -532,8 +532,10 @@ call: closed by `</tool_call>` (`{"name": "web_search", ...}</tool_call>`, the r
 or ending the completion when the model stops right after it. Only an answer that opens with
 `{"name"` (after blanks and the token Qwen2.5 writes for `<tool_call>`) is held back while the client
 waits to see which it is, and only until the value of `"name"` can no longer be an offered tool's
-(`{"name": "Ada Lovelace", ...}` streams from its name on), so a Stop during the hold loses no
-answer; any other text, JSON included, streams as it comes and is the answer, untouched.
+(`{"name": "Ada Lovelace", ...}` streams from its name on). A JSON answer whose `"name"` is an offered
+tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to 4,000 characters, and
+a Stop during that hold loses it; any other text, JSON included, streams as it comes and is the
+answer, untouched.
 
 ### How much the model may think: reasoning effort
 
