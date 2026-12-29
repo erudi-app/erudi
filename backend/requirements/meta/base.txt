@@ -69,3 +69,23 @@ py3langid==0.3.0
 # failover) backing the web_search tool. Deferred import: loaded on the first
 # web search, never at boot.
 ddgs==9.15.0
+
+# ===== 1.6.0 dependency set (TRIAL: nothing imports these yet) =====
+# Sandboxed bash interpreter for the shell tool: a PyO3 abi3 native wheel with no
+# dependencies.
+bashkit==0.25.0
+# Deletes go to the OS trash rather than being unlinked.
+send2trash==2.2.0
+# Cloud API keys in the OS credential store. Pulls secretstorage + jeepney on
+# Linux, pywin32-ctypes on Windows.
+keyring==25.7.0
+# Native, reaches every platform through mcp (pyjwt[crypto]) and Linux through
+# secretstorage. Declared to hold a release a few weeks old.
+cryptography==51.0.1
+# Anthropic cloud provider. 1.7.10 is the newest that pairs with the locked
+# langchain-core 1.7.6; it accepts anthropic>=0.120.0.
+langchain-anthropic==1.7.10
+anthropic==2.15.0
+# MCP client. The adapters cap mcp<2, and mcp 2.x needs pydantic>=2.12.
+langchain-mcp-adapters==0.3.2
+mcp==1.30.0
